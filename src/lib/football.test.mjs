@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { scoreMatrix, summarize, simulateMatch, buildValueRows } from "./football.ts";
+
+test("Dixon-Coles score matrix is normalized", () => {
+  const matrix = scoreMatrix(1.55, 1.05);
+  const total = matrix.flat().reduce((sum, value) => sum + value, 0);
+  assert.ok(Math.abs(total - 1) < 1e-10);
+  assert.equal(matrix.length, 11);
+});
+
+test("market probabilities sum to one", () => {
+  const result = summarize(scoreMatrix(1.4, 1.1));
+  assert.ok(Math.abs(result.home + result.draw + result.away - 1) < 1e-10);
+  assert.ok(result.over25 >= 0 && result.over25 <= 1);
+  assert.ok(result.btts >= 0 && result.btts <= 1);
+});
+
+test("Monte Carlo returns complete probability outputs", () => {
+  const result = simulateMatch(1.4, 1.1, 20000);
+  assert.equal(result.simulations, 20000);
+  assert.ok(Math.abs(result.homeWinPct + result.drawPct + result.awayWinPct - 1) < 1e-10);
+  assert.ok(result.mostFrequentScores.length > 0);
+});
+
+test("model rejects invalid xG and simulation sizes", () => {
+  assert.throws(() => scoreMatrix(-0.1, 1), RangeError);
+  assert.throws(() => simulateMatch(1, 1, 0), RangeError);
+});
+
+test("scanner requires real odds and uses independent model probabilities", () => {
+  const base = {
+    id: "fixture-1", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2026-11-15T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
+    model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
+    modelRaw: { home: .6, draw: .2, away: .2 }, book: "Example"
+  };
+  assert.deepEqual(buildValueRows([{ ...base, odds: null }]), []);
+  const rows = buildValueRows([{ ...base, odds: { home: 2.0, draw: 5.0, away: 8.0 } }]);
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every(row => row.rawEdge > .015));
+});
