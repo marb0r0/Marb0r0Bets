@@ -92,7 +92,7 @@ function mapEvent(event:EspnEvent,competition:Competition):MatchView|null{
     homeScore:Number.isFinite(hs)?hs:null,awayScore:Number.isFinite(as)?as:null,
     formHome:home.form??"",formAway:away.form??"",...model,odds:readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null};
 }
-function dateKey(offset:number){const d=new Date();d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10).replaceAll("-","");}
+function dateKey(offset:number){const d=new Date();d.setDate(d.getDate()+offset);const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,"0"),day=String(d.getDate()).padStart(2,"0");return ""+y+m+day;}
 async function fetchOne(competition:Competition,date:string):Promise<{matches:MatchView[];ok:boolean}>{
   try{
     const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${competition.id}/scoreboard?dates=${date}`;
@@ -159,7 +159,7 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
       const statistics:Array<{name:string;home:string;away:string}>=[];
       if(teams.length>=2){
         const home=teams.find(t=>t.homeAway==="home")??teams[0]!,away=teams.find(t=>t.homeAway==="away")??teams[1]!;
-        const stats=(team:Record<string,unknown>)=>new Map(array(team.statistics).map(record).filter((x):x is Record<string,unknown>=>Boolean(x)).map(x=>[String(x.name??x.abbreviation??""),x]));
+        const stats=(team:Record<string,unknown>)=>{const result=new Map<string,Record<string,unknown>>();for(const raw of array(team.statistics)){const item=record(raw);if(item)result.set(String(item.name??item.abbreviation??""),item);}return result;};
         const hs=stats(home),as=stats(away);
         for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null)statistics.push({name:String(value.displayName??name),home:h,away:a});}
       }
