@@ -25,7 +25,7 @@ O modelo atual é uma primeira implementação estatística, ainda **não calibr
 5. Expansão multi-desporto depois de estabilizar o pipeline de futebol.
 
 ## Requisitos e execução local
-- Node.js 20+
+- Node.js 22+
 - npm
 
 ```bash
