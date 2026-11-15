@@ -137,3 +137,38 @@ export function buildValueRows(matches:MatchView[]):ValueRow[]{
   }
   return rows.sort((a,b)=>b.rawEdge-a.rawEdge);
 }
+
+export type MatchDetail = { statistics:Array<{name:string;home:string;away:string}>; timeline:Array<{id:string;clock:string;text:string;team:string|null}>; status:"available"|"partial"|"unavailable"; updatedAt:string };
+const detailCache=new Map<string,{expires:number;value:MatchDetail}>();
+const detailRequests=new Map<string,Promise<MatchDetail>>();
+function record(value:unknown):Record<string,unknown>|null{return value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;}
+function array(value:unknown):unknown[]{return Array.isArray(value)?value:[];}
+function display(value:unknown):string|null{const v=record(value);const raw=v?.displayValue??v?.value??value;return typeof raw==="string"||typeof raw==="number"?String(raw):null;}
+export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phase):Promise<MatchDetail>{
+  const empty=(status:MatchDetail["status"]):MatchDetail=>({statistics:[],timeline:[],status,updatedAt:new Date().toISOString()});
+  if(!/^\\d+$/.test(eventId)||!COMPETITIONS.some(c=>c.id===leagueId))return empty("unavailable");
+  const key=leagueId+":"+eventId,hit=detailCache.get(key);
+  if(hit&&hit.expires>Date.now())return hit.value;
+  const pending=detailRequests.get(key);if(pending)return pending;
+  const request=(async()=>{
+    try{
+      const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueId}/summary?event=${encodeURIComponent(eventId)}`;
+      const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(9000)});
+      if(!response.ok)throw new Error("ESPN summary unavailable");
+      const payload=record(await response.json()),box=record(payload?.boxscore),teams=array(box?.teams).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
+      const statistics:Array<{name:string;home:string;away:string}>=[];
+      if(teams.length>=2){
+        const home=teams.find(t=>t.homeAway==="home")??teams[0]!,away=teams.find(t=>t.homeAway==="away")??teams[1]!;
+        const stats=(team:Record<string,unknown>)=>new Map(array(team.statistics).map(record).filter((x):x is Record<string,unknown>=>Boolean(x)).map(x=>[String(x.name??x.abbreviation??""),x]));
+        const hs=stats(home),as=stats(away);
+        for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null)statistics.push({name:String(value.displayName??name),home:h,away:a});}
+      }
+      const commentary=record(payload?.commentary);
+      const raw=[...array(payload?.scoringPlays),...array(payload?.keyEvents),...array(record(payload?.plays)?.items),...array(commentary?.items)];
+      const timeline=raw.flatMap((item,index)=>{const p=record(item);if(!p)return[];const text=String(p.text??p.shortText??p.description??"").trim();if(!text)return[];const clock=record(p.clock),team=record(p.team);return[{id:String(p.id??p.sequenceNumber??index),clock:String(clock?.displayValue??p.clock??""),text,team:typeof team?.displayName==="string"?team.displayName:null}];});
+      const value:MatchDetail={statistics,timeline,status:statistics.length||timeline.length?"available":"partial",updatedAt:new Date().toISOString()};
+      detailCache.set(key,{expires:Date.now()+(phase==="in"?45000:180000),value});return value;
+    }catch{return hit?.value??empty("unavailable");}
+  })().finally(()=>detailRequests.delete(key));
+  detailRequests.set(key,request);return request;
+}
