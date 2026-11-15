@@ -28,6 +28,8 @@ export const COMPETITIONS = [
   {id:"por.taca.portugal",name:"Taça de Portugal"},{id:"fifa.world",name:"FIFA World Cup"}
 ] as const;
 type Competition = typeof COMPETITIONS[number];
+type AmericanSide = { close?: { odds?: string }; open?: { odds?: string } };
+type AmericanOdds = { moneyline?: { home?: AmericanSide; draw?: AmericanSide; away?: AmericanSide } };
 type EspnEvent = {
   id?: string; date?: string; status?: {type?:{state?:string;shortDetail?:string;detail?:string}};
   competitions?: Array<{competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{displayName?:string;abbreviation?:string}}>;
@@ -70,9 +72,9 @@ function americanToDecimal(raw:string|undefined):number|null{
   if(!raw)return null;const n=Number(raw.replace("+",""));if(!Number.isFinite(n)||n===0)return null;
   return n>0?1+n/100:1+100/Math.abs(n);
 }
-function readOdds(odds:NonNullable<NonNullable<EspnEvent["competitions"]>[number]["odds"]>[number]|undefined):MarketOdds{
+function readOdds(odds:AmericanOdds|undefined):MarketOdds{
   const ml=odds?.moneyline;if(!ml)return null;
-  const pick=(v:typeof ml.home)=>americanToDecimal(v?.close?.odds??v?.open?.odds);
+  const pick=(v:AmericanSide|undefined)=>americanToDecimal(v?.close?.odds??v?.open?.odds);
   const home=pick(ml.home),draw=pick(ml.draw),away=pick(ml.away);
   return home&&draw&&away?{home,draw,away}:null;
 }
