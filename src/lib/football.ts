@@ -1,0 +1,137 @@
+export type Phase = "pre" | "in" | "post";
+export type MarketOdds = { home: number; draw: number; away: number } | null;
+export type MatchView = {
+  id: string; league: string; leagueId: string; home: string; away: string;
+  kickoff: string; phase: Phase; detail: string; homeScore: number | null; awayScore: number | null;
+  formHome: string; formAway: string; model: { home: number; draw: number; away: number; over25: number; btts: number };
+  modelRaw: { home: number; draw: number; away: number }; homeXg: number; awayXg: number;
+  odds: MarketOdds; book: string | null;
+};
+export type Board = {
+  generatedAt: string; matches: MatchView[]; source: string;
+  feedStatus: "available" | "partial" | "unavailable" | "empty";
+  failedLeagues: string[]; fromCache: boolean;
+};
+export type SimulationStats = {
+  simulations: number; homeWinPct: number; drawPct: number; awayWinPct: number;
+  avgHomeGoals: number; avgAwayGoals: number; over25Pct: number; bttsPct: number;
+  mostFrequentScores: Array<{score:string;count:number;pct:number}>;
+};
+export const COMPETITIONS = [
+  {id:"por.1",name:"Liga Portugal"},{id:"eng.1",name:"Premier League"},
+  {id:"esp.1",name:"La Liga"},{id:"ita.1",name:"Serie A"},{id:"ger.1",name:"Bundesliga"},
+  {id:"fra.1",name:"Ligue 1"},{id:"ned.1",name:"Eredivisie"},{id:"eng.2",name:"Championship"},
+  {id:"uefa.champions",name:"Champions League"},{id:"uefa.europa",name:"Europa League"},
+  {id:"uefa.europa.conf",name:"Conference League"},{id:"bra.1",name:"Brasileirão Série A"},
+  {id:"arg.1",name:"Campeonato Argentino"},{id:"eng.fa",name:"FA Cup"},
+  {id:"esp.copa_del_rey",name:"Copa del Rey"},{id:"ita.coppa_italia",name:"Coppa Italia"},
+  {id:"por.taca.portugal",name:"Taça de Portugal"},{id:"fifa.world",name:"FIFA World Cup"}
+] as const;
+type Competition = typeof COMPETITIONS[number];
+type EspnEvent = {
+  id?: string; date?: string; status?: {type?:{state?:string;shortDetail?:string;detail?:string}};
+  competitions?: Array<{competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{displayName?:string;abbreviation?:string}}>;
+    status?:{type?:{state?:string;shortDetail?:string;detail?:string}};
+    odds?:Array<{provider?:{name?:string};overUnder?:number;moneyline?:{
+      home?:{close?:{odds?:string};open?:{odds?:string}};
+      draw?:{close?:{odds?:string};open?:{odds?:string}};
+      away?:{close?:{odds?:string};open?:{odds?:string}};
+    }}> }>;
+};
+type EspnScoreboard = {events?:EspnEvent[]};
+const cache = new Map<string,{expires:number;board:Board}>();
+let inflight:Promise<Board>|null=null;
+const LIVE_TTL=45_000, IDLE_TTL=120_000;
+function poisson(k:number,lambda:number){let p=Math.exp(-lambda);for(let i=1;i<=k;i++)p*=lambda/i;return p;}
+export function scoreMatrix(homeXg:number,awayXg:number,rho=-0.1,max=10){
+  if(!Number.isFinite(homeXg)||!Number.isFinite(awayXg)||homeXg<0||awayXg<0||homeXg>15||awayXg>15)throw new RangeError("xG deve estar entre 0 e 15.");
+  if(!Number.isFinite(rho)||rho< -1||rho>1||!Number.isInteger(max)||max<1||max>30)throw new RangeError("Parâmetros Dixon-Coles inválidos.");
+  const grid:number[][]=[];let total=0;
+  for(let h=0;h<=max;h++){const row:number[]=[];for(let a=0;a<=max;a++){
+    let tau=1;if(h===0&&a===0)tau=1-homeXg*awayXg*rho;else if(h===0&&a===1)tau=1+homeXg*rho;else if(h===1&&a===0)tau=1+awayXg*rho;else if(h===1&&a===1)tau=1-rho;
+    const value=Math.max(0,poisson(h,homeXg)*poisson(a,awayXg)*tau);row.push(value);total+=value;
+  }grid.push(row);}
+  return grid.map(row=>row.map(v=>v/total));
+}
+export function summarize(matrix:number[][]){
+  let home=0,draw=0,away=0,over25=0,btts=0;
+  matrix.forEach((row,h)=>row.forEach((p,a)=>{if(h>a)home+=p;else if(h===a)draw+=p;else away+=p;if(h+a>=3)over25+=p;if(h>0&&a>0)btts+=p;}));
+  return {home,draw,away,over25,btts};
+}
+function formPoints(form:string){let points=0,n=0;for(const c of form.toUpperCase()){if(c==="W")points+=3;else if(c==="D")points+=1;else if(c==="L")points+=0;else continue;n++;}return n?points/n:null;}
+function modelFor(formHome:string,formAway:string){
+  const fh=formPoints(formHome),fa=formPoints(formAway);
+  const share=Math.min(.82,Math.max(.18,fh!==null&&fa!==null?(fh+.35)/(fh+fa+.7):.55));
+  const homeXg=Math.max(.35,+(2.55*share).toFixed(2)),awayXg=Math.max(.35,+(2.55*(1-share)).toFixed(2));
+  const result=summarize(scoreMatrix(homeXg,awayXg));
+  return {homeXg,awayXg,modelRaw:{home:result.home,draw:result.draw,away:result.away},model:{...result}};
+}
+function americanToDecimal(raw:string|undefined):number|null{
+  if(!raw)return null;const n=Number(raw.replace("+",""));if(!Number.isFinite(n)||n===0)return null;
+  return n>0?1+n/100:1+100/Math.abs(n);
+}
+function readOdds(odds:NonNullable<NonNullable<EspnEvent["competitions"]>[number]["odds"]>[number]|undefined):MarketOdds{
+  const ml=odds?.moneyline;if(!ml)return null;
+  const pick=(v:typeof ml.home)=>americanToDecimal(v?.close?.odds??v?.open?.odds);
+  const home=pick(ml.home),draw=pick(ml.draw),away=pick(ml.away);
+  return home&&draw&&away?{home,draw,away}:null;
+}
+function mapEvent(event:EspnEvent,competition:Competition):MatchView|null{
+  const comp=event.competitions?.[0],sides=comp?.competitors??[];
+  const home=sides.find(x=>x.homeAway==="home")??sides[0],away=sides.find(x=>x.homeAway==="away")??sides[1];
+  if(!home||!away)return null;
+  const status=event.status?.type??comp?.status?.type,state=status?.state;
+  const phase:Phase=state==="in"?"in":state==="post"?"post":"pre";
+  const model=modelFor(home.form??"",away.form??"");
+  const hs=home.score==null||home.score===""?null:Number(home.score),as=away.score==null||away.score===""?null:Number(away.score);
+  return {id:String(event.id??competition.id+"-"+home.team?.abbreviation+"-"+away.team?.abbreviation),
+    league:competition.name,leagueId:competition.id,home:home.team?.displayName??"Casa",away:away.team?.displayName??"Fora",
+    kickoff:event.date??"",phase,detail:status?.shortDetail??status?.detail??"",
+    homeScore:Number.isFinite(hs)?hs:null,awayScore:Number.isFinite(as)?as:null,
+    formHome:home.form??"",formAway:away.form??"",...model,odds:readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null};
+}
+function dateKey(offset:number){const d=new Date();d.setUTCDate(d.getUTCDate()+offset);return d.toISOString().slice(0,10).replaceAll("-","");}
+async function fetchOne(competition:Competition,date:string):Promise<{matches:MatchView[];ok:boolean}>{
+  try{
+    const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${competition.id}/scoreboard?dates=${date}`;
+    const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(9000)});
+    if(!response.ok)return {matches:[],ok:false};
+    const payload=await response.json() as EspnScoreboard;
+    return {matches:(payload.events??[]).map(e=>mapEvent(e,competition)).filter((m):m is MatchView=>Boolean(m)),ok:true};
+  }catch{return {matches:[],ok:false};}
+}
+export async function loadBoard(offset=0,force=false):Promise<Board>{
+  const date=dateKey(offset),hit=cache.get(date);
+  if(!force&&hit&&hit.expires>Date.now())return {...hit.board,fromCache:true};
+  if(inflight&&!force)return inflight;
+  inflight=(async()=>{
+    let next=0;const results=new Array<Awaited<ReturnType<typeof fetchOne>>>(COMPETITIONS.length);
+    const worker=async()=>{while(next<COMPETITIONS.length){const i=next++;results[i]=await fetchOne(COMPETITIONS[i],date);}};
+    await Promise.all(Array.from({length:5},worker));
+    const matches=results.flatMap(x=>x.matches).sort((a,b)=>{
+      const rank=(p:Phase)=>p==="in"?0:p==="pre"?1:2;return rank(a.phase)-rank(b.phase)||a.kickoff.localeCompare(b.kickoff);
+    });
+    const failedLeagues=results.flatMap((x,i)=>x.ok?[]:[COMPETITIONS[i].name]);
+    const feedStatus:Board["feedStatus"]=failedLeagues.length===COMPETITIONS.length?"unavailable":failedLeagues.length?"partial":matches.length?"available":"empty";
+    const board:Board={generatedAt:new Date().toISOString(),matches,source:"ESPN public scoreboard · Dixon–Coles/Poisson · previsões independentes do mercado",feedStatus,failedLeagues,fromCache:false};
+    cache.set(date,{expires:Date.now()+(matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL),board});return board;
+  })().finally(()=>{inflight=null;});
+  return inflight;
+}
+export function simulateMatch(homeXg:number,awayXg:number,runs=10000):SimulationStats{
+  if(!Number.isFinite(homeXg)||!Number.isFinite(awayXg)||homeXg<0||awayXg<0||homeXg>15||awayXg>15)throw new RangeError("xG deve estar entre 0 e 15.");
+  if(!Number.isInteger(runs)||runs<1||runs>500000)throw new RangeError("Número de simulações inválido.");
+  const sample=(lambda:number)=>{const limit=Math.exp(-lambda);let k=0,p=1;do{k++;p*=Math.random();}while(p>limit);return k-1;};
+  let home=0,draw=0,away=0,homeGoals=0,awayGoals=0,over25=0,btts=0;const counts=new Map<string,number>();
+  for(let i=0;i<runs;i++){const h=sample(homeXg),a=sample(awayXg);homeGoals+=h;awayGoals+=a;if(h>a)home++;else if(h===a)draw++;else away++;if(h+a>=3)over25++;if(h>0&&a>0)btts++;const key=h+"-"+a;counts.set(key,(counts.get(key)??0)+1);}
+  return {simulations:runs,homeWinPct:home/runs,drawPct:draw/runs,awayWinPct:away/runs,avgHomeGoals:homeGoals/runs,avgAwayGoals:awayGoals/runs,over25Pct:over25/runs,bttsPct:btts/runs,mostFrequentScores:[...counts].map(([score,count])=>({score,count,pct:count/runs})).sort((a,b)=>b.count-a.count).slice(0,8)};
+}
+export type ValueRow={match:string;league:string;market:string;prob:string;odds:string;edge:string;risk:string;rawEdge:number};
+export function buildValueRows(matches:MatchView[]):ValueRow[]{
+  const rows:ValueRow[]=[];
+  for(const m of matches){if(!m.odds)continue;
+    const options=[["Vitória "+m.home,m.modelRaw.home,m.odds.home],["Empate",m.modelRaw.draw,m.odds.draw],["Vitória "+m.away,m.modelRaw.away,m.odds.away]] as const;
+    for(const [market,prob,odds] of options){const edge=prob*odds-1;if(edge>0.015)rows.push({match:m.home+" vs "+m.away,league:m.league,market,prob:(prob*100).toFixed(1)+"%",odds:odds.toFixed(2),edge:"+"+(edge*100).toFixed(1)+"%",risk:prob<.35?"Elevado":prob<.55?"Moderado":"Baixo",rawEdge:edge});}
+  }
+  return rows.sort((a,b)=>b.rawEdge-a.rawEdge);
+}
