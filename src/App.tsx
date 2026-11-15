@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowRight, ArrowUpRight, Bell, BrainCircuit, CalendarDays, ChartNoAxesCombined, ChevronDown, Clock3, Crosshair, Database, FlaskConical, Gauge, LayoutDashboard, Menu, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Target, X, Zap } from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, Bell, BrainCircuit, CalendarDays, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Clock3, Crosshair, Database, FlaskConical, Gauge, LayoutDashboard, Menu, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Target, X, Zap } from "lucide-react";
 import { loadBoard, loadMatchDetails, simulateMatch, buildValueRows, type Board, type MatchView, type ValueRow, type SimulationStats, type MatchDetail } from "./lib/football";
 
 type Page = "Visão geral" | "Centro live" | "Jogos & análise" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA";
@@ -8,11 +8,11 @@ const nav:{label:Page;icon:any;group:string}[]=[
  {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
 ];
 function App(){
- const [page,setPage]=useState<Page>("Visão geral"),[mobile,setMobile]=useState(false),[query,setQuery]=useState("");
+ const [page,setPage]=useState<Page>("Visão geral"),[mobile,setMobile]=useState(false),[query,setQuery]=useState(""),[dateOffset,setDateOffset]=useState(0);
  const [board,setBoard]=useState<Board|null>(null),[loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false),[error,setError]=useState("");
  const [runs,setRuns]=useState(10000),[homeXg,setHomeXg]=useState(1.65),[awayXg,setAwayXg]=useState(1.05),[simResult,setSimResult]=useState<SimulationStats|null>(null);
- const refresh=async(force=false)=>{force?setRefreshing(true):setLoading(true);setError("");try{const data=await loadBoard(0,force);setBoard(data);}catch{setError("Não foi possível contactar a ESPN neste momento.");}finally{setLoading(false);setRefreshing(false);}};
- useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(true),45000);return()=>window.clearInterval(timer);},[]);
+ const refresh=async(force=false)=>{force?setRefreshing(true):setLoading(true);setError("");try{const data=await loadBoard(dateOffset,force);setBoard(data);}catch{setError("Não foi possível contactar a ESPN neste momento.");}finally{setLoading(false);setRefreshing(false);}};
+ useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(true),45000);return()=>window.clearInterval(timer);},[dateOffset]);
  const matches=board?.matches??[];
  const opportunities=useMemo(()=>buildValueRows(matches),[matches]);
  const filteredMatches=useMemo(()=>matches.filter(m=>(m.home+" "+m.away+" "+m.league).toLowerCase().includes(query.toLowerCase())),[matches,query]);
@@ -30,7 +30,7 @@ function App(){
   <main className="main">
    <header className="topbar"><button className="menu-btn" onClick={()=>setMobile(true)}><Menu/></button><div className="crumb">Workspace <span>/</span> <b>{title}</b></div><div className="top-actions"><div className="searchbox"><Search size={15}/><input placeholder="Pesquisar jogos, ligas..." value={query} onChange={e=>setQuery(e.target.value)}/><kbd>⌘ K</kbd></div><button className="icon-btn" onClick={()=>void refresh(true)} title="Atualizar feed"><Bell size={18}/><i/></button><div className="top-avatar">MB</div></div></header>
    <div className="content">
-    <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> PAINEL DE CONTROLO</div><h1>{title}<span className="heading-period">.</span></h1><p>Dados de jogos reais, modelos transparentes e análise sem ruído.</p></div><div className="date-pill"><CalendarDays size={15}/> {new Date().toLocaleDateString("pt-PT",{day:"2-digit",month:"short",year:"numeric"})}<ChevronDown size={14}/></div></div>
+    <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> PAINEL DE CONTROLO</div><h1>{title}<span className="heading-period">.</span></h1><p>Dados de jogos reais, modelos transparentes e análise sem ruído.</p></div><div className="date-picker-control"><button className="date-arrow" onClick={()=>setDateOffset(v=>Math.max(-7,v-1))} disabled={dateOffset<=-7} aria-label="Dia anterior"><ChevronLeft size={15}/></button><div className="date-pill"><CalendarDays size={15}/><span>{dateOffset===0?"Hoje":dateOffset===1?"Amanhã":dateOffset===-1?"Ontem":new Date(Date.now()+dateOffset*86400000).toLocaleDateString("pt-PT",{day:"2-digit",month:"short"})} · {new Date(Date.now()+dateOffset*86400000).toLocaleDateString("pt-PT",{day:"2-digit",month:"short",year:"numeric"})}</span></div><button className="date-arrow" onClick={()=>setDateOffset(v=>Math.min(7,v+1))} disabled={dateOffset>=7} aria-label="Dia seguinte"><ChevronRight size={15}/></button></div></div>
     {error&&<div className="notice"><Database size={16}/>{error} Não mostramos jogos fictícios quando a fonte falha.</div>}
     {page==="Visão geral"&&<Dashboard matches={matches} opportunities={opportunities} setPage={setPage} loading={loading} status={feedLabel} refreshing={refreshing} refresh={()=>void refresh(true)}/>}
     {(page==="Centro live"||page==="Jogos & análise")&&<Matches matches={filteredMatches} loading={loading} status={feedLabel} refreshing={refreshing} refresh={()=>void refresh(true)}/>}
