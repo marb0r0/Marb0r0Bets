@@ -146,7 +146,7 @@ function array(value:unknown):unknown[]{return Array.isArray(value)?value:[];}
 function display(value:unknown):string|null{const v=record(value);const raw=v?.displayValue??v?.value??value;return typeof raw==="string"||typeof raw==="number"?String(raw):null;}
 export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phase):Promise<MatchDetail>{
   const empty=(status:MatchDetail["status"]):MatchDetail=>({statistics:[],timeline:[],status,updatedAt:new Date().toISOString()});
-  if(!/^\\d+$/.test(eventId)||!COMPETITIONS.some(c=>c.id===leagueId))return empty("unavailable");
+  if(!/^\d+$/.test(eventId)||!COMPETITIONS.some(c=>c.id===leagueId))return empty("unavailable");
   const key=leagueId+":"+eventId,hit=detailCache.get(key);
   if(hit&&hit.expires>Date.now())return hit.value;
   const pending=detailRequests.get(key);if(pending)return pending;
