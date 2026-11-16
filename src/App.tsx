@@ -105,6 +105,10 @@ function TeamHub(){
  const [teamSeasonSample,setTeamSeasonSample]=useState(0);
  const [teamSeasonLoading,setTeamSeasonLoading]=useState(false);
  const [teamSeasonMessage,setTeamSeasonMessage]=useState("");
+ const [comparisonTeamId,setComparisonTeamId]=useState("");
+ const [comparisonTeamMetrics,setComparisonTeamMetrics]=useState<TeamSeasonMetric[]>([]);
+ const [comparisonTeamLoading,setComparisonTeamLoading]=useState(false);
+ const [comparisonTeamMessage,setComparisonTeamMessage]=useState("");
  const [teamSeason,setTeamSeason]=useState(new Date().getUTCFullYear());
  const [loadingTeams,setLoadingTeams]=useState(false);
  const [loadingSquad,setLoadingSquad]=useState(false);
@@ -120,7 +124,7 @@ function TeamHub(){
  const teamStats=useMemo(()=>table.find(x=>x.team.trim().toLocaleLowerCase()===selectedTeam?.name.trim().toLocaleLowerCase())??null,[table,selectedTeam]);
  useEffect(()=>{
   let active=true;
-  setLoadingTeams(true);setError("");setTeams([]);setTeamId("");setSquad([]);setSelectedPlayerId("");setPlayerStats([]);setComparisonPlayerId("");setComparisonStats([]);
+  setLoadingTeams(true);setError("");setTeams([]);setTeamId("");setSquad([]);setSelectedPlayerId("");setPlayerStats([]);setComparisonPlayerId("");setComparisonStats([]);setComparisonTeamId("");setComparisonTeamMetrics([]);
   fetchCompetitionTeams(leagueId).then(result=>{if(!active)return;setTeams(result.items);if(result.warning)setError(result.warning);}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar as equipas.");}).finally(()=>{if(active)setLoadingTeams(false);});
   setLoadingStandings(true);setStandings([]);setStandingsSeason(null);
   fetchCompetitionStandings(leagueId).then(result=>{if(!active)return;setStandings(result.items);setStandingsSeason(result.season);if(result.warning)setError(current=>current||result.warning||"");}).catch(e=>{if(active)setError(current=>current|| (e instanceof Error?e.message:"Não foi possível carregar a classificação oficial."));}).finally(()=>{if(active)setLoadingStandings(false);});
@@ -129,7 +133,7 @@ function TeamHub(){
  useEffect(()=>{
   let active=true;
   if(!teamId){setSquad([]);return()=>{active=false;};}
-  setLoadingSquad(true);setSquad([]);setSelectedPlayerId("");setComparisonPlayerId("");setComparisonStats([]);
+  setLoadingSquad(true);setSquad([]);setSelectedPlayerId("");setComparisonPlayerId("");setComparisonStats([]);setComparisonTeamId("");setComparisonTeamMetrics([]);
   fetchTeamSquad(leagueId,teamId).then(result=>{if(active){setSquad(result.items);if(result.warning)setError(result.warning);}}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar o plantel.");}).finally(()=>{if(active)setLoadingSquad(false);});
   return()=>{active=false;};
  },[leagueId,teamId]);
@@ -143,6 +147,16 @@ function TeamHub(){
    .finally(()=>{if(active)setTeamSeasonLoading(false);});
   return()=>{active=false;};
  },[leagueId,teamId,teamSeason]);
+ useEffect(()=>{
+  let active=true;
+  if(!comparisonTeamId||comparisonTeamId===teamId){setComparisonTeamMetrics([]);setComparisonTeamMessage("");return()=>{active=false;};}
+  setComparisonTeamLoading(true);setComparisonTeamMetrics([]);setComparisonTeamMessage("");
+  fetchTeamSeasonStatistics(leagueId,comparisonTeamId,teamSeason,10).then(result=>{
+   if(active){setComparisonTeamMetrics(result.items);setComparisonTeamMessage(result.warning??"");}
+  }).catch(e=>{if(active)setComparisonTeamMessage(e instanceof Error?e.message:"Não foi possível carregar as estatísticas da segunda equipa.");})
+   .finally(()=>{if(active)setComparisonTeamLoading(false);});
+  return()=>{active=false;};
+ },[leagueId,comparisonTeamId,teamSeason,teamId]);
  useEffect(()=>{
   let active=true;
   if(!selectedPlayerId){setPlayerStats([]);setPlayerStatsMessage("");return()=>{active=false;};}
@@ -160,6 +174,8 @@ function TeamHub(){
   return()=>{active=false;};
  },[leagueId,comparisonPlayerId]);
  const comparisonPlayer=squad.find(player=>player.id===comparisonPlayerId);
+ const comparisonTeam=teams.find(team=>team.id===comparisonTeamId);
+ const comparisonTeamKeys=[...new Set([...teamSeasonMetrics,...comparisonTeamMetrics].map(metric=>metric.name))];
  const selectedPlayer=squad.find(player=>player.id===selectedPlayerId);
  const comparisonKeys=[...new Set([...playerStats,...comparisonStats].map(stat=>stat.category+"|"+stat.name))];
  const filteredTeams=teams.filter(team=>team.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
@@ -201,6 +217,10 @@ function TeamHub(){
     <div className="panel-head"><div><div className="eyebrow">DESEMPENHO AVANÇADO · ESPN</div><h2>Estatísticas recentes da equipa</h2><p>Médias por jogo a partir dos últimos 10 jogos concluídos com resumo estatístico disponível.</p></div><span className="tag">{teamSeasonLoading?"A CARREGAR":teamSeasonSample+" JOGOS"}</span></div>
     <label htmlFor="team-season">Época</label><select id="team-season" value={teamSeason} onChange={e=>setTeamSeason(Number(e.target.value))}>{[new Date().getUTCFullYear(),new Date().getUTCFullYear()-1,new Date().getUTCFullYear()-2].map(year=><option key={year} value={year}>{year}</option>)}</select>
     {teamSeasonLoading?<div className="empty-state">A recolher resumos dos jogos concluídos…</div>:teamSeasonMetrics.length?<><div className="notice"><Activity size={16}/> Média calculada sobre jogos com estatísticas disponíveis. Amostra: {teamSeasonSample} jogos. Cada indicador pode ter cobertura diferente.</div><div className="metric-grid">{teamSeasonMetrics.map(metric=><Metric key={metric.name} icon={Activity} label={metric.name+(metric.unit==="%"?" (%)":"")} value={metric.average.toFixed(2)+(metric.unit||"")} change={metric.category+" · "+metric.matches+" jogos"} tone="blue"/>)}</div></>:<div className="empty-state"><Database size={24}/><p>{teamSeasonMessage||"Não existem estatísticas avançadas disponíveis para esta equipa/época."}</p></div>}
+   </div>
+   <div className="inner"><div className="panel-head"><div><div className="eyebrow">COMPARADOR DE EQUIPAS · ESPN</div><h2>Comparar desempenho entre equipas</h2><p>Compara médias por jogo da época selecionada. Cada valor mostra a amostra real disponível.</p></div></div>
+    <label htmlFor="compare-team">Segunda equipa</label><select id="compare-team" value={comparisonTeamId} onChange={e=>setComparisonTeamId(e.target.value)}><option value="">Seleciona uma equipa…</option>{teams.filter(team=>team.id!==teamId).map(team=><option key={team.id} value={team.id}>{team.name}</option>)}</select>
+    {comparisonTeamId&&(comparisonTeamLoading?<div className="empty-state">A carregar estatísticas da segunda equipa…</div>:comparisonTeamKeys.length?<div className="table-wrap"><table><thead><tr><th>INDICADOR</th><th>{selectedTeam.name}</th><th>{comparisonTeam?.name??"Segunda equipa"}</th></tr></thead><tbody>{comparisonTeamKeys.map(name=>{const left=teamSeasonMetrics.find(metric=>metric.name===name);const right=comparisonTeamMetrics.find(metric=>metric.name===name);const unit=left?.unit??right?.unit??"";return <tr key={name}><td>{name}<small style={{display:"block",opacity:.7}}>{left?.category??right?.category??"Estatística"}</small></td><td>{left?left.average.toFixed(2)+unit+" · "+left.matches+" jogos":"—"}</td><td>{right?right.average.toFixed(2)+unit+" · "+right.matches+" jogos":"—"}</td></tr>;})}</tbody></table></div>:<div className="empty-state"><Database size={22}/><p>{comparisonTeamMessage||"Não existem indicadores publicados que permitam comparar estas equipas."}</p></div>)}
    </div>
    <div className="eyebrow">ESTATÍSTICAS HISTÓRICAS · RESULTADOS CONFIRMADOS IMPORTADOS</div>
    {teamStats?<>
