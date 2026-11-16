@@ -37,7 +37,7 @@ function auditMarkets(markets:MatchView["markets"]):MatchAgentReport["marketAudi
  pair("BTTS — Sim","BTTS — Não");
  const buckets=["0–1 golos","2–3 golos","4+ golos"].map(get);
  if(buckets.every((v):v is number=>v!==undefined)){checks++;if(Math.abs(buckets.reduce((s,v)=>s+v,0)-1)>0.015)issues.push("Intervalos de golos não somam 100%.");}
- if(!markets.length)return{status:"unavailable",checks:0,issues:["Sem probabilidades de mercado disponíveis."]};
+ if(!markets.length||checks===0)return{status:"unavailable",checks,issues:["Dados insuficientes para verificar a coerência dos mercados."]};
  return{status:issues.length?"warning":"coherent",checks,issues};
 }
 function specialistFindings(match:MatchView,forecastAvailable:boolean):MarketSpecialistFinding[]{
@@ -89,7 +89,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
   confidence:forecastAvailable?"moderada":"baixa",dataQuality,findings,marketSpecialists,marketAudit,
   market:{fairHome:fair?.home??null,fairDraw:fair?.draw??null,fairAway:fair?.away??null,bestEdge:best?.edge??null,bestSelection:best?.label??null,expectedReturn:best?.ev??null},
   decision:value?"valor potencial":fair&&forecastAvailable?"observar":"sem aposta",
-  activeModules:findings.filter(x=>x.status==="executed").length+marketSpecialists.filter(x=>x.status==="executed").length+marketSpecialists.filter(x=>x.status==="executed").length
+  activeModules:findings.filter(x=>x.status==="executed").length+marketSpecialists.filter(x=>x.status==="executed").length
  };
 }
 export function runAgentsForBoard(matches:MatchView[]):MatchAgentReport[]{return matches.filter(m=>m.phase==="pre").map(runMatchAgents);}

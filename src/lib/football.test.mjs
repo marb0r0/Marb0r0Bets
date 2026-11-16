@@ -137,3 +137,18 @@ test("market specialists run only with sufficient data and audit probability coh
   const blocked = runMatchAgents({ ...base, formHome: "W", formAway: "L" });
   assert.ok(blocked.marketSpecialists.every(x => x.status === "blocked"));
 });
+
+test("market audit stays unavailable when no markets can be checked", () => {
+  const base = {
+    id: "audit-empty", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2026-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    formHome: "WWD", formAway: "LLD", homeXg: 1.2, awayXg: 0.8,
+    model: { home: .5, draw: .25, away: .25, over25: .4, btts: .45 },
+    modelRaw: { home: .5, draw: .25, away: .25 }, odds: null, book: null, markets: []
+  };
+  const report = runMatchAgents(base);
+  assert.equal(report.marketAudit.status, "unavailable");
+  assert.equal(report.marketAudit.checks, 0);
+  assert.equal(report.activeModules, report.findings.filter(x => x.status === "executed").length
+    + report.marketSpecialists.filter(x => x.status === "executed").length);
+});
