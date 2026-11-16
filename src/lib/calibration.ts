@@ -377,12 +377,12 @@ export function getMarketRecoveryStatuses(
 export type OutcomeCalibrationMetric = {
   outcome:ForecastOutcome;
   observations:number;
-  meanProbability:number;
-  observedRate:number;
-  brier:number;
-  logLoss:number;
-  wilsonLower:number;
-  wilsonUpper:number;
+  meanProbability:number|null;
+  observedRate:number|null;
+  brier:number|null;
+  logLoss:number|null;
+  wilsonLower:number|null;
+  wilsonUpper:number|null;
   eligible:boolean;
 };
 /**
@@ -399,7 +399,7 @@ export function getOutcomeCalibrationMetrics(
   const resolved=resolvedRecords(records);
   return outcomes.map(outcome=>{
     const n=resolved.length;
-    if(!n)return {outcome,observations:0,meanProbability:0,observedRate:0,brier:0,logLoss:0,wilsonLower:0,wilsonUpper:1,eligible:false};
+    if(!n)return {outcome,observations:0,meanProbability:null,observedRate:null,brier:null,logLoss:null,wilsonLower:null,wilsonUpper:null,eligible:false};
     const positives=resolved.filter(record=>record.result===outcome).length;
     const observedRate=positives/n;
     const meanProbability=resolved.reduce((sum,record)=>sum+record[outcome],0)/n;
