@@ -18,7 +18,7 @@ export type HistoricalStrengthOptions = {
   minLeagueMatches?: number;
   minTeamMatches?: number;
   priorWeight?: number;
-  maxTeamMatches?: number;
+  maxTeamMatches?: number;\n  halfLifeDays?: number;\n  ridge?: number;\n  iterations?: number;
 };
 
 export type HistoricalStrengthEstimate = {
@@ -68,10 +68,16 @@ export function estimateHistoricalTeamStrength(
   const minTeamMatches = options.minTeamMatches ?? 3;
   const priorWeight = options.priorWeight ?? 5;
   const maxTeamMatches = options.maxTeamMatches ?? 20;
+  const halfLifeDays = options.halfLifeDays ?? 180;
+  const ridge = options.ridge ?? 0.12;
+  const iterations = options.iterations ?? 500;
   if (!Number.isInteger(minLeagueMatches) || minLeagueMatches < 1
     || !Number.isInteger(minTeamMatches) || minTeamMatches < 1
     || !Number.isFinite(priorWeight) || priorWeight < 0
-    || !Number.isInteger(maxTeamMatches) || maxTeamMatches < 1) {
+    || !Number.isInteger(maxTeamMatches) || maxTeamMatches < 1
+    || !Number.isFinite(halfLifeDays) || halfLifeDays <= 0
+    || !Number.isFinite(ridge) || ridge < 0
+    || !Number.isInteger(iterations) || iterations < 1 || iterations > 5000) {
     throw new RangeError("Parâmetros de histórico inválidos.");
   }
   const fixtureTime = Date.parse(fixture.kickoff);
@@ -88,34 +94,76 @@ export function estimateHistoricalTeamStrength(
     return emptyEstimate("Histórico da liga insuficiente.", leagueMatches);
   }
 
-  const leagueHomeAverage = past.reduce((sum, row) => sum + row.homeGoals, 0) / leagueMatches;
-  const leagueAwayAverage = past.reduce((sum, row) => sum + row.awayGoals, 0) / leagueMatches;
-  const leagueTeamAverage = past.reduce((sum, row) => sum + row.homeGoals + row.awayGoals, 0) / (2 * leagueMatches);
+  // Exponential time decay prevents old seasons from outweighing current form.
+  const weighted = past.map(row => {
+    const ageDays = Math.max(0, (fixtureTime - Date.parse(row.kickoff)) / 86_400_000);
+    const weight = Math.pow(0.5, ageDays / halfLifeDays);
+    return { row, weight };
+  });
+  const weightTotal = weighted.reduce((sum, item) => sum + item.weight, 0);
+  if (!Number.isFinite(weightTotal) || weightTotal <= 0) {
+    return emptyEstimate("Peso temporal do histórico inválido.", leagueMatches);
+  }
+  const leagueHomeAverage = weighted.reduce((sum, item) => sum + item.row.homeGoals * item.weight, 0) / weightTotal;
+  const leagueAwayAverage = weighted.reduce((sum, item) => sum + item.row.awayGoals * item.weight, 0) / weightTotal;
+  const leagueTeamAverage = (leagueHomeAverage + leagueAwayAverage) / 2;
   if (leagueHomeAverage <= 0 || leagueAwayAverage <= 0 || leagueTeamAverage <= 0) {
     return emptyEstimate("Médias de golos da liga inválidas.", leagueMatches);
   }
 
-  const totalsFor = (team: string): TeamTotals[] => past
-    .filter(row => row.home === team || row.away === team)
-    .slice(0, maxTeamMatches)
-    .map(row => row.home === team
-      ? { played: 1, scored: row.homeGoals, conceded: row.awayGoals }
-      : { played: 1, scored: row.awayGoals, conceded: row.homeGoals });
-  const homeRows = totalsFor(fixture.home);
-  const awayRows = totalsFor(fixture.away);
-  const homeMatches = homeRows.length;
-  const awayMatches = awayRows.length;
+  const teamCounts = new Map<string, number>();
+  for (const { row } of weighted) {
+    teamCounts.set(row.home, (teamCounts.get(row.home) ?? 0) + 1);
+    teamCounts.set(row.away, (teamCounts.get(row.away) ?? 0) + 1);
+  }
+  const homeMatches = Math.min(teamCounts.get(fixture.home) ?? 0, maxTeamMatches);
+  const awayMatches = Math.min(teamCounts.get(fixture.away) ?? 0, maxTeamMatches);
   if (homeMatches < minTeamMatches || awayMatches < minTeamMatches) {
     return emptyEstimate("Histórico individual das equipas insuficiente.", leagueMatches, homeMatches, awayMatches);
   }
 
-  const average = (rows: TeamTotals[], key: "scored" | "conceded") =>
-    rows.reduce((sum, row) => sum + row[key], 0) / rows.length;
-  const shrink = (raw: number, sample: number) => 1 + (raw - 1) * sample / (sample + priorWeight);
-  const homeAttack = shrink(average(homeRows, "scored") / leagueTeamAverage, homeMatches);
-  const homeDefence = shrink(average(homeRows, "conceded") / leagueTeamAverage, homeMatches);
-  const awayAttack = shrink(average(awayRows, "scored") / leagueTeamAverage, awayMatches);
-  const awayDefence = shrink(average(awayRows, "conceded") / leagueTeamAverage, awayMatches);
+  // Fit attack and defensive-weakness ratings jointly. Each team's expected goals
+  // are adjusted for the quality of the opponents faced, not just raw averages.
+  const attacks = new Map<string, number>();
+  const defences = new Map<string, number>();
+  for (const team of teamCounts.keys()) {
+    attacks.set(team, 0);
+    defences.set(team, 0);
+  }
+  const step = 0.055;
+  for (let iteration = 0; iteration < iterations; iteration++) {
+    const attackGradient = new Map<string, number>();
+    const defenceGradient = new Map<string, number>();
+    for (const team of teamCounts.keys()) {
+      attackGradient.set(team, 0);
+      defenceGradient.set(team, 0);
+    }
+    for (const { row, weight } of weighted) {
+      const homeAttack = attacks.get(row.home) ?? 0;
+      const awayAttack = attacks.get(row.away) ?? 0;
+      const homeDefence = defences.get(row.home) ?? 0;
+      const awayDefence = defences.get(row.away) ?? 0;
+      const expectedHome = leagueHomeAverage * Math.exp(Math.max(-2, Math.min(2, homeAttack + awayDefence)));
+      const expectedAway = leagueAwayAverage * Math.exp(Math.max(-2, Math.min(2, awayAttack + homeDefence)));
+      const homeError = (expectedHome - row.homeGoals) * weight / weightTotal;
+      const awayError = (expectedAway - row.awayGoals) * weight / weightTotal;
+      attackGradient.set(row.home, (attackGradient.get(row.home) ?? 0) + homeError);
+      defenceGradient.set(row.away, (defenceGradient.get(row.away) ?? 0) + homeError);
+      attackGradient.set(row.away, (attackGradient.get(row.away) ?? 0) + awayError);
+      defenceGradient.set(row.home, (defenceGradient.get(row.home) ?? 0) + awayError);
+    }
+    for (const team of teamCounts.keys()) {
+      const attack = attacks.get(team) ?? 0;
+      const defence = defences.get(team) ?? 0;
+      attacks.set(team, Math.max(-1.25, Math.min(1.25, attack - step * ((attackGradient.get(team) ?? 0) + ridge * attack))));
+      defences.set(team, Math.max(-1.25, Math.min(1.25, defence - step * ((defenceGradient.get(team) ?? 0) + ridge * defence))));
+    }
+  }
+
+  const homeAttack = Math.exp(attacks.get(fixture.home) ?? 0);
+  const homeDefence = Math.exp(defences.get(fixture.home) ?? 0);
+  const awayAttack = Math.exp(attacks.get(fixture.away) ?? 0);
+  const awayDefence = Math.exp(defences.get(fixture.away) ?? 0);
   const homeXg = leagueHomeAverage * homeAttack * awayDefence;
   const awayXg = leagueAwayAverage * awayAttack * homeDefence;
 
