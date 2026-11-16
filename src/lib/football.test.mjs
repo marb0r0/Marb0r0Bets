@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory } from "./football.ts";
+import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, estimateExpectedGoals } from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 import { runMatchAgents } from "./agent-engine.ts";
 
@@ -222,4 +222,19 @@ test("market calibration excludes unresolved markets and enforces sample size",(
  assert.equal(metrics.find(x=>x.market==="Over 2,5").eligible,true);
  assert.equal(metrics.some(x=>x.market==="BTTS — Sim"),false);
  assert.throws(()=>getMarketCalibrationMetrics(records,0),RangeError);
+});
+
+
+test("expected goals apply a transparent home advantage and shrink sparse form", () => {
+  const neutral = estimateExpectedGoals("", "");
+  assert.ok(neutral.homeXg > neutral.awayXg);
+  assert.ok(Math.abs(neutral.homeXg + neutral.awayXg - 2.55) < 0.002);
+  const balanced = estimateExpectedGoals("WWDWW", "WWDWW");
+  assert.ok(balanced.homeXg > balanced.awayXg);
+  const strongerHome = estimateExpectedGoals("WWWWW", "LLLLL");
+  const strongerAway = estimateExpectedGoals("LLLLL", "WWWWW");
+  assert.ok(strongerHome.homeXg > strongerAway.homeXg);
+  assert.ok(Math.abs(strongerHome.homeXg + strongerHome.awayXg - 2.55) < 0.002);
+  assert.throws(() => estimateExpectedGoals("", "", 0), RangeError);
+  assert.throws(() => estimateExpectedGoals("", "", 2.55, 0), RangeError);
 });
