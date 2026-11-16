@@ -216,6 +216,18 @@ async function fetchOne(competition:Competition,date:string,history:HistoricalMa
     return {matches:(payload.events??[]).map(e=>mapEvent(e,competition,history)).filter((m):m is MatchView=>Boolean(m)),ok:true};
   }catch{return {matches:[],ok:false};}
 }
+/** Refresh only competitions that currently contain live matches, keeping the 10-second live poll lightweight. */
+export async function refreshLiveMatches(current:MatchView[]):Promise<MatchView[]> {
+  const liveLeagueIds=[...new Set(current.filter(match=>match.phase==="in").map(match=>match.leagueId))];
+  if(!liveLeagueIds.length)return [];
+  const history=readHistoricalForecastResults();
+  const date=dateKey(0);
+  const results=await Promise.all(liveLeagueIds.map(id=>{
+    const competition=COMPETITIONS.find(item=>item.id===id);
+    return competition?fetchOne(competition,date,history):Promise.resolve({matches:[],ok:false});
+  }));
+  return results.flatMap(result=>result.matches);
+}
 export async function loadBoard(offset=0,force=false):Promise<Board>{
   const date=dateKey(offset);
   const history=readHistoricalForecastResults();

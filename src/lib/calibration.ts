@@ -321,3 +321,54 @@ export function getMarketDegradationAlerts(
   }
   return alerts.sort((a,b)=>Number(b.degraded)-Number(a.degraded)||b.brierDelta-a.brierDelta);
 }
+
+export type MarketRecoveryStatus = {
+  league:string; market:string;
+  baselineObservations:number; degradedObservations:number; recoveryObservations:number;
+  baselineBrier:number; degradedBrier:number; recoveryBrier:number;
+  baselineLogLoss:number; degradedLogLoss:number; recoveryLogLoss:number;
+  status:"recovering"|"recovered";
+};
+/**
+ * Recovery requires three chronological windows. The middle window must show
+ * deterioration against baseline; the latest must improve both scores and
+ * return close to baseline. Otherwise the market remains in recovery.
+ */
+export function getMarketRecoveryStatuses(
+  records:Array<MarketForecastRecord & {league:string;kickoff:string}>,
+  options:{windowSize?:number;minimumSample?:number;brierIncrease?:number;logLossIncrease?:number;recoveryToleranceBrier?:number;recoveryToleranceLogLoss?:number}={}
+):MarketRecoveryStatus[] {
+  const windowSize=options.windowSize??30,minimumSample=options.minimumSample??20;
+  const brierIncrease=options.brierIncrease??0.04,logLossIncrease=options.logLossIncrease??0.08;
+  const toleranceBrier=options.recoveryToleranceBrier??0.02,toleranceLogLoss=options.recoveryToleranceLogLoss??0.04;
+  if(!Number.isInteger(windowSize)||windowSize<1)throw new RangeError("Dimensão da janela inválida.");
+  if(!Number.isInteger(minimumSample)||minimumSample<1||minimumSample>windowSize)throw new RangeError("Amostra mínima inválida.");
+  if([brierIncrease,logLossIncrease,toleranceBrier,toleranceLogLoss].some(value=>!Number.isFinite(value)||value<0))throw new RangeError("Limites de recuperação inválidos.");
+  const groups=new Map<string,Array<{kickoff:string;item:BinaryMarketRecord}>>();
+  for(const record of records){
+    if(typeof record.league!=="string"||!record.league.trim()||!Number.isFinite(Date.parse(record.kickoff)))continue;
+    for(const [market,item] of Object.entries(record.markets??{})){
+      if(typeof item.outcome!=="boolean"||!Number.isFinite(item.probability)||item.probability<0||item.probability>1)continue;
+      const key=JSON.stringify([record.league.trim(),market]),group=groups.get(key)??[];
+      group.push({kickoff:record.kickoff,item});groups.set(key,group);
+    }
+  }
+  const score=(items:BinaryMarketRecord[])=>({
+    brier:items.reduce((sum,x)=>sum+(x.probability-(x.outcome?1:0))**2,0)/items.length,
+    logLoss:items.reduce((sum,x)=>sum-Math.log(Math.max(1e-6,Math.min(1-1e-6,x.outcome?x.probability:1-x.probability))),0)/items.length
+  });
+  const output:MarketRecoveryStatus[]=[];
+  for(const [key,items] of groups){
+    const ordered=items.sort((a,b)=>Date.parse(a.kickoff)-Date.parse(b.kickoff));
+    const windows=[ordered.slice(-windowSize*3,-windowSize*2),ordered.slice(-windowSize*2,-windowSize),ordered.slice(-windowSize)];
+    if(windows.some(window=>window.length<minimumSample))continue;
+    const [baseline,middle,recent]=windows.map(window=>score(window.map(x=>x.item)));
+    const deterioration=middle.brier-baseline.brier>=brierIncrease&&middle.logLoss-baseline.logLoss>=logLossIncrease;
+    if(!deterioration)continue;
+    const improving=recent.brier<middle.brier&&recent.logLoss<middle.logLoss;
+    const nearBaseline=recent.brier<=baseline.brier+toleranceBrier&&recent.logLoss<=baseline.logLoss+toleranceLogLoss;
+    const [league,market]=JSON.parse(key) as [string,string];
+    output.push({league,market,baselineObservations:windows[0].length,degradedObservations:windows[1].length,recoveryObservations:windows[2].length,baselineBrier:baseline.brier,degradedBrier:middle.brier,recoveryBrier:recent.brier,baselineLogLoss:baseline.logLoss,degradedLogLoss:middle.logLoss,recoveryLogLoss:recent.logLoss,status:improving&&nearBaseline?"recovered":"recovering"});
+  }
+  return output.sort((a,b)=>a.status.localeCompare(b.status)||a.league.localeCompare(b.league)||a.market.localeCompare(b.market));
+}
