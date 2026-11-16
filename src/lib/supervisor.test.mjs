@@ -8,3 +8,11 @@ test("supervisor detects material model-market disagreement",()=>{const r=superv
 test("confidence stays provisional below historical sample threshold",()=>{const r=superviseForecast({match:"A vs B",forecast:{home:.5,draw:.3,away:.2},dataQuality:[],marketMetrics:[{market:"BTTS",observations:12,brier:.17,logLoss:.4,eligible:false}]});assert.equal(r.decision,"observar");assert.equal(r.confidence,"provisória");});
 test("only historically reliable markets with enough data and Brier <= 0.20 are trusted",()=>{const r=superviseForecast({match:"A vs B",forecast:{home:.5,draw:.3,away:.2},dataQuality:[],marketMetrics:metrics});assert.equal(r.decision,"acompanhar");assert.deepEqual(r.reliableMarkets.map(x=>x.market),["Over 2,5"]);});
 test("minimum sample must be positive",()=>{assert.throws(()=>superviseForecast({match:"A vs B",forecast:null,dataQuality:[],marketMetrics:metrics,minimumSample:0}),RangeError);});
+
+test("degraded markets are excluded from trusted markets and lower confidence",()=>{
+ const r=superviseForecast({match:"A vs B",forecast:{home:.5,draw:.3,away:.2},dataQuality:[],marketMetrics:metrics,degradedMarkets:["Over 2,5"]});
+ assert.equal(r.decision,"observar");
+ assert.equal(r.confidence,"baixa");
+ assert.deepEqual(r.reliableMarkets,[]);
+ assert.deepEqual(r.degradedMarkets,["Over 2,5"]);
+});
