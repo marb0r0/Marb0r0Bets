@@ -200,3 +200,26 @@ test("temporal validation splits chronologically and excludes unresolved records
  assert.equal(result.train.observations,2);assert.equal(result.test.observations,0);
  assert.throws(()=>getTemporalValidation(records,1),RangeError);
 });
+
+import { getMarketCalibrationMetrics, resolveBinaryMarketOutcome, resolveMarketOutcomes } from "./calibration.ts";
+test("binary market outcomes match final score settlement",()=>{
+ assert.equal(resolveBinaryMarketOutcome("1X",1,1),true);
+ assert.equal(resolveBinaryMarketOutcome("12",1,1),false);
+ assert.equal(resolveBinaryMarketOutcome("Over 2,5",2,1),true);
+ assert.equal(resolveBinaryMarketOutcome("Under 2,5",2,1),false);
+ assert.equal(resolveBinaryMarketOutcome("BTTS — Sim",1,1),true);
+ assert.equal(resolveBinaryMarketOutcome("BTTS — Não",0,2),true);
+ assert.equal(resolveBinaryMarketOutcome("Casa -1",2,0),true);
+ assert.equal(resolveBinaryMarketOutcome("Fora +1 (incl. empate)",1,2),true);
+ assert.equal(resolveBinaryMarketOutcome("unknown",1,0),null);
+});
+test("market calibration excludes unresolved markets and enforces sample size",()=>{
+ const resolved=resolveMarketOutcomes({"Over 2,5":{probability:.7},"BTTS — Sim":{probability:.6}},2,1);
+ assert.equal(resolved["Over 2,5"].outcome,true);
+ assert.equal(resolved["BTTS — Sim"].outcome,true);
+ const records=Array.from({length:30},()=>({markets:{"Over 2,5":{probability:.7,outcome:true},"BTTS — Sim":{probability:.6}}}));
+ const metrics=getMarketCalibrationMetrics(records,30);
+ assert.equal(metrics.find(x=>x.market==="Over 2,5").eligible,true);
+ assert.equal(metrics.find(x=>x.market==="BTTS — Sim").eligible,false);
+ assert.throws(()=>getMarketCalibrationMetrics(records,0),RangeError);
+});
