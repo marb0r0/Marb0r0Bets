@@ -13,6 +13,16 @@ export type HistoricalTeamStats = {
   points: number;
   homePlayed: number;
   awayPlayed: number;
+  homeWins: number;
+  homeDraws: number;
+  homeLosses: number;
+  awayWins: number;
+  awayDraws: number;
+  awayLosses: number;
+  homeGoalsFor: number;
+  homeGoalsAgainst: number;
+  awayGoalsFor: number;
+  awayGoalsAgainst: number;
   cleanSheets: number;
   failedToScore: number;
   goalsForPerMatch: number;
@@ -58,7 +68,9 @@ export function buildHistoricalTeamTable(
       stats = {
         leagueId, team: name.trim(), played: 0, wins: 0, draws: 0, losses: 0,
         goalsFor: 0, goalsAgainst: 0, goalDifference: 0, points: 0,
-        homePlayed: 0, awayPlayed: 0, cleanSheets: 0, failedToScore: 0,
+        homePlayed: 0, awayPlayed: 0, homeWins: 0, homeDraws: 0, homeLosses: 0,
+        awayWins: 0, awayDraws: 0, awayLosses: 0, homeGoalsFor: 0, homeGoalsAgainst: 0,
+        awayGoalsFor: 0, awayGoalsAgainst: 0, cleanSheets: 0, failedToScore: 0,
         form: [], latest: 0
       };
       teams.set(id, stats);
@@ -74,19 +86,21 @@ export function buildHistoricalTeamTable(
     home.homePlayed++; away.awayPlayed++;
     home.goalsFor += match.homeGoals; home.goalsAgainst += match.awayGoals;
     away.goalsFor += match.awayGoals; away.goalsAgainst += match.homeGoals;
+    home.homeGoalsFor += match.homeGoals; home.homeGoalsAgainst += match.awayGoals;
+    away.awayGoalsFor += match.awayGoals; away.awayGoalsAgainst += match.homeGoals;
     if (match.awayGoals === 0) home.cleanSheets++;
     if (match.homeGoals === 0) away.cleanSheets++;
     if (match.homeGoals === 0) home.failedToScore++;
     if (match.awayGoals === 0) away.failedToScore++;
 
     if (match.homeGoals > match.awayGoals) {
-      home.wins++; home.points += 3; away.losses++;
+      home.wins++; home.points += 3; away.losses++; home.homeWins++; away.awayLosses++;
       home.form.push("W"); away.form.push("L");
     } else if (match.homeGoals < match.awayGoals) {
-      away.wins++; away.points += 3; home.losses++;
+      away.wins++; away.points += 3; home.losses++; away.awayWins++; home.homeLosses++;
       home.form.push("L"); away.form.push("W");
     } else {
-      home.draws++; away.draws++; home.points++; away.points++;
+      home.draws++; away.draws++; home.points++; away.points++; home.homeDraws++; away.awayDraws++;
       home.form.push("D"); away.form.push("D");
     }
     home.latest = Math.max(home.latest, time);
@@ -106,6 +120,10 @@ export function buildHistoricalTeamTable(
     points: stats.points,
     homePlayed: stats.homePlayed,
     awayPlayed: stats.awayPlayed,
+    homeWins: stats.homeWins, homeDraws: stats.homeDraws, homeLosses: stats.homeLosses,
+    awayWins: stats.awayWins, awayDraws: stats.awayDraws, awayLosses: stats.awayLosses,
+    homeGoalsFor: stats.homeGoalsFor, homeGoalsAgainst: stats.homeGoalsAgainst,
+    awayGoalsFor: stats.awayGoalsFor, awayGoalsAgainst: stats.awayGoalsAgainst,
     cleanSheets: stats.cleanSheets,
     failedToScore: stats.failedToScore,
     goalsForPerMatch: Number((stats.goalsFor / stats.played).toFixed(2)),
