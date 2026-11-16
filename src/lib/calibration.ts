@@ -199,3 +199,58 @@ export function getLeagueMarketCalibrationMetrics(
     return {league,market,observations:n,brier,logLoss,accuracy,eligible:n>=minimumSample};
   }).sort((a,b)=>a.league.localeCompare(b.league)||b.observations-a.observations||a.market.localeCompare(b.market));
 }
+
+
+export type ModelVersionValidation = {
+  modelVersion:string;
+  totalResolved:number;
+  trainCount:number;
+  testCount:number;
+  trainBrier:number|null;
+  testBrier:number|null;
+  testLogLoss:number|null;
+  testAccuracy:number|null;
+  eligible:boolean;
+};
+/**
+ * Compares recorded model versions using a chronological holdout within each
+ * version. The later 30% is never used in the earlier training-period metrics.
+ * This is an evaluation report only; it does not fit or modify any model.
+ */
+export function getModelVersionValidation(
+  records:Array<ForecastLedgerRecord & {kickoff:string;modelVersion?:string}>,
+  options:{trainFraction?:number;minimumTestSample?:number}={}
+):ModelVersionValidation[] {
+  const trainFraction=options.trainFraction??0.7;
+  const minimumTestSample=options.minimumTestSample??20;
+  if(!(trainFraction>0&&trainFraction<1))throw new RangeError("Proporção temporal inválida.");
+  if(!Number.isInteger(minimumTestSample)||minimumTestSample<1)throw new RangeError("Amostra mínima inválida.");
+  const groups=new Map<string,Array<ForecastLedgerRecord & {kickoff:string;modelVersion?:string}>>();
+  for(const record of records) {
+    if(typeof record.modelVersion!=="string"||!record.modelVersion.trim()||!Number.isFinite(Date.parse(record.kickoff)))continue;
+    const group=groups.get(record.modelVersion)??[];
+    group.push(record);
+    groups.set(record.modelVersion,group);
+  }
+  return [...groups.entries()].map(([modelVersion,items])=>{
+    const ordered=resolvedRecords(items).sort((a,b)=>Date.parse(a.kickoff)-Date.parse(b.kickoff));
+    const split=Math.floor(ordered.length*trainFraction);
+    const train=ordered.slice(0,split),test=ordered.slice(split);
+    const trainMetrics=calculateForecastMetrics(train),testMetrics=calculateForecastMetrics(test);
+    const testAccuracy=test.length?test.filter(record=>{
+      const prediction=([[ "home",record.home ],[ "draw",record.draw ],[ "away",record.away ]] as [ForecastOutcome,number][]).sort((a,b)=>b[1]-a[1])[0][0];
+      return prediction===record.result;
+    }).length/test.length:null;
+    return {
+      modelVersion,totalResolved:ordered.length,trainCount:train.length,testCount:test.length,
+      trainBrier:trainMetrics.brier,testBrier:testMetrics.brier,
+      testLogLoss:testMetrics.logLoss,testAccuracy,
+      eligible:test.length>=minimumTestSample
+    };
+  }).sort((a,b)=>{
+    if(a.eligible!==b.eligible)return a.eligible?-1:1;
+    if(a.testBrier===null)return 1;
+    if(b.testBrier===null)return -1;
+    return a.testBrier-b.testBrier;
+  });
+}
