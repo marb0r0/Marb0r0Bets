@@ -218,7 +218,7 @@ test("market calibration excludes unresolved markets and enforces sample size",(
  const resolved=resolveMarketOutcomes({"Over 2,5":{probability:.7},"BTTS — Sim":{probability:.6}},2,1);
  assert.equal(resolved["Over 2,5"].outcome,true);
  assert.equal(resolved["BTTS — Sim"].outcome,true);
- const records=Array.from({length:30},()=>({markets:{"Over 2,5":{probability:.7,outcome:true},"BTTS — Sim":{probability:.6}}}));
+ const records=Array.from({length:30},()=>({markets:{"Over 2,5":{probability:.71,outcome:true},"BTTS — Sim":{probability:.6}}}));
  const metrics=getMarketCalibrationMetrics(records,30);
  assert.equal(metrics.find(x=>x.market==="Over 2,5").eligible,true);
  assert.equal(metrics.some(x=>x.market==="BTTS — Sim"),false);
@@ -384,8 +384,8 @@ test("agent engine rejects invalid 1X2 probability distributions instead of norm
 
 test("market reliability bins are calculated independently and ignore unsettled or invalid records",()=>{
  const records=[
-  {markets:{"Over 2,5":{probability:.8,outcome:true},"BTTS — Sim":{probability:.2,outcome:false}}},
-  {markets:{"Over 2,5":{probability:.7,outcome:true},"BTTS — Sim":{probability:.3,outcome:true}}},
+  {markets:{"Over 2,5":{probability:.75,outcome:true},"BTTS — Sim":{probability:.21,outcome:false}}},
+  {markets:{"Over 2,5":{probability:.7,outcome:true},"BTTS — Sim":{probability:.23,outcome:true}}},
   {markets:{"Over 2,5":{probability:.75},"BTTS — Sim":{probability:1.2,outcome:true}}},
   {markets:{"Over 2,5":{probability:-.1,outcome:false}}}
  ];
@@ -394,8 +394,8 @@ test("market reliability bins are calculated independently and ignore unsettled 
  const btts=bins.find(x=>x.market==="BTTS — Sim");
  assert.equal(over.count,2);
  assert.equal(over.observedRate,1);
- assert.ok(Math.abs(over.meanConfidence-.75)<1e-10);
- assert.ok(Math.abs(over.brier-.0625)<1e-10);
+ assert.ok(Math.abs(over.meanConfidence-.73)<1e-10);
+ assert.ok(Math.abs(over.brier-.0733)<1e-10);
  assert.equal(btts.count,2);
  assert.equal(btts.observedRate,.5);
  assert.throws(()=>getMarketCalibrationBins(records,1),RangeError);
