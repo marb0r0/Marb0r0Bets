@@ -9,7 +9,8 @@ const nav:{label:Page;icon:any;group:string}[]=[
  {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
 ];
 function App(){
- const [page,setPage]=useState<Page>("Visão geral"),[mobile,setMobile]=useState(false),[query,setQuery]=useState(""),[dateOffset,setDateOffset]=useState(0),[slip,setSlip]=useState<SlipPick[]>([]),[stake,setStake]=useState(10);\n const requestSequence=useRef(0);
+ const [page,setPage]=useState<Page>("Visão geral"),[mobile,setMobile]=useState(false),[query,setQuery]=useState(""),[dateOffset,setDateOffset]=useState(0),[slip,setSlip]=useState<SlipPick[]>([]),[stake,setStake]=useState(10);
+ const requestSequence=useRef(0);
  const [board,setBoard]=useState<Board|null>(null),[loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false),[error,setError]=useState("");
  const [runs,setRuns]=useState(10000),[homeXg,setHomeXg]=useState(1.65),[awayXg,setAwayXg]=useState(1.05),[simResult,setSimResult]=useState<SimulationStats|null>(null);
  const refresh=async(force=false)=>{const sequence=++requestSequence.current,requestedOffset=dateOffset;force?setRefreshing(true):setLoading(true);setError("");try{const data=await loadBoard(requestedOffset,force);if(sequence===requestSequence.current)setBoard(data);}catch{if(sequence===requestSequence.current)setError("Não foi possível contactar a ESPN neste momento.");}finally{if(sequence===requestSequence.current){setLoading(false);setRefreshing(false);}}};
