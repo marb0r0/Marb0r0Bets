@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, estimateExpectedGoals } from "./football.ts";
+import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, estimateExpectedGoals, readOdds } from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 import { runMatchAgents } from "./agent-engine.ts";
 
@@ -308,4 +308,30 @@ test("agent engine withholds forecasts outside future pre-match window", () => {
     assert.equal(report.decision, "sem aposta");
     assert.ok(report.dataQuality.some(x => x.includes("pré-jogo futuro")));
   }
+});
+
+
+test("odds reader requires complete closing prices and never falls back to opening prices", () => {
+  const complete = {
+    moneyline: {
+      home: { open: { odds: "+110" }, close: { odds: "+120" } },
+      draw: { open: { odds: "+210" }, close: { odds: "+230" } },
+      away: { open: { odds: "+250" }, close: { odds: "+260" } }
+    }
+  };
+  const odds = readOdds(complete);
+  assert.ok(odds);
+  assert.equal(odds.home, 2.2);
+  assert.equal(odds.draw, 3.3);
+  assert.ok(Math.abs(odds.away - 3.6) < 1e-10);
+  assert.equal(readOdds({ moneyline: {
+    home: { open: { odds: "+120" } },
+    draw: { open: { odds: "+230" } },
+    away: { open: { odds: "+260" } }
+  }}), null);
+  assert.equal(readOdds({ moneyline: {
+    home: { close: { odds: "+120" } },
+    draw: { close: { odds: "+230" } },
+    away: { open: { odds: "+260" } }
+  }}), null);
 });

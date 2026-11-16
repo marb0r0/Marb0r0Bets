@@ -134,9 +134,10 @@ function americanToDecimal(raw:string|undefined):number|null{
   if(!raw)return null;const n=Number(raw.replace("+",""));if(!Number.isFinite(n)||n===0)return null;
   return n>0?1+n/100:1+100/Math.abs(n);
 }
-function readOdds(odds:AmericanOdds|undefined):MarketOdds{
+export function readOdds(odds:AmericanOdds|undefined):MarketOdds{
   const ml=odds?.moneyline;if(!ml)return null;
-  const pick=(v:AmericanSide|undefined)=>americanToDecimal(v?.close?.odds??v?.open?.odds);
+  // Opening prices can be stale; only a complete set of closing prices is eligible for value checks.
+  const pick=(v:AmericanSide|undefined)=>americanToDecimal(v?.close?.odds);
   const home=pick(ml.home),draw=pick(ml.draw),away=pick(ml.away);
   return home&&draw&&away?{home,draw,away}:null;
 }
