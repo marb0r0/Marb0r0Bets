@@ -5,12 +5,13 @@ import { AGENT_PHASES, AGENT_REGISTRY } from "./lib/agents";
 import { runAgentsForBoard } from "./lib/agent-engine";
 import { superviseForecast } from "./lib/supervisor";
 import { calculateForecastMetrics, getForecastCalibrationBins, getLeagueForecastMetrics, getMarketCalibrationMetrics, getTemporalValidation, isValidForecastDistribution, resolveForecastOutcome, resolveMarketOutcomes } from "./lib/calibration";
+import { exportHistoricalResults, importHistoricalResults, loadHistoricalResults, type StoredHistoricalResult } from "./lib/historical-ledger";
 
-type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual";
+type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico";
 type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
 const nav:{label:Page;icon:any;group:string}[]=[
  {label:"Visão geral",icon:LayoutDashboard,group:"WORKSPACE"},{label:"Centro de decisão",icon:Crosshair,group:"WORKSPACE"},
- {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
+ {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Histórico",icon:Database,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
 ];
 type ForecastRecord={id:string;match:string;league:string;kickoff:string;home:number;draw:number;away:number;result?:"home"|"draw"|"away";capturedAt?:string;modelVersion?:string;markets?:Record<string,{probability:number;outcome?:boolean}>};
 const FORECAST_KEY="marb0ro-bets:forecast-ledger:v1";
@@ -48,6 +49,7 @@ function App(){
     {page==="Scanner de valor"&&<Scanner rows={filteredRows} hasOdds={matches.some(m=>m.odds)}/>}
     {page==="Simulador"&&<section className="panel simulator"><div className="panel-head"><div><div className="eyebrow">MODELO DE PROBABILIDADE</div><h2>Simulador de resultados</h2><p>Distribuição Poisson/Dixon–Coles. Os parâmetros são estimativas do modelo, não xG observado da fonte.</p></div><span className="tag"><FlaskConical size={13}/> MONTE CARLO</span></div><div className="sim-grid"><div className="sim-controls"><label>Golos esperados estimados · casa <strong>{homeXg.toFixed(2)}</strong></label><input type="range" min="0.2" max="3.5" step=".05" value={homeXg} onChange={e=>{setHomeXg(+e.target.value);setSimResult(null)}}/><label>Golos esperados estimados · fora <strong>{awayXg.toFixed(2)}</strong></label><input type="range" min="0.2" max="3.5" step=".05" value={awayXg} onChange={e=>{setAwayXg(+e.target.value);setSimResult(null)}}/><label>Iterações</label><select value={runs} onChange={e=>setRuns(+e.target.value)}><option value={1000}>1.000 simulações</option><option value={10000}>10.000 simulações</option><option value={50000}>50.000 simulações</option><option value={100000}>100.000 simulações</option></select><button className="primary-btn full" onClick={()=>setSimResult(simulateMatch(homeXg,awayXg,runs))}><Zap size={16}/> Executar simulação</button></div><div className="sim-results"><div className="sim-placeholder">{simResult?<><div className="result-score">{(simResult.avgHomeGoals).toFixed(2)} <span>—</span> {(simResult.avgAwayGoals).toFixed(2)}</div><div className="result-caption">Média de golos · {simResult.simulations.toLocaleString("pt-PT")} iterações</div><div className="prob-row"><span>Vitória casa</span><b>{pct(simResult.homeWinPct)}</b></div><div className="prob-row"><span>Empate</span><b>{pct(simResult.drawPct)}</b></div><div className="prob-row"><span>Vitória fora</span><b>{pct(simResult.awayWinPct)}</b></div><div className="prob-row"><span>Mais de 2.5 golos</span><b>{pct(simResult.over25Pct)}</b></div><div className="prob-row"><span>Ambas marcam</span><b>{pct(simResult.bttsPct)}</b></div><div className="top-scores">{simResult.mostFrequentScores.slice(0,4).map(x=><span key={x.score}>{x.score} · {pct(x.pct)}</span>)}</div></>:<><div className="sim-icon"><FlaskConical size={26}/></div><h3>Pronto para simular</h3><p>Define os parâmetros e executa a simulação. Resultados gerados localmente com amostragem Poisson.</p></>}</div></div></div><div className="notice"><ShieldCheck size={16}/> O simulador é uma experiência estatística. Não prevê resultados certos nem recomenda apostas.</div></section>}
     {page==="Boletim virtual"&&<BetSlip picks={slip} setPicks={setSlip} stake={stake} setStake={setStake} setPage={setPage}/> }
+    {page==="Histórico"&&<HistoricalDatabase/>}
     {page==="Backtesting"&&<Backtesting records={forecastRecords}/>}
     {page==="Agentes IA"&&<Agents matches={matches} opportunities={opportunities} status={feedLabel} records={forecastRecords}/> }
    </div>
@@ -78,6 +80,57 @@ function Matches({matches,loading,status,refreshing,refresh,slip,togglePick}:{ma
 function OpportunityRows({rows}:{rows:ValueRow[]}){if(!rows.length)return <div className="empty">Sem sinais calculáveis: a fonte não publicou odds 1X2 ou o modelo não identificou edge positivo nesta amostra.</div>;return <div className="match-list">{rows.map((r,i)=><div className="match-row" key={r.match+r.market}><div className="league-mark">EV</div><div className="match-info"><b>{r.match}</b><small>{r.league} · {r.market}</small></div><div className="match-score"><b>{r.edge}</b><small>edge estimado</small></div><span className="edge">{r.odds}</span></div>)}</div>}
 function Scanner({rows,hasOdds}:{rows:ValueRow[];hasOdds:boolean}){return <section className="panel"><div className="panel-head"><div><div className="eyebrow">DETEÇÃO DE VALOR</div><h2>Scanner de oportunidades</h2><p>Compara a probabilidade Dixon–Coles independente com as odds publicadas.</p></div><span className="tag"><SlidersHorizontal size={14}/> 1X2</span></div><div className="table-wrap"><table><thead><tr><th>ENCONTRO</th><th>MERCADO</th><th>PROB. MODELO</th><th>ODD ESPN</th><th>EDGE</th><th>RISCO</th></tr></thead><tbody>{rows.map(r=><tr key={r.match+r.market}><td><b>{r.match}</b><small>{r.league}</small></td><td>{r.market}</td><td>{r.prob}</td><td>{r.odds}</td><td><span className="edge">{r.edge}</span></td><td><span className="risk">{r.risk}</span></td></tr>)}</tbody></table>{!rows.length&&<div className="empty">{hasOdds?"Não foi identificado edge positivo acima de 1,5% nos jogos com odds.":"A ESPN não publicou odds 1X2 para os jogos recebidos. O scanner não inventa cotações nem mostra oportunidades fictícias."}</div>}</div><div className="notice"><ShieldCheck size={16}/> Edge = probabilidade estimada × odd decimal − 1. A probabilidade é independente das odds usadas na comparação. Modelo ainda sem calibração histórica.</div></section>}
 function BetSlip({picks,setPicks,stake,setStake,setPage}:{picks:SlipPick[];setPicks:(v:SlipPick[]|((p:SlipPick[])=>SlipPick[]))=>void;stake:number;setStake:(v:number)=>void;setPage:(p:Page)=>void}){const total=picks.reduce((v,p)=>v*p.odds,1),valid=Number.isFinite(stake)&&stake>0;return <section className="panel betslip-panel"><div className="panel-head"><div><div className="eyebrow">SIMULAÇÃO · SEM DINHEIRO REAL</div><h2>Boletim virtual</h2><p>Seleciona mercados 1X2 no centro de jogos e testa cenários com uma stake fictícia.</p></div><span className="tag"><Ticket size={14}/> {picks.length} SELEÇÕES</span></div>{!picks.length?<div className="empty-state"><Ticket size={28}/><h3>O teu boletim está vazio</h3><p>Vai ao centro de jogos e escolhe uma odd 1X2 publicada pela ESPN para a adicionar ao boletim.</p><button className="primary-btn" onClick={()=>setPage("Centro de decisão")}>Explorar jogos <ArrowRight size={15}/></button></div>:<><div className="slip-picks">{picks.map(p=><div className="slip-pick" key={p.id}><div className="slip-pick-main"><b>{p.match}</b><small>{p.league} · {p.market}</small></div><strong>{p.odds.toFixed(2)}</strong><button className="slip-remove" onClick={()=>setPicks(current=>current.filter(x=>x.id!==p.id))} aria-label="Remover seleção"><X size={15}/></button></div>)}</div><div className="slip-controls"><label>Stake virtual (€)<input type="number" min="0.01" max="10000" step="0.5" value={stake} onChange={e=>setStake(Math.max(0,Number(e.target.value)))}/></label><div className="slip-total"><span>Odd combinada</span><b>{total.toFixed(2)}</b></div><div className="slip-total"><span>Retorno potencial</span><b>{valid?(stake*total).toFixed(2)+" €":"—"}</b></div><div className="slip-total"><span>Lucro potencial</span><b>{valid?(stake*(total-1)).toFixed(2)+" €":"—"}</b></div></div><div className="slip-actions"><button className="subtle-btn" onClick={()=>setPicks([])}>Limpar boletim</button><span>Simulação educativa · não é uma aposta real</span></div></>}<div className="notice"><ShieldCheck size={16}/> As odds são valores publicados pela fonte no momento da consulta e podem mudar. Retorno calculado matematicamente, não é uma previsão nem garantia de ganho.</div></section>}
+
+function HistoricalDatabase(){
+ const [records,setRecords]=useState<StoredHistoricalResult[]>(()=>typeof window==="undefined"?[]:loadHistoricalResults(window.localStorage));
+ const [json,setJson]=useState("");
+ const [message,setMessage]=useState("");
+ const [busy,setBusy]=useState(false);
+ const refresh=()=>setRecords(loadHistoricalResults(window.localStorage));
+ const handleImport=()=>{
+  setBusy(true);setMessage("");
+  try{const report=importHistoricalResults(window.localStorage,json);refresh();setJson("");setMessage(`Importação concluída: ${report.imported} novos, ${report.duplicates} duplicados, ${report.invalid} inválidos. Total: ${report.total}.`);}
+  catch(error){setMessage(error instanceof Error?error.message:"Não foi possível importar o histórico.");}
+  finally{setBusy(false);}
+ };
+ const handleFile=(event:React.ChangeEvent<HTMLInputElement>)=>{
+  const file=event.target.files?.[0];if(!file)return;
+  if(file.size>25_000_000){setMessage("O ficheiro excede o limite de 25 MB.");event.target.value="";return;}
+  const reader=new FileReader();
+  reader.onload=()=>{setJson(typeof reader.result==="string"?reader.result:"");setMessage("Ficheiro carregado. Confirma a importação para validar e guardar os resultados.");};
+  reader.onerror=()=>setMessage("Não foi possível ler o ficheiro selecionado.");
+  reader.readAsText(file);event.target.value="";
+ };
+ const handleExport=()=>{
+  try{const data=exportHistoricalResults(window.localStorage);const blob=new Blob([data],{type:"application/json"});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="marb0ro-historico-resultados.json";document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);setMessage(`Exportação preparada: ${records.length} resultados.`);}
+  catch{setMessage("Não foi possível exportar o histórico.");}
+ };
+ const byLeague=useMemo(()=>{const counts=new Map<string,number>();for(const row of records)counts.set(row.leagueId,(counts.get(row.leagueId)??0)+1);return [...counts.entries()].sort((a,b)=>b[1]-a[1]);},[records]);
+ return <section className="panel">
+  <div className="panel-head"><div><div className="eyebrow">BASE DE DADOS LOCAL · RESULTADOS CONFIRMADOS</div><h2>Gestão do histórico</h2><p>Importa resultados verificados para preparar as estimativas de força ofensiva e defensiva por equipa.</p></div><span className="tag"><Database size={13}/> {records.length.toLocaleString("pt-PT")} REGISTOS</span></div>
+  <div className="metric-grid">
+   <Metric icon={Database} label="Resultados guardados" value={records.length.toLocaleString("pt-PT")} change="Neste navegador" tone="blue"/>
+   <Metric icon={Target} label="Competições" value={String(byLeague.length)} change="Com histórico importado" tone="green"/>
+   <Metric icon={ShieldCheck} label="Capacidade máxima" value="50.000" change="Registos validados" tone="purple"/>
+   <Metric icon={Activity} label="Chave de armazenamento" value="v1" change="Histórico independente do backtesting" tone="blue"/>
+  </div>
+  <div className="history-actions">
+   <label className="history-file">Selecionar ficheiro JSON<input type="file" accept=".json,application/json" onChange={handleFile}/></label>
+   <button className="subtle-btn" onClick={handleExport} disabled={records.length===0}>Exportar histórico</button>
+   <button className="subtle-btn" onClick={refresh}>Atualizar contagem</button>
+  </div>
+  <div className="history-import">
+   <label htmlFor="historical-json">Importar JSON versionado</label>
+   <textarea id="historical-json" value={json} onChange={e=>setJson(e.target.value)} placeholder='Cola aqui o JSON exportado pela aplicação. O formato deve conter schema "marb0ro-historical-results/v1" e uma lista results.' rows={7}/>
+   <button className="primary-btn" onClick={handleImport} disabled={busy||!json.trim()}>Validar e importar resultados</button>
+  </div>
+  {message&&<div className="notice" role="status"><ShieldCheck size={16}/>{message}</div>}
+  <div className="panel-head"><div><div className="eyebrow">COBERTURA DO HISTÓRICO</div><h2>Resultados por competição</h2><p>Os registos são ordenados por volume. Uma amostra maior não garante, por si só, melhor previsão.</p></div></div>
+  {byLeague.length===0?<div className="empty-state"><Database size={28}/><h3>A base histórica está vazia</h3><p>Importa um ficheiro JSON validado. Não são criados resultados fictícios nem estimativas sem dados.</p></div>:<div className="table-wrap"><table><thead><tr><th>COMPETIÇÃO</th><th>RESULTADOS</th></tr></thead><tbody>{byLeague.map(([league,count])=><tr key={league}><td>{league}</td><td>{count.toLocaleString("pt-PT")}</td></tr>)}</tbody></table></div>}
+  <div className="notice"><ShieldCheck size={16}/> Privacidade e integridade: os dados ficam apenas neste navegador/dispositivo. A importação valida datas, marcadores, duplicados e versão do formato. Ainda não existe sincronização entre dispositivos nem recolha automática de históricos ESPN.</div>
+ </section>;
+}
+
 function Backtesting({records}:{records:ForecastRecord[]}){
  const metrics=calculateForecastMetrics(records),bins=getForecastCalibrationBins(records,5),leagues=getLeagueForecastMetrics(records),temporal=getTemporalValidation(records),marketMetrics=getMarketCalibrationMetrics(records);
  return <section className="panel"><div className="panel-head"><div><div className="eyebrow">VALIDAÇÃO HISTÓRICA · WALK-FORWARD</div><h2>Backtesting e calibração</h2><p>Previsões capturadas antes do jogo e avaliadas apenas após resultado final recebido da ESPN.</p></div><span className="tag">REGISTO LOCAL</span></div>
