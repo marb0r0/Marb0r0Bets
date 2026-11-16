@@ -122,48 +122,61 @@ export function estimateHistoricalTeamStrength(
     return emptyEstimate("Histórico individual das equipas insuficiente.", leagueMatches, homeMatches, awayMatches);
   }
 
-  // Fit attack and defensive-weakness ratings jointly. Each team's expected goals
-  // are adjusted for the quality of the opponents faced, not just raw averages.
-  const attacks = new Map<string, number>();
-  const defences = new Map<string, number>();
+  // Fit venue-specific attack and defensive-weakness ratings jointly:
+  // home-team home attack/defence and away-team away attack/defence.
+  // This avoids treating a team's home performance as interchangeable with away form.
+  const homeAttacks = new Map<string, number>();
+  const homeDefences = new Map<string, number>();
+  const awayAttacks = new Map<string, number>();
+  const awayDefences = new Map<string, number>();
   for (const team of teamCounts.keys()) {
-    attacks.set(team, 0);
-    defences.set(team, 0);
+    homeAttacks.set(team, 0);
+    homeDefences.set(team, 0);
+    awayAttacks.set(team, 0);
+    awayDefences.set(team, 0);
   }
-  const step = 0.055;
+  const step = 0.045;
   for (let iteration = 0; iteration < iterations; iteration++) {
-    const attackGradient = new Map<string, number>();
-    const defenceGradient = new Map<string, number>();
+    const homeAttackGradient = new Map<string, number>();
+    const homeDefenceGradient = new Map<string, number>();
+    const awayAttackGradient = new Map<string, number>();
+    const awayDefenceGradient = new Map<string, number>();
     for (const team of teamCounts.keys()) {
-      attackGradient.set(team, 0);
-      defenceGradient.set(team, 0);
+      homeAttackGradient.set(team, 0);
+      homeDefenceGradient.set(team, 0);
+      awayAttackGradient.set(team, 0);
+      awayDefenceGradient.set(team, 0);
     }
     for (const { row, weight } of weighted) {
-      const homeAttack = attacks.get(row.home) ?? 0;
-      const awayAttack = attacks.get(row.away) ?? 0;
-      const homeDefence = defences.get(row.home) ?? 0;
-      const awayDefence = defences.get(row.away) ?? 0;
+      const homeAttack = homeAttacks.get(row.home) ?? 0;
+      const awayDefence = awayDefences.get(row.away) ?? 0;
+      const awayAttack = awayAttacks.get(row.away) ?? 0;
+      const homeDefence = homeDefences.get(row.home) ?? 0;
       const expectedHome = leagueHomeAverage * Math.exp(Math.max(-2, Math.min(2, homeAttack + awayDefence)));
       const expectedAway = leagueAwayAverage * Math.exp(Math.max(-2, Math.min(2, awayAttack + homeDefence)));
       const homeError = (expectedHome - row.homeGoals) * weight / weightTotal;
       const awayError = (expectedAway - row.awayGoals) * weight / weightTotal;
-      attackGradient.set(row.home, (attackGradient.get(row.home) ?? 0) + homeError);
-      defenceGradient.set(row.away, (defenceGradient.get(row.away) ?? 0) + homeError);
-      attackGradient.set(row.away, (attackGradient.get(row.away) ?? 0) + awayError);
-      defenceGradient.set(row.home, (defenceGradient.get(row.home) ?? 0) + awayError);
+      homeAttackGradient.set(row.home, (homeAttackGradient.get(row.home) ?? 0) + homeError);
+      awayDefenceGradient.set(row.away, (awayDefenceGradient.get(row.away) ?? 0) + homeError);
+      awayAttackGradient.set(row.away, (awayAttackGradient.get(row.away) ?? 0) + awayError);
+      homeDefenceGradient.set(row.home, (homeDefenceGradient.get(row.home) ?? 0) + awayError);
     }
     for (const team of teamCounts.keys()) {
-      const attack = attacks.get(team) ?? 0;
-      const defence = defences.get(team) ?? 0;
-      attacks.set(team, Math.max(-1.25, Math.min(1.25, attack - step * ((attackGradient.get(team) ?? 0) + ridge * attack))));
-      defences.set(team, Math.max(-1.25, Math.min(1.25, defence - step * ((defenceGradient.get(team) ?? 0) + ridge * defence))));
+      const ha = homeAttacks.get(team) ?? 0;
+      const hd = homeDefences.get(team) ?? 0;
+      const aa = awayAttacks.get(team) ?? 0;
+      const ad = awayDefences.get(team) ?? 0;
+      homeAttacks.set(team, Math.max(-1.25, Math.min(1.25, ha - step * ((homeAttackGradient.get(team) ?? 0) + ridge * ha))));
+      homeDefences.set(team, Math.max(-1.25, Math.min(1.25, hd - step * ((homeDefenceGradient.get(team) ?? 0) + ridge * hd))));
+      awayAttacks.set(team, Math.max(-1.25, Math.min(1.25, aa - step * ((awayAttackGradient.get(team) ?? 0) + ridge * aa))));
+      awayDefences.set(team, Math.max(-1.25, Math.min(1.25, ad - step * ((awayDefenceGradient.get(team) ?? 0) + ridge * ad))));
     }
   }
 
-  const homeAttack = Math.exp(attacks.get(fixture.home) ?? 0);
-  const homeDefence = Math.exp(defences.get(fixture.home) ?? 0);
-  const awayAttack = Math.exp(attacks.get(fixture.away) ?? 0);
-  const awayDefence = Math.exp(defences.get(fixture.away) ?? 0);
+  const homeAttack = Math.exp(homeAttacks.get(fixture.home) ?? 0);
+  const homeDefence = Math.exp(homeDefences.get(fixture.home) ?? 0);
+  const awayAttack = Math.exp(awayAttacks.get(fixture.away) ?? 0);
+  const awayDefence = Math.exp(awayDefences.get(fixture.away) ?? 0);
   const homeXg = leagueHomeAverage * homeAttack * awayDefence;
   const awayXg = leagueAwayAverage * awayAttack * homeDefence;
 
