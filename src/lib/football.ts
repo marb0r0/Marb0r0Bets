@@ -1,3 +1,6 @@
+import { estimateHistoricalTeamStrength, type HistoricalMatchResult } from "./team-strength";
+import { loadHistoricalResults } from "./historical-ledger";
+
 export type Phase = "pre" | "in" | "post";
 export type MarketOdds = { home: number; draw: number; away: number } | null;
 export type MarketProbability = { name: string; probability: number; group: string };
@@ -7,6 +10,7 @@ export type MatchView = {
   formHome: string; formAway: string; model: { home: number; draw: number; away: number; over25: number; btts: number };
   modelRaw: { home: number; draw: number; away: number }; markets: MarketProbability[]; homeXg: number; awayXg: number;
   odds: MarketOdds; book: string | null;
+  modelSource: "recent-form" | "historical-strength"; historicalMatches: number;
 };
 export type Board = {
   generatedAt: string; matches: MatchView[]; source: string;
@@ -130,6 +134,38 @@ function modelFor(formHome:string,formAway:string){
   const matrix=scoreMatrix(homeXg,awayXg),result=summarize(matrix);
   return {homeXg,awayXg,markets:calculateMarketProbabilities(matrix),modelRaw:{home:result.home,draw:result.draw,away:result.away},model:{...result}};
 }
+export function applyHistoricalStrengthToMatch(match: MatchView, records: HistoricalMatchResult[]): MatchView {
+  if (match.phase !== "pre" || !Array.isArray(records) || records.length === 0) {
+    return { ...match, modelSource: "recent-form", historicalMatches: 0 };
+  }
+  const estimate = estimateHistoricalTeamStrength(records, {
+    leagueId: match.leagueId, kickoff: match.kickoff, home: match.home, away: match.away
+  });
+  if (!estimate.eligible || estimate.homeXg === null || estimate.awayXg === null) {
+    return { ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches };
+  }
+  const matrix = scoreMatrix(estimate.homeXg, estimate.awayXg);
+  const result = summarize(matrix);
+  return {
+    ...match,
+    homeXg: estimate.homeXg,
+    awayXg: estimate.awayXg,
+    modelRaw: { home: result.home, draw: result.draw, away: result.away },
+    model: { ...result },
+    markets: calculateMarketProbabilities(matrix),
+    modelSource: "historical-strength",
+    historicalMatches: estimate.leagueMatches
+  };
+}
+
+function readHistoricalForecastResults(): ReturnType<typeof loadHistoricalResults> {
+  try {
+    return typeof window === "undefined" ? [] : loadHistoricalResults(window.localStorage);
+  } catch {
+    return [];
+  }
+}
+
 function americanToDecimal(raw:string|undefined):number|null{
   if(!raw)return null;const n=Number(raw.replace("+",""));if(!Number.isFinite(n)||n===0)return null;
   return n>0?1+n/100:1+100/Math.abs(n);
@@ -141,7 +177,7 @@ export function readOdds(odds:AmericanOdds|undefined):MarketOdds{
   const home=pick(ml.home),draw=pick(ml.draw),away=pick(ml.away);
   return home&&draw&&away?{home,draw,away}:null;
 }
-function mapEvent(event:EspnEvent,competition:Competition):MatchView|null{
+function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatchResult[]):MatchView|null{
   const comp=event.competitions?.[0],sides=comp?.competitors??[];
   const home=sides.find(x=>x.homeAway==="home")??sides[0],away=sides.find(x=>x.homeAway==="away")??sides[1];
   if(!home||!away)return null;
@@ -149,39 +185,45 @@ function mapEvent(event:EspnEvent,competition:Competition):MatchView|null{
   const phase:Phase=state==="in"?"in":state==="post"?"post":"pre";
   const model=modelFor(home.form??"",away.form??"");
   const hs=home.score==null||home.score===""?null:Number(home.score),as=away.score==null||away.score===""?null:Number(away.score);
-  return {id:String(event.id??competition.id+"-"+home.team?.abbreviation+"-"+away.team?.abbreviation),
+  const mapped: MatchView = {id:String(event.id??competition.id+"-"+home.team?.abbreviation+"-"+away.team?.abbreviation),
     league:competition.name,leagueId:competition.id,home:home.team?.displayName??"Casa",away:away.team?.displayName??"Fora",
     kickoff:event.date??"",phase,detail:status?.shortDetail??status?.detail??"",
     homeScore:Number.isFinite(hs)?hs:null,awayScore:Number.isFinite(as)?as:null,
-    formHome:home.form??"",formAway:away.form??"",...model,odds:readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null};
+    formHome:home.form??"",formAway:away.form??"",...model,odds:readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null,
+    modelSource:"recent-form",historicalMatches:0};
+  return applyHistoricalStrengthToMatch(mapped, history);
 }
 function dateKey(offset:number){const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Lisbon",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));const d=new Date(Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day)+offset));return d.getUTCFullYear()+String(d.getUTCMonth()+1).padStart(2,"0")+String(d.getUTCDate()).padStart(2,"0");}
-async function fetchOne(competition:Competition,date:string):Promise<{matches:MatchView[];ok:boolean}>{
+async function fetchOne(competition:Competition,date:string,history:HistoricalMatchResult[]):Promise<{matches:MatchView[];ok:boolean}>{
   try{
     const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${competition.id}/scoreboard?dates=${date}`;
     const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(9000)});
     if(!response.ok)return {matches:[],ok:false};
     const payload=await response.json() as EspnScoreboard;
-    return {matches:(payload.events??[]).map(e=>mapEvent(e,competition)).filter((m):m is MatchView=>Boolean(m)),ok:true};
+    return {matches:(payload.events??[]).map(e=>mapEvent(e,competition,history)).filter((m):m is MatchView=>Boolean(m)),ok:true};
   }catch{return {matches:[],ok:false};}
 }
 export async function loadBoard(offset=0,force=false):Promise<Board>{
-  const date=dateKey(offset),hit=cache.get(date);
+  const date=dateKey(offset);
+  const history=readHistoricalForecastResults();
+  const historyFingerprint=history.reduce((hash,row)=>{const value=`${row.id}:${row.homeGoals}:${row.awayGoals}`;for(let i=0;i<value.length;i++)hash=Math.imul(hash^value.charCodeAt(i),16777619)>>>0;return hash;},2166136261).toString(36)+":"+history.length;
+  const cacheKey=date+":"+historyFingerprint;
+  const hit=cache.get(cacheKey);
   if(!force&&hit&&hit.expires>Date.now())return {...hit.board,fromCache:true};
-  const pending=inflight.get(date);if(pending&&!force)return pending;
+  const pending=inflight.get(cacheKey);if(pending&&!force)return pending;
   const request=(async()=>{
     let next=0;const results=new Array<Awaited<ReturnType<typeof fetchOne>>>(COMPETITIONS.length);
-    const worker=async()=>{while(next<COMPETITIONS.length){const i=next++;results[i]=await fetchOne(COMPETITIONS[i],date);}};
+    const worker=async()=>{while(next<COMPETITIONS.length){const i=next++;results[i]=await fetchOne(COMPETITIONS[i],date,history);}};
     await Promise.all(Array.from({length:5},worker));
     const matches=results.flatMap(x=>x.matches).sort((a,b)=>{
       const rank=(p:Phase)=>p==="in"?0:p==="pre"?1:2;return rank(a.phase)-rank(b.phase)||a.kickoff.localeCompare(b.kickoff);
     });
     const failedLeagues=results.flatMap((x,i)=>x.ok?[]:[COMPETITIONS[i].name]);
     const feedStatus:Board["feedStatus"]=failedLeagues.length===COMPETITIONS.length?"unavailable":failedLeagues.length?"partial":matches.length?"available":"empty";
-    const board:Board={generatedAt:new Date().toISOString(),matches,source:"ESPN public scoreboard · Dixon–Coles/Poisson · previsões independentes do mercado",feedStatus,failedLeagues,fromCache:false};
-    cache.set(date,{expires:Date.now()+(matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL),board});return board;
-  })().finally(()=>{inflight.delete(date);});
-  inflight.set(date,request);
+    const board:Board={generatedAt:new Date().toISOString(),matches,source:"ESPN public scoreboard · Poisson/Dixon–Coles · histórico por equipa quando elegível",feedStatus,failedLeagues,fromCache:false};
+    cache.set(cacheKey,{expires:Date.now()+(matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL),board});return board;
+  })().finally(()=>{inflight.delete(cacheKey);});
+  inflight.set(cacheKey,request);
   return request;
 }
 export function simulateMatch(homeXg:number,awayXg:number,runs=10000):SimulationStats{

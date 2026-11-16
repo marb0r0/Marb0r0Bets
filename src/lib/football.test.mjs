@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, estimateExpectedGoals, readOdds } from "./football.ts";
+import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, estimateExpectedGoals, readOdds, applyHistoricalStrengthToMatch } from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 import { runMatchAgents } from "./agent-engine.ts";
 
@@ -399,4 +399,36 @@ test("market reliability bins are calculated independently and ignore unsettled 
  assert.equal(btts.count,2);
  assert.equal(btts.observedRate,.5);
  assert.throws(()=>getMarketCalibrationBins(records,1),RangeError);
+});
+
+
+test("historical strength replaces match xG and markets only with sufficient prior same-league results", () => {
+  const history = [
+    { leagueId:"L", kickoff:"2026-01-01", home:"Casa A", away:"Rival 1", homeGoals:3, awayGoals:0 },
+    { leagueId:"L", kickoff:"2026-01-02", home:"Rival 2", away:"Fora B", homeGoals:1, awayGoals:2 },
+    { leagueId:"L", kickoff:"2026-01-03", home:"Casa A", away:"Rival 3", homeGoals:2, awayGoals:0 },
+    { leagueId:"L", kickoff:"2026-01-04", home:"Rival 4", away:"Fora B", homeGoals:0, awayGoals:1 },
+    { leagueId:"L", kickoff:"2026-01-05", home:"Casa A", away:"Rival 5", homeGoals:2, awayGoals:1 },
+    { leagueId:"L", kickoff:"2026-01-06", home:"Rival 6", away:"Fora B", homeGoals:2, awayGoals:2 },
+    { leagueId:"L", kickoff:"2026-01-07", home:"Rival 7", away:"Rival 8", homeGoals:1, awayGoals:1 },
+    { leagueId:"L", kickoff:"2026-01-08", home:"Rival 9", away:"Rival 10", homeGoals:0, awayGoals:1 }
+  ];
+  const match = {
+    id:"fixture", league:"Liga", leagueId:"L", home:"Casa A", away:"Fora B", kickoff:"2026-01-10T18:00:00Z",
+    phase:"pre", detail:"", homeScore:null, awayScore:null, formHome:"WWD", formAway:"LLD",
+    homeXg:1.4, awayXg:1.1, model:{home:.5,draw:.25,away:.25,over25:.4,btts:.5},
+    modelRaw:{home:.5,draw:.25,away:.25}, markets:calculateMarketProbabilities(scoreMatrix(1.4,1.1)), odds:null, book:null,
+    modelSource:"recent-form", historicalMatches:0
+  };
+  const historical = applyHistoricalStrengthToMatch(match, history);
+  assert.equal(historical.modelSource, "historical-strength");
+  assert.equal(historical.historicalMatches, 8);
+  assert.notEqual(historical.homeXg, match.homeXg);
+  assert.equal(historical.markets.length, match.markets.length);
+  assert.ok(Math.abs(historical.modelRaw.home + historical.modelRaw.draw + historical.modelRaw.away - 1) < 1e-10);
+  const insufficient = applyHistoricalStrengthToMatch(match, history.slice(0, 5));
+  assert.equal(insufficient.modelSource, "recent-form");
+  assert.deepEqual(insufficient.modelRaw, match.modelRaw);
+  const live = applyHistoricalStrengthToMatch({...match, phase:"in"}, history);
+  assert.equal(live.modelSource, "recent-form");
 });
