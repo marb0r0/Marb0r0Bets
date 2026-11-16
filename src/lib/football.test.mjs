@@ -437,6 +437,23 @@ test("market reliability bins are calculated independently and ignore unsettled 
 });
 
 
+test("historical strength uses the opponent-adjusted, time-weighted estimator", () => {
+  const history = [
+    { leagueId:"L", kickoff:"2026-01-01", home:"Casa A", away:"Rival 1", homeGoals:3, awayGoals:0 },
+    { leagueId:"L", kickoff:"2026-01-02", home:"Rival 2", away:"Fora B", homeGoals:1, awayGoals:2 },
+    { leagueId:"L", kickoff:"2026-01-03", home:"Casa A", away:"Rival 3", homeGoals:2, awayGoals:0 },
+    { leagueId:"L", kickoff:"2026-01-04", home:"Rival 4", away:"Fora B", homeGoals:0, awayGoals:1 },
+    { leagueId:"L", kickoff:"2026-01-05", home:"Casa A", away:"Rival 5", homeGoals:2, awayGoals:1 },
+    { leagueId:"L", kickoff:"2026-01-06", home:"Rival 6", away:"Fora B", homeGoals:2, awayGoals:2 },
+    { leagueId:"L", kickoff:"2026-01-07", home:"Rival 7", away:"Rival 8", homeGoals:1, awayGoals:1 },
+    { leagueId:"L", kickoff:"2026-01-08", home:"Rival 9", away:"Rival 10", homeGoals:0, awayGoals:1 }
+  ];
+  const estimate = estimateHistoricalTeamStrength(history, { leagueId:"L", kickoff:"2026-01-10", home:"Casa A", away:"Fora B" });
+  assert.equal(estimate.eligible, true);
+  assert.ok(estimate.homeXg > 0 && estimate.awayXg > 0);
+  assert.ok(estimate.homeAttack > 0 && estimate.awayAttack > 0);
+});
+
 test("historical strength replaces match xG and markets only with sufficient prior same-league results", () => {
   const history = [
     { leagueId:"L", kickoff:"2026-01-01", home:"Casa A", away:"Rival 1", homeGoals:3, awayGoals:0 },
