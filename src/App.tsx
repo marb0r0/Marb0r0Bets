@@ -98,6 +98,7 @@ function Agents({matches,opportunities,status}:{matches:MatchView[];opportunitie
    <Metric icon={ShieldCheck} label="Execuções de módulos" value={String(activeCount)} change={`${reports.length} jogos pré-jogo analisados`} tone="blue"/>
   </div>
   <div className="notice"><ShieldCheck size={16}/> Execução real: os módulos de forma, golos, mercado e risco são executados por jogo quando existem dados. Os restantes especialistas ficam em espera quando faltam escalações, lesões, tática ou estatísticas live. Os 120 continuam a ser o catálogo completo, não 120 processos autónomos.</div>
+  <AgentMatchReports matches={matches}/>
   <div className="match-toolbar">
    <div className="match-tabs">{AGENT_PHASES.map(phase=><button key={phase.id} className={"match-tab "+(selectedPhase===phase.id?"active":"")} onClick={()=>setSelectedPhase(phase.id)}>{phase.name}<span>{AGENT_REGISTRY.filter(a=>a.phase===phase.id).length}</span></button>)}<button className={"match-tab "+(selectedPhase==="all"?"active":"")} onClick={()=>setSelectedPhase("all")}>Todas<span>{AGENT_REGISTRY.length}</span></button></div>
    <label className="league-filter"><span>PROCURAR ESPECIALISTA</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Ex.: xG, odds, lesões…"/></label>
