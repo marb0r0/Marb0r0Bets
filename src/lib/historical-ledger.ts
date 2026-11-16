@@ -1,0 +1,148 @@
+import type { HistoricalMatchResult } from "./team-strength";
+
+export const HISTORICAL_RESULTS_KEY = "marb0ro-bets:historical-results:v1";
+export const HISTORICAL_RESULTS_SCHEMA = "marb0ro-historical-results/v1";
+export const MAX_HISTORICAL_RESULTS = 50000;
+
+export type StoredHistoricalResult = HistoricalMatchResult & { id: string; source?: string };
+export type HistoricalImportReport = {
+  imported: number;
+  duplicates: number;
+  invalid: number;
+  total: number;
+};
+
+export interface KeyValueStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+type ExportPayload = {
+  schema: typeof HISTORICAL_RESULTS_SCHEMA;
+  exportedAt: string;
+  results: StoredHistoricalResult[];
+};
+
+function cleanText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value.trim().replace(/\\s+/g, " ");
+  return cleaned.length > 0 && cleaned.length <= 120 ? cleaned : null;
+}
+
+function canonical(value: string): string {
+  return value.normalize("NFKC").trim().toLocaleLowerCase("en");
+}
+
+export function historicalResultId(row: HistoricalMatchResult): string {
+  return [
+    row.leagueId, new Date(row.kickoff).toISOString(),
+    row.home, row.away
+  ].map(canonical).join("::");
+}
+
+export function validateHistoricalResult(value: unknown): StoredHistoricalResult | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Record<string, unknown>;
+  const leagueId = cleanText(row.leagueId);
+  const kickoff = typeof row.kickoff === "string" ? row.kickoff : "";
+  const home = cleanText(row.home);
+  const away = cleanText(row.away);
+  const homeGoals = row.homeGoals;
+  const awayGoals = row.awayGoals;
+  if (!leagueId || !home || !away || canonical(home) === canonical(away)
+    || !Number.isFinite(Date.parse(kickoff))
+    || !Number.isInteger(homeGoals) || (homeGoals as number) < 0 || (homeGoals as number) > 30
+    || !Number.isInteger(awayGoals) || (awayGoals as number) < 0 || (awayGoals as number) > 30) return null;
+  const normalizedKickoff = new Date(kickoff).toISOString();
+  const base: HistoricalMatchResult = { leagueId, kickoff: normalizedKickoff, home, away, homeGoals: homeGoals as number, awayGoals: awayGoals as number };
+  const suppliedId = typeof row.id === "string" && row.id.length <= 500 ? row.id : "";
+  const source = cleanText(row.source) ?? undefined;
+  return { ...base, id: suppliedId || historicalResultId(base), ...(source ? { source } : {}) };
+}
+
+export function normalizeHistoricalResults(values: unknown): { results: StoredHistoricalResult[]; invalid: number; duplicates: number } {
+  if (!Array.isArray(values)) return { results: [], invalid: 1, duplicates: 0 };
+  const results: StoredHistoricalResult[] = [];
+  const seen = new Set<string>();
+  let invalid = 0;
+  let duplicates = 0;
+  for (const value of values) {
+    const row = validateHistoricalResult(value);
+    if (!row) { invalid++; continue; }
+    const id = historicalResultId(row);
+    if (seen.has(id)) { duplicates++; continue; }
+    seen.add(id);
+    results.push({ ...row, id });
+    if (results.length >= MAX_HISTORICAL_RESULTS) break;
+  }
+  return { results, invalid, duplicates };
+}
+
+export function loadHistoricalResults(storage: KeyValueStorage): StoredHistoricalResult[] {
+  try {
+    const raw = storage.getItem(HISTORICAL_RESULTS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    const values = Array.isArray(parsed) ? parsed
+      : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).results)
+        ? (parsed as { results: unknown[] }).results : [];
+    return normalizeHistoricalResults(values).results;
+  } catch {
+    return [];
+  }
+}
+
+export function saveHistoricalResults(storage: KeyValueStorage, values: unknown): StoredHistoricalResult[] {
+  const normalized = normalizeHistoricalResults(values);
+  storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(normalized.results));
+  return normalized.results;
+}
+
+export function mergeHistoricalResults(
+  storage: KeyValueStorage,
+  incoming: unknown
+): HistoricalImportReport {
+  const existing = loadHistoricalResults(storage);
+  const normalized = normalizeHistoricalResults(incoming);
+  const merged = [...existing];
+  const seen = new Set(existing.map(historicalResultId));
+  let imported = 0;
+  let duplicates = normalized.duplicates;
+  for (const row of normalized.results) {
+    const id = historicalResultId(row);
+    if (seen.has(id)) { duplicates++; continue; }
+    seen.add(id);
+    merged.push(row);
+    imported++;
+  }
+  if (merged.length > MAX_HISTORICAL_RESULTS) {
+    const overflow = merged.length - MAX_HISTORICAL_RESULTS;
+    merged.splice(0, overflow);
+  }
+  storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(merged));
+  return { imported, duplicates, invalid: normalized.invalid, total: merged.length };
+}
+
+export function exportHistoricalResults(storage: KeyValueStorage): string {
+  const payload: ExportPayload = {
+    schema: HISTORICAL_RESULTS_SCHEMA,
+    exportedAt: new Date().toISOString(),
+    results: loadHistoricalResults(storage)
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function importHistoricalResults(storage: KeyValueStorage, json: string): HistoricalImportReport {
+  if (typeof json !== "string" || json.length > 25_000_000) {
+    throw new RangeError("Ficheiro histórico demasiado grande ou inválido.");
+  }
+  let parsed: unknown;
+  try { parsed = JSON.parse(json); }
+  catch { throw new TypeError("O ficheiro não contém JSON válido."); }
+  if (!parsed || typeof parsed !== "object") throw new TypeError("Formato de histórico inválido.");
+  const payload = parsed as Record<string, unknown>;
+  if (payload.schema !== HISTORICAL_RESULTS_SCHEMA || !Array.isArray(payload.results)) {
+    throw new TypeError("Versão ou estrutura do histórico não suportada.");
+  }
+  return mergeHistoricalResults(storage, payload.results);
+}
