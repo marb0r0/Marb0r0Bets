@@ -8,7 +8,7 @@ import { calculateForecastMetrics, getForecastCalibrationBins, getLeagueForecast
 import { exportHistoricalResults, importHistoricalResults, loadHistoricalResults, type StoredHistoricalResult } from "./lib/historical-ledger";
 import { syncEspnHistoricalResults } from "./lib/historical-sync";
 import { buildHistoricalTeamTable } from "./lib/historical-team-stats";
-import { fetchCompetitionTeams, fetchTeamSquad, type CompetitionTeam, type SquadPlayer } from "./lib/team-data";
+import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, type CompetitionTeam, type CompetitionStanding, type SquadPlayer } from "./lib/team-data";
 
 type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico" | "Competições e Equipas";
 type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
@@ -88,6 +88,9 @@ function BetSlip({picks,setPicks,stake,setStake,setPage}:{picks:SlipPick[];setPi
 function TeamHub(){
  const [leagueId,setLeagueId]=useState<string>("por.1");
  const [teams,setTeams]=useState<CompetitionTeam[]>([]);
+ const [standings,setStandings]=useState<CompetitionStanding[]>([]);
+ const [standingsSeason,setStandingsSeason]=useState<string|null>(null);
+ const [loadingStandings,setLoadingStandings]=useState(false);
  const [teamId,setTeamId]=useState("");
  const [squad,setSquad]=useState<SquadPlayer[]>([]);
  const [loadingTeams,setLoadingTeams]=useState(false);
@@ -103,6 +106,8 @@ function TeamHub(){
   let active=true;
   setLoadingTeams(true);setError("");setTeams([]);setTeamId("");setSquad([]);
   fetchCompetitionTeams(leagueId).then(result=>{if(!active)return;setTeams(result.items);if(result.warning)setError(result.warning);}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar as equipas.");}).finally(()=>{if(active)setLoadingTeams(false);});
+  setLoadingStandings(true);setStandings([]);setStandingsSeason(null);
+  fetchCompetitionStandings(leagueId).then(result=>{if(!active)return;setStandings(result.items);setStandingsSeason(result.season);if(result.warning)setError(current=>current||result.warning||"");}).catch(e=>{if(active)setError(current=>current|| (e instanceof Error?e.message:"Não foi possível carregar a classificação oficial."));}).finally(()=>{if(active)setLoadingStandings(false);});
   return()=>{active=false;};
  },[leagueId]);
  useEffect(()=>{
@@ -135,6 +140,9 @@ function TeamHub(){
    </select>
   </div>
   {error&&<div className="notice"><ShieldCheck size={16}/>{error} A cobertura depende da competição e dos dados publicados pela fonte.</div>}
+  <div className="inner"><div className="panel-head"><div><div className="eyebrow">TABELA OFICIAL · ESPN</div><h2>Classificação do campeonato {standingsSeason?"· "+standingsSeason:""}</h2><p>Todos os indicadores publicados pela ESPN para esta competição. Seleciona uma equipa na tabela para abrir a ficha e o plantel.</p></div><span className="tag">{loadingStandings?"A CARREGAR":standings.length+" EQUIPAS"}</span></div>
+   {loadingStandings?<div className="empty-state">A carregar classificação oficial…</div>:standings.length?<div className="table-wrap"><table><thead><tr><th>EQUIPA</th>{[...new Set(standings.flatMap(row=>Object.keys(row.stats)))].map(key=><th key={key}>{key.replace(/([A-Z])/g," $1").replace(/_/g," ").toUpperCase()}</th>)}</tr></thead><tbody>{standings.map(row=><tr key={row.group+"-"+row.teamId}><td><button className="subtle-btn" onClick={()=>setTeamId(row.teamId)}>{row.teamName}</button></td>{[...new Set(standings.flatMap(item=>Object.keys(item.stats)))].map(key=><td key={key}>{row.stats[key]??"—"}</td>)}</tr>)}</tbody></table></div>:<div className="empty-state"><Trophy size={25}/><h3>Classificação oficial indisponível</h3><p>A ESPN não publicou a tabela para esta competição ou não suporta esta época. A tabela histórica local aparece abaixo quando há resultados importados.</p></div>}
+  </div>
   {table.length>0&&<div className="inner"><div className="panel-head"><div><div className="eyebrow">CLASSIFICAÇÃO HISTÓRICA</div><h2>Tabela do campeonato</h2><p>Ordenação por pontos, diferença de golos e golos marcados. Apenas resultados importados/confirmados.</p></div><span className="tag">{table.length} EQUIPAS</span></div><div className="table-wrap"><table><thead><tr><th>#</th><th>EQUIPA</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GM</th><th>GS</th><th>DG</th><th>PTS</th><th>GM/J</th><th>GS/J</th><th>CS</th><th>SM</th></tr></thead><tbody>{table.map((row,index)=><tr key={row.team}><td>{index+1}</td><td><b>{row.team}</b></td><td>{row.played}</td><td>{row.wins}</td><td>{row.draws}</td><td>{row.losses}</td><td>{row.goalsFor}</td><td>{row.goalsAgainst}</td><td>{row.goalDifference>0?"+"+row.goalDifference:row.goalDifference}</td><td><b>{row.points}</b></td><td>{row.goalsForPerMatch.toFixed(2)}</td><td>{row.goalsAgainstPerMatch.toFixed(2)}</td><td>{row.cleanSheets}</td><td>{row.failedToScore}</td></tr>)}</tbody></table></div></div>}{selectedTeam&&<div className="inner">
    <div className="panel-head">
     <div style={{display:"flex",alignItems:"center",gap:14}}>
