@@ -10,7 +10,7 @@ import {
 function memoryStorage() {
   const values = new Map();
   return {
-    getItem(key: string) { return values.get(key) ?? null; },
+    getItem(key) { return values.get(key) ?? null; },
     setItem(key: string, value: string) { values.set(key, value); }
   };
 }
