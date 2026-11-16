@@ -6,6 +6,7 @@ import { runAgentsForBoard } from "./lib/agent-engine";
 import { superviseForecast } from "./lib/supervisor";
 import { calculateForecastMetrics, getForecastCalibrationBins, getLeagueForecastMetrics, getMarketCalibrationMetrics, getTemporalValidation, isValidForecastDistribution, resolveForecastOutcome, resolveMarketOutcomes } from "./lib/calibration";
 import { exportHistoricalResults, importHistoricalResults, loadHistoricalResults, type StoredHistoricalResult } from "./lib/historical-ledger";
+import { syncEspnHistoricalResults } from "./lib/historical-sync";
 
 type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico";
 type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
@@ -86,7 +87,16 @@ function HistoricalDatabase(){
  const [json,setJson]=useState("");
  const [message,setMessage]=useState("");
  const [busy,setBusy]=useState(false);
+ const [syncLeague,setSyncLeague]=useState<string>("por.1");
+ const [syncEnd,setSyncEnd]=useState(()=>new Date().toISOString().slice(0,10));
+ const [syncStart,setSyncStart]=useState(()=>new Date(Date.now()-6*86400000).toISOString().slice(0,10));
  const refresh=()=>setRecords(loadHistoricalResults(window.localStorage));
+ const handleSync=async()=>{
+  setBusy(true);setMessage("");
+  try{const report=await syncEspnHistoricalResults(window.localStorage,syncLeague,syncStart,syncEnd);refresh();setMessage("ESPN: "+report.imported+" novos resultados, "+report.duplicates+" duplicados, "+report.successfulDays+"/"+report.requestedDays+" dias consultados com sucesso, "+report.failedDays.length+" dias falhados. Total guardado: "+report.total+".");}
+  catch(error){setMessage(error instanceof Error?error.message:"Não foi possível sincronizar resultados ESPN.");}
+  finally{setBusy(false);}
+ };
  const handleImport=()=>{
   setBusy(true);setMessage("");
   try{const report=importHistoricalResults(window.localStorage,json);refresh();setJson("");setMessage(`Importação concluída: ${report.imported} novos, ${report.duplicates} duplicados, ${report.invalid} inválidos. Total: ${report.total}.`);}
@@ -120,6 +130,13 @@ function HistoricalDatabase(){
    <button className="subtle-btn" onClick={refresh}>Atualizar contagem</button>
   </div>
   <div className="history-import">
+   <div className="eyebrow">SINCRONIZAÇÃO ESPN · RESULTADOS FINALIZADOS</div>
+   <p>Consulta o marcador final publicado pela ESPN para uma competição e intervalo de até 31 dias. A disponibilidade de épocas antigas depende do arquivo público da fonte.</p>
+   <label htmlFor="sync-league">Competição</label>
+   <select id="sync-league" value={syncLeague} onChange={e=>setSyncLeague(e.target.value)} disabled={busy}>{COMPETITIONS.map(league=><option key={league.id} value={league.id}>{league.name}</option>)}</select>
+   <div className="history-date-grid"><div><label htmlFor="sync-start">Data inicial</label><input id="sync-start" type="date" value={syncStart} max={syncEnd} onChange={e=>setSyncStart(e.target.value)} disabled={busy}/></div><div><label htmlFor="sync-end">Data final</label><input id="sync-end" type="date" value={syncEnd} min={syncStart} onChange={e=>setSyncEnd(e.target.value)} disabled={busy}/></div></div>
+   <button className="primary-btn" onClick={()=>void handleSync()} disabled={busy||!syncStart||!syncEnd}>{busy?"A consultar ESPN…":"Sincronizar resultados da ESPN"}</button>
+   <div className="history-divider"/>
    <label htmlFor="historical-json">Importar JSON versionado</label>
    <textarea id="historical-json" value={json} onChange={e=>setJson(e.target.value)} placeholder='Cola aqui o JSON exportado pela aplicação. O formato deve conter schema "marb0ro-historical-results/v1" e uma lista results.' rows={7}/>
    <button className="primary-btn" onClick={handleImport} disabled={busy||!json.trim()}>Validar e importar resultados</button>
@@ -127,7 +144,7 @@ function HistoricalDatabase(){
   {message&&<div className="notice" role="status"><ShieldCheck size={16}/>{message}</div>}
   <div className="panel-head"><div><div className="eyebrow">COBERTURA DO HISTÓRICO</div><h2>Resultados por competição</h2><p>Os registos são ordenados por volume. Uma amostra maior não garante, por si só, melhor previsão.</p></div></div>
   {byLeague.length===0?<div className="empty-state"><Database size={28}/><h3>A base histórica está vazia</h3><p>Importa um ficheiro JSON validado. Não são criados resultados fictícios nem estimativas sem dados.</p></div>:<div className="table-wrap"><table><thead><tr><th>COMPETIÇÃO</th><th>RESULTADOS</th></tr></thead><tbody>{byLeague.map(([league,count])=><tr key={league}><td>{league}</td><td>{count.toLocaleString("pt-PT")}</td></tr>)}</tbody></table></div>}
-  <div className="notice"><ShieldCheck size={16}/> Privacidade e integridade: os dados ficam apenas neste navegador/dispositivo. A importação valida datas, marcadores, duplicados e versão do formato. Ainda não existe sincronização entre dispositivos nem recolha automática de históricos ESPN.</div>
+  <div className="notice"><ShieldCheck size={16}/> Privacidade e integridade: os dados ficam apenas neste navegador/dispositivo. A importação valida datas, marcadores, duplicados e versão do formato. A sincronização ESPN consulta apenas resultados finalizados disponíveis no scoreboard público; não garante arquivo de épocas antigas. Os dados continuam locais a este navegador.</div>
  </section>;
 }
 
