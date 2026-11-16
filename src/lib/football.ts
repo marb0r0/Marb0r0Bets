@@ -195,12 +195,23 @@ export function buildValueRows(matches:MatchView[]):ValueRow[]{
   return rows.sort((a,b)=>b.rawEdge-a.rawEdge);
 }
 
-export type MatchDetail = { statistics:Array<{name:string;home:string;away:string}>; timeline:Array<{id:string;clock:string;text:string;team:string|null}>; status:"available"|"partial"|"unavailable"; updatedAt:string };
+export type MatchDetail = { statistics:Array<{name:string;home:string;away:string;category:string}>; timeline:Array<{id:string;clock:string;text:string;team:string|null}>; status:"available"|"partial"|"unavailable"; updatedAt:string };
 const detailCache=new Map<string,{expires:number;value:MatchDetail}>();
 const detailRequests=new Map<string,Promise<MatchDetail>>();
 function record(value:unknown):Record<string,unknown>|null{return value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;}
 function array(value:unknown):unknown[]{return Array.isArray(value)?value:[];}
 function display(value:unknown):string|null{const v=record(value);const raw=v?.displayValue??v?.value??value;return typeof raw==="string"||typeof raw==="number"?String(raw):null;}
+function statisticCategory(name:string):string{
+  const key=name.toLowerCase().replace(/[^a-z0-9]/g,"");
+  if(/expectedgoals|(^|\b)xg(\b|$)/i.test(name)||key.includes("expectedgoals"))return "Golos esperados (xG)";
+  if(key.includes("possession"))return "Posse de bola";
+  if(key.includes("shot")||key.includes("attempt"))return "Remates";
+  if(key.includes("corner"))return "Cantos";
+  if(key.includes("yellowcard")||key.includes("redcard")||key.includes("foul")||key.includes("discipline"))return "Disciplina";
+  if(key.includes("save")||key.includes("tackle")||key.includes("clearance")||key.includes("block"))return "Defesa";
+  if(key.includes("offside"))return "Fora de jogo";
+  return "Outras estatísticas";
+}
 export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phase):Promise<MatchDetail>{
   const empty=(status:MatchDetail["status"]):MatchDetail=>({statistics:[],timeline:[],status,updatedAt:new Date().toISOString()});
   if(!/^\d+$/.test(eventId)||!COMPETITIONS.some(c=>c.id===leagueId))return empty("unavailable");
@@ -218,7 +229,7 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
         const home=teams.find(t=>t.homeAway==="home")??teams[0]!,away=teams.find(t=>t.homeAway==="away")??teams[1]!;
         const stats=(team:Record<string,unknown>)=>{const result=new Map<string,Record<string,unknown>>();for(const raw of array(team.statistics)){const item=record(raw);if(item)result.set(String(item.name??item.abbreviation??""),item);}return result;};
         const hs=stats(home),as=stats(away);
-        for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null)statistics.push({name:String(value.displayName??name),home:h,away:a});}
+        for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null)statistics.push({name:String(value.displayName??name),home:h,away:a,category:statisticCategory(String(value.name??name))});}
       }
       const commentary=record(payload?.commentary);
       const raw=[...array(payload?.scoringPlays),...array(payload?.keyEvents),...array(record(payload?.plays)?.items),...array(commentary?.items)];
