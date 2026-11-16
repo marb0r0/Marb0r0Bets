@@ -5,6 +5,8 @@ export type ForecastLedgerRecord = {
 export type CalibrationBin = {
   label:string; lower:number; upper:number; count:number;
   meanConfidence:number; accuracy:number;
+  confidenceGap:number; accuracyLower:number; accuracyUpper:number;
+  eligible:boolean; overconfident:boolean;
 };
 export type ForecastMetrics = {
   observations:number; brier:number|null; logLoss:number|null;
@@ -31,8 +33,9 @@ export function calculateForecastMetrics(records:ForecastLedgerRecord[]):Forecas
   const logLoss=resolved.reduce((sum,record)=>sum-Math.log(Math.max(1e-6,record[record.result!])),0)/n;
   return{observations:n,brier,logLoss};
 }
-export function getForecastCalibrationBins(records:ForecastLedgerRecord[],binCount=5):CalibrationBin[] {
+export function getForecastCalibrationBins(records:ForecastLedgerRecord[],binCount=5,minimumSample=20):CalibrationBin[] {
   if(!Number.isInteger(binCount)||binCount<2||binCount>20)throw new RangeError("Número de intervalos inválido.");
+  if(!Number.isInteger(minimumSample)||minimumSample<1)throw new RangeError("Amostra mínima inválida.");
   const bins=Array.from({length:binCount},(_,index)=>({lower:index/binCount,upper:(index+1)/binCount,items:[] as Array<{confidence:number;correct:boolean}>}));
   for(const record of resolvedRecords(records)){
     const entries:[ForecastOutcome,number][]=[["home",record.home],["draw",record.draw],["away",record.away]];
@@ -40,12 +43,24 @@ export function getForecastCalibrationBins(records:ForecastLedgerRecord[],binCou
     const index=Math.min(binCount-1,Math.floor(confidence*binCount));
     bins[index].items.push({confidence,correct:pick===record.result});
   }
-  return bins.filter(bin=>bin.items.length>0).map(bin=>({
-    label:(bin.lower*100).toFixed(0)+"–"+(bin.upper*100).toFixed(0)+"%",
-    lower:bin.lower,upper:bin.upper,count:bin.items.length,
-    meanConfidence:bin.items.reduce((sum,item)=>sum+item.confidence,0)/bin.items.length,
-    accuracy:bin.items.filter(item=>item.correct).length/bin.items.length
-  }));
+  return bins.filter(bin=>bin.items.length>0).map(bin=>{
+    const count=bin.items.length;
+    const meanConfidence=bin.items.reduce((sum,item)=>sum+item.confidence,0)/count;
+    const accuracy=bin.items.filter(item=>item.correct).length/count;
+    const z=1.959963984540054,z2=z*z,denominator=1+z2/count;
+    const centre=(accuracy+z2/(2*count))/denominator;
+    const margin=z*Math.sqrt((accuracy*(1-accuracy)+z2/(4*count))/count)/denominator;
+    const accuracyLower=Math.max(0,centre-margin),accuracyUpper=Math.min(1,centre+margin);
+    const confidenceGap=meanConfidence-accuracy;
+    const eligible=count>=minimumSample;
+    return {
+      label:(bin.lower*100).toFixed(0)+"–"+(bin.upper*100).toFixed(0)+"%",
+      lower:bin.lower,upper:bin.upper,count,meanConfidence,accuracy,confidenceGap,
+      accuracyLower,accuracyUpper,eligible,
+      // Flag only when the average confidence exceeds the upper 95% Wilson bound.
+      overconfident:eligible&&meanConfidence>accuracyUpper
+    };
+  });
 }
 
 export type LeagueForecastMetrics = {league:string;observations:number;brier:number|null;logLoss:number|null;accuracy:number|null;eligible:boolean};
