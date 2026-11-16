@@ -1,6 +1,7 @@
 import type { MatchView } from "./football";
 
 export type AgentFinding = { agent:string; status:"executed"|"waiting"|"blocked"; summary:string };
+export type MarketSpecialistFinding = { specialist:string; group:string; markets:{name:string;probability:number}[]; status:"executed"|"blocked"; note:string };
 export type MatchAgentReport = {
  matchId:string; match:string; league:string; kickoff:string;
  forecastAvailable:boolean;
@@ -9,6 +10,8 @@ export type MatchAgentReport = {
  confidence:"baixa"|"moderada";
  dataQuality:string[];
  findings:AgentFinding[];
+ marketSpecialists:MarketSpecialistFinding[];
+ marketAudit:{status:"coherent"|"warning"|"unavailable";checks:number;issues:string[]};
  market:{fairHome:number|null;fairDraw:number|null;fairAway:number|null;bestEdge:number|null;bestSelection:string|null;expectedReturn:number|null};
  decision:"sem aposta"|"observar"|"valor potencial";
  activeModules:number;
@@ -17,6 +20,33 @@ const pct=(v:number)=>`${(v*100).toFixed(1)}%`;
 const validOdds=(v:number)=>Number.isFinite(v)&&v>1;
 const validDistribution=(p:MatchView["modelRaw"]) => [p.home,p.draw,p.away].every(v=>Number.isFinite(v)&&v>=0)&&p.home+p.draw+p.away>0;
 
+const SPECIALIST_GROUPS=[
+ {specialist:"Especialista 1X2 e dupla hipótese",groups:["Resultado","Dupla hipótese"],names:["1","X","2","1X","12","X2"]},
+ {specialist:"Especialista de totais de golos",groups:["Total de golos","Intervalo de golos"],names:["Over 0,5","Under 0,5","Over 1,5","Under 1,5","Over 2,5","Under 2,5","Over 3,5","Under 3,5","Over 4,5","Under 4,5","0–1 golos","2–3 golos","4+ golos"]},
+ {specialist:"Especialista BTTS",groups:["Ambas marcam"],names:["BTTS — Sim","BTTS — Não"]},
+ {specialist:"Especialista de golos por equipa",groups:["Golos por equipa"],names:["Casa over 0,5","Casa over 1,5","Fora over 0,5","Fora over 1,5"]},
+ {specialist:"Especialista de baliza inviolada",groups:["Baliza inviolada","Vence a zero"],names:["Casa sem sofrer","Fora sem sofrer","Casa vence sem sofrer","Fora vence sem sofrer"]},
+ {specialist:"Especialista de handicaps",groups:["Handicap europeu"],names:["Casa +1 (incl. empate)","Casa -1","Fora +1 (incl. empate)","Fora -1"]}
+] as const;
+function auditMarkets(markets:MatchView["markets"]):MatchAgentReport["marketAudit"]{
+ const issues:string[]=[];let checks=0;
+ const get=(name:string)=>markets.find(x=>x.name===name)?.probability;
+ const pair=(a:string,b:string)=>{const x=get(a),y=get(b);if(x===undefined||y===undefined)return;checks++;if(Math.abs(x+y-1)>0.015)issues.push(a+" + "+b+" não soma 100%.");};
+ pair("1","X2");pair("X","12");pair("2","1X");
+ for(const line of ["0,5","1,5","2,5","3,5","4,5"])pair("Over "+line,"Under "+line);
+ pair("BTTS — Sim","BTTS — Não");
+ const buckets=["0–1 golos","2–3 golos","4+ golos"].map(get);
+ if(buckets.every((v):v is number=>v!==undefined)){checks++;if(Math.abs(buckets.reduce((s,v)=>s+v,0)-1)>0.015)issues.push("Intervalos de golos não somam 100%.");}
+ if(!markets.length)return{status:"unavailable",checks:0,issues:["Sem probabilidades de mercado disponíveis."]};
+ return{status:issues.length?"warning":"coherent",checks,issues};
+}
+function specialistFindings(match:MatchView,forecastAvailable:boolean):MarketSpecialistFinding[]{
+ return SPECIALIST_GROUPS.map(group=>{
+  const markets=match.markets.filter(x=>(group.names as readonly string[]).includes(x.name)&&Number.isFinite(x.probability)&&x.probability>=0&&x.probability<=1).map(x=>({name:x.name,probability:x.probability}));
+  const status=forecastAvailable&&markets.length>0?"executed":"blocked";
+  return{specialist:group.specialist,group:group.groups.join(" / "),markets,status,note:status==="executed"?"Probabilidades calculadas pelo modelo comum e verificadas quanto a limites válidos. Não é um modelo independente.":!forecastAvailable?"Bloqueado: amostra de forma insuficiente para validar o prognóstico.":"Mercados não fornecidos pelo motor para este jogo."};
+ });
+}
 export function runMatchAgents(match:MatchView):MatchAgentReport {
  const formHome=match.formHome.replace(/[^WDL]/gi,"").length;
  const formAway=match.formAway.replace(/[^WDL]/gi,"").length;
@@ -40,7 +70,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const fair=implied&&sum>0?{home:implied.home/sum,draw:implied.draw/sum,away:implied.away/sum}:null;
  const evaluated=fair&&probabilities?outcomes.map(o=>({...o,edge:o.probability-fair[o.key],ev:o.odds?o.probability*o.odds-1:null})).sort((a,b)=>b.edge-a.edge):[];
  const best=evaluated[0],value=Boolean(best&&best.edge>=0.03&&best.ev!==null&&best.ev>=0.02&&forecastAvailable);
- const findings:AgentFinding[]=[
+ const marketSpecialists=specialistFindings(match,forecastAvailable);\n const marketAudit=auditMarkets(match.markets);\n const findings:AgentFinding[]=[
   {agent:"Forma e contexto",status:hasForm?"executed":"blocked",summary:hasForm?`Forma ESPN analisada: ${formHome} registos casa e ${formAway} fora.`:"Sem amostra recente suficiente; previsão bloqueada."},
   {agent:"Modelo de golos",status:forecastAvailable?"executed":"blocked",summary:forecastAvailable?`Poisson/Dixon–Coles: ${pct(probabilities!.home)} casa, ${pct(probabilities!.draw)} empate, ${pct(probabilities!.away)} fora.`:"Sem dados de forma suficientes para sustentar probabilidades."},
   {agent:"Mercado e preços",status:fair?"executed":"waiting",summary:fair?`Probabilidades de mercado sem margem: ${pct(fair.home)} / ${pct(fair.draw)} / ${pct(fair.away)}.`:"A aguardar odds 1X2 completas; sem cálculo de valor."},
@@ -56,7 +86,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
   confidence:forecastAvailable?"moderada":"baixa",dataQuality,findings,
   market:{fairHome:fair?.home??null,fairDraw:fair?.draw??null,fairAway:fair?.away??null,bestEdge:best?.edge??null,bestSelection:best?.label??null,expectedReturn:best?.ev??null},
   decision:value?"valor potencial":fair&&forecastAvailable?"observar":"sem aposta",
-  activeModules:findings.filter(x=>x.status==="executed").length
+  activeModules:findings.filter(x=>x.status==="executed").length+marketSpecialists.filter(x=>x.status==="executed").length
  };
 }
 export function runAgentsForBoard(matches:MatchView[]):MatchAgentReport[]{return matches.filter(m=>m.phase==="pre").map(runMatchAgents);}
