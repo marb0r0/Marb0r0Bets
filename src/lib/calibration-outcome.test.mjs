@@ -39,6 +39,6 @@ test("1X2 calibration returns safe empty metrics when no forecasts are resolved"
     { home: 0.5, draw: 0.3, away: 0.2 },
     { home: 0.2, draw: 0.5, away: 0.3, result: "unknown" },
   ]);
-  assert.ok(metrics.every(row => row.observations === 0 && row.brier === 0 && row.logLoss === 0));
-  assert.ok(metrics.every(row => row.wilsonLower === 0 && row.wilsonUpper === 1 && !row.eligible));
+  assert.ok(metrics.every(row => row.observations === 0 && row.brier === null && row.logLoss === null));
+  assert.ok(metrics.every(row => row.wilsonLower === null && row.wilsonUpper === null && !row.eligible));
 });
