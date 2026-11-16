@@ -1,4 +1,4 @@
-import { mergeHistoricalResults, type HistoricalImportReport, type KeyValueStorage } from "./historical-ledger";
+import { mergeHistoricalResults, type HistoricalImportReport, type KeyValueStorage } from "./historical-ledger.ts";
 
 type ScoreboardCompetitor = {
   homeAway?: string;
