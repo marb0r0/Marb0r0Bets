@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreMatrix, summarize, simulateMatch, buildValueRows } from "./football.ts";
+import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities } from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 import { runMatchAgents } from "./agent-engine.ts";
 
@@ -93,4 +93,18 @@ test("agent forecast normalizes 1X2 and removes bookmaker margin before comparin
   assert.equal(report.forecastAvailable, true);
   assert.ok(Math.abs(report.probabilities.home + report.probabilities.draw + report.probabilities.away - 1) < 1e-10);
   assert.ok(Math.abs(report.market.fairHome + report.market.fairDraw + report.market.fairAway - 1) < 1e-10);
+});
+
+test("expanded markets are coherent and derived from the same score matrix", () => {
+  const markets = calculateMarketProbabilities(scoreMatrix(1.55, 1.05));
+  const p = (name) => markets.find(x => x.name === name)?.probability;
+  assert.ok(Math.abs(p("1X") - (p("1") + p("X"))) < 1e-10);
+  assert.ok(Math.abs(p("12") - (p("1") + p("2"))) < 1e-10);
+  assert.ok(Math.abs(p("X2") - (p("X") + p("2"))) < 1e-10);
+  for (const line of ["0,5", "1,5", "2,5", "3,5", "4,5"]) {
+    assert.ok(Math.abs(p("Over " + line) + p("Under " + line) - 1) < 1e-10);
+  }
+  assert.ok(Math.abs(p("BTTS — Sim") + p("BTTS — Não") - 1) < 1e-10);
+  assert.ok(Math.abs(p("0–1 golos") + p("2–3 golos") + p("4+ golos") - 1) < 1e-10);
+  assert.ok(markets.length >= 30);
 });
