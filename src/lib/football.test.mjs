@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { scoreMatrix, summarize, simulateMatch, buildValueRows } from "./football.ts";
+import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 
 test("Dixon-Coles score matrix is normalized", () => {
   const matrix = scoreMatrix(1.55, 1.05);
@@ -40,4 +41,25 @@ test("scanner requires real odds and uses independent model probabilities", () =
   const rows = buildValueRows([{ ...base, odds: { home: 2.0, draw: 5.0, away: 8.0 } }]);
   assert.ok(rows.length > 0);
   assert.ok(rows.every(row => row.rawEdge > .015));
+});
+
+test("hierarchical agent registry contains 120 unique specialists across eight phases", () => {
+  assert.equal(AGENT_COUNT, 120);
+  assert.equal(AGENT_REGISTRY.length, 120);
+  assert.equal(new Set(AGENT_REGISTRY.map(agent => agent.id)).size, 120);
+  assert.equal(AGENT_PHASES.length, 8);
+  for (const phase of AGENT_PHASES) {
+    assert.equal(AGENT_REGISTRY.filter(agent => agent.phase === phase.id).length, 15);
+    assert.ok(AGENT_REGISTRY.filter(agent => agent.phase === phase.id).every(agent => agent.supervisor === phase.supervisor));
+  }
+});
+
+test("agent learning metrics update only from valid probability distributions", () => {
+  const empty = emptyAgentScore();
+  const unchanged = updateAgentScore(empty, [0.6, 0.2, 0.2], 0);
+  assert.equal(unchanged.observations, 1);
+  const summary = agentScoreSummary(unchanged);
+  assert.equal(summary.observations, 1);
+  assert.ok(summary.brier !== null && summary.logLoss !== null);
+  assert.equal(updateAgentScore(empty, [0.7, 0.7, 0], 0), empty);
 });
