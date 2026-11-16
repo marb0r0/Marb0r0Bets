@@ -18,7 +18,7 @@ export function resolveForecastOutcome(homeScore:number,awayScore:number):Foreca
   if(!Number.isFinite(homeScore)||!Number.isFinite(awayScore)||homeScore<0||awayScore<0)throw new RangeError("Resultado final inválido.");
   return homeScore>awayScore?"home":homeScore===awayScore?"draw":"away";
 }
-function resolvedRecords(records:ForecastLedgerRecord[]):ForecastLedgerRecord[] {
+function resolvedRecords<T extends ForecastLedgerRecord>(records:T[]):T[] {
   return records.filter(record=>record.result!==undefined&&isValidForecastDistribution([record.home,record.draw,record.away]));
 }
 export function calculateForecastMetrics(records:ForecastLedgerRecord[]):ForecastMetrics {
