@@ -44,3 +44,13 @@
 .hero-primary:hover{background:#c6f3a2}.hero-secondary:hover{border-color:#8ab66e;color:#c4eea3}
 @media(max-width:850px){.sports-hero{align-items:flex-start;flex-direction:column;padding:24px}.hero-scoreboard{width:100%;min-width:0}.agent-grid-expanded{grid-template-columns:1fr 1fr}}
 @media(max-width:560px){.sports-hero{padding:20px;gap:20px}.hero-copy h2{font-size:25px}.hero-scoreboard{gap:8px;padding:13px}.hero-stat b{font-size:21px}.hero-stat span{font-size:7px}.hero-actions{flex-wrap:wrap}.match-market-strip{padding-left:10px;gap:5px}.market-caption{font-size:7px}.match-market-strip>div{min-width:58px;padding:6px;gap:6px}.agent-grid-expanded{grid-template-columns:1fr}.agent-card-rich{min-height:150px}}
+
+
+/* Match-centre filters */
+.match-toolbar{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:18px 0 12px;padding-bottom:13px;border-bottom:1px solid var(--line,#29362e)}
+.match-tabs{display:flex;flex-wrap:wrap;gap:5px}
+.match-tab{display:flex;align-items:center;gap:7px;padding:8px 10px;border:1px solid transparent;border-radius:7px;background:transparent;color:#93a397;font-size:10px;font-weight:700;cursor:pointer}
+.match-tab span{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:5px;background:#26332a;color:#aebdaf;font-size:9px}
+.match-tab.active{border-color:#405744;background:#203126;color:#c6eda8}.match-tab.active span{background:#b5e68f;color:#192318}
+.league-filter{display:flex;flex-direction:column;gap:5px;min-width:190px}.league-filter>span{font-size:8px;letter-spacing:.9px;font-weight:800;color:#7f9184}.league-filter select{width:100%;padding:9px 10px;border:1px solid #34443a;border-radius:7px;background:#17221b;color:#d5e0d5;font-size:10px;outline:none}.league-filter select:focus{border-color:#90b96f}
+@media(max-width:650px){.match-toolbar{align-items:stretch;flex-direction:column}.league-filter{min-width:0}.match-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.match-tab{justify-content:space-between}}
