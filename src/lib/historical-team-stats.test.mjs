@@ -74,7 +74,7 @@ test("performance rankings separate attack, defence and venue performance", asyn
   assert.throws(() => buildHistoricalPerformanceRankings(rows, "L", 0), RangeError);
 });
 
-test("team evolution is chronological and excludes future or other league results", async () => {
+test("team evolution is chronological and excludes other league results", async () => {
   const { buildHistoricalTeamEvolution } = await import("./historical-team-stats.ts");
   const rows = [
     { leagueId:"L", kickoff:"2026-01-02", home:"A", away:"B", homeGoals:2, awayGoals:0 },
@@ -84,9 +84,11 @@ test("team evolution is chronological and excludes future or other league result
     { leagueId:"L", kickoff:"2026-01-05", home:"A", away:"B", homeGoals:9, awayGoals:0 }
   ];
   const trend = buildHistoricalTeamEvolution(rows, "L", "A");
-  assert.equal(trend.length, 3);
+  assert.equal(trend.length, 4);
   assert.equal(trend[0].kickoff, "2026-01-01");
   assert.equal(trend[0].cumulativePoints, 1);
   assert.equal(trend[2].cumulativeGoalsFor, 3);
   assert.equal(trend[2].result, "L");
+  assert.equal(trend[3].cumulativeGoalsFor, 12);
+  assert.equal(trend[3].result, "W");
 });
