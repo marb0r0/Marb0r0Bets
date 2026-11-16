@@ -197,7 +197,7 @@ test("temporal validation splits chronologically and excludes unresolved records
  ];
  const result=getTemporalValidation(records,.5);
  assert.equal(result.trainCount,2);assert.equal(result.testCount,2);
- assert.equal(result.train.observations,2);assert.equal(result.test.observations,0);
+ assert.equal(result.train.observations,2);assert.equal(result.test.observations,1);
  assert.throws(()=>getTemporalValidation(records,1),RangeError);
 });
 
@@ -220,6 +220,6 @@ test("market calibration excludes unresolved markets and enforces sample size",(
  const records=Array.from({length:30},()=>({markets:{"Over 2,5":{probability:.7,outcome:true},"BTTS — Sim":{probability:.6}}}));
  const metrics=getMarketCalibrationMetrics(records,30);
  assert.equal(metrics.find(x=>x.market==="Over 2,5").eligible,true);
- assert.equal(metrics.find(x=>x.market==="BTTS — Sim").eligible,false);
+ assert.equal(metrics.some(x=>x.market==="BTTS — Sim"),false);
  assert.throws(()=>getMarketCalibrationMetrics(records,0),RangeError);
 });
