@@ -10,7 +10,7 @@ export type MatchView = {
   formHome: string; formAway: string; model: { home: number; draw: number; away: number; over25: number; btts: number };
   modelRaw: { home: number; draw: number; away: number }; markets: MarketProbability[]; homeXg: number; awayXg: number;
   odds: MarketOdds; book: string | null;
-  modelSource: "recent-form" | "historical-strength"; historicalMatches: number;
+  modelSource: "recent-form" | "historical-strength"; historicalMatches: number;\n  historicalHomeMatches?: number; historicalAwayMatches?: number;
 };
 export type Board = {
   generatedAt: string; matches: MatchView[]; source: string;
@@ -148,13 +148,13 @@ function modelFor(formHome:string,formAway:string){
 }
 export function applyHistoricalStrengthToMatch(match: MatchView, records: HistoricalMatchResult[]): MatchView {
   if (match.phase !== "pre" || !Array.isArray(records) || records.length === 0) {
-    return { ...match, modelSource: "recent-form", historicalMatches: 0 };
+    return { ...match, modelSource: "recent-form", historicalMatches: 0, historicalHomeMatches: 0, historicalAwayMatches: 0 };
   }
   const estimate = estimateHistoricalTeamStrength(records, {
     leagueId: match.leagueId, kickoff: match.kickoff, home: match.home, away: match.away
   });
   if (!estimate.eligible || estimate.homeXg === null || estimate.awayXg === null) {
-    return { ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches };
+    return { ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches, historicalHomeMatches: estimate.homeMatches, historicalAwayMatches: estimate.awayMatches };
   }
   const matrix = scoreMatrix(estimate.homeXg, estimate.awayXg);
   const result = summarize(matrix);
