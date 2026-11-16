@@ -191,13 +191,14 @@ test("league metrics enforce minimum verified sample",()=>{
 test("temporal validation splits chronologically and excludes unresolved records from scores",()=>{
  const records=[
   {kickoff:"2026-01-01",home:.8,draw:.1,away:.1,result:"home"},
-  {kickoff:"2026-01-02",home:.1,draw:.8,away:.1,result:"draw"},
-  {kickoff:"2026-01-03",home:.1,draw:.1,away:.8,result:"away"},
-  {kickoff:"2026-01-04",home:.8,draw:.1,away:.1}
+  {kickoff:"2026-01-02",home:.1,draw:.8,away:.1},
+  {kickoff:"2026-01-03",home:.1,draw:.8,away:.1,result:"draw"},
+  {kickoff:"2026-01-04",home:.1,draw:.1,away:.8,result:"away"},
+  {kickoff:"invalid-date",home:.8,draw:.1,away:.1,result:"home"}
  ];
  const result=getTemporalValidation(records,.5);
- assert.equal(result.trainCount,2);assert.equal(result.testCount,2);
- assert.equal(result.train.observations,2);assert.equal(result.test.observations,1);
+ assert.equal(result.trainCount,1);assert.equal(result.testCount,2);
+ assert.equal(result.train.observations,1);assert.equal(result.test.observations,2);
  assert.throws(()=>getTemporalValidation(records,1),RangeError);
 });
 
@@ -308,4 +309,20 @@ test("agent engine withholds forecasts outside future pre-match window", () => {
     assert.equal(report.decision, "sem aposta");
     assert.ok(report.dataQuality.some(x => x.includes("pré-jogo futuro")));
   }
+});
+
+
+test("temporal validation excludes unresolved and invalid-date forecasts before chronological split", () => {
+ const records=[
+  {kickoff:"2026-02-01",home:.7,draw:.2,away:.1,result:"home"},
+  {kickoff:"2026-02-02",home:.7,draw:.2,away:.1},
+  {kickoff:"bad-date",home:.7,draw:.2,away:.1,result:"home"},
+  {kickoff:"2026-02-03",home:.1,draw:.2,away:.7,result:"away"},
+  {kickoff:"2026-02-04",home:.1,draw:.2,away:.7,result:"away"}
+ ];
+ const result=getTemporalValidation(records,.5);
+ assert.equal(result.trainCount,1);
+ assert.equal(result.testCount,2);
+ assert.equal(result.train.observations,1);
+ assert.equal(result.test.observations,2);
 });
