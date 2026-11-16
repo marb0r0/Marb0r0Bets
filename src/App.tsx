@@ -7,6 +7,7 @@ import { superviseForecast } from "./lib/supervisor";
 import { calculateForecastMetrics, getForecastCalibrationBins, getLeagueForecastMetrics, getMarketCalibrationMetrics, getTemporalValidation, isValidForecastDistribution, resolveForecastOutcome, resolveMarketOutcomes } from "./lib/calibration";
 import { exportHistoricalResults, importHistoricalResults, loadHistoricalResults, type StoredHistoricalResult } from "./lib/historical-ledger";
 import { syncEspnHistoricalResults } from "./lib/historical-sync";
+import { buildHistoricalTeamTable } from "./lib/historical-team-stats";
 
 type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico";
 type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
@@ -88,6 +89,8 @@ function HistoricalDatabase(){
  const [message,setMessage]=useState("");
  const [busy,setBusy]=useState(false);
  const [syncLeague,setSyncLeague]=useState<string>("por.1");
+ const [tableLeague,setTableLeague]=useState<string>("por.1");
+ const teamTable=useMemo(()=>buildHistoricalTeamTable(records,tableLeague),[records,tableLeague]);
  const [syncEnd,setSyncEnd]=useState(()=>new Date().toISOString().slice(0,10));
  const [syncStart,setSyncStart]=useState(()=>new Date(Date.now()-6*86400000).toISOString().slice(0,10));
  const refresh=()=>setRecords(loadHistoricalResults(window.localStorage));
@@ -144,6 +147,12 @@ function HistoricalDatabase(){
   {message&&<div className="notice" role="status"><ShieldCheck size={16}/>{message}</div>}
   <div className="panel-head"><div><div className="eyebrow">COBERTURA DO HISTÓRICO</div><h2>Resultados por competição</h2><p>Os registos são ordenados por volume. Uma amostra maior não garante, por si só, melhor previsão.</p></div></div>
   {byLeague.length===0?<div className="empty-state"><Database size={28}/><h3>A base histórica está vazia</h3><p>Importa um ficheiro JSON validado. Não são criados resultados fictícios nem estimativas sem dados.</p></div>:<div className="table-wrap"><table><thead><tr><th>COMPETIÇÃO</th><th>RESULTADOS</th></tr></thead><tbody>{byLeague.map(([league,count])=><tr key={league}><td>{league}</td><td>{count.toLocaleString("pt-PT")}</td></tr>)}</tbody></table></div>}
+  <div className="panel-head"><div><div className="eyebrow">ANÁLISE DESCRITIVA · RESULTADOS CONFIRMADOS</div><h2>Estatísticas por equipa</h2><p>Classificação calculada exclusivamente a partir dos resultados guardados nesta base histórica.</p></div></div>
+  <div className="history-import">
+   <label htmlFor="table-league">Competição a analisar</label>
+   <select id="table-league" value={tableLeague} onChange={e=>setTableLeague(e.target.value)}>{COMPETITIONS.map(league=><option key={league.id} value={league.id}>{league.name}</option>)}</select>
+  </div>
+  {teamTable.length===0?<div className="empty-state"><Database size={28}/><h3>Sem resultados para esta competição</h3><p>Sincroniza ou importa resultados confirmados para construir a classificação.</p></div>:<div className="table-wrap"><table><thead><tr><th>#</th><th>EQUIPA</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GM</th><th>GS</th><th>DG</th><th>PTS</th><th>FORMA</th></tr></thead><tbody>{teamTable.map((team,index)=><tr key={team.team}><td>{index+1}</td><td>{team.team}</td><td>{team.played}</td><td>{team.wins}</td><td>{team.draws}</td><td>{team.losses}</td><td>{team.goalsFor}</td><td>{team.goalsAgainst}</td><td>{team.goalDifference>0?"+"+team.goalDifference:team.goalDifference}</td><td><strong>{team.points}</strong></td><td><span className="form-chips">{team.recentForm.map((item,i)=><span key={i} className={"form-chip "+(item==="W"?"win":item==="D"?"draw":"loss")}>{item}</span>)}</span></td></tr>)}</tbody></table></div>}
   <div className="notice"><ShieldCheck size={16}/> Privacidade e integridade: os dados ficam apenas neste navegador/dispositivo. A importação valida datas, marcadores, duplicados e versão do formato. A sincronização ESPN consulta apenas resultados finalizados disponíveis no scoreboard público; não garante arquivo de épocas antigas. Os dados continuam locais a este navegador.</div>
  </section>;
 }

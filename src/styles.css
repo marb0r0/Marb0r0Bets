@@ -81,3 +81,10 @@
 .history-date-grid>div{display:flex;flex-direction:column;gap:8px}
 .history-divider{height:1px;background:#2a382d;margin:10px 0}
 @media(max-width:600px){.history-date-grid{grid-template-columns:1fr}}
+
+
+.form-chips{display:inline-flex;gap:3px;white-space:nowrap}
+.form-chip{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;font-size:9px;font-weight:900}
+.form-chip.win{background:#24452e;color:#9fe0a9}
+.form-chip.draw{background:#554b28;color:#f1d98a}
+.form-chip.loss{background:#512b2b;color:#f0a2a2}
