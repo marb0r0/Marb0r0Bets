@@ -21,12 +21,49 @@ const FORECAST_KEY="marb0ro-bets:forecast-ledger:v1";
 function readForecasts():ForecastRecord[]{try{const raw=localStorage.getItem(FORECAST_KEY);const parsed=raw?JSON.parse(raw):[];return Array.isArray(parsed)?parsed.filter((x):x is ForecastRecord=>Boolean(x&&typeof x.id==="string"&&typeof x.match==="string"&&typeof x.kickoff==="string"&&isValidForecastDistribution([x.home,x.draw,x.away])&&(x.result===undefined||x.result==="home"||x.result==="draw"||x.result==="away"))):[]}catch{return[]}}
 function App(){
  const [page,setPage]=useState<Page>("Visão geral"),[mobile,setMobile]=useState(false),[query,setQuery]=useState(""),[dateOffset,setDateOffset]=useState(0),[slip,setSlip]=useState<SlipPick[]>([]),[stake,setStake]=useState(10),[forecastRecords,setForecastRecords]=useState<ForecastRecord[]>(()=>typeof window==="undefined"?[]:readForecasts());
- const requestSequence=useRef(0);\n const liveMatchesRef=useRef<MatchView[]>([]);\n const previousLiveScores=useRef<Map<string,{home:number|null;away:number|null}>>(new Map());\n const [goalAlerts,setGoalAlerts]=useState<Array<{id:string;match:string;team:string;score:string}>>([]);\n const [highlightedTeams,setHighlightedTeams]=useState<Record<string,string>>({});
+ const requestSequence=useRef(0);
+ const liveMatchesRef=useRef<MatchView[]>([]);
+ const previousLiveScores=useRef<Map<string,{home:number|null;away:number|null}>>(new Map());
+ const [goalAlerts,setGoalAlerts]=useState<Array<{id:string;match:string;team:string;score:string}>>([]);
+ const [highlightedTeams,setHighlightedTeams]=useState<Record<string,string>>({});
  const [board,setBoard]=useState<Board|null>(null),[loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false),[error,setError]=useState("");
  const [runs,setRuns]=useState(10000),[homeXg,setHomeXg]=useState(1.65),[awayXg,setAwayXg]=useState(1.05),[simResult,setSimResult]=useState<SimulationStats|null>(null);
  const refresh=async(force=false)=>{const sequence=++requestSequence.current,requestedOffset=dateOffset;force?setRefreshing(true):setLoading(true);setError("");try{const data=await loadBoard(requestedOffset,force);if(sequence===requestSequence.current)setBoard(data);}catch{if(sequence===requestSequence.current)setError("Não foi possível contactar a ESPN neste momento.");}finally{if(sequence===requestSequence.current){setLoading(false);setRefreshing(false);}}};
  useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(true),45000);return()=>window.clearInterval(timer);},[dateOffset]);
- const matches=board?.matches??[];\n useEffect(()=>{liveMatchesRef.current=matches;},[matches]);\n useEffect(()=>{\n  const timer=window.setInterval(async()=>{\n   const current=liveMatchesRef.current.filter(match=>match.phase==="in");\n   if(!current.length)return;\n   try{\n    const updates=await refreshLiveMatches(current);\n    if(!updates.length)return;\n    setBoard(existing=>{\n     if(!existing)return existing;\n     const byId=new Map(updates.map(match=>[match.id,match]));\n     const merged=existing.matches.map(old=>{const fresh=byId.get(old.id);if(!fresh)return old;\n      if(old.phase==="in"&&fresh.phase==="in"&&old.homeScore!==null&&old.awayScore!==null&&fresh.homeScore!==null&&fresh.awayScore!==null){\n       const homeDelta=fresh.homeScore-old.homeScore,awayDelta=fresh.awayScore-old.awayScore;\n       if(homeDelta>0||awayDelta>0){\n        const team=homeDelta>0?fresh.home:fresh.away;\n        const id=fresh.id+":"+fresh.homeScore+":"+fresh.awayScore+":"+Date.now();\n        const alert={id,match:fresh.home+" vs "+fresh.away,team,score:fresh.homeScore+" – "+fresh.awayScore};\n        setGoalAlerts(items=>[...items,alert]);\n        window.setTimeout(()=>setGoalAlerts(items=>items.filter(item=>item.id!==id)),10000);\n        setHighlightedTeams(items=>({...items,[fresh.id]:team}));\n        window.setTimeout(()=>setHighlightedTeams(items=>{if(items[fresh.id]!==team)return items;const next={...items};delete next[fresh.id];return next;}),20000);\n       }\n      }\n      return fresh;\n     });\n     return {...existing,matches:merged,generatedAt:new Date().toISOString(),fromCache:false};\n    });\n   }catch{/* A falha de uma sondagem não interrompe a próxima atualização. */}\n  },10000);\n  return()=>window.clearInterval(timer);\n },[]);
+ const matches=board?.matches??[];
+ useEffect(()=>{liveMatchesRef.current=matches;},[matches]);
+ useEffect(()=>{
+  let inFlight=false;
+  const timer=window.setInterval(async()=>{
+   const current=liveMatchesRef.current.filter(match=>match.phase==="in");
+   if(!current.length||inFlight)return;
+   inFlight=true;
+   try{
+    const updates=await refreshLiveMatches(current);
+    if(!updates.length)return;
+    const currentById=new Map(current.map(match=>[match.id,match]));
+    for(const fresh of updates){
+     const old=currentById.get(fresh.id);
+     if(!old||old.phase!=="in"||fresh.phase!=="in"||old.homeScore===null||old.awayScore===null||fresh.homeScore===null||fresh.awayScore===null)continue;
+     const homeDelta=fresh.homeScore-old.homeScore,awayDelta=fresh.awayScore-old.awayScore;
+     if(homeDelta<=0&&awayDelta<=0)continue;
+     const team=homeDelta>0?fresh.home:fresh.away;
+     const id=fresh.id+":"+fresh.homeScore+":"+fresh.awayScore+":"+Date.now();
+     setGoalAlerts(items=>[...items,{id,match:fresh.home+" vs "+fresh.away,team,score:fresh.homeScore+" – "+fresh.awayScore}]);
+     window.setTimeout(()=>setGoalAlerts(items=>items.filter(item=>item.id!==id)),10000);
+     setHighlightedTeams(items=>({...items,[fresh.id]:team}));
+     window.setTimeout(()=>setHighlightedTeams(items=>{if(items[fresh.id]!==team)return items;const next={...items};delete next[fresh.id];return next;}),20000);
+    }
+    setBoard(existing=>{
+     if(!existing)return existing;
+     const byId=new Map(updates.map(match=>[match.id,match]));
+     return {...existing,matches:existing.matches.map(old=>byId.get(old.id)??old),generatedAt:new Date().toISOString(),fromCache:false};
+    });
+   }catch{/* A falha de uma sondagem não interrompe a próxima atualização. */}
+   finally{inFlight=false;}
+  },10000);
+  return()=>window.clearInterval(timer);
+ },[]);
  const opportunities=useMemo(()=>buildValueRows(matches),[matches]);
  useEffect(()=>{if(!matches.length)return;setForecastRecords(current=>{const next=[...current];let changed=false;for(const m of matches){const index=next.findIndex(x=>x.id===m.id);if(m.phase==="pre"&&index<0&&m.formHome.replace(/[^WDL]/gi,"").length>=3&&m.formAway.replace(/[^WDL]/gi,"").length>=3&&isValidForecastDistribution([m.modelRaw.home,m.modelRaw.draw,m.modelRaw.away])){next.push({id:m.id,match:m.home+" vs "+m.away,league:m.league,kickoff:m.kickoff,home:m.modelRaw.home,draw:m.modelRaw.draw,away:m.modelRaw.away,capturedAt:new Date().toISOString(),modelVersion:"poisson-dixon-coles-opponent-venue-v2",markets:Object.fromEntries(m.markets.filter(x=>Number.isFinite(x.probability)&&x.probability>=0&&x.probability<=1).map(x=>[x.name,{probability:x.probability}]))});changed=true;}else if(m.phase==="post"&&index>=0&&!next[index].result&&m.homeScore!==null&&m.awayScore!==null&&Number.isFinite(m.homeScore)&&Number.isFinite(m.awayScore)&&m.homeScore>=0&&m.awayScore>=0){next[index]={...next[index],result:resolveForecastOutcome(m.homeScore,m.awayScore),markets:resolveMarketOutcomes(next[index].markets??{},m.homeScore,m.awayScore)};changed=true;}}if(changed){try{localStorage.setItem(FORECAST_KEY,JSON.stringify(next.slice(-2000)));}catch{/* storage may be unavailable */}return next;}return current;});},[matches]);
  const filteredMatches=useMemo(()=>matches.filter(m=>(m.home+" "+m.away+" "+m.league).toLowerCase().includes(query.toLowerCase())),[matches,query]);
@@ -44,7 +81,8 @@ function App(){
   </aside>
   <main className="main">
    <header className="topbar"><button className="menu-btn" onClick={()=>setMobile(true)}><Menu/></button><div className="crumb">Workspace <span>/</span> <b>{title}</b></div><div className="top-actions"><div className="searchbox"><Search size={15}/><input placeholder="Pesquisar jogos, ligas..." value={query} onChange={e=>setQuery(e.target.value)}/><kbd>⌘ K</kbd></div><button className="icon-btn" onClick={()=>void refresh(true)} title="Atualizar feed"><Bell size={18}/><i/></button><div className="top-avatar">MB</div></div></header>
-   <div className="content">\n    {goalAlerts.length>0&&<div className="goal-alert-stack" aria-live="assertive">{goalAlerts.map(alert=><div className="goal-alert" key={alert.id}><span className="goal-alert-icon">⚽</span><div><b>GOLO · {alert.team}</b><small>{alert.match} · {alert.score}</small></div></div>)}</div>}
+   <div className="content">
+    {goalAlerts.length>0&&<div className="goal-alert-stack" aria-live="assertive">{goalAlerts.map(alert=><div className="goal-alert" key={alert.id}><span className="goal-alert-icon">⚽</span><div><b>GOLO · {alert.team}</b><small>{alert.match} · {alert.score}</small></div></div>)}</div>}
     <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> PAINEL DE CONTROLO</div><h1>{title}<span className="heading-period">.</span></h1><p>Dados de jogos reais, modelos transparentes e análise sem ruído.</p></div><div className="date-picker-control"><button className="date-arrow" onClick={()=>setDateOffset(v=>Math.max(-7,v-1))} disabled={dateOffset<=-7} aria-label="Dia anterior"><ChevronLeft size={15}/></button><div className="date-pill"><CalendarDays size={15}/><span>{dateOffset===0?"Hoje":dateOffset===1?"Amanhã":dateOffset===-1?"Ontem":new Date(Date.now()+dateOffset*86400000).toLocaleDateString("pt-PT",{day:"2-digit",month:"short"})} · {new Date(Date.now()+dateOffset*86400000).toLocaleDateString("pt-PT",{day:"2-digit",month:"short",year:"numeric"})}</span></div><button className="date-arrow" onClick={()=>setDateOffset(v=>Math.min(7,v+1))} disabled={dateOffset>=7} aria-label="Dia seguinte"><ChevronRight size={15}/></button></div></div>
     {error&&<div className="notice"><Database size={16}/>{error} Não mostramos jogos fictícios quando a fonte falha.</div>}
     {page==="Visão geral"&&<Dashboard highlightedTeams={highlightedTeams} matches={matches} opportunities={opportunities} setPage={setPage} loading={loading} status={feedLabel} refreshing={refreshing} refresh={()=>void refresh(true)} slip={slip} togglePick={togglePick}/>}
