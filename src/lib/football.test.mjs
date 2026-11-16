@@ -81,6 +81,27 @@ test("agent forecast is withheld when recent form sample is insufficient", () =>
   assert.equal(report.decision, "sem aposta");
 });
 
+test("eligible confirmed historical strength can support forecasts when ESPN form is sparse", () => {
+  const base = {
+    id: "historical-agent", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2099-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    formHome: "W", formAway: "L", homeXg: 1.6, awayXg: 0.95,
+    model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
+    modelRaw: { home: .6, draw: .2, away: .2 }, odds: null, book: null,
+    markets: calculateMarketProbabilities(scoreMatrix(1.6, .95)),
+    modelSource: "historical-strength", historicalMatches: 24
+  };
+  const report = runMatchAgents(base);
+  assert.equal(report.forecastAvailable, true);
+  assert.equal(report.modelSource, "historical-strength");
+  assert.equal(report.historicalMatches, 24);
+  assert.equal(report.confidence, "baixa");
+  assert.ok(report.dataQuality.some(x => x.includes("resultados confirmados")));
+  assert.ok(report.marketSpecialists.every(x => x.status === "executed"));
+  const withoutHistory = runMatchAgents({ ...base, modelSource: "recent-form", historicalMatches: 0 });
+  assert.equal(withoutHistory.forecastAvailable, false);
+});
+
 test("agent forecast normalizes 1X2 and removes bookmaker margin before comparing", () => {
   const base = {
     id: "forecast-2", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
@@ -240,6 +261,20 @@ test("expected goals apply a transparent home advantage and shrink sparse form",
   assert.throws(() => estimateExpectedGoals("", "", 2.55, 0), RangeError);
 });
 
+
+test("value scanner accepts historical-strength forecasts when ESPN form is sparse", () => {
+  const base = {
+    id: "historical-scanner", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2099-11-15T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    formHome: "W", formAway: "L", homeXg: 1.6, awayXg: 0.95,
+    model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
+    modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.1, draw: 3.4, away: 3.6 }, book: "Example",
+    modelSource: "historical-strength", historicalMatches: 24
+  };
+  assert.ok(buildValueRows([base]).length > 0);
+  assert.deepEqual(buildValueRows([{ ...base, modelSource: "recent-form", historicalMatches: 0 }]), []);
+  assert.deepEqual(buildValueRows([{ ...base, historicalMatches: 7 }]), []);
+});
 
 test("scanner rejects abnormal bookmaker overround instead of presenting false value", () => {
   const base = {
