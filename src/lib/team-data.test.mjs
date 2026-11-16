@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fetchCompetitionTeams, fetchTeamSquad } from "./team-data.ts";
+import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad } from "./team-data.ts";
 
 test("loads and normalizes ESPN competition teams", async () => {
   const previous = globalThis.fetch;
@@ -48,4 +48,30 @@ test("reports upstream errors without inventing team data", async () => {
   globalThis.fetch = async () => new Response("unavailable",{status:503});
   try { await assert.rejects(() => fetchCompetitionTeams("por.1"), /503/); }
   finally { globalThis.fetch = previous; }
+});
+
+test("parses every published competition table statistic and keeps groups separate", async () => {
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    assert.match(String(url), /apis\/v2\/sports\/soccer\/eng\.1\/standings/);
+    return new Response(JSON.stringify({
+      season:{displayName:"2026-27"},
+      children:[
+        {name:"Premier League",standings:{entries:[
+          {team:{id:"1",displayName:"Team A"},stats:[
+            {name:"gamesPlayed",displayValue:"10"},{name:"wins",displayValue:"7"},
+            {name:"points",displayValue:"22"},{name:"goalDifference",displayValue:"+12"}
+          ]}
+        ]}}
+      ]
+    }),{status:200,headers:{"content-type":"application/json"}});
+  };
+  try {
+    const result=await fetchCompetitionStandings("eng.1");
+    assert.equal(result.season,"2026-27");
+    assert.equal(result.items.length,1);
+    assert.equal(result.items[0].group,"Premier League");
+    assert.equal(result.items[0].stats.gamesPlayed,"10");
+    assert.equal(result.items[0].stats.goalDifference,"+12");
+  } finally { globalThis.fetch=previous; }
 });
