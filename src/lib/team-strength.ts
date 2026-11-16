@@ -69,7 +69,7 @@ export function estimateHistoricalTeamStrength(
   const priorWeight = options.priorWeight ?? 5;
   const maxTeamMatches = options.maxTeamMatches ?? 20;
   const halfLifeDays = options.halfLifeDays ?? 180;
-  const ridge = options.ridge ?? 0.12;
+  const ridge = options.ridge ?? Math.max(0.01, priorWeight / 40);
   const iterations = options.iterations ?? 500;
   if (!Number.isInteger(minLeagueMatches) || minLeagueMatches < 1
     || !Number.isInteger(minTeamMatches) || minTeamMatches < 1
