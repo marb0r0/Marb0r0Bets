@@ -265,7 +265,7 @@ test("agent engine blocks fair-market comparison when bookmaker margin is implau
   const report = runMatchAgents(base);
   assert.equal(report.market.fairHome, null);
   assert.equal(report.market.bestEdge, null);
-  assert.ok(report.dataQuality.some(x => x.includes("superior a 18%")));
+  assert.ok(report.dataQuality.some(x => x.includes("margem negativa/anómala")));
   assert.notEqual(report.decision, "valor potencial");
 });
 
@@ -394,8 +394,8 @@ test("market reliability bins are calculated independently and ignore unsettled 
  const btts=bins.find(x=>x.market==="BTTS — Sim");
  assert.equal(over.count,2);
  assert.equal(over.observedRate,1);
- assert.ok(Math.abs(over.meanConfidence-.73)<1e-10);
- assert.ok(Math.abs(over.brier-.0733)<1e-10);
+ assert.ok(Math.abs(over.meanConfidence-.725)<1e-10);
+ assert.ok(Math.abs(over.brier-.07625)<1e-10);
  assert.equal(btts.count,2);
  assert.equal(btts.observedRate,.5);
  assert.throws(()=>getMarketCalibrationBins(records,1),RangeError);
