@@ -7,7 +7,7 @@ function storage(){
  const data=new Map<string,string>();
  return {getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>data.set(key,value)};
 }
-function response(events:any[],ok=true){return {ok,json:async()=>({events})} as Response;}
+function response(events,ok=true){return {ok,json:async()=>({events})};}
 const completed=(date:string,home="Home FC",away="Away FC",h="2",a="1")=>({
  date,status:{type:{state:"post"}},competitions:[{competitors:[
   {homeAway:"home",score:h,team:{displayName:home}},
