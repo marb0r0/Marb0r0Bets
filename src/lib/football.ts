@@ -206,7 +206,7 @@ async function fetchOne(competition:Competition,date:string,history:HistoricalMa
 export async function loadBoard(offset=0,force=false):Promise<Board>{
   const date=dateKey(offset);
   const history=readHistoricalForecastResults();
-  const historyFingerprint=history.length+":"+((history[history.length-1] as {id?:string}|undefined)?.id??"");
+  const historyFingerprint=history.reduce((hash,row)=>{const value=`${row.id}:${row.homeGoals}:${row.awayGoals}`;for(let i=0;i<value.length;i++)hash=Math.imul(hash^value.charCodeAt(i),16777619)>>>0;return hash;},2166136261).toString(36)+":"+history.length;
   const cacheKey=date+":"+historyFingerprint;
   const hit=cache.get(cacheKey);
   if(!force&&hit&&hit.expires>Date.now())return {...hit.board,fromCache:true};
