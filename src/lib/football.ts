@@ -224,7 +224,7 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
       const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(9000)});
       if(!response.ok)throw new Error("ESPN summary unavailable");
       const payload=record(await response.json()),box=record(payload?.boxscore),teams=array(box?.teams).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
-      const statistics:Array<{name:string;home:string;away:string}>=[];
+      const statistics:Array<{name:string;home:string;away:string;category:string}>=[];
       if(teams.length>=2){
         const home=teams.find(t=>t.homeAway==="home")??teams[0]!,away=teams.find(t=>t.homeAway==="away")??teams[1]!;
         const stats=(team:Record<string,unknown>)=>{const result=new Map<string,Record<string,unknown>>();for(const raw of array(team.statistics)){const item=record(raw);if(item)result.set(String(item.name??item.abbreviation??""),item);}return result;};
