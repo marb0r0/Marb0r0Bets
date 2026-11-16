@@ -108,8 +108,8 @@ function modelFor(formHome:string,formAway:string){
   const fh=formPoints(formHome),fa=formPoints(formAway);
   const share=Math.min(.82,Math.max(.18,fh!==null&&fa!==null?(fh+.35)/(fh+fa+.7):.55));
   const homeXg=Math.max(.35,+(2.55*share).toFixed(2)),awayXg=Math.max(.35,+(2.55*(1-share)).toFixed(2));
-  const result=summarize(scoreMatrix(homeXg,awayXg));
-  return {homeXg,awayXg,modelRaw:{home:result.home,draw:result.draw,away:result.away},model:{...result}};
+  const matrix=scoreMatrix(homeXg,awayXg),result=summarize(matrix);
+  return {homeXg,awayXg,markets:calculateMarketProbabilities(matrix),modelRaw:{home:result.home,draw:result.draw,away:result.away},model:{...result}};
 }
 function americanToDecimal(raw:string|undefined):number|null{
   if(!raw)return null;const n=Number(raw.replace("+",""));if(!Number.isFinite(n)||n===0)return null;
