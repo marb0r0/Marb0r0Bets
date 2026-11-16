@@ -97,6 +97,10 @@ function TeamHub(){
  const [playerStats,setPlayerStats]=useState<PlayerStatistic[]>([]);
  const [loadingPlayerStats,setLoadingPlayerStats]=useState(false);
  const [playerStatsMessage,setPlayerStatsMessage]=useState("");
+ const [comparisonPlayerId,setComparisonPlayerId]=useState("");
+ const [comparisonStats,setComparisonStats]=useState<PlayerStatistic[]>([]);
+ const [comparisonLoading,setComparisonLoading]=useState(false);
+ const [comparisonMessage,setComparisonMessage]=useState("");
  const [teamSeasonMetrics,setTeamSeasonMetrics]=useState<TeamSeasonMetric[]>([]);
  const [teamSeasonSample,setTeamSeasonSample]=useState(0);
  const [teamSeasonLoading,setTeamSeasonLoading]=useState(false);
@@ -116,7 +120,7 @@ function TeamHub(){
  const teamStats=useMemo(()=>table.find(x=>x.team.trim().toLocaleLowerCase()===selectedTeam?.name.trim().toLocaleLowerCase())??null,[table,selectedTeam]);
  useEffect(()=>{
   let active=true;
-  setLoadingTeams(true);setError("");setTeams([]);setTeamId("");setSquad([]);setSelectedPlayerId("");setPlayerStats([]);
+  setLoadingTeams(true);setError("");setTeams([]);setTeamId("");setSquad([]);setSelectedPlayerId("");setPlayerStats([]);setComparisonPlayerId("");setComparisonStats([]);
   fetchCompetitionTeams(leagueId).then(result=>{if(!active)return;setTeams(result.items);if(result.warning)setError(result.warning);}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar as equipas.");}).finally(()=>{if(active)setLoadingTeams(false);});
   setLoadingStandings(true);setStandings([]);setStandingsSeason(null);
   fetchCompetitionStandings(leagueId).then(result=>{if(!active)return;setStandings(result.items);setStandingsSeason(result.season);if(result.warning)setError(current=>current||result.warning||"");}).catch(e=>{if(active)setError(current=>current|| (e instanceof Error?e.message:"Não foi possível carregar a classificação oficial."));}).finally(()=>{if(active)setLoadingStandings(false);});
@@ -125,7 +129,7 @@ function TeamHub(){
  useEffect(()=>{
   let active=true;
   if(!teamId){setSquad([]);return()=>{active=false;};}
-  setLoadingSquad(true);setSquad([]);
+  setLoadingSquad(true);setSquad([]);setSelectedPlayerId("");setComparisonPlayerId("");setComparisonStats([]);
   fetchTeamSquad(leagueId,teamId).then(result=>{if(active){setSquad(result.items);if(result.warning)setError(result.warning);}}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar o plantel.");}).finally(()=>{if(active)setLoadingSquad(false);});
   return()=>{active=false;};
  },[leagueId,teamId]);
@@ -146,6 +150,18 @@ function TeamHub(){
   fetchPlayerStatistics(leagueId,selectedPlayerId).then(result=>{if(active){setPlayerStats(result.items);setPlayerStatsMessage(result.warning??"");}}).catch(e=>{if(active)setPlayerStatsMessage(e instanceof Error?e.message:"Não foi possível carregar as estatísticas individuais.");}).finally(()=>{if(active)setLoadingPlayerStats(false);});
   return()=>{active=false;};
  },[leagueId,selectedPlayerId]);
+ useEffect(()=>{
+  let active=true;
+  if(!comparisonPlayerId){setComparisonStats([]);setComparisonMessage("");return()=>{active=false;};}
+  setComparisonLoading(true);setComparisonStats([]);setComparisonMessage("");
+  fetchPlayerStatistics(leagueId,comparisonPlayerId).then(result=>{if(active){setComparisonStats(result.items);setComparisonMessage(result.warning??"");}})
+   .catch(e=>{if(active)setComparisonMessage(e instanceof Error?e.message:"Não foi possível carregar a comparação.");})
+   .finally(()=>{if(active)setComparisonLoading(false);});
+  return()=>{active=false;};
+ },[leagueId,comparisonPlayerId]);
+ const comparisonPlayer=squad.find(player=>player.id===comparisonPlayerId);
+ const selectedPlayer=squad.find(player=>player.id===selectedPlayerId);
+ const comparisonKeys=[...new Set([...playerStats,...comparisonStats].map(stat=>stat.category+"|"+stat.name))];
  const filteredTeams=teams.filter(team=>team.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
  const statsCards=teamStats?[
   ["Jogos",teamStats.played],["Vitórias",teamStats.wins],["Empates",teamStats.draws],["Derrotas",teamStats.losses],
@@ -199,7 +215,11 @@ function TeamHub(){
    </>:<div className="empty-state"><Database size={26}/><h3>Sem histórico suficiente desta equipa</h3><p>Importa ou sincroniza resultados desta competição na página Histórico. Não serão inventadas estatísticas oficiais.</p></div>}
    <div className="panel-head"><div><div className="eyebrow">PLANTEL REGISTADO NA FONTE</div><h2>Jogadores</h2><p>Nome, posição, número, idade, nacionalidade e medidas quando fornecidos pela ESPN.</p></div><span className="tag"><UserRound size={13}/> {loadingSquad?"A CARREGAR":squad.length+" JOGADORES"}</span></div>
    {loadingSquad?<div className="empty-state">A consultar o plantel da equipa…</div>:squad.length?<div className="table-wrap"><table><thead><tr><th>JOGADOR</th><th>POSIÇÃO</th><th>N.º</th><th>IDADE</th><th>NACIONALIDADE</th><th>ALTURA</th><th>PESO</th></tr></thead><tbody>{squad.map(player=><tr key={player.id}><td><div style={{display:"flex",alignItems:"center",gap:8}}>{player.photo&&<img src={player.photo} alt="" loading="lazy" style={{width:30,height:30,borderRadius:"50%",objectFit:"cover"}}/>}<button className="subtle-btn" onClick={()=>setSelectedPlayerId(current=>current===player.id?"":player.id)} aria-expanded={selectedPlayerId===player.id}><b>{player.name}</b></button></div></td><td>{player.position}</td><td>{player.jersey}</td><td>{player.age??"—"}</td><td>{player.nationality}</td><td>{player.height}</td><td>{player.weight}</td></tr>)}</tbody></table></div>:<div className="empty-state"><Users size={26}/><h3>Plantel não disponibilizado</h3><p>A fonte não forneceu jogadores para esta equipa. Experimenta outra competição ou equipa.</p></div>}
-   {selectedPlayerId&&<div className="inner"><div className="panel-head"><div><div className="eyebrow">FICHA INDIVIDUAL · ESPN</div><h2>{squad.find(player=>player.id===selectedPlayerId)?.name??"Jogador selecionado"}</h2><p>Estatísticas da época disponibilizadas pela fonte para esta competição.</p></div><span className="tag">{loadingPlayerStats?"A CARREGAR":"ESTATÍSTICAS"}</span></div>{loadingPlayerStats?<div className="empty-state">A consultar estatísticas individuais…</div>:playerStats.length?<div className="metric-grid">{playerStats.map((stat,index)=><Metric key={stat.category+"-"+stat.name+"-"+index} icon={Activity} label={stat.name} value={stat.value} change={stat.category} tone="blue"/>)}</div>:<div className="empty-state"><Database size={24}/><p>{playerStatsMessage||"A fonte não disponibilizou estatísticas para este jogador."}</p></div>}</div>}
+   {selectedPlayerId&&<div className="inner"><div className="panel-head"><div><div className="eyebrow">FICHA INDIVIDUAL · ESPN</div><h2>{selectedPlayer?.name??"Jogador selecionado"}</h2><p>Estatísticas da época disponibilizadas pela fonte para esta competição.</p></div><span className="tag">{loadingPlayerStats?"A CARREGAR":"ESTATÍSTICAS"}</span></div>{loadingPlayerStats?<div className="empty-state">A consultar estatísticas individuais…</div>:playerStats.length?<div className="metric-grid">{playerStats.map((stat,index)=><Metric key={stat.category+"-"+stat.name+"-"+index} icon={Activity} label={stat.name} value={stat.value} change={stat.category} tone="blue"/>)}</div>:<div className="empty-state"><Database size={24}/><p>{playerStatsMessage||"A fonte não disponibilizou estatísticas para este jogador."}</p></div>}
+    <div className="inner"><div className="panel-head"><div><div className="eyebrow">COMPARADOR INDIVIDUAL · ESPN</div><h2>Comparar jogadores do plantel</h2><p>Compara lado a lado os indicadores publicados para a mesma competição e época.</p></div></div>
+     <label htmlFor="compare-player">Segundo jogador</label><select id="compare-player" value={comparisonPlayerId} onChange={e=>setComparisonPlayerId(e.target.value)}><option value="">Seleciona um jogador…</option>{squad.filter(player=>player.id!==selectedPlayerId).map(player=><option key={player.id} value={player.id}>{player.name} · {player.position}</option>)}</select>
+     {comparisonPlayerId&&(comparisonLoading?<div className="empty-state">A carregar estatísticas do segundo jogador…</div>:comparisonKeys.length?<div className="table-wrap"><table><thead><tr><th>INDICADOR</th><th>{selectedPlayer?.name??"Jogador A"}</th><th>{comparisonPlayer?.name??"Jogador B"}</th></tr></thead><tbody>{comparisonKeys.map(key=>{const [category,name]=key.split("|");const left=playerStats.find(stat=>stat.category===category&&stat.name===name);const right=comparisonStats.find(stat=>stat.category===category&&stat.name===name);return <tr key={key}><td>{name}<small style={{display:"block",opacity:.7}}>{category}</small></td><td>{left?.value??"—"}</td><td>{right?.value??"—"}</td></tr>;})}</tbody></table></div>:<div className="empty-state"><Database size={22}/><p>{comparisonMessage||"Não existem indicadores comuns publicados para comparação."}</p></div>)}
+    </div></div>}
   </div>}
   {!selectedTeam&&<div className="empty-state"><Trophy size={28}/><h3>{loadingTeams?"A carregar clubes…":"Seleciona um campeonato e uma equipa"}</h3><p>Depois de escolheres a equipa, mostramos as estatísticas disponíveis e o plantel publicado pela fonte.</p></div>}
   <div className="notice"><ShieldCheck size={16}/> Integridade dos dados: o catálogo de competições inclui ligas masculinas e femininas. Algumas competições podem não ter cobertura ESPN estável. Plantéis e atributos individuais dependem do feed; estatísticas históricas dependem dos resultados que sincronizaste/importaste localmente.</div>
