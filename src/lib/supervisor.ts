@@ -13,7 +13,7 @@ export type SupervisorResult = {
 };
 const valid=(p:SupervisorInput["forecast"]):p is {home:number;draw:number;away:number} =>
  Boolean(p&&[p.home,p.draw,p.away].every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&Math.abs(p.home+p.draw+p.away-1)<=0.02);
-const pick=(p:{home:number;draw:number;away:number})=>[["Casa",p.home],["Empate",p.draw],["Fora",p.away]].sort((a,b)=>b[1]-a[1])[0] as [string,number];
+const pick=(p:{home:number;draw:number;away:number}):[string,number]=>{const rows:[string,number][]=[["Casa",p.home],["Empate",p.draw],["Fora",p.away]];rows.sort((a,b)=>b[1]-a[1]);return rows[0];};
 export function superviseForecast(input:SupervisorInput):SupervisorResult {
  const minimum=input.minimumSample??30;
  if(!Number.isInteger(minimum)||minimum<1)throw new RangeError("Amostra mínima inválida.");
