@@ -1,0 +1,32 @@
+export type SupervisorMarketMetric = {market:string;observations:number;brier:number|null;logLoss:number|null;eligible:boolean};
+export type SupervisorInput = {
+ match:string; forecast:{home:number;draw:number;away:number}|null;
+ marketFair?:{home:number;draw:number;away:number}|null; dataQuality:string[];
+ marketMetrics:SupervisorMarketMetric[]; minimumSample?:number;
+};
+export type SupervisorResult = {
+ decision:"abster"|"observar"|"acompanhar"; reason:string;
+ confidence:"baixa"|"provisória"|"histórica"; modelPick:string|null; marketPick:string|null;
+ disagreement:boolean; disagreementGap:number|null;
+ reliableMarkets:Array<{market:string;observations:number;brier:number;logLoss:number|null}>;
+ insufficientMarkets:string[];
+};
+const valid=(p:SupervisorInput["forecast"]):p is {home:number;draw:number;away:number} =>
+ Boolean(p&&[p.home,p.draw,p.away].every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&Math.abs(p.home+p.draw+p.away-1)<=0.02);
+const pick=(p:{home:number;draw:number;away:number})=>[["Casa",p.home],["Empate",p.draw],["Fora",p.away]].sort((a,b)=>b[1]-a[1])[0] as [string,number];
+export function superviseForecast(input:SupervisorInput):SupervisorResult {
+ const minimum=input.minimumSample??30;
+ if(!Number.isInteger(minimum)||minimum<1)throw new RangeError("Amostra mínima inválida.");
+ const forecast=valid(input.forecast),marketFair=valid(input.marketFair??null);
+ const modelPick=forecast?pick(input.forecast!)[0]:null,marketPick=marketFair?pick(input.marketFair!)[0]:null;
+ const disagreement=Boolean(modelPick&&marketPick&&modelPick!==marketPick);
+ const disagreementGap=disagreement?Math.abs(pick(input.forecast!)[1]-pick(input.marketFair!)[1]):null;
+ const eligible=input.marketMetrics.filter(x=>x.eligible&&x.observations>=minimum&&x.brier!==null&&Number.isFinite(x.brier));
+ const reliableMarkets=eligible.filter(x=>x.brier!<=0.20).map(x=>({market:x.market,observations:x.observations,brier:x.brier!,logLoss:x.logLoss}));
+ const insufficientMarkets=input.marketMetrics.filter(x=>!x.eligible||x.observations<minimum).map(x=>x.market);
+ if(!forecast)return{decision:"abster",reason:"Distribuição 1X2 ausente, inválida ou não normalizada.",confidence:"baixa",modelPick:null,marketPick,disagreement:false,disagreementGap:null,reliableMarkets,insufficientMarkets};
+ if(input.dataQuality.length>0)return{decision:"abster",reason:"Existem limitações nos dados de entrada: "+input.dataQuality.join("; ")+".",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets};
+ if(disagreement&&disagreementGap!==null&&disagreementGap>=0.20)return{decision:"abster",reason:"O modelo e o mercado apontam para resultados diferentes, com divergência material.",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets};
+ if(reliableMarkets.length===0)return{decision:"observar",reason:"Ainda não existe histórico suficiente e fiável por mercado para elevar a confiança.",confidence:"provisória",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets};
+ return{decision:"acompanhar",reason:"Amostra histórica suficiente em pelo menos um mercado; manter validação e comparar com o mercado.",confidence:"histórica",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets};
+}
