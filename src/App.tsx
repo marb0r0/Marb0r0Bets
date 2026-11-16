@@ -5,7 +5,7 @@ import { AGENT_PHASES, AGENT_REGISTRY } from "./lib/agents";
 import { runAgentsForBoard } from "./lib/agent-engine";
 import { superviseForecast } from "./lib/supervisor";
 import { calculateForecastMetrics, getForecastCalibrationBins, getLeagueForecastMetrics, getMarketCalibrationMetrics, getTemporalValidation, isValidForecastDistribution, resolveForecastOutcome, resolveMarketOutcomes } from "./lib/calibration";
-import { HISTORICAL_RESULTS_KEY, exportHistoricalResults, importHistoricalResults, loadHistoricalResults, type StoredHistoricalResult } from "./lib/historical-ledger";
+import { exportHistoricalResults, importHistoricalResults, loadHistoricalResults, type StoredHistoricalResult } from "./lib/historical-ledger";
 
 type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico";
 type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
