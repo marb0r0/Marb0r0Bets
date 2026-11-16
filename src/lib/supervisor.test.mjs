@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { superviseForecast } from "./supervisor.ts";
+const metrics=[{market:"Over 2,5",observations:35,brier:0.16,logLoss:0.48,eligible:true}];
+test("supervisor abstains on invalid distributions",()=>{const r=superviseForecast({match:"A vs B",forecast:{home:.8,draw:.8,away:.1},dataQuality:[],marketMetrics:metrics});assert.equal(r.decision,"abster");assert.equal(r.confidence,"baixa");});
+test("supervisor abstains when data quality flags exist",()=>{const r=superviseForecast({match:"A vs B",forecast:{home:.5,draw:.3,away:.2},dataQuality:["forma insuficiente"],marketMetrics:metrics});assert.equal(r.decision,"abster");});
+test("supervisor detects material model-market disagreement",()=>{const r=superviseForecast({match:"A vs B",forecast:{home:.55,draw:.25,away:.2},marketFair:{home:.2,draw:.25,away:.55},dataQuality:[],marketMetrics:metrics});assert.equal(r.disagreement,true);assert.equal(r.decision,"abster");});
+test("confidence stays provisional below historical sample threshold",()=>{const r=superviseForecast({match:"A vs B",forecast:{home:.5,draw:.3,away:.2},dataQuality:[],marketMetrics:[{market:"BTTS",observations:12,brier:.17,logLoss:.4,eligible:false}]});assert.equal(r.decision,"observar");assert.equal(r.confidence,"provisória");});
+test("only historically reliable markets with enough data and Brier <= 0.20 are trusted",()=>{const r=superviseForecast({match:"A vs B",forecast:{home:.5,draw:.3,away:.2},dataQuality:[],marketMetrics:metrics});assert.equal(r.decision,"acompanhar");assert.deepEqual(r.reliableMarkets.map(x=>x.market),["Over 2,5"]);});
+test("minimum sample must be positive",()=>{assert.throws(()=>superviseForecast({match:"A vs B",forecast:null,dataQuality:[],marketMetrics:metrics,minimumSample:0}),RangeError);});
