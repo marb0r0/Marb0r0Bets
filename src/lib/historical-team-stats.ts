@@ -135,3 +135,81 @@ export function buildHistoricalTeamTable(
     || b.goalsFor - a.goalsFor || a.team.localeCompare(b.team, "pt")
   );
 }
+
+
+export type HistoricalPerformanceRanking = {
+  rank: number;
+  team: string;
+  played: number;
+  goalsForPerMatch: number;
+  goalsAgainstPerMatch: number;
+  homePointsPerMatch: number | null;
+  awayPointsPerMatch: number | null;
+};
+
+export type HistoricalTeamEvolution = {
+  kickoff: string;
+  opponent: string;
+  venue: "Casa" | "Fora";
+  result: "W" | "D" | "L";
+  goalsFor: number;
+  goalsAgainst: number;
+  points: number;
+  cumulativePoints: number;
+  cumulativeGoalsFor: number;
+  cumulativeGoalsAgainst: number;
+  leaguePosition: number;
+};
+
+/** Attack/defence and venue rankings from confirmed results; tiny samples are excluded. */
+export function buildHistoricalPerformanceRankings(
+  records: HistoricalMatchResult[], leagueId: string, minMatches = 3
+): HistoricalPerformanceRanking[] {
+  if (!Number.isInteger(minMatches) || minMatches < 1) throw new RangeError("Amostra mínima inválida.");
+  const table = buildHistoricalTeamTable(records, leagueId).filter(row => row.played >= minMatches);
+  const rank = (rows: typeof table, score: (row: typeof table[number]) => number, descending = true) =>
+    [...rows].sort((a, b) => (descending ? score(b) - score(a) : score(a) - score(b))
+      || b.played - a.played || a.team.localeCompare(b.team, "pt"));
+  const attack = new Map(rank(table, row => row.goalsForPerMatch).map((row, index) => [key(row.team), index + 1]));
+  const defence = new Map(rank(table, row => row.goalsAgainstPerMatch, false).map((row, index) => [key(row.team), index + 1]));
+  const home = new Map(rank(table.filter(row => row.homePlayed > 0), row => (3 * row.homeWins + row.homeDraws) / row.homePlayed).map((row, index) => [key(row.team), index + 1]));
+  const away = new Map(rank(table.filter(row => row.awayPlayed > 0), row => (3 * row.awayWins + row.awayDraws) / row.awayPlayed).map((row, index) => [key(row.team), index + 1]));
+  return table.map(row => ({
+    rank: buildHistoricalTeamTable(records, leagueId).findIndex(item => key(item.team) === key(row.team)) + 1,
+    team: row.team, played: row.played,
+    goalsForPerMatch: row.goalsForPerMatch, goalsAgainstPerMatch: row.goalsAgainstPerMatch,
+    homePointsPerMatch: row.homePlayed ? Number(((3 * row.homeWins + row.homeDraws) / row.homePlayed).toFixed(2)) : null,
+    awayPointsPerMatch: row.awayPlayed ? Number(((3 * row.awayWins + row.awayDraws) / row.awayPlayed).toFixed(2)) : null,
+    ...({ attackRank: attack.get(key(row.team)), defenceRank: defence.get(key(row.team)), homeRank: home.get(key(row.team)), awayRank: away.get(key(row.team)) } as object)
+  } as HistoricalPerformanceRanking & { attackRank: number; defenceRank: number; homeRank?: number; awayRank?: number }));
+}
+
+/** Cumulative team progress after each completed fixture, ranked against the league at that point in time. */
+export function buildHistoricalTeamEvolution(
+  records: HistoricalMatchResult[], leagueId: string, teamName: string
+): HistoricalTeamEvolution[] {
+  if (!teamName?.trim()) return [];
+  const matches = records.filter(isValid).filter(row => row.leagueId === leagueId
+    && (key(row.home) === key(teamName) || key(row.away) === key(teamName)))
+    .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
+  const played: HistoricalMatchResult[] = [];
+  const evolution: HistoricalTeamEvolution[] = [];
+  for (const match of matches) {
+    played.push(match);
+    const isHome = key(match.home) === key(teamName);
+    const goalsFor = isHome ? match.homeGoals : match.awayGoals;
+    const goalsAgainst = isHome ? match.awayGoals : match.homeGoals;
+    const result = goalsFor > goalsAgainst ? "W" : goalsFor === goalsAgainst ? "D" : "L";
+    const own = buildHistoricalTeamTable(played, leagueId).find(row => key(row.team) === key(teamName));
+    const position = buildHistoricalTeamTable(played, leagueId).findIndex(row => key(row.team) === key(teamName)) + 1;
+    if (!own || position < 1) continue;
+    evolution.push({
+      kickoff: match.kickoff, opponent: isHome ? match.away : match.home,
+      venue: isHome ? "Casa" : "Fora", result, goalsFor, goalsAgainst,
+      points: result === "W" ? 3 : result === "D" ? 1 : 0,
+      cumulativePoints: own.points, cumulativeGoalsFor: own.goalsFor,
+      cumulativeGoalsAgainst: own.goalsAgainst, leaguePosition: position
+    });
+  }
+  return evolution;
+}
