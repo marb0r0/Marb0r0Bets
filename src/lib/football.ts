@@ -10,7 +10,8 @@ export type MatchView = {
   formHome: string; formAway: string; model: { home: number; draw: number; away: number; over25: number; btts: number };
   modelRaw: { home: number; draw: number; away: number }; markets: MarketProbability[]; homeXg: number; awayXg: number;
   odds: MarketOdds; book: string | null;
-  modelSource: "recent-form" | "historical-strength"; historicalMatches: number;\n  historicalHomeMatches?: number; historicalAwayMatches?: number;
+  modelSource: "recent-form" | "historical-strength"; historicalMatches: number;
+  historicalHomeMatches?: number; historicalAwayMatches?: number;
 };
 export type Board = {
   generatedAt: string; matches: MatchView[]; source: string;
