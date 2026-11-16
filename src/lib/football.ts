@@ -1,5 +1,5 @@
 import { estimateHistoricalTeamStrength, type HistoricalMatchResult } from "./team-strength.ts";
-import { loadHistoricalResults } from "./historical-ledger";
+import { loadHistoricalResults } from "./historical-ledger.ts";
 
 export type Phase = "pre" | "in" | "post";
 export type MarketOdds = { home: number; draw: number; away: number } | null;
