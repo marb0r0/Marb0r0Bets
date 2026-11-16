@@ -47,3 +47,21 @@ export function getForecastCalibrationBins(records:ForecastLedgerRecord[],binCou
     accuracy:bin.items.filter(item=>item.correct).length/bin.items.length
   }));
 }
+
+export type LeagueForecastMetrics = {league:string;observations:number;brier:number|null;logLoss:number|null;accuracy:number|null;eligible:boolean};
+export function getLeagueForecastMetrics(records:Array<ForecastLedgerRecord & {league:string}>,minimumSample=20):LeagueForecastMetrics[] {
+  if(!Number.isInteger(minimumSample)||minimumSample<1)throw new RangeError("Amostra mínima inválida.");
+  const groups=new Map<string,ForecastLedgerRecord[]>();
+  for(const record of records){if(!record.league||typeof record.league!=="string")continue;const group=groups.get(record.league)??[];group.push(record);groups.set(record.league,group);}
+  return [...groups.entries()].map(([league,items])=>{
+    const valid=resolvedRecords(items),metrics=calculateForecastMetrics(valid);
+    const accuracy=valid.length?valid.filter(record=>{const pick=([["home",record.home],["draw",record.draw],["away",record.away]] as [ForecastOutcome,number][]).sort((a,b)=>b[1]-a[1])[0][0];return pick===record.result;}).length/valid.length:null;
+    return{league,observations:metrics.observations,brier:metrics.brier,logLoss:metrics.logLoss,accuracy,eligible:metrics.observations>=minimumSample};
+  }).sort((a,b)=>b.observations-a.observations);
+}
+export function getTemporalValidation(records:Array<ForecastLedgerRecord & {kickoff:string}>,trainFraction=0.7):{train:ForecastMetrics;test:ForecastMetrics;trainCount:number;testCount:number}{
+  if(!(trainFraction>0&&trainFraction<1))throw new RangeError("Proporção temporal inválida.");
+  const ordered=records.filter(record=>Number.isFinite(Date.parse(record.kickoff))).sort((a,b)=>Date.parse(a.kickoff)-Date.parse(b.kickoff));
+  const split=Math.floor(ordered.length*trainFraction);
+  return{train:calculateForecastMetrics(ordered.slice(0,split)),test:calculateForecastMetrics(ordered.slice(split)),trainCount:split,testCount:ordered.length-split};
+}
