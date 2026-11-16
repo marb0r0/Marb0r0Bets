@@ -18,14 +18,15 @@ export type SimulationStats = {
   mostFrequentScores: Array<{score:string;count:number;pct:number}>;
 };
 export const COMPETITIONS = [
-  {id:"por.1",name:"Liga Portugal"},{id:"eng.1",name:"Premier League"},
-  {id:"esp.1",name:"La Liga"},{id:"ita.1",name:"Serie A"},{id:"ger.1",name:"Bundesliga"},
+  {id:"por.1",name:"Liga Portugal"},{id:"por.2",name:"Liga Portugal 2"},{id:"eng.1",name:"Premier League"},
+  {id:"esp.1",name:"La Liga"},{id:"esp.2",name:"LaLiga 2"},{id:"ita.1",name:"Serie A"},{id:"ger.1",name:"Bundesliga"},
   {id:"fra.1",name:"Ligue 1"},{id:"ned.1",name:"Eredivisie"},{id:"eng.2",name:"Championship"},
-  {id:"uefa.champions",name:"Champions League"},{id:"uefa.europa",name:"Europa League"},
+  {id:"uefa.champions",name:"Champions League"},{id:"uefa.europa",name:"Europa League"},{id:"uefa.nations",name:"UEFA Nations League"},
   {id:"uefa.europa.conf",name:"Conference League"},{id:"bra.1",name:"Brasileirão Série A"},
   {id:"arg.1",name:"Campeonato Argentino"},{id:"eng.fa",name:"FA Cup"},
   {id:"esp.copa_del_rey",name:"Copa del Rey"},{id:"ita.coppa_italia",name:"Coppa Italia"},
-  {id:"por.taca.portugal",name:"Taça de Portugal"},{id:"fifa.world",name:"FIFA World Cup"}
+  {id:"por.taca.portugal",name:"Taça de Portugal"},{id:"fifa.world",name:"FIFA World Cup"},
+  {id:"eng.w.1",name:"Women’s Super League"},{id:"esp.w.1",name:"Liga F"},{id:"usa.1",name:"MLS"},{id:"usa.nwsl",name:"NWSL"},{id:"uefa.wchampions",name:"Women’s Champions League"}
 ] as const;
 type Competition = typeof COMPETITIONS[number];
 type AmericanSide = { close?: { odds?: string }; open?: { odds?: string } };
