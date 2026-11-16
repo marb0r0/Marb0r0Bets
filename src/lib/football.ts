@@ -195,8 +195,12 @@ export type ValueRow={match:string;league:string;market:string;prob:string;odds:
 export function buildValueRows(matches:MatchView[]):ValueRow[]{
   const rows:ValueRow[]=[];
   for(const m of matches){
+    // This scanner prices pre-match markets only; live and settled fixtures need separate models.
+    const kickoffMs=Date.parse(m.kickoff);
+    if(m.phase!=="pre"||!Number.isFinite(kickoffMs)||kickoffMs<=Date.now())continue;
     const formHome=m.formHome.replace(/[^WDL]/gi,"").length,formAway=m.formAway.replace(/[^WDL]/gi,"").length;
     if(!m.odds||formHome<3||formAway<3)continue;
+    if([m.odds.home,m.odds.draw,m.odds.away].some(price=>!Number.isFinite(price)||price<=1))continue;
     const raw=[m.modelRaw.home,m.modelRaw.draw,m.modelRaw.away];
     const rawTotal=raw.reduce((sum,value)=>sum+value,0);
     if(raw.some(value=>!Number.isFinite(value)||value<0)||rawTotal<=0)continue;
