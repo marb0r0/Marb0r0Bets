@@ -53,6 +53,8 @@ function completedResults(payload: ScoreboardPayload, leagueId: string) {
     const homeGoals = home?.score == null ? NaN : Number(home.score);
     const awayGoals = away?.score == null ? NaN : Number(away.score);
     if (!home?.team?.displayName || !away?.team?.displayName
+      || typeof home.score !== "string" || !home.score.trim()
+      || typeof away.score !== "string" || !away.score.trim()
       || !Number.isInteger(homeGoals) || !Number.isInteger(awayGoals)
       || homeGoals < 0 || awayGoals < 0 || homeGoals > 30 || awayGoals > 30) continue;
     rows.push({
