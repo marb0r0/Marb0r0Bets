@@ -372,3 +372,45 @@ export function getMarketRecoveryStatuses(
   }
   return output.sort((a,b)=>a.status.localeCompare(b.status)||a.league.localeCompare(b.league)||a.market.localeCompare(b.market));
 }
+
+
+export type OutcomeCalibrationMetric = {
+  outcome:ForecastOutcome;
+  observations:number;
+  meanProbability:number;
+  observedRate:number;
+  brier:number;
+  logLoss:number;
+  wilsonLower:number;
+  wilsonUpper:number;
+  eligible:boolean;
+};
+/**
+ * Evaluates each 1X2 outcome as a separate binary event. Wilson intervals
+ * describe uncertainty in the observed frequency; they are not model
+ * probability adjustments. Pending and invalid forecasts are excluded.
+ */
+export function getOutcomeCalibrationMetrics(
+  records:ForecastLedgerRecord[],
+  minimumSample=30
+):OutcomeCalibrationMetric[] {
+  if(!Number.isInteger(minimumSample)||minimumSample<1)throw new RangeError("Amostra mínima inválida.");
+  const outcomes:ForecastOutcome[]=["home","draw","away"];
+  const resolved=resolvedRecords(records);
+  return outcomes.map(outcome=>{
+    const n=resolved.length;
+    if(!n)return {outcome,observations:0,meanProbability:0,observedRate:0,brier:0,logLoss:0,wilsonLower:0,wilsonUpper:1,eligible:false};
+    const positives=resolved.filter(record=>record.result===outcome).length;
+    const observedRate=positives/n;
+    const meanProbability=resolved.reduce((sum,record)=>sum+record[outcome],0)/n;
+    const brier=resolved.reduce((sum,record)=>sum+(record[outcome]-(record.result===outcome?1:0))**2,0)/n;
+    const logLoss=resolved.reduce((sum,record)=>{
+      const probability=record[outcome];
+      return sum-Math.log(Math.max(1e-6,Math.min(1-1e-6,record.result===outcome?probability:1-probability)));
+    },0)/n;
+    const z=1.959963984540054,z2=z*z,denominator=1+z2/n;
+    const centre=(observedRate+z2/(2*n))/denominator;
+    const margin=z*Math.sqrt((observedRate*(1-observedRate)+z2/(4*n))/n)/denominator;
+    return {outcome,observations:n,meanProbability,observedRate,brier,logLoss,wilsonLower:Math.max(0,centre-margin),wilsonUpper:Math.min(1,centre+margin),eligible:n>=minimumSample};
+  });
+}
