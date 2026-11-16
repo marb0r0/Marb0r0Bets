@@ -8,7 +8,7 @@ function storage(){
  return {getItem:(key)=>data.get(key)??null,setItem:(key,value)=>data.set(key,value)};
 }
 function response(events,ok=true){return {ok,json:async()=>({events})};}
-const completed=(date:string,home="Home FC",away="Away FC",h="2",a="1")=>({
+const completed=(date,home="Home FC",away="Away FC",h="2",a="1")=>({
  date,status:{type:{state:"post"}},competitions:[{competitors:[
   {homeAway:"home",score:h,team:{displayName:home}},
   {homeAway:"away",score:a,team:{displayName:away}}
