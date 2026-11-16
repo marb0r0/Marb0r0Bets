@@ -254,7 +254,8 @@ export function buildValueRows(matches:MatchView[]):ValueRow[]{
     const kickoffMs=Date.parse(m.kickoff);
     if(m.phase!=="pre"||!Number.isFinite(kickoffMs)||kickoffMs<=Date.now())continue;
     const formHome=m.formHome.replace(/[^WDL]/gi,"").length,formAway=m.formAway.replace(/[^WDL]/gi,"").length;
-    if(!m.odds||formHome<3||formAway<3)continue;
+    const hasHistoricalStrength=m.modelSource==="historical-strength"&&m.historicalMatches>=8;
+    if(!m.odds||(!(formHome>=3&&formAway>=3)&&!hasHistoricalStrength))continue;
     if([m.odds.home,m.odds.draw,m.odds.away].some(price=>!Number.isFinite(price)||price<=1))continue;
     const raw=[m.modelRaw.home,m.modelRaw.draw,m.modelRaw.away];
     const rawTotal=raw.reduce((sum,value)=>sum+value,0);
