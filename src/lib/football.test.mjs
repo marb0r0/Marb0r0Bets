@@ -202,7 +202,7 @@ test("temporal validation splits only resolved valid forecasts chronologically",
  assert.throws(()=>getTemporalValidation(records,1),RangeError);
 });
 
-import { getMarketCalibrationMetrics, resolveBinaryMarketOutcome, resolveMarketOutcomes } from "./calibration.ts";
+import { getMarketCalibrationMetrics, getMarketCalibrationBins, resolveBinaryMarketOutcome, resolveMarketOutcomes } from "./calibration.ts";
 test("binary market outcomes match final score settlement",()=>{
  assert.equal(resolveBinaryMarketOutcome("1X",1,1),true);
  assert.equal(resolveBinaryMarketOutcome("12",1,1),false);
@@ -379,4 +379,24 @@ test("agent engine rejects invalid 1X2 probability distributions instead of norm
   const valid = runMatchAgents(base);
   assert.equal(valid.forecastAvailable, true);
   assert.ok(Math.abs(valid.probabilities.home + valid.probabilities.draw + valid.probabilities.away - 1) < 1e-10);
+});
+
+
+test("market reliability bins are calculated independently and ignore unsettled or invalid records",()=>{
+ const records=[
+  {markets:{"Over 2,5":{probability:.8,outcome:true},"BTTS — Sim":{probability:.2,outcome:false}}},
+  {markets:{"Over 2,5":{probability:.7,outcome:true},"BTTS — Sim":{probability:.3,outcome:true}}},
+  {markets:{"Over 2,5":{probability:.75},"BTTS — Sim":{probability:1.2,outcome:true}}},
+  {markets:{"Over 2,5":{probability:-.1,outcome:false}}}
+ ];
+ const bins=getMarketCalibrationBins(records,5);
+ const over=bins.find(x=>x.market==="Over 2,5");
+ const btts=bins.find(x=>x.market==="BTTS — Sim");
+ assert.equal(over.count,2);
+ assert.equal(over.observedRate,1);
+ assert.ok(Math.abs(over.meanConfidence-.75)<1e-10);
+ assert.ok(Math.abs(over.brier-.0625)<1e-10);
+ assert.equal(btts.count,2);
+ assert.equal(btts.observedRate,.5);
+ assert.throws(()=>getMarketCalibrationBins(records,1),RangeError);
 });
