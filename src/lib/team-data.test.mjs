@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad } from "./team-data.ts";
+import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, fetchPlayerStatistics } from "./team-data.ts";
 
 test("loads and normalizes ESPN competition teams", async () => {
   const previous = globalThis.fetch;
@@ -74,4 +74,37 @@ test("parses every published competition table statistic and keeps groups separa
     assert.equal(result.items[0].stats.gamesPlayed,"10");
     assert.equal(result.items[0].stats.goalDifference,"+12");
   } finally { globalThis.fetch=previous; }
+});
+
+test("reads player position from nested and string ESPN shapes", async () => {
+  const previous=globalThis.fetch;
+  globalThis.fetch=async()=>new Response(JSON.stringify({athletes:[
+    {id:"10",fullName:"Player A",position:"Avançado"},
+    {id:"11",fullName:"Player B",position:{type:{displayName:"Defesa"}}}
+  ]}),{status:200,headers:{"content-type":"application/json"}});
+  try {
+    const result=await fetchTeamSquad("por.1","101");
+    assert.equal(result.items.find(x=>x.id==="10")?.position,"Avançado");
+    assert.equal(result.items.find(x=>x.id==="11")?.position,"Defesa");
+  } finally {globalThis.fetch=previous;}
+});
+
+test("loads published individual player statistics and handles missing values", async () => {
+  const previous=globalThis.fetch;
+  globalThis.fetch=async(url)=>{
+    assert.match(String(url),/athletes\/123\/statistics/);
+    return new Response(JSON.stringify({categories:[
+      {displayName:"Ofensiva",stats:[
+        {name:"goals",displayName:"Golos",displayValue:"8"},
+        {name:"assists",displayName:"Assistências",displayValue:"4"},
+        {name:"appearances",displayName:"Jogos",displayValue:"21"}
+      ]}
+    ]}),{status:200,headers:{"content-type":"application/json"}});
+  };
+  try {
+    const result=await fetchPlayerStatistics("por.1","123");
+    assert.equal(result.items.length,3);
+    assert.equal(result.items.find(x=>x.name==="Golos")?.value,"8");
+    assert.equal(result.warning,null);
+  } finally {globalThis.fetch=previous;}
 });
