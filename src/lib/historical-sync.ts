@@ -90,7 +90,7 @@ export async function syncEspnHistoricalResults(
   let successfulDays = 0;
   for (const day of days) {
     try {
-      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${day.replaceAll("-", "")}`;
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${day.replace(/-/g, "")}`;
       const response = await fetcher(url, {
         headers: { accept: "application/json" },
         signal: AbortSignal.timeout(10000)
