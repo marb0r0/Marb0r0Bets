@@ -142,9 +142,22 @@ export function simulateMatch(homeXg:number,awayXg:number,runs=10000):Simulation
 export type ValueRow={match:string;league:string;market:string;prob:string;odds:string;edge:string;risk:string;rawEdge:number};
 export function buildValueRows(matches:MatchView[]):ValueRow[]{
   const rows:ValueRow[]=[];
-  for(const m of matches){if(!m.odds)continue;
-    const options=[["Vitória "+m.home,m.modelRaw.home,m.odds.home],["Empate",m.modelRaw.draw,m.odds.draw],["Vitória "+m.away,m.modelRaw.away,m.odds.away]] as const;
-    for(const [market,prob,odds] of options){const edge=prob*odds-1;if(edge>0.015)rows.push({match:m.home+" vs "+m.away,league:m.league,market,prob:(prob*100).toFixed(1)+"%",odds:odds.toFixed(2),edge:"+"+(edge*100).toFixed(1)+"%",risk:prob<.35?"Elevado":prob<.55?"Moderado":"Baixo",rawEdge:edge});}
+  for(const m of matches){
+    const formHome=m.formHome.replace(/[^WDL]/gi,"").length,formAway=m.formAway.replace(/[^WDL]/gi,"").length;
+    if(!m.odds||formHome<3||formAway<3)continue;
+    const raw=[m.modelRaw.home,m.modelRaw.draw,m.modelRaw.away];
+    const rawTotal=raw.reduce((sum,value)=>sum+value,0);
+    if(raw.some(value=>!Number.isFinite(value)||value<0)||rawTotal<=0)continue;
+    const probs=raw.map(value=>value/rawTotal) as [number,number,number];
+    const marketRaw=[1/m.odds.home,1/m.odds.draw,1/m.odds.away];
+    if(marketRaw.some(value=>!Number.isFinite(value)||value<=0))continue;
+    const marketTotal=marketRaw.reduce((sum,value)=>sum+value,0);
+    const fair=marketRaw.map(value=>value/marketTotal);
+    const options=[["Vitória "+m.home,probs[0],m.odds.home,fair[0]],["Empate",probs[1],m.odds.draw,fair[1]],["Vitória "+m.away,probs[2],m.odds.away,fair[2]]] as const;
+    for(const [market,prob,odds,marketProbability] of options){
+      const edge=prob*odds-1,probabilityEdge=prob-marketProbability;
+      if(edge>0.02&&probabilityEdge>=0.03)rows.push({match:m.home+" vs "+m.away,league:m.league,market,prob:(prob*100).toFixed(1)+"%",odds:odds.toFixed(2),edge:"+"+(edge*100).toFixed(1)+"%",risk:prob<.35?"Elevado":prob<.55?"Moderado":"Baixo",rawEdge:edge});
+    }
   }
   return rows.sort((a,b)=>b.rawEdge-a.rawEdge);
 }
