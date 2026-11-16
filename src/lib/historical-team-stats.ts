@@ -145,6 +145,10 @@ export type HistoricalPerformanceRanking = {
   goalsAgainstPerMatch: number;
   homePointsPerMatch: number | null;
   awayPointsPerMatch: number | null;
+  attackRank: number;
+  defenceRank: number;
+  homeRank: number | null;
+  awayRank: number | null;
 };
 
 export type HistoricalTeamEvolution = {
@@ -180,8 +184,11 @@ export function buildHistoricalPerformanceRankings(
     goalsForPerMatch: row.goalsForPerMatch, goalsAgainstPerMatch: row.goalsAgainstPerMatch,
     homePointsPerMatch: row.homePlayed ? Number(((3 * row.homeWins + row.homeDraws) / row.homePlayed).toFixed(2)) : null,
     awayPointsPerMatch: row.awayPlayed ? Number(((3 * row.awayWins + row.awayDraws) / row.awayPlayed).toFixed(2)) : null,
-    ...({ attackRank: attack.get(key(row.team)), defenceRank: defence.get(key(row.team)), homeRank: home.get(key(row.team)), awayRank: away.get(key(row.team)) } as object)
-  } as HistoricalPerformanceRanking & { attackRank: number; defenceRank: number; homeRank?: number; awayRank?: number }));
+    attackRank: attack.get(key(row.team)) ?? 0,
+    defenceRank: defence.get(key(row.team)) ?? 0,
+    homeRank: home.get(key(row.team)) ?? null,
+    awayRank: away.get(key(row.team)) ?? null
+  }));
 }
 
 /** Cumulative team progress after each completed fixture, ranked against the league at that point in time. */
