@@ -4,11 +4,11 @@ import { HISTORICAL_RESULTS_KEY, loadHistoricalResults } from "./historical-ledg
 import { syncEspnHistoricalResults } from "./historical-sync.ts";
 
 function storage(){
- const data=new Map<string,string>();
- return {getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>data.set(key,value)};
+ const data=new Map();
+ return {getItem:(key)=>data.get(key)??null,setItem:(key,value)=>data.set(key,value)};
 }
 function response(events,ok=true){return {ok,json:async()=>({events})};}
-const completed=(date:string,home="Home FC",away="Away FC",h="2",a="1")=>({
+const completed=(date,home="Home FC",away="Away FC",h="2",a="1")=>({
  date,status:{type:{state:"post"}},competitions:[{competitors:[
   {homeAway:"home",score:h,team:{displayName:home}},
   {homeAway:"away",score:a,team:{displayName:away}}
@@ -17,7 +17,7 @@ const completed=(date:string,home="Home FC",away="Away FC",h="2",a="1")=>({
 
 test("sync imports only completed matches with valid final scores",async()=>{
  const db=storage();
- const calls:string[]=[];
+ const calls=[];
  const report=await syncEspnHistoricalResults(db,"por.1","2026-01-01","2026-01-03",async(url)=>{
   calls.push(url);
   const day=url.slice(-8);
