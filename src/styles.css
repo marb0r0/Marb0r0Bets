@@ -76,7 +76,7 @@
 
 
 .history-import>p{margin:0;color:#89998b;font-size:11px;line-height:1.6}
-.history-import select,.history-date-grid input{width:100%;padding:10px 11px;border:1px solid #394b3e;border-radius:7px;background:#101912;color:#e5eee3;font:12px inherit;min-height:38px}
+.history-import select,.history-date-grid input{width:100%;padding:10px 11px;border:1px solid #394b3e;border-radius:7px;background:#101912;color:#e5eee3;font:inherit;font-size:12px;min-height:38px}
 .history-date-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .history-date-grid>div{display:flex;flex-direction:column;gap:8px}
 .history-divider{height:1px;background:#2a382d;margin:10px 0}
