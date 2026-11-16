@@ -8,6 +8,9 @@ const nav:{label:Page;icon:any;group:string}[]=[
  {label:"Visão geral",icon:LayoutDashboard,group:"WORKSPACE"},{label:"Centro de decisão",icon:Crosshair,group:"WORKSPACE"},
  {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
 ];
+type ForecastRecord={id:string;match:string;league:string;kickoff:string;home:number;draw:number;away:number;result?:"home"|"draw"|"away"};
+const FORECAST_KEY="marb0ro-bets:forecast-ledger:v1";
+function readForecasts():ForecastRecord[]{try{const raw=localStorage.getItem(FORECAST_KEY);const parsed=raw?JSON.parse(raw):[];return Array.isArray(parsed)?parsed.filter((x):x is ForecastRecord=>Boolean(x&&typeof x.id==="string"&&typeof x.home==="number"&&typeof x.draw==="number"&&typeof x.away==="number"&&Math.abs(x.home+x.draw+x.away-1)<0.02)):[]}catch{return[]}}
 function App(){
  const [page,setPage]=useState<Page>("Visão geral"),[mobile,setMobile]=useState(false),[query,setQuery]=useState(""),[dateOffset,setDateOffset]=useState(0),[slip,setSlip]=useState<SlipPick[]>([]),[stake,setStake]=useState(10),[forecastRecords,setForecastRecords]=useState<ForecastRecord[]>(()=>typeof window==="undefined"?[]:readForecasts());
  const requestSequence=useRef(0);
