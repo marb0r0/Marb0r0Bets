@@ -68,7 +68,9 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  if(!match.odds)dataQuality.push("Odds 1X2 completas não fornecidas pela ESPN");
  const implied=match.odds&&validOdds(match.odds.home)&&validOdds(match.odds.draw)&&validOdds(match.odds.away)?{home:1/match.odds.home,draw:1/match.odds.draw,away:1/match.odds.away}:null;
  const sum=implied?implied.home+implied.draw+implied.away:0;
- const fair=implied&&sum>0?{home:implied.home/sum,draw:implied.draw/sum,away:implied.away/sum}:null;
+ const plausibleOverround=sum>=1&&sum<=1.18;
+ const fair=implied&&plausibleOverround?{home:implied.home/sum,draw:implied.draw/sum,away:implied.away/sum}:null;
+ if(implied&&!plausibleOverround)dataQuality.push(sum<1?"Odds com margem negativa/anómala; comparação bloqueada":"Margem da casa superior a 18%; comparação bloqueada");
  const evaluated=fair&&probabilities?outcomes.map(o=>({...o,edge:o.probability-fair[o.key],ev:o.odds?o.probability*o.odds-1:null})).sort((a,b)=>b.edge-a.edge):[];
  const best=evaluated[0],value=Boolean(best&&best.edge>=0.03&&best.ev!==null&&best.ev>=0.02&&forecastAvailable);
  const marketSpecialists=specialistFindings(match,forecastAvailable);

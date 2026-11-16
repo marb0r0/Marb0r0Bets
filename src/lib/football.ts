@@ -204,6 +204,8 @@ export function buildValueRows(matches:MatchView[]):ValueRow[]{
     const marketRaw=[1/m.odds.home,1/m.odds.draw,1/m.odds.away];
     if(marketRaw.some(value=>!Number.isFinite(value)||value<=0))continue;
     const marketTotal=marketRaw.reduce((sum,value)=>sum+value,0);
+    // Reject incomplete/abnormal prices instead of normalizing them into a misleading "fair" market.
+    if(!Number.isFinite(marketTotal)||marketTotal<1||marketTotal>1.18)continue;
     const fair=marketRaw.map(value=>value/marketTotal);
     const options=[["Vitória "+m.home,probs[0],m.odds.home,fair[0]],["Empate",probs[1],m.odds.draw,fair[1]],["Vitória "+m.away,probs[2],m.odds.away,fair[2]]] as const;
     for(const [market,prob,odds,marketProbability] of options){
