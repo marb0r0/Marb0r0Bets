@@ -124,3 +124,43 @@ export function getMarketCalibrationMetrics(records:MarketForecastRecord[],minim
     return{market,observations:n,brier,logLoss,accuracy,eligible:n>=minimumSample};
   }).sort((a,b)=>b.observations-a.observations||a.market.localeCompare(b.market));
 }
+
+
+export type MarketCalibrationBin = {
+  market:string; label:string; lower:number; upper:number; count:number;
+  meanConfidence:number; observedRate:number; brier:number;
+};
+/**
+ * Reliability bins per market. Only settled outcomes with valid probabilities
+ * are included; bins are descriptive and never modify model probabilities.
+ */
+export function getMarketCalibrationBins(records:MarketForecastRecord[],binCount=5):MarketCalibrationBin[] {
+  if(!Number.isInteger(binCount)||binCount<2||binCount>20)throw new RangeError("Número de intervalos inválido.");
+  const groups=new Map<string,BinaryMarketRecord[]>();
+  for(const record of records)for(const [name,market] of Object.entries(record.markets??{})){
+    if(typeof market.outcome!=="boolean"||!Number.isFinite(market.probability)||market.probability<0||market.probability>1)continue;
+    const items=groups.get(name)??[];items.push(market);groups.set(name,items);
+  }
+  const result:MarketCalibrationBin[]=[];
+  for(const [market,items] of groups){
+    const bins=Array.from({length:binCount},(_,index)=>({
+      lower:index/binCount,upper:(index+1)/binCount,items:[] as BinaryMarketRecord[]
+    }));
+    for(const item of items){
+      const index=Math.min(binCount-1,Math.floor(item.probability*binCount));
+      bins[index].items.push(item);
+    }
+    for(const bin of bins){
+      if(!bin.items.length)continue;
+      const count=bin.items.length;
+      const meanConfidence=bin.items.reduce((sum,item)=>sum+item.probability,0)/count;
+      const observedRate=bin.items.filter(item=>item.outcome===true).length/count;
+      const brier=bin.items.reduce((sum,item)=>sum+(item.probability-(item.outcome?1:0))**2,0)/count;
+      result.push({
+        market,label:(bin.lower*100).toFixed(0)+"–"+(bin.upper*100).toFixed(0)+"%",
+        lower:bin.lower,upper:bin.upper,count,meanConfidence,observedRate,brier
+      });
+    }
+  }
+  return result.sort((a,b)=>a.market.localeCompare(b.market)||a.lower-b.lower);
+}
