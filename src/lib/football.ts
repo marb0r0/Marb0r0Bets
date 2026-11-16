@@ -43,7 +43,7 @@ type EspnEvent = {
 };
 type EspnScoreboard = {events?:EspnEvent[]};
 const cache = new Map<string,{expires:number;board:Board}>();
-let inflight:Promise<Board>|null=null;
+const inflight=new Map<string,Promise<Board>>();
 const LIVE_TTL=45_000, IDLE_TTL=120_000;
 function poisson(k:number,lambda:number){let p=Math.exp(-lambda);for(let i=1;i<=k;i++)p*=lambda/i;return p;}
 export function scoreMatrix(homeXg:number,awayXg:number,rho=-0.1,max=10){
@@ -106,8 +106,8 @@ async function fetchOne(competition:Competition,date:string):Promise<{matches:Ma
 export async function loadBoard(offset=0,force=false):Promise<Board>{
   const date=dateKey(offset),hit=cache.get(date);
   if(!force&&hit&&hit.expires>Date.now())return {...hit.board,fromCache:true};
-  if(inflight&&!force)return inflight;
-  inflight=(async()=>{
+  const pending=inflight.get(date);if(pending&&!force)return pending;
+  const request=(async()=>{
     let next=0;const results=new Array<Awaited<ReturnType<typeof fetchOne>>>(COMPETITIONS.length);
     const worker=async()=>{while(next<COMPETITIONS.length){const i=next++;results[i]=await fetchOne(COMPETITIONS[i],date);}};
     await Promise.all(Array.from({length:5},worker));
@@ -118,8 +118,9 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
     const feedStatus:Board["feedStatus"]=failedLeagues.length===COMPETITIONS.length?"unavailable":failedLeagues.length?"partial":matches.length?"available":"empty";
     const board:Board={generatedAt:new Date().toISOString(),matches,source:"ESPN public scoreboard · Dixon–Coles/Poisson · previsões independentes do mercado",feedStatus,failedLeagues,fromCache:false};
     cache.set(date,{expires:Date.now()+(matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL),board});return board;
-  })().finally(()=>{inflight=null;});
-  return inflight;
+  })().finally(()=>{inflight.delete(date);});
+  inflight.set(date,request);
+  return request;
 }
 export function simulateMatch(homeXg:number,awayXg:number,runs=10000):SimulationStats{
   if(!Number.isFinite(homeXg)||!Number.isFinite(awayXg)||homeXg<0||awayXg<0||homeXg>15||awayXg>15)throw new RangeError("xG deve estar entre 0 e 15.");
