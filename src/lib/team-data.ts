@@ -140,11 +140,13 @@ function athleteFrom(value: unknown): SquadPlayer | null {
   const positionValue = athlete.position ?? row.position;
   const position = object(positionValue);
   const positionType = object(position?.type);
-  const positionText = typeof positionValue === "string" ? positionValue : firstString(
-    position?.displayName, position?.name, position?.abbreviation,
-    positionType?.displayName, positionType?.name, positionType?.abbreviation,
-    object(athlete.positionType)?.displayName, object(athlete.positionType)?.name
-  );
+  const directPosition = position?.displayName ?? position?.name ?? position?.abbreviation;
+  const nestedPosition = positionType?.displayName ?? positionType?.name ?? positionType?.abbreviation;
+  const positionText = typeof positionValue === "string"
+    ? positionValue
+    : typeof directPosition === "string" ? directPosition
+    : typeof nestedPosition === "string" ? nestedPosition
+    : firstString(object(athlete.positionType)?.displayName, object(athlete.positionType)?.name);
   const nationality = object(athlete.citizenship) ?? object(athlete.birthPlace);
   const ageValue = Number(athlete.age);
   const headshot = object(athlete.headshot);
