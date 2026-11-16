@@ -4,7 +4,7 @@ import { HISTORICAL_RESULTS_KEY, loadHistoricalResults } from "./historical-ledg
 import { syncEspnHistoricalResults } from "./historical-sync.ts";
 
 function storage(){
- const data=new Map<string,string>();
+ const data=new Map();
  return {getItem:(key:string)=>data.get(key)??null,setItem:(key:string,value:string)=>data.set(key,value)};
 }
 function response(events,ok=true){return {ok,json:async()=>({events})};}
