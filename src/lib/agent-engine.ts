@@ -70,7 +70,9 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const fair=implied&&sum>0?{home:implied.home/sum,draw:implied.draw/sum,away:implied.away/sum}:null;
  const evaluated=fair&&probabilities?outcomes.map(o=>({...o,edge:o.probability-fair[o.key],ev:o.odds?o.probability*o.odds-1:null})).sort((a,b)=>b.edge-a.edge):[];
  const best=evaluated[0],value=Boolean(best&&best.edge>=0.03&&best.ev!==null&&best.ev>=0.02&&forecastAvailable);
- const marketSpecialists=specialistFindings(match,forecastAvailable);\n const marketAudit=auditMarkets(match.markets);\n const findings:AgentFinding[]=[
+ const marketSpecialists=specialistFindings(match,forecastAvailable);
+ const marketAudit=auditMarkets(match.markets);
+ const findings:AgentFinding[]=[
   {agent:"Forma e contexto",status:hasForm?"executed":"blocked",summary:hasForm?`Forma ESPN analisada: ${formHome} registos casa e ${formAway} fora.`:"Sem amostra recente suficiente; previsão bloqueada."},
   {agent:"Modelo de golos",status:forecastAvailable?"executed":"blocked",summary:forecastAvailable?`Poisson/Dixon–Coles: ${pct(probabilities!.home)} casa, ${pct(probabilities!.draw)} empate, ${pct(probabilities!.away)} fora.`:"Sem dados de forma suficientes para sustentar probabilidades."},
   {agent:"Mercado e preços",status:fair?"executed":"waiting",summary:fair?`Probabilidades de mercado sem margem: ${pct(fair.home)} / ${pct(fair.draw)} / ${pct(fair.away)}.`:"A aguardar odds 1X2 completas; sem cálculo de valor."},
