@@ -133,7 +133,7 @@ function TeamHub(){
  useEffect(()=>{
   let active=true;
   if(!teamId){setSquad([]);return()=>{active=false;};}
-  setLoadingSquad(true);setSquad([]);setSelectedPlayerId("");setComparisonPlayerId("");setComparisonStats([]);
+  setLoadingSquad(true);setSquad([]);setSelectedPlayerId("");setComparisonPlayerId("");setComparisonStats([]);setComparisonTeamId("");setComparisonTeamMetrics([]);
   fetchTeamSquad(leagueId,teamId).then(result=>{if(active){setSquad(result.items);if(result.warning)setError(result.warning);}}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar o plantel.");}).finally(()=>{if(active)setLoadingSquad(false);});
   return()=>{active=false;};
  },[leagueId,teamId]);
