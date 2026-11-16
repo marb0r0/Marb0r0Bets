@@ -69,7 +69,7 @@ test("agent learning metrics update only from valid probability distributions", 
 test("agent forecast is withheld when recent form sample is insufficient", () => {
   const base = {
     id: "forecast-1", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
-    kickoff: "2026-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    kickoff: "2099-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
     formHome: "WW", formAway: "LL", homeXg: 1.6, awayXg: 0.95,
     model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
     modelRaw: { home: .6, draw: .2, away: .2 }, odds: null, book: null
@@ -84,7 +84,7 @@ test("agent forecast is withheld when recent form sample is insufficient", () =>
 test("agent forecast normalizes 1X2 and removes bookmaker margin before comparing", () => {
   const base = {
     id: "forecast-2", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
-    kickoff: "2026-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    kickoff: "2099-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
     formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
     model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
     modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.1, draw: 3.4, away: 3.6 }, book: "Example"
@@ -124,7 +124,7 @@ test("market specialists run only with sufficient data and audit probability coh
   const markets = calculateMarketProbabilities(scoreMatrix(1.55, 1.05));
   const base = {
     id: "specialists-1", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
-    kickoff: "2026-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    kickoff: "2099-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
     formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
     model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
     modelRaw: { home: .6, draw: .2, away: .2 }, markets, odds: null, book: null
@@ -141,7 +141,7 @@ test("market specialists run only with sufficient data and audit probability coh
 test("market audit stays unavailable when no markets can be checked", () => {
   const base = {
     id: "audit-empty", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
-    kickoff: "2026-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    kickoff: "2099-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
     formHome: "WWD", formAway: "LLD", homeXg: 1.2, awayXg: 0.8,
     model: { home: .5, draw: .25, away: .25, over25: .4, btts: .45 },
     modelRaw: { home: .5, draw: .25, away: .25 }, odds: null, book: null, markets: []
@@ -283,4 +283,29 @@ test("value scanner only evaluates future pre-match fixtures with valid decimal 
   assert.deepEqual(buildValueRows([{ ...base, kickoff: "not-a-date" }]), []);
   assert.deepEqual(buildValueRows([{ ...base, odds: { home: 1, draw: 3.4, away: 3.6 } }]), []);
   assert.deepEqual(buildValueRows([{ ...base, kickoff: "2000-01-01T00:00:00Z" }]), []);
+});
+
+
+test("agent engine withholds forecasts outside future pre-match window", () => {
+  const base = {
+    id: "phase-engine-guard", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2099-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
+    model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
+    modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.1, draw: 3.4, away: 3.6 }, book: "Example",
+    markets: calculateMarketProbabilities(scoreMatrix(1.6, .95))
+  };
+  for (const invalid of [
+    { ...base, phase: "in" },
+    { ...base, phase: "post" },
+    { ...base, kickoff: "not-a-date" },
+    { ...base, kickoff: "2000-01-01T00:00:00Z" }
+  ]) {
+    const report = runMatchAgents(invalid);
+    assert.equal(report.forecastAvailable, false);
+    assert.equal(report.probabilities, null);
+    assert.equal(report.topPick, null);
+    assert.equal(report.decision, "sem aposta");
+    assert.ok(report.dataQuality.some(x => x.includes("pré-jogo futuro")));
+  }
 });
