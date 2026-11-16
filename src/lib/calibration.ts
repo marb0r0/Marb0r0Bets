@@ -65,3 +65,61 @@ export function getTemporalValidation(records:Array<ForecastLedgerRecord & {kick
   const split=Math.floor(ordered.length*trainFraction);
   return{train:calculateForecastMetrics(ordered.slice(0,split)),test:calculateForecastMetrics(ordered.slice(split)),trainCount:split,testCount:ordered.length-split};
 }
+
+export type BinaryMarketRecord = {probability:number;outcome?:boolean};
+export type MarketForecastRecord = {markets?:Record<string,BinaryMarketRecord>};
+export type MarketCalibrationMetric = {market:string;observations:number;brier:number|null;logLoss:number|null;accuracy:number|null;eligible:boolean};
+export function resolveBinaryMarketOutcome(name:string,home:number,away:number):boolean|null {
+  if(!Number.isInteger(home)||!Number.isInteger(away)||home<0||away<0)return null;
+  const total=home+away;
+  switch(name){
+    case "1":return home>away;
+    case "X":return home===away;
+    case "2":return away>home;
+    case "1X":return home>=away;
+    case "12":return home!==away;
+    case "X2":return away>=home;
+    case "Over 0,5":return total>=1; case "Under 0,5":return total<1;
+    case "Over 1,5":return total>=2; case "Under 1,5":return total<2;
+    case "Over 2,5":return total>=3; case "Under 2,5":return total<3;
+    case "Over 3,5":return total>=4; case "Under 3,5":return total<4;
+    case "Over 4,5":return total>=5; case "Under 4,5":return total<5;
+    case "BTTS — Sim":return home>0&&away>0; case "BTTS — Não":return home===0||away===0;
+    case "Casa over 0,5":return home>=1; case "Casa over 1,5":return home>=2;
+    case "Fora over 0,5":return away>=1; case "Fora over 1,5":return away>=2;
+    case "Casa sem sofrer":return away===0; case "Fora sem sofrer":return home===0;
+    case "Casa vence sem sofrer":return home>away&&away===0;
+    case "Fora vence sem sofrer":return away>home&&home===0;
+    case "Casa +1 (incl. empate)":return home+1>=away;
+    case "Casa -1":return home-away>=2;
+    case "Fora +1 (incl. empate)":return away+1>=home;
+    case "Fora -1":return away-home>=2;
+    case "0–1 golos":return total<=1;
+    case "2–3 golos":return total>=2&&total<=3;
+    case "4+ golos":return total>=4;
+    default:return null;
+  }
+}
+export function resolveMarketOutcomes(markets:Record<string,BinaryMarketRecord>,home:number,away:number):Record<string,BinaryMarketRecord>{
+  const resolved:Record<string,BinaryMarketRecord>={};
+  for(const [name,market] of Object.entries(markets)){
+    const outcome=resolveBinaryMarketOutcome(name,home,away);
+    if(outcome!==null&&Number.isFinite(market.probability)&&market.probability>=0&&market.probability<=1)resolved[name]={probability:market.probability,outcome};
+  }
+  return resolved;
+}
+export function getMarketCalibrationMetrics(records:MarketForecastRecord[],minimumSample=30):MarketCalibrationMetric[]{
+  if(!Number.isInteger(minimumSample)||minimumSample<1)throw new RangeError("Amostra mínima inválida.");
+  const groups=new Map<string,BinaryMarketRecord[]>();
+  for(const record of records)for(const [name,market] of Object.entries(record.markets??{})){
+    if(typeof market.outcome!=="boolean"||!Number.isFinite(market.probability)||market.probability<0||market.probability>1)continue;
+    const items=groups.get(name)??[];items.push(market);groups.set(name,items);
+  }
+  return [...groups.entries()].map(([market,items])=>{
+    const n=items.length;
+    const brier=items.reduce((sum,item)=>sum+(item.probability-(item.outcome?1:0))**2,0)/n;
+    const logLoss=items.reduce((sum,item)=>sum-Math.log(Math.max(1e-6,Math.min(1-1e-6,item.outcome?item.probability:1-item.probability))),0)/n;
+    const accuracy=items.filter(item=>(item.probability>=0.5)===item.outcome).length/n;
+    return{market,observations:n,brier,logLoss,accuracy,eligible:n>=minimumSample};
+  }).sort((a,b)=>b.observations-a.observations||a.market.localeCompare(b.market));
+}
