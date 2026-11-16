@@ -148,7 +148,7 @@ function athleteFrom(value: unknown): SquadPlayer | null {
   };
 }
 export async function fetchTeamSquad(leagueId: string, teamId: string): Promise<TeamDataResult<SquadPlayer>> {
-  if (!/^[a-z0-9.]+$/i.test(leagueId) || !/^\\d+$/.test(teamId)) throw new TypeError("Equipa ou competição inválida.");
+  if (!/^[a-z0-9.]+$/i.test(leagueId) || !/^[0-9]+$/.test(teamId)) throw new TypeError("Equipa ou competição inválida.");
   const payload = await getJson(`${ESPN}/${leagueId}/teams/${teamId}/roster`);
   const athletes = Array.isArray(payload.athletes) ? payload.athletes : [];
   const groups = Array.isArray(payload.groups) ? payload.groups : [];
