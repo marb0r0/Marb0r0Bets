@@ -20,12 +20,13 @@ export function superviseForecast(input:SupervisorInput):SupervisorResult {
  const forecast=valid(input.forecast),marketFair=valid(input.marketFair??null);
  const modelPick=forecast?pick(input.forecast!)[0]:null,marketPick=marketFair?pick(input.marketFair!)[0]:null;
  const disagreement=Boolean(modelPick&&marketPick&&modelPick!==marketPick);
- const disagreementGap=disagreement?Math.abs(pick(input.forecast!)[1]-pick(input.marketFair!)[1]):null;
+ const disagreementGap=disagreement?Math.max(Math.abs(input.forecast!.home-input.marketFair!.home),Math.abs(input.forecast!.draw-input.marketFair!.draw),Math.abs(input.forecast!.away-input.marketFair!.away)):null;
  const eligible=input.marketMetrics.filter(x=>x.eligible&&x.observations>=minimum&&x.brier!==null&&Number.isFinite(x.brier));
  const reliableMarkets=eligible.filter(x=>x.brier!<=0.20).map(x=>({market:x.market,observations:x.observations,brier:x.brier!,logLoss:x.logLoss}));
  const insufficientMarkets=input.marketMetrics.filter(x=>!x.eligible||x.observations<minimum).map(x=>x.market);
  if(!forecast)return{decision:"abster",reason:"Distribuição 1X2 ausente, inválida ou não normalizada.",confidence:"baixa",modelPick:null,marketPick,disagreement:false,disagreementGap:null,reliableMarkets,insufficientMarkets};
- if(input.dataQuality.length>0)return{decision:"abster",reason:"Existem limitações nos dados de entrada: "+input.dataQuality.join("; ")+".",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets};
+ const blockingQuality=input.dataQuality.filter(reason=>!reason.toLowerCase().includes("odds"));
+ if(blockingQuality.length>0)return{decision:"abster",reason:"Existem limitações nos dados de entrada: "+blockingQuality.join("; ")+".",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets};
  if(disagreement&&disagreementGap!==null&&disagreementGap>=0.20)return{decision:"abster",reason:"O modelo e o mercado apontam para resultados diferentes, com divergência material.",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets};
  if(reliableMarkets.length===0)return{decision:"observar",reason:"Ainda não existe histórico suficiente e fiável por mercado para elevar a confiança.",confidence:"provisória",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets};
  return{decision:"acompanhar",reason:"Amostra histórica suficiente em pelo menos um mercado; manter validação e comparar com o mercado.",confidence:"histórica",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets};
