@@ -119,7 +119,7 @@ function TeamHub(){
   ["Golos marcados",teamStats.goalsFor],["Golos sofridos",teamStats.goalsAgainst],["Diferença",teamStats.goalDifference>0?"+"+teamStats.goalDifference:teamStats.goalDifference],
   ["GM por jogo",teamStats.goalsForPerMatch.toFixed(2)],["GS por jogo",teamStats.goalsAgainstPerMatch.toFixed(2)],
   ["Balizas a zero",teamStats.cleanSheets],["Sem marcar",teamStats.failedToScore],
-  ["Jogos em casa",teamStats.homePlayed],["Jogos fora",teamStats.awayPlayed]
+  ["Vitórias em casa",teamStats.homeWins],["Empates em casa",teamStats.homeDraws],["Derrotas em casa",teamStats.homeLosses],["Vitórias fora",teamStats.awayWins],["Empates fora",teamStats.awayDraws],["Derrotas fora",teamStats.awayLosses],["Golos casa",teamStats.homeGoalsFor],["Sofridos casa",teamStats.homeGoalsAgainst],["Golos fora",teamStats.awayGoalsFor],["Sofridos fora",teamStats.awayGoalsAgainst],["Jogos em casa",teamStats.homePlayed],["Jogos fora",teamStats.awayPlayed]
  ]: [];
  return <section className="panel">
   <div className="panel-head"><div><div className="eyebrow">CENTRO DE COMPETIÇÕES · PERFIS DE CLUBES</div><h2>Campeonatos, equipas e plantéis</h2><p>Consulta equipas e jogadores publicados pela ESPN e cruza-os com estatísticas históricas confirmadas guardadas nesta aplicação.</p></div><span className="tag"><Trophy size={13}/> {COMPETITIONS.length} COMPETIÇÕES</span></div>
@@ -135,7 +135,7 @@ function TeamHub(){
    </select>
   </div>
   {error&&<div className="notice"><ShieldCheck size={16}/>{error} A cobertura depende da competição e dos dados publicados pela fonte.</div>}
-  {selectedTeam&&<div className="inner">
+  {table.length>0&&<div className="inner"><div className="panel-head"><div><div className="eyebrow">CLASSIFICAÇÃO HISTÓRICA</div><h2>Tabela do campeonato</h2><p>Ordenação por pontos, diferença de golos e golos marcados. Apenas resultados importados/confirmados.</p></div><span className="tag">{table.length} EQUIPAS</span></div><div className="table-wrap"><table><thead><tr><th>#</th><th>EQUIPA</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GM</th><th>GS</th><th>DG</th><th>PTS</th><th>GM/J</th><th>GS/J</th><th>CS</th><th>SM</th></tr></thead><tbody>{table.map((row,index)=><tr key={row.team}><td>{index+1}</td><td><b>{row.team}</b></td><td>{row.played}</td><td>{row.wins}</td><td>{row.draws}</td><td>{row.losses}</td><td>{row.goalsFor}</td><td>{row.goalsAgainst}</td><td>{row.goalDifference>0?"+"+row.goalDifference:row.goalDifference}</td><td><b>{row.points}</b></td><td>{row.goalsForPerMatch.toFixed(2)}</td><td>{row.goalsAgainstPerMatch.toFixed(2)}</td><td>{row.cleanSheets}</td><td>{row.failedToScore}</td></tr>)}</tbody></table></div></div>}{selectedTeam&&<div className="inner">
    <div className="panel-head">
     <div style={{display:"flex",alignItems:"center",gap:14}}>
      {selectedTeam.logo?<img src={selectedTeam.logo} alt="" style={{width:58,height:58,objectFit:"contain"}}/>:<div className="agent-icon"><Trophy/></div>}
@@ -147,8 +147,8 @@ function TeamHub(){
    {teamStats?<>
     <div className="metric-grid">{statsCards.map(([label,value])=><Metric key={label} icon={Activity} label={String(label)} value={String(value)} change="Histórico local confirmado" tone="blue"/>)}</div>
     <div className="table-wrap"><table><thead><tr><th>CASA/FORA</th><th>JOGOS</th><th>GM</th><th>GS</th><th>GM/J</th><th>GS/J</th></tr></thead><tbody>
-     <tr><td>Casa</td><td>{teamStats.homePlayed}</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
-     <tr><td>Fora</td><td>{teamStats.awayPlayed}</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+     <tr><td>Casa</td><td>{teamStats.homePlayed}</td><td>{teamStats.homeGoalsFor}</td><td>{teamStats.homeGoalsAgainst}</td><td>{teamStats.homePlayed?(teamStats.homeGoalsFor/teamStats.homePlayed).toFixed(2):"—"}</td><td>{teamStats.homePlayed?(teamStats.homeGoalsAgainst/teamStats.homePlayed).toFixed(2):"—"}</td></tr>
+     <tr><td>Fora</td><td>{teamStats.awayPlayed}</td><td>{teamStats.awayGoalsFor}</td><td>{teamStats.awayGoalsAgainst}</td><td>{teamStats.awayPlayed?(teamStats.awayGoalsFor/teamStats.awayPlayed).toFixed(2):"—"}</td><td>{teamStats.awayPlayed?(teamStats.awayGoalsAgainst/teamStats.awayPlayed).toFixed(2):"—"}</td></tr>
     </tbody></table></div>
     <p><b>Últimos resultados:</b> {teamStats.recentForm.map((x,i)=><span key={i} className={"form-chip "+(x==="W"?"win":x==="D"?"draw":"loss")}>{x}</span>)} · <small>Último jogo: {new Date(teamStats.lastMatch).toLocaleDateString("pt-PT")}</small></p>
    </>:<div className="empty-state"><Database size={26}/><h3>Sem histórico suficiente desta equipa</h3><p>Importa ou sincroniza resultados desta competição na página Histórico. Não serão inventadas estatísticas oficiais.</p></div>}
