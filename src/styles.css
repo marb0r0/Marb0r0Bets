@@ -88,3 +88,17 @@
 .form-chip.win{background:#24452e;color:#9fe0a9}
 .form-chip.draw{background:#554b28;color:#f1d98a}
 .form-chip.loss{background:#512b2b;color:#f0a2a2}
+
+/* Live match and goal notifications */
+.match-card.live-match{border-color:#315b43;background:linear-gradient(105deg,rgba(29,78,49,.24),rgba(20,30,23,.96));box-shadow:inset 3px 0 0 #45bd76}
+.live-match .match-row{background:transparent}
+.live-match .live-label{color:#79e6a0;background:rgba(42,150,82,.18);border:1px solid rgba(91,210,132,.35)}
+.goal-team-highlight{color:#ffe36a!important;text-shadow:0 0 12px rgba(255,220,75,.38);transition:color .2s ease}
+.goal-alert-stack{position:fixed;z-index:120;top:78px;right:22px;display:flex;flex-direction:column;gap:9px;width:min(390px,calc(100vw - 28px));pointer-events:none}
+.goal-alert{display:flex;align-items:center;gap:12px;padding:14px 16px;border:1px solid rgba(255,216,92,.55);border-radius:12px;background:linear-gradient(110deg,#3c3218,#20271d);box-shadow:0 12px 38px rgba(0,0,0,.42);animation:goal-alert-in .22s ease-out}
+.goal-alert-icon{font-size:25px}
+.goal-alert>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.goal-alert b{color:#ffe36a;font:900 12px Manrope;letter-spacing:.6px}
+.goal-alert small{color:#e3e8d6;font-size:10px;line-height:1.4}
+@keyframes goal-alert-in{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:600px){.goal-alert-stack{top:68px;right:12px;width:calc(100vw - 24px)}}
