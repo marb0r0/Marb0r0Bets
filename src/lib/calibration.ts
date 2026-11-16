@@ -254,3 +254,70 @@ export function getModelVersionValidation(
     return a.testBrier-b.testBrier;
   });
 }
+
+
+export type MarketDegradationAlert = {
+  league:string;
+  market:string;
+  previousObservations:number;
+  recentObservations:number;
+  previousBrier:number;
+  recentBrier:number;
+  brierDelta:number;
+  previousLogLoss:number;
+  recentLogLoss:number;
+  logLossDelta:number;
+  degraded:boolean;
+};
+/**
+ * Compares two consecutive chronological windows for each league/market.
+ * A market is flagged only when both windows meet the sample minimum and
+ * Brier and Log Loss both deteriorate beyond their configured thresholds.
+ */
+export function getMarketDegradationAlerts(
+  records:Array<MarketForecastRecord & {league:string;kickoff:string}>,
+  options:{windowSize?:number;minimumSample?:number;brierIncrease?:number;logLossIncrease?:number}={}
+):MarketDegradationAlert[] {
+  const windowSize=options.windowSize??30;
+  const minimumSample=options.minimumSample??20;
+  const brierIncrease=options.brierIncrease??0.04;
+  const logLossIncrease=options.logLossIncrease??0.08;
+  if(!Number.isInteger(windowSize)||windowSize<1)throw new RangeError("Dimensão da janela inválida.");
+  if(!Number.isInteger(minimumSample)||minimumSample<1||minimumSample>windowSize)throw new RangeError("Amostra mínima inválida.");
+  if(!Number.isFinite(brierIncrease)||brierIncrease<0||!Number.isFinite(logLossIncrease)||logLossIncrease<0)throw new RangeError("Limites de degradação inválidos.");
+  const groups=new Map<string,Array<{kickoff:string;market:BinaryMarketRecord}>>();
+  for(const record of records) {
+    if(typeof record.league!=="string"||!record.league.trim()||!Number.isFinite(Date.parse(record.kickoff)))continue;
+    for(const [market,item] of Object.entries(record.markets??{})) {
+      if(typeof item.outcome!=="boolean"||!Number.isFinite(item.probability)||item.probability<0||item.probability>1)continue;
+      const key=JSON.stringify([record.league.trim(),market]);
+      const group=groups.get(key)??[];
+      group.push({kickoff:record.kickoff,market:item});
+      groups.set(key,group);
+    }
+  }
+  const alerts:MarketDegradationAlert[]=[];
+  for(const [key,items] of groups) {
+    const [league,market]=JSON.parse(key) as [string,string];
+    const ordered=items.sort((a,b)=>Date.parse(a.kickoff)-Date.parse(b.kickoff));
+    const previous=ordered.slice(-windowSize*2,-windowSize).map(x=>x.market);
+    const recent=ordered.slice(-windowSize).map(x=>x.market);
+    if(previous.length<minimumSample||recent.length<minimumSample)continue;
+    const score=(values:BinaryMarketRecord[])=>{
+      const n=values.length;
+      return {
+        brier:values.reduce((sum,item)=>sum+(item.probability-(item.outcome?1:0))**2,0)/n,
+        logLoss:values.reduce((sum,item)=>sum-Math.log(Math.max(1e-6,Math.min(1-1e-6,item.outcome?item.probability:1-item.probability))),0)/n
+      };
+    };
+    const old=score(previous),now=score(recent);
+    const brierDelta=now.brier-old.brier,logLossDelta=now.logLoss-old.logLoss;
+    alerts.push({
+      league,market,previousObservations:previous.length,recentObservations:recent.length,
+      previousBrier:old.brier,recentBrier:now.brier,brierDelta,
+      previousLogLoss:old.logLoss,recentLogLoss:now.logLoss,logLossDelta,
+      degraded:brierDelta>=brierIncrease&&logLossDelta>=logLossIncrease
+    });
+  }
+  return alerts.sort((a,b)=>Number(b.degraded)-Number(a.degraded)||b.brierDelta-a.brierDelta);
+}
