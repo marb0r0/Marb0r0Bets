@@ -16,6 +16,8 @@ export type SquadPlayer = {
   weight: string;
   photo: string | null;
 };
+export type PlayerStatistic = { category: string; name: string; value: string };
+export type PlayerStatistics = { items: PlayerStatistic[]; source: string; warning: string | null };
 export type CompetitionStanding = {
   teamId: string;
   teamName: string;
@@ -133,12 +135,19 @@ function athleteFrom(value: unknown): SquadPlayer | null {
   const id = str(athlete.id);
   const name = firstString(athlete.fullName, athlete.displayName, athlete.name);
   if (!id || !name) return null;
-  const position = object(athlete.position) ?? object(row.position);
+  const positionValue = athlete.position ?? row.position;
+  const position = object(positionValue);
+  const positionType = object(position?.type);
+  const positionText = typeof positionValue === "string" ? positionValue : firstString(
+    position?.displayName, position?.name, position?.abbreviation,
+    positionType?.displayName, positionType?.name, positionType?.abbreviation,
+    object(athlete.positionType)?.displayName, object(athlete.positionType)?.name
+  );
   const nationality = object(athlete.citizenship) ?? object(athlete.birthPlace);
   const ageValue = Number(athlete.age);
   const headshot = object(athlete.headshot);
   return {
-    id, name, position: firstString(position?.displayName, position?.name, position?.abbreviation, "Por indicar"),
+    id, name, position: positionText || "Por indicar",
     jersey: firstString(athlete.jersey, row.jersey, "—"),
     age: Number.isInteger(ageValue) && ageValue > 0 && ageValue < 60 ? ageValue : null,
     nationality: firstString(nationality?.name, athlete.nationality, athlete.citizenship, "—"),
@@ -159,4 +168,40 @@ export async function fetchTeamSquad(leagueId: string, teamId: string): Promise<
   const items = [...athletes, ...grouped].map(athleteFrom).filter((player): player is SquadPlayer => Boolean(player));
   const unique = [...new Map(items.map(player => [player.id, player])).values()];
   return { items: unique, source: "ESPN · plantel registado", warning: unique.length ? null : "A ESPN não disponibilizou jogadores para este plantel." };
+}
+
+function collectPlayerStats(value: unknown, category: string, output: PlayerStatistic[]): void {
+  const row = object(value);
+  if (!row) return;
+  const currentCategory = firstString(row.displayName, row.name, row.abbreviation, category, "Geral");
+  const stats = Array.isArray(row.stats) ? row.stats : Array.isArray(row.statistics) ? row.statistics : [];
+  for (const statValue of stats) {
+    const stat = object(statValue);
+    if (!stat) continue;
+    const name = firstString(stat.displayName, stat.name, stat.abbreviation, stat.shortDisplayName);
+    const value = firstString(stat.displayValue, stat.value, stat.formattedValue);
+    if (name && value) output.push({ category: currentCategory, name, value });
+  }
+  const categories = Array.isArray(row.categories) ? row.categories : [];
+  for (const child of categories) collectPlayerStats(child, currentCategory, output);
+  const splits = object(row.splits);
+  if (splits) {
+    const splitCategories = Array.isArray(splits.categories) ? splits.categories : [];
+    for (const child of splitCategories) collectPlayerStats(child, currentCategory, output);
+  }
+}
+export async function fetchPlayerStatistics(leagueId: string, athleteId: string): Promise<PlayerStatistics> {
+  if (!/^[a-z0-9.]+$/i.test(leagueId) || !/^[0-9]+$/.test(athleteId)) {
+    throw new TypeError("Identificador de jogador ou competição inválido.");
+  }
+  const url = `https://sports.core.api.espn.com/v2/sports/soccer/leagues/${leagueId}/athletes/${athleteId}/statistics`;
+  const payload = await getJson(url);
+  const output: PlayerStatistic[] = [];
+  collectPlayerStats(payload, "Geral", output);
+  const unique = [...new Map(output.map(item => [item.category+"|"+item.name,item])).values()];
+  return {
+    items: unique,
+    source: "ESPN · estatísticas individuais publicadas",
+    warning: unique.length ? null : "A ESPN não disponibilizou estatísticas individuais para este jogador nesta competição."
+  };
 }
