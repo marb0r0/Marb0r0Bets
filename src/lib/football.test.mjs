@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities } from "./football.ts";
+import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory } from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 import { runMatchAgents } from "./agent-engine.ts";
 
@@ -107,4 +107,15 @@ test("expanded markets are coherent and derived from the same score matrix", () 
   assert.ok(Math.abs(p("BTTS — Sim") + p("BTTS — Não") - 1) < 1e-10);
   assert.ok(Math.abs(p("0–1 golos") + p("2–3 golos") + p("4+ golos") - 1) < 1e-10);
   assert.ok(markets.length >= 30);
+});
+
+test("ESPN statistics are classified without inventing unavailable values", () => {
+  assert.equal(statisticCategory("Expected Goals"), "Golos esperados (xG)");
+  assert.equal(statisticCategory("Total Shots"), "Remates");
+  assert.equal(statisticCategory("Shots on Target"), "Remates");
+  assert.equal(statisticCategory("Corner Kicks"), "Cantos");
+  assert.equal(statisticCategory("Yellow Cards"), "Disciplina");
+  assert.equal(statisticCategory("Possession"), "Posse de bola");
+  assert.equal(statisticCategory("Saves"), "Defesa");
+  assert.equal(statisticCategory("Unknown field"), "Outras estatísticas");
 });
