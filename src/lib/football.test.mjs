@@ -395,7 +395,7 @@ test("market reliability bins are calculated independently and ignore unsettled 
  assert.equal(over.count,2);
  assert.equal(over.observedRate,1);
  assert.ok(Math.abs(over.meanConfidence-.725)<1e-10);
- assert.ok(Math.abs(over.brier-.0733)<1e-10);
+ assert.ok(Math.abs(over.brier-.07625)<1e-10);
  assert.equal(btts.count,2);
  assert.equal(btts.observedRate,.5);
  assert.throws(()=>getMarketCalibrationBins(records,1),RangeError);
