@@ -16,6 +16,20 @@ export type SquadPlayer = {
   weight: string;
   photo: string | null;
 };
+export type CompetitionStanding = {
+  teamId: string;
+  teamName: string;
+  logo: string | null;
+  group: string;
+  stats: Record<string, string>;
+};
+export type CompetitionStandings = {
+  items: CompetitionStanding[];
+  groups: string[];
+  season: string | null;
+  source: string;
+  warning: string | null;
+};
 export type TeamDataResult<T> = { items: T[]; source: string; warning: string | null };
 type Json = Record<string, unknown>;
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer";
@@ -65,6 +79,52 @@ export async function fetchCompetitionTeams(leagueId: string): Promise<TeamDataR
   const items = raw.map(teamFrom).filter((team): team is CompetitionTeam => Boolean(team));
   const unique = [...new Map(items.map(team => [team.id, team])).values()].sort((a,b) => a.name.localeCompare(b.name, "pt"));
   return { items: unique, source: "ESPN · equipas da competição", warning: unique.length ? null : "A ESPN não disponibilizou uma lista de equipas para esta competição." };
+}
+
+function parseStandingEntries(value: unknown, group: string, output: CompetitionStanding[]): void {
+  const row = object(value);
+  if (!row) return;
+  const standings = object(row.standings);
+  const entries = Array.isArray(standings?.entries) ? standings.entries : [];
+  for (const entryValue of entries) {
+    const entry = object(entryValue);
+    const team = object(entry?.team);
+    const teamId = str(team?.id);
+    const teamName = firstString(team?.displayName, team?.name);
+    if (!teamId || !teamName) continue;
+    const stats: Record<string,string> = {};
+    const rawStats = Array.isArray(entry?.stats) ? entry.stats : [];
+    for (const statValue of rawStats) {
+      const stat = object(statValue);
+      const key = firstString(stat?.name, stat?.abbreviation, stat?.displayName);
+      const value = firstString(stat?.displayValue, stat?.value);
+      if (key && value) stats[key] = value;
+    }
+    const logo = object(Array.isArray(team?.logos) ? team.logos[0] : null);
+    output.push({teamId,teamName,logo:firstString(logo?.href,team?.logo)||null,group,stats});
+  }
+  const children = Array.isArray(row.children) ? row.children : [];
+  for (const childValue of children) {
+    const child = object(childValue);
+    if (child) parseStandingEntries(child, firstString(child.name, child.abbreviation, group), output);
+  }
+}
+export async function fetchCompetitionStandings(leagueId: string, season?: number): Promise<CompetitionStandings> {
+  if (!/^[a-z0-9.]+$/i.test(leagueId)) throw new TypeError("Identificador de competição inválido.");
+  if (season !== undefined && (!Number.isInteger(season) || season < 1900 || season > 2200)) throw new TypeError("Época inválida.");
+  const query = season === undefined ? "" : "?season=" + season;
+  const payload = await getJson(`https://site.api.espn.com/apis/v2/sports/soccer/${leagueId}/standings${query}`);
+  const output: CompetitionStanding[] = [];
+  parseStandingEntries(payload, firstString(object(payload.season)?.displayName), output);
+  const unique = [...new Map(output.map(row => [row.group+"|"+row.teamId,row])).values()];
+  const seasonName = firstString(object(payload.season)?.displayName) || null;
+  return {
+    items: unique,
+    groups: [...new Set(unique.map(row => row.group).filter(Boolean))],
+    season: seasonName,
+    source: "ESPN · classificação oficial da competição",
+    warning: unique.length ? null : "A ESPN não disponibilizou uma classificação para esta competição/época."
+  };
 }
 function athleteFrom(value: unknown): SquadPlayer | null {
   const row = object(value);
