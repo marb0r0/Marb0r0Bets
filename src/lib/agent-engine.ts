@@ -4,6 +4,7 @@ export type AgentFinding = { agent:string; status:"executed"|"waiting"|"blocked"
 export type MarketSpecialistFinding = { specialist:string; group:string; markets:{name:string;probability:number}[]; status:"executed"|"blocked"; note:string };
 export type MatchAgentReport = {
  matchId:string; match:string; league:string; kickoff:string;
+ modelSource:"recent-form"|"historical-strength"; historicalMatches:number;
  forecastAvailable:boolean;
  probabilities:{home:number;draw:number;away:number}|null;
  topPick:{label:string;probability:number}|null;
@@ -52,9 +53,11 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const formHome=match.formHome.replace(/[^WDL]/gi,"").length;
  const formAway=match.formAway.replace(/[^WDL]/gi,"").length;
  const hasForm=formHome>=3&&formAway>=3;
+ const hasHistoricalStrength=match.modelSource==="historical-strength"&&match.historicalMatches>=8;
+ const hasUsableTeamData=hasForm||hasHistoricalStrength;
  const kickoffMs=Date.parse(match.kickoff);
  const validPreMatch=match.phase==="pre"&&Number.isFinite(kickoffMs)&&kickoffMs>Date.now();
- const forecastAvailable=validPreMatch&&hasForm&&validDistribution(match.modelRaw);
+ const forecastAvailable=validPreMatch&&hasUsableTeamData&&validDistribution(match.modelRaw);
  const p=match.modelRaw,total=p.home+p.draw+p.away;
  const probabilities=forecastAvailable?{home:p.home/total,draw:p.draw/total,away:p.away/total}:null;
  const outcomes=probabilities?[
@@ -65,8 +68,9 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const top=outcomes.length?[...outcomes].sort((a,b)=>b.probability-a.probability)[0]:null;
  const dataQuality:string[]=[];
  if(!validPreMatch)dataQuality.push("Prognóstico bloqueado: jogo não está em pré-jogo futuro ou data inválida");
- if(formHome<3)dataQuality.push("Forma recente da equipa da casa insuficiente");
- if(formAway<3)dataQuality.push("Forma recente da equipa visitante insuficiente");
+ if(!hasForm&&!hasHistoricalStrength)dataQuality.push("Forma recente insuficiente e sem histórico confirmado elegível");
+ if(hasHistoricalStrength)dataQuality.push(`Modelo reforçado por histórico confirmado: ${match.historicalMatches} jogos anteriores na liga; amostras individuais mínimas verificadas.`);
+ if(match.modelSource!=="historical-strength"&&hasForm)dataQuality.push("Modelo baseado em forma recente; sem histórico confirmado suficiente para estimar força ofensiva/defensiva.");
  if(!validDistribution(match.modelRaw))dataQuality.push("Distribuição do modelo inválida ou ausente");
  if(!match.odds)dataQuality.push("Odds 1X2 completas não fornecidas pela ESPN");
  const implied=match.odds&&validOdds(match.odds.home)&&validOdds(match.odds.draw)&&validOdds(match.odds.away)?{home:1/match.odds.home,draw:1/match.odds.draw,away:1/match.odds.away}:null;
@@ -79,8 +83,8 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const marketSpecialists=specialistFindings(match,forecastAvailable);
  const marketAudit=auditMarkets(match.markets??[]);
  const findings:AgentFinding[]=[
-  {agent:"Forma e contexto",status:hasForm?"executed":"blocked",summary:hasForm?`Forma ESPN analisada: ${formHome} registos casa e ${formAway} fora.`:"Sem amostra recente suficiente; previsão bloqueada."},
-  {agent:"Modelo de golos",status:forecastAvailable?"executed":"blocked",summary:forecastAvailable?`Poisson/Dixon–Coles: ${pct(probabilities!.home)} casa, ${pct(probabilities!.draw)} empate, ${pct(probabilities!.away)} fora.`:"Sem dados de forma suficientes para sustentar probabilidades."},
+  {agent:"Forma e contexto",status:hasUsableTeamData?"executed":"blocked",summary:hasHistoricalStrength?`Força ofensiva/defensiva calculada com ${match.historicalMatches} resultados confirmados anteriores da liga.`:hasForm?`Forma ESPN analisada: ${formHome} registos casa e ${formAway} fora.`:"Sem forma recente nem histórico confirmado suficiente."},
+  {agent:"Modelo de golos",status:forecastAvailable?"executed":"blocked",summary:forecastAvailable?`Poisson/Dixon–Coles (${hasHistoricalStrength?"força histórica":"forma recente"}): ${pct(probabilities!.home)} casa, ${pct(probabilities!.draw)} empate, ${pct(probabilities!.away)} fora.`:"Sem dados suficientes para sustentar probabilidades."},
   {agent:"Mercado e preços",status:fair?"executed":"waiting",summary:fair?`Probabilidades de mercado sem margem: ${pct(fair.home)} / ${pct(fair.draw)} / ${pct(fair.away)}.`:"A aguardar odds 1X2 completas; sem cálculo de valor."},
   {agent:"Risco e decisão",status:"executed",summary:value?"Vantagem do modelo e retorno esperado ultrapassam os limiares mínimos.":"Sem vantagem demonstrada suficiente; não recomendar aposta."},
   {agent:"Tática e alinhamentos",status:"waiting",summary:"Escalações e métricas táticas verificadas não disponíveis no feed atual."},
@@ -90,8 +94,9 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  ];
  return {
   matchId:match.id,match:`${match.home} vs ${match.away}`,league:match.league,kickoff:match.kickoff,
+  modelSource:hasHistoricalStrength?"historical-strength":"recent-form",historicalMatches:hasHistoricalStrength?match.historicalMatches:0,
   forecastAvailable,probabilities,topPick:top?{label:top.label,probability:top.probability}:null,
-  confidence:forecastAvailable&&formHome>=5&&formAway>=5&&Boolean(match.odds)&&marketAudit.status==="coherent"?"moderada":"baixa",dataQuality,findings,marketSpecialists,marketAudit,
+  confidence:forecastAvailable&&(formHome>=5&&formAway>=5||hasHistoricalStrength&&match.historicalMatches>=20)&&Boolean(match.odds)&&marketAudit.status==="coherent"?"moderada":"baixa",dataQuality,findings,marketSpecialists,marketAudit,
   market:{fairHome:fair?.home??null,fairDraw:fair?.draw??null,fairAway:fair?.away??null,bestEdge:best?.edge??null,bestSelection:best?.label??null,expectedReturn:best?.ev??null},
   decision:value?"valor potencial":fair&&forecastAvailable?"observar":"sem aposta",
   activeModules:findings.filter(x=>x.status==="executed").length+marketSpecialists.filter(x=>x.status==="executed").length
