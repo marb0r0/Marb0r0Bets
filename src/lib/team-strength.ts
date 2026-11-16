@@ -38,8 +38,6 @@ export type HistoricalStrengthEstimate = {
   awayXg: number | null;
 };
 
-type TeamTotals = { played: number; scored: number; conceded: number };
-
 const emptyEstimate = (reason: string, leagueMatches = 0, homeMatches = 0, awayMatches = 0): HistoricalStrengthEstimate => ({
   eligible: false, reason, leagueMatches, homeMatches, awayMatches,
   homeAttack: null, homeDefence: null, awayAttack: null, awayDefence: null,
@@ -57,10 +55,9 @@ function validResult(row: HistoricalMatchResult): boolean {
 }
 
 /**
- * Estimates team-specific scoring and conceding strengths from verified past scores.
- * Only same-league results strictly before kickoff are considered; unresolved,
- * malformed and future records are ignored. This helper is deliberately separate
- * from the live forecast until a reliable historical-results feed is connected.
+ * Estimates opponent-adjusted attack and defensive-weakness ratings from verified
+ * prior scores. Same-league matches strictly before kickoff only are considered;
+ * recent matches receive more weight and ridge regularization shrinks sparse ratings.
  */
 export function estimateHistoricalTeamStrength(
   records: HistoricalMatchResult[],
