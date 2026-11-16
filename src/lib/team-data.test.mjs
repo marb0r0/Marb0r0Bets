@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, fetchPlayerStatistics } from "./team-data.ts";
+import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, fetchPlayerStatistics, fetchTeamSeasonStatistics } from "./team-data.ts";
 
 test("loads and normalizes ESPN competition teams", async () => {
   const previous = globalThis.fetch;
@@ -107,4 +107,42 @@ test("loads published individual player statistics and handles missing values", 
     assert.equal(result.items.find(x=>x.name==="Golos")?.value,"8");
     assert.equal(result.warning,null);
   } finally {globalThis.fetch=previous;}
+});
+
+test("aggregates team statistics only from completed matches with available summaries", async () => {
+  const previous=globalThis.fetch;
+  const calls=[];
+  globalThis.fetch=async(url)=>{
+    const value=String(url);calls.push(value);
+    if(value.includes("/schedule?season=2026")) return new Response(JSON.stringify({events:[
+      {id:"1",date:"2026-10-01",status:{type:{state:"post",completed:true}}},
+      {id:"2",date:"2026-10-02",status:{type:{state:"pre",completed:false}}},
+      {id:"3",date:"2026-09-20",status:{type:{state:"post",completed:true}}}
+    ]}),{status:200,headers:{"content-type":"application/json"}});
+    if(value.includes("event=1")) return new Response(JSON.stringify({boxscore:{teams:[
+      {team:{id:"101"},statistics:[
+        {name:"totalShots",displayName:"Remates",displayValue:"12"},
+        {name:"possessionPct",displayName:"Posse de bola",displayValue:"60%"}
+      ]}
+    ]}}),{status:200,headers:{"content-type":"application/json"}});
+    if(value.includes("event=3")) return new Response(JSON.stringify({boxscore:{teams:[
+      {team:{id:"101"},statistics:[
+        {name:"totalShots",displayName:"Remates",displayValue:"8"},
+        {name:"possessionPct",displayName:"Posse de bola",displayValue:"40%"}
+      ]}
+    ]}}),{status:200,headers:{"content-type":"application/json"}});
+    throw new Error("Unexpected endpoint "+value);
+  };
+  try {
+    const result=await fetchTeamSeasonStatistics("por.1","101",2026,10);
+    assert.equal(result.matchesSampled,2);
+    assert.equal(result.items.find(x=>x.name==="Remates")?.average,10);
+    assert.equal(result.items.find(x=>x.name==="Posse de bola")?.average,50);
+    assert.equal(calls.some(url=>url.includes("event=2")),false);
+  } finally {globalThis.fetch=previous;}
+});
+
+test("rejects invalid team-season statistic parameters", async () => {
+  await assert.rejects(()=>fetchTeamSeasonStatistics("por.1","bad",2026),/inválida/);
+  await assert.rejects(()=>fetchTeamSeasonStatistics("por.1","101",2026,0),/inválido/);
 });
