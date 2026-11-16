@@ -265,7 +265,7 @@ test("agent engine blocks fair-market comparison when bookmaker margin is implau
   const report = runMatchAgents(base);
   assert.equal(report.market.fairHome, null);
   assert.equal(report.market.bestEdge, null);
-  assert.ok(report.dataQuality.some(x => x.includes("superior a 18%")));
+  assert.ok(report.dataQuality.some(x => x.includes("margem negativa/anómala")));
   assert.notEqual(report.decision, "valor potencial");
 });
 
