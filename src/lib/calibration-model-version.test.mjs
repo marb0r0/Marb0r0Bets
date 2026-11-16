@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getModelVersionValidation } from "./calibration.ts";
 
-function rows(modelVersion, kickoffStart, outcomes, probabilities) {
+function rows(modelVersion, kickoffStart, outcomes, probabilities = []) {
   return outcomes.map((result, index) => ({
     modelVersion,
     kickoff: new Date(Date.UTC(2026, 0, kickoffStart + index)).toISOString(),
