@@ -17,7 +17,7 @@ const completed=(date,home="Home FC",away="Away FC",h="2",a="1")=>({
 
 test("sync imports only completed matches with valid final scores",async()=>{
  const db=storage();
- const calls:string[]=[];
+ const calls=[];
  const report=await syncEspnHistoricalResults(db,"por.1","2026-01-01","2026-01-03",async(url)=>{
   calls.push(url);
   const day=url.slice(-8);
