@@ -33,7 +33,7 @@ test("model rejects invalid xG and simulation sizes", () => {
 test("scanner requires real odds and uses independent model probabilities", () => {
   const base = {
     id: "fixture-1", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
-    kickoff: "2026-11-15T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    kickoff: "2099-11-15T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
     formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
     model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
     modelRaw: { home: .6, draw: .2, away: .2 }, book: "Example"
@@ -266,4 +266,21 @@ test("agent engine blocks fair-market comparison when bookmaker margin is implau
   assert.equal(report.market.bestEdge, null);
   assert.ok(report.dataQuality.some(x => x.includes("superior a 18%")));
   assert.notEqual(report.decision, "valor potencial");
+});
+
+
+test("value scanner only evaluates future pre-match fixtures with valid decimal odds", () => {
+  const base = {
+    id: "phase-guard", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2099-11-15T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
+    model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
+    modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.1, draw: 3.4, away: 3.6 }, book: "Example"
+  };
+  assert.ok(buildValueRows([base]).length > 0);
+  assert.deepEqual(buildValueRows([{ ...base, phase: "in" }]), []);
+  assert.deepEqual(buildValueRows([{ ...base, phase: "post" }]), []);
+  assert.deepEqual(buildValueRows([{ ...base, kickoff: "not-a-date" }]), []);
+  assert.deepEqual(buildValueRows([{ ...base, odds: { home: 1, draw: 3.4, away: 3.6 } }]), []);
+  assert.deepEqual(buildValueRows([{ ...base, kickoff: "2000-01-01T00:00:00Z" }]), []);
 });
