@@ -26,7 +26,16 @@ export const COMPETITIONS = [
   {id:"arg.1",name:"Campeonato Argentino"},{id:"eng.fa",name:"FA Cup"},
   {id:"esp.copa_del_rey",name:"Copa del Rey"},{id:"ita.coppa_italia",name:"Coppa Italia"},
   {id:"por.taca.portugal",name:"Taça de Portugal"},{id:"fifa.world",name:"FIFA World Cup"},
-  {id:"eng.w.1",name:"Women’s Super League"},{id:"esp.w.1",name:"Liga F"},{id:"usa.1",name:"MLS"},{id:"usa.nwsl",name:"NWSL"},{id:"uefa.wchampions",name:"Women’s Champions League"}
+  {id:"eng.w.1",name:"Women’s Super League"},{id:"esp.w.1",name:"Liga F"},{id:"usa.1",name:"MLS"},{id:"usa.nwsl",name:"NWSL"},{id:"uefa.wchampions",name:"Women’s Champions League"},
+  {id:"sco.1",name:"Scottish Premiership"},{id:"bel.1",name:"Belgian Pro League"},{id:"tur.1",name:"Super Lig"},{id:"gre.1",name:"Super League Greece"},
+  {id:"aut.1",name:"Austrian Bundesliga"},{id:"sui.1",name:"Swiss Super League"},{id:"den.1",name:"Danish Superliga"},{id:"nor.1",name:"Eliteserien"},
+  {id:"swe.1",name:"Allsvenskan"},{id:"pol.1",name:"Ekstraklasa"},{id:"mex.1",name:"Liga MX"},{id:"jpn.1",name:"J1 League"},
+  {id:"kor.1",name:"K League 1"},{id:"aus.1",name:"A-League Men"},{id:"sau.1",name:"Saudi Pro League"},
+  {id:"eng.3",name:"League One"},{id:"eng.4",name:"League Two"},{id:"ned.2",name:"Eerste Divisie"},
+  {id:"ger.2",name:"2. Bundesliga"},{id:"ita.2",name:"Serie B"},{id:"fra.2",name:"Ligue 2"},{id:"bra.2",name:"Brasileirão Série B"},
+  {id:"esp.3",name:"Primera Federación"},{id:"usa.usl.1",name:"USL Championship"},
+  {id:"uefa.euro",name:"Campeonato Europeu"},{id:"fifa.worldq.conmebol",name:"Qualificação Mundial CONMEBOL"},
+  {id:"concacaf.champions",name:"CONCACAF Champions Cup"},{id:"afc.champions",name:"AFC Champions League Elite"},{id:"caf.champions",name:"CAF Champions League"}
 ] as const;
 type Competition = typeof COMPETITIONS[number];
 type AmericanSide = { close?: { odds?: string }; open?: { odds?: string } };

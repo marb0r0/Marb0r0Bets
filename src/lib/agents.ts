@@ -55,10 +55,7 @@ export function phaseSupervisorCount():number {
 function familyName(index:number):string {
  return ["Forma e contexto","Modelo de golos","Tática e alinhamentos","Mercados e preços","Jogadores e disponibilidade","Ritmo e estado live","Risco e decisão","Aprendizagem e validação"][index];
 }
-export const AGENT_COUNT = AGENT_REGISTRY.length;
-export function agentsForPhase(phase:AgentPhase):AgentDefinition[] {
- return AGENT_REGISTRY.filter(agent=>agent.phase===phase);
-}
+
 export function phaseSupervisorCount():number {
  return AGENT_PHASES.length;
 }
