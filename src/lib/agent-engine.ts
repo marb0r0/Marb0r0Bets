@@ -86,7 +86,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  return {
   matchId:match.id,match:`${match.home} vs ${match.away}`,league:match.league,kickoff:match.kickoff,
   forecastAvailable,probabilities,topPick:top?{label:top.label,probability:top.probability}:null,
-  confidence:forecastAvailable?"moderada":"baixa",dataQuality,findings,marketSpecialists,marketAudit,
+  confidence:forecastAvailable&&formHome>=5&&formAway>=5&&Boolean(match.odds)&&marketAudit.status==="coherent"?"moderada":"baixa",dataQuality,findings,marketSpecialists,marketAudit,
   market:{fairHome:fair?.home??null,fairDraw:fair?.draw??null,fairAway:fair?.away??null,bestEdge:best?.edge??null,bestSelection:best?.label??null,expectedReturn:best?.ev??null},
   decision:value?"valor potencial":fair&&forecastAvailable?"observar":"sem aposta",
   activeModules:findings.filter(x=>x.status==="executed").length+marketSpecialists.filter(x=>x.status==="executed").length
