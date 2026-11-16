@@ -137,16 +137,18 @@ function athleteFrom(value: unknown): SquadPlayer | null {
   const id = str(athlete.id);
   const name = firstString(athlete.fullName, athlete.displayName, athlete.name);
   if (!id || !name) return null;
-  const positionValue = athlete.position ?? row.position;
+  const positionValue = athlete.position ?? row.position ?? athlete.positionName ?? row.positionName;
   const position = object(positionValue);
   const positionType = object(position?.type);
-  const directPosition = position?.displayName ?? position?.name ?? position?.abbreviation;
-  const nestedPosition = positionType?.displayName ?? positionType?.name ?? positionType?.abbreviation;
-  const positionText = typeof positionValue === "string"
-    ? positionValue
-    : typeof directPosition === "string" ? directPosition
-    : typeof nestedPosition === "string" ? nestedPosition
-    : firstString(object(athlete.positionType)?.displayName, object(athlete.positionType)?.name);
+  const positionTypeNested = object(positionType?.type);
+  const positionText = firstString(
+    typeof positionValue === "string" ? positionValue : "",
+    position?.displayName, position?.name, position?.abbreviation,
+    positionType?.displayName, positionType?.name, positionType?.abbreviation,
+    positionTypeNested?.displayName, positionTypeNested?.name,
+    athlete.positionDisplayName, athlete.positionName, row.positionDisplayName, row.positionName,
+    object(athlete.positionType)?.displayName, object(athlete.positionType)?.name
+  );
   const nationality = object(athlete.citizenship) ?? object(athlete.birthPlace);
   const ageValue = Number(athlete.age);
   const headshot = object(athlete.headshot);
@@ -265,7 +267,7 @@ export async function fetchTeamSeasonStatistics(leagueId: string, teamId: string
   }
   const payload = await getJson(`${ESPN}/${leagueId}/teams/${teamId}/schedule?season=${season}`);
   const rawEvents = Array.isArray(payload.events) ? payload.events : [];
-  const events = rawEvents.filter(eventIsFinished).filter(event => /^\\d+$/.test(eventId(event)))
+  const events = rawEvents.filter(eventIsFinished).filter(event => /^[0-9]+$/.test(eventId(event)))
     .sort((a,b) => str(object(b)?.date).localeCompare(str(object(a)?.date))).slice(0, limit);
   const totals = new Map<string,{name:string;category:string;sum:number;unit:string;matches:number}>();
   let matchesSampled = 0;
