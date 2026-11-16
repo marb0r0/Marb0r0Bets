@@ -13,7 +13,7 @@ const rows = [
 test("builds standings with points, goal difference and stable tie-breaks",()=>{
  const table=buildHistoricalTeamTable(rows,"L");
  assert.deepEqual(table.map(t=>[t.team,t.played,t.points,t.goalDifference]),[
-  ["Gamma",2,4,2],["Alpha",3,4,0],["Beta",3,2,-1]
+  ["Gamma",2,4,2],["Alpha",3,4,0],["Beta",3,2,-2]
  ]);
 });
 
