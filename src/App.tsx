@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ArrowRight, ArrowUpRight, Bell, BrainCircuit, CalendarDays, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Clock3, Crosshair, Database, FlaskConical, Gauge, LayoutDashboard, Menu, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Target, Ticket, X, Zap } from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, Bell, BrainCircuit, CalendarDays, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Clock3, Crosshair, Database, FlaskConical, Gauge, LayoutDashboard, Menu, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Target, Ticket, X, Zap, Trophy, Users, UserRound, Shield, MapPin } from "lucide-react";
 import { COMPETITIONS, loadBoard, loadMatchDetails, simulateMatch, buildValueRows, type Board, type MatchView, type ValueRow, type SimulationStats, type MatchDetail } from "./lib/football";
 import { AGENT_PHASES, AGENT_REGISTRY } from "./lib/agents";
 import { runAgentsForBoard } from "./lib/agent-engine";
@@ -8,12 +8,13 @@ import { calculateForecastMetrics, getForecastCalibrationBins, getLeagueForecast
 import { exportHistoricalResults, importHistoricalResults, loadHistoricalResults, type StoredHistoricalResult } from "./lib/historical-ledger";
 import { syncEspnHistoricalResults } from "./lib/historical-sync";
 import { buildHistoricalTeamTable } from "./lib/historical-team-stats";
+import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, type CompetitionTeam, type CompetitionStanding, type SquadPlayer } from "./lib/team-data";
 
-type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico";
+type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico" | "Competições e Equipas";
 type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
 const nav:{label:Page;icon:any;group:string}[]=[
  {label:"Visão geral",icon:LayoutDashboard,group:"WORKSPACE"},{label:"Centro de decisão",icon:Crosshair,group:"WORKSPACE"},
- {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Histórico",icon:Database,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
+ {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Competições e Equipas",icon:Trophy,group:"ANÁLISE"},{label:"Histórico",icon:Database,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
 ];
 type ForecastRecord={id:string;match:string;league:string;kickoff:string;home:number;draw:number;away:number;result?:"home"|"draw"|"away";capturedAt?:string;modelVersion?:string;markets?:Record<string,{probability:number;outcome?:boolean}>};
 const FORECAST_KEY="marb0ro-bets:forecast-ledger:v1";
@@ -51,6 +52,7 @@ function App(){
     {page==="Scanner de valor"&&<Scanner rows={filteredRows} hasOdds={matches.some(m=>m.odds)}/>}
     {page==="Simulador"&&<section className="panel simulator"><div className="panel-head"><div><div className="eyebrow">MODELO DE PROBABILIDADE</div><h2>Simulador de resultados</h2><p>Distribuição Poisson/Dixon–Coles. Os parâmetros são estimativas do modelo, não xG observado da fonte.</p></div><span className="tag"><FlaskConical size={13}/> MONTE CARLO</span></div><div className="sim-grid"><div className="sim-controls"><label>Golos esperados estimados · casa <strong>{homeXg.toFixed(2)}</strong></label><input type="range" min="0.2" max="3.5" step=".05" value={homeXg} onChange={e=>{setHomeXg(+e.target.value);setSimResult(null)}}/><label>Golos esperados estimados · fora <strong>{awayXg.toFixed(2)}</strong></label><input type="range" min="0.2" max="3.5" step=".05" value={awayXg} onChange={e=>{setAwayXg(+e.target.value);setSimResult(null)}}/><label>Iterações</label><select value={runs} onChange={e=>setRuns(+e.target.value)}><option value={1000}>1.000 simulações</option><option value={10000}>10.000 simulações</option><option value={50000}>50.000 simulações</option><option value={100000}>100.000 simulações</option></select><button className="primary-btn full" onClick={()=>setSimResult(simulateMatch(homeXg,awayXg,runs))}><Zap size={16}/> Executar simulação</button></div><div className="sim-results"><div className="sim-placeholder">{simResult?<><div className="result-score">{(simResult.avgHomeGoals).toFixed(2)} <span>—</span> {(simResult.avgAwayGoals).toFixed(2)}</div><div className="result-caption">Média de golos · {simResult.simulations.toLocaleString("pt-PT")} iterações</div><div className="prob-row"><span>Vitória casa</span><b>{pct(simResult.homeWinPct)}</b></div><div className="prob-row"><span>Empate</span><b>{pct(simResult.drawPct)}</b></div><div className="prob-row"><span>Vitória fora</span><b>{pct(simResult.awayWinPct)}</b></div><div className="prob-row"><span>Mais de 2.5 golos</span><b>{pct(simResult.over25Pct)}</b></div><div className="prob-row"><span>Ambas marcam</span><b>{pct(simResult.bttsPct)}</b></div><div className="top-scores">{simResult.mostFrequentScores.slice(0,4).map(x=><span key={x.score}>{x.score} · {pct(x.pct)}</span>)}</div></>:<><div className="sim-icon"><FlaskConical size={26}/></div><h3>Pronto para simular</h3><p>Define os parâmetros e executa a simulação. Resultados gerados localmente com amostragem Poisson.</p></>}</div></div></div><div className="notice"><ShieldCheck size={16}/> O simulador é uma experiência estatística. Não prevê resultados certos nem recomenda apostas.</div></section>}
     {page==="Boletim virtual"&&<BetSlip picks={slip} setPicks={setSlip} stake={stake} setStake={setStake} setPage={setPage}/> }
+    {page==="Competições e Equipas"&&<TeamHub/>}
     {page==="Histórico"&&<HistoricalDatabase/>}
     {page==="Backtesting"&&<Backtesting records={forecastRecords}/>}
     {page==="Agentes IA"&&<Agents matches={matches} opportunities={opportunities} status={feedLabel} records={forecastRecords}/> }
@@ -82,6 +84,91 @@ function Matches({matches,loading,status,refreshing,refresh,slip,togglePick}:{ma
 function OpportunityRows({rows}:{rows:ValueRow[]}){if(!rows.length)return <div className="empty">Sem sinais calculáveis: a fonte não publicou odds 1X2 ou o modelo não identificou edge positivo nesta amostra.</div>;return <div className="match-list">{rows.map((r,i)=><div className="match-row" key={r.match+r.market}><div className="league-mark">EV</div><div className="match-info"><b>{r.match}</b><small>{r.league} · {r.market}</small></div><div className="match-score"><b>{r.edge}</b><small>edge estimado</small></div><span className="edge">{r.odds}</span></div>)}</div>}
 function Scanner({rows,hasOdds}:{rows:ValueRow[];hasOdds:boolean}){return <section className="panel"><div className="panel-head"><div><div className="eyebrow">DETEÇÃO DE VALOR</div><h2>Scanner de oportunidades</h2><p>Compara a probabilidade Dixon–Coles independente com as odds publicadas.</p></div><span className="tag"><SlidersHorizontal size={14}/> 1X2</span></div><div className="table-wrap"><table><thead><tr><th>ENCONTRO</th><th>MERCADO</th><th>PROB. MODELO</th><th>ODD ESPN</th><th>EDGE</th><th>RISCO</th></tr></thead><tbody>{rows.map(r=><tr key={r.match+r.market}><td><b>{r.match}</b><small>{r.league}</small></td><td>{r.market}</td><td>{r.prob}</td><td>{r.odds}</td><td><span className="edge">{r.edge}</span></td><td><span className="risk">{r.risk}</span></td></tr>)}</tbody></table>{!rows.length&&<div className="empty">{hasOdds?"Não foi identificado edge positivo acima de 1,5% nos jogos com odds.":"A ESPN não publicou odds 1X2 para os jogos recebidos. O scanner não inventa cotações nem mostra oportunidades fictícias."}</div>}</div><div className="notice"><ShieldCheck size={16}/> Edge = probabilidade estimada × odd decimal − 1. A probabilidade é independente das odds usadas na comparação. Modelo ainda sem calibração histórica.</div></section>}
 function BetSlip({picks,setPicks,stake,setStake,setPage}:{picks:SlipPick[];setPicks:(v:SlipPick[]|((p:SlipPick[])=>SlipPick[]))=>void;stake:number;setStake:(v:number)=>void;setPage:(p:Page)=>void}){const total=picks.reduce((v,p)=>v*p.odds,1),valid=Number.isFinite(stake)&&stake>0;return <section className="panel betslip-panel"><div className="panel-head"><div><div className="eyebrow">SIMULAÇÃO · SEM DINHEIRO REAL</div><h2>Boletim virtual</h2><p>Seleciona mercados 1X2 no centro de jogos e testa cenários com uma stake fictícia.</p></div><span className="tag"><Ticket size={14}/> {picks.length} SELEÇÕES</span></div>{!picks.length?<div className="empty-state"><Ticket size={28}/><h3>O teu boletim está vazio</h3><p>Vai ao centro de jogos e escolhe uma odd 1X2 publicada pela ESPN para a adicionar ao boletim.</p><button className="primary-btn" onClick={()=>setPage("Centro de decisão")}>Explorar jogos <ArrowRight size={15}/></button></div>:<><div className="slip-picks">{picks.map(p=><div className="slip-pick" key={p.id}><div className="slip-pick-main"><b>{p.match}</b><small>{p.league} · {p.market}</small></div><strong>{p.odds.toFixed(2)}</strong><button className="slip-remove" onClick={()=>setPicks(current=>current.filter(x=>x.id!==p.id))} aria-label="Remover seleção"><X size={15}/></button></div>)}</div><div className="slip-controls"><label>Stake virtual (€)<input type="number" min="0.01" max="10000" step="0.5" value={stake} onChange={e=>setStake(Math.max(0,Number(e.target.value)))}/></label><div className="slip-total"><span>Odd combinada</span><b>{total.toFixed(2)}</b></div><div className="slip-total"><span>Retorno potencial</span><b>{valid?(stake*total).toFixed(2)+" €":"—"}</b></div><div className="slip-total"><span>Lucro potencial</span><b>{valid?(stake*(total-1)).toFixed(2)+" €":"—"}</b></div></div><div className="slip-actions"><button className="subtle-btn" onClick={()=>setPicks([])}>Limpar boletim</button><span>Simulação educativa · não é uma aposta real</span></div></>}<div className="notice"><ShieldCheck size={16}/> As odds são valores publicados pela fonte no momento da consulta e podem mudar. Retorno calculado matematicamente, não é uma previsão nem garantia de ganho.</div></section>}
+
+function TeamHub(){
+ const [leagueId,setLeagueId]=useState<string>("por.1");
+ const [teams,setTeams]=useState<CompetitionTeam[]>([]);
+ const [standings,setStandings]=useState<CompetitionStanding[]>([]);
+ const [standingsSeason,setStandingsSeason]=useState<string|null>(null);
+ const [loadingStandings,setLoadingStandings]=useState(false);
+ const [teamId,setTeamId]=useState("");
+ const [squad,setSquad]=useState<SquadPlayer[]>([]);
+ const [loadingTeams,setLoadingTeams]=useState(false);
+ const [loadingSquad,setLoadingSquad]=useState(false);
+ const [error,setError]=useState("");
+ const [records,setRecords]=useState<StoredHistoricalResult[]>(()=>typeof window==="undefined"?[]:loadHistoricalResults(window.localStorage));
+ const [search,setSearch]=useState("");
+ const selectedLeague=COMPETITIONS.find(x=>x.id===leagueId);
+ const selectedTeam=teams.find(x=>x.id===teamId)??(()=>{const row=standings.find(x=>x.teamId===teamId);return row?{id:row.teamId,name:row.teamName,abbreviation:row.teamName,logo:row.logo,location:""}:undefined;})();
+ const selectedOfficialStanding=standings.find(x=>x.teamId===teamId);
+ const table=useMemo(()=>buildHistoricalTeamTable(records,leagueId),[records,leagueId]);
+ const teamStats=useMemo(()=>table.find(x=>x.team.trim().toLocaleLowerCase()===selectedTeam?.name.trim().toLocaleLowerCase())??null,[table,selectedTeam]);
+ useEffect(()=>{
+  let active=true;
+  setLoadingTeams(true);setError("");setTeams([]);setTeamId("");setSquad([]);
+  fetchCompetitionTeams(leagueId).then(result=>{if(!active)return;setTeams(result.items);if(result.warning)setError(result.warning);}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar as equipas.");}).finally(()=>{if(active)setLoadingTeams(false);});
+  setLoadingStandings(true);setStandings([]);setStandingsSeason(null);
+  fetchCompetitionStandings(leagueId).then(result=>{if(!active)return;setStandings(result.items);setStandingsSeason(result.season);if(result.warning)setError(current=>current||result.warning||"");}).catch(e=>{if(active)setError(current=>current|| (e instanceof Error?e.message:"Não foi possível carregar a classificação oficial."));}).finally(()=>{if(active)setLoadingStandings(false);});
+  return()=>{active=false;};
+ },[leagueId]);
+ useEffect(()=>{
+  let active=true;
+  if(!teamId){setSquad([]);return()=>{active=false;};}
+  setLoadingSquad(true);setSquad([]);
+  fetchTeamSquad(leagueId,teamId).then(result=>{if(active){setSquad(result.items);if(result.warning)setError(result.warning);}}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar o plantel.");}).finally(()=>{if(active)setLoadingSquad(false);});
+  return()=>{active=false;};
+ },[leagueId,teamId]);
+ const filteredTeams=teams.filter(team=>team.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
+ const statsCards=teamStats?[
+  ["Jogos",teamStats.played],["Vitórias",teamStats.wins],["Empates",teamStats.draws],["Derrotas",teamStats.losses],
+  ["Pontos",teamStats.points],["Pontos/jogo",(teamStats.points/teamStats.played).toFixed(2)],
+  ["Golos marcados",teamStats.goalsFor],["Golos sofridos",teamStats.goalsAgainst],["Diferença",teamStats.goalDifference>0?"+"+teamStats.goalDifference:teamStats.goalDifference],
+  ["GM por jogo",teamStats.goalsForPerMatch.toFixed(2)],["GS por jogo",teamStats.goalsAgainstPerMatch.toFixed(2)],
+  ["Balizas a zero",teamStats.cleanSheets],["Sem marcar",teamStats.failedToScore],
+  ["Vitórias em casa",teamStats.homeWins],["Empates em casa",teamStats.homeDraws],["Derrotas em casa",teamStats.homeLosses],["Vitórias fora",teamStats.awayWins],["Empates fora",teamStats.awayDraws],["Derrotas fora",teamStats.awayLosses],["Golos casa",teamStats.homeGoalsFor],["Sofridos casa",teamStats.homeGoalsAgainst],["Golos fora",teamStats.awayGoalsFor],["Sofridos fora",teamStats.awayGoalsAgainst],["Jogos em casa",teamStats.homePlayed],["Jogos fora",teamStats.awayPlayed]
+ ]: [];
+ return <section className="panel">
+  <div className="panel-head"><div><div className="eyebrow">CENTRO DE COMPETIÇÕES · PERFIS DE CLUBES</div><h2>Campeonatos, equipas e plantéis</h2><p>Consulta equipas e jogadores publicados pela ESPN e cruza-os com estatísticas históricas confirmadas guardadas nesta aplicação.</p></div><span className="tag"><Trophy size={13}/> {COMPETITIONS.length} COMPETIÇÕES</span></div>
+  <div className="history-import">
+   <label htmlFor="team-league">Campeonato / competição</label>
+   <select id="team-league" value={leagueId} onChange={e=>setLeagueId(e.target.value)}>{COMPETITIONS.map(league=><option key={league.id} value={league.id}>{league.name}</option>)}</select>
+   <label htmlFor="team-search">Procurar equipa</label>
+   <input id="team-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Escreve o nome de uma equipa..."/>
+   <label htmlFor="team-select">Equipa</label>
+   <select id="team-select" value={teamId} onChange={e=>setTeamId(e.target.value)} disabled={loadingTeams||teams.length===0}>
+    <option value="">{loadingTeams?"A carregar equipas…":teams.length?"Seleciona uma equipa":"Sem equipas disponíveis"}</option>
+    {filteredTeams.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}
+   </select>
+  </div>
+  {error&&<div className="notice"><ShieldCheck size={16}/>{error} A cobertura depende da competição e dos dados publicados pela fonte.</div>}
+  <div className="inner"><div className="panel-head"><div><div className="eyebrow">TABELA OFICIAL · ESPN</div><h2>Classificação do campeonato {standingsSeason?"· "+standingsSeason:""}</h2><p>Todos os indicadores publicados pela ESPN para esta competição. Seleciona uma equipa na tabela para abrir a ficha e o plantel.</p></div><span className="tag">{loadingStandings?"A CARREGAR":standings.length+" EQUIPAS"}</span></div>
+   {loadingStandings?<div className="empty-state">A carregar classificação oficial…</div>:standings.length?<div className="table-wrap"><table><thead><tr><th>EQUIPA</th>{[...new Set(standings.flatMap(row=>Object.keys(row.stats)))].map(key=><th key={key}>{key.replace(/([A-Z])/g," $1").replace(/_/g," ").toUpperCase()}</th>)}</tr></thead><tbody>{standings.map(row=><tr key={row.group+"-"+row.teamId}><td><button className="subtle-btn" onClick={()=>setTeamId(row.teamId)}>{row.teamName}</button></td>{[...new Set(standings.flatMap(item=>Object.keys(item.stats)))].map(key=><td key={key}>{row.stats[key]??"—"}</td>)}</tr>)}</tbody></table></div>:<div className="empty-state"><Trophy size={25}/><h3>Classificação oficial indisponível</h3><p>A ESPN não publicou a tabela para esta competição ou não suporta esta época. A tabela histórica local aparece abaixo quando há resultados importados.</p></div>}
+  </div>
+  {table.length>0&&<div className="inner"><div className="panel-head"><div><div className="eyebrow">CLASSIFICAÇÃO HISTÓRICA</div><h2>Tabela do campeonato</h2><p>Ordenação por pontos, diferença de golos e golos marcados. Apenas resultados importados/confirmados.</p></div><span className="tag">{table.length} EQUIPAS</span></div><div className="table-wrap"><table><thead><tr><th>#</th><th>EQUIPA</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GM</th><th>GS</th><th>DG</th><th>PTS</th><th>GM/J</th><th>GS/J</th><th>CS</th><th>SM</th></tr></thead><tbody>{table.map((row,index)=><tr key={row.team}><td>{index+1}</td><td><b>{row.team}</b></td><td>{row.played}</td><td>{row.wins}</td><td>{row.draws}</td><td>{row.losses}</td><td>{row.goalsFor}</td><td>{row.goalsAgainst}</td><td>{row.goalDifference>0?"+"+row.goalDifference:row.goalDifference}</td><td><b>{row.points}</b></td><td>{row.goalsForPerMatch.toFixed(2)}</td><td>{row.goalsAgainstPerMatch.toFixed(2)}</td><td>{row.cleanSheets}</td><td>{row.failedToScore}</td></tr>)}</tbody></table></div></div>}{selectedTeam&&<div className="inner">
+   <div className="panel-head">
+    <div style={{display:"flex",alignItems:"center",gap:14}}>
+     {selectedTeam.logo?<img src={selectedTeam.logo} alt="" style={{width:58,height:58,objectFit:"contain"}}/>:<div className="agent-icon"><Trophy/></div>}
+     <div><div className="eyebrow">{selectedLeague?.name}</div><h2>{selectedTeam.name}</h2><p><MapPin size={13} style={{display:"inline"}}/> {selectedTeam.location} · ID ESPN {selectedTeam.id}</p></div>
+    </div>
+    <span className="tag"><Users size={13}/> {squad.length} JOGADORES</span>
+   </div>
+   {selectedOfficialStanding&&<><div className="eyebrow">ESTATÍSTICAS OFICIAIS DA TABELA · ESPN</div><div className="metric-grid">{Object.entries(selectedOfficialStanding.stats).map(([key,value])=><Metric key={key} icon={Trophy} label={key.replace(/([A-Z])/g," $1").replace(/_/g," ")} value={value} change="Valor publicado pela ESPN" tone="blue"/>)}</div></>}
+   <div className="eyebrow">ESTATÍSTICAS HISTÓRICAS · RESULTADOS CONFIRMADOS IMPORTADOS</div>
+   {teamStats?<>
+    <div className="metric-grid">{statsCards.map(([label,value])=><Metric key={label} icon={Activity} label={String(label)} value={String(value)} change="Histórico local confirmado" tone="blue"/>)}</div>
+    <div className="table-wrap"><table><thead><tr><th>CASA/FORA</th><th>JOGOS</th><th>GM</th><th>GS</th><th>GM/J</th><th>GS/J</th></tr></thead><tbody>
+     <tr><td>Casa</td><td>{teamStats.homePlayed}</td><td>{teamStats.homeGoalsFor}</td><td>{teamStats.homeGoalsAgainst}</td><td>{teamStats.homePlayed?(teamStats.homeGoalsFor/teamStats.homePlayed).toFixed(2):"—"}</td><td>{teamStats.homePlayed?(teamStats.homeGoalsAgainst/teamStats.homePlayed).toFixed(2):"—"}</td></tr>
+     <tr><td>Fora</td><td>{teamStats.awayPlayed}</td><td>{teamStats.awayGoalsFor}</td><td>{teamStats.awayGoalsAgainst}</td><td>{teamStats.awayPlayed?(teamStats.awayGoalsFor/teamStats.awayPlayed).toFixed(2):"—"}</td><td>{teamStats.awayPlayed?(teamStats.awayGoalsAgainst/teamStats.awayPlayed).toFixed(2):"—"}</td></tr>
+    </tbody></table></div>
+    <p><b>Últimos resultados:</b> {teamStats.recentForm.map((x,i)=><span key={i} className={"form-chip "+(x==="W"?"win":x==="D"?"draw":"loss")}>{x}</span>)} · <small>Último jogo: {new Date(teamStats.lastMatch).toLocaleDateString("pt-PT")}</small></p>
+   </>:<div className="empty-state"><Database size={26}/><h3>Sem histórico suficiente desta equipa</h3><p>Importa ou sincroniza resultados desta competição na página Histórico. Não serão inventadas estatísticas oficiais.</p></div>}
+   <div className="panel-head"><div><div className="eyebrow">PLANTEL REGISTADO NA FONTE</div><h2>Jogadores</h2><p>Nome, posição, número, idade, nacionalidade e medidas quando fornecidos pela ESPN.</p></div><span className="tag"><UserRound size={13}/> {loadingSquad?"A CARREGAR":squad.length+" JOGADORES"}</span></div>
+   {loadingSquad?<div className="empty-state">A consultar o plantel da equipa…</div>:squad.length?<div className="table-wrap"><table><thead><tr><th>JOGADOR</th><th>POSIÇÃO</th><th>N.º</th><th>IDADE</th><th>NACIONALIDADE</th><th>ALTURA</th><th>PESO</th></tr></thead><tbody>{squad.map(player=><tr key={player.id}><td><div style={{display:"flex",alignItems:"center",gap:8}}>{player.photo&&<img src={player.photo} alt="" loading="lazy" style={{width:30,height:30,borderRadius:"50%",objectFit:"cover"}}/>}<b>{player.name}</b></div></td><td>{player.position}</td><td>{player.jersey}</td><td>{player.age??"—"}</td><td>{player.nationality}</td><td>{player.height}</td><td>{player.weight}</td></tr>)}</tbody></table></div>:<div className="empty-state"><Users size={26}/><h3>Plantel não disponibilizado</h3><p>A fonte não forneceu jogadores para esta equipa. Experimenta outra competição ou equipa.</p></div>}
+  </div>}
+  {!selectedTeam&&<div className="empty-state"><Trophy size={28}/><h3>{loadingTeams?"A carregar clubes…":"Seleciona um campeonato e uma equipa"}</h3><p>Depois de escolheres a equipa, mostramos as estatísticas disponíveis e o plantel publicado pela fonte.</p></div>}
+  <div className="notice"><ShieldCheck size={16}/> Integridade dos dados: o catálogo de competições inclui ligas masculinas e femininas. Algumas competições podem não ter cobertura ESPN estável. Plantéis e atributos individuais dependem do feed; estatísticas históricas dependem dos resultados que sincronizaste/importaste localmente.</div>
+ </section>;
+}
 
 function HistoricalDatabase(){
  const [records,setRecords]=useState<StoredHistoricalResult[]>(()=>typeof window==="undefined"?[]:loadHistoricalResults(window.localStorage));

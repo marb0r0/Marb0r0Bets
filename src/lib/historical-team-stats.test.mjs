@@ -22,6 +22,15 @@ test("computes home away, clean sheet, failed-to-score and per-match rates",()=>
  assert.ok(alpha);
  assert.equal(alpha.homePlayed,2);
  assert.equal(alpha.awayPlayed,1);
+ assert.equal(alpha.homeWins,1);
+ assert.equal(alpha.homeDraws,1);
+ assert.equal(alpha.homeLosses,0);
+ assert.equal(alpha.awayWins,0);
+ assert.equal(alpha.awayLosses,1);
+ assert.equal(alpha.homeGoalsFor,2);
+ assert.equal(alpha.homeGoalsAgainst,0);
+ assert.equal(alpha.awayGoalsFor,1);
+ assert.equal(alpha.awayGoalsAgainst,3);
  assert.equal(alpha.cleanSheets,2);
  assert.equal(alpha.failedToScore,1);
  assert.equal(alpha.goalsFor,3);
