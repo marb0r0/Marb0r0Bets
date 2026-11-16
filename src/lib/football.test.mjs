@@ -180,3 +180,23 @@ test("empty forecast history has no fabricated metrics", () => {
  assert.deepEqual(calculateForecastMetrics([]),{observations:0,brier:null,logLoss:null});
  assert.deepEqual(getForecastCalibrationBins([]),[]);
 });
+
+import { getLeagueForecastMetrics, getTemporalValidation } from "./calibration.ts";
+test("league metrics enforce minimum verified sample",()=>{
+ const records=Array.from({length:21},(_,i)=>({league:i<20?"Liga A":"Liga B",home:.7,draw:.2,away:.1,result:i<20?"home":"away"}));
+ const rows=getLeagueForecastMetrics(records,20);
+ assert.equal(rows.find(row=>row.league==="Liga A").eligible,true);
+ assert.equal(rows.find(row=>row.league==="Liga B").eligible,false);
+});
+test("temporal validation splits chronologically and excludes unresolved records from scores",()=>{
+ const records=[
+  {kickoff:"2026-01-01",home:.8,draw:.1,away:.1,result:"home"},
+  {kickoff:"2026-01-02",home:.1,draw:.8,away:.1,result:"draw"},
+  {kickoff:"2026-01-03",home:.1,draw:.1,away:.8,result:"away"},
+  {kickoff:"2026-01-04",home:.8,draw:.1,away:.1}
+ ];
+ const result=getTemporalValidation(records,.5);
+ assert.equal(result.trainCount,2);assert.equal(result.testCount,2);
+ assert.equal(result.train.observations,2);assert.equal(result.test.observations,0);
+ assert.throws(()=>getTemporalValidation(records,1),RangeError);
+});
