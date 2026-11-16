@@ -102,3 +102,9 @@
 .goal-alert small{color:#e3e8d6;font-size:10px;line-height:1.4}
 @keyframes goal-alert-in{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:translateY(0)}}
 @media(max-width:600px){.goal-alert-stack{top:68px;right:12px;width:calc(100vw - 24px)}}
+
+/* Distinct styling for completed fixtures */
+.match-card.finished-match{border-color:#405064;background:linear-gradient(105deg,rgba(69,91,116,.20),rgba(18,25,34,.96));box-shadow:inset 3px 0 0 #7188a5}
+.finished-match .match-row{background:transparent}
+.finished-match .finished-label{color:#c1d2e5;background:rgba(91,119,151,.20);border:1px solid rgba(132,159,190,.38);padding:5px 7px;border-radius:5px;font-size:8px;font-weight:700;letter-spacing:.7px}
+.finished-match .match-score b{color:#c4d1df}
