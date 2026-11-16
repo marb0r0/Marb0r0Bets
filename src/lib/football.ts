@@ -104,10 +104,29 @@ export function calculateMarketProbabilities(matrix:number[][]):MarketProbabilit
   ];
   return rows.map(([name,probability,group])=>({name,probability:Math.max(0,Math.min(1,probability)),group}));
 }
+export type ExpectedGoalsEstimate = {homeXg:number;awayXg:number;homeStrength:number;awayStrength:number;homeShare:number};
+function formStrength(form:string):number {
+  const valid=form.toUpperCase().replace(/[^WDL]/g,"");
+  const points=formPoints(valid);
+  if(points===null)return 1;
+  const reliability=valid.length/(valid.length+4);
+  return Math.min(1.6,Math.max(.4,1+((points-1.5)/1.5)*reliability));
+}
+/** Estimate relative scoring intensity from recent W/D/L form and an explicit home advantage.
+ * This is not an attack/defence rating: ESPN form contains no goals-for/goals-against data.
+ */
+export function estimateExpectedGoals(formHome:string,formAway:string,totalXg=2.55,homeAdvantage=1.12):ExpectedGoalsEstimate {
+  if(!Number.isFinite(totalXg)||totalXg<=0||totalXg>10)throw new RangeError("Total xG deve estar entre 0 e 10.");
+  if(!Number.isFinite(homeAdvantage)||homeAdvantage<=0||homeAdvantage>3)throw new RangeError("Vantagem caseira inválida.");
+  const homeStrength=formStrength(formHome),awayStrength=formStrength(formAway);
+  const relativeStrength=(homeStrength/awayStrength)*homeAdvantage;
+  const rawShare=relativeStrength/(1+relativeStrength);
+  const homeShare=Math.min(.82,Math.max(.18,rawShare));
+  return {homeXg:+(totalXg*homeShare).toFixed(3),awayXg:+(totalXg*(1-homeShare)).toFixed(3),homeStrength,awayStrength,homeShare};
+}
 function modelFor(formHome:string,formAway:string){
-  const fh=formPoints(formHome),fa=formPoints(formAway);
-  const share=Math.min(.82,Math.max(.18,fh!==null&&fa!==null?(fh+.35)/(fh+fa+.7):.55));
-  const homeXg=Math.max(.35,+(2.55*share).toFixed(2)),awayXg=Math.max(.35,+(2.55*(1-share)).toFixed(2));
+  const estimate=estimateExpectedGoals(formHome,formAway);
+  const homeXg=estimate.homeXg,awayXg=estimate.awayXg;
   const matrix=scoreMatrix(homeXg,awayXg),result=summarize(matrix);
   return {homeXg,awayXg,markets:calculateMarketProbabilities(matrix),modelRaw:{home:result.home,draw:result.draw,away:result.away},model:{...result}};
 }
