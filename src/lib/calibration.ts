@@ -164,3 +164,38 @@ export function getMarketCalibrationBins(records:MarketForecastRecord[],binCount
   }
   return result.sort((a,b)=>a.market.localeCompare(b.market)||a.lower-b.lower);
 }
+
+
+export type LeagueMarketCalibrationMetric = MarketCalibrationMetric & {
+  league:string;
+};
+/**
+ * Calculates reliability separately for each league and market. This prevents
+ * strong results in one competition from masking weak calibration in another.
+ * Only settled, valid probabilities are included; no probabilities are trained here.
+ */
+export function getLeagueMarketCalibrationMetrics(
+  records:Array<MarketForecastRecord & {league:string}>,
+  minimumSample=30
+):LeagueMarketCalibrationMetric[] {
+  if(!Number.isInteger(minimumSample)||minimumSample<1)throw new RangeError("Amostra mínima inválida.");
+  const groups=new Map<string,BinaryMarketRecord[]>();
+  for(const record of records) {
+    if(typeof record.league!=="string"||!record.league.trim())continue;
+    for(const [market,item] of Object.entries(record.markets??{})) {
+      if(typeof item.outcome!=="boolean"||!Number.isFinite(item.probability)||item.probability<0||item.probability>1)continue;
+      const key=record.league.trim()+"::"+market;
+      const values=groups.get(key)??[];
+      values.push(item);
+      groups.set(key,values);
+    }
+  }
+  return [...groups.entries()].map(([key,items])=>{
+    const separator=key.indexOf("::");
+    const league=key.slice(0,separator),market=key.slice(separator+2),n=items.length;
+    const brier=items.reduce((sum,item)=>sum+(item.probability-(item.outcome?1:0))**2,0)/n;
+    const logLoss=items.reduce((sum,item)=>sum-Math.log(Math.max(1e-6,Math.min(1-1e-6,item.outcome?item.probability:1-item.probability))),0)/n;
+    const accuracy=items.filter(item=>(item.probability>=0.5)===item.outcome).length/n;
+    return {league,market,observations:n,brier,logLoss,accuracy,eligible:n>=minimumSample};
+  }).sort((a,b)=>a.league.localeCompare(b.league)||b.observations-a.observations||a.market.localeCompare(b.market));
+}
