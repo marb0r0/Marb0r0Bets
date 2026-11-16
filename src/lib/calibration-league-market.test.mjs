@@ -19,8 +19,8 @@ test("calibration is isolated by league and market", () => {
   const b = result.find(row => row.league === "Liga B");
   assert.equal(a?.eligible, true);
   assert.equal(b?.eligible, true);
-  assert.equal(a?.brier, 0.04);
-  assert.equal(b?.brier, 0.64);
+  assert.ok(Math.abs((a?.brier ?? NaN) - 0.04) < 1e-10);
+  assert.ok(Math.abs((b?.brier ?? NaN) - 0.64) < 1e-10);
   assert.notEqual(a?.brier, b?.brier);
 });
 
