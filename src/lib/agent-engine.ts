@@ -46,7 +46,7 @@ function specialistFindings(match:MatchView,forecastAvailable:boolean):MarketSpe
  return SPECIALIST_GROUPS.map(group=>{
   const markets=availableMarkets.filter(x=>(group.names as readonly string[]).includes(x.name)&&Number.isFinite(x.probability)&&x.probability>=0&&x.probability<=1).map(x=>({name:x.name,probability:x.probability}));
   const status=forecastAvailable&&markets.length>0?"executed":"blocked";
-  return{specialist:group.specialist,group:group.groups.join(" / "),markets,status,note:status==="executed"?"Probabilidades calculadas pelo modelo comum e verificadas quanto a limites válidos. Não é um modelo independente.":!forecastAvailable?"Bloqueado: amostra de forma insuficiente para validar o prognóstico.":"Mercados não fornecidos pelo motor para este jogo."};
+  return{specialist:group.specialist,group:group.groups.join(" / "),markets,status,note:status==="executed"?"Probabilidades calculadas pelo modelo comum e verificadas quanto a limites válidos. Não é um modelo independente.":!forecastAvailable?"Bloqueado: amostra histórica/forma insuficiente para validar o prognóstico.":"Mercados não fornecidos pelo motor para este jogo."};
  });
 }
 export function runMatchAgents(match:MatchView):MatchAgentReport {
@@ -69,7 +69,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const dataQuality:string[]=[];
  if(!validPreMatch)dataQuality.push("Prognóstico bloqueado: jogo não está em pré-jogo futuro ou data inválida");
  if(!hasForm&&!hasHistoricalStrength)dataQuality.push("Forma recente insuficiente e sem histórico confirmado elegível");
- if(hasHistoricalStrength)dataQuality.push(`Modelo reforçado por histórico confirmado: ${match.historicalMatches} jogos anteriores na liga; amostras individuais mínimas verificadas.`);
+ if(hasHistoricalStrength)dataQuality.push(`Modelo ajustado à força dos adversários e à recência: ${match.historicalMatches} jogos anteriores na liga; ${match.historicalHomeMatches??"≥3"} jogos da equipa da casa e ${match.historicalAwayMatches??"≥3"} da visitante.`);
  if(match.modelSource!=="historical-strength"&&hasForm)dataQuality.push("Modelo baseado em forma recente; sem histórico confirmado suficiente para estimar força ofensiva/defensiva.");
  if(!validDistribution(match.modelRaw))dataQuality.push("Distribuição do modelo inválida ou ausente");
  if(!match.odds)dataQuality.push("Odds 1X2 completas não fornecidas pela ESPN");
@@ -83,7 +83,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const marketSpecialists=specialistFindings(match,forecastAvailable);
  const marketAudit=auditMarkets(match.markets??[]);
  const findings:AgentFinding[]=[
-  {agent:"Forma e contexto",status:hasUsableTeamData?"executed":"blocked",summary:hasHistoricalStrength?`Força ofensiva/defensiva calculada com ${match.historicalMatches} resultados confirmados anteriores da liga.`:hasForm?`Forma ESPN analisada: ${formHome} registos casa e ${formAway} fora.`:"Sem forma recente nem histórico confirmado suficiente."},
+  {agent:"Forma e contexto",status:hasUsableTeamData?"executed":"blocked",summary:hasHistoricalStrength?`Força ofensiva/defensiva ajustada à qualidade dos adversários e ao tempo, com ${match.historicalMatches} resultados confirmados anteriores da liga.`:hasForm?`Forma ESPN analisada: ${formHome} registos casa e ${formAway} fora.`:"Sem forma recente nem histórico confirmado suficiente."},
   {agent:"Modelo de golos",status:forecastAvailable?"executed":"blocked",summary:forecastAvailable?`Poisson/Dixon–Coles (${hasHistoricalStrength?"força histórica":"forma recente"}): ${pct(probabilities!.home)} casa, ${pct(probabilities!.draw)} empate, ${pct(probabilities!.away)} fora.`:"Sem dados suficientes para sustentar probabilidades."},
   {agent:"Mercado e preços",status:fair?"executed":"waiting",summary:fair?`Probabilidades de mercado sem margem: ${pct(fair.home)} / ${pct(fair.draw)} / ${pct(fair.away)}.`:"A aguardar odds 1X2 completas; sem cálculo de valor."},
   {agent:"Risco e decisão",status:"executed",summary:value?"Vantagem do modelo e retorno esperado ultrapassam os limiares mínimos.":"Sem vantagem demonstrada suficiente; não recomendar aposta."},
