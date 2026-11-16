@@ -69,7 +69,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const dataQuality:string[]=[];
  if(!validPreMatch)dataQuality.push("Prognóstico bloqueado: jogo não está em pré-jogo futuro ou data inválida");
  if(!hasForm&&!hasHistoricalStrength)dataQuality.push("Forma recente insuficiente e sem histórico confirmado elegível");
- if(hasHistoricalStrength)dataQuality.push(`Modelo ajustado à força dos adversários e à recência: ${match.historicalMatches} jogos anteriores na liga; ${match.historicalHomeMatches??"≥3"} jogos da equipa da casa e ${match.historicalAwayMatches??"≥3"} da visitante.`);
+ if(hasHistoricalStrength)dataQuality.push(`Modelo ajustado à força dos adversários e à recência com ${match.historicalMatches} resultados confirmados anteriores da liga; ${match.historicalHomeMatches??"≥3"} jogos da equipa da casa e ${match.historicalAwayMatches??"≥3"} da visitante.`);
  if(match.modelSource!=="historical-strength"&&hasForm)dataQuality.push("Modelo baseado em forma recente; sem histórico confirmado suficiente para estimar força ofensiva/defensiva.");
  if(!validDistribution(match.modelRaw))dataQuality.push("Distribuição do modelo inválida ou ausente");
  if(!match.odds)dataQuality.push("Odds 1X2 completas não fornecidas pela ESPN");
