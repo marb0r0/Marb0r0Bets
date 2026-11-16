@@ -1,10 +1,11 @@
 export type Phase = "pre" | "in" | "post";
 export type MarketOdds = { home: number; draw: number; away: number } | null;
+export type MarketProbability = { name: string; probability: number; group: string };
 export type MatchView = {
   id: string; league: string; leagueId: string; home: string; away: string;
   kickoff: string; phase: Phase; detail: string; homeScore: number | null; awayScore: number | null;
   formHome: string; formAway: string; model: { home: number; draw: number; away: number; over25: number; btts: number };
-  modelRaw: { home: number; draw: number; away: number }; homeXg: number; awayXg: number;
+  modelRaw: { home: number; draw: number; away: number }; markets: MarketProbability[]; homeXg: number; awayXg: number;
   odds: MarketOdds; book: string | null;
 };
 export type Board = {
@@ -71,6 +72,38 @@ export function summarize(matrix:number[][]){
   return {home,draw,away,over25,btts};
 }
 function formPoints(form:string){let points=0,n=0;for(const c of form.toUpperCase()){if(c==="W")points+=3;else if(c==="D")points+=1;else if(c==="L")points+=0;else continue;n++;}return n?points/n:null;}
+export function calculateMarketProbabilities(matrix:number[][]):MarketProbability[]{
+  let home=0,draw=0,away=0,over05=0,over15=0,over25=0,over35=0,over45=0,btts=0,homeOver05=0,homeOver15=0,awayOver05=0,awayOver15=0,homeClean=0,awayClean=0,homeWinNil=0,awayWinNil=0,homeMinus1=0,awayPlus1=0,homePlus1=0,awayMinus1=0,zeroToOne=0,twoToThree=0,fourPlus=0;
+  matrix.forEach((row,h)=>row.forEach((p,a)=>{
+    const total=h+a;
+    if(h>a)home+=p;else if(h===a)draw+=p;else away+=p;
+    if(total>=1)over05+=p;if(total>=2)over15+=p;if(total>=3)over25+=p;if(total>=4)over35+=p;if(total>=5)over45+=p;
+    if(h>0&&a>0)btts+=p;
+    if(h>=1)homeOver05+=p;if(h>=2)homeOver15+=p;if(a>=1)awayOver05+=p;if(a>=2)awayOver15+=p;
+    if(a===0)homeClean+=p;if(h===0)awayClean+=p;
+    if(h>a&&a===0)homeWinNil+=p;if(a>h&&h===0)awayWinNil+=p;
+    if(h-a>=2)homeMinus1+=p;if(a-h>=0)awayPlus1+=p;if(h-a>=0)homePlus1+=p;if(a-h>=2)awayMinus1+=p;
+    if(total<=1)zeroToOne+=p;else if(total<=3)twoToThree+=p;else fourPlus+=p;
+  }));
+  const rows:[string,number,string][]=[
+    ["1",home,"Resultado"],["X",draw,"Resultado"],["2",away,"Resultado"],
+    ["1X",home+draw,"Dupla hipótese"],["12",home+away,"Dupla hipótese"],["X2",draw+away,"Dupla hipótese"],
+    ["Over 0,5",over05,"Total de golos"],["Under 0,5",1-over05,"Total de golos"],
+    ["Over 1,5",over15,"Total de golos"],["Under 1,5",1-over15,"Total de golos"],
+    ["Over 2,5",over25,"Total de golos"],["Under 2,5",1-over25,"Total de golos"],
+    ["Over 3,5",over35,"Total de golos"],["Under 3,5",1-over35,"Total de golos"],
+    ["Over 4,5",over45,"Total de golos"],["Under 4,5",1-over45,"Total de golos"],
+    ["BTTS — Sim",btts,"Ambas marcam"],["BTTS — Não",1-btts,"Ambas marcam"],
+    ["Casa over 0,5",homeOver05,"Golos por equipa"],["Casa over 1,5",homeOver15,"Golos por equipa"],
+    ["Fora over 0,5",awayOver05,"Golos por equipa"],["Fora over 1,5",awayOver15,"Golos por equipa"],
+    ["Casa sem sofrer",homeClean,"Baliza inviolada"],["Fora sem sofrer",awayClean,"Baliza inviolada"],
+    ["Casa vence sem sofrer",homeWinNil,"Vence a zero"],["Fora vence sem sofrer",awayWinNil,"Vence a zero"],
+    ["Casa +1 (incl. empate)",homePlus1,"Handicap europeu"],["Casa -1",homeMinus1,"Handicap europeu"],
+    ["Fora +1 (incl. empate)",awayPlus1,"Handicap europeu"],["Fora -1",awayMinus1,"Handicap europeu"],
+    ["0–1 golos",zeroToOne,"Intervalo de golos"],["2–3 golos",twoToThree,"Intervalo de golos"],["4+ golos",fourPlus,"Intervalo de golos"]
+  ];
+  return rows.map(([name,probability,group])=>({name,probability:Math.max(0,Math.min(1,probability)),group}));
+}
 function modelFor(formHome:string,formAway:string){
   const fh=formPoints(formHome),fa=formPoints(formAway);
   const share=Math.min(.82,Math.max(.18,fh!==null&&fa!==null?(fh+.35)/(fh+fa+.7):.55));
