@@ -56,9 +56,6 @@ function familyName(index:number):string {
  return ["Forma e contexto","Modelo de golos","Tática e alinhamentos","Mercados e preços","Jogadores e disponibilidade","Ritmo e estado live","Risco e decisão","Aprendizagem e validação"][index];
 }
 
-export function phaseSupervisorCount():number {
- return AGENT_PHASES.length;
-}
 export type AgentScore = { observations:number; brierSum:number; logLossSum:number; correct:number; updatedAt:string };
 export function emptyAgentScore():AgentScore {
  return {observations:0,brierSum:0,logLossSum:0,correct:0,updatedAt:""};
