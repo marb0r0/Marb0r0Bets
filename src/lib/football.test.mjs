@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { scoreMatrix, summarize, simulateMatch, buildValueRows } from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
+import { runMatchAgents } from "./agent-engine.ts";
 
 test("Dixon-Coles score matrix is normalized", () => {
   const matrix = scoreMatrix(1.55, 1.05);
@@ -62,4 +63,34 @@ test("agent learning metrics update only from valid probability distributions", 
   assert.equal(summary.observations, 1);
   assert.ok(summary.brier !== null && summary.logLoss !== null);
   assert.equal(updateAgentScore(empty, [0.7, 0.7, 0], 0), empty);
+});
+
+
+test("agent forecast is withheld when recent form sample is insufficient", () => {
+  const base = {
+    id: "forecast-1", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2026-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    formHome: "WW", formAway: "LL", homeXg: 1.6, awayXg: 0.95,
+    model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
+    modelRaw: { home: .6, draw: .2, away: .2 }, odds: null, book: null
+  };
+  const report = runMatchAgents(base);
+  assert.equal(report.forecastAvailable, false);
+  assert.equal(report.probabilities, null);
+  assert.equal(report.topPick, null);
+  assert.equal(report.decision, "sem aposta");
+});
+
+test("agent forecast normalizes 1X2 and removes bookmaker margin before comparing", () => {
+  const base = {
+    id: "forecast-2", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2026-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
+    model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
+    modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.0, draw: 5.0, away: 8.0 }, book: "Example"
+  };
+  const report = runMatchAgents(base);
+  assert.equal(report.forecastAvailable, true);
+  assert.ok(Math.abs(report.probabilities.home + report.probabilities.draw + report.probabilities.away - 1) < 1e-10);
+  assert.ok(Math.abs(report.market.fairHome + report.market.fairDraw + report.market.fairAway - 1) < 1e-10);
 });
