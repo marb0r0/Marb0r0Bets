@@ -119,3 +119,21 @@ test("ESPN statistics are classified without inventing unavailable values", () =
   assert.equal(statisticCategory("Saves"), "Defesa");
   assert.equal(statisticCategory("Unknown field"), "Outras estatísticas");
 });
+
+test("market specialists run only with sufficient data and audit probability coherence", () => {
+  const markets = calculateMarketProbabilities(scoreMatrix(1.55, 1.05));
+  const base = {
+    id: "specialists-1", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2026-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
+    model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
+    modelRaw: { home: .6, draw: .2, away: .2 }, markets, odds: null, book: null
+  };
+  const report = runMatchAgents(base);
+  assert.equal(report.marketSpecialists.length, 6);
+  assert.ok(report.marketSpecialists.every(x => x.status === "executed" && x.markets.length > 0));
+  assert.equal(report.marketAudit.status, "coherent");
+  assert.ok(report.marketAudit.checks >= 7);
+  const blocked = runMatchAgents({ ...base, formHome: "W", formAway: "L" });
+  assert.ok(blocked.marketSpecialists.every(x => x.status === "blocked"));
+});
