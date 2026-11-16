@@ -54,3 +54,39 @@ test("ignores malformed records and other competitions",()=>{
  assert.equal(table.find(t=>t.team==="Alpha")?.played,3);
  assert.equal(buildHistoricalTeamTable(rows,"").length,0);
 });
+
+
+test("performance rankings separate attack, defence and venue performance", async () => {
+  const { buildHistoricalPerformanceRankings } = await import("./historical-team-stats.ts");
+  const rows = [
+    { leagueId:"L", kickoff:"2026-01-01", home:"A", away:"B", homeGoals:3, awayGoals:0 },
+    { leagueId:"L", kickoff:"2026-01-02", home:"B", away:"A", homeGoals:1, awayGoals:2 },
+    { leagueId:"L", kickoff:"2026-01-03", home:"A", away:"C", homeGoals:2, awayGoals:0 },
+    { leagueId:"L", kickoff:"2026-01-04", home:"C", away:"B", homeGoals:0, awayGoals:1 },
+    { leagueId:"L", kickoff:"2026-01-05", home:"B", away:"A", homeGoals:0, awayGoals:2 },
+    { leagueId:"L", kickoff:"2026-01-06", home:"A", away:"C", homeGoals:1, awayGoals:0 }
+  ];
+  const ranking = buildHistoricalPerformanceRankings(rows, "L", 3);
+  assert.equal(ranking.length, 3);
+  assert.equal(ranking[0].team, "A");
+  assert.ok(ranking[0].goalsForPerMatch > 0);
+  assert.ok(ranking[0].homePointsPerMatch > 0);
+  assert.throws(() => buildHistoricalPerformanceRankings(rows, "L", 0), RangeError);
+});
+
+test("team evolution is chronological and excludes future or other league results", async () => {
+  const { buildHistoricalTeamEvolution } = await import("./historical-team-stats.ts");
+  const rows = [
+    { leagueId:"L", kickoff:"2026-01-02", home:"A", away:"B", homeGoals:2, awayGoals:0 },
+    { leagueId:"L", kickoff:"2026-01-01", home:"B", away:"A", homeGoals:1, awayGoals:1 },
+    { leagueId:"L", kickoff:"2026-01-03", home:"A", away:"C", homeGoals:0, awayGoals:1 },
+    { leagueId:"OTHER", kickoff:"2026-01-04", home:"A", away:"D", homeGoals:9, awayGoals:0 },
+    { leagueId:"L", kickoff:"2026-01-05", home:"A", away:"B", homeGoals:9, awayGoals:0 }
+  ];
+  const trend = buildHistoricalTeamEvolution(rows, "L", "A");
+  assert.equal(trend.length, 3);
+  assert.equal(trend[0].kickoff, "2026-01-01");
+  assert.equal(trend[0].cumulativePoints, 1);
+  assert.equal(trend[2].cumulativeGoalsFor, 3);
+  assert.equal(trend[2].result, "L");
+});
