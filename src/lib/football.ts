@@ -201,7 +201,7 @@ const detailRequests=new Map<string,Promise<MatchDetail>>();
 function record(value:unknown):Record<string,unknown>|null{return value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;}
 function array(value:unknown):unknown[]{return Array.isArray(value)?value:[];}
 function display(value:unknown):string|null{const v=record(value);const raw=v?.displayValue??v?.value??value;return typeof raw==="string"||typeof raw==="number"?String(raw):null;}
-function statisticCategory(name:string):string{
+export function statisticCategory(name:string):string{
   const key=name.toLowerCase().replace(/[^a-z0-9]/g,"");
   if(/expectedgoals|(^|\b)xg(\b|$)/i.test(name)||key.includes("expectedgoals"))return "Golos esperados (xG)";
   if(key.includes("possession"))return "Posse de bola";
