@@ -8,7 +8,7 @@ import { calculateForecastMetrics, getForecastCalibrationBins, getLeagueForecast
 import { exportHistoricalResults, importHistoricalResults, loadHistoricalResults, type StoredHistoricalResult } from "./lib/historical-ledger";
 import { syncEspnHistoricalResults } from "./lib/historical-sync";
 import { buildHistoricalTeamTable } from "./lib/historical-team-stats";
-import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, type CompetitionTeam, type CompetitionStanding, type SquadPlayer } from "./lib/team-data";
+import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, fetchPlayerStatistics, type CompetitionTeam, type CompetitionStanding, type SquadPlayer, type PlayerStatistic } from "./lib/team-data";
 
 type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico" | "Competições e Equipas";
 type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
@@ -93,6 +93,10 @@ function TeamHub(){
  const [loadingStandings,setLoadingStandings]=useState(false);
  const [teamId,setTeamId]=useState("");
  const [squad,setSquad]=useState<SquadPlayer[]>([]);
+ const [selectedPlayerId,setSelectedPlayerId]=useState("");
+ const [playerStats,setPlayerStats]=useState<PlayerStatistic[]>([]);
+ const [loadingPlayerStats,setLoadingPlayerStats]=useState(false);
+ const [playerStatsMessage,setPlayerStatsMessage]=useState("");
  const [loadingTeams,setLoadingTeams]=useState(false);
  const [loadingSquad,setLoadingSquad]=useState(false);
  const [error,setError]=useState("");
@@ -105,7 +109,7 @@ function TeamHub(){
  const teamStats=useMemo(()=>table.find(x=>x.team.trim().toLocaleLowerCase()===selectedTeam?.name.trim().toLocaleLowerCase())??null,[table,selectedTeam]);
  useEffect(()=>{
   let active=true;
-  setLoadingTeams(true);setError("");setTeams([]);setTeamId("");setSquad([]);
+  setLoadingTeams(true);setError("");setTeams([]);setTeamId("");setSquad([]);setSelectedPlayerId("");setPlayerStats([]);
   fetchCompetitionTeams(leagueId).then(result=>{if(!active)return;setTeams(result.items);if(result.warning)setError(result.warning);}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar as equipas.");}).finally(()=>{if(active)setLoadingTeams(false);});
   setLoadingStandings(true);setStandings([]);setStandingsSeason(null);
   fetchCompetitionStandings(leagueId).then(result=>{if(!active)return;setStandings(result.items);setStandingsSeason(result.season);if(result.warning)setError(current=>current||result.warning||"");}).catch(e=>{if(active)setError(current=>current|| (e instanceof Error?e.message:"Não foi possível carregar a classificação oficial."));}).finally(()=>{if(active)setLoadingStandings(false);});
@@ -118,6 +122,13 @@ function TeamHub(){
   fetchTeamSquad(leagueId,teamId).then(result=>{if(active){setSquad(result.items);if(result.warning)setError(result.warning);}}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar o plantel.");}).finally(()=>{if(active)setLoadingSquad(false);});
   return()=>{active=false;};
  },[leagueId,teamId]);
+ useEffect(()=>{
+  let active=true;
+  if(!selectedPlayerId){setPlayerStats([]);setPlayerStatsMessage("");return()=>{active=false;};}
+  setLoadingPlayerStats(true);setPlayerStats([]);setPlayerStatsMessage("");
+  fetchPlayerStatistics(leagueId,selectedPlayerId).then(result=>{if(active){setPlayerStats(result.items);setPlayerStatsMessage(result.warning??"");}}).catch(e=>{if(active)setPlayerStatsMessage(e instanceof Error?e.message:"Não foi possível carregar as estatísticas individuais.");}).finally(()=>{if(active)setLoadingPlayerStats(false);});
+  return()=>{active=false;};
+ },[leagueId,selectedPlayerId]);
  const filteredTeams=teams.filter(team=>team.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
  const statsCards=teamStats?[
   ["Jogos",teamStats.played],["Vitórias",teamStats.wins],["Empates",teamStats.draws],["Derrotas",teamStats.losses],
@@ -163,7 +174,8 @@ function TeamHub(){
     <p><b>Últimos resultados:</b> {teamStats.recentForm.map((x,i)=><span key={i} className={"form-chip "+(x==="W"?"win":x==="D"?"draw":"loss")}>{x}</span>)} · <small>Último jogo: {new Date(teamStats.lastMatch).toLocaleDateString("pt-PT")}</small></p>
    </>:<div className="empty-state"><Database size={26}/><h3>Sem histórico suficiente desta equipa</h3><p>Importa ou sincroniza resultados desta competição na página Histórico. Não serão inventadas estatísticas oficiais.</p></div>}
    <div className="panel-head"><div><div className="eyebrow">PLANTEL REGISTADO NA FONTE</div><h2>Jogadores</h2><p>Nome, posição, número, idade, nacionalidade e medidas quando fornecidos pela ESPN.</p></div><span className="tag"><UserRound size={13}/> {loadingSquad?"A CARREGAR":squad.length+" JOGADORES"}</span></div>
-   {loadingSquad?<div className="empty-state">A consultar o plantel da equipa…</div>:squad.length?<div className="table-wrap"><table><thead><tr><th>JOGADOR</th><th>POSIÇÃO</th><th>N.º</th><th>IDADE</th><th>NACIONALIDADE</th><th>ALTURA</th><th>PESO</th></tr></thead><tbody>{squad.map(player=><tr key={player.id}><td><div style={{display:"flex",alignItems:"center",gap:8}}>{player.photo&&<img src={player.photo} alt="" loading="lazy" style={{width:30,height:30,borderRadius:"50%",objectFit:"cover"}}/>}<b>{player.name}</b></div></td><td>{player.position}</td><td>{player.jersey}</td><td>{player.age??"—"}</td><td>{player.nationality}</td><td>{player.height}</td><td>{player.weight}</td></tr>)}</tbody></table></div>:<div className="empty-state"><Users size={26}/><h3>Plantel não disponibilizado</h3><p>A fonte não forneceu jogadores para esta equipa. Experimenta outra competição ou equipa.</p></div>}
+   {loadingSquad?<div className="empty-state">A consultar o plantel da equipa…</div>:squad.length?<div className="table-wrap"><table><thead><tr><th>JOGADOR</th><th>POSIÇÃO</th><th>N.º</th><th>IDADE</th><th>NACIONALIDADE</th><th>ALTURA</th><th>PESO</th></tr></thead><tbody>{squad.map(player=><tr key={player.id}><td><div style={{display:"flex",alignItems:"center",gap:8}}>{player.photo&&<img src={player.photo} alt="" loading="lazy" style={{width:30,height:30,borderRadius:"50%",objectFit:"cover"}}/>}<button className="subtle-btn" onClick={()=>setSelectedPlayerId(current=>current===player.id?"":player.id)} aria-expanded={selectedPlayerId===player.id}><b>{player.name}</b></button></div></td><td>{player.position}</td><td>{player.jersey}</td><td>{player.age??"—"}</td><td>{player.nationality}</td><td>{player.height}</td><td>{player.weight}</td></tr>)}</tbody></table></div>:<div className="empty-state"><Users size={26}/><h3>Plantel não disponibilizado</h3><p>A fonte não forneceu jogadores para esta equipa. Experimenta outra competição ou equipa.</p></div>}
+   {selectedPlayerId&&<div className="inner"><div className="panel-head"><div><div className="eyebrow">FICHA INDIVIDUAL · ESPN</div><h2>{squad.find(player=>player.id===selectedPlayerId)?.name??"Jogador selecionado"}</h2><p>Estatísticas da época disponibilizadas pela fonte para esta competição.</p></div><span className="tag">{loadingPlayerStats?"A CARREGAR":"ESTATÍSTICAS"}</span></div>{loadingPlayerStats?<div className="empty-state">A consultar estatísticas individuais…</div>:playerStats.length?<div className="metric-grid">{playerStats.map((stat,index)=><Metric key={stat.category+"-"+stat.name+"-"+index} icon={Activity} label={stat.name} value={stat.value} change={stat.category} tone="blue"/>)}</div>:<div className="empty-state"><Database size={24}/><p>{playerStatsMessage||"A fonte não disponibilizou estatísticas para este jogador."}</p></div>}</div>}
   </div>}
   {!selectedTeam&&<div className="empty-state"><Trophy size={28}/><h3>{loadingTeams?"A carregar clubes…":"Seleciona um campeonato e uma equipa"}</h3><p>Depois de escolheres a equipa, mostramos as estatísticas disponíveis e o plantel publicado pela fonte.</p></div>}
   <div className="notice"><ShieldCheck size={16}/> Integridade dos dados: o catálogo de competições inclui ligas masculinas e femininas. Algumas competições podem não ter cobertura ESPN estável. Plantéis e atributos individuais dependem do feed; estatísticas históricas dependem dos resultados que sincronizaste/importaste localmente.</div>
