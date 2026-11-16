@@ -18,6 +18,8 @@ export type SquadPlayer = {
 };
 export type PlayerStatistic = { category: string; name: string; value: string };
 export type PlayerStatistics = { items: PlayerStatistic[]; source: string; warning: string | null };
+export type TeamSeasonMetric = { name: string; category: string; average: number; unit: string; matches: number };
+export type TeamSeasonStatistics = { items: TeamSeasonMetric[]; matchesSampled: number; season: number; source: string; warning: string | null };
 export type CompetitionStanding = {
   teamId: string;
   teamName: string;
@@ -203,5 +205,93 @@ export async function fetchPlayerStatistics(leagueId: string, athleteId: string)
     items: unique,
     source: "ESPN · estatísticas individuais publicadas",
     warning: unique.length ? null : "A ESPN não disponibilizou estatísticas individuais para este jogador nesta competição."
+  };
+}
+
+function numberFromDisplay(value: unknown): { value: number; unit: string } | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const raw = String(value).trim().replace(/,/g, ".");
+  const match = raw.match(/[-+]?\\d+(?:\\.\\d+)?/);
+  if (!match) return null;
+  const number = Number(match[0]);
+  if (!Number.isFinite(number)) return null;
+  return { value: number, unit: raw.includes("%") ? "%" : "" };
+}
+function eventIsFinished(value: unknown): boolean {
+  const row = object(value);
+  const status = object(row?.status);
+  const type = object(status?.type);
+  const competitions = Array.isArray(row?.competitions) ? row.competitions : [];
+  const competitionStatus = object(object(competitions[0])?.status);
+  const competitionType = object(competitionStatus?.type);
+  return type?.completed === true || type?.state === "post" ||
+    competitionType?.completed === true || competitionType?.state === "post";
+}
+function eventId(value: unknown): string {
+  const row = object(value);
+  return str(row?.id);
+}
+async function fetchSummaryStatistics(leagueId: string, id: string, teamId: string): Promise<Array<{ name: string; category: string; value: number; unit: string }>> {
+  const payload = await getJson(`${ESPN}/${leagueId}/summary?event=${encodeURIComponent(id)}`);
+  const boxscore = object(payload.boxscore);
+  const teams = Array.isArray(boxscore?.teams) ? boxscore.teams : [];
+  const selected = teams.map(object).find(team => str(object(team?.team)?.id) === teamId);
+  if (!selected) return [];
+  const statistics = Array.isArray(selected.statistics) ? selected.statistics : [];
+  return statistics.flatMap(raw => {
+    const stat = object(raw);
+    if (!stat) return [];
+    const name = firstString(stat.displayName, stat.name, stat.abbreviation);
+    const parsed = numberFromDisplay(stat.displayValue ?? stat.value);
+    if (!name || !parsed) return [];
+    const key = name.toLowerCase();
+    let category = "Outras";
+    if (key.includes("expected goal") || key.includes("xg")) category = "Golos esperados";
+    else if (key.includes("shot") || key.includes("attempt")) category = "Remates";
+    else if (key.includes("possession")) category = "Posse de bola";
+    else if (key.includes("corner")) category = "Cantos";
+    else if (key.includes("card") || key.includes("foul")) category = "Disciplina";
+    else if (key.includes("save") || key.includes("tackle") || key.includes("clearance") || key.includes("block")) category = "Defesa";
+    else if (key.includes("offside")) category = "Fora de jogo";
+    return [{ name, category, value: parsed.value, unit: parsed.unit }];
+  });
+}
+export async function fetchTeamSeasonStatistics(leagueId: string, teamId: string, season = new Date().getUTCFullYear(), limit = 10): Promise<TeamSeasonStatistics> {
+  if (!/^[a-z0-9.]+$/i.test(leagueId) || !/^[0-9]+$/.test(teamId)) throw new TypeError("Equipa ou competição inválida.");
+  if (!Number.isInteger(season) || season < 1900 || season > 2200 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
+    throw new TypeError("Época ou limite de jogos inválido.");
+  }
+  const payload = await getJson(`${ESPN}/${leagueId}/teams/${teamId}/schedule?season=${season}`);
+  const rawEvents = Array.isArray(payload.events) ? payload.events : [];
+  const events = rawEvents.filter(eventIsFinished).filter(event => /^\\d+$/.test(eventId(event)))
+    .sort((a,b) => str(object(b)?.date).localeCompare(str(object(a)?.date))).slice(0, limit);
+  const totals = new Map<string,{name:string;category:string;sum:number;unit:string;matches:number}>();
+  let matchesSampled = 0;
+  let cursor = 0;
+  const workers = Array.from({length:3}, async () => {
+    while (cursor < events.length) {
+      const event = events[cursor++];
+      try {
+        const stats = await fetchSummaryStatistics(leagueId,eventId(event),teamId);
+        if (!stats.length) continue;
+        matchesSampled++;
+        for (const stat of stats) {
+          const key = stat.name.toLowerCase();
+          const current = totals.get(key) ?? {name:stat.name,category:stat.category,sum:0,unit:stat.unit,matches:0};
+          if (current.unit !== stat.unit) continue;
+          current.sum += stat.value;
+          current.matches++;
+          totals.set(key,current);
+        }
+      } catch { /* A partida sem resumo estatístico não entra na amostra. */ }
+    }
+  });
+  await Promise.all(workers);
+  const items = [...totals.values()].filter(item => item.matches > 0).map(item => ({
+    name:item.name,category:item.category,average:Number((item.sum/item.matches).toFixed(2)),unit:item.unit,matches:item.matches
+  })).sort((a,b)=>a.category.localeCompare(b.category)||a.name.localeCompare(b.name));
+  return {
+    items,matchesSampled,season,source:"ESPN · média por jogo concluído",
+    warning:items.length ? null : "A ESPN não disponibilizou estatísticas de jogo para esta equipa nesta época."
   };
 }
