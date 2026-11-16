@@ -53,3 +53,36 @@ test("estimator validates options and fixture", () => {
   assert.equal(invalid.eligible, false);
   assert.match(invalid.reason, /inválido/);
 });
+
+
+test("time decay gives more influence to recent verified results", () => {
+  const recent = [
+    ...history,
+    ...Array.from({length: 8}, (_, i) => ({
+      leagueId:"L", kickoff:`2026-01-${String(9 + i).padStart(2,"0")}`,
+      home:"Casa A", away:"Rival "+(i+11), homeGoals:4, awayGoals:0
+    }))
+  ];
+  const fixtureSoon = { ...fixture, kickoff:"2026-01-18T00:00:00Z" };
+  const estimate = estimateHistoricalTeamStrength(recent, fixtureSoon, { halfLifeDays: 30 });
+  const longHalfLife = estimateHistoricalTeamStrength(recent, fixtureSoon, { halfLifeDays: 10000 });
+  assert.equal(estimate.eligible, true);
+  assert.ok(estimate.homeXg > 0);
+  assert.ok(longHalfLife.homeXg > 0);
+  assert.notEqual(estimate.homeXg, longHalfLife.homeXg);
+});
+
+test("opponent-adjusted ratings are finite and remain bounded for extreme scores", () => {
+  const extreme = history.map((row, index) => ({
+    ...row,
+    homeGoals: index % 2 ? 0 : 12,
+    awayGoals: index % 2 ? 11 : 0
+  }));
+  const result = estimateHistoricalTeamStrength(extreme, fixture, { iterations: 800, ridge: 0.2 });
+  assert.equal(result.eligible, true);
+  for (const value of [result.homeAttack,result.homeDefence,result.awayAttack,result.awayDefence,result.homeXg,result.awayXg]) {
+    assert.ok(Number.isFinite(value));
+  }
+  assert.ok(result.homeXg > 0 && result.homeXg <= 10);
+  assert.ok(result.awayXg > 0 && result.awayXg <= 10);
+});
