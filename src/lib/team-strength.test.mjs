@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { estimateHistoricalTeamStrength } from "./team-strength.ts";
+
+const history = [
+  { leagueId:"L", kickoff:"2026-01-01", home:"Casa A", away:"Rival 1", homeGoals:3, awayGoals:0 },
+  { leagueId:"L", kickoff:"2026-01-02", home:"Rival 2", away:"Fora B", homeGoals:1, awayGoals:2 },
+  { leagueId:"L", kickoff:"2026-01-03", home:"Casa A", away:"Rival 3", homeGoals:2, awayGoals:0 },
+  { leagueId:"L", kickoff:"2026-01-04", home:"Rival 4", away:"Fora B", homeGoals:0, awayGoals:1 },
+  { leagueId:"L", kickoff:"2026-01-05", home:"Casa A", away:"Rival 5", homeGoals:2, awayGoals:1 },
+  { leagueId:"L", kickoff:"2026-01-06", home:"Rival 6", away:"Fora B", homeGoals:2, awayGoals:2 },
+  { leagueId:"L", kickoff:"2026-01-07", home:"Rival 7", away:"Rival 8", homeGoals:1, awayGoals:1 },
+  { leagueId:"L", kickoff:"2026-01-08", home:"Rival 9", away:"Rival 10", homeGoals:0, awayGoals:1 }
+];
+const fixture = { leagueId:"L", kickoff:"2026-01-10", home:"Casa A", away:"Fora B" };
+
+test("historical team strength uses only prior same-league verified scores", () => {
+  const result = estimateHistoricalTeamStrength(history, fixture);
+  assert.equal(result.eligible, true);
+  assert.equal(result.leagueMatches, 8);
+  assert.equal(result.homeMatches, 3);
+  assert.equal(result.awayMatches, 3);
+  assert.ok(result.homeAttack > 1);
+  assert.ok(result.awayAttack > 1);
+  assert.ok(result.homeXg > 0 && result.awayXg > 0);
+});
+
+test("future, other-league and malformed records cannot leak into estimates", () => {
+  const contaminated = [
+    ...history,
+    { leagueId:"L", kickoff:"2026-01-11", home:"Casa A", away:"Fora B", homeGoals:30, awayGoals:0 },
+    { leagueId:"OTHER", kickoff:"2026-01-09", home:"Casa A", away:"Fora B", homeGoals:30, awayGoals:0 },
+    { leagueId:"L", kickoff:"invalid", home:"Casa A", away:"Fora B", homeGoals:30, awayGoals:0 },
+    { leagueId:"L", kickoff:"2026-01-09", home:"Casa A", away:"Fora B", homeGoals:-1, awayGoals:0 }
+  ];
+  const clean = estimateHistoricalTeamStrength(history, fixture);
+  const guarded = estimateHistoricalTeamStrength(contaminated, fixture);
+  assert.deepEqual(guarded, clean);
+});
+
+test("estimator abstains when league or team sample is too small", () => {
+  const leagueShort = estimateHistoricalTeamStrength(history.slice(0, 5), fixture);
+  assert.equal(leagueShort.eligible, false);
+  assert.match(leagueShort.reason, /liga insuficiente/);
+  const teamShort = estimateHistoricalTeamStrength(history, fixture, { minTeamMatches: 4 });
+  assert.equal(teamShort.eligible, false);
+  assert.match(teamShort.reason, /equipas insuficiente/);
+});
+
+test("estimator validates options and fixture", () => {
+  assert.throws(() => estimateHistoricalTeamStrength(history, fixture, { priorWeight: -1 }), RangeError);
+  const invalid = estimateHistoricalTeamStrength(history, { ...fixture, kickoff:"bad-date" });
+  assert.equal(invalid.eligible, false);
+  assert.match(invalid.reason, /inválido/);
+});
