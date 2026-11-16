@@ -8,7 +8,7 @@ import { calculateForecastMetrics, getForecastCalibrationBins, getLeagueForecast
 import { exportHistoricalResults, importHistoricalResults, loadHistoricalResults, type StoredHistoricalResult } from "./lib/historical-ledger";
 import { syncEspnHistoricalResults } from "./lib/historical-sync";
 import { buildHistoricalTeamTable } from "./lib/historical-team-stats";
-import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, fetchPlayerStatistics, type CompetitionTeam, type CompetitionStanding, type SquadPlayer, type PlayerStatistic } from "./lib/team-data";
+import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, fetchPlayerStatistics, fetchTeamSeasonStatistics, type CompetitionTeam, type CompetitionStanding, type SquadPlayer, type PlayerStatistic, type TeamSeasonMetric } from "./lib/team-data";
 
 type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico" | "Competições e Equipas";
 type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
@@ -97,6 +97,11 @@ function TeamHub(){
  const [playerStats,setPlayerStats]=useState<PlayerStatistic[]>([]);
  const [loadingPlayerStats,setLoadingPlayerStats]=useState(false);
  const [playerStatsMessage,setPlayerStatsMessage]=useState("");
+ const [teamSeasonMetrics,setTeamSeasonMetrics]=useState<TeamSeasonMetric[]>([]);
+ const [teamSeasonSample,setTeamSeasonSample]=useState(0);
+ const [teamSeasonLoading,setTeamSeasonLoading]=useState(false);
+ const [teamSeasonMessage,setTeamSeasonMessage]=useState("");
+ const [teamSeason,setTeamSeason]=useState(new Date().getUTCFullYear());
  const [loadingTeams,setLoadingTeams]=useState(false);
  const [loadingSquad,setLoadingSquad]=useState(false);
  const [error,setError]=useState("");
@@ -122,6 +127,16 @@ function TeamHub(){
   fetchTeamSquad(leagueId,teamId).then(result=>{if(active){setSquad(result.items);if(result.warning)setError(result.warning);}}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar o plantel.");}).finally(()=>{if(active)setLoadingSquad(false);});
   return()=>{active=false;};
  },[leagueId,teamId]);
+ useEffect(()=>{
+  let active=true;
+  if(!teamId){setTeamSeasonMetrics([]);setTeamSeasonSample(0);setTeamSeasonMessage("");return()=>{active=false;};}
+  setTeamSeasonLoading(true);setTeamSeasonMetrics([]);setTeamSeasonMessage("");
+  fetchTeamSeasonStatistics(leagueId,teamId,teamSeason,10).then(result=>{
+   if(active){setTeamSeasonMetrics(result.items);setTeamSeasonSample(result.matchesSampled);setTeamSeasonMessage(result.warning??"");}
+  }).catch(e=>{if(active)setTeamSeasonMessage(e instanceof Error?e.message:"Não foi possível carregar as estatísticas avançadas.");})
+   .finally(()=>{if(active)setTeamSeasonLoading(false);});
+  return()=>{active=false;};
+ },[leagueId,teamId,teamSeason]);
  useEffect(()=>{
   let active=true;
   if(!selectedPlayerId){setPlayerStats([]);setPlayerStatsMessage("");return()=>{active=false;};}
@@ -164,6 +179,11 @@ function TeamHub(){
     <span className="tag"><Users size={13}/> {squad.length} JOGADORES</span>
    </div>
    {selectedOfficialStanding&&<><div className="eyebrow">ESTATÍSTICAS OFICIAIS DA TABELA · ESPN</div><div className="metric-grid">{Object.entries(selectedOfficialStanding.stats).map(([key,value])=><Metric key={key} icon={Trophy} label={key.replace(/([A-Z])/g," $1").replace(/_/g," ")} value={value} change="Valor publicado pela ESPN" tone="blue"/>)}</div></>}
+   <div className="inner">
+    <div className="panel-head"><div><div className="eyebrow">DESEMPENHO AVANÇADO · ESPN</div><h2>Estatísticas recentes da equipa</h2><p>Médias por jogo a partir dos últimos 10 jogos concluídos com resumo estatístico disponível.</p></div><span className="tag">{teamSeasonLoading?"A CARREGAR":teamSeasonSample+" JOGOS"}</span></div>
+    <label htmlFor="team-season">Época</label><select id="team-season" value={teamSeason} onChange={e=>setTeamSeason(Number(e.target.value))}>{[new Date().getUTCFullYear(),new Date().getUTCFullYear()-1,new Date().getUTCFullYear()-2].map(year=><option key={year} value={year}>{year}</option>)}</select>
+    {teamSeasonLoading?<div className="empty-state">A recolher resumos dos jogos concluídos…</div>:teamSeasonMetrics.length?<><div className="notice"><Activity size={16}/> Média calculada sobre jogos com estatísticas disponíveis. Amostra: {teamSeasonSample} jogos. Cada indicador pode ter cobertura diferente.</div><div className="metric-grid">{teamSeasonMetrics.map(metric=><Metric key={metric.name} icon={Activity} label={metric.name+(metric.unit==="%"?" (%)":"")} value={metric.average.toFixed(2)+(metric.unit||"")} change={metric.category+" · "+metric.matches+" jogos"} tone="blue"/>)}</div></>:<div className="empty-state"><Database size={24}/><p>{teamSeasonMessage||"Não existem estatísticas avançadas disponíveis para esta equipa/época."}</p></div>}
+   </div>
    <div className="eyebrow">ESTATÍSTICAS HISTÓRICAS · RESULTADOS CONFIRMADOS IMPORTADOS</div>
    {teamStats?<>
     <div className="metric-grid">{statsCards.map(([label,value])=><Metric key={label} icon={Activity} label={String(label)} value={String(value)} change="Histórico local confirmado" tone="blue"/>)}</div>
