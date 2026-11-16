@@ -25,10 +25,11 @@ const METHOD_BY_FAMILY:Record<string,string> = {
 export const AGENT_PHASES = PHASES;
 export const AGENT_REGISTRY:AgentDefinition[] = PHASES.flatMap((phase,phaseIndex) =>
  Array.from({length:15},(_,slot) => {
-  const globalIndex=phaseIndex*15+slot;
+  const globalIndex=slot*8+phaseIndex;
   const familyIndex=Math.floor(globalIndex/15);
+  const roleIndex=globalIndex%15;
   const family=familyName(familyIndex);
-  const role=ROLE_FAMILIES[familyIndex][slot];
+  const role=ROLE_FAMILIES[familyIndex][roleIndex];
   return {
    id:phase.id+"-"+String(slot+1).padStart(2,"0"),
    name:role,
