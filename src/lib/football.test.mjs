@@ -352,3 +352,31 @@ test("temporal validation excludes unresolved and invalid-date forecasts before 
  assert.equal(result.train.observations,1);
  assert.equal(result.test.observations,2);
 });
+
+
+test("agent engine rejects invalid 1X2 probability distributions instead of normalizing them", () => {
+  const base = {
+    id: "distribution-guard", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2099-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
+    formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
+    model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
+    modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.1, draw: 3.4, away: 3.6 }, book: "Example",
+    markets: calculateMarketProbabilities(scoreMatrix(1.6, .95))
+  };
+  for (const invalidDistribution of [
+    { home: 1.2, draw: .1, away: .1 },
+    { home: .8, draw: .8, away: .1 },
+    { home: .2, draw: .2, away: .2 },
+    { home: -.1, draw: .6, away: .5 }
+  ]) {
+    const report = runMatchAgents({ ...base, modelRaw: invalidDistribution });
+    assert.equal(report.forecastAvailable, false);
+    assert.equal(report.probabilities, null);
+    assert.equal(report.topPick, null);
+    assert.equal(report.decision, "sem aposta");
+    assert.ok(report.dataQuality.some(x => x.includes("Distribuição do modelo inválida")));
+  }
+  const valid = runMatchAgents(base);
+  assert.equal(valid.forecastAvailable, true);
+  assert.ok(Math.abs(valid.probabilities.home + valid.probabilities.draw + valid.probabilities.away - 1) < 1e-10);
+});

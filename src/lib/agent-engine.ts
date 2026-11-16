@@ -18,7 +18,7 @@ export type MatchAgentReport = {
 };
 const pct=(v:number)=>`${(v*100).toFixed(1)}%`;
 const validOdds=(v:number)=>Number.isFinite(v)&&v>1;
-const validDistribution=(p:MatchView["modelRaw"]) => [p.home,p.draw,p.away].every(v=>Number.isFinite(v)&&v>=0)&&p.home+p.draw+p.away>0;
+const validDistribution=(p:MatchView["modelRaw"]) => { const values=[p.home,p.draw,p.away]; return values.every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&Math.abs(values.reduce((sum,value)=>sum+value,0)-1)<=0.02; };
 
 const SPECIALIST_GROUPS=[
  {specialist:"Especialista 1X2 e dupla hipótese",groups:["Resultado","Dupla hipótese"],names:["1","X","2","1X","12","X2"]},
