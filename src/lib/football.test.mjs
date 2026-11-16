@@ -39,7 +39,7 @@ test("scanner requires real odds and uses independent model probabilities", () =
     modelRaw: { home: .6, draw: .2, away: .2 }, book: "Example"
   };
   assert.deepEqual(buildValueRows([{ ...base, odds: null }]), []);
-  const rows = buildValueRows([{ ...base, odds: { home: 2.0, draw: 5.0, away: 8.0 } }]);
+  const rows = buildValueRows([{ ...base, odds: { home: 2.1, draw: 3.4, away: 3.6 } }]);
   assert.ok(rows.length > 0);
   assert.ok(rows.every(row => row.rawEdge > .015));
 });
@@ -87,7 +87,7 @@ test("agent forecast normalizes 1X2 and removes bookmaker margin before comparin
     kickoff: "2026-11-16T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
     formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
     model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
-    modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.0, draw: 5.0, away: 8.0 }, book: "Example"
+    modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.1, draw: 3.4, away: 3.6 }, book: "Example"
   };
   const report = runMatchAgents(base);
   assert.equal(report.forecastAvailable, true);
