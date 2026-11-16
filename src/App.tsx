@@ -99,7 +99,8 @@ function TeamHub(){
  const [records,setRecords]=useState<StoredHistoricalResult[]>(()=>typeof window==="undefined"?[]:loadHistoricalResults(window.localStorage));
  const [search,setSearch]=useState("");
  const selectedLeague=COMPETITIONS.find(x=>x.id===leagueId);
- const selectedTeam=teams.find(x=>x.id===teamId);
+ const selectedTeam=teams.find(x=>x.id===teamId)??(()=>{const row=standings.find(x=>x.teamId===teamId);return row?{id:row.teamId,name:row.teamName,abbreviation:row.teamName,logo:row.logo,location:""}:undefined;})();
+ const selectedOfficialStanding=standings.find(x=>x.teamId===teamId);
  const table=useMemo(()=>buildHistoricalTeamTable(records,leagueId),[records,leagueId]);
  const teamStats=useMemo(()=>table.find(x=>x.team.trim().toLocaleLowerCase()===selectedTeam?.name.trim().toLocaleLowerCase())??null,[table,selectedTeam]);
  useEffect(()=>{
@@ -151,7 +152,8 @@ function TeamHub(){
     </div>
     <span className="tag"><Users size={13}/> {squad.length} JOGADORES</span>
    </div>
-   <div className="eyebrow">ESTATÍSTICAS DA EQUIPA · RESULTADOS CONFIRMADOS</div>
+   {selectedOfficialStanding&&<><div className="eyebrow">ESTATÍSTICAS OFICIAIS DA TABELA · ESPN</div><div className="metric-grid">{Object.entries(selectedOfficialStanding.stats).map(([key,value])=><Metric key={key} icon={Trophy} label={key.replace(/([A-Z])/g," $1").replace(/_/g," ")} value={value} change="Valor publicado pela ESPN" tone="blue"/>)}</div></>}
+   <div className="eyebrow">ESTATÍSTICAS HISTÓRICAS · RESULTADOS CONFIRMADOS IMPORTADOS</div>
    {teamStats?<>
     <div className="metric-grid">{statsCards.map(([label,value])=><Metric key={label} icon={Activity} label={String(label)} value={String(value)} change="Histórico local confirmado" tone="blue"/>)}</div>
     <div className="table-wrap"><table><thead><tr><th>CASA/FORA</th><th>JOGOS</th><th>GM</th><th>GS</th><th>GM/J</th><th>GS/J</th></tr></thead><tbody>
