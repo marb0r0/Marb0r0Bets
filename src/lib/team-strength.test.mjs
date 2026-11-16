@@ -86,3 +86,26 @@ test("opponent-adjusted ratings are finite and remain bounded for extreme scores
   assert.ok(result.homeXg > 0 && result.homeXg <= 10);
   assert.ok(result.awayXg > 0 && result.awayXg <= 10);
 });
+
+test("venue-specific ratings keep home and away performance in separate contexts", () => {
+  const mixedVenueHistory = [
+    ...history,
+    ...Array.from({ length: 4 }, (_, i) => ({
+      leagueId:"L", kickoff:`2026-01-${String(9 + i).padStart(2,"0")}`,
+      home:"Rival "+(i+20), away:"Casa A", homeGoals:3, awayGoals:0
+    })),
+    ...Array.from({ length: 4 }, (_, i) => ({
+      leagueId:"L", kickoff:`2026-01-${String(13 + i).padStart(2,"0")}`,
+      home:"Fora B", away:"Rival "+(i+30), homeGoals:0, awayGoals:3
+    }))
+  ];
+  const venueFixture = { ...fixture, kickoff:"2026-01-20T00:00:00Z" };
+  const result = estimateHistoricalTeamStrength(mixedVenueHistory, venueFixture);
+  assert.equal(result.eligible, true);
+  // The fixture uses Casa A's home attack and Fora B's away attack,
+  // not their contrasting performances in the opposite venue.
+  assert.ok(result.homeAttack > 1);
+  assert.ok(result.awayAttack > 1);
+  assert.ok(result.homeDefence > 0 && result.awayDefence > 0);
+  assert.ok(result.homeXg > 0 && result.awayXg > 0);
+});
