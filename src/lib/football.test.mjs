@@ -152,3 +152,31 @@ test("market audit stays unavailable when no markets can be checked", () => {
   assert.equal(report.activeModules, report.findings.filter(x => x.status === "executed").length
     + report.marketSpecialists.filter(x => x.status === "executed").length);
 });
+
+import { calculateForecastMetrics, getForecastCalibrationBins, isValidForecastDistribution, resolveForecastOutcome } from "./calibration.ts";
+
+test("forecast ledger validates distributions and resolves final scores", () => {
+ assert.equal(isValidForecastDistribution([0.5,0.25,0.25]),true);
+ assert.equal(isValidForecastDistribution([0.8,0.8,0]),false);
+ assert.equal(isValidForecastDistribution([0.5,-0.1,0.6]),false);
+ assert.equal(resolveForecastOutcome(2,0),"home");
+ assert.equal(resolveForecastOutcome(1,1),"draw");
+ assert.equal(resolveForecastOutcome(0,3),"away");
+ assert.throws(()=>resolveForecastOutcome(-1,0),RangeError);
+});
+
+test("forecast metrics and confidence calibration use resolved valid records only", () => {
+ const records=[{home:0.7,draw:0.2,away:0.1,result:"home"},{home:0.2,draw:0.6,away:0.2,result:"draw"},{home:0.1,draw:0.2,away:0.7,result:"home"},{home:0.4,draw:0.3,away:0.3}];
+ const metrics=calculateForecastMetrics(records);
+ assert.equal(metrics.observations,3);
+ assert.ok(metrics.brier!==null&&metrics.brier>0);
+ assert.ok(metrics.logLoss!==null&&metrics.logLoss>0);
+ const bins=getForecastCalibrationBins(records,5);
+ assert.equal(bins.reduce((sum,bin)=>sum+bin.count,0),3);
+ assert.throws(()=>getForecastCalibrationBins(records,1),RangeError);
+});
+
+test("empty forecast history has no fabricated metrics", () => {
+ assert.deepEqual(calculateForecastMetrics([]),{observations:0,brier:null,logLoss:null});
+ assert.deepEqual(getForecastCalibrationBins([]),[]);
+});
