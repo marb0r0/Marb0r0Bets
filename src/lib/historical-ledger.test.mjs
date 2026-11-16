@@ -11,7 +11,7 @@ function memoryStorage() {
   const values = new Map();
   return {
     getItem(key) { return values.get(key) ?? null; },
-    setItem(key: string, value: string) { values.set(key, value); }
+    setItem(key, value) { values.set(key, value); }
   };
 }
 const rows = [
