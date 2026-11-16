@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ArrowRight, ArrowUpRight, Bell, BrainCircuit, CalendarDays, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Clock3, Crosshair, Database, FlaskConical, Gauge, LayoutDashboard, Menu, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Target, Ticket, X, Zap } from "lucide-react";
 import { COMPETITIONS, loadBoard, loadMatchDetails, simulateMatch, buildValueRows, type Board, type MatchView, type ValueRow, type SimulationStats, type MatchDetail } from "./lib/football";
 
@@ -9,10 +9,10 @@ const nav:{label:Page;icon:any;group:string}[]=[
  {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
 ];
 function App(){
- const [page,setPage]=useState<Page>("Visão geral"),[mobile,setMobile]=useState(false),[query,setQuery]=useState(""),[dateOffset,setDateOffset]=useState(0),[slip,setSlip]=useState<SlipPick[]>([]),[stake,setStake]=useState(10);
+ const [page,setPage]=useState<Page>("Visão geral"),[mobile,setMobile]=useState(false),[query,setQuery]=useState(""),[dateOffset,setDateOffset]=useState(0),[slip,setSlip]=useState<SlipPick[]>([]),[stake,setStake]=useState(10);\n const requestSequence=useRef(0);
  const [board,setBoard]=useState<Board|null>(null),[loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false),[error,setError]=useState("");
  const [runs,setRuns]=useState(10000),[homeXg,setHomeXg]=useState(1.65),[awayXg,setAwayXg]=useState(1.05),[simResult,setSimResult]=useState<SimulationStats|null>(null);
- const refresh=async(force=false)=>{force?setRefreshing(true):setLoading(true);setError("");try{const data=await loadBoard(dateOffset,force);setBoard(data);}catch{setError("Não foi possível contactar a ESPN neste momento.");}finally{setLoading(false);setRefreshing(false);}};
+ const refresh=async(force=false)=>{const sequence=++requestSequence.current,requestedOffset=dateOffset;force?setRefreshing(true):setLoading(true);setError("");try{const data=await loadBoard(requestedOffset,force);if(sequence===requestSequence.current)setBoard(data);}catch{if(sequence===requestSequence.current)setError("Não foi possível contactar a ESPN neste momento.");}finally{if(sequence===requestSequence.current){setLoading(false);setRefreshing(false);}}};
  useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(true),45000);return()=>window.clearInterval(timer);},[dateOffset]);
  const matches=board?.matches??[];
  const opportunities=useMemo(()=>buildValueRows(matches),[matches]);
