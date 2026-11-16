@@ -1,4 +1,4 @@
-import { estimateHistoricalTeamStrength, type HistoricalMatchResult } from "./team-strength";
+import { estimateHistoricalTeamStrength, type HistoricalMatchResult } from "./team-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger";
 
 export type Phase = "pre" | "in" | "post";
