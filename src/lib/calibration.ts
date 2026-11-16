@@ -19,7 +19,7 @@ export function resolveForecastOutcome(homeScore:number,awayScore:number):Foreca
   return homeScore>awayScore?"home":homeScore===awayScore?"draw":"away";
 }
 function resolvedRecords<T extends ForecastLedgerRecord>(records:T[]):T[] {
-  return records.filter(record=>record.result!==undefined&&isValidForecastDistribution([record.home,record.draw,record.away]));
+  return records.filter(record=>(record.result==="home"||record.result==="draw"||record.result==="away")&&isValidForecastDistribution([record.home,record.draw,record.away]));
 }
 export function calculateForecastMetrics(records:ForecastLedgerRecord[]):ForecastMetrics {
   const resolved=resolvedRecords(records),n=resolved.length;
@@ -371,4 +371,46 @@ export function getMarketRecoveryStatuses(
     output.push({league,market,baselineObservations:windows[0].length,degradedObservations:windows[1].length,recoveryObservations:windows[2].length,baselineBrier:baseline.brier,degradedBrier:middle.brier,recoveryBrier:recent.brier,baselineLogLoss:baseline.logLoss,degradedLogLoss:middle.logLoss,recoveryLogLoss:recent.logLoss,status:improving&&nearBaseline?"recovered":"recovering"});
   }
   return output.sort((a,b)=>a.status.localeCompare(b.status)||a.league.localeCompare(b.league)||a.market.localeCompare(b.market));
+}
+
+
+export type OutcomeCalibrationMetric = {
+  outcome:ForecastOutcome;
+  observations:number;
+  meanProbability:number|null;
+  observedRate:number|null;
+  brier:number|null;
+  logLoss:number|null;
+  wilsonLower:number|null;
+  wilsonUpper:number|null;
+  eligible:boolean;
+};
+/**
+ * Evaluates each 1X2 outcome as a separate binary event. Wilson intervals
+ * describe uncertainty in the observed frequency; they are not model
+ * probability adjustments. Pending and invalid forecasts are excluded.
+ */
+export function getOutcomeCalibrationMetrics(
+  records:ForecastLedgerRecord[],
+  minimumSample=30
+):OutcomeCalibrationMetric[] {
+  if(!Number.isInteger(minimumSample)||minimumSample<1)throw new RangeError("Amostra mínima inválida.");
+  const outcomes:ForecastOutcome[]=["home","draw","away"];
+  const resolved=resolvedRecords(records);
+  return outcomes.map(outcome=>{
+    const n=resolved.length;
+    if(!n)return {outcome,observations:0,meanProbability:null,observedRate:null,brier:null,logLoss:null,wilsonLower:null,wilsonUpper:null,eligible:false};
+    const positives=resolved.filter(record=>record.result===outcome).length;
+    const observedRate=positives/n;
+    const meanProbability=resolved.reduce((sum,record)=>sum+record[outcome],0)/n;
+    const brier=resolved.reduce((sum,record)=>sum+(record[outcome]-(record.result===outcome?1:0))**2,0)/n;
+    const logLoss=resolved.reduce((sum,record)=>{
+      const probability=record[outcome];
+      return sum-Math.log(Math.max(1e-6,Math.min(1-1e-6,record.result===outcome?probability:1-probability)));
+    },0)/n;
+    const z=1.959963984540054,z2=z*z,denominator=1+z2/n;
+    const centre=(observedRate+z2/(2*n))/denominator;
+    const margin=z*Math.sqrt((observedRate*(1-observedRate)+z2/(4*n))/n)/denominator;
+    return {outcome,observations:n,meanProbability,observedRate,brier,logLoss,wilsonLower:Math.max(0,centre-margin),wilsonUpper:Math.min(1,centre+margin),eligible:n>=minimumSample};
+  });
 }
