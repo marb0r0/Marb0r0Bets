@@ -61,7 +61,8 @@ export function getLeagueForecastMetrics(records:Array<ForecastLedgerRecord & {l
 }
 export function getTemporalValidation(records:Array<ForecastLedgerRecord & {kickoff:string}>,trainFraction=0.7):{train:ForecastMetrics;test:ForecastMetrics;trainCount:number;testCount:number}{
   if(!(trainFraction>0&&trainFraction<1))throw new RangeError("Proporção temporal inválida.");
-  const ordered=records.filter(record=>Number.isFinite(Date.parse(record.kickoff))).sort((a,b)=>Date.parse(a.kickoff)-Date.parse(b.kickoff));
+  // Only verified, valid forecasts enter the chronological split.
+  const ordered=resolvedRecords(records).filter(record=>Number.isFinite(Date.parse(record.kickoff))).sort((a,b)=>Date.parse(a.kickoff)-Date.parse(b.kickoff));
   const split=Math.floor(ordered.length*trainFraction);
   return{train:calculateForecastMetrics(ordered.slice(0,split)),test:calculateForecastMetrics(ordered.slice(split)),trainCount:split,testCount:ordered.length-split};
 }
