@@ -18,7 +18,10 @@ export type HistoricalStrengthOptions = {
   minLeagueMatches?: number;
   minTeamMatches?: number;
   priorWeight?: number;
-  maxTeamMatches?: number;\n  halfLifeDays?: number;\n  ridge?: number;\n  iterations?: number;
+  maxTeamMatches?: number;
+  halfLifeDays?: number;
+  ridge?: number;
+  iterations?: number;
 };
 
 export type HistoricalStrengthEstimate = {
