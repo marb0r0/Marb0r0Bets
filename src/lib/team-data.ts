@@ -137,17 +137,20 @@ function athleteFrom(value: unknown): SquadPlayer | null {
   const id = str(athlete.id);
   const name = firstString(athlete.fullName, athlete.displayName, athlete.name);
   if (!id || !name) return null;
-  const positionValue = athlete.position ?? row.position ?? athlete.positionName ?? row.positionName;
-  const position = object(positionValue);
-  const positionType = object(position?.type);
-  const positionTypeNested = object(positionType?.type);
-  const positionText = firstString(
-    typeof positionValue === "string" ? positionValue : "",
-    position?.displayName, position?.name, position?.abbreviation,
-    positionType?.displayName, positionType?.name, positionType?.abbreviation,
-    positionTypeNested?.displayName, positionTypeNested?.name,
-    athlete.positionDisplayName, athlete.positionName, row.positionDisplayName, row.positionName,
-    object(athlete.positionType)?.displayName, object(athlete.positionType)?.name
+  const positionCandidates = [athlete.position, row.position, athlete.positionName, row.positionName, athlete.positionType, row.positionType];
+  const positionText = positionCandidates.map(candidate => {
+    const position = object(candidate);
+    const type = object(position?.type);
+    const nestedType = object(type?.type);
+    return firstString(
+      typeof candidate === "string" ? candidate : "",
+      position?.displayName, position?.name, position?.abbreviation,
+      type?.displayName, type?.name, type?.abbreviation,
+      nestedType?.displayName, nestedType?.name, nestedType?.abbreviation,
+      position?.description, position?.shortDisplayName
+    );
+  }).find(Boolean) || firstString(
+    athlete.positionDisplayName, row.positionDisplayName, athlete.positionName, row.positionName
   );
   const nationality = object(athlete.citizenship) ?? object(athlete.birthPlace);
   const ageValue = Number(athlete.age);
@@ -215,7 +218,7 @@ export async function fetchPlayerStatistics(leagueId: string, athleteId: string)
 function numberFromDisplay(value: unknown): { value: number; unit: string } | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const raw = String(value).trim().replace(/,/g, ".");
-  const match = raw.match(/[-+]?\\d+(?:\\.\\d+)?/);
+  const match = raw.match(/[-+]?[0-9]+(?:\\.[0-9]+)?/);
   if (!match) return null;
   const number = Number(match[0]);
   if (!Number.isFinite(number)) return null;
