@@ -24,23 +24,33 @@ const METHOD_BY_FAMILY:Record<string,string> = {
 };
 export const AGENT_PHASES = PHASES;
 export const AGENT_REGISTRY:AgentDefinition[] = PHASES.flatMap((phase,phaseIndex) =>
- ROLE_FAMILIES.map((family,familyIndex) => {
-  const role = family[familyIndex];
+ Array.from({length:15},(_,slot) => {
+  const globalIndex=phaseIndex*15+slot;
+  const familyIndex=Math.floor(globalIndex/15);
+  const family=familyName(familyIndex);
+  const role=ROLE_FAMILIES[familyIndex][slot];
   return {
-   id:phase.id+"-"+String(familyIndex+1).padStart(2,"0"),
+   id:phase.id+"-"+String(slot+1).padStart(2,"0"),
    name:role,
    phase:phase.id as AgentPhase,
    phaseName:phase.name,
    supervisor:phase.supervisor,
-   family:familyName(familyIndex),
+   family,
    responsibility:role+" durante "+phase.name.toLowerCase()+".",
    level:"specialist" as const,
    status:"catalogued" as const,
-   requires:REQUIRED_BY_FAMILY[familyName(familyIndex)] ?? ["verified-match-data"],
-   method:METHOD_BY_FAMILY[familyName(familyIndex)] ?? "Análise especializada condicionada aos dados disponíveis."
+   requires:REQUIRED_BY_FAMILY[family] ?? ["verified-match-data"],
+   method:METHOD_BY_FAMILY[family] ?? "Análise especializada condicionada aos dados disponíveis."
   };
  })
 );
+export const AGENT_COUNT = AGENT_REGISTRY.length;
+export function agentsForPhase(phase:AgentPhase):AgentDefinition[] {
+ return AGENT_REGISTRY.filter(agent=>agent.phase===phase);
+}
+export function phaseSupervisorCount():number {
+ return AGENT_PHASES.length;
+}
 function familyName(index:number):string {
  return ["Forma e contexto","Modelo de golos","Tática e alinhamentos","Mercados e preços","Jogadores e disponibilidade","Ritmo e estado live","Risco e decisão","Aprendizagem e validação"][index];
 }
