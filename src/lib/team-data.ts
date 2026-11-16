@@ -175,7 +175,26 @@ export async function fetchTeamSquad(leagueId: string, teamId: string): Promise<
     return Array.isArray(row?.athletes) ? row.athletes : [];
   });
   const items = [...athletes, ...grouped].map(athleteFrom).filter((player): player is SquadPlayer => Boolean(player));
-  const unique = [...new Map(items.map(player => [player.id, player])).values()];
+  const uniqueById = new Map<string, SquadPlayer>();
+  for (const player of items) {
+    const previous = uniqueById.get(player.id);
+    if (!previous) {
+      uniqueById.set(player.id, player);
+      continue;
+    }
+    uniqueById.set(player.id, {
+      id: player.id,
+      name: player.name || previous.name,
+      position: player.position !== "Por indicar" ? player.position : previous.position,
+      jersey: player.jersey !== "—" ? player.jersey : previous.jersey,
+      age: player.age ?? previous.age,
+      nationality: player.nationality !== "—" ? player.nationality : previous.nationality,
+      height: player.height !== "—" ? player.height : previous.height,
+      weight: player.weight !== "—" ? player.weight : previous.weight,
+      photo: player.photo ?? previous.photo
+    });
+  }
+  const unique = [...uniqueById.values()];
   return { items: unique, source: "ESPN · plantel registado", warning: unique.length ? null : "A ESPN não disponibilizou jogadores para este plantel." };
 }
 
