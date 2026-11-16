@@ -1,4 +1,4 @@
-import type { HistoricalMatchResult } from "./team-strength";
+import type { HistoricalMatchResult } from "./team-strength.ts";
 
 export const HISTORICAL_RESULTS_KEY = "marb0ro-bets:historical-results:v1";
 export const HISTORICAL_RESULTS_SCHEMA = "marb0ro-historical-results/v1";
