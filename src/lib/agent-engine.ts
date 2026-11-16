@@ -52,7 +52,9 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const formHome=match.formHome.replace(/[^WDL]/gi,"").length;
  const formAway=match.formAway.replace(/[^WDL]/gi,"").length;
  const hasForm=formHome>=3&&formAway>=3;
- const forecastAvailable=hasForm&&validDistribution(match.modelRaw);
+ const kickoffMs=Date.parse(match.kickoff);
+ const validPreMatch=match.phase==="pre"&&Number.isFinite(kickoffMs)&&kickoffMs>Date.now();
+ const forecastAvailable=validPreMatch&&hasForm&&validDistribution(match.modelRaw);
  const p=match.modelRaw,total=p.home+p.draw+p.away;
  const probabilities=forecastAvailable?{home:p.home/total,draw:p.draw/total,away:p.away/total}:null;
  const outcomes=probabilities?[
@@ -62,6 +64,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  ]:[];
  const top=outcomes.length?[...outcomes].sort((a,b)=>b.probability-a.probability)[0]:null;
  const dataQuality:string[]=[];
+ if(!validPreMatch)dataQuality.push("Prognóstico bloqueado: jogo não está em pré-jogo futuro ou data inválida");
  if(formHome<3)dataQuality.push("Forma recente da equipa da casa insuficiente");
  if(formAway<3)dataQuality.push("Forma recente da equipa visitante insuficiente");
  if(!validDistribution(match.modelRaw))dataQuality.push("Distribuição do modelo inválida ou ausente");
