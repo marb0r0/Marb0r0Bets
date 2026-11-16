@@ -19,7 +19,7 @@ export function resolveForecastOutcome(homeScore:number,awayScore:number):Foreca
   return homeScore>awayScore?"home":homeScore===awayScore?"draw":"away";
 }
 function resolvedRecords<T extends ForecastLedgerRecord>(records:T[]):T[] {
-  return records.filter(record=>record.result!==undefined&&isValidForecastDistribution([record.home,record.draw,record.away]));
+  return records.filter(record=>(record.result==="home"||record.result==="draw"||record.result==="away")&&isValidForecastDistribution([record.home,record.draw,record.away]));
 }
 export function calculateForecastMetrics(records:ForecastLedgerRecord[]):ForecastMetrics {
   const resolved=resolvedRecords(records),n=resolved.length;
