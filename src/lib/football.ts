@@ -150,7 +150,8 @@ function liveXgValue(statistics:MatchDetail["statistics"]|undefined):{home:numbe
 }
 /** Uses live xG pace only when the feed supplies valid values; otherwise retains the pre-match baseline. */
 export function calculateLiveForecast(match:MatchView,statistics?:MatchDetail["statistics"]):LiveForecast|null {
-  if(match.phase!=="in"||match.homeScore===null||match.awayScore===null||!Number.isInteger(match.homeScore)||!Number.isInteger(match.awayScore)||match.homeScore<0||match.awayScore<0)return null;
+  const currentHomeScore=match.homeScore,currentAwayScore=match.awayScore;
+  if(match.phase!=="in"||currentHomeScore===null||currentAwayScore===null||!Number.isInteger(currentHomeScore)||!Number.isInteger(currentAwayScore)||currentHomeScore<0||currentAwayScore<0)return null;
   const minute=parseLiveMinute(match.detail); if(minute===null)return null;
   const remaining=Math.max(0,(90-minute)/90),elapsed=Math.max(0,minute/90);
   const observed=minute>=15?liveXgValue(statistics):null;
@@ -159,11 +160,11 @@ export function calculateLiveForecast(match:MatchView,statistics?:MatchDetail["s
   const awayMultiplier=observed?pace(observed.away,match.awayXg):1;
   const remainingHomeXg=Math.max(0,match.homeXg*remaining*homeMultiplier),remainingAwayXg=Math.max(0,match.awayXg*remaining*awayMultiplier);
   const future=scoreMatrix(remainingHomeXg,remainingAwayXg,-0.1,10);
-  const finalMatrix=Array.from({length:match.homeScore+11},()=>Array.from({length:match.awayScore+11},()=>0));
-  future.forEach((row,homeGoals)=>row.forEach((probability,awayGoals)=>{finalMatrix[match.homeScore!+homeGoals][match.awayScore!+awayGoals]+=probability;}));
+  const finalMatrix=Array.from({length:currentHomeScore+11},()=>Array.from({length:currentAwayScore+11},()=>0));
+  future.forEach((row,homeGoals)=>row.forEach((probability,awayGoals)=>{finalMatrix[currentHomeScore+homeGoals][currentAwayScore+awayGoals]+=probability;}));
   const result=summarize(finalMatrix),markets=calculateMarketProbabilities(finalMatrix);
   const bestMarket=markets.slice().sort((a,b)=>b.probability-a.probability)[0]??null;
-  return {minute,score:{home:match.homeScore,away:match.awayScore},projectedFinal:{home:match.homeScore+remainingHomeXg,away:match.awayScore+remainingAwayXg},probabilities:{home:result.home,draw:result.draw,away:result.away},markets,bestMarket,remainingXg:{home:remainingHomeXg,away:remainingAwayXg},liveXgUsed:Boolean(observed)};
+  return {minute,score:{home:currentHomeScore,away:currentAwayScore},projectedFinal:{home:currentHomeScore+remainingHomeXg,away:currentAwayScore+remainingAwayXg},probabilities:{home:result.home,draw:result.draw,away:result.away},markets,bestMarket,remainingXg:{home:remainingHomeXg,away:remainingAwayXg},liveXgUsed:Boolean(observed)};
 }
 
 export type ExpectedGoalsEstimate = {homeXg:number;awayXg:number;homeStrength:number;awayStrength:number;homeShare:number};

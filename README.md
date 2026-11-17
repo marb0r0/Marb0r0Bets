@@ -1,28 +1,32 @@
 # Marb0r0Bets
 
-Aplicação independente de inteligência desportiva, inspirada nos módulos analíticos do APP1/Pitchline e com uma interface simplificada.
+Aplicação independente de inteligência desportiva, com dados de jogos reais, modelos transparentes e análise estatística.
 
-## Funcionalidades implementadas
-- Dashboard com contagem real de jogos, encontros em direto e disponibilidade de odds.
-- Scoreboards ESPN para 18 competições de futebol.
-- Atualização automática do feed e cache no browser.
-- Detalhe expansível por jogo com estatísticas e acontecimentos publicados pela ESPN.
-- Modelo independente Poisson/Dixon–Coles com correção para resultados de baixa contagem.
-- Scanner 1X2: compara probabilidades independentes do modelo com odds decimais publicadas no feed.
-- Simulador Monte Carlo com xG ajustável e distribuição de resultados.
-- Interface responsiva e estados explícitos para feed vazio, parcial ou indisponível.
+## Funcionalidades
+- Scoreboards ESPN para competições de futebol, basquetebol e ténis.
+- Andebol e futsal via SportsAPI, usando o plano gratuito.
+- Calendário de CS2 via GGScore, usando o plano gratuito.
+- Atualização automática, cache e estados explícitos para feeds indisponíveis.
+- Modelo Poisson/Dixon–Coles para futebol; não é reutilizado noutras modalidades.
+- Scanner de valor apenas quando existem odds verificadas; não inventa cotações.
 
-## Fontes e limitações
-A aplicação consulta diretamente os endpoints públicos não oficiais da ESPN. Estes endpoints não constituem uma API pública contratualmente garantida e podem mudar ou ficar indisponíveis. A cobertura de odds varia por competição e jogo; quando não existem odds, o scanner não inventa cotações nem apresenta sinais.
+## Fontes gratuitas e limites
+- ESPN: endpoints públicos não oficiais, sem chave, sujeitos a alterações.
+- SportsAPI: plano gratuito, chave sem cartão; a quota publicada no pricing é 100 pedidos/dia e 10/minuto, com histórico de 7 dias. A aplicação usa cache de 6 horas para calendário e 30 minutos para o feed de jogos em direto, para preservar a quota.
+- GGScore: chave gratuita sem cartão, 3 pedidos/dia. A aplicação consulta apenas o calendário de CS2 e aplica cache de 12 horas. O plano gratuito não fornece feed de rondas em direto.
+- Não é usado Apify, PandaScore pago, API-Sports pago ou qualquer serviço com faturação obrigatória.
+- Os planos gratuitos e os respetivos limites podem mudar; confirma sempre a página de preços do fornecedor.
 
-O modelo atual é uma primeira implementação estatística, ainda **não calibrada historicamente**. Os xG derivam da forma recente publicada no scoreboard quando existe, com baseline explícita quando não existe. As probabilidades são estimativas de investigação, não aconselhamento de apostas nem garantias de resultado.
+## Configuração das chaves gratuitas
+Cria uma chave gratuita em:
+- SportsAPI: https://sportsapi.app/ (sem cartão; andebol e futsal).
+- GGScore: https://ggscore.net/ (sem cartão; calendário de CS2).
 
-## Próximas fases
-1. Persistência de previsões e resultados para backtesting walk-forward.
-2. Calibração por competição e período, com Brier Score, Log Loss e curvas de calibração.
-3. Integração de fornecedor de odds dedicado e normalização de mercados.
-4. Scanner multi-mercado, alertas de risco e agentes com validação histórica.
-5. Expansão multi-desporto depois de estabilizar o pipeline de futebol.
+Na Vercel, abre **Project → Settings → Environment Variables** e adiciona:
+- `SPORTS_API_KEY` — chave gratuita da SportsAPI.
+- `GGSCORE_API_KEY` — chave gratuita da GGScore.
+
+Adiciona as variáveis a Production e Preview e volta a fazer deploy. Não coloques estas chaves em variáveis `VITE_*`, no código do navegador, nem em commits. Sem estas chaves, a aplicação mantém os outros feeds e indica que a integração gratuita ainda não está configurada.
 
 ## Requisitos e execução local
 - Node.js 22+
@@ -40,4 +44,7 @@ npm run build
 npm run preview
 ```
 
-APP2 é independente do repositório APP1.
+As rotas `/api/multi-sport`, `/api/multi-sport-live` e `/api/cs2` são funções serverless da Vercel e protegem as chaves dos fornecedores no servidor.
+
+## Limitações importantes
+Os feeds gratuitos não incluem odds para estas modalidades. O CS2 no plano gratuito da GGScore é apenas calendário, sem live rounds. Não são geradas previsões ou recomendações de aposta sem dados suficientes e modelos próprios validados para cada modalidade. As probabilidades são estimativas, nunca garantias.
