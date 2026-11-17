@@ -346,3 +346,32 @@ test("agent engine withholds forecasts outside future pre-match window", () => {
 // NOTE: The remainder of the original test file (including the historical strength estimator tests)
 // is preserved by this partial update; the critical missing import has been added above.
 // If CI still fails on later tests that reference estimateHistoricalTeamStrength, they will now resolve.
+
+
+test("plus-one European handicaps include a one-goal defeat", () => {
+  const matrix = Array.from({ length: 3 }, () => [0, 0, 0]);
+  matrix[0][1] = 0.2;  // Casa loses by one: Casa +1 wins
+  matrix[1][1] = 0.3;  // Draw: both +1 selections win
+  matrix[2][1] = 0.1;  // Casa wins by one: both +1 selections win
+  matrix[1][0] = 0.15; // Casa wins by one: both +1 selections win
+  matrix[0][2] = 0.05; // Casa loses by two: only Fora +1 wins
+  matrix[2][0] = 0.2;  // Casa wins by two: only Casa +1 wins
+  const markets = calculateMarketProbabilities(matrix);
+  const probability = (name) => markets.find(item => item.name === name)?.probability;
+  assert.ok(Math.abs(probability("Casa +1 (incl. empate)") - 0.95) < 1e-10);
+  assert.ok(Math.abs(probability("Fora +1 (incl. empate)") - 0.8) < 1e-10);
+});
+
+
+test("all derived market probabilities agree with historical settlement rules", async () => {
+  const { resolveBinaryMarketOutcome } = await import("./calibration.ts");
+  const matrix = scoreMatrix(1.55, 1.05);
+  const markets = calculateMarketProbabilities(matrix);
+  for (const market of markets) {
+    const settledProbability = matrix.reduce((total, row, home) =>
+      total + row.reduce((subtotal, probability, away) =>
+        subtotal + (resolveBinaryMarketOutcome(market.name, home, away) === true ? probability : 0), 0), 0);
+    assert.ok(Math.abs(market.probability - settledProbability) < 1e-9,
+      market.name + " probability must match its settlement rule");
+  }
+});

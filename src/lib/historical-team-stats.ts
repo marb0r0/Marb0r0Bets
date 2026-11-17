@@ -37,7 +37,7 @@ type MutableStats = Omit<HistoricalTeamStats, "goalsForPerMatch" | "goalsAgainst
 };
 
 function key(value: string): string {
-  return value.normalize("NFKC").trim().replace(/\\s+/g, " ").toLocaleLowerCase("en");
+  return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en");
 }
 
 function isValid(row: HistoricalMatchResult): boolean {

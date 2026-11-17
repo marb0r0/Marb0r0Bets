@@ -25,12 +25,12 @@ type ExportPayload = {
 
 function cleanText(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const cleaned = value.trim().replace(/\\s+/g, " ");
+  const cleaned = value.trim().replace(/\s+/g, " ");
   return cleaned.length > 0 && cleaned.length <= 120 ? cleaned : null;
 }
 
 function canonical(value: string): string {
-  return value.normalize("NFKC").trim().toLocaleLowerCase("en");
+  return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en");
 }
 
 export function historicalResultId(row: HistoricalMatchResult): string {

@@ -109,3 +109,18 @@ test("venue-specific ratings keep home and away performance in separate contexts
   assert.ok(result.homeDefence > 0 && result.awayDefence > 0);
   assert.ok(result.homeXg > 0 && result.awayXg > 0);
 });
+
+
+test("matches historical teams despite case and whitespace variations", () => {
+  const varied = history.map(row => ({
+    ...row,
+    home: row.home === "Casa A" ? "  casa   a " : row.home,
+    away: row.away === "Fora B" ? " FORA\tB " : row.away
+  }));
+  const result = estimateHistoricalTeamStrength(varied, {
+    ...fixture, home: "CASA\tA", away: " fora  b "
+  });
+  assert.equal(result.eligible, true);
+  assert.equal(result.homeMatches, 3);
+  assert.equal(result.awayMatches, 3);
+});

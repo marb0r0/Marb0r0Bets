@@ -92,3 +92,13 @@ test("team evolution is chronological and excludes other league results", async 
   assert.equal(trend[3].cumulativeGoalsFor, 12);
   assert.equal(trend[3].result, "W");
 });
+
+
+test("groups team names that differ only by repeated spaces or tabs", () => {
+  const table = buildHistoricalTeamTable([
+    ...rows,
+    { ...rows[0], home: "  Alpha   ", away: "Beta\t" }
+  ], "L");
+  assert.equal(table.find(team => team.team === "Alpha")?.played, 4);
+  assert.equal(table.find(team => team.team === "Beta")?.played, 4);
+});
