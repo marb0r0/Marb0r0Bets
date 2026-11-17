@@ -1,6 +1,6 @@
 export type AgentStance="agressivo"|"neutro"|"positivo";
 export type HistoricalMarketRecord={markets?:Record<string,{probability:number;outcome?:boolean}>};
-export type AgentScorecard={market:string;stance:AgentStance;threshold:number;observations:number;wins:number;hitRate:number|null;wilsonLower:number|null;eligible:boolean;status:"amostra insuficiente"|"em avaliação"|"histórico validado"};
+export type AgentScorecard={market:string;stance:AgentStance;threshold:number;observations:number;wins:number;hitRate:number|null;baselineRate:number|null;lift:number|null;brier:number|null;logLoss:number|null;wilsonLower:number|null;eligible:boolean;status:"amostra insuficiente"|"em avaliação"|"histórico validado"};
 const profiles:{stance:AgentStance;threshold:number}[]=[
  {stance:"agressivo",threshold:.67},
  {stance:"neutro",threshold:.75},
@@ -18,14 +18,18 @@ export function calculateAgentScorecards(records:HistoricalMarketRecord[],minimu
   if(Number.isFinite(value.probability)&&value.probability>=0&&value.probability<=1&&typeof value.outcome==="boolean")markets.add(name);
  const result:AgentScorecard[]=[];
  for(const market of [...markets].sort((a,b)=>a.localeCompare(b))){
+  const all=records.flatMap(record=>{const value=record.markets?.[market];return value&&typeof value.outcome==="boolean"&&Number.isFinite(value.probability)&&value.probability>=0&&value.probability<=1?[value.outcome]:[];});
+  const baselineRate=all.length?all.filter(Boolean).length/all.length:null;
   for(const profile of profiles){
    const samples=records.flatMap(record=>{
     const value=record.markets?.[market];
-    return value&&typeof value.outcome==="boolean"&&Number.isFinite(value.probability)&&value.probability>=profile.threshold&&value.probability<=1?[value.outcome]:[];
+    return value&&typeof value.outcome==="boolean"&&Number.isFinite(value.probability)&&value.probability>=profile.threshold&&value.probability<=1?[{probability:value.probability,outcome:value.outcome}]:[];
    });
-   const observations=samples.length,wins=samples.filter(Boolean).length,hitRate=observations?wins/observations:null;
+   const observations=samples.length,wins=samples.filter(x=>x.outcome).length,hitRate=observations?wins/observations:null;
+   const brier=observations?samples.reduce((sum,x)=>sum+(x.probability-(x.outcome?1:0))**2,0)/observations:null;
+   const logLoss=observations?samples.reduce((sum,x)=>{const p=Math.min(1-1e-15,Math.max(1e-15,x.probability));return sum-(x.outcome?Math.log(p):Math.log(1-p));},0)/observations:null;
    const lower=wilsonLower(wins,observations);
-   result.push({market,stance:profile.stance,threshold:profile.threshold,observations,wins,hitRate,wilsonLower:lower,eligible:observations>=minimumSample,status:observations<minimumSample?"amostra insuficiente":lower!==null&&lower>=.5?"histórico validado":"em avaliação"});
+   result.push({market,stance:profile.stance,threshold:profile.threshold,observations,wins,hitRate,baselineRate,lift:hitRate!==null&&baselineRate!==null?hitRate-baselineRate:null,brier,logLoss,wilsonLower:lower,eligible:observations>=minimumSample,status:observations<minimumSample?"amostra insuficiente":lower!==null&&lower>=.5?"histórico validado":"em avaliação"});
   }
  }
  return result;
