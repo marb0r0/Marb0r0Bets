@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Activity, CheckCircle2, Clock3, Plus, ShieldCheck, TrendingDown, TrendingUp } from "lucide-react";
+import { Activity, ChartNoAxesCombined, CheckCircle2, Clock3, Plus, ShieldCheck, TrendingUp } from "lucide-react";
 import {
   calculateBetMetrics,
   loadBetLedger,
@@ -37,7 +37,7 @@ export default function BetPerformance() {
   const [probability, setProbability] = useState("75");
   const [odds, setOdds] = useState("1.50");
   const [stake, setStake] = useState("10");
-  const [kickoff, setKickoff] = useState("");
+  const [kickoff, setKickoff] = useState(dateTimeLocal);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -98,14 +98,13 @@ export default function BetPerformance() {
     setError("");
     setMessage("");
     try {
-      setBetRecords(settleBet(window.localStorage, betId, result));
+      setRecords(settleBet(window.localStorage, betId, result));
       setMessage("Resultado atualizado.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível liquidar o registo.");
     }
   };
 
-  const setBetRecords = (next: BetRecord[]) => setRecords(next);
   const money = (value: number) => euro.format(value);
   const roi = metrics.roi === null ? "—" : (metrics.roi * 100).toFixed(1) + "%";
   const hitRate = metrics.hitRate === null ? "—" : (metrics.hitRate * 100).toFixed(1) + "%";
@@ -125,7 +124,7 @@ export default function BetPerformance() {
 
       <div className="metric-grid bet-metric-grid">
         <div className="metric-card"><div className="metric-top"><div className="metric-icon green"><TrendingUp size={17} /></div></div><div className="metric-value">{money(metrics.profit)}</div><div className="metric-label">Lucro / prejuízo</div><div className="metric-change">Apostas liquidadas · anuladas excluídas</div></div>
-        <div className="metric-card"><div className="metric-top"><div className="metric-icon blue"><ChartNoAxesCombinedIcon /></div></div><div className="metric-value">{roi}</div><div className="metric-label">ROI</div><div className="metric-change">Lucro ÷ stake liquidada</div></div>
+        <div className="metric-card"><div className="metric-top"><div className="metric-icon blue"><ChartNoAxesCombined size={17} /></div></div><div className="metric-value">{roi}</div><div className="metric-label">ROI</div><div className="metric-change">Lucro ÷ stake liquidada</div></div>
         <div className="metric-card"><div className="metric-top"><div className="metric-icon purple"><CheckCircle2 size={17} /></div></div><div className="metric-value">{hitRate}</div><div className="metric-label">Taxa de acerto</div><div className="metric-change">{metrics.won} ganhas · {metrics.lost} perdidas</div></div>
         <div className="metric-card"><div className="metric-top"><div className="metric-icon blue"><Clock3 size={17} /></div></div><div className="metric-value">{metrics.pending}</div><div className="metric-label">Por liquidar</div><div className="metric-change">De {metrics.total} registos totais</div></div>
       </div>
@@ -181,6 +180,3 @@ export default function BetPerformance() {
   );
 }
 
-function ChartNoAxesCombinedIcon() {
-  return <TrendingDown size={17} />;
-}
