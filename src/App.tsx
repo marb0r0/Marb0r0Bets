@@ -11,12 +11,13 @@ import { exportHistoricalResults, importHistoricalResults, loadHistoricalResults
 import { syncEspnHistoricalResults } from "./lib/historical-sync";
 import { buildHistoricalTeamTable, buildHistoricalPerformanceRankings, buildHistoricalTeamEvolution } from "./lib/historical-team-stats";
 import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, fetchPlayerStatistics, fetchTeamSeasonStatistics, type CompetitionTeam, type CompetitionStanding, type SquadPlayer, type PlayerStatistic, type TeamSeasonMetric } from "./lib/team-data";
+import { loadMultiSportBoard, MULTI_SPORT_FEED_COVERAGE, type MultiSportBoard, type MultiSportEvent } from "./lib/multi-sport";
 
-type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico" | "Competições e Equipas";
+type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico" | "Competições e Equipas" | "Outras modalidades";
 type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
 const nav:{label:Page;icon:any;group:string}[]=[
  {label:"Visão geral",icon:LayoutDashboard,group:"WORKSPACE"},{label:"Centro de decisão",icon:Crosshair,group:"WORKSPACE"},
- {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Competições e Equipas",icon:Trophy,group:"ANÁLISE"},{label:"Histórico",icon:Database,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
+ {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Competições e Equipas",icon:Trophy,group:"ANÁLISE"},{label:"Outras modalidades",icon:Activity,group:"ANÁLISE"},{label:"Histórico",icon:Database,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
 ];
 type ForecastRecord={id:string;match:string;league:string;kickoff:string;home:number;draw:number;away:number;result?:"home"|"draw"|"away";capturedAt?:string;modelVersion?:string;markets?:Record<string,{probability:number;outcome?:boolean}>};
 const FORECAST_KEY="marb0ro-bets:forecast-ledger:v1";
@@ -92,6 +93,7 @@ function App(){
     {page==="Simulador"&&<section className="panel simulator"><div className="panel-head"><div><div className="eyebrow">MODELO DE PROBABILIDADE</div><h2>Simulador de resultados</h2><p>Distribuição Poisson/Dixon–Coles. Os parâmetros são estimativas do modelo, não xG observado da fonte.</p></div><span className="tag"><FlaskConical size={13}/> MONTE CARLO</span></div><div className="sim-grid"><div className="sim-controls"><label>Golos esperados estimados · casa <strong>{homeXg.toFixed(2)}</strong></label><input type="range" min="0.2" max="3.5" step=".05" value={homeXg} onChange={e=>{setHomeXg(+e.target.value);setSimResult(null)}}/><label>Golos esperados estimados · fora <strong>{awayXg.toFixed(2)}</strong></label><input type="range" min="0.2" max="3.5" step=".05" value={awayXg} onChange={e=>{setAwayXg(+e.target.value);setSimResult(null)}}/><label>Iterações</label><select value={runs} onChange={e=>setRuns(+e.target.value)}><option value={1000}>1.000 simulações</option><option value={10000}>10.000 simulações</option><option value={50000}>50.000 simulações</option><option value={100000}>100.000 simulações</option></select><button className="primary-btn full" onClick={()=>setSimResult(simulateMatch(homeXg,awayXg,runs))}><Zap size={16}/> Executar simulação</button></div><div className="sim-results"><div className="sim-placeholder">{simResult?<><div className="result-score">{(simResult.avgHomeGoals).toFixed(2)} <span>—</span> {(simResult.avgAwayGoals).toFixed(2)}</div><div className="result-caption">Média de golos · {simResult.simulations.toLocaleString("pt-PT")} iterações</div><div className="prob-row"><span>Vitória casa</span><b>{pct(simResult.homeWinPct)}</b></div><div className="prob-row"><span>Empate</span><b>{pct(simResult.drawPct)}</b></div><div className="prob-row"><span>Vitória fora</span><b>{pct(simResult.awayWinPct)}</b></div><div className="prob-row"><span>Mais de 2.5 golos</span><b>{pct(simResult.over25Pct)}</b></div><div className="prob-row"><span>Ambas marcam</span><b>{pct(simResult.bttsPct)}</b></div><div className="top-scores">{simResult.mostFrequentScores.slice(0,4).map(x=><span key={x.score}>{x.score} · {pct(x.pct)}</span>)}</div></>:<><div className="sim-icon"><FlaskConical size={26}/></div><h3>Pronto para simular</h3><p>Define os parâmetros e executa a simulação. Resultados gerados localmente com amostragem Poisson.</p></>}</div></div></div><div className="notice"><ShieldCheck size={16}/> O simulador é uma experiência estatística. Não prevê resultados certos nem recomenda apostas.</div></section>}
     {page==="Boletim virtual"&&<BetSlip picks={slip} setPicks={setSlip} stake={stake} setStake={setStake} setPage={setPage}/> }
     {page==="Competições e Equipas"&&<TeamHub/>}
+    {page==="Outras modalidades"&&<SportsHub dateOffset={dateOffset}/>}
     {page==="Histórico"&&<HistoricalDatabase/>}
     {page==="Backtesting"&&<Backtesting records={forecastRecords}/>}
     {page==="Agentes IA"&&<Agents matches={matches} opportunities={opportunities} status={feedLabel} records={forecastRecords}/> }
@@ -470,3 +472,26 @@ function Agents({matches,opportunities,status,records}:{matches:MatchView[];oppo
  </section>
 }
 export default App;
+
+function SportsHub({dateOffset}:{dateOffset:number}){
+ const [board,setBoard]=useState<MultiSportBoard|null>(null);
+ const [loading,setLoading]=useState(true);
+ const [refreshing,setRefreshing]=useState(false);
+ const [filter,setFilter]=useState<"all"|"basketball"|"tennis">("all");
+ const refresh=async(force=false)=>{force?setRefreshing(true):setLoading(true);try{setBoard(await loadMultiSportBoard(dateOffset,force));}finally{setLoading(false);setRefreshing(false);}};
+ useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(true),60000);return()=>window.clearInterval(timer);},[dateOffset]);
+ const events=(board?.events??[]).filter(event=>filter==="all"||event.sport===filter);
+ const labelDate=(value:string)=>{const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleString("pt-PT",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"Hora por confirmar";};
+ const statusText=board?.status==="available"?"FEEDS ATIVOS":board?.status==="partial"?"FEED PARCIAL":board?.status==="empty"?"SEM EVENTOS":"SEM LIGAÇÃO";
+ return <section className="panel multisport-panel">
+  <div className="panel-head"><div><div className="eyebrow">CENTRO MULTIDESPORTIVO</div><h2>Calendário de outras modalidades</h2><p>Resultados e jogos provenientes dos feeds de cada competição. Sem odds ou previsões quando a fonte não as fornece.</p></div><button className="subtle-btn" onClick={()=>void refresh(true)} disabled={refreshing}>{refreshing?"A atualizar…":"Atualizar"}</button></div>
+  <div className="multisport-status"><span className={board?.status==="available"?"status-dot":"status-dot offline"}/><b>{loading?"A carregar calendários…":statusText}</b><span>{board?new Date(board.generatedAt).toLocaleTimeString("pt-PT",{hour:"2-digit",minute:"2-digit"}):""}</span></div>
+  <div className="multisport-filters"><button className={filter==="all"?"active":""} onClick={()=>setFilter("all")}>Todas</button><button className={filter==="basketball"?"active":""} onClick={()=>setFilter("basketball")}>🏀 Basquetebol</button><button className={filter==="tennis"?"active":""} onClick={()=>setFilter("tennis")}>🎾 Ténis</button></div>
+  {loading&&!board?<div className="empty-state">A consultar NBA, WNBA, NCAA, ATP e WTA…</div>:events.length===0?<div className="empty-state">{board?.status==="unavailable"?"Não foi possível obter dados dos fornecedores neste momento.":"Não há jogos ou encontros devolvidos pelos feeds para esta data."}</div>:<div className="multisport-list">{events.map(event=><MultiSportCard key={event.id} event={event} labelDate={labelDate}/>)}</div>}
+  <div className="multisport-coverage"><div className="eyebrow">COBERTURA E PRÓXIMAS INTEGRAÇÕES</div><div className="multisport-coverage-grid">{MULTI_SPORT_FEED_COVERAGE.map(item=><div className="multisport-coverage-item" key={item.sport}><div><b>{item.sport}</b><span className={item.status==="Ligado"?"coverage-on":"coverage-pending"}>{item.status}</span></div><p>{item.competitions.join(" · ")}</p></div>)}</div><p className="multisport-footnote">NBA, WNBA, NCAA, ATP e WTA usam endpoints públicos não oficiais da ESPN, sujeitos a alterações. Andebol, futsal e CS2 só serão ativados quando houver uma fonte de dados válida configurada; não são mostrados eventos simulados.</p></div>
+ </section>;
+}
+function MultiSportCard({event,labelDate}:{event:MultiSportEvent;labelDate:(value:string)=>string}){
+ const live=event.phase==="in",finished=event.phase==="post";
+ return <article className={"multisport-event"+(live?" is-live":finished?" is-finished":"")}><div className="multisport-event-meta"><b>{event.competition}</b><span className={live?"live-label":finished?"finished-label":"scheduled-label"}>{live?"EM DIRETO":finished?"TERMINADO":event.detail||"AGENDADO"}</span><time>{labelDate(event.start)}</time></div><div className="multisport-contestants"><div><span>{event.home}</span><strong>{event.homeScore??"—"}</strong></div><div><span>{event.away}</span><strong>{event.awayScore??"—"}</strong></div></div></article>;
+}

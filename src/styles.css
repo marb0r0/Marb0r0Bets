@@ -108,3 +108,37 @@
 .finished-match .match-row{background:transparent}
 .finished-match .finished-label{color:#c1d2e5;background:rgba(91,119,151,.20);border:1px solid rgba(132,159,190,.38);padding:5px 7px;border-radius:5px;font-size:8px;font-weight:700;letter-spacing:.7px}
 .finished-match .match-score b{color:#c4d1df}
+
+
+/* Multi-sport calendar */
+.multisport-panel{display:flex;flex-direction:column;gap:16px}
+.multisport-status{display:flex;align-items:center;gap:9px;padding:11px 13px;border:1px solid #304137;border-radius:8px;background:#141e17;color:#a9b8aa;font-size:10px}
+.multisport-status b{color:#c8d8c9;font-size:10px;letter-spacing:.5px}
+.multisport-status>span:last-child{margin-left:auto;color:#819183}
+.multisport-filters{display:flex;gap:8px;flex-wrap:wrap}
+.multisport-filters button{padding:8px 13px;border:1px solid #34463a;border-radius:7px;background:#17231b;color:#aab9ab;font-size:10px;font-weight:800;cursor:pointer}
+.multisport-filters button.active{border-color:#70945f;background:#263b2b;color:#d5efc4}
+.multisport-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.multisport-event{min-width:0;padding:14px;border:1px solid #2d3c32;border-radius:9px;background:#141e17}
+.multisport-event.is-live{border-color:#386447;box-shadow:inset 3px 0 #4bc17b}
+.multisport-event.is-finished{border-color:#405064;box-shadow:inset 3px 0 #7188a5}
+.multisport-event-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.multisport-event-meta>b{color:#c4d5c5;font-size:10px}
+.multisport-event-meta time{margin-left:auto;color:#819184;font-size:9px}
+.multisport-event-meta .live-label,.multisport-event-meta .finished-label,.multisport-event-meta .scheduled-label{font-size:8px;font-weight:800;letter-spacing:.5px}
+.multisport-event-meta .live-label{color:#80e6a0}
+.multisport-event-meta .finished-label{color:#a8bdd5}
+.multisport-event-meta .scheduled-label{color:#b7c8ad}
+.multisport-contestants{display:grid;gap:8px}
+.multisport-contestants>div{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#d8e3d9;font-size:11px}
+.multisport-contestants span{overflow-wrap:anywhere}
+.multisport-contestants strong{min-width:30px;text-align:right;color:#eff7ed;font:800 14px Manrope}
+.multisport-coverage{padding:16px;border:1px solid #304137;border-radius:9px;background:#121b15}
+.multisport-coverage-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}
+.multisport-coverage-item{padding:11px;border:1px solid #29382e;border-radius:7px;background:#17231b}
+.multisport-coverage-item>div{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.multisport-coverage-item b{color:#d3dfd3;font-size:11px}
+.multisport-coverage-item span{font-size:8px;font-weight:800}
+.coverage-on{color:#83d99b}.coverage-pending{color:#e5c47b}
+.multisport-coverage-item p,.multisport-footnote{margin:7px 0 0;color:#8c9b8e;font-size:9px;line-height:1.6}
+@media(max-width:720px){.multisport-list{grid-template-columns:1fr}.multisport-coverage-grid{grid-template-columns:1fr}}
