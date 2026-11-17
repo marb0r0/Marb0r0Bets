@@ -121,6 +121,45 @@ export function calculateMarketProbabilities(matrix:number[][]):MarketProbabilit
   ];
   return rows.map(([name,probability,group])=>({name,probability:Math.max(0,Math.min(1,probability)),group}));
 }
+export type LiveForecast = {
+  minute:number; score:{home:number;away:number}; projectedFinal:{home:number;away:number};
+  probabilities:{home:number;draw:number;away:number}; markets:MarketProbability[];
+  bestMarket:MarketProbability|null; remainingXg:{home:number;away:number}; liveXgUsed:boolean;
+};
+export function parseLiveMinute(detail:string):number|null {
+  if(/\b(?:HT|intervalo|half.?time)\b/i.test(detail))return 45;
+  const clock=detail.match(/(\d{1,3})(?:\s*\+\s*\d{1,2})?\s*['\u2032]/);
+  const digital=detail.match(/(\d{1,3}):\d{2}/);
+  const value=clock??digital;
+  if(!value)return null;
+  const minute=Number(value[1]);
+  return Number.isFinite(minute)?Math.max(0,Math.min(90,minute)):null;
+}
+function liveXgValue(statistics:MatchDetail["statistics"]|undefined):{home:number;away:number}|null {
+  const item=statistics?.find(stat=>/expected goals|\bxg\b/i.test(stat.name+" "+stat.category));
+  if(!item)return null;
+  const parse=(value:string)=>Number(value.replace(",",".").replace(/[^0-9.\-]/g,""));
+  const home=parse(item.home),away=parse(item.away);
+  return Number.isFinite(home)&&Number.isFinite(away)&&home>=0&&away>=0?{home,away}:null;
+}
+/** Uses live xG pace only when the feed supplies valid values; otherwise retains the pre-match baseline. */
+export function calculateLiveForecast(match:MatchView,statistics?:MatchDetail["statistics"]):LiveForecast|null {
+  if(match.phase!=="in"||match.homeScore===null||match.awayScore===null||!Number.isInteger(match.homeScore)||!Number.isInteger(match.awayScore)||match.homeScore<0||match.awayScore<0)return null;
+  const minute=parseLiveMinute(match.detail); if(minute===null)return null;
+  const remaining=Math.max(0,(90-minute)/90),elapsed=Math.max(0,minute/90);
+  const observed=minute>=15?liveXgValue(statistics):null;
+  const pace=(value:number,base:number)=>Math.max(.6,Math.min(1.6,value/Math.max(.1,base*elapsed)));
+  const homeMultiplier=observed?pace(observed.home,match.homeXg):1;
+  const awayMultiplier=observed?pace(observed.away,match.awayXg):1;
+  const remainingHomeXg=Math.max(0,match.homeXg*remaining*homeMultiplier),remainingAwayXg=Math.max(0,match.awayXg*remaining*awayMultiplier);
+  const future=scoreMatrix(remainingHomeXg,remainingAwayXg,-0.1,10);
+  const finalMatrix=Array.from({length:match.homeScore+11},()=>Array.from({length:match.awayScore+11},()=>0));
+  future.forEach((row,homeGoals)=>row.forEach((probability,awayGoals)=>{finalMatrix[match.homeScore!+homeGoals][match.awayScore!+awayGoals]+=probability;}));
+  const result=summarize(finalMatrix),markets=calculateMarketProbabilities(finalMatrix);
+  const bestMarket=markets.slice().sort((a,b)=>b.probability-a.probability)[0]??null;
+  return {minute,score:{home:match.homeScore,away:match.awayScore},projectedFinal:{home:match.homeScore+remainingHomeXg,away:match.awayScore+remainingAwayXg},probabilities:{home:result.home,draw:result.draw,away:result.away},markets,bestMarket,remainingXg:{home:remainingHomeXg,away:remainingAwayXg},liveXgUsed:Boolean(observed)};
+}
+
 export type ExpectedGoalsEstimate = {homeXg:number;awayXg:number;homeStrength:number;awayStrength:number;homeShare:number};
 function formStrength(form:string):number {
   const valid=form.toUpperCase().replace(/[^WDL]/g,"");
