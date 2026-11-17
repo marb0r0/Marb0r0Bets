@@ -477,18 +477,25 @@ function SportsHub({dateOffset}:{dateOffset:number}){
  const [board,setBoard]=useState<MultiSportBoard|null>(null);
  const [loading,setLoading]=useState(true);
  const [refreshing,setRefreshing]=useState(false);
- const [filter,setFilter]=useState<"all"|"basketball"|"tennis">("all");
+ const [filter,setFilter]=useState<"all"|"basketball"|"tennis"|"handball"|"futsal"|"cs2">("all");
  const refresh=async(force=false)=>{force?setRefreshing(true):setLoading(true);try{setBoard(await loadMultiSportBoard(dateOffset,force));}finally{setLoading(false);setRefreshing(false);}};
  useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(true),60000);return()=>window.clearInterval(timer);},[dateOffset]);
  const events=(board?.events??[]).filter(event=>filter==="all"||event.sport===filter);
  const labelDate=(value:string)=>{const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleString("pt-PT",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"Hora por confirmar";};
  const statusText=board?.status==="available"?"FEEDS ATIVOS":board?.status==="partial"?"FEED PARCIAL":board?.status==="empty"?"SEM EVENTOS":"SEM LIGAÇÃO";
  return <section className="panel multisport-panel">
-  <div className="panel-head"><div><div className="eyebrow">CENTRO MULTIDESPORTIVO</div><h2>Calendário de outras modalidades</h2><p>Resultados e jogos provenientes dos feeds de cada competição. Sem odds ou previsões quando a fonte não as fornece.</p></div><button className="subtle-btn" onClick={()=>void refresh(true)} disabled={refreshing}>{refreshing?"A atualizar…":"Atualizar"}</button></div>
+  <div className="panel-head"><div><div className="eyebrow">CENTRO MULTIDESPORTIVO</div><h2>Calendário de outras modalidades</h2><p>Resultados e jogos reais. Os feeds gratuitos têm limites próprios; não mostramos odds ou previsões sem dados suficientes.</p></div><button className="subtle-btn" onClick={()=>void refresh(true)} disabled={refreshing}>{refreshing?"A atualizar…":"Atualizar"}</button></div>
   <div className="multisport-status"><span className={board?.status==="available"?"status-dot":"status-dot offline"}/><b>{loading?"A carregar calendários…":statusText}</b><span>{board?new Date(board.generatedAt).toLocaleTimeString("pt-PT",{hour:"2-digit",minute:"2-digit"}):""}</span></div>
-  <div className="multisport-filters"><button className={filter==="all"?"active":""} onClick={()=>setFilter("all")}>Todas</button><button className={filter==="basketball"?"active":""} onClick={()=>setFilter("basketball")}>🏀 Basquetebol</button><button className={filter==="tennis"?"active":""} onClick={()=>setFilter("tennis")}>🎾 Ténis</button></div>
-  {loading&&!board?<div className="empty-state">A consultar NBA, WNBA, NCAA, ATP e WTA…</div>:events.length===0?<div className="empty-state">{board?.status==="unavailable"?"Não foi possível obter dados dos fornecedores neste momento.":"Não há jogos ou encontros devolvidos pelos feeds para esta data."}</div>:<div className="multisport-list">{events.map(event=><MultiSportCard key={event.id} event={event} labelDate={labelDate}/>)}</div>}
-  <div className="multisport-coverage"><div className="eyebrow">COBERTURA E PRÓXIMAS INTEGRAÇÕES</div><div className="multisport-coverage-grid">{MULTI_SPORT_FEED_COVERAGE.map(item=><div className="multisport-coverage-item" key={item.sport}><div><b>{item.sport}</b><span className={item.status==="Ligado"?"coverage-on":"coverage-pending"}>{item.status}</span></div><p>{item.competitions.join(" · ")}</p></div>)}</div><p className="multisport-footnote">NBA, WNBA, NCAA, ATP e WTA usam endpoints públicos não oficiais da ESPN, sujeitos a alterações. Andebol, futsal e CS2 só serão ativados quando houver uma fonte de dados válida configurada; não são mostrados eventos simulados.</p></div>
+  <div className="multisport-filters">
+   <button className={filter==="all"?"active":""} onClick={()=>setFilter("all")}>Todas</button>
+   <button className={filter==="basketball"?"active":""} onClick={()=>setFilter("basketball")}>🏀 Basquetebol</button>
+   <button className={filter==="tennis"?"active":""} onClick={()=>setFilter("tennis")}>🎾 Ténis</button>
+   <button className={filter==="handball"?"active":""} onClick={()=>setFilter("handball")}>🤾 Andebol</button>
+   <button className={filter==="futsal"?"active":""} onClick={()=>setFilter("futsal")}>⚽ Futsal</button>
+   <button className={filter==="cs2"?"active":""} onClick={()=>setFilter("cs2")}>🎮 CS2</button>
+  </div>
+  {loading&&!board?<div className="empty-state">A consultar os calendários gratuitos…</div>:events.length===0?<div className="empty-state">{board?.failedCompetitions.some(x=>x.includes("chave gratuita"))?"Falta configurar uma ou mais chaves gratuitas no ambiente da Vercel.":"Não há jogos devolvidos pelos feeds para esta seleção/data."}</div>:<div className="multisport-list">{events.map(event=><MultiSportCard key={event.id} event={event} labelDate={labelDate}/>)}</div>}
+  <div className="multisport-coverage"><div className="eyebrow">FONTES E LIMITES GRATUITOS</div><div className="multisport-coverage-grid">{MULTI_SPORT_FEED_COVERAGE.map(item=><div className="multisport-coverage-item" key={item.sport}><div><b>{item.sport}</b><span className={item.status==="Ligado"?"coverage-on":"coverage-pending"}>{item.status}</span></div><p>{item.competitions.join(" · ")}</p></div>)}</div><p className="multisport-footnote">Basquetebol e ténis: ESPN pública não oficial. Andebol e futsal: SportsAPI, plano grátis (limite conservador de 100 pedidos/dia, cache de 6 horas para calendário e 30 minutos para jogos em direto). CS2: GGScore gratuito (3 pedidos/dia, cache de 12 horas); disponibiliza calendário, não rondas nem resultados em direto. As chaves ficam no servidor e nunca no navegador.</p></div>
  </section>;
 }
 function MultiSportCard({event,labelDate}:{event:MultiSportEvent;labelDate:(value:string)=>string}){
