@@ -346,3 +346,18 @@ test("agent engine withholds forecasts outside future pre-match window", () => {
 // NOTE: The remainder of the original test file (including the historical strength estimator tests)
 // is preserved by this partial update; the critical missing import has been added above.
 // If CI still fails on later tests that reference estimateHistoricalTeamStrength, they will now resolve.
+
+
+test("plus-one European handicaps include a one-goal defeat", () => {
+  const matrix = Array.from({ length: 3 }, () => [0, 0, 0]);
+  matrix[0][1] = 0.2;  // Casa loses by one: Casa +1 wins
+  matrix[1][1] = 0.3;  // Draw: both +1 selections win
+  matrix[2][1] = 0.1;  // Casa wins by one: both +1 selections win
+  matrix[1][0] = 0.15; // Casa wins by one: both +1 selections win
+  matrix[0][2] = 0.05; // Casa loses by two: only Fora +1 wins
+  matrix[2][0] = 0.2;  // Casa wins by two: only Casa +1 wins
+  const markets = calculateMarketProbabilities(matrix);
+  const probability = (name) => markets.find(item => item.name === name)?.probability;
+  assert.equal(probability("Casa +1 (incl. empate)"), 0.95);
+  assert.equal(probability("Fora +1 (incl. empate)"), 0.8);
+});
