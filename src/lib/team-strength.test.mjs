@@ -115,10 +115,10 @@ test("matches historical teams despite case and whitespace variations", () => {
   const varied = history.map(row => ({
     ...row,
     home: row.home === "Casa A" ? "  casa   a " : row.home,
-    away: row.away === "Fora B" ? " FORA\\tB " : row.away
+    away: row.away === "Fora B" ? " FORA\tB " : row.away
   }));
   const result = estimateHistoricalTeamStrength(varied, {
-    ...fixture, home: "CASA\\tA", away: " fora  b "
+    ...fixture, home: "CASA\tA", away: " fora  b "
   });
   assert.equal(result.eligible, true);
   assert.equal(result.homeMatches, 3);
