@@ -44,7 +44,15 @@ const emptyEstimate = (reason: string, leagueMatches = 0, homeMatches = 0, awayM
   homeXg: null, awayXg: null
 });
 
-function teamKey(value: string): string {\n  return value.normalize("NFKC").trim().replace(/\\s+/g, " ").toLocaleLowerCase("en");\n}\n\nfunction leagueKey(value: string): string {\n  return value.normalize("NFKC").trim().toLocaleLowerCase("en");\n}\n\nfunction validResult(row: HistoricalMatchResult): boolean {
+function teamKey(value: string): string {
+  return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en");
+}
+
+function leagueKey(value: string): string {
+  return value.normalize("NFKC").trim().toLocaleLowerCase("en");
+}
+
+function validResult(row: HistoricalMatchResult): boolean {
   return Boolean(row && typeof row.leagueId === "string" && row.leagueId.trim()
     && typeof row.home === "string" && row.home.trim()
     && typeof row.away === "string" && row.away.trim()
