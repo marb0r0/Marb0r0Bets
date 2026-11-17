@@ -53,7 +53,13 @@ export const COMPETITIONS = [
   {id:"ger.2",name:"2. Bundesliga"},{id:"ita.2",name:"Serie B"},{id:"fra.2",name:"Ligue 2"},{id:"bra.2",name:"Brasileirão Série B"},
   {id:"esp.3",name:"Primera Federación"},{id:"usa.usl.1",name:"USL Championship"},
   {id:"uefa.euro",name:"Campeonato Europeu"},{id:"fifa.worldq.conmebol",name:"Qualificação Mundial CONMEBOL"},
-  {id:"concacaf.champions",name:"CONCACAF Champions Cup"},{id:"afc.champions",name:"AFC Champions League Elite"},{id:"caf.champions",name:"CAF Champions League"}
+  {id:"concacaf.champions",name:"CONCACAF Champions Cup"},{id:"afc.champions",name:"AFC Champions League Elite"},{id:"caf.champions",name:"CAF Champions League"},
+  {id:"conmebol.libertadores",name:"Copa Libertadores"},{id:"conmebol.sudamericana",name:"Copa Sudamericana"},{id:"conmebol.recopa",name:"Recopa Sul-Americana"},
+  {id:"caf.nations",name:"Taça das Nações Africanas"},{id:"caf.confed",name:"CAF Confederation Cup"},{id:"afc.cup",name:"AFC Champions League Two"},{id:"afc.asian.cup",name:"Taça Asiática"},
+  {id:"usa.open",name:"US Open Cup"},{id:"usa.nwsl.cup",name:"NWSL Challenge Cup"},{id:"usa.ncaa.m.1",name:"NCAA Soccer Masculino"},{id:"usa.ncaa.w.1",name:"NCAA Soccer Feminino"},
+  {id:"ksa.1",name:"Saudi Pro League"},{id:"nga.1",name:"Nigeria Premier League"},{id:"gha.1",name:"Ghana Premier League"},{id:"per.1",name:"Liga 1 Peru"},{id:"bol.1",name:"Liga Profissional Bolívia"},{id:"ven.1",name:"Primera División Venezuela"},
+  {id:"chn.1",name:"Chinese Super League"},{id:"tha.1",name:"Thai League 1"},{id:"mys.1",name:"Malaysia Super League"},{id:"idn.1",name:"Indonesia Super League"},{id:"sgp.1",name:"Singapore Premier League"},{id:"aus.w.1",name:"A-League Women"},
+  {id:"fifa.cwc",name:"FIFA Club World Cup"},{id:"fifa.world.u20",name:"FIFA U-20 World Cup"},{id:"fifa.world.u17",name:"FIFA U-17 World Cup"},{id:"fifa.friendly",name:"Amigáveis Internacionais"},{id:"fifa.friendly.w",name:"Amigáveis Internacionais Femininos"}
 ] as const;
 type Competition = typeof COMPETITIONS[number];
 type AmericanSide = { close?: { odds?: string }; open?: { odds?: string } };
