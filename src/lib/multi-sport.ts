@@ -95,10 +95,10 @@ export async function loadMultiSportBoard(offset=0,force=false):Promise<MultiSpo
  if(!force&&hit&&hit.expires>Date.now())return hit.board;
  const results=await Promise.all([
   ...COMPETITIONS.map(config=>fetchCompetition(config,date)),
-  fetchProvider("/api/multi-sport?sport=handball&date="+date,"Andebol · SportsAPI"),
-  fetchProvider("/api/multi-sport?sport=futsal&date="+date,"Futsal · SportsAPI"),
+  fetchProvider("/api/multi-sport?sport=handball&date="+date,"Andebol · chave gratuita"),
+  fetchProvider("/api/multi-sport?sport=futsal&date="+date,"Futsal · chave gratuita"),
   fetchProvider("/api/multi-sport-live","Resultados em direto · SportsAPI"),
-  fetchProvider("/api/cs2","CS2 · GGScore")
+  fetchProvider("/api/cs2","CS2 · chave gratuita")
  ]);
  const byId=new Map<string,MultiSportEvent>();
  for(const result of results)for(const event of result.events)byId.set(event.id,event);
