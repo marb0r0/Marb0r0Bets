@@ -12,12 +12,13 @@ import { syncEspnHistoricalResults } from "./lib/historical-sync";
 import { buildHistoricalTeamTable, buildHistoricalPerformanceRankings, buildHistoricalTeamEvolution } from "./lib/historical-team-stats";
 import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, fetchPlayerStatistics, fetchTeamSeasonStatistics, type CompetitionTeam, type CompetitionStanding, type SquadPlayer, type PlayerStatistic, type TeamSeasonMetric } from "./lib/team-data";
 import { loadMultiSportBoard, MULTI_SPORT_FEED_COVERAGE, type MultiSportBoard, type MultiSportEvent } from "./lib/multi-sport";
+import BetPerformance from "./components/BetPerformance";
 
-type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico" | "Competições e Equipas" | "Outras modalidades";
+type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico" | "Desempenho" | "Competições e Equipas" | "Outras modalidades";
 type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
 const nav:{label:Page;icon:any;group:string}[]=[
  {label:"Visão geral",icon:LayoutDashboard,group:"WORKSPACE"},{label:"Centro de decisão",icon:Crosshair,group:"WORKSPACE"},
- {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Competições e Equipas",icon:Trophy,group:"ANÁLISE"},{label:"Outras modalidades",icon:Activity,group:"ANÁLISE"},{label:"Histórico",icon:Database,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
+ {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Competições e Equipas",icon:Trophy,group:"ANÁLISE"},{label:"Outras modalidades",icon:Activity,group:"ANÁLISE"},{label:"Histórico",icon:Database,group:"ANÁLISE"},{label:"Desempenho",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
 ];
 type ForecastRecord={id:string;match:string;league:string;kickoff:string;home:number;draw:number;away:number;result?:"home"|"draw"|"away";capturedAt?:string;modelVersion?:string;markets?:Record<string,{probability:number;outcome?:boolean}>};
 const FORECAST_KEY="marb0ro-bets:forecast-ledger:v1";
@@ -95,6 +96,7 @@ function App(){
     {page==="Competições e Equipas"&&<TeamHub/>}
     {page==="Outras modalidades"&&<SportsHub dateOffset={dateOffset}/>}
     {page==="Histórico"&&<HistoricalDatabase/>}
+    {page==="Desempenho"&&<BetPerformance/>}
     {page==="Backtesting"&&<Backtesting records={forecastRecords}/>}
     {page==="Agentes IA"&&<Agents matches={matches} opportunities={opportunities} status={feedLabel} records={forecastRecords}/> }
    </div>
