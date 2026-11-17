@@ -400,15 +400,16 @@ function MarketDebatePanel({matches}:{matches:MatchView[]}) {
  const verdicts=useMemo(()=>matches.filter(m=>m.phase==="pre").map(runMarketDebate),[matches]);
  if(!verdicts.length)return null;
  const approved=verdicts.filter(v=>v.selection).length;
+ const formatPct=(v:number)=>`${(v*100).toFixed(1)}%`;
  return <div className="inner">
   <div className="panel-head"><div><div className="eyebrow">DEBATE POR MERCADO · 3 PERFIS + JUIZ</div><h2>Conselho de especialistas</h2><p>Três perfis analisam cada mercado, trocam objeções e o juiz exige maioria com voto neutro favorável.</p></div><span className="tag">{approved} SELEÇÕES</span></div>
   <div className="notice"><ShieldCheck size={16}/> 3 agentes por mercado: agressivo, neutro e positivo. A probabilidade base é partilhada e não é artificialmente aumentada por nenhum perfil. Só há seleção com odd verificável superior a 1,40 e EV positivo; mercados sem odds ficam em observação. A redução de 75% para 1% é feita em passos de 1 ponto percentual.</div>
   <div className="match-list">{verdicts.map(v=><article className="match-card" key={"debate-"+v.matchId} style={{padding:14}}>
-   <div className="match-row"><div className="match-teams"><b>{v.match}</b><small>{v.debates.length/33===1?"33 mercados · 99 análises":v.debates.length+" análises"}</small></div><span className="tag">{v.decision.toUpperCase()}</span></div>
+   <div className="match-row"><div className="match-teams"><b>{v.match}</b><small>{v.debates.length} mercados · {v.debates.length*3} especialistas</small></div><span className="tag">{v.decision.toUpperCase()}</span></div>
    <p>{v.reason}</p>
-   {v.selection&&<p><b>Escolha do juiz:</b> {v.selection.market} · {pct(v.selection.probability)} · odd {v.selection.odds.toFixed(2)} · EV {pct(v.selection.expectedValue)} · limiar {pct(v.selection.threshold)}.</p>}
-   <details><summary>Ver debate completo dos especialistas</summary><div className="agent-output">{v.debates.filter(d=>d.odds!==null||d.market==="1"||d.market==="X"||d.market==="2").map(d=><div key={d.market+"-"+d.judgeDecision} style={{padding:"9px 0",borderTop:"1px solid var(--border, #2b3440)"}}>
-    <b>{d.market}</b> · {pct(d.probability)} · {d.odds===null?"sem odds verificadas":"odd "+d.odds.toFixed(2)} · Juiz: {d.judgeDecision}
+   {v.selection&&<p><b>Escolha do juiz:</b> {v.selection.market} · {formatPct(v.selection.probability)} · odd {v.selection.odds.toFixed(2)} · EV {formatPct(v.selection.expectedValue)} · limiar {formatPct(v.selection.threshold)}.</p>}
+   <details><summary>Ver debate completo dos especialistas</summary><div className="agent-output">{v.debates.map(d=><div key={d.market+"-"+d.judgeDecision} style={{padding:"9px 0",borderTop:"1px solid var(--border, #2b3440)"}}>
+    <b>{d.market}</b> · {formatPct(d.probability)} · {d.odds===null?"sem odds verificadas":"odd "+d.odds.toFixed(2)} · Juiz: {d.judgeDecision}
     {d.agents.map(a=><p key={a.stance}><b>{a.name}</b> — {a.vote.toUpperCase()} · {a.argument}<br/><small>Interação: {a.challenge}</small></p>)}
     <small>{d.judgeReason}</small>
    </div>)}</div></details>
