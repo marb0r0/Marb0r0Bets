@@ -44,11 +44,11 @@ const emptyEstimate = (reason: string, leagueMatches = 0, homeMatches = 0, awayM
   homeXg: null, awayXg: null
 });
 
-function validResult(row: HistoricalMatchResult): boolean {
+function teamKey(value: string): string {\n  return value.normalize("NFKC").trim().replace(/\\s+/g, " ").toLocaleLowerCase("en");\n}\n\nfunction leagueKey(value: string): string {\n  return value.normalize("NFKC").trim().toLocaleLowerCase("en");\n}\n\nfunction validResult(row: HistoricalMatchResult): boolean {
   return Boolean(row && typeof row.leagueId === "string" && row.leagueId.trim()
     && typeof row.home === "string" && row.home.trim()
     && typeof row.away === "string" && row.away.trim()
-    && row.home !== row.away
+    && teamKey(row.home) !== teamKey(row.away)
     && Number.isFinite(Date.parse(row.kickoff))
     && Number.isInteger(row.homeGoals) && row.homeGoals >= 0 && row.homeGoals <= 30
     && Number.isInteger(row.awayGoals) && row.awayGoals >= 0 && row.awayGoals <= 30);
@@ -82,12 +82,12 @@ export function estimateHistoricalTeamStrength(
   }
   const fixtureTime = Date.parse(fixture.kickoff);
   if (!fixture || !fixture.leagueId?.trim() || !fixture.home?.trim() || !fixture.away?.trim()
-    || fixture.home === fixture.away || !Number.isFinite(fixtureTime)) {
+    || teamKey(fixture.home) === teamKey(fixture.away) || !Number.isFinite(fixtureTime)) {
     return emptyEstimate("Jogo de referência inválido.");
   }
 
   const past = records.filter(validResult)
-    .filter(row => row.leagueId === fixture.leagueId && Date.parse(row.kickoff) < fixtureTime)
+    .filter(row => leagueKey(row.leagueId) === leagueKey(fixture.leagueId) && Date.parse(row.kickoff) < fixtureTime)
     .sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff));
   const leagueMatches = past.length;
   if (leagueMatches < minLeagueMatches) {
@@ -113,11 +113,11 @@ export function estimateHistoricalTeamStrength(
 
   const teamCounts = new Map<string, number>();
   for (const { row } of weighted) {
-    teamCounts.set(row.home, (teamCounts.get(row.home) ?? 0) + 1);
-    teamCounts.set(row.away, (teamCounts.get(row.away) ?? 0) + 1);
+    teamCounts.set(teamKey(row.home), (teamCounts.get(teamKey(row.home)) ?? 0) + 1);
+    teamCounts.set(teamKey(row.away), (teamCounts.get(teamKey(row.away)) ?? 0) + 1);
   }
-  const homeMatches = Math.min(teamCounts.get(fixture.home) ?? 0, maxTeamMatches);
-  const awayMatches = Math.min(teamCounts.get(fixture.away) ?? 0, maxTeamMatches);
+  const homeMatches = Math.min(teamCounts.get(teamKey(fixture.home)) ?? 0, maxTeamMatches);
+  const awayMatches = Math.min(teamCounts.get(teamKey(fixture.away)) ?? 0, maxTeamMatches);
   if (homeMatches < minTeamMatches || awayMatches < minTeamMatches) {
     return emptyEstimate("Histórico individual das equipas insuficiente.", leagueMatches, homeMatches, awayMatches);
   }
@@ -148,18 +148,18 @@ export function estimateHistoricalTeamStrength(
       awayDefenceGradient.set(team, 0);
     }
     for (const { row, weight } of weighted) {
-      const homeAttack = homeAttacks.get(row.home) ?? 0;
-      const awayDefence = awayDefences.get(row.away) ?? 0;
-      const awayAttack = awayAttacks.get(row.away) ?? 0;
-      const homeDefence = homeDefences.get(row.home) ?? 0;
+      const homeAttack = homeAttacks.get(teamKey(row.home)) ?? 0;
+      const awayDefence = awayDefences.get(teamKey(row.away)) ?? 0;
+      const awayAttack = awayAttacks.get(teamKey(row.away)) ?? 0;
+      const homeDefence = homeDefences.get(teamKey(row.home)) ?? 0;
       const expectedHome = leagueHomeAverage * Math.exp(Math.max(-2, Math.min(2, homeAttack + awayDefence)));
       const expectedAway = leagueAwayAverage * Math.exp(Math.max(-2, Math.min(2, awayAttack + homeDefence)));
       const homeError = (expectedHome - row.homeGoals) * weight / weightTotal;
       const awayError = (expectedAway - row.awayGoals) * weight / weightTotal;
-      homeAttackGradient.set(row.home, (homeAttackGradient.get(row.home) ?? 0) + homeError);
-      awayDefenceGradient.set(row.away, (awayDefenceGradient.get(row.away) ?? 0) + homeError);
-      awayAttackGradient.set(row.away, (awayAttackGradient.get(row.away) ?? 0) + awayError);
-      homeDefenceGradient.set(row.home, (homeDefenceGradient.get(row.home) ?? 0) + awayError);
+      homeAttackGradient.set(teamKey(row.home), (homeAttackGradient.get(teamKey(row.home)) ?? 0) + homeError);
+      awayDefenceGradient.set(teamKey(row.away), (awayDefenceGradient.get(teamKey(row.away)) ?? 0) + homeError);
+      awayAttackGradient.set(teamKey(row.away), (awayAttackGradient.get(teamKey(row.away)) ?? 0) + awayError);
+      homeDefenceGradient.set(teamKey(row.home), (homeDefenceGradient.get(teamKey(row.home)) ?? 0) + awayError);
     }
     for (const team of teamCounts.keys()) {
       const ha = homeAttacks.get(team) ?? 0;
@@ -173,10 +173,10 @@ export function estimateHistoricalTeamStrength(
     }
   }
 
-  const homeAttack = Math.exp(homeAttacks.get(fixture.home) ?? 0);
-  const homeDefence = Math.exp(homeDefences.get(fixture.home) ?? 0);
-  const awayAttack = Math.exp(awayAttacks.get(fixture.away) ?? 0);
-  const awayDefence = Math.exp(awayDefences.get(fixture.away) ?? 0);
+  const homeAttack = Math.exp(homeAttacks.get(teamKey(fixture.home)) ?? 0);
+  const homeDefence = Math.exp(homeDefences.get(teamKey(fixture.home)) ?? 0);
+  const awayAttack = Math.exp(awayAttacks.get(teamKey(fixture.away)) ?? 0);
+  const awayDefence = Math.exp(awayDefences.get(teamKey(fixture.away)) ?? 0);
   const homeXg = leagueHomeAverage * homeAttack * awayDefence;
   const awayXg = leagueAwayAverage * awayAttack * homeDefence;
 
