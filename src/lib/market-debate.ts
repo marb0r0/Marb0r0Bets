@@ -54,7 +54,8 @@ function debateMarket(match:MatchView,market:MarketProbability,judgeThreshold:nu
  const approvals=agents.filter(a=>a.vote==="aprovar").length;
  const consensus=approvals>=2&&agents[1].vote==="aprovar";
  let judgeDecision:MarketDebate["judgeDecision"],judgeReason:string;
- if(!dataEligible){judgeDecision="dados insuficientes";judgeReason="O juiz bloqueia a seleção: forma recente ou histórico elegível insuficiente.";}\n else if(odds===null){judgeDecision="sem odds verificadas";judgeReason="O juiz bloqueia a seleção porque não recebeu odds verificadas para este mercado.";}
+ if(!dataEligible){judgeDecision="dados insuficientes";judgeReason="O juiz bloqueia a seleção: forma recente ou histórico elegível insuficiente.";}
+ else if(odds===null){judgeDecision="sem odds verificadas";judgeReason="O juiz bloqueia a seleção porque não recebeu odds verificadas para este mercado.";}
  else if(odds<=1.4||ev===null||ev<=0){judgeDecision="valor insuficiente";judgeReason="Odd deve ser superior a 1,40 e o valor esperado tem de ser positivo.";}
  else if(!consensus){judgeDecision="sem consenso";judgeReason=`${approvals}/3 agentes aprovam; o juiz exige pelo menos dois votos favoráveis, incluindo o neutro.`;}
  else if(market.probability<judgeThreshold){judgeDecision="abaixo do limiar";judgeReason=`Consenso presente, mas a probabilidade ${pct(market.probability)} está abaixo do limiar atual ${pct(judgeThreshold)}.`;}
