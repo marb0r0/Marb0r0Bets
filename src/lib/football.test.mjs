@@ -358,6 +358,6 @@ test("plus-one European handicaps include a one-goal defeat", () => {
   matrix[2][0] = 0.2;  // Casa wins by two: only Casa +1 wins
   const markets = calculateMarketProbabilities(matrix);
   const probability = (name) => markets.find(item => item.name === name)?.probability;
-  assert.equal(probability("Casa +1 (incl. empate)"), 0.95);
-  assert.equal(probability("Fora +1 (incl. empate)"), 0.8);
+  assert.ok(Math.abs(probability("Casa +1 (incl. empate)") - 0.95) < 1e-10);
+  assert.ok(Math.abs(probability("Fora +1 (incl. empate)") - 0.8) < 1e-10);
 });
