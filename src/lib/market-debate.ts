@@ -62,11 +62,11 @@ export function runMarketDebate(match:MatchView):MatchMarketVerdict {
  const eligible=match.phase==="pre"&&Number.isFinite(Date.parse(match.kickoff))&&Date.parse(match.kickoff)>Date.now();
  const markets=(match.markets??[]).filter(m=>Number.isFinite(m.probability)&&m.probability>=0&&m.probability<=1);
  if(!eligible)return {matchId:match.id,match:`${match.home} vs ${match.away}`,debates:markets.map(m=>debateMarket(match,m,.75)),selection:null,decision:"sem aposta",reason:"Debate automático disponível apenas para jogos pré-match com dados atuais; mercados live exigem probabilidades e odds live."};
- const debates:MarketDebate[]=[];
+ let debates:MarketDebate[]=markets.map(m=>debateMarket(match,m,.75));
  let selected:MatchMarketVerdict["selection"]=null;
  for(let threshold=.75;threshold>=.009;threshold=Math.round((threshold-.01)*100)/100){
   const round=markets.map(m=>debateMarket(match,m,threshold));
-  debates.push(...round);
+  debates=round;
   const candidates=round.filter(d=>d.judgeDecision==="selecionada"&&d.odds!==null&&d.expectedValue!==null);
   if(candidates.length){
    candidates.sort((a,b)=>b.approvals-a.approvals||b.expectedValue!-a.expectedValue!||b.probability-a.probability);
@@ -75,7 +75,6 @@ export function runMarketDebate(match:MatchView):MatchMarketVerdict {
    break;
   }
  }
- const latest=debates.slice(-markets.length);
  const reason=selected
   ? `Juiz selecionou ${selected.market}: ${selected.consensus}/3 votos, probabilidade ${pct(selected.probability)}, odd ${selected.odds.toFixed(2)}, EV ${pct(selected.expectedValue)}. Limiar aplicado: ${pct(selected.threshold)}.`
   : "Nenhum mercado reuniu simultaneamente consenso (incluindo o neutro), odd superior a 1,40 e valor esperado positivo ao longo dos limiares de 75% a 1%. Não apostar.";
