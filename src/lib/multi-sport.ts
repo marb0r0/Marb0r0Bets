@@ -75,7 +75,7 @@ export function normalizeCs2Upcoming(input:unknown):MultiSportEvent[]{
 }
 async function fetchCompetition(config:CompetitionConfig,date:string):Promise<ProviderResult>{
  try{
-  const response=await fetch("https://site.api.espn.com/apis/site/v2/sports/"+config.sport+"/"+config.slug+"/scoreboard?dates="+date,{headers:{accept:"application/json"},signal:AbortSignal.timeout(9000)});
+  const response=await fetch("https://site.api.espn.com/apis/site/v2/sports/"+config.sport+"/"+config.slug+"/scoreboard?dates="+date.replace(/-/g,""),{headers:{accept:"application/json"},signal:AbortSignal.timeout(9000)});
   if(!response.ok)return {events:[],ok:false,name:config.name};
   const payload=await response.json() as Payload;
   return {events:(payload.events??[]).map(event=>mapEvent(event,config)).filter((event):event is MultiSportEvent=>Boolean(event)),ok:true,name:config.name};
@@ -97,7 +97,7 @@ export async function loadMultiSportBoard(offset=0,force=false):Promise<MultiSpo
   ...COMPETITIONS.map(config=>fetchCompetition(config,date)),
   fetchProvider("/api/multi-sport?sport=handball&date="+date,"Andebol · chave gratuita"),
   fetchProvider("/api/multi-sport?sport=futsal&date="+date,"Futsal · chave gratuita"),
-  fetchProvider("/api/multi-sport-live","Resultados em direto · SportsAPI"),
+  fetchProvider("/api/multi-sport-live","Resultados em direto · chave gratuita"),
   fetchProvider("/api/cs2","CS2 · chave gratuita")
  ]);
  const byId=new Map<string,MultiSportEvent>();
