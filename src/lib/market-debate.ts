@@ -9,7 +9,7 @@ export type MarketDebateAgent = {
 export type MarketDebate = {
   market:string; group:string; probability:number; odds:number|null;
   agents:[MarketDebateAgent,MarketDebateAgent,MarketDebateAgent];
-  approvals:number; consensus:boolean; judgeDecision:"selecionada"|"sem consenso"|"sem odds verificadas"|"valor insuficiente"|"abaixo do limiar";
+  approvals:number; consensus:boolean; judgeDecision:"selecionada"|"sem consenso"|"sem odds verificadas"|"valor insuficiente"|"abaixo do limiar"|"dados insuficientes";
   judgeReason:string; thresholdUsed:number|null; expectedValue:number|null;
 };
 export type MatchMarketVerdict = {
@@ -29,15 +29,18 @@ function oddsFor(match:MatchView,market:MarketProbability):number|null {
  const key=MARKET_ODDS[market.name];if(!key)return null;
  const value=match.odds?.[key];return value&&Number.isFinite(value)&&value>1?value:null;
 }
-function debateMarket(match:MatchView,market:MarketProbability,judgeThreshold:number):MarketDebate {
+function debateMarket(match:MatchView,market:MarketProbability,judgeThreshold:number,dataEligible=true):MarketDebate {
  const odds=oddsFor(match,market),ev=odds===null?null:market.probability*odds-1;
  const agents=STANCES.map(profile=>{
   const threshold=Math.max(.01,judgeThreshold+profile.offset);
   let vote:AgentVote="observar";
-  if(odds===null)vote="observar";
+  if(!dataEligible)vote="observar";
+  else if(odds===null)vote="observar";
   else if(odds<=1.4||ev===null||ev<=0)vote="rejeitar";
   else if(market.probability>=threshold)vote="aprovar";
-  const argument=odds===null
+  const argument=!dataEligible
+   ? "Dados de equipa insuficientes para validar o prognóstico; voto suspenso."
+   : odds===null
    ? "Probabilidade calculada, mas não existe odd atual verificável para este mercado."
    : odds<=1.4?"Odd não ultrapassa estritamente 1,40."
    : ev!==null&&ev<=0?"O retorno esperado é nulo ou negativo ao preço observado."
@@ -51,7 +54,7 @@ function debateMarket(match:MatchView,market:MarketProbability,judgeThreshold:nu
  const approvals=agents.filter(a=>a.vote==="aprovar").length;
  const consensus=approvals>=2&&agents[1].vote==="aprovar";
  let judgeDecision:MarketDebate["judgeDecision"],judgeReason:string;
- if(odds===null){judgeDecision="sem odds verificadas";judgeReason="O juiz bloqueia a seleção porque não recebeu odds verificadas para este mercado.";}
+ if(!dataEligible){judgeDecision="dados insuficientes";judgeReason="O juiz bloqueia a seleção: forma recente ou histórico elegível insuficiente.";}\n else if(odds===null){judgeDecision="sem odds verificadas";judgeReason="O juiz bloqueia a seleção porque não recebeu odds verificadas para este mercado.";}
  else if(odds<=1.4||ev===null||ev<=0){judgeDecision="valor insuficiente";judgeReason="Odd deve ser superior a 1,40 e o valor esperado tem de ser positivo.";}
  else if(!consensus){judgeDecision="sem consenso";judgeReason=`${approvals}/3 agentes aprovam; o juiz exige pelo menos dois votos favoráveis, incluindo o neutro.`;}
  else if(market.probability<judgeThreshold){judgeDecision="abaixo do limiar";judgeReason=`Consenso presente, mas a probabilidade ${pct(market.probability)} está abaixo do limiar atual ${pct(judgeThreshold)}.`;}
@@ -59,9 +62,13 @@ function debateMarket(match:MatchView,market:MarketProbability,judgeThreshold:nu
  return {market:market.name,group:market.group,probability:market.probability,odds,agents,approvals,consensus,judgeDecision,judgeReason,thresholdUsed:judgeDecision==="selecionada"?judgeThreshold:null,expectedValue:ev};
 }
 export function runMarketDebate(match:MatchView):MatchMarketVerdict {
- const eligible=match.phase==="pre"&&Number.isFinite(Date.parse(match.kickoff))&&Date.parse(match.kickoff)>Date.now();
+ const formEligible=match.formHome.replace(/[^WDL]/gi,"").length>=3&&match.formAway.replace(/[^WDL]/gi,"").length>=3;
+ const historyEligible=match.modelSource==="historical-strength"&&match.historicalMatches>=8;
+ const distribution=[match.modelRaw.home,match.modelRaw.draw,match.modelRaw.away];
+ const distributionValid=distribution.every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&Math.abs(distribution.reduce((a,b)=>a+b,0)-1)<=.02;
+ const eligible=match.phase==="pre"&&Number.isFinite(Date.parse(match.kickoff))&&Date.parse(match.kickoff)>Date.now()&&(formEligible||historyEligible)&&distributionValid;
  const markets=(match.markets??[]).filter(m=>Number.isFinite(m.probability)&&m.probability>=0&&m.probability<=1);
- if(!eligible)return {matchId:match.id,match:`${match.home} vs ${match.away}`,debates:markets.map(m=>debateMarket(match,m,.75)),selection:null,decision:"sem aposta",reason:"Debate automático disponível apenas para jogos pré-match com dados atuais; mercados live exigem probabilidades e odds live."};
+ if(!eligible)return {matchId:match.id,match:`${match.home} vs ${match.away}`,debates:markets.map(m=>debateMarket(match,m,.75,false)),selection:null,decision:"sem aposta",reason:match.phase!=="pre"?"Debate automático de aposta disponível apenas para jogos pré-match; mercados live exigem probabilidades e odds live.":"O juiz suspendeu a decisão por falta de forma recente suficiente, histórico elegível ou distribuição 1X2 válida."};
  let debates:MarketDebate[]=markets.map(m=>debateMarket(match,m,.75));
  let selected:MatchMarketVerdict["selection"]=null;
  for(let threshold=.75;threshold>=.009;threshold=Math.round((threshold-.01)*100)/100){
