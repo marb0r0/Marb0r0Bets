@@ -28,6 +28,17 @@ test("live forecast conditions final probabilities on current score and clock",(
   assert.ok(result.bestMarket);
 });
 
+test("uses published live xG to adjust remaining goal intensity",()=>{
+  const base=calculateLiveForecast(match());
+  const adjusted=calculateLiveForecast(match(),[
+    {name:"Expected Goals",home:"2.0",away:"0.2",category:"Golos esperados (xG)"}
+  ]);
+  assert.ok(base&&adjusted);
+  assert.equal(adjusted.liveXgUsed,true);
+  assert.ok(adjusted.remainingXg.home>base.remainingXg.home);
+  assert.ok(adjusted.remainingXg.away<base.remainingXg.away);
+});
+
 test("at the end of regulation, projection preserves the current score",()=>{
   const result=calculateLiveForecast(match({detail:"90+5'",homeScore:2,awayScore:1}));
   assert.ok(result);
