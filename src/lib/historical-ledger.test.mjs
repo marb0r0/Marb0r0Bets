@@ -82,3 +82,19 @@ test("legacy malformed storage fails closed without crashing", () => {
   storage.setItem(HISTORICAL_RESULTS_KEY, "not-json");
   assert.deepEqual(loadHistoricalResults(storage), []);
 });
+
+
+test("normalizes repeated spaces and tabs before deduplicating teams and fixture IDs", () => {
+  const normalized = validateHistoricalResult({
+    ...rows[0], home: "  Porto   Futebol\tClube  ", away: " Braga  "
+  });
+  assert.ok(normalized);
+  assert.equal(normalized.home, "Porto Futebol Clube");
+  assert.equal(normalized.away, "Braga");
+  const merged = normalizeHistoricalResults([
+    rows[0],
+    { ...rows[0], home: "  Porto  ", away: "Braga\t" }
+  ]);
+  assert.equal(merged.results.length, 1);
+  assert.equal(merged.duplicates, 1);
+});
