@@ -105,7 +105,7 @@ export function calculateMarketProbabilities(matrix:number[][]):MarketProbabilit
     if(h>=1)homeOver05+=p;if(h>=2)homeOver15+=p;if(a>=1)awayOver05+=p;if(a>=2)awayOver15+=p;
     if(a===0)homeClean+=p;if(h===0)awayClean+=p;
     if(h>a&&a===0)homeWinNil+=p;if(a>h&&h===0)awayWinNil+=p;
-    if(h-a>=2)homeMinus1+=p;if(a-h>=0)awayPlus1+=p;if(h-a>=0)homePlus1+=p;if(a-h>=2)awayMinus1+=p;
+    if(h-a>=2)homeMinus1+=p;if(a-h>=-1)awayPlus1+=p;if(h-a>=-1)homePlus1+=p;if(a-h>=2)awayMinus1+=p;
     if(total<=1)zeroToOne+=p;else if(total<=3)twoToThree+=p;else fourPlus+=p;
   }));
   const rows:[string,number,string][]=[
