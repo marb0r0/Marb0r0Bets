@@ -2,7 +2,7 @@ export type SupervisorMarketMetric = {market:string;observations:number;brier:nu
 export type SupervisorInput = {
  match:string; forecast:{home:number;draw:number;away:number}|null;
  marketFair?:{home:number;draw:number;away:number}|null; dataQuality:string[];
- marketMetrics:SupervisorMarketMetric[]; degradedMarkets?:string[]; minimumSample?:number;
+ marketMetrics:SupervisorMarketMetric[]; degradedMarkets?:string[]; minimumSample?:number; maximumBrier?:number; maximumLogLoss?:number;
 };
 export type SupervisorResult = {
  decision:"abster"|"observar"|"acompanhar"; reason:string;
@@ -16,14 +16,22 @@ const valid=(p:SupervisorInput["forecast"]):p is {home:number;draw:number;away:n
 const pick=(p:{home:number;draw:number;away:number}):[string,number]=>{const rows:[string,number][]=[["Casa",p.home],["Empate",p.draw],["Fora",p.away]];rows.sort((a,b)=>b[1]-a[1]);return rows[0];};
 export function superviseForecast(input:SupervisorInput):SupervisorResult {
  const minimum=input.minimumSample??30;
+ const maximumBrier=input.maximumBrier??0.20;
+ const maximumLogLoss=input.maximumLogLoss??0.65;
  if(!Number.isInteger(minimum)||minimum<1)throw new RangeError("Amostra mínima inválida.");
+ if(!Number.isFinite(maximumBrier)||maximumBrier<0)throw new RangeError("Limite Brier inválido.");
+ if(!Number.isFinite(maximumLogLoss)||maximumLogLoss<0)throw new RangeError("Limite Log Loss inválido.");
  const forecast=valid(input.forecast),marketFair=valid(input.marketFair??null);
  const modelPick=forecast?pick(input.forecast!)[0]:null,marketPick=marketFair?pick(input.marketFair!)[0]:null;
  const disagreement=Boolean(modelPick&&marketPick&&modelPick!==marketPick);
  const disagreementGap=disagreement?Math.max(Math.abs(input.forecast!.home-input.marketFair!.home),Math.abs(input.forecast!.draw-input.marketFair!.draw),Math.abs(input.forecast!.away-input.marketFair!.away)):null;
  const degradedMarkets=[...new Set(input.degradedMarkets??[])];
  const eligible=input.marketMetrics.filter(x=>!degradedMarkets.includes(x.market)&&x.eligible&&x.observations>=minimum&&x.brier!==null&&Number.isFinite(x.brier));
- const reliableMarkets=eligible.filter(x=>x.brier!<=0.20).map(x=>({market:x.market,observations:x.observations,brier:x.brier!,logLoss:x.logLoss}));
+ // A market is trusted only when both proper scoring rules are present and
+ // within limits. Missing Log Loss must never be treated as a reliable result.
+ const reliableMarkets=eligible.filter(x=>
+  x.brier!<=maximumBrier&&typeof x.logLoss==="number"&&Number.isFinite(x.logLoss)&&x.logLoss>=0&&x.logLoss<=maximumLogLoss
+ ).map(x=>({market:x.market,observations:x.observations,brier:x.brier!,logLoss:x.logLoss!}));
  const insufficientMarkets=input.marketMetrics.filter(x=>!x.eligible||x.observations<minimum).map(x=>x.market);
  if(!forecast)return{decision:"abster",reason:"Distribuição 1X2 ausente, inválida ou não normalizada.",confidence:"baixa",modelPick:null,marketPick,disagreement:false,disagreementGap:null,reliableMarkets,insufficientMarkets,degradedMarkets};
  const blockingQuality=input.dataQuality.filter(reason=>!reason.toLowerCase().includes("odds"));
