@@ -73,9 +73,9 @@ export default function DecisionScanner({ matches, records, board }: Props) {
     </div>
     <div className="table-wrap">
       <table>
-        <thead><tr><th>MERCADO</th><th>AMOSTRA</th><th>ACERTO</th><th>ODD MÉDIA</th><th>ROI FLAT</th><th>ESTADO</th></tr></thead>
+        <thead><tr><th>MERCADO</th><th>AMOSTRA</th><th>ACERTO</th><th>LIMITE INF. 95%</th><th>ODD MÉDIA</th><th>ROI FLAT</th><th>ESTADO</th></tr></thead>
         <tbody>{history.map(row => <tr key={row.market}>
-          <td>{marketName(row.market)}</td><td>{row.observations}</td><td>{percent(row.hitRate)}</td>
+          <td>{marketName(row.market)}</td><td>{row.observations}</td><td>{percent(row.hitRate)}</td><td>{percent(row.wilsonLower)}</td>
           <td>{row.averageOdds === null ? "—" : row.averageOdds.toFixed(2)}</td>
           <td>{percent(row.roi)}</td>
           <td>{row.eligible ? row.roi !== null && row.roi > 0 ? "ROI histórico positivo" : "ROI histórico não positivo" : "A acumular amostra"}</td>
@@ -87,15 +87,15 @@ export default function DecisionScanner({ matches, records, board }: Props) {
     </div>
     <div className="table-wrap">
       <table>
-        <thead><tr><th>LIGA</th><th>MERCADO</th><th>AMOSTRA</th><th>ACERTO</th><th>ODD MÉDIA</th><th>ROI FLAT</th><th>ESTADO</th></tr></thead>
+        <thead><tr><th>LIGA</th><th>MERCADO</th><th>AMOSTRA</th><th>ACERTO</th><th>LIMITE INF. 95%</th><th>ODD MÉDIA</th><th>ROI FLAT</th><th>ESTADO</th></tr></thead>
         <tbody>{leagueHistory.map(row => <tr key={row.league + ":" + row.market}>
           <td><b>{row.league}</b></td><td>{marketName(row.market)}</td><td>{row.observations}</td>
-          <td>{percent(row.hitRate)}</td><td>{row.averageOdds === null ? "—" : row.averageOdds.toFixed(2)}</td>
+          <td>{percent(row.hitRate)}</td><td>{percent(row.wilsonLower)}</td><td>{row.averageOdds === null ? "—" : row.averageOdds.toFixed(2)}</td>
           <td>{percent(row.roi)}</td><td>{row.eligible ? row.roi !== null && row.roi > 0 ? "ROI histórico positivo" : "ROI histórico não positivo" : "A acumular amostra"}</td>
         </tr>)}</tbody>
       </table>
       {!leagueHistory.length && <div className="empty">Ainda não existem resultados liquidados com odds capturadas e liga identificada.</div>}
     </div>
-    <div className="notice"><ShieldCheck size={16}/> As previsões antigas sem odds capturadas não entram no ROI. Os resultados por liga não alteram automaticamente as probabilidades do modelo.</div>
+    <div className="notice"><ShieldCheck size={16}/> O limite inferior de 95% usa o intervalo de Wilson para mostrar uma estimativa conservadora da taxa de acerto. Não é um intervalo de confiança do ROI nem garante rentabilidade. As previsões antigas sem odds capturadas não entram no ROI; os resultados por liga não alteram automaticamente as probabilidades do modelo.</div>
   </section>;
 }
