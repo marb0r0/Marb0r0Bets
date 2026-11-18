@@ -16,3 +16,18 @@ test("degraded markets are excluded from trusted markets and lower confidence",(
  assert.deepEqual(r.reliableMarkets,[]);
  assert.deepEqual(r.degradedMarkets,["Over 2,5"]);
 });
+
+test("does not trust a market when Log Loss is poor despite acceptable Brier",()=>{
+ const r=superviseForecast({match:"A vs B",forecast:{home:.5,draw:.3,away:.2},dataQuality:[],marketMetrics:[{market:"BTTS",observations:40,brier:.18,logLoss:.9,eligible:true}]});
+ assert.equal(r.decision,"observar");
+ assert.deepEqual(r.reliableMarkets,[]);
+});
+test("does not trust a market when Log Loss is missing",()=>{
+ const r=superviseForecast({match:"A vs B",forecast:{home:.5,draw:.3,away:.2},dataQuality:[],marketMetrics:[{market:"BTTS",observations:40,brier:.18,logLoss:null,eligible:true}]});
+ assert.equal(r.decision,"observar");
+ assert.deepEqual(r.reliableMarkets,[]);
+});
+test("validates configurable quality limits",()=>{
+ assert.throws(()=>superviseForecast({match:"A vs B",forecast:null,dataQuality:[],marketMetrics:metrics,maximumBrier:-.1}),RangeError);
+ assert.throws(()=>superviseForecast({match:"A vs B",forecast:null,dataQuality:[],marketMetrics:metrics,maximumLogLoss:NaN}),RangeError);
+});
