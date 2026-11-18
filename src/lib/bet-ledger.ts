@@ -18,6 +18,12 @@ export type BetRecord = {
   stake: number;
   status: BetStatus;
   settledAt?: string;
+  /** Grau tipster no momento da captura (A+, A, B, C) */
+  grade?: "A+" | "A" | "B" | "C";
+  /** Odd de fecho (closing line) quando disponível */
+  closingOdds?: number;
+  /** Closing Line Value = capturedOdds / closingOdds − 1 */
+  clv?: number;
 };
 export type BetMetrics = {
   total: number;
@@ -34,6 +40,9 @@ export type BetMetrics = {
   expectedProfitAtCapture: number;
   maxDrawdown: number;
   sampleSufficient: boolean;
+  /** CLV médio quando houver registos com closing line */
+  averageClv: number | null;
+  positiveClvRate: number | null;
 };
 
 export interface BetStorage {
@@ -57,10 +66,29 @@ export function validateBetRecord(value: unknown): BetRecord | null {
     || !["pending", "won", "lost", "void"].includes(String(r.status))) return null;
   if (r.settledAt !== undefined && (typeof r.settledAt !== "string" || !Number.isFinite(Date.parse(r.settledAt)))) return null;
   if ((r.status === "pending") === (r.settledAt !== undefined)) return null;
-  return { id:r.id.trim(), matchId:r.matchId.trim(), match:r.match.trim(), league:r.league.trim(),
-    market:r.market.trim(), selection:r.selection.trim(), kickoff:new Date(r.kickoff as string).toISOString(),
-    capturedAt:new Date(r.capturedAt as string).toISOString(), probability:r.probability, odds:r.odds,
-    stake:r.stake, status:r.status as BetStatus, ...(r.settledAt ? {settledAt:new Date(r.settledAt as string).toISOString()} : {}) };
+  const grade = r.grade === "A+" || r.grade === "A" || r.grade === "B" || r.grade === "C" ? r.grade : undefined;
+  const closingOdds = finite(r.closingOdds) && r.closingOdds > 1 && r.closingOdds <= 1000 ? r.closingOdds : undefined;
+  let clv: number | undefined;
+  if (finite(r.clv)) clv = r.clv;
+  else if (closingOdds !== undefined) clv = r.odds as number / closingOdds - 1;
+  return {
+    id: r.id.trim(),
+    matchId: r.matchId.trim(),
+    match: r.match.trim(),
+    league: r.league.trim(),
+    market: r.market.trim(),
+    selection: r.selection.trim(),
+    kickoff: new Date(r.kickoff as string).toISOString(),
+    capturedAt: new Date(r.capturedAt as string).toISOString(),
+    probability: r.probability as number,
+    odds: r.odds as number,
+    stake: r.stake as number,
+    status: r.status as BetStatus,
+    ...(r.settledAt ? { settledAt: new Date(r.settledAt as string).toISOString() } : {}),
+    ...(grade ? { grade } : {}),
+    ...(closingOdds !== undefined ? { closingOdds } : {}),
+    ...(clv !== undefined ? { clv } : {}),
+  };
 }
 
 export function loadBetLedger(storage: BetStorage): BetRecord[] {
@@ -102,6 +130,23 @@ export function settleBet(storage: BetStorage, id: string, result: Exclude<BetSt
   return saveBetLedger(storage, updated);
 }
 
+/** Atualiza a closing line e calcula CLV para um registo pendente ou liquidado. */
+export function attachClosingOdds(storage: BetStorage, id: string, closingOdds: number): BetRecord[] {
+  if (!finite(closingOdds) || closingOdds <= 1 || closingOdds > 1000) {
+    throw new TypeError("Closing odds inválidas.");
+  }
+  const records = loadBetLedger(storage);
+  let found = false;
+  const updated = records.map(r => {
+    if (r.id !== id) return r;
+    found = true;
+    const clv = r.odds / closingOdds - 1;
+    return { ...r, closingOdds, clv };
+  });
+  if (!found) throw new Error("Prognóstico não encontrado.");
+  return saveBetLedger(storage, updated);
+}
+
 export function calculateBetMetrics(records: BetRecord[]): BetMetrics {
   const settled = records.filter(r => r.status !== "pending");
   const active = settled.filter(r => r.status !== "void");
@@ -116,13 +161,17 @@ export function calculateBetMetrics(records: BetRecord[]): BetMetrics {
     peak=Math.max(peak,balance);
     maxDrawdown=Math.max(maxDrawdown,peak-balance);
   }
+  const withClv = records.filter(r => finite(r.clv));
+  const averageClv = withClv.length ? withClv.reduce((s, r) => s + (r.clv as number), 0) / withClv.length : null;
+  const positiveClvRate = withClv.length ? withClv.filter(r => (r.clv as number) > 0).length / withClv.length : null;
   return {
     total:records.length, pending:records.filter(r=>r.status==="pending").length,
     settled:settled.length, won:won.length, lost:lost.length, void:settled.length-active.length,
     staked, profit, roi:staked>0?profit/staked:null, hitRate:active.length>0?won.length/active.length:null,
     averageOdds:active.length>0?active.reduce((s,r)=>s+r.odds,0)/active.length:null,
     expectedProfitAtCapture:active.reduce((s,r)=>s+r.stake*(r.probability*r.odds-1),0),
-    maxDrawdown, sampleSufficient:active.length>=BET_LEDGER_MIN_SAMPLE
+    maxDrawdown, sampleSufficient:active.length>=BET_LEDGER_MIN_SAMPLE,
+    averageClv, positiveClvRate
   };
 }
 
