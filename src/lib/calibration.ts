@@ -121,7 +121,8 @@ export function resolveMarketOutcomes(markets:Record<string,BinaryMarketRecord>,
   for(const [name,market] of Object.entries(markets)){
     const outcome=resolveBinaryMarketOutcome(name,home,away);
     if(outcome!==null&&Number.isFinite(market.probability)&&market.probability>=0&&market.probability<=1){
-      resolved[name]={probability:market.probability,outcome,...(Number.isFinite(market.odds)&&market.odds!>1?{odds:market.odds}:{})};\n    }
+      resolved[name]={probability:market.probability,outcome,...(Number.isFinite(market.odds)&&market.odds!>1?{odds:market.odds}:{})};
+    }
   }
   return resolved;
 }
