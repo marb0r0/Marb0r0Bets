@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Activity, Download, ShieldCheck, Target, TrendingUp } from "lucide-react";
 import type { Board, MatchView } from "../lib/football";
+import { toSafeCsv } from "../lib/csv";
 import { buildDecisionScan, calculateHistoricalMarketPerformance, calculateHistoricalLeagueMarketPerformance, type HistoricalMarketRecord } from "../lib/decision-engine";
 
 type Props = { matches: MatchView[]; records: HistoricalMarketRecord[]; board: Board | null };
@@ -14,15 +15,16 @@ export default function DecisionScanner({ matches, records, board }: Props) {
   const averageExpectedValue = scan.candidates.length
     ? scan.candidates.reduce((sum, item) => sum + item.expectedValue, 0) / scan.candidates.length
     : null;
-  const csv = [
+  const csvRows = [
     ["Jogo", "Liga", "Mercado", "Seleção", "Probabilidade", "Odd", "Probabilidade justa mercado", "Edge", "Valor esperado", "Limiar aplicado", "Base do modelo", "Jogos históricos"],
     ...scan.candidates.map(item => [
       item.match, item.league, item.market, item.selection, item.probability.toFixed(4), item.odds.toFixed(2),
       item.fairMarketProbability.toFixed(4), item.edge.toFixed(4), item.expectedValue.toFixed(4),
       String(item.threshold), item.modelBasis, String(item.historicalMatches)
     ])
-  ].map(row => row.map(value => '"' + String(value).replace(/"/g, '""') + '"').join(";")).join("\n");
-  const downloadUrl = "data:text/csv;charset=utf-8,\uFEFF" + encodeURIComponent(csv);
+  ];
+  const csv = toSafeCsv(csvRows);
+  const downloadUrl = "data:text/csv;charset=utf-8," + encodeURIComponent(csv);
 
   return <section className="panel">
     <div className="panel-head">
