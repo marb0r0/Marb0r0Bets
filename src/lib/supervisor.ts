@@ -10,6 +10,7 @@ export type SupervisorResult = {
  disagreement:boolean; disagreementGap:number|null;
  reliableMarkets:Array<{market:string;observations:number;brier:number;logLoss:number|null}>;
  insufficientMarkets:string[]; degradedMarkets:string[];
+ unreliableMarkets:Array<{market:string;observations:number;reason:string}>;
 };
 const valid=(p:SupervisorInput["forecast"]):p is {home:number;draw:number;away:number} =>
  Boolean(p&&[p.home,p.draw,p.away].every(v=>Number.isFinite(v)&&v>=0&&v<=1)&&Math.abs(p.home+p.draw+p.away-1)<=0.02);
@@ -33,11 +34,23 @@ export function superviseForecast(input:SupervisorInput):SupervisorResult {
   x.brier!<=maximumBrier&&typeof x.logLoss==="number"&&Number.isFinite(x.logLoss)&&x.logLoss>=0&&x.logLoss<=maximumLogLoss
  ).map(x=>({market:x.market,observations:x.observations,brier:x.brier!,logLoss:x.logLoss!}));
  const insufficientMarkets=input.marketMetrics.filter(x=>!x.eligible||x.observations<minimum).map(x=>x.market);
- if(!forecast)return{decision:"abster",reason:"Distribuição 1X2 ausente, inválida ou não normalizada.",confidence:"baixa",modelPick:null,marketPick,disagreement:false,disagreementGap:null,reliableMarkets,insufficientMarkets,degradedMarkets};
+ const reliableNames=new Set(reliableMarkets.map(x=>x.market));
+ const unreliableMarkets=input.marketMetrics.filter(x=>!reliableNames.has(x.market)).map(x=>{
+  let reason="Mercado não elegível para validação histórica.";
+  if(degradedMarkets.includes(x.market))reason="Mercado com degradação recente detetada.";
+  else if(!Number.isFinite(x.observations)||x.observations<minimum)reason=`Amostra insuficiente: mínimo de ${minimum} observações.`;
+  else if(!x.eligible)reason="Mercado marcado como não elegível pela validação histórica.";
+  else if(typeof x.brier!=="number"||!Number.isFinite(x.brier)||x.brier<0)reason="Brier Score ausente ou inválido.";
+  else if(x.brier>maximumBrier)reason=`Brier Score acima do limite (${maximumBrier}).`;
+  else if(typeof x.logLoss!=="number"||!Number.isFinite(x.logLoss)||x.logLoss<0)reason="Log Loss ausente ou inválido.";
+  else if(x.logLoss>maximumLogLoss)reason=`Log Loss acima do limite (${maximumLogLoss}).`;
+  return {market:x.market,observations:x.observations,reason};
+ });
+ if(!forecast)return{decision:"abster",reason:"Distribuição 1X2 ausente, inválida ou não normalizada.",confidence:"baixa",modelPick:null,marketPick,disagreement:false,disagreementGap:null,reliableMarkets,insufficientMarkets,degradedMarkets,unreliableMarkets};
  const blockingQuality=input.dataQuality.filter(reason=>!reason.toLowerCase().includes("odds"));
- if(blockingQuality.length>0)return{decision:"abster",reason:"Existem limitações nos dados de entrada: "+blockingQuality.join("; ")+".",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets,degradedMarkets};
- if(disagreement&&disagreementGap!==null&&disagreementGap>=0.20)return{decision:"abster",reason:"O modelo e o mercado apontam para resultados diferentes, com divergência material.",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets,degradedMarkets};
- if(degradedMarkets.length>0)return{decision:"observar",reason:"Degradação recente detetada em "+degradedMarkets.join(", ")+". Suspender temporariamente a confiança nesses mercados até nova validação com amostra suficiente.",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets,degradedMarkets};
- if(reliableMarkets.length===0)return{decision:"observar",reason:"Ainda não existe histórico suficiente e fiável por mercado para elevar a confiança.",confidence:"provisória",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets,degradedMarkets};
- return{decision:"acompanhar",reason:"Amostra histórica suficiente em pelo menos um mercado; manter validação e comparar com o mercado.",confidence:"histórica",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets,degradedMarkets};
+ if(blockingQuality.length>0)return{decision:"abster",reason:"Existem limitações nos dados de entrada: "+blockingQuality.join("; ")+".",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets,degradedMarkets,unreliableMarkets};
+ if(disagreement&&disagreementGap!==null&&disagreementGap>=0.20)return{decision:"abster",reason:"O modelo e o mercado apontam para resultados diferentes, com divergência material.",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets,degradedMarkets,unreliableMarkets};
+ if(degradedMarkets.length>0)return{decision:"observar",reason:"Degradação recente detetada em "+degradedMarkets.join(", ")+". Suspender temporariamente a confiança nesses mercados até nova validação com amostra suficiente.",confidence:"baixa",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets,degradedMarkets,unreliableMarkets};
+ if(reliableMarkets.length===0)return{decision:"observar",reason:"Ainda não existe histórico suficiente e fiável por mercado para elevar a confiança.",confidence:"provisória",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets,degradedMarkets,unreliableMarkets};
+ return{decision:"acompanhar",reason:"Amostra histórica suficiente em pelo menos um mercado; manter validação e comparar com o mercado.",confidence:"histórica",modelPick,marketPick,disagreement,disagreementGap,reliableMarkets,insufficientMarkets,degradedMarkets,unreliableMarkets};
 }
