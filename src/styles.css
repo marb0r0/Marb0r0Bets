@@ -622,3 +622,6 @@ tbody tr:nth-child(even) td{background:rgba(255,255,255,.014)}
   .sidebar-backdrop{display:block;position:fixed;inset:0;z-index:4;border:0;background:rgba(0,0,0,.58);backdrop-filter:blur(2px)}
   .sidebar{z-index:6}
 }
+
+.bet-history-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:640px){.bet-history-actions{width:100%;justify-content:space-between}}
