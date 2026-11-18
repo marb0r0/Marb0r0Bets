@@ -125,3 +125,35 @@ export function calculateBetMetrics(records: BetRecord[]): BetMetrics {
     maxDrawdown, sampleSufficient:active.length>=BET_LEDGER_MIN_SAMPLE
   };
 }
+
+export type BetLedgerImportResult = { imported: number; skipped: number; total: number };
+
+export function importBetLedger(storage: BetStorage, input: unknown): BetLedgerImportResult {
+  let payload = input;
+  if (typeof input === "string") {
+    try { payload = JSON.parse(input); }
+    catch { throw new TypeError("O ficheiro não contém JSON válido."); }
+  }
+  if (!payload || typeof payload !== "object") throw new TypeError("Cópia de segurança inválida.");
+  const envelope = payload as { schema?: unknown; records?: unknown };
+  if (envelope.schema !== BET_LEDGER_SCHEMA || !Array.isArray(envelope.records)) {
+    throw new TypeError("Formato de cópia incompatível. Escolhe um ficheiro JSON exportado pela Marb0r0 Bets.");
+  }
+  const existing = loadBetLedger(storage);
+  const ids = new Set(existing.map(record => record.id));
+  let imported = 0;
+  let skipped = 0;
+  const additions: BetRecord[] = [];
+  for (const candidate of envelope.records) {
+    const record = validateBetRecord(candidate);
+    if (!record || ids.has(record.id) || existing.length + additions.length >= BET_LEDGER_MAX_RECORDS) {
+      skipped++;
+      continue;
+    }
+    ids.add(record.id);
+    additions.push(record);
+    imported++;
+  }
+  const saved = saveBetLedger(storage, [...existing, ...additions]);
+  return { imported, skipped, total: saved.length };
+}
