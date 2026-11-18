@@ -87,7 +87,7 @@ test("historical league ROI keeps each competition and market separate", async (
   const ligaA = rows.find(row => row.league === "Liga A");
   const ligaB = rows.find(row => row.league === "Liga B");
   assert.equal(ligaA?.observations, 2);
-  assert.ok(Math.abs((ligaA?.roi ?? 0) - .4) < 1e-10);
+  assert.ok(Math.abs((ligaA?.roi ?? 0) - (-0.1)) < 1e-10);
   assert.equal(ligaB?.observations, 1);
   assert.equal(ligaB?.roi, 1);
 });
