@@ -78,6 +78,8 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const plausibleOverround=sum>=1&&sum<=1.18;
  const fair=implied&&plausibleOverround?{home:implied.home/sum,draw:implied.draw/sum,away:implied.away/sum}:null;
  if(implied&&!plausibleOverround)dataQuality.push(sum<1?"Odds com margem negativa/anómala; comparação bloqueada":"Margem da casa superior a 18%; comparação bloqueada");
+ const confidenceEvidence=forecastAvailable&&hasHistoricalStrength&&match.historicalMatches>=30&&formHome>=3&&formAway>=3&&Boolean(fair)&&marketAudit.status==="coherent";
+ if(forecastAvailable&&!confidenceEvidence)dataQuality.push("Confiança limitada: só será moderada com pelo menos 30 jogos históricos confirmados, forma mínima, odds completas plausíveis e mercados coerentes.");
  const evaluated=fair&&probabilities?outcomes.map(o=>({...o,edge:o.probability-fair[o.key],ev:o.odds?o.probability*o.odds-1:null})).sort((a,b)=>b.edge-a.edge):[];
  const best=evaluated[0],value=Boolean(best&&best.edge>=0.03&&best.ev!==null&&best.ev>=0.02&&forecastAvailable);
  const marketSpecialists=specialistFindings(match,forecastAvailable);
@@ -96,7 +98,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
   matchId:match.id,match:`${match.home} vs ${match.away}`,league:match.league,kickoff:match.kickoff,
   modelSource:hasHistoricalStrength?"historical-strength":"recent-form",historicalMatches:hasHistoricalStrength?match.historicalMatches:0,
   forecastAvailable,probabilities,topPick:top?{label:top.label,probability:top.probability}:null,
-  confidence:forecastAvailable&&(formHome>=5&&formAway>=5||hasHistoricalStrength&&match.historicalMatches>=20)&&Boolean(match.odds)&&marketAudit.status==="coherent"?"moderada":"baixa",dataQuality,findings,marketSpecialists,marketAudit,
+  confidence:confidenceEvidence?"moderada":"baixa",dataQuality,findings,marketSpecialists,marketAudit,
   market:{fairHome:fair?.home??null,fairDraw:fair?.draw??null,fairAway:fair?.away??null,bestEdge:best?.edge??null,bestSelection:best?.label??null,expectedReturn:best?.ev??null},
   decision:value?"valor potencial":fair&&forecastAvailable?"observar":"sem aposta",
   activeModules:findings.filter(x=>x.status==="executed").length+marketSpecialists.filter(x=>x.status==="executed").length
