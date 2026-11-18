@@ -34,3 +34,24 @@ test("reports insufficient sample until thirty settled non-void selections",()=>
  recordBet(s,base("b29"));settleBet(s,"b29","won","2026-01-03T10:00:00Z");
  assert.equal(calculateBetMetrics(loadBetLedger(s)).sampleSufficient,true);
 });
+
+test("imports a valid backup without overwriting existing records or duplicating ids", async()=>{
+ const {importBetLedger}=await import("./bet-ledger.ts");
+ const s=memory();recordBet(s,base("existing"));
+ const result=importBetLedger(s,{schema:"marb0ro-bet-ledger/v1",records:[base("existing"),{...base("new"),status:"pending"}, {...base("bad"),odds:1}]});
+ assert.deepEqual(result,{imported:1,skipped:2,total:2});
+ assert.deepEqual(loadBetLedger(s).map(r=>r.id),["existing","new"]);
+});
+test("rejects unsupported backup formats and malformed JSON",async()=>{
+ const {importBetLedger}=await import("./bet-ledger.ts");
+ const s=memory();
+ assert.throws(()=>importBetLedger(s,"not-json"),/JSON válido/);
+ assert.throws(()=>importBetLedger(s,{records:[]}),/Formato de cópia incompatível/);
+});
+test("imports backup JSON text and preserves settled outcomes",async()=>{
+ const {importBetLedger}=await import("./bet-ledger.ts");
+ const s=memory();
+ const record={...base("settled"),status:"won",settledAt:"2026-01-03T10:00:00Z"};
+ const result=importBetLedger(s,JSON.stringify({schema:"marb0ro-bet-ledger/v1",exportedAt:"2026-01-04T00:00:00Z",records:[record]}));
+ assert.equal(result.imported,1);assert.equal(loadBetLedger(s)[0].status,"won");
+});
