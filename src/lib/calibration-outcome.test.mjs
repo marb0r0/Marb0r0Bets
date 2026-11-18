@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getOutcomeCalibrationMetrics } from "./calibration.ts";
+import { getOutcomeCalibrationMetrics, resolveMarketOutcomes } from "./calibration.ts";
 
 test("1X2 calibration evaluates each outcome separately with Wilson uncertainty", () => {
   const records = [
@@ -41,4 +41,13 @@ test("1X2 calibration returns safe empty metrics when no forecasts are resolved"
   ]);
   assert.ok(metrics.every(row => row.observations === 0 && row.brier === null && row.logLoss === null));
   assert.ok(metrics.every(row => row.wilsonLower === null && row.wilsonUpper === null && !row.eligible));
+});
+
+test("settling a market preserves the odds captured before kickoff", () => {
+  const settled = resolveMarketOutcomes({
+    "1": { probability: 0.78, odds: 1.65 },
+    "X": { probability: 0.14, odds: 4.1 },
+  }, 2, 0);
+  assert.deepEqual(settled["1"], { probability: 0.78, outcome: true, odds: 1.65 });
+  assert.deepEqual(settled["X"], { probability: 0.14, outcome: false, odds: 4.1 });
 });
