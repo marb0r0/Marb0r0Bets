@@ -37,7 +37,7 @@ test("lowers the probability threshold one percentage point at a time", () => {
       { name: "X", probability: .17, group: "Resultado" },
       { name: "2", probability: .1, group: "Resultado" }
     ],
-    odds: { home: 1.8, draw: 4.2, away: 6.5 }
+    odds: { home: 1.55, draw: 4.2, away: 6.5 }
   });
   const scan = buildDecisionScan([candidate], { now: Date.parse("2026-11-18T00:00:00Z") });
   assert.equal(scan.threshold, 73);
