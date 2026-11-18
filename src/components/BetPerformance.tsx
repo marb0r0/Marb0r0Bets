@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { Activity, ChartNoAxesCombined, CheckCircle2, Clock3, Download, Plus, ShieldCheck, Upload, TrendingUp } from "lucide-react";
 import {
   calculateBetMetrics,
@@ -123,7 +123,7 @@ export default function BetPerformance() {
   const backupJson = JSON.stringify({ schema: BET_LEDGER_SCHEMA, exportedAt: new Date().toISOString(), records: ordered }, null, 2);
   const backupUrl = "data:application/json;charset=utf-8," + encodeURIComponent(backupJson);
 
-  const restoreBackup = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const restoreBackup = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
