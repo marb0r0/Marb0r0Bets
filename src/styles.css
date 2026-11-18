@@ -625,3 +625,5 @@ tbody tr:nth-child(even) td{background:rgba(255,255,255,.014)}
 
 .bet-history-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end}
 @media(max-width:640px){.bet-history-actions{width:100%;justify-content:space-between}}
+
+.bet-import-label{cursor:pointer;position:relative;display:inline-flex;align-items:center;gap:7px}.bet-import-label input[type=file]{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}.bet-import-label:focus-within{outline:2px solid var(--accent,#70d6a5);outline-offset:3px}
