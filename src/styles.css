@@ -517,3 +517,86 @@ tr:hover td{background:rgba(185,233,148,.035)}
 .bet-success{border-color:rgba(130,217,155,.3);color:#a9dfb6}
 @media(max-width:900px){.bet-entry-form{grid-template-columns:repeat(2,minmax(0,1fr))}.bet-performance-extra{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.bet-entry-form{grid-template-columns:1fr}.bet-performance-extra{grid-template-columns:repeat(2,minmax(0,1fr))}.bet-settle-actions{min-width:150px}}
+
+
+/* Product polish — consistent hierarchy, responsive controls and readable data */
+:root{
+  --content-gutter:clamp(16px,2.5vw,36px);
+  --control-height:40px;
+  --surface-hover:#1b2a20;
+  --focus-ring:0 0 0 3px rgba(185,233,148,.16);
+}
+body{font-feature-settings:"ss01" on,"cv11" on}
+button,a,[role="button"],input,select,textarea{touch-action:manipulation}
+button:not(:disabled){-webkit-tap-highlight-color:transparent}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{
+  outline:2px solid var(--accent);outline-offset:3px;box-shadow:var(--focus-ring)
+}
+.content{width:100%;padding-left:var(--content-gutter);padding-right:var(--content-gutter)}
+.page-heading{align-items:flex-end;gap:20px}
+.page-heading h1{font-size:clamp(26px,3.1vw,36px);line-height:1.12}
+.page-heading p{max-width:58ch}
+.eyebrow{display:flex;align-items:center;gap:8px}
+.panel-head{min-width:0}
+.panel-head>div{min-width:0}
+.panel-head h2{font-size:clamp(14px,1.35vw,17px);line-height:1.35}
+.panel-head p{max-width:68ch}
+.metric-grid{gap:12px}
+.metric-card{min-width:0}
+.metric-label{line-height:1.4}
+.metric-value{font-variant-numeric:tabular-nums}
+.nav-item{width:100%;min-height:42px;padding:0 12px;text-align:left}
+.nav-item span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav-group+.nav-group{margin-top:23px}
+.nav-label{padding:0 10px 8px}
+.workspace-switch{min-height:58px}
+.topbar{min-width:0}
+.crumb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.searchbox{min-width:0}
+.searchbox input{min-width:0}
+.icon-btn{width:39px;height:39px;display:grid;place-items:center}
+.date-pill{min-height:36px;display:inline-flex;align-items:center;gap:8px;padding:0 11px}
+.date-arrow{width:34px;height:36px}
+.primary-btn,.hero-primary,.hero-secondary,.history-file,.subtle-btn{
+  min-height:var(--control-height);font-weight:800;letter-spacing:.05px
+}
+.panel,.metric-card,.agent-card-rich,.table-wrap{backdrop-filter:saturate(112%)}
+.table-wrap{max-width:100%}
+.table-wrap table{min-width:640px}
+th{position:sticky;top:0;z-index:1;white-space:nowrap}
+td{line-height:1.5}
+tbody tr:nth-child(even) td{background:rgba(255,255,255,.014)}
+.empty-state{display:grid;justify-items:center;gap:8px}
+.empty-state p{max-width:54ch}
+.notice{font-size:11px}
+.feed-summary{min-width:0}
+.feed-summary p{max-width:70ch}
+.status-dot{flex:0 0 7px}
+.match-card:focus-within{border-color:rgba(185,233,148,.48)}
+.match-market-strip .market-pick{min-height:36px}
+.sim-controls select,.bet-entry-form input,.slip-controls input,.history-import select,
+.history-date-grid input,.league-filter select{min-height:var(--control-height)}
+@media(max-width:850px){
+  .page-heading{align-items:flex-start}
+  .content{padding-top:24px}
+  .topbar{gap:12px}
+}
+@media(max-width:600px){
+  :root{--content-gutter:13px;--control-height:42px}
+  .page-heading{flex-direction:column;align-items:stretch}
+  .date-picker-control{align-self:flex-start}
+  .date-pill{font-size:10px}
+  .topbar{gap:9px}
+  .crumb{font-size:10px}
+  .icon-btn{width:36px;height:36px}
+  .panel{padding:15px}
+  .panel-head{gap:10px}
+  .metric-grid{gap:8px}
+  .match-card .match-row{min-height:60px}
+  .match-market-strip .market-pick{min-height:38px}
+  .table-wrap{border-radius:9px}
+  .goal-alert-stack{right:10px;width:calc(100vw - 20px)}
+}
+@media(min-width:1500px){
+  .content{max-width:1560px;margin-inline:auto}
+}
