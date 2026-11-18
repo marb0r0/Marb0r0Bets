@@ -188,3 +188,37 @@ export function calculateHistoricalMarketPerformance(
     };
   });
 }
+
+
+export type HistoricalLeagueMarketPerformance = HistoricalMarketPerformance & {
+  league: string;
+};
+
+/**
+ * Calculates flat-stake ROI independently for each league and 1X2 market.
+ * Records without a league name, captured odds, or settled outcome are excluded.
+ * The same minimum sample rule as the overall report is applied per group.
+ */
+export function calculateHistoricalLeagueMarketPerformance(
+  records: Array<HistoricalMarketRecord & { league?: string }>,
+  minimumProbability = 0.75,
+  minimumOdds = 1.4,
+  minimumSample = 30
+): HistoricalLeagueMarketPerformance[] {
+  const groups = new Map<string, HistoricalMarketRecord[]>();
+  for (const record of records) {
+    const league = typeof record.league === "string" ? record.league.trim() : "";
+    if (!league) continue;
+    const group = groups.get(league) ?? [];
+    group.push(record);
+    groups.set(league, group);
+  }
+
+  return [...groups.entries()].flatMap(([league, items]) =>
+    calculateHistoricalMarketPerformance(items, minimumProbability, minimumOdds, minimumSample)
+      .filter(item => item.observations > 0)
+      .map(item => ({ ...item, league }))
+  ).sort((a, b) =>
+    b.observations - a.observations || a.league.localeCompare(b.league) || a.market.localeCompare(b.market)
+  );
+}

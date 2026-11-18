@@ -72,3 +72,22 @@ test("historical ROI uses only settled forecasts with odds captured at predictio
   assert.ok(Math.abs((rows[0].roi ?? 0) + 0.1) < 1e-10);
   assert.equal(rows[0].eligible, true);
 });
+
+
+test("historical league ROI keeps each competition and market separate", async () => {
+  const { calculateHistoricalLeagueMarketPerformance } = await import("./decision-engine.ts");
+  const rows = calculateHistoricalLeagueMarketPerformance([
+    { league: "Liga A", markets: { "1": { probability: .8, odds: 1.8, outcome: true } } },
+    { league: "Liga A", markets: { "1": { probability: .8, odds: 1.8, outcome: false } } },
+    { league: "Liga B", markets: { "1": { probability: .8, odds: 2, outcome: true } } },
+    { league: "   ", markets: { "1": { probability: .8, odds: 2, outcome: true } } },
+    { league: "Liga B", markets: { "1": { probability: .8, outcome: true } } }
+  ], .75, 1.4, 1);
+  assert.equal(rows.length, 2);
+  const ligaA = rows.find(row => row.league === "Liga A");
+  const ligaB = rows.find(row => row.league === "Liga B");
+  assert.equal(ligaA?.observations, 2);
+  assert.ok(Math.abs((ligaA?.roi ?? 0) - .4) < 1e-10);
+  assert.equal(ligaB?.observations, 1);
+  assert.equal(ligaB?.roi, 1);
+});
