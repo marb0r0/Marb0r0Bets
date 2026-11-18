@@ -1,14 +1,14 @@
 import { useMemo } from "react";
 import { Activity, Download, ShieldCheck, Target, TrendingUp } from "lucide-react";
-import type { MatchView } from "../lib/football";
+import type { Board, MatchView } from "../lib/football";
 import { buildDecisionScan, calculateHistoricalMarketPerformance, calculateHistoricalLeagueMarketPerformance, type HistoricalMarketRecord } from "../lib/decision-engine";
 
-type Props = { matches: MatchView[]; records: HistoricalMarketRecord[] };
+type Props = { matches: MatchView[]; records: HistoricalMarketRecord[]; board: Board | null };
 const percent = (value: number | null) => value === null ? "—" : (value * 100).toFixed(1) + "%";
 const marketName = (market: "1" | "X" | "2") => market === "1" ? "Vitória casa" : market === "X" ? "Empate" : "Vitória fora";
 
-export default function DecisionScanner({ matches, records }: Props) {
-  const scan = useMemo(() => buildDecisionScan(matches), [matches]);
+export default function DecisionScanner({ matches, records, board }: Props) {
+  const scan = useMemo(() => buildDecisionScan(matches, { feedStatus: board?.feedStatus, generatedAt: board?.generatedAt }), [matches, board?.feedStatus, board?.generatedAt]);
   const history = useMemo(() => calculateHistoricalMarketPerformance(records, (scan.threshold ?? 75) / 100), [records, scan.threshold]);
   const leagueHistory = useMemo(() => calculateHistoricalLeagueMarketPerformance(records, (scan.threshold ?? 75) / 100), [records, scan.threshold]);
   const averageExpectedValue = scan.candidates.length
@@ -42,6 +42,9 @@ export default function DecisionScanner({ matches, records }: Props) {
     </div>
 
     <div className="notice"><ShieldCheck size={16}/> O scanner não recomenda apostas em direto. Odds ausentes, preços anómalos, probabilidades sem mercado correspondente ou sinais sem vantagem matemática são excluídos.</div>
+    {scan.blockedReason && <div className="notice" role="alert"><ShieldCheck size={16}/> {scan.blockedReason}</div>}
+    {board?.feedStatus === "partial" && <div className="notice"><Activity size={16}/> Feed parcial: algumas competições não responderam. As oportunidades apresentadas podem não cobrir todas as ligas.</div>}
+    {board?.fromCache && <div className="notice"><Activity size={16}/> Dados servidos a partir de cache; hora da última atualização: {new Date(board.generatedAt).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}.</div>}
 
     <div className="panel-head">
       <div><div className="eyebrow">OPORTUNIDADES ATUAIS</div><h2>Seleções que passaram os filtros</h2><p>Uma seleção por jogo para evitar duplicar exposição ao mesmo encontro. O valor esperado é uma estimativa do modelo, não lucro garantido.</p></div>
@@ -60,7 +63,7 @@ export default function DecisionScanner({ matches, records }: Props) {
           </tr>)}
         </tbody>
       </table>
-      {!scan.candidates.length && <div className="empty">{scan.preMatchCount === 0 ? "Não existem jogos pré-live futuros elegíveis neste feed." : scan.missingOddsCount === scan.preMatchCount ? "A fonte não forneceu odds verificáveis para estes jogos. Não serão inventadas cotações." : "Nenhum jogo passou simultaneamente os filtros de probabilidade, preço e valor esperado. Não forçamos uma seleção."}</div>}
+      {!scan.candidates.length && <div className="empty">{scan.blockedReason ?? (scan.preMatchCount === 0 ? "Não existem jogos pré-live futuros elegíveis neste feed." : scan.missingOddsCount === scan.preMatchCount ? "A fonte não forneceu odds verificáveis para estes jogos. Não serão inventadas cotações." : "Nenhum jogo passou simultaneamente os filtros de probabilidade, preço e valor esperado. Não forçamos uma seleção.")}</div>}
     </div>
 
     <div className="panel-head">
