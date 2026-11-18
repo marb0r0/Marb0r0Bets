@@ -48,13 +48,16 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
   const minimumEdge = options.minimumEdge ?? 0.03;
   const minimumExpectedValue = options.minimumExpectedValue ?? 0.02;
   const now = options.now ?? Date.now();
+  if (!Number.isFinite(now)) throw new RangeError("Relógio de referência inválido.");
   const maxDataAgeMs = options.maxDataAgeMs ?? 180_000;
   if (!Number.isFinite(maxDataAgeMs) || maxDataAgeMs < 0) throw new RangeError("Janela de atualidade inválida.");
   const generatedAt = options.generatedAt === undefined ? null : Date.parse(options.generatedAt);
   const staleData = generatedAt !== null && (!Number.isFinite(generatedAt) || generatedAt > now || now - generatedAt > maxDataAgeMs);
   const blockedReason = options.feedStatus === "unavailable"
     ? "Feed indisponível: recomendações suspensas até recuperar dados."
-    : staleData
+    : options.feedStatus === "empty"
+      ? "Feed sem jogos confirmados: recomendações suspensas até receber eventos válidos."
+      : staleData
       ? "Dados desatualizados: recomendações suspensas até uma atualização confirmada do feed."
       : null;
 
