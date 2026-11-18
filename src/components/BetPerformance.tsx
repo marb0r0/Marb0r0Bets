@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import { toSafeCsv } from "../lib/csv";
 import { Activity, ChartNoAxesCombined, CheckCircle2, Clock3, Download, Plus, ShieldCheck, Upload, TrendingUp } from "lucide-react";
 import {
   calculateBetMetrics,
@@ -20,12 +21,6 @@ const dateTimeLocal = () => {
 const id = () => typeof crypto !== "undefined" && "randomUUID" in crypto
   ? crypto.randomUUID()
   : "bet-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-
-const csvCell = (value: string | number) => {
-  const raw = String(value);
-  const safe = typeof value === "string" && /^\s*[=+\-@]/.test(raw) ? "'" + raw : raw;
-  return '"' + safe.replace(/"/g, '""') + '"';
-};
 
 const statusLabel: Record<BetStatus, string> = {
   pending: "Pendente",
@@ -120,7 +115,7 @@ export default function BetPerformance() {
     ["Encontro", "Competição", "Mercado", "Seleção", "Probabilidade", "Odd", "Stake EUR", "Estado", "Data do jogo", "Registada em", "Liquidada em"],
     ...ordered.map(bet => [bet.match, bet.league, bet.market, bet.selection, bet.probability, bet.odds, bet.stake, statusLabel[bet.status], bet.kickoff, bet.capturedAt, bet.settledAt ?? ""])
   ];
-  const exportCsv = "\uFEFF" + exportRows.map(row => row.map(csvCell).join(";")).join("\r\n");
+  const exportCsv = toSafeCsv(exportRows);
   const exportUrl = "data:text/csv;charset=utf-8," + encodeURIComponent(exportCsv);
   const backupJson = JSON.stringify({ schema: BET_LEDGER_SCHEMA, exportedAt: new Date().toISOString(), records: ordered }, null, 2);
   const backupUrl = "data:application/json;charset=utf-8," + encodeURIComponent(backupJson);
