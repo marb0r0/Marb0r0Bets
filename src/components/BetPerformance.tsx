@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Activity, ChartNoAxesCombined, CheckCircle2, Clock3, Plus, ShieldCheck, TrendingUp } from "lucide-react";
+import { Activity, ChartNoAxesCombined, CheckCircle2, Clock3, Download, Plus, ShieldCheck, TrendingUp } from "lucide-react";
 import {
   calculateBetMetrics,
   loadBetLedger,
@@ -18,6 +18,12 @@ const dateTimeLocal = () => {
 const id = () => typeof crypto !== "undefined" && "randomUUID" in crypto
   ? crypto.randomUUID()
   : "bet-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+
+const csvCell = (value: string | number) => {
+  const raw = String(value);
+  const safe = typeof value === "string" && /^[\\s]*[=+\\-@]/.test(raw) ? "'" + raw : raw;
+  return '"' + safe.replace(/"/g, '""') + '"';
+};
 
 const statusLabel: Record<BetStatus, string> = {
   pending: "Pendente",
@@ -108,6 +114,12 @@ export default function BetPerformance() {
   const money = (value: number) => euro.format(value);
   const roi = metrics.roi === null ? "—" : (metrics.roi * 100).toFixed(1) + "%";
   const hitRate = metrics.hitRate === null ? "—" : (metrics.hitRate * 100).toFixed(1) + "%";
+  const exportRows = [
+    ["Encontro", "Competição", "Mercado", "Seleção", "Probabilidade", "Odd", "Stake EUR", "Estado", "Data do jogo", "Registada em", "Liquidada em"],
+    ...ordered.map(bet => [bet.match, bet.league, bet.market, bet.selection, bet.probability, bet.odds, bet.stake, statusLabel[bet.status], bet.kickoff, bet.capturedAt, bet.settledAt ?? ""])
+  ];
+  const exportCsv = "\\uFEFF" + exportRows.map(row => row.map(csvCell).join(";")).join("\\r\\n");
+  const exportUrl = "data:text/csv;charset=utf-8," + encodeURIComponent(exportCsv);
 
   return (
     <section className="panel bet-performance">
@@ -157,7 +169,7 @@ export default function BetPerformance() {
       </div>
 
       <div className="inner">
-        <div className="panel-head"><div><div className="eyebrow">REGISTOS E LIQUIDAÇÃO</div><h2>Histórico de apostas</h2><p>Quando o evento terminar, marca cada registo como ganho, perdido ou anulado.</p></div><span className="tag">{metrics.settled} LIQUIDADAS</span></div>
+        <div className="panel-head"><div><div className="eyebrow">REGISTOS E LIQUIDAÇÃO</div><h2>Histórico de apostas</h2><p>Quando o evento terminar, marca cada registo como ganho, perdido ou anulado.</p></div><div className="bet-history-actions">{ordered.length > 0 && <a className="subtle-btn" href={exportUrl} download="marb0ro-historico-apostas.csv" aria-label="Exportar histórico completo de apostas em CSV"><Download size={14} /> Exportar CSV</a>}<span className="tag">{metrics.settled} LIQUIDADAS</span></div></div>
         {!ordered.length ? <div className="empty-state"><Activity size={26} /><h3>Ainda não tens apostas registadas</h3><p>Adiciona acima uma aposta que tenhas efetivamente realizado. O boletim virtual não é registado automaticamente.</p></div> :
           <div className="table-wrap"><table className="bet-ledger-table"><thead><tr><th>ENCONTRO / COMPETIÇÃO</th><th>MERCADO</th><th>PROB.</th><th>ODD</th><th>STAKE</th><th>ESTADO</th><th>RESULTADO</th></tr></thead><tbody>
             {ordered.map(bet => <tr key={bet.id}>
