@@ -1,13 +1,15 @@
-import { useMemo } from "react";
-import { Activity, Download, ShieldCheck, Target, TrendingUp } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Activity, Download, ShieldCheck, Target, TrendingUp, Award, AlertTriangle } from "lucide-react";
 import type { Board, MatchView } from "../lib/football";
 import { toSafeCsv } from "../lib/csv";
 import {
   buildDecisionScan,
+  buildLeagueRoiMap,
   calculateHistoricalLeagueMarketPerformance,
   calculateHistoricalMarketPerformance,
   type HistoricalMarketRecord,
 } from "../lib/decision-engine";
+import { gradeLabel, type ConfidenceGrade } from "../lib/tipster-engine";
 
 type Props = { matches: MatchView[]; records: HistoricalMarketRecord[]; board: Board | null };
 const percent = (value: number | null) =>
@@ -15,31 +17,47 @@ const percent = (value: number | null) =>
 const marketName = (market: "1" | "X" | "2") =>
   market === "1" ? "Vitória casa" : market === "X" ? "Empate" : "Vitória fora";
 
+function GradeBadge({ grade }: { grade: ConfidenceGrade }) {
+  return <span className={`grade-badge grade-${grade.replace("+", "plus").toLowerCase()}`}>{grade}</span>;
+}
+
 export default function DecisionScanner({ matches, records, board }: Props) {
+  const [tipsterMode, setTipsterMode] = useState(true);
+
+  const leagueRoiMap = useMemo(() => buildLeagueRoiMap(records, 0.55, 1.5, 20), [records]);
+
   const scan = useMemo(
     () =>
       buildDecisionScan(matches, {
         feedStatus: board?.feedStatus,
         generatedAt: board?.generatedAt,
+        tipsterMode,
+        leagueRoiMap,
       }),
-    [matches, board?.feedStatus, board?.generatedAt]
+    [matches, board?.feedStatus, board?.generatedAt, tipsterMode, leagueRoiMap]
   );
+
   const history = useMemo(
-    () => calculateHistoricalMarketPerformance(records, (scan.threshold ?? 75) / 100),
+    () => calculateHistoricalMarketPerformance(records, (scan.threshold ?? 58) / 100, 1.55),
     [records, scan.threshold]
   );
   const leagueHistory = useMemo(
     () =>
-      calculateHistoricalLeagueMarketPerformance(records, (scan.threshold ?? 75) / 100),
+      calculateHistoricalLeagueMarketPerformance(records, (scan.threshold ?? 58) / 100, 1.55),
     [records, scan.threshold]
   );
+
   const averageExpectedValue = scan.candidates.length
     ? scan.candidates.reduce((sum, item) => sum + item.expectedValue, 0) /
       scan.candidates.length
     : null;
 
+  const actionable = scan.candidates.filter((c) => c.grade === "A+" || c.grade === "A");
+
   const csvRows = [
     [
+      "Grau",
+      "Ação",
       "Jogo",
       "Liga",
       "Mercado",
@@ -49,11 +67,16 @@ export default function DecisionScanner({ matches, records, board }: Props) {
       "Probabilidade justa mercado",
       "Edge",
       "Valor esperado",
+      "Stake % recomendado",
       "Limiar aplicado",
       "Base do modelo",
       "Jogos históricos",
+      "Motivos",
+      "Alertas",
     ],
     ...scan.candidates.map((item) => [
+      item.grade,
+      item.action,
       item.match,
       item.league,
       item.market,
@@ -63,9 +86,12 @@ export default function DecisionScanner({ matches, records, board }: Props) {
       item.fairMarketProbability.toFixed(4),
       item.edge.toFixed(4),
       item.expectedValue.toFixed(4),
+      (item.recommendedStakePct * 100).toFixed(2) + "%",
       String(item.threshold),
       item.modelBasis,
       String(item.historicalMatches),
+      item.reasons.join(" | "),
+      item.cautions.join(" | "),
     ]),
   ];
   const csv = toSafeCsv(csvRows);
@@ -75,17 +101,39 @@ export default function DecisionScanner({ matches, records, board }: Props) {
     <section className="panel stack-lg">
       <div className="panel-head">
         <div>
-          <span className="eyebrow">Seleção matemática · Limiar dinâmico 75% → 1%</span>
+          <span className="eyebrow">
+            {tipsterMode
+              ? "Modo Tipster · Filtros rigorosos · Apenas A+ / A / B"
+              : "Modo Standard · Limiar dinâmico"}
+          </span>
           <h2>Scanner inteligente de valor</h2>
           <p>
-            Procura jogos pré-live com odds verificadas superiores a 1,40, edge mínimo de 3% e valor esperado mínimo de 2%, escolhendo apenas uma seleção por jogo.
+            {tipsterMode
+              ? "Só mostra oportunidades com edge ≥ 6%, EV ≥ 5%, odd entre 1,55–2,40 e critérios de consenso/histórico. Menos apostas, mais qualidade."
+              : "Procura jogos pré-live com odds verificadas, edge e valor esperado mínimos, escolhendo apenas uma seleção por jogo."}
           </p>
         </div>
-        {scan.candidates.length > 0 && (
-          <a className="secondary-btn" href={downloadUrl} download="marb0ro-decisao.csv">
-            <Download size={14} /> Exportar CSV
-          </a>
-        )}
+        <div className="panel-actions">
+          <button
+            type="button"
+            className={tipsterMode ? "primary-btn" : "secondary-btn"}
+            onClick={() => setTipsterMode(true)}
+          >
+            Modo Tipster
+          </button>
+          <button
+            type="button"
+            className={!tipsterMode ? "primary-btn" : "secondary-btn"}
+            onClick={() => setTipsterMode(false)}
+          >
+            Modo Standard
+          </button>
+          {scan.candidates.length > 0 && (
+            <a className="secondary-btn" href={downloadUrl} download="marb0ro-decisao.csv">
+              <Download size={14} /> Exportar CSV
+            </a>
+          )}
+        </div>
       </div>
 
       <div className="kpi-grid">
@@ -99,11 +147,13 @@ export default function DecisionScanner({ matches, records, board }: Props) {
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Oportunidades elegíveis</span>
+            <span>Oportunidades</span>
             <Activity size={17} />
           </div>
           <strong>{scan.candidates.length}</strong>
-          <small>Uma seleção por encontro</small>
+          <small>
+            {actionable.length} acionáveis (A+/A)
+          </small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
@@ -115,11 +165,15 @@ export default function DecisionScanner({ matches, records, board }: Props) {
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Jogos pré-live</span>
-            <ShieldCheck size={17} />
+            <span>Distribuição de graus</span>
+            <Award size={17} />
           </div>
-          <strong>{scan.preMatchCount}</strong>
-          <small>Analisados no feed atual</small>
+          <strong className="grade-dist">
+            <span className="grade-badge grade-aplus">A+ {scan.gradeCounts["A+"]}</span>{" "}
+            <span className="grade-badge grade-a">A {scan.gradeCounts.A}</span>{" "}
+            <span className="grade-badge grade-b">B {scan.gradeCounts.B}</span>
+          </strong>
+          <small>Confiança tipster</small>
         </div>
       </div>
 
@@ -139,11 +193,25 @@ export default function DecisionScanner({ matches, records, board }: Props) {
         </div>
       )}
 
+      {tipsterMode && (
+        <div className="notice-box tipster-notice">
+          <Award size={16} />
+          <span>
+            <strong>Modo Tipster ativo:</strong> edge ≥ 6%, EV ≥ 5%, odd 1,55–2,40, prioridade a ligas com ROI histórico positivo.
+            Apenas graus A+ e A são recomendados para stake normal. Grau B = stake reduzido ou observação.
+          </span>
+        </div>
+      )}
+
       <div>
         <div className="subpanel-head">
           <div>
             <h3>Seleções que passaram os filtros</h3>
-            <p>Jogos em direto, odds ausentes ou preços sem vantagem matemática ficam excluídos.</p>
+            <p>
+              {tipsterMode
+                ? "Ordenadas por grau de confiança e valor esperado. Uma seleção por encontro."
+                : "Jogos em direto, odds ausentes ou preços sem vantagem matemática ficam excluídos."}
+            </p>
           </div>
         </div>
 
@@ -154,25 +222,33 @@ export default function DecisionScanner({ matches, records, board }: Props) {
                 ? "Não existem jogos pré-live futuros elegíveis neste feed."
                 : scan.missingOddsCount === scan.preMatchCount
                   ? "A fonte não forneceu odds verificáveis para estes jogos."
-                  : "Nenhum jogo passou simultaneamente os filtros de probabilidade, odd > 1,40 e valor esperado.")}
+                  : tipsterMode
+                    ? "Nenhum jogo passou os filtros rigorosos do modo tipster. Isto é normal — qualidade acima de quantidade."
+                    : "Nenhum jogo passou simultaneamente os filtros de probabilidade, odd e valor esperado.")}
           </div>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
+                  <th>Grau</th>
                   <th>Jogo</th>
                   <th>Mercado</th>
                   <th>Prob.</th>
                   <th>Odd</th>
                   <th>Edge</th>
                   <th>Valor esp.</th>
-                  <th>Base do modelo</th>
+                  <th>Stake</th>
+                  <th>Motivos / Alertas</th>
                 </tr>
               </thead>
               <tbody>
                 {scan.candidates.map((item) => (
-                  <tr key={item.matchId}>
+                  <tr key={item.matchId} className={`row-grade-${item.grade.replace("+", "plus").toLowerCase()}`}>
+                    <td>
+                      <GradeBadge grade={item.grade} />
+                      <small>{gradeLabel(item.grade).split("·")[1]?.trim() ?? item.action}</small>
+                    </td>
                     <td>
                       <strong>{item.match}</strong>
                       <small>
@@ -195,11 +271,20 @@ export default function DecisionScanner({ matches, records, board }: Props) {
                       <strong>+{percent(item.edge)}</strong>
                     </td>
                     <td className="mono-num">{percent(item.expectedValue)}</td>
-                    <td>
-                      {item.modelBasis === "historical-strength"
-                        ? "Histórico ajustado"
-                        : "Forma recente"}
-                      <small>{item.historicalMatches} jogos</small>
+                    <td className="mono-num">
+                      {item.recommendedStakePct > 0
+                        ? (item.recommendedStakePct * 100).toFixed(2) + "%"
+                        : "—"}
+                    </td>
+                    <td className="reasons-cell">
+                      {item.reasons.slice(0, 2).map((r) => (
+                        <small key={r} className="reason-tag">{r}</small>
+                      ))}
+                      {item.cautions.slice(0, 1).map((c) => (
+                        <small key={c} className="caution-tag">
+                          <AlertTriangle size={11} /> {c}
+                        </small>
+                      ))}
                     </td>
                   </tr>
                 ))}
@@ -261,6 +346,7 @@ export default function DecisionScanner({ matches, records, board }: Props) {
           <div className="subpanel-head">
             <div>
               <h3>ROI histórico por competição</h3>
+              <p>Usado como filtro no modo tipster — ligas com ROI negativo são penalizadas.</p>
             </div>
           </div>
           <div className="table-wrap">
@@ -310,6 +396,7 @@ export default function DecisionScanner({ matches, records, board }: Props) {
         <ShieldCheck size={16} />
         <span>
           O limite inferior de 95% usa o intervalo de Wilson como estimativa conservadora da taxa de acerto; não é garantia de rentabilidade.
+          No modo tipster o objetivo é maximizar ROI a longo prazo, não o número de tips.
         </span>
       </div>
     </section>
