@@ -23,7 +23,7 @@ export function calculateAgentScorecards(records:HistoricalMarketRecord[],minimu
   for(const profile of profiles){
    const samples=records.flatMap(record=>{
     const value=record.markets?.[market];
-    return value&&typeof value.outcome==="boolean"&&Number.isFinite(value.probability)&&value.probability>=profile.threshold&&value.probability<=1?[{probability:value.probability,outcome:value.outcome}]:[];
+    return value&&typeof value.outcome==="boolean"&&Number.isFinite(value.probability)&&value.probability>=profile.threshold&&value.probability<=1?[{probability:value.probability,outcome:value.outcome,odds:value.odds}]:[];
    });
    const observations=samples.length,wins=samples.filter(x=>x.outcome).length,hitRate=observations?wins/observations:null;
    const brier=observations?samples.reduce((sum,x)=>sum+(x.probability-(x.outcome?1:0))**2,0)/observations:null;
