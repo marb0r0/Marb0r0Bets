@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Activity, ChartNoAxesCombined, CheckCircle2, Clock3, Download, Plus, ShieldCheck, TrendingUp } from "lucide-react";
+import { Activity, ChartNoAxesCombined, CheckCircle2, Clock3, Download, Plus, ShieldCheck, Upload, TrendingUp } from "lucide-react";
 import {
   calculateBetMetrics,
   loadBetLedger,
@@ -120,6 +120,24 @@ export default function BetPerformance() {
   ];
   const exportCsv = "\\uFEFF" + exportRows.map(row => row.map(csvCell).join(";")).join("\\r\\n");
   const exportUrl = "data:text/csv;charset=utf-8," + encodeURIComponent(exportCsv);
+  const backupJson = JSON.stringify({ schema: BET_LEDGER_SCHEMA, exportedAt: new Date().toISOString(), records: ordered }, null, 2);
+  const backupUrl = "data:application/json;charset=utf-8," + encodeURIComponent(backupJson);
+
+  const restoreBackup = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setError("");
+    setMessage("");
+    if (file.size > 5 * 1024 * 1024) { setError("O ficheiro excede o limite de 5 MB."); return; }
+    try {
+      const result = importBetLedger(window.localStorage, await file.text());
+      setRecords(loadBetLedger(window.localStorage));
+      setMessage(`Cópia restaurada: ${result.imported} novos registos adicionados; ${result.skipped} ignorados (duplicados ou inválidos).`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Não foi possível restaurar a cópia.");
+    }
+  };
 
   return (
     <section className="panel bet-performance">
@@ -169,7 +187,13 @@ export default function BetPerformance() {
       </div>
 
       <div className="inner">
-        <div className="panel-head"><div><div className="eyebrow">REGISTOS E LIQUIDAÇÃO</div><h2>Histórico de apostas</h2><p>Quando o evento terminar, marca cada registo como ganho, perdido ou anulado.</p></div><div className="bet-history-actions">{ordered.length > 0 && <a className="subtle-btn" href={exportUrl} download="marb0ro-historico-apostas.csv" aria-label="Exportar histórico completo de apostas em CSV"><Download size={14} /> Exportar CSV</a>}<span className="tag">{metrics.settled} LIQUIDADAS</span></div></div>
+        <div className="panel-head"><div><div className="eyebrow">REGISTOS E LIQUIDAÇÃO</div><h2>Histórico de apostas</h2><p>Quando o evento terminar, marca cada registo como ganho, perdido ou anulado.</p></div><div className="bet-history-actions">{ordered.length > 0 && <>
+            <a className="subtle-btn" href={exportUrl} download="marb0ro-historico-apostas.csv" aria-label="Exportar histórico completo de apostas em CSV"><Download size={14} /> Exportar CSV</a>
+            <a className="subtle-btn" href={backupUrl} download="marb0ro-copia-seguranca.json" aria-label="Descarregar cópia de segurança restaurável"><ShieldCheck size={14} /> Cópia JSON</a>
+          </>}
+          <label className="subtle-btn bet-import-label"><Upload size={14} /> Restaurar cópia
+            <input type="file" accept="application/json,.json" onChange={restoreBackup} aria-label="Selecionar cópia de segurança JSON" />
+          </label><span className="tag">{metrics.settled} LIQUIDADAS</span></div></div>
         {!ordered.length ? <div className="empty-state"><Activity size={26} /><h3>Ainda não tens apostas registadas</h3><p>Adiciona acima uma aposta que tenhas efetivamente realizado. O boletim virtual não é registado automaticamente.</p></div> :
           <div className="table-wrap"><table className="bet-ledger-table"><thead><tr><th>ENCONTRO / COMPETIÇÃO</th><th>MERCADO</th><th>PROB.</th><th>ODD</th><th>STAKE</th><th>ESTADO</th><th>RESULTADO</th></tr></thead><tbody>
             {ordered.map(bet => <tr key={bet.id}>
