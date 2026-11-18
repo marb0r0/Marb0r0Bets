@@ -99,7 +99,6 @@ function debateMarket(match:MatchView,market:MarketProbability,judgeThreshold:nu
   return {market:market.name,group:market.group,probability:market.probability,odds,fairMarketProbability:fair,edge,agents,approvals,consensus,judgeDecision,judgeReason,thresholdUsed:judgeDecision==="selecionada"?judgeThreshold:null,expectedValue:ev};
 }
 export function runMarketDebate(match:MatchView):MatchMarketVerdict {
-  const formEligible=match.formHome.replace(/[^WDL]/gi,"").length>=3&&match.formAway.replace(/[^WDL]/gi,"").length>=3;
   const historyEligible=match.modelSource==="historical-strength"&&match.historicalMatches>=30&&(match.historicalHomeMatches??0)>=3&&(match.historicalAwayMatches??0)>=3;
   const distribution=[match.modelRaw.home,match.modelRaw.draw,match.modelRaw.away];
   const distributionValid=distribution.every(value=>Number.isFinite(value)&&value>=0&&value<=1)&&Math.abs(distribution.reduce((a,b)=>a+b,0)-1)<=.02;
