@@ -31,3 +31,17 @@ test("validates configurable quality limits",()=>{
  assert.throws(()=>superviseForecast({match:"A vs B",forecast:null,dataQuality:[],marketMetrics:metrics,maximumBrier:-.1}),RangeError);
  assert.throws(()=>superviseForecast({match:"A vs B",forecast:null,dataQuality:[],marketMetrics:metrics,maximumLogLoss:NaN}),RangeError);
 });
+
+test("explains why markets are not historically reliable",()=>{
+ const r=superviseForecast({match:"A vs B",forecast:{home:.5,draw:.3,away:.2},dataQuality:[],marketMetrics:[
+  {market:"Amostra curta",observations:12,brier:.15,logLoss:.4,eligible:false},
+  {market:"Brier elevado",observations:40,brier:.25,logLoss:.4,eligible:true},
+  {market:"Log Loss elevado",observations:40,brier:.18,logLoss:.8,eligible:true},
+  {market:"Sem Log Loss",observations:40,brier:.18,logLoss:null,eligible:true}
+ ]});
+ assert.deepEqual(r.unreliableMarkets.map(x=>x.market),["Amostra curta","Brier elevado","Log Loss elevado","Sem Log Loss"]);
+ assert.match(r.unreliableMarkets[0].reason,/Amostra insuficiente/);
+ assert.match(r.unreliableMarkets[1].reason,/Brier Score acima/);
+ assert.match(r.unreliableMarkets[2].reason,/Log Loss acima/);
+ assert.match(r.unreliableMarkets[3].reason,/Log Loss ausente/);
+});
