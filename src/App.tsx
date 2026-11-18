@@ -28,10 +28,24 @@ function App(){
  const [page,setPage]=useState<Page>("Visão geral"),[mobile,setMobile]=useState(false),[query,setQuery]=useState(""),[dateOffset,setDateOffset]=useState(0),[slip,setSlip]=useState<SlipPick[]>([]),[stake,setStake]=useState(10),[forecastRecords,setForecastRecords]=useState<ForecastRecord[]>(()=>typeof window==="undefined"?[]:readForecasts());
  const requestSequence=useRef(0);
  const liveMatchesRef=useRef<MatchView[]>([]);
+ const searchInputRef=useRef<HTMLInputElement|null>(null);
+ const [searchOpen,setSearchOpen]=useState(false);
  const [goalAlerts,setGoalAlerts]=useState<Array<{id:string;match:string;team:string;score:string}>>([]);
  const [highlightedTeams,setHighlightedTeams]=useState<Record<string,string>>({});
  const [board,setBoard]=useState<Board|null>(null),[loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false),[error,setError]=useState("");
  const [runs,setRuns]=useState(10000),[homeXg,setHomeXg]=useState(1.65),[awayXg,setAwayXg]=useState(1.05),[simResult,setSimResult]=useState<SimulationStats|null>(null);
+ useEffect(()=>{if(searchOpen)searchInputRef.current?.focus();},[searchOpen]);
+ useEffect(()=>{
+  const onKeyDown=(event:KeyboardEvent)=>{
+   const target=event.target as HTMLElement|null;
+   const editing=Boolean(target?.closest("input,textarea,select,[contenteditable=\"true\"]"));
+   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="k"){event.preventDefault();setSearchOpen(true);setPage("Centro de decisão");return;}
+   if(event.key==="Escape"){if(query){setQuery("");return;}if(searchOpen){setSearchOpen(false);return;}if(mobile)setMobile(false);return;}
+   if(event.key==="/"&&!editing){event.preventDefault();setSearchOpen(true);setPage("Centro de decisão");}
+  };
+  window.addEventListener("keydown",onKeyDown);
+  return()=>window.removeEventListener("keydown",onKeyDown);
+ },[query,searchOpen,mobile]);
  const refresh=async(force=false)=>{const sequence=++requestSequence.current,requestedOffset=dateOffset;force?setRefreshing(true):setLoading(true);setError("");try{const data=await loadBoard(requestedOffset,force);if(sequence===requestSequence.current)setBoard(data);}catch{if(sequence===requestSequence.current)setError("Não foi possível contactar a ESPN neste momento.");}finally{if(sequence===requestSequence.current){setLoading(false);setRefreshing(false);}}};
  useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(true),45000);return()=>window.clearInterval(timer);},[dateOffset]);
  const matches=board?.matches??[];
@@ -83,8 +97,9 @@ function App(){
    {["WORKSPACE","ANÁLISE","INTELIGÊNCIA"].map(group=><div className="nav-group" key={group}><div className="nav-label">{group}</div>{nav.filter(n=>n.group===group).map(item=>{const Icon=item.icon;return <button key={item.label} className={page===item.label?"nav-item active":"nav-item"} onClick={()=>{setPage(item.label);setMobile(false)}}><Icon size={17}/><span>{item.label}</span>{item.label==="Boletim virtual"&&slip.length>0&&<em className="nav-count">{slip.length}</em>}{item.label==="Centro de decisão"&&<i className="live-dot"/>}</button>})}</div>)}
    <div className="sidebar-bottom"><div className="data-status"><span className={board?.feedStatus==="available"?"status-dot":"status-dot offline"}/><div><b>{board?.feedStatus==="available"?"Feed ESPN ativo":"Estado do feed"}</b><small>{loading?"A obter jogos…":board?.feedStatus==="unavailable"?"Fonte indisponível":board?.feedStatus==="partial"?"Algumas ligas falharam":board?.feedStatus==="empty"?"Sem eventos hoje":"Atualização automática · 45 s"}</small></div></div><button className="nav-item" onClick={()=>setPage("Visão geral")}><Settings2 size={17}/> Definições</button><div className="profile"><div className="profile-avatar">MB</div><div><b>O meu perfil</b><small>Analista</small></div><ChevronDown size={15}/></div></div>
   </aside>
+  {mobile&&<button className="sidebar-backdrop" aria-label="Fechar menu" onClick={()=>setMobile(false)}/>}
   <main className="main">
-   <header className="topbar"><button className="menu-btn" onClick={()=>setMobile(true)}><Menu/></button><div className="crumb">Workspace <span>/</span> <b>{title}</b></div><div className="top-actions"><div className="searchbox"><Search size={15}/><input placeholder="Pesquisar jogos, ligas..." value={query} onChange={e=>setQuery(e.target.value)}/><kbd>⌘ K</kbd></div><button className="icon-btn" onClick={()=>void refresh(true)} title="Atualizar feed"><Bell size={18}/><i/></button><div className="top-avatar">MB</div></div></header>
+   <header className="topbar"><button className="menu-btn" onClick={()=>setMobile(true)}><Menu/></button><div className="crumb">Workspace <span>/</span> <b>{title}</b></div><div className="top-actions"><div className={"searchbox"+(searchOpen?" is-open":"")} role="search"><button type="button" className="search-toggle" aria-label="Abrir pesquisa" aria-expanded={searchOpen} onClick={()=>setSearchOpen(value=>!value)}><Search size={16}/></button><Search className="search-leading" size={15}/><input ref={searchInputRef} aria-label="Pesquisar jogos e competições" placeholder="Pesquisar jogos, ligas..." value={query} onFocus={()=>setPage("Centro de decisão")} onChange={e=>{setQuery(e.target.value);if(e.target.value.trim())setPage("Centro de decisão");}}/><kbd>Ctrl K</kbd>{query&&<button type="button" className="search-clear" aria-label="Limpar pesquisa" onClick={()=>{setQuery("");searchInputRef.current?.focus();}}><X size={14}/></button>}</div><button className="icon-btn" onClick={()=>void refresh(true)} title="Atualizar feed"><Bell size={18}/><i/></button><div className="top-avatar">MB</div></div></header>
    <div className="content">
     {goalAlerts.length>0&&<div className="goal-alert-stack" aria-live="assertive">{goalAlerts.map(alert=><div className="goal-alert" key={alert.id}><span className="goal-alert-icon">⚽</span><div><b>GOLO · {alert.team}</b><small>{alert.match} · {alert.score}</small></div></div>)}</div>}
     <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> PAINEL DE CONTROLO</div><h1>{title}<span className="heading-period">.</span></h1><p>Dados de jogos reais, modelos transparentes e análise sem ruído.</p></div><div className="date-picker-control"><button className="date-arrow" onClick={()=>setDateOffset(v=>Math.max(-7,v-1))} disabled={dateOffset<=-7} aria-label="Dia anterior"><ChevronLeft size={15}/></button><div className="date-pill"><CalendarDays size={15}/><span>{dateOffset===0?"Hoje":dateOffset===1?"Amanhã":dateOffset===-1?"Ontem":new Date(Date.now()+dateOffset*86400000).toLocaleDateString("pt-PT",{day:"2-digit",month:"short"})} · {new Date(Date.now()+dateOffset*86400000).toLocaleDateString("pt-PT",{day:"2-digit",month:"short",year:"numeric"})}</span></div><button className="date-arrow" onClick={()=>setDateOffset(v=>Math.min(7,v+1))} disabled={dateOffset>=7} aria-label="Dia seguinte"><ChevronRight size={15}/></button></div></div>
