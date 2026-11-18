@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Activity, Download, ShieldCheck, Target, TrendingUp } from "lucide-react";
 import type { MatchView } from "../lib/football";
-import { buildDecisionScan, calculateHistoricalMarketPerformance, type HistoricalMarketRecord } from "../lib/decision-engine";
+import { buildDecisionScan, calculateHistoricalMarketPerformance, calculateHistoricalLeagueMarketPerformance, type HistoricalMarketRecord } from "../lib/decision-engine";
 
 type Props = { matches: MatchView[]; records: HistoricalMarketRecord[] };
 const percent = (value: number | null) => value === null ? "—" : (value * 100).toFixed(1) + "%";
@@ -10,6 +10,7 @@ const marketName = (market: "1" | "X" | "2") => market === "1" ? "Vitória casa"
 export default function DecisionScanner({ matches, records }: Props) {
   const scan = useMemo(() => buildDecisionScan(matches), [matches]);
   const history = useMemo(() => calculateHistoricalMarketPerformance(records, (scan.threshold ?? 75) / 100), [records, scan.threshold]);
+  const leagueHistory = useMemo(() => calculateHistoricalLeagueMarketPerformance(records, (scan.threshold ?? 75) / 100), [records, scan.threshold]);
   const averageExpectedValue = scan.candidates.length
     ? scan.candidates.reduce((sum, item) => sum + item.expectedValue, 0) / scan.candidates.length
     : null;
@@ -76,6 +77,20 @@ export default function DecisionScanner({ matches, records }: Props) {
         </tr>)}</tbody>
       </table>
     </div>
-    <div className="notice"><ShieldCheck size={16}/> As previsões antigas sem odds capturadas não entram no ROI. A nova recolha começa a partir desta versão; não é possível reconstruir preços históricos que nunca foram guardados.</div>
+    <div className="panel-head">
+      <div><div className="eyebrow">VALIDAÇÃO POR COMPETIÇÃO · MERCADO</div><h2>ROI histórico por liga</h2><p>Cada combinação liga/mercado é avaliada separadamente. Só entram odds capturadas antes do jogo e resultados confirmados; amostra mínima: 30.</p></div>
+    </div>
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>LIGA</th><th>MERCADO</th><th>AMOSTRA</th><th>ACERTO</th><th>ODD MÉDIA</th><th>ROI FLAT</th><th>ESTADO</th></tr></thead>
+        <tbody>{leagueHistory.map(row => <tr key={row.league + ":" + row.market}>
+          <td><b>{row.league}</b></td><td>{marketName(row.market)}</td><td>{row.observations}</td>
+          <td>{percent(row.hitRate)}</td><td>{row.averageOdds === null ? "—" : row.averageOdds.toFixed(2)}</td>
+          <td>{percent(row.roi)}</td><td>{row.eligible ? row.roi !== null && row.roi > 0 ? "ROI histórico positivo" : "ROI histórico não positivo" : "A acumular amostra"}</td>
+        </tr>)}</tbody>
+      </table>
+      {!leagueHistory.length && <div className="empty">Ainda não existem resultados liquidados com odds capturadas e liga identificada.</div>}
+    </div>
+    <div className="notice"><ShieldCheck size={16}/> As previsões antigas sem odds capturadas não entram no ROI. Os resultados por liga não alteram automaticamente as probabilidades do modelo.</div>
   </section>;
 }
