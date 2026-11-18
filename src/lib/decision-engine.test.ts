@@ -68,7 +68,7 @@ test("historical ROI uses only settled forecasts with odds captured at predictio
     { markets: { "1": { probability: .8, outcome: true } } }
   ], .75, 1.4, 2);
   assert.equal(rows[0].observations, 2);
-  assert.equal(rows[0].profitUnits, -0.2);
-  assert.equal(rows[0].roi, -0.1);
+  assert.ok(Math.abs(rows[0].profitUnits + 0.2) < 1e-10);
+  assert.ok(Math.abs((rows[0].roi ?? 0) + 0.1) < 1e-10);
   assert.equal(rows[0].eligible, true);
 });
