@@ -82,7 +82,7 @@ export function getTemporalValidation(records:Array<ForecastLedgerRecord & {kick
   return{train:calculateForecastMetrics(ordered.slice(0,split)),test:calculateForecastMetrics(ordered.slice(split)),trainCount:split,testCount:ordered.length-split};
 }
 
-export type BinaryMarketRecord = {probability:number;outcome?:boolean};
+export type BinaryMarketRecord = {probability:number;outcome?:boolean;odds?:number};
 export type MarketForecastRecord = {markets?:Record<string,BinaryMarketRecord>};
 export type MarketCalibrationMetric = {market:string;observations:number;brier:number|null;logLoss:number|null;accuracy:number|null;eligible:boolean};
 export function resolveBinaryMarketOutcome(name:string,home:number,away:number):boolean|null {
@@ -120,7 +120,7 @@ export function resolveMarketOutcomes(markets:Record<string,BinaryMarketRecord>,
   const resolved:Record<string,BinaryMarketRecord>={};
   for(const [name,market] of Object.entries(markets)){
     const outcome=resolveBinaryMarketOutcome(name,home,away);
-    if(outcome!==null&&Number.isFinite(market.probability)&&market.probability>=0&&market.probability<=1)resolved[name]={probability:market.probability,outcome};
+    if(outcome!==null&&Number.isFinite(market.probability)&&market.probability>=0&&market.probability<=1){\n      resolved[name]={probability:market.probability,outcome,...(Number.isFinite(market.odds)&&market.odds!>1?{odds:market.odds}:{})};\n    }
   }
   return resolved;
 }
