@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, Database, RefreshCw, Search, ShieldCheck } from "lucide-react";
+import { ChevronDown, Database, RefreshCw, Search, ShieldCheck, Users } from "lucide-react";
 import {
   calculateLiveForecast,
   loadMatchDetails,
+  type LineupPlayer,
   type MatchDetail,
+  type MatchTimelineEvent,
+  type MatchTimelineEventType,
   type MatchView,
+  type TeamLineup,
 } from "../lib/football";
+import { runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
 import { findBestEligiblePick, pct, type SlipPick } from "../types";
 
 type MatchCenterProps = {
@@ -15,6 +20,8 @@ type MatchCenterProps = {
   statusLabel: string;
   refreshing: boolean;
   refresh: () => void;
+  agentContexts?: Record<string, MatchAgentContext | null>;
+  liveDetails?: Record<string, MatchDetail>;
   slip: SlipPick[];
   togglePick: (pick: SlipPick) => void;
   searchQuery: string;
@@ -33,6 +40,15 @@ const MARKET_GROUPS = [
   "Intervalo de golos",
 ] as const;
 
+const EVENT_TYPE_LABEL: Record<MatchTimelineEventType, string> = {
+  goal: "GOLO",
+  "yellow-card": "AMARELO",
+  "red-card": "VERMELHO",
+  substitution: "SUBST.",
+  var: "VAR",
+  info: "LANCE",
+};
+
 export default function MatchCenter({
   matches,
   highlightedTeams,
@@ -40,6 +56,8 @@ export default function MatchCenter({
   statusLabel,
   refreshing,
   refresh,
+  agentContexts,
+  liveDetails,
   slip,
   togglePick,
   searchQuery,
@@ -48,11 +66,23 @@ export default function MatchCenter({
   const [phase, setPhase] = useState<"all" | "in" | "pre" | "post">("all");
   const [league, setLeague] = useState("all");
   const [onlyWithOdds, setOnlyWithOdds] = useState(false);
+  const [onlyConfluence, setOnlyConfluence] = useState(false);
+  const [onlyConsensus75, setOnlyConsensus75] = useState(false);
 
   const leagues = useMemo(
     () => Array.from(new Set(matches.map((m) => m.league))).sort((a, b) => a.localeCompare(b)),
     [matches]
   );
+
+  const consensus75Ids = useMemo(() => {
+    const ids = new Set<string>();
+    for (const m of matches) {
+      if (m.phase !== "pre") continue;
+      const report = runMatchAgents(m, agentContexts?.[m.id] ?? null);
+      if (report.agentConsensus.meetsThreshold75) ids.add(m.id);
+    }
+    return ids;
+  }, [matches, agentContexts]);
 
   const visible = useMemo(
     () =>
@@ -60,9 +90,11 @@ export default function MatchCenter({
         (m) =>
           (phase === "all" || m.phase === phase) &&
           (league === "all" || m.league === league) &&
-          (!onlyWithOdds || Boolean(m.odds))
+          (!onlyWithOdds || Boolean(m.odds)) &&
+          (!onlyConfluence || Boolean(m.consensus?.highConfluence)) &&
+          (!onlyConsensus75 || consensus75Ids.has(m.id))
       ),
-    [matches, phase, league, onlyWithOdds]
+    [matches, phase, league, onlyWithOdds, onlyConfluence, onlyConsensus75, consensus75Ids]
   );
 
   const counts = {
@@ -79,7 +111,7 @@ export default function MatchCenter({
           <span className="eyebrow">Live · Calendário · Probabilidades</span>
           <h2>Jogos e mercados</h2>
           <p>
-            Filtra por estado ou competição, analisa as probabilidades 1X2 e expande qualquer encontro para consultar mercados secundários e estatísticas ESPN.
+            Filtra por estado, competição ou consenso &gt;75% dos agentes. Nos jogos em direto vê o 11 inicial, cartões, substituições e projeção Poisson atualizada.
           </p>
         </div>
         <div className="toolbar-actions">
@@ -141,11 +173,31 @@ export default function MatchCenter({
 
           <button
             type="button"
+            className={onlyConsensus75 ? "toggle-btn active" : "toggle-btn"}
+            onClick={() => setOnlyConsensus75((v) => !v)}
+            aria-pressed={onlyConsensus75}
+            title="Mostrar apenas jogos onde >75% dos agentes especialistas concordam"
+          >
+            Consenso &gt;75% ({consensus75Ids.size})
+          </button>
+
+          <button
+            type="button"
             className={onlyWithOdds ? "toggle-btn active" : "toggle-btn"}
             onClick={() => setOnlyWithOdds((v) => !v)}
             aria-pressed={onlyWithOdds}
           >
             Só com odds
+          </button>
+
+          <button
+            type="button"
+            className={onlyConfluence ? "toggle-btn active" : "toggle-btn"}
+            onClick={() => setOnlyConfluence((v) => !v)}
+            aria-pressed={onlyConfluence}
+            title="Jogos pré-jogo com histórico >=30j, acordo modelo-mercado >=80% e consenso >=52%"
+          >
+            Só Alta Confluência
           </button>
         </div>
       </div>
@@ -165,6 +217,8 @@ export default function MatchCenter({
               slip={slip}
               togglePick={togglePick}
               highlightedTeam={highlightedTeams[m.id]}
+              context={agentContexts?.[m.id] ?? null}
+              externalDetail={liveDetails?.[m.id] ?? null}
             />
           ))}
         </div>
@@ -173,10 +227,98 @@ export default function MatchCenter({
       <div className="notice-box">
         <Database size={16} />
         <span>
-          A ESPN é usada como fonte de calendário, resultados e estatísticas publicadas. Odds podem não estar disponíveis em todas as competições.
+          A ESPN é usada como fonte de calendário, resultados, 11 iniciais, acontecimentos e estatísticas publicadas. Odds podem não estar disponíveis em todas as competições.
         </span>
       </div>
     </section>
+  );
+}
+
+function renderPlayerBadges(p: LineupPlayer) {
+  const markers: Array<{ label: string; cls: string }> = [];
+  if (p.goals > 0) markers.push({ label: p.goals > 1 ? `${p.goals}G` : "Golo", cls: "is-goal" });
+  if (p.yellowCard) markers.push({ label: "Amarelo", cls: "is-yellow" });
+  if (p.redCard) markers.push({ label: "Vermelho", cls: "is-red" });
+  if (p.subbedOut) markers.push({ label: "Saiu", cls: "is-sub" });
+  if (p.subbedIn) markers.push({ label: "Entrou", cls: "is-subin" });
+  return markers;
+}
+
+function LineupColumn({ lineup, fallbackName }: { lineup: TeamLineup | null; fallbackName: string }) {
+  if (!lineup) {
+    return (
+      <div className="lineup-team-col">
+        <div className="lineup-team-head">
+          <strong>{fallbackName}</strong>
+          <span className="muted-inline">Sem 11 publicado</span>
+        </div>
+        <div className="empty-box">
+          A ESPN ainda não disponibilizou o onze oficial para esta equipa.
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="lineup-team-col">
+      <div className="lineup-team-head">
+        <strong>{lineup.team}</strong>
+        <span className="lineup-formation mono-num">
+          {lineup.formation ? `Tática ${lineup.formation}` : `${lineup.starters.length} titulares`}
+        </span>
+      </div>
+      {lineup.starters.length > 0 ? (
+        <div className="lineup-players-list">
+          {lineup.starters.map((p) => {
+            const badges = renderPlayerBadges(p);
+            return (
+              <div className="lineup-player-row" key={`st-${p.id}-${p.name}`}>
+                <span className="lineup-jersey mono-num">{p.jersey || "—"}</span>
+                <span className="lineup-name">{p.name}</span>
+                {p.position && <span className="lineup-pos">{p.position}</span>}
+                {badges.length > 0 && (
+                  <span className="lineup-markers">
+                    {badges.map((b, i) => (
+                      <span key={i} className={`live-event-badge ${b.cls}`}>
+                        {b.label}
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="muted-inline">Titulares por confirmar.</div>
+      )}
+
+      {lineup.substitutes.length > 0 && (
+        <div className="lineup-bench">
+          <span className="lineup-bench-label">Suplentes ({lineup.substitutes.length})</span>
+          <div className="lineup-players-list compact">
+            {lineup.substitutes.map((p) => {
+              const badges = renderPlayerBadges(p);
+              return (
+                <div className="lineup-player-row" key={`sub-${p.id}-${p.name}`}>
+                  <span className="lineup-jersey mono-num">{p.jersey || "—"}</span>
+                  <span className="lineup-name">{p.name}</span>
+                  {p.position && <span className="lineup-pos">{p.position}</span>}
+                  {badges.length > 0 && (
+                    <span className="lineup-markers">
+                      {badges.map((b, i) => (
+                        <span key={i} className={`live-event-badge ${b.cls}`}>
+                          {b.label}
+                        </span>
+                      ))}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -185,22 +327,60 @@ export function MatchCard({
   slip,
   togglePick,
   highlightedTeam,
+  context = null,
+  externalDetail = null,
 }: {
   match: MatchView;
   slip: SlipPick[];
   togglePick: (pick: SlipPick) => void;
   highlightedTeam?: string;
+  context?: MatchAgentContext | null;
+  externalDetail?: MatchDetail | null;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [detailTab, setDetailTab] = useState<"markets" | "stats" | "timeline">("markets");
+  const [detailTab, setDetailTab] = useState<"markets" | "stats" | "timeline" | "lineups">(
+    m.phase === "in" ? "lineups" : "markets"
+  );
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
+  const activeDetail = useMemo(() => {
+    if (!detail) return externalDetail;
+    if (!externalDetail) return detail;
+    return Date.parse(externalDetail.updatedAt) >= Date.parse(detail.updatedAt)
+      ? externalDetail
+      : detail;
+  }, [detail, externalDetail]);
+
   const topMarket = findBestEligiblePick(m);
-  const liveForecast = m.phase === "in" ? calculateLiveForecast(m, detail?.statistics) : null;
+  const liveForecast =
+    m.phase === "in"
+      ? calculateLiveForecast(m, activeDetail?.statistics, activeDetail?.timeline)
+      : null;
+  const agentReport = useMemo(
+    () => (m.phase === "pre" ? runMatchAgents(m, context) : null),
+    [m, context]
+  );
+
+  // Auto-load live match details on mount for Starting XI & live events even before expanding
+  useEffect(() => {
+    if (m.phase !== "in" || activeDetail) return;
+    let active = true;
+    setLoadingDetail(true);
+    void loadMatchDetails(m.leagueId, m.id, "in")
+      .then((value) => {
+        if (active) setDetail(value);
+      })
+      .finally(() => {
+        if (active) setLoadingDetail(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [m.id, m.leagueId, m.phase, activeDetail]);
 
   useEffect(() => {
-    if (!expanded || detail) return;
+    if (!expanded || activeDetail) return;
     let active = true;
     setLoadingDetail(true);
     void loadMatchDetails(m.leagueId, m.id, m.phase)
@@ -213,7 +393,7 @@ export function MatchCard({
     return () => {
       active = false;
     };
-  }, [expanded, detail, m.id, m.leagueId, m.phase]);
+  }, [expanded, activeDetail, m.id, m.leagueId, m.phase]);
 
   const kickoffTime = new Date(m.kickoff).toLocaleTimeString("pt-PT", {
     hour: "2-digit",
@@ -222,6 +402,18 @@ export function MatchCard({
 
   const phaseText =
     m.phase === "in" ? "Em direto" : m.phase === "post" ? "Terminado" : "Por começar";
+
+  const hasLineups = Boolean(
+    activeDetail?.lineups.home?.starters.length || activeDetail?.lineups.away?.starters.length
+  );
+  const recentKeyEvents = useMemo(
+    () =>
+      (activeDetail?.timeline ?? [])
+        .filter((e) => e.type !== "info")
+        .slice(-4)
+        .reverse(),
+    [activeDetail]
+  );
 
   return (
     <article
@@ -266,6 +458,22 @@ export function MatchCard({
                 ? `Força histórica (${m.historicalMatches} jogos)`
                 : "Forma recente"}
             </span>
+            {agentReport?.agentConsensus.meetsThreshold75 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="consensus75-inline mono-num">
+                  Consenso Agentes {agentReport.agentConsensus.consensusPct.toFixed(0)}% ({agentReport.agentConsensus.topOutcome})
+                </span>
+              </>
+            )}
+            {m.consensus && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className={m.consensus.highConfluence ? "text-positive" : ""}>
+                  {m.consensus.highConfluence ? "Alta confluência" : `Acordo ${pct(m.consensus.marketAgreement)}`}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -281,6 +489,34 @@ export function MatchCard({
           className={expanded ? "chevron-icon rotated" : "chevron-icon"}
         />
       </button>
+
+      {/* Live Snapshot Strip: Starting XI status + Latest Goals, Cards, Substitutions */}
+      {m.phase === "in" && (hasLineups || recentKeyEvents.length > 0) && (
+        <div className="live-ticker-strip">
+          {hasLineups && (
+            <div className="live-lineup-pill">
+              <Users size={13} />
+              <span>
+                11 Iniciais:{" "}
+                <b>{activeDetail?.lineups.home?.formation ?? `${activeDetail?.lineups.home?.starters.length ?? 0} jog.`}</b>{" "}
+                vs{" "}
+                <b>{activeDetail?.lineups.away?.formation ?? `${activeDetail?.lineups.away?.starters.length ?? 0} jog.`}</b>
+              </span>
+            </div>
+          )}
+          {recentKeyEvents.map((ev: MatchTimelineEvent) => (
+            <div className="live-ticker-item" key={`tick-${ev.id}`}>
+              <span className={`live-event-badge is-${ev.type}`}>
+                {ev.clock || "LIVE"} · {EVENT_TYPE_LABEL[ev.type]}
+              </span>
+              <span className="live-ticker-text">
+                {ev.text}
+                {ev.team ? ` (${ev.team})` : ""}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Visual 1X2 Probability Strip */}
       <div className="prob-strip">
@@ -303,6 +539,19 @@ export function MatchCard({
           <span>X (Empate): <b>{pct(m.modelRaw.draw)}</b></span>
           <span>2 ({m.away}): <b>{pct(m.modelRaw.away)}</b></span>
         </div>
+        {m.consensus && m.phase === "pre" && (
+          <div className="consensus-line mono-num">
+            <span>
+              Consenso ({Math.round(m.consensus.modelWeight * 100)}% modelo /{" "}
+              {Math.round((1 - m.consensus.modelWeight) * 100)}% mercado · acordo{" "}
+              {pct(m.consensus.marketAgreement)}):
+            </span>
+            <span>
+              1 <b>{pct(m.consensus.home)}</b> · X <b>{pct(m.consensus.draw)}</b> · 2{" "}
+              <b>{pct(m.consensus.away)}</b>
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Odds Strip + Eligible Pick */}
@@ -310,12 +559,31 @@ export function MatchCard({
         <div className="eligible-summary">
           {m.phase === "in" && liveForecast ? (
             <>
-              <span className="eligible-kicker">Projeção live · Min. {liveForecast.minute}</span>
+              <span className="eligible-kicker">
+                Projeção live · Min. {liveForecast.minute}
+                {liveForecast.liveFactors?.length ? ` · ${liveForecast.liveFactors.join(" · ")}` : ""}
+              </span>
               <strong>
                 Final projetado {liveForecast.projectedFinal.home.toFixed(2)} – {liveForecast.projectedFinal.away.toFixed(2)} ·{" "}
                 {liveForecast.bestMarket ? `${liveForecast.bestMarket.name} (${pct(liveForecast.bestMarket.probability)})` : "—"}
               </strong>
               <small>Sem odds live verificadas; não tratar como recomendação.</small>
+            </>
+          ) : agentReport && agentReport.agentConsensus.meetsThreshold75 ? (
+            <>
+              <span className="eligible-kicker">
+                Consenso &gt;75% ({agentReport.agentConsensus.votesForTop}/{agentReport.agentConsensus.decisiveVotes} agentes · {agentReport.agentConsensus.consensusPct.toFixed(1)}%) · Fiabilidade {agentReport.reliabilityScore}/100
+              </span>
+              <strong>{agentReport.recommendation.headline}</strong>
+              <small>{agentReport.recommendation.reasons[0]}</small>
+            </>
+          ) : agentReport && (agentReport.recommendation.action === "apostar" || agentReport.recommendation.action === "apoio_principal") ? (
+            <>
+              <span className="eligible-kicker">
+                Veredicto dos agentes · Fiabilidade {agentReport.reliabilityScore}/100
+              </span>
+              <strong>{agentReport.recommendation.headline}</strong>
+              <small>{agentReport.recommendation.reasons[0]}</small>
             </>
           ) : topMarket ? (
             <>
@@ -325,6 +593,9 @@ export function MatchCard({
               <strong>
                 {topMarket.name} · {pct(topMarket.probability)} à odd {topMarket.odds.toFixed(2)}
               </strong>
+              {agentReport?.recommendation.reasons[1] && (
+                <small>{agentReport.recommendation.headline} — {agentReport.recommendation.reasons[1]}</small>
+              )}
             </>
           ) : (
             <span className="eligible-empty">
@@ -332,7 +603,7 @@ export function MatchCard({
                 ? "Jogo iniciado ou terminado — sem seleção pré-jogo."
                 : !m.odds
                   ? "Sem odds 1X2 publicadas pela fonte."
-                  : "Nenhuma seleção com odd superior a 1,40."}
+                  : agentReport?.recommendation.headline ?? "Nenhuma seleção com odd superior a 1,40."}
             </span>
           )}
         </div>
@@ -378,6 +649,35 @@ export function MatchCard({
       {expanded && (
         <div className="match-drawer">
           <div className="drawer-tabs" role="tablist">
+            {(m.phase === "in" || hasLineups) && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === "lineups"}
+                className={detailTab === "lineups" ? "drawer-tab active" : "drawer-tab"}
+                onClick={() => setDetailTab("lineups")}
+              >
+                11 Iniciais {hasLineups ? `(${(activeDetail?.lineups.home?.starters.length ?? 0) + (activeDetail?.lineups.away?.starters.length ?? 0)})` : ""}
+              </button>
+            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={detailTab === "timeline"}
+              className={detailTab === "timeline" ? "drawer-tab active" : "drawer-tab"}
+              onClick={() => setDetailTab("timeline")}
+            >
+              Acontecimentos {activeDetail ? `(${activeDetail.timeline.length})` : ""}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={detailTab === "stats"}
+              className={detailTab === "stats" ? "drawer-tab active" : "drawer-tab"}
+              onClick={() => setDetailTab("stats")}
+            >
+              Estatísticas ESPN {activeDetail ? `(${activeDetail.statistics.length})` : ""}
+            </button>
             <button
               type="button"
               role="tab"
@@ -387,25 +687,24 @@ export function MatchCard({
             >
               Mercados calculados ({m.markets.length})
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={detailTab === "stats"}
-              className={detailTab === "stats" ? "drawer-tab active" : "drawer-tab"}
-              onClick={() => setDetailTab("stats")}
-            >
-              Estatísticas ESPN {detail ? `(${detail.statistics.length})` : ""}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={detailTab === "timeline"}
-              className={detailTab === "timeline" ? "drawer-tab active" : "drawer-tab"}
-              onClick={() => setDetailTab("timeline")}
-            >
-              Eventos {detail ? `(${detail.timeline.length})` : ""}
-            </button>
           </div>
+
+          {detailTab === "lineups" && (
+            <div className="drawer-body">
+              {loadingDetail && !activeDetail ? (
+                <div className="empty-box">A carregar 11 iniciais da ESPN…</div>
+              ) : !hasLineups ? (
+                <div className="empty-box">
+                  Onzes iniciais oficiais ainda não publicados pela ESPN para este jogo.
+                </div>
+              ) : (
+                <div className="lineups-grid">
+                  <LineupColumn lineup={activeDetail?.lineups.home ?? null} fallbackName={m.home} />
+                  <LineupColumn lineup={activeDetail?.lineups.away ?? null} fallbackName={m.away} />
+                </div>
+              )}
+            </div>
+          )}
 
           {detailTab === "markets" && (
             <div className="drawer-body">
@@ -441,22 +740,22 @@ export function MatchCard({
 
           {detailTab === "stats" && (
             <div className="drawer-body">
-              {loadingDetail ? (
+              {loadingDetail && !activeDetail ? (
                 <div className="empty-box">A carregar estatísticas da ESPN…</div>
-              ) : detail?.status === "unavailable" ? (
+              ) : activeDetail?.status === "unavailable" ? (
                 <div className="empty-box">Resumo detalhado indisponível neste momento.</div>
-              ) : !detail?.statistics.length ? (
+              ) : !activeDetail?.statistics.length ? (
                 <div className="empty-box">
                   Sem estatísticas adicionais publicadas para este jogo. Não são preenchidos valores em falta.
                 </div>
               ) : (
                 <div className="stats-category-list">
-                  {Array.from(new Set(detail.statistics.map((x) => x.category))).map(
+                  {Array.from(new Set(activeDetail.statistics.map((x) => x.category))).map(
                     (category) => (
                       <div key={category} className="stats-cat-block">
                         <h4>{category}</h4>
                         <div className="espn-stats-grid">
-                          {detail.statistics
+                          {activeDetail.statistics
                             .filter((x) => x.category === category)
                             .map((stat) => (
                               <div className="espn-stat-row" key={stat.name}>
@@ -476,16 +775,19 @@ export function MatchCard({
 
           {detailTab === "timeline" && (
             <div className="drawer-body">
-              {loadingDetail ? (
-                <div className="empty-box">A carregar linha temporal…</div>
-              ) : !detail?.timeline.length ? (
+              {loadingDetail && !activeDetail ? (
+                <div className="empty-box">A carregar acontecimentos do jogo…</div>
+              ) : !activeDetail?.timeline.length ? (
                 <div className="empty-box">Sem acontecimentos publicados no resumo deste jogo.</div>
               ) : (
                 <div className="timeline-list">
-                  {detail.timeline.slice(-12).map((event) => (
+                  {activeDetail.timeline.slice(-20).map((event) => (
                     <div className="timeline-item" key={event.id}>
                       <strong>{event.clock || "—"}</strong>
-                      <span>
+                      <span className={`live-event-badge is-${event.type}`}>
+                        {EVENT_TYPE_LABEL[event.type]}
+                      </span>
+                      <span className="timeline-event-text">
                         {event.text}
                         {event.team ? ` · ${event.team}` : ""}
                       </span>
@@ -500,3 +802,4 @@ export function MatchCard({
     </article>
   );
 }
+

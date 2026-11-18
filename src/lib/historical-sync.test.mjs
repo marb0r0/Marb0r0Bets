@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { HISTORICAL_RESULTS_KEY, loadHistoricalResults } from "./historical-ledger.ts";
-import { syncEspnHistoricalResults } from "./historical-sync.ts";
+import { bootstrapActiveLeaguesHistory, syncEspnHistoricalResults } from "./historical-sync.ts";
 
 function storage(){
  const data=new Map();
@@ -64,4 +64,42 @@ test("sync validates competition and date range limits before fetching",async()=
  await assert.rejects(()=>syncEspnHistoricalResults(db,"por.1","2026-01-01","2026-02-01",fetcher),/31 dias/);
  await assert.rejects(()=>syncEspnHistoricalResults(db,"por.1","invalid","2026-01-01",fetcher),/Datas inválidas/);
  assert.equal(calls,0);
+});
+
+test("bootstrapActiveLeaguesHistory populates active sparse leagues and respects cooldown",async()=>{
+ const db=storage();
+ const matches=[
+  {leagueId:"por.1",phase:"pre",odds:{home:1.8,draw:3.4,away:4.2}},
+  {leagueId:"eng.1",phase:"pre",odds:null},
+  {leagueId:"esp.1",phase:"post",odds:null}
+ ];
+ let fetchCount=0;
+ const fetcher=async(url)=>{
+  fetchCount++;
+  const day=url.slice(-8);
+  const iso=`${day.slice(0,4)}-${day.slice(4,6)}-${day.slice(6,8)}T18:00:00Z`;
+  return response([completed(iso,"Team A","Team B","2","1")]);
+ };
+ const first=await bootstrapActiveLeaguesHistory(db,matches,{
+  daysBack:3,targetMinMatches:10,nowMs:Date.parse("2026-03-10T12:00:00Z"),fetcher
+ });
+ assert.deepEqual(first.syncedLeagues,["por.1","eng.1"]);
+ assert.equal(first.imported,6);
+ assert.equal(first.skippedCooldown,false);
+ assert.equal(fetchCount,6);
+
+ // Immediate second call skips under cooldown without extra network fetches
+ const second=await bootstrapActiveLeaguesHistory(db,matches,{
+  daysBack:3,targetMinMatches:10,nowMs:Date.parse("2026-03-10T12:05:00Z"),fetcher
+ });
+ assert.equal(second.skippedCooldown,true);
+ assert.equal(second.syncedLeagues.length,0);
+ assert.equal(fetchCount,6);
+
+ // Force bypasses cooldown
+ const forced=await bootstrapActiveLeaguesHistory(db,matches,{
+  daysBack:2,targetMinMatches:10,force:true,nowMs:Date.parse("2026-03-10T12:05:00Z"),fetcher
+ });
+ assert.equal(forced.skippedCooldown,false);
+ assert.equal(forced.syncedLeagues.length,2);
 });

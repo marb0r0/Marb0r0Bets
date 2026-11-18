@@ -4,6 +4,20 @@ import { loadHistoricalResults } from "./historical-ledger.ts";
 export type Phase = "pre" | "in" | "post";
 export type MarketOdds = { home: number; draw: number; away: number } | null;
 export type MarketProbability = { name: string; probability: number; group: string };
+export type MatchConsensus = {
+  home: number;
+  draw: number;
+  away: number;
+  fairMarket: { home: number; draw: number; away: number };
+  overround: number;
+  modelWeight: number;
+  marketAgreement: number;
+  topOutcome: "1" | "X" | "2";
+  topSelection: string;
+  topProbability: number;
+  sameFavorite: boolean;
+  highConfluence: boolean;
+};
 export type MatchView = {
   id: string; league: string; leagueId: string; home: string; away: string;
   kickoff: string; phase: Phase; detail: string; homeScore: number | null; awayScore: number | null;
@@ -12,6 +26,7 @@ export type MatchView = {
   odds: MarketOdds; book: string | null;
   modelSource: "recent-form" | "historical-strength"; historicalMatches: number;
   historicalHomeMatches?: number; historicalAwayMatches?: number;
+  consensus?: MatchConsensus | null;
 };
 export type Board = {
   generatedAt: string; matches: MatchView[]; source: string;
@@ -131,6 +146,7 @@ export type LiveForecast = {
   minute:number; score:{home:number;away:number}; projectedFinal:{home:number;away:number};
   probabilities:{home:number;draw:number;away:number}; markets:MarketProbability[];
   bestMarket:MarketProbability|null; remainingXg:{home:number;away:number}; liveXgUsed:boolean;
+  liveFactors?:string[];
 };
 export function parseLiveMinute(detail:string):number|null {
   if(/\b(?:HT|intervalo|half.?time)\b/i.test(detail))return 45;
@@ -141,30 +157,55 @@ export function parseLiveMinute(detail:string):number|null {
   const minute=Number(value[1]);
   return Number.isFinite(minute)?Math.max(0,Math.min(90,minute)):null;
 }
-function liveXgValue(statistics:MatchDetail["statistics"]|undefined):{home:number;away:number}|null {
-  const item=statistics?.find(stat=>/expected goals|\bxg\b/i.test(stat.name+" "+stat.category));
+function liveStatPair(statistics:MatchDetail["statistics"]|undefined,pattern:RegExp):{home:number;away:number}|null {
+  const item=statistics?.find(stat=>pattern.test(stat.name+" "+stat.category));
   if(!item)return null;
   const parse=(value:string)=>Number(value.replace(",",".").replace(/[^0-9.\-]/g,""));
   const home=parse(item.home),away=parse(item.away);
   return Number.isFinite(home)&&Number.isFinite(away)&&home>=0&&away>=0?{home,away}:null;
 }
-/** Uses live xG pace only when the feed supplies valid values; otherwise retains the pre-match baseline. */
-export function calculateLiveForecast(match:MatchView,statistics?:MatchDetail["statistics"]):LiveForecast|null {
+/** Uses live xG pace, shots on target (when xG unavailable), and red-card man-advantage adjustments. */
+export function calculateLiveForecast(match:MatchView,statistics?:MatchDetail["statistics"],timeline?:MatchDetail["timeline"]):LiveForecast|null {
   const currentHomeScore=match.homeScore,currentAwayScore=match.awayScore;
   if(match.phase!=="in"||currentHomeScore===null||currentAwayScore===null||!Number.isInteger(currentHomeScore)||!Number.isInteger(currentAwayScore)||currentHomeScore<0||currentAwayScore<0)return null;
   const minute=parseLiveMinute(match.detail); if(minute===null)return null;
   const remaining=Math.max(0,(90-minute)/90),elapsed=Math.max(0,minute/90);
-  const observed=minute>=15?liveXgValue(statistics):null;
+  const observed=minute>=15?liveStatPair(statistics,/expected goals|\bxg\b/i):null;
+  const shotsOnTarget=!observed&&minute>=20?liveStatPair(statistics,/shots on target|shots on goal|remates enquadrados/i):null;
+  const redStats=liveStatPair(statistics,/red card/i);
+  const redHomeEvents=timeline?timeline.filter(e=>e.type==="red-card"&&e.side==="home").length:0;
+  const redAwayEvents=timeline?timeline.filter(e=>e.type==="red-card"&&e.side==="away").length:0;
+  const homeReds=Math.max(redStats?.home??0,redHomeEvents);
+  const awayReds=Math.max(redStats?.away??0,redAwayEvents);
   const pace=(value:number,base:number)=>Math.max(.6,Math.min(1.6,value/Math.max(.1,base*elapsed)));
-  const homeMultiplier=observed?pace(observed.home,match.homeXg):1;
-  const awayMultiplier=observed?pace(observed.away,match.awayXg):1;
+  let homeMultiplier=observed?pace(observed.home,match.homeXg):1;
+  let awayMultiplier=observed?pace(observed.away,match.awayXg):1;
+  const liveFactors:string[]=[];
+  if(observed)liveFactors.push("xG live observado");
+  else if(shotsOnTarget){
+    // ~0.30 xG proxy per shot on target compared against pre-match expected pace
+    homeMultiplier=pace(shotsOnTarget.home*0.30,match.homeXg);
+    awayMultiplier=pace(shotsOnTarget.away*0.30,match.awayXg);
+    liveFactors.push("Ritmo de remates enquadrados");
+  }
+  if(homeReds>awayReds){
+    const diff=Math.min(2,homeReds-awayReds);
+    homeMultiplier*=Math.pow(0.75,diff);
+    awayMultiplier*=Math.pow(1.16,diff);
+    liveFactors.push(`Expulsão casa (${homeReds})`);
+  }else if(awayReds>homeReds){
+    const diff=Math.min(2,awayReds-homeReds);
+    awayMultiplier*=Math.pow(0.75,diff);
+    homeMultiplier*=Math.pow(1.16,diff);
+    liveFactors.push(`Expulsão fora (${awayReds})`);
+  }
   const remainingHomeXg=Math.max(0,match.homeXg*remaining*homeMultiplier),remainingAwayXg=Math.max(0,match.awayXg*remaining*awayMultiplier);
   const future=scoreMatrix(remainingHomeXg,remainingAwayXg,-0.1,10);
   const finalMatrix=Array.from({length:currentHomeScore+11},()=>Array.from({length:currentAwayScore+11},()=>0));
   future.forEach((row,homeGoals)=>row.forEach((probability,awayGoals)=>{finalMatrix[currentHomeScore+homeGoals][currentAwayScore+awayGoals]+=probability;}));
   const result=summarize(finalMatrix),markets=calculateMarketProbabilities(finalMatrix);
   const bestMarket=markets.slice().sort((a,b)=>b.probability-a.probability)[0]??null;
-  return {minute,score:{home:currentHomeScore,away:currentAwayScore},projectedFinal:{home:currentHomeScore+remainingHomeXg,away:currentAwayScore+remainingAwayXg},probabilities:{home:result.home,draw:result.draw,away:result.away},markets,bestMarket,remainingXg:{home:remainingHomeXg,away:remainingAwayXg},liveXgUsed:Boolean(observed)};
+  return {minute,score:{home:currentHomeScore,away:currentAwayScore},projectedFinal:{home:currentHomeScore+remainingHomeXg,away:currentAwayScore+remainingAwayXg},probabilities:{home:result.home,draw:result.draw,away:result.away},markets,bestMarket,remainingXg:{home:remainingHomeXg,away:remainingAwayXg},liveXgUsed:Boolean(observed),liveFactors};
 }
 
 export type ExpectedGoalsEstimate = {homeXg:number;awayXg:number;homeStrength:number;awayStrength:number;homeShare:number};
@@ -193,19 +234,96 @@ function modelFor(formHome:string,formAway:string){
   const matrix=scoreMatrix(homeXg,awayXg),result=summarize(matrix);
   return {homeXg,awayXg,markets:calculateMarketProbabilities(matrix),modelRaw:{home:result.home,draw:result.draw,away:result.away},model:{...result}};
 }
+/**
+ * Combines independent model probabilities with vig-free market implied probabilities
+ * using a logarithmic opinion pool weighted by statistical evidence depth.
+ * Strictly read-only: never alters `modelRaw`, `model`, or `markets` so `+EV` edge detection remains pure.
+ */
+export function computeMarketConsensus(
+  match: Pick<MatchView, "home" | "away" | "modelRaw" | "odds" | "modelSource" | "historicalMatches"> & { phase?: Phase }
+): MatchConsensus | null {
+  if (match.phase && match.phase !== "pre") return null;
+  const odds = match.odds;
+  if (!odds || ![odds.home, odds.draw, odds.away].every(p => Number.isFinite(p) && p > 1)) return null;
+  const rawModel = [match.modelRaw.home, match.modelRaw.draw, match.modelRaw.away];
+  const modelSum = rawModel.reduce((s, v) => s + v, 0);
+  if (rawModel.some(v => !Number.isFinite(v) || v < 0) || modelSum <= 0) return null;
+  const mH = rawModel[0] / modelSum;
+  const mD = rawModel[1] / modelSum;
+  const mA = rawModel[2] / modelSum;
+
+  const iH = 1 / odds.home;
+  const iD = 1 / odds.draw;
+  const iA = 1 / odds.away;
+  const overround = iH + iD + iA;
+  if (!Number.isFinite(overround) || overround < 1 || overround > 1.18) return null;
+  const fH = iH / overround;
+  const fD = iD / overround;
+  const fA = iA / overround;
+
+  const modelWeight = match.modelSource === "historical-strength"
+    ? (match.historicalMatches >= 60 ? 0.55 : match.historicalMatches >= 30 ? 0.45 : 0.35)
+    : 0.25;
+  const marketWeight = 1 - modelWeight;
+
+  const poolH = Math.pow(Math.max(1e-6, mH), modelWeight) * Math.pow(Math.max(1e-6, fH), marketWeight);
+  const poolD = Math.pow(Math.max(1e-6, mD), modelWeight) * Math.pow(Math.max(1e-6, fD), marketWeight);
+  const poolA = Math.pow(Math.max(1e-6, mA), modelWeight) * Math.pow(Math.max(1e-6, fA), marketWeight);
+  const poolTotal = poolH + poolD + poolA;
+  if (!Number.isFinite(poolTotal) || poolTotal <= 0) return null;
+
+  const home = poolH / poolTotal;
+  const draw = poolD / poolTotal;
+  const away = poolA / poolTotal;
+
+  const tvd = 0.5 * (Math.abs(mH - fH) + Math.abs(mD - fD) + Math.abs(mA - fA));
+  const marketAgreement = Number(Math.max(0, Math.min(1, 1 - tvd)).toFixed(4));
+
+  const pickMax = (h: number, d: number, a: number): "1" | "X" | "2" =>
+    h >= d && h >= a ? "1" : d >= a ? "X" : "2";
+  const modelFav = pickMax(mH, mD, mA);
+  const marketFav = pickMax(fH, fD, fA);
+  const topOutcome = pickMax(home, draw, away);
+  const topProbability = topOutcome === "1" ? home : topOutcome === "X" ? draw : away;
+  const topSelection = topOutcome === "1" ? match.home : topOutcome === "X" ? "Empate" : match.away;
+  const sameFavorite = modelFav === marketFav;
+  const highConfluence = match.modelSource === "historical-strength"
+    && match.historicalMatches >= 30
+    && sameFavorite
+    && marketAgreement >= 0.8
+    && topProbability >= 0.52;
+
+  return {
+    home,
+    draw,
+    away,
+    fairMarket: { home: fH, draw: fD, away: fA },
+    overround: Number(overround.toFixed(4)),
+    modelWeight,
+    marketAgreement,
+    topOutcome,
+    topSelection,
+    topProbability,
+    sameFavorite,
+    highConfluence
+  };
+}
+
 export function applyHistoricalStrengthToMatch(match: MatchView, records: HistoricalMatchResult[]): MatchView {
   if (match.phase !== "pre" || !Array.isArray(records) || records.length === 0) {
-    return { ...match, modelSource: "recent-form", historicalMatches: 0, historicalHomeMatches: 0, historicalAwayMatches: 0 };
+    const base: MatchView = { ...match, modelSource: "recent-form", historicalMatches: 0, historicalHomeMatches: 0, historicalAwayMatches: 0 };
+    return { ...base, consensus: computeMarketConsensus(base) };
   }
   const estimate = estimateHistoricalTeamStrength(records, {
     leagueId: match.leagueId, kickoff: match.kickoff, home: match.home, away: match.away
   });
   if (!estimate.eligible || estimate.homeXg === null || estimate.awayXg === null) {
-    return { ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches, historicalHomeMatches: estimate.homeMatches, historicalAwayMatches: estimate.awayMatches };
+    const base: MatchView = { ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches, historicalHomeMatches: estimate.homeMatches, historicalAwayMatches: estimate.awayMatches };
+    return { ...base, consensus: computeMarketConsensus(base) };
   }
-  const matrix = scoreMatrix(estimate.homeXg, estimate.awayXg);
+  const matrix = scoreMatrix(estimate.homeXg, estimate.awayXg, estimate.empiricalRho ?? -0.1);
   const result = summarize(matrix);
-  return {
+  const upgraded: MatchView = {
     ...match,
     homeXg: estimate.homeXg,
     awayXg: estimate.awayXg,
@@ -213,8 +331,33 @@ export function applyHistoricalStrengthToMatch(match: MatchView, records: Histor
     model: { ...result },
     markets: calculateMarketProbabilities(matrix),
     modelSource: "historical-strength",
-    historicalMatches: estimate.leagueMatches
+    historicalMatches: estimate.leagueMatches,
+    historicalHomeMatches: estimate.homeMatches,
+    historicalAwayMatches: estimate.awayMatches
   };
+  return { ...upgraded, consensus: computeMarketConsensus(upgraded) };
+}
+
+/** Extracts finished matches with verified integer scores so board loads automatically enrich historical strength ratings. */
+export function collectCompletedMatchesForLedger(matches: MatchView[]): Array<HistoricalMatchResult & { source: string }> {
+  const rows: Array<HistoricalMatchResult & { source: string }> = [];
+  for (const m of matches) {
+    if (m.phase !== "post" || !m.leagueId || !m.home || !m.away) continue;
+    if (!Number.isFinite(Date.parse(m.kickoff))) continue;
+    if (m.homeScore === null || m.awayScore === null) continue;
+    if (!Number.isInteger(m.homeScore) || !Number.isInteger(m.awayScore)) continue;
+    if (m.homeScore < 0 || m.awayScore < 0 || m.homeScore > 30 || m.awayScore > 30) continue;
+    rows.push({
+      leagueId: m.leagueId,
+      kickoff: m.kickoff,
+      home: m.home,
+      away: m.away,
+      homeGoals: m.homeScore,
+      awayGoals: m.awayScore,
+      source: "ESPN public scoreboard"
+    });
+  }
+  return rows;
 }
 
 function readHistoricalForecastResults(): ReturnType<typeof loadHistoricalResults> {
@@ -335,12 +478,97 @@ export function buildValueRows(matches:MatchView[]):ValueRow[]{
   return rows.sort((a,b)=>b.rawEdge-a.rawEdge);
 }
 
-export type MatchDetail = { statistics:Array<{name:string;home:string;away:string;category:string}>; timeline:Array<{id:string;clock:string;text:string;team:string|null}>; status:"available"|"partial"|"unavailable"; updatedAt:string };
+export type MatchTimelineEventType = "goal" | "yellow-card" | "red-card" | "substitution" | "var" | "info";
+export type MatchTimelineEvent = {
+  id: string;
+  clock: string;
+  minuteNum: number | null;
+  text: string;
+  team: string | null;
+  side: "home" | "away" | null;
+  type: MatchTimelineEventType;
+};
+export type LineupPlayer = {
+  id: string;
+  name: string;
+  jersey: string;
+  position: string;
+  starter: boolean;
+  subbedIn: boolean;
+  subbedOut: boolean;
+  yellowCard: boolean;
+  redCard: boolean;
+  goals: number;
+};
+export type TeamLineup = {
+  team: string;
+  formation: string | null;
+  starters: LineupPlayer[];
+  substitutes: LineupPlayer[];
+};
+export type MatchDetail = {
+  statistics: Array<{ name: string; home: string; away: string; category: string }>;
+  timeline: MatchTimelineEvent[];
+  lineups: { home: TeamLineup | null; away: TeamLineup | null };
+  status: "available" | "partial" | "unavailable";
+  updatedAt: string;
+};
 const detailCache=new Map<string,{expires:number;value:MatchDetail}>();
 const detailRequests=new Map<string,Promise<MatchDetail>>();
 function record(value:unknown):Record<string,unknown>|null{return value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;}
 function array(value:unknown):unknown[]{return Array.isArray(value)?value:[];}
 function display(value:unknown):string|null{const v=record(value);const raw=v?.displayValue??v?.value??value;return typeof raw==="string"||typeof raw==="number"?String(raw):null;}
+function classifyTimelineEvent(p:Record<string,unknown>,text:string):MatchTimelineEventType{
+  const tObj=record(p.type);
+  const typeText=String(tObj?.text??tObj?.name??"").toLowerCase();
+  const combined=(typeText+" "+text).toLowerCase();
+  if(p.redCard===true||/red card|cart[ãa]o vermelho|second yellow|segundo amarelo|expuls/i.test(combined))return "red-card";
+  if(p.yellowCard===true||/yellow card|cart[ãa]o amarelo/i.test(combined))return "yellow-card";
+  if(/substitution|substitui|replaces\b|\bentra\b.*\bsai\b/i.test(combined))return "substitution";
+  if(/\bvar\b|video assistant|disallowed|anulado/i.test(combined))return "var";
+  if(p.scoringPlay===true||/\bgoal\b|\bgolo\b|penalty\s*-?\s*scored|own goal|auto-?golo/i.test(combined))return "goal";
+  return "info";
+}
+function parseClockMinute(clock:string):number|null{
+  const m=clock.match(/(\d{1,3})(?:\s*\+\s*(\d{1,2}))?/);
+  if(!m)return null;
+  const base=Number(m[1]),extra=m[2]?Number(m[2]):0;
+  return Number.isFinite(base)?base+extra*0.01:null;
+}
+function parseRosterBlock(block:Record<string,unknown>):TeamLineup|null{
+  const teamObj=record(block.team);
+  const team=String(teamObj?.displayName??teamObj?.name??"");
+  const formation=typeof block.formation==="string"&&block.formation.trim()?block.formation.trim():null;
+  const players:LineupPlayer[]=array(block.roster).flatMap((raw,idx)=>{
+    const p=record(raw);
+    if(!p)return [];
+    const athlete=record(p.athlete),pos=record(p.position);
+    const name=String(athlete?.displayName??athlete?.shortName??p.displayName??"").trim();
+    if(!name)return [];
+    const statsArr=array(p.stats).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
+    const statVal=(k:string)=>Number(statsArr.find(s=>String(s.name??s.abbreviation??"").toLowerCase()===k)?.value??0);
+    const plays=array(p.plays).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
+    const hasYellow=Boolean(p.yellowCard)||statVal("yellowcards")>0||plays.some(pl=>Boolean(pl.yellowCard)||/yellow/i.test(String(record(pl.type)?.text??"")));
+    const hasRed=Boolean(p.redCard)||statVal("redcards")>0||plays.some(pl=>Boolean(pl.redCard)||/red/i.test(String(record(pl.type)?.text??"")));
+    const goalsCount=Math.max(0,statVal("totalgoals")||statVal("goals")||0);
+    return [{
+      id:String(athlete?.id??idx),
+      name,
+      jersey:p.jersey!=null?String(p.jersey):"",
+      position:String(pos?.abbreviation??pos?.displayName??""),
+      starter:Boolean(p.starter),
+      subbedIn:Boolean(p.subbedIn),
+      subbedOut:Boolean(p.subbedOut),
+      yellowCard:hasYellow,
+      redCard:hasRed,
+      goals:Number.isFinite(goalsCount)?goalsCount:0,
+    }];
+  });
+  if(!players.length)return null;
+  const starters=players.filter(p=>p.starter);
+  const substitutes=players.filter(p=>!p.starter);
+  return {team:team||"Equipa",formation,starters,substitutes};
+}
 export function statisticCategory(name:string):string{
   const key=name.toLowerCase().replace(/[^a-z0-9]/g,"");
   if(/expectedgoals|(^|\b)xg(\b|$)/i.test(name)||key.includes("expectedgoals"))return "Golos esperados (xG)";
@@ -353,7 +581,7 @@ export function statisticCategory(name:string):string{
   return "Outras estatísticas";
 }
 export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phase):Promise<MatchDetail>{
-  const empty=(status:MatchDetail["status"]):MatchDetail=>({statistics:[],timeline:[],status,updatedAt:new Date().toISOString()});
+  const empty=(status:MatchDetail["status"]):MatchDetail=>({statistics:[],timeline:[],lineups:{home:null,away:null},status,updatedAt:new Date().toISOString()});
   if(!/^\d+$/.test(eventId)||!COMPETITIONS.some(c=>c.id===leagueId))return empty("unavailable");
   const key=leagueId+":"+eventId,hit=detailCache.get(key);
   if(hit&&hit.expires>Date.now())return hit.value;
@@ -364,6 +592,25 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
       const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(9000)});
       if(!response.ok)throw new Error("ESPN summary unavailable");
       const payload=record(await response.json()),box=record(payload?.boxscore),teams=array(box?.teams).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
+      const headerComp=record(array(record(payload?.header)?.competitions)[0]);
+      const competitors=array(headerComp?.competitors).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
+      const homeComp=competitors.find(c=>c.homeAway==="home")??competitors[0];
+      const awayComp=competitors.find(c=>c.homeAway==="away")??competitors[1];
+      const homeId=String(record(homeComp?.team)?.id??""),awayId=String(record(awayComp?.team)?.id??"");
+      const homeName=String(record(homeComp?.team)?.displayName??"").toLowerCase(),awayName=String(record(awayComp?.team)?.displayName??"").toLowerCase();
+      const resolveSide=(teamObj:Record<string,unknown>|null,homeAwayHint?:unknown): "home" | "away" | null => {
+        if(homeAwayHint==="home")return "home";
+        if(homeAwayHint==="away")return "away";
+        if(!teamObj)return null;
+        const tid=String(teamObj.id??"");
+        if(tid&&homeId&&tid===homeId)return "home";
+        if(tid&&awayId&&tid===awayId)return "away";
+        const tn=String(teamObj.displayName??teamObj.name??"").toLowerCase();
+        if(tn&&homeName&&(tn===homeName||homeName.includes(tn)))return "home";
+        if(tn&&awayName&&(tn===awayName||awayName.includes(tn)))return "away";
+        return null;
+      };
+
       const statistics:Array<{name:string;home:string;away:string;category:string}>=[];
       if(teams.length>=2){
         const home=teams.find(t=>t.homeAway==="home")??teams[0]!,away=teams.find(t=>t.homeAway==="away")??teams[1]!;
@@ -371,11 +618,47 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
         const hs=stats(home),as=stats(away);
         for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null)statistics.push({name:String(value.displayName??name),home:h,away:a,category:statisticCategory(String(value.name??name))});}
       }
+
+      const rosters=array(payload?.rosters).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
+      let homeLineup:TeamLineup|null=null,awayLineup:TeamLineup|null=null;
+      for(const r of rosters){
+        const side=resolveSide(record(r.team),r.homeAway);
+        const parsed=parseRosterBlock(r);
+        if(!parsed)continue;
+        if(side==="home"&&!homeLineup)homeLineup=parsed;
+        else if(side==="away"&&!awayLineup)awayLineup=parsed;
+        else if(!homeLineup)homeLineup=parsed;
+        else if(!awayLineup)awayLineup=parsed;
+      }
+
       const commentary=record(payload?.commentary);
-      const raw=[...array(payload?.scoringPlays),...array(payload?.keyEvents),...array(record(payload?.plays)?.items),...array(commentary?.items)];
-      const timeline=raw.flatMap((item,index)=>{const p=record(item);if(!p)return[];const text=String(p.text??p.shortText??p.description??"").trim();if(!text)return[];const clock=record(p.clock),team=record(p.team);return[{id:String(p.id??p.sequenceNumber??index),clock:String(clock?.displayValue??p.clock??""),text,team:typeof team?.displayName==="string"?team.displayName:null}];});
-      const value:MatchDetail={statistics,timeline,status:statistics.length||timeline.length?"available":"partial",updatedAt:new Date().toISOString()};
-      detailCache.set(key,{expires:Date.now()+(phase==="in"?45000:180000),value});return value;
+      const raw=[...array(payload?.keyEvents),...array(payload?.scoringPlays),...array(record(payload?.plays)?.items),...array(commentary?.items)];
+      const seen=new Set<string>();
+      const timeline:MatchTimelineEvent[]=raw.flatMap((item,index)=>{
+        const p=record(item);if(!p)return[];
+        const text=String(p.text??p.shortText??p.description??"").trim();
+        if(!text)return[];
+        const clockObj=record(p.clock);
+        const clock=String(clockObj?.displayValue??(typeof p.clock==="string"||typeof p.clock==="number"?p.clock:""));
+        const dedupKey=`${clock}|${text.toLowerCase()}`;
+        if(seen.has(dedupKey))return [];
+        seen.add(dedupKey);
+        const teamObj=record(p.team);
+        const side=resolveSide(teamObj);
+        return [{
+          id:String(p.id??p.sequenceNumber??index),
+          clock,
+          minuteNum:parseClockMinute(clock),
+          text,
+          team:typeof teamObj?.displayName==="string"?teamObj.displayName:null,
+          side,
+          type:classifyTimelineEvent(p,text),
+        }];
+      }).sort((a,b)=>(a.minuteNum??999)-(b.minuteNum??999));
+
+      const hasLineups=Boolean(homeLineup?.starters.length||awayLineup?.starters.length);
+      const value:MatchDetail={statistics,timeline,lineups:{home:homeLineup,away:awayLineup},status:statistics.length||timeline.length||hasLineups?"available":"partial",updatedAt:new Date().toISOString()};
+      detailCache.set(key,{expires:Date.now()+(phase==="in"?25000:180000),value});return value;
     }catch{return hit?.value??empty("unavailable");}
   })().finally(()=>detailRequests.delete(key));
   detailRequests.set(key,request);return request;

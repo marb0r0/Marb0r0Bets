@@ -1,9 +1,139 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {runMatchAgents} from "./agent-engine.ts";
+import { buildPhaseOperationalBoard, runMatchAgents } from "./agent-engine.ts";
+import { superviseForecast } from "./supervisor.ts";
 const base={id:"1",league:"Liga",leagueId:"por.1",home:"Casa",away:"Fora",kickoff:"2099-01-01T18:00:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,formHome:"WWWDW",formAway:"WDDWL",model:{home:.8,draw:.1,away:.1,over25:.6,btts:.4},modelRaw:{home:.8,draw:.1,away:.1},markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.2,group:"Dupla hipótese"}],homeXg:2,awayXg:.5,odds:{home:1.5,draw:5,away:7},book:"Book",modelSource:"historical-strength",historicalMatches:30,historicalHomeMatches:15,historicalAwayMatches:15};
 test("form-only forecasts never receive moderate confidence",()=>{const report=runMatchAgents({...base,modelSource:"recent-form",historicalMatches:0});assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"baixa");assert.ok(report.dataQuality.some(reason=>reason.includes("Confiança limitada")));});
 test("20 historical matches are not enough for moderate confidence",()=>{const report=runMatchAgents({...base,historicalMatches:20});assert.equal(report.confidence,"baixa");});
 test("moderate confidence requires at least 30 historical matches, usable odds and coherent markets",()=>{const report=runMatchAgents(base);assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"moderada");});
 test("incoherent market probabilities force low confidence",()=>{const report=runMatchAgents({...base,markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.4,group:"Dupla hipótese"}]});assert.equal(report.confidence,"baixa");assert.equal(report.marketAudit.status,"warning");});
 test("missing odds force low confidence even with sufficient history",()=>{const report=runMatchAgents({...base,odds:null});assert.equal(report.confidence,"baixa");});
+
+test("computes 5-pillar reliability breakdown, entropy, overround, form streaks, and Kelly sizing",()=>{
+  const report=runMatchAgents(base);
+  assert.ok(report.reliabilityScore>=60);
+  assert.equal(report.reliabilityBreakdown.formScore,20);
+  assert.equal(report.reliabilityBreakdown.coherenceScore,20);
+  assert.ok(report.entropyRatio!==null&&report.entropyRatio>0&&report.entropyRatio<1);
+  assert.ok(report.overround!==null&&report.overround>=1);
+  assert.ok(report.kellyFraction>0&&report.kellyFraction<=0.05);
+  assert.equal(report.formAnalysis.home.streak,"Vitória recente");
+  assert.equal(report.formAnalysis.away.streak,"Derrota recente");
+});
+
+test("enriches tactical, availability, and learning modules when ESPN summary context and calibration are provided",()=>{
+  const context={
+    eventId:"1",leagueId:"por.1",fetchedAt:"2099-01-01T12:00:00Z",
+    standings:{homeRank:1,homePoints:45,homePlayed:18,homeDiff:"+28",awayRank:9,awayPoints:22,awayPlayed:18,awayDiff:"-4"},
+    lastFive:{homeGames:5,homeGoalsFor:11,homeGoalsAgainst:3,awayGames:5,awayGoalsFor:4,awayGoalsAgainst:8},
+    lineMovement:{provider:"DraftKings",openHomeOdds:1.65,closeHomeOdds:1.5,openDrawOdds:4.4,closeDrawOdds:5,openAwayOdds:6.5,closeAwayOdds:7,overUnderLine:2.5,overOdds:1.9,underOdds:1.95,spreadLine:"-1.5"},
+    availability:{homeRosterCount:20,awayRosterCount:19,homeInjuries:1,awayInjuries:2,injuryNames:["Jogador X (Out)"]},
+    seasonStats:{homeGoals:"38",homeConceded:"10",awayGoals:"18",awayConceded:"22"}
+  };
+  const report=runMatchAgents(base,context,{observations:45,brier:0.175,logLoss:0.52});
+  assert.equal(report.enriched,true);
+  assert.equal(report.reliabilityBreakdown.contextScore,20);
+  const tactics=report.findings.find(f=>f.agent==="Tática e alinhamentos");
+  const players=report.findings.find(f=>f.agent==="Jogadores e disponibilidade");
+  const learning=report.findings.find(f=>f.agent==="Aprendizagem e validação");
+  assert.equal(tactics?.status,"executed");
+  assert.equal(players?.status,"executed");
+  assert.equal(learning?.status,"executed");
+  assert.match(tactics?.summary??"",/#1/);
+  assert.match(players?.summary??"",/Jogador X/);
+  assert.match(learning?.summary??"",/45 jogos/);
+});
+
+test("blockingFlags stays empty on valid historical match so supervisor does not falsely abstain",()=>{
+  const report=runMatchAgents(base);
+  assert.deepEqual(report.blockingFlags,[]);
+  const sup=superviseForecast({
+    match:report.match,
+    forecast:report.probabilities,
+    marketFair:{home:report.market.fairHome!,draw:report.market.fairDraw!,away:report.market.fairAway!},
+    dataQuality:report.blockingFlags,
+    marketMetrics:[],
+  });
+  assert.notEqual(sup.decision,"abster");
+});
+
+test("recommendation states clear bet pick, stake, and Portuguese reasons for +EV and apoio_principal",()=>{
+  const valueMatch={...base,modelRaw:{home:0.72,draw:0.18,away:0.10},odds:{home:1.75,draw:3.9,away:4.8},markets:[{name:"1",probability:0.72,group:"Resultado"},{name:"X2",probability:0.28,group:"Dupla hipótese"}]};
+  const valueReport=runMatchAgents(valueMatch);
+  assert.equal(valueReport.recommendation.action,"apostar");
+  assert.equal(valueReport.recommendation.targetOutcome,"1");
+  assert.equal(valueReport.recommendation.targetOdds,1.75);
+  assert.ok(valueReport.recommendation.stakePct>0);
+  assert.match(valueReport.recommendation.headline,/Apostar em:/);
+  assert.ok(valueReport.recommendation.reasons.length>=2);
+
+  const noOddsReport=runMatchAgents({...base,odds:null});
+  assert.equal(noOddsReport.recommendation.action,"observar");
+
+  const consensusOnlyReport=runMatchAgents({
+    ...base,
+    modelRaw:{home:0.60,draw:0.22,away:0.18},
+    odds:{home:1.65,draw:4.1,away:5.5},
+    markets:[{name:"1",probability:0.60,group:"Resultado"},{name:"X2",probability:0.40,group:"Dupla hipótese"}],
+    consensus:{
+      home:0.59,draw:0.22,away:0.19,topOutcome:"1",topSelection:"Casa",topProbability:0.59,
+      marketAgreement:0.96,modelWeight:0.5,sameFavorite:true,highConfluence:true,
+    },
+  });
+  assert.equal(consensusOnlyReport.recommendation.action,"apoio_principal");
+  assert.match(consensusOnlyReport.recommendation.headline,/Apoio Principal/);
+});
+
+test("buildPhaseOperationalBoard accounts for all 120 specialists across 8 phases including live fixtures",()=>{
+  const liveFirst={...base,id:"live-1",phase:"in" as const,detail:"28'",homeScore:1,awayScore:0,kickoff:"2025-01-01T15:00:00Z"};
+  const postMatch={...base,id:"post-1",phase:"post" as const,detail:"FT",homeScore:2,awayScore:1,kickoff:"2025-01-01T12:00:00Z"};
+  const board=buildPhaseOperationalBoard([base,liveFirst,postMatch],{},15,{
+    "live-1":{
+      statistics:[{name:"Red Cards",home:"0",away:"1",category:"Disciplina"}],
+      timeline:[],
+      lineups:{home:null,away:null},
+      status:"available",
+      updatedAt:"2025-01-01T15:28:00Z",
+    },
+  });
+  assert.equal(board.totalSpecialists,120);
+  assert.equal(board.phases.length,8);
+  assert.equal(board.liveBriefs.length,1);
+  assert.equal(board.liveBriefs[0].phaseId,"first-half");
+  assert.ok(board.liveBriefs[0].forecast.liveFactors?.some((f)=>f.includes("Expulsão fora")));
+  assert.ok(board.activeSpecialists>0&&board.activeSpecialists<=120);
+});
+
+test("12-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
+  const strongContext={
+    eventId:"1",leagueId:"por.1",fetchedAt:"2099-01-01T12:00:00Z",
+    standings:{homeRank:1,homePoints:52,homePlayed:20,homeDiff:"+32",awayRank:15,awayPoints:14,awayPlayed:20,awayDiff:"-21"},
+    lastFive:{homeGames:5,homeGoalsFor:14,homeGoalsAgainst:2,awayGames:5,awayGoalsFor:2,awayGoalsAgainst:11},
+    lineMovement:{provider:"DraftKings",openHomeOdds:1.65,closeHomeOdds:1.5,openDrawOdds:4.4,closeDrawOdds:5,openAwayOdds:6.5,closeAwayOdds:7,overUnderLine:2.5,overOdds:1.9,underOdds:1.95,spreadLine:"-1.5"},
+    availability:{homeRosterCount:20,awayRosterCount:19,homeInjuries:0,awayInjuries:3,injuryNames:["Sub A (Out)"]},
+    seasonStats:{homeGoals:"45",homeConceded:"10",awayGoals:"12",awayConceded:"35"}
+  };
+  const strongNoOdds=runMatchAgents({...base,odds:null},strongContext);
+  assert.equal(strongNoOdds.agentConsensus.totalAgents,12);
+  assert.equal(strongNoOdds.agentConsensus.meetsThreshold75,true);
+  assert.ok(strongNoOdds.agentConsensus.consensusPct>75);
+  assert.equal(strongNoOdds.agentConsensus.topOutcome,"1");
+  assert.match(strongNoOdds.recommendation.headline,/Consenso >75%/);
+
+  const balancedMatch={
+    ...base,
+    formHome:"WDLWD",
+    formAway:"LDWDL",
+    homeXg:1.35,
+    awayXg:1.15,
+    model:{home:0.41,draw:0.29,away:0.30,over25:0.46,btts:0.50},
+    modelRaw:{home:0.41,draw:0.29,away:0.30},
+    odds:{home:2.5,draw:3.2,away:2.9},
+  };
+  const splitReport=runMatchAgents(balancedMatch);
+  assert.equal(splitReport.agentConsensus.meetsThreshold75,false);
+  assert.ok(splitReport.agentConsensus.consensusPct<=75);
+});
+
+
+

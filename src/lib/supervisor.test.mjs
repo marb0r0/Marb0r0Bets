@@ -45,3 +45,20 @@ test("explains why markets are not historically reliable",()=>{
  assert.match(r.unreliableMarkets[2].reason,/Log Loss acima/);
  assert.match(r.unreliableMarkets[3].reason,/Log Loss ausente/);
 });
+
+test("provides structured audit checklist, disagreement severity, and conservative stake cap",()=>{
+  const r=superviseForecast({
+    match:"A vs B",
+    forecast:{home:0.55,draw:0.25,away:0.20},
+    marketFair:{home:0.50,draw:0.28,away:0.22},
+    dataQuality:[],
+    marketMetrics:[{market:"1X2",observations:65,brier:0.16,logLoss:0.49,eligible:true}]
+  });
+  assert.equal(r.decision,"acompanhar");
+  assert.equal(r.disagreementSeverity,"nenhuma");
+  assert.equal(r.recommendedMaxStakePct,3);
+  assert.ok(r.totalVariationDistance!==null&&r.totalVariationDistance<0.1);
+  assert.equal(r.auditChecklist.length,5);
+  assert.ok(r.auditChecklist.every(item=>item.passed));
+});
+

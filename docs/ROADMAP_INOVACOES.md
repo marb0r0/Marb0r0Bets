@@ -1,40 +1,24 @@
-# Marb0r0 Bets — plano de inteligência de decisão
+# Marb0r0 Bets — Plano e Arquitetura das 100 Ideias de Prognóstico
 
-## Funcionalidades desta entrega
+## Regras de Integridade e Validação Ativas
 
-- O scanner só considera jogos futuros em pré-jogo.
-- Odds 1X2 têm de estar completas, ser válidas e ser estritamente superiores a 1,40 para a seleção escolhida.
-- A margem implícita do conjunto 1X2 tem de estar entre 0% e 18%; cotações anómalas são rejeitadas.
-- O limiar de probabilidade começa em 75% e desce um ponto percentual de cada vez. A primeira faixa com pelo menos uma seleção elegível é aplicada a todos os resultados apresentados.
-- Uma seleção só passa se tiver edge mínimo de 3 pontos percentuais face à probabilidade de mercado sem margem e valor esperado mínimo de 2%.
-- É apresentada no máximo uma seleção por jogo para reduzir duplicação de exposição.
-- Jogos live nunca utilizam odds pré-jogo para gerar recomendações.
-- O CSV exporta os sinais efetivamente elegíveis, não previsões sem preço.
+- O scanner pré-jogo apenas avalia encontros futuros com odds 1X2 completas, válidas, margem plausível (0%–18%) e odd > 1,40.
+- O conselho de **12 agentes especialistas por encontro** audita modelo histórico Dixon–Coles, forma ponderada (PPG), diferencial xG, mercado justo sem margem, consenso Log-Pool, +EV & ¼-Kelly, classificação oficial, golos reais dos últimos 5 jogos, movimento de linha, baixas médicas, coerência/entropia e calibração.
+- Sempre que **mais de 75% dos agentes votantes decisivos** convergem numa seleção (com quórum mínimo de 4 votos decisivos e ≥ 3 votos na seleção líder), o jogo é sinalizado automaticamente nos painéis **Consenso > 75% dos Agentes** (mesmo antes da publicação final de odds, indicando explicitamente quando faltam cotações).
+- Jogos **em direto** integram o **11 inicial**, banco de suplentes, formação tática e timeline classificada (golos, cartões amarelos, vermelhos, substituições e VAR), ajustando o modelo Poisson live em função de expulsões e ritmo de remates enquadrados.
+- Zero fabricação de dados: odds, lesões, escalações e eventos provêm exclusivamente dos feeds reais consultados.
 
-## Histórico e auditoria
+## Catálogo Estruturado de 100 Inovações
 
-A partir desta versão, o registo de previsões guarda também as odds 1X2 disponíveis no momento em que a previsão é capturada. Quando o resultado final é recebido, a liquidação preserva essas odds. O ROI usa uma unidade fixa por seleção:
+A lista completa das **100 ideias estruturadas** está implementada no módulo `src/lib/innovations.ts` (10 pilares × 10 inovações concretas, com estado honesto entre `Implementada` e `Em evolução`) e acessível diretamente na secção **Modelos e auditoria → 100 Ideias**:
 
-- vitória: lucro de odd - 1;
-- derrota: perda de 1 unidade;
-- ROI: lucro líquido / número de seleções liquidadas.
-
-Só entram previsões com probabilidade válida, odd capturada antes do jogo e resultado final confirmado. A amostra mínima para classificar o histórico é 30 seleções. Os registos antigos sem odds não são usados para calcular ROI e não é possível reconstruir essas cotações retroativamente.
-
-## Próximas áreas do plano de 100 ideias
-
-1. Calibração e validação: correção de probabilidades apenas depois de amostra temporal suficiente, fiabilidade por liga/mercado, intervalos de confiança e comparação com baselines.
-2. Live: ingestão de odds live verificadas, estatísticas por minuto, xG observado quando publicado e bloqueio automático quando os dados estão atrasados ou incompletos.
-3. Risco: limites de exposição, deteção de correlação entre seleções, simulação de banca e gestão de stake apenas como ferramentas informativas.
-4. Dados: qualidade e frescura de cada feed, cobertura por competição, disponibilidade de alinhamentos/lesões e recuperação de falhas.
-5. Modelos e agentes: avaliação individual por Brier, Log Loss e ROI com odds capturadas; perfis não são tratados como modelos independentes sem evidência.
-6. Cobertura: ampliar competições e modalidades apenas quando houver fonte gratuita sustentável e dados históricos suficientes.
-
-## Princípios
-
-- Não inventar odds, xG, lesões, escalações, estatísticas ou resultados.
-- Não afirmar que uma probabilidade é calibrada sem validação fora da amostra.
-- Não usar resultados futuros para construir previsões históricas.
-- Não tratar uma amostra pequena como evidência de vantagem.
-- Não prometer ganhos nem previsões perfeitas.
-- Preferir fontes gratuitas e cache controlado para respeitar quotas.
+1. **Modelação Estatística e Golos** (Ideias #1–#10)
+2. **Dados de Jogadores, 11 Iniciais e Baixas** (Ideias #11–#20)
+3. **Motor Em Direto (Live) e Tempo Real** (Ideias #21–#30)
+4. **Microestrutura de Odds e Closing Line** (Ideias #31–#40)
+5. **Conselho de Agentes e Consenso >75%** (Ideias #41–#50)
+6. **Gestão de Banca, Risco e Kelly** (Ideias #51–#60)
+7. **Calibração, Auditoria e Backtesting** (Ideias #61–#70)
+8. **Contexto Tático, Calendário e Fadiga** (Ideias #71–#80)
+9. **Multi-Desporto (Ténis, NBA, F1, CS2)** (Ideias #81–#90)
+10. **Pipeline de Dados, Qualidade e UX** (Ideias #91–#100)

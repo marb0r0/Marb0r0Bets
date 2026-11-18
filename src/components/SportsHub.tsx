@@ -1,24 +1,67 @@
-import { useEffect, useState } from "react";
-import { Database, RefreshCw } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  ChevronDown,
+  Database,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trophy,
+} from "lucide-react";
 import {
   loadMultiSportBoard,
+  loadMultiSportEventSummary,
+  loadMultiSportStandings,
   MULTI_SPORT_FEED_COVERAGE,
+  MULTI_SPORT_STANDINGS_LEAGUES,
   type MultiSportBoard,
   type MultiSportEvent,
+  type MultiSportEventSummary,
+  type MultiSportStandings,
+  type OtherSport,
 } from "../lib/multi-sport";
+import { pct } from "../types";
+
+type SportFilter = "all" | OtherSport;
+type PhaseFilter = "all" | "in" | "pre" | "post";
+type SportsTab = "events" | "standings" | "coverage";
+
+const SPORT_LABELS: Array<{ id: SportFilter; label: string }> = [
+  { id: "all", label: "Todas" },
+  { id: "basketball", label: "Basquetebol" },
+  { id: "tennis", label: "Ténis" },
+  { id: "hockey", label: "Hóquei (NHL)" },
+  { id: "baseball", label: "Basebol (MLB)" },
+  { id: "american-football", label: "Futebol Am." },
+  { id: "mma", label: "MMA / UFC" },
+  { id: "handball", label: "Andebol" },
+  { id: "futsal", label: "Futsal" },
+  { id: "cs2", label: "CS2" },
+];
 
 export default function SportsHub({ dateOffset }: { dateOffset: number }) {
   const [board, setBoard] = useState<MultiSportBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState<
-    "all" | "basketball" | "tennis" | "handball" | "futsal" | "cs2"
-  >("all");
+  const [tab, setTab] = useState<SportsTab>("events");
+  const [sportFilter, setSportFilter] = useState<SportFilter>("all");
+  const [phaseFilter, setPhaseFilter] = useState<PhaseFilter>("all");
+  const [onlyAnalyzed, setOnlyAnalyzed] = useState(false);
+  const [search, setSearch] = useState("");
+
+  // Standings state
+  const [standingsLeagueIdx, setStandingsLeagueIdx] = useState(0);
+  const [standings, setStandings] = useState<MultiSportStandings | null>(null);
+  const [standingsLoading, setStandingsLoading] = useState(false);
 
   const refresh = async (force = false) => {
     force ? setRefreshing(true) : setLoading(true);
     try {
-      setBoard(await loadMultiSportBoard(dateOffset, force));
+      setBoard(
+        await loadMultiSportBoard(dateOffset, force, {
+          includeExpandedSports: true,
+        })
+      );
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -27,12 +70,65 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
 
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => void refresh(true), 60000);
-    return () => window.clearInterval(timer);
   }, [dateOffset]);
 
+  const hasLive = useMemo(
+    () => (board?.events ?? []).some((e) => e.phase === "in"),
+    [board]
+  );
+
+  useEffect(() => {
+    const intervalMs = hasLive ? 20_000 : 60_000;
+    const timer = window.setInterval(() => void refresh(true), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [dateOffset, hasLive]);
+
+  useEffect(() => {
+    if (tab !== "standings") return;
+    const cfg = MULTI_SPORT_STANDINGS_LEAGUES[standingsLeagueIdx];
+    if (!cfg) return;
+    let active = true;
+    setStandingsLoading(true);
+    void loadMultiSportStandings(cfg.sport, cfg.espnSport, cfg.slug).then(
+      (data) => {
+        if (!active) return;
+        setStandings(data);
+        setStandingsLoading(false);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [tab, standingsLeagueIdx]);
+
   const allEvents = board?.events ?? [];
-  const events = allEvents.filter((event) => filter === "all" || event.sport === filter);
+  const query = search.trim().toLowerCase();
+
+  const events = useMemo(
+    () =>
+      allEvents.filter((event) => {
+        if (sportFilter !== "all" && event.sport !== sportFilter) return false;
+        if (phaseFilter !== "all" && event.phase !== phaseFilter) return false;
+        if (onlyAnalyzed && !event.odds && !event.analysis?.modelProbHome)
+          return false;
+        if (
+          query &&
+          !`${event.home} ${event.away} ${event.competition}`
+            .toLowerCase()
+            .includes(query)
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    [allEvents, sportFilter, phaseFilter, onlyAnalyzed, query]
+  );
+
+  const liveCount = allEvents.filter((e) => e.phase === "in").length;
+  const analyzedCount = allEvents.filter(
+    (e) => e.analysis && (e.analysis.modelProbHome !== null || e.odds)
+  ).length;
+  const activeSportsCount = new Set(allEvents.map((e) => e.sport)).size;
 
   const labelDate = (value: string) => {
     const date = new Date(value);
@@ -59,10 +155,12 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
     <section className="panel">
       <div className="panel-head">
         <div>
-          <span className="eyebrow">Calendário multidesportivo</span>
+          <span className="eyebrow">
+            Basquetebol · Ténis · NHL · MLB · NFL · UFC · Andebol · Futsal · CS2
+          </span>
           <h2>Outras modalidades</h2>
           <p>
-            Basquetebol, ténis, andebol, futsal e CS2 a partir de fontes gratuitas. Sem odds ou previsões inferidas.
+            Cobertura multidesportiva alargada com registos W-L oficiais, parciais por período/set, líderes estatísticos, classificações e análise de odds reais publicadas.
           </p>
         </div>
         <div className="toolbar-actions">
@@ -87,82 +185,268 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
         </div>
       </div>
 
-      <div className="segmented-tabs" role="tablist" aria-label="Filtrar modalidade">
-        {(
-          [
-            { id: "all", label: "Todas" },
-            { id: "basketball", label: "Basquetebol" },
-            { id: "tennis", label: "Ténis" },
-            { id: "handball", label: "Andebol" },
-            { id: "futsal", label: "Futsal" },
-            { id: "cs2", label: "CS2" },
-          ] as const
-        ).map((item) => {
-          const count =
-            item.id === "all"
-              ? allEvents.length
-              : allEvents.filter((e) => e.sport === item.id).length;
-          return (
-            <button
-              type="button"
-              key={item.id}
-              role="tab"
-              aria-selected={filter === item.id}
-              className={filter === item.id ? "seg-tab active" : "seg-tab"}
-              onClick={() => setFilter(item.id)}
-            >
-              {item.label} <span className="tab-num">{count}</span>
-            </button>
-          );
-        })}
+      <div className="kpi-grid" style={{ marginBottom: 18 }}>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Eventos nesta data</span>
+          </div>
+          <strong>{allEvents.length}</strong>
+          <small>Fontes ESPN + APIs opcionais</small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Em direto agora</span>
+          </div>
+          <strong>{liveCount}</strong>
+          <small>{hasLive ? "Atualização a cada 20s" : "Atualização a cada 60s"}</small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Com odds / rating Log5</span>
+          </div>
+          <strong>{analyzedCount}</strong>
+          <small>Basado em W-L real ou cotações</small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Modalidades ativas</span>
+          </div>
+          <strong>{activeSportsCount}</strong>
+          <small>Com eventos nesta janela</small>
+        </div>
       </div>
 
-      {loading && !board ? (
-        <div className="empty-box">A consultar os calendários gratuitos…</div>
-      ) : events.length === 0 ? (
-        <div className="empty-box">
-          {board?.failedCompetitions.some((x) => x.includes("chave gratuita")) &&
-          ["all", "handball", "futsal", "cs2"].includes(filter)
-            ? "Algumas modalidades requerem configuração opcional das variáveis SPORTS_API_KEY ou GGSCORE_API_KEY no servidor."
-            : "Não existem eventos devolvidos para esta seleção e data."}
-        </div>
-      ) : (
-        <div className="multisport-grid">
-          {events.map((event) => (
-            <MultiSportCard key={event.id} event={event} labelDate={labelDate} />
-          ))}
-        </div>
-      )}
+      <div className="segmented-tabs" role="tablist" aria-label="Vista multidesportiva">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "events"}
+          className={tab === "events" ? "seg-tab active" : "seg-tab"}
+          onClick={() => setTab("events")}
+        >
+          <Activity size={14} /> Calendário e análise
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "standings"}
+          className={tab === "standings" ? "seg-tab active" : "seg-tab"}
+          onClick={() => setTab("standings")}
+        >
+          <Trophy size={14} /> Classificações oficiais
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "coverage"}
+          className={tab === "coverage" ? "seg-tab active" : "seg-tab"}
+          onClick={() => setTab("coverage")}
+        >
+          <ShieldCheck size={14} /> Fontes e cobertura
+        </button>
+      </div>
 
-      {board && board.failedCompetitions.length > 0 && (
-        <div className="notice-box">
-          <Database size={16} />
-          <span>
-            Fontes sem resposta ou por configurar: {board.failedCompetitions.join(" · ")}. Os restantes calendários continuam ativos.
-          </span>
-        </div>
-      )}
-
-      <div className="coverage-section">
-        <h3>Cobertura e limites das fontes gratuitas</h3>
-        <div className="coverage-grid">
-          {MULTI_SPORT_FEED_COVERAGE.map((item) => (
-            <div className="clean-card" key={item.sport}>
-              <div className="clean-card-head">
-                <strong>{item.sport}</strong>
-                <span
-                  className={
-                    item.status === "Ligado" ? "text-positive" : "text-warning"
-                  }
+      {tab === "events" && (
+        <div className="stack-md">
+          <div className="segmented-tabs" role="tablist" aria-label="Filtrar modalidade">
+            {SPORT_LABELS.map((item) => {
+              const count =
+                item.id === "all"
+                  ? allEvents.length
+                  : allEvents.filter((e) => e.sport === item.id).length;
+              return (
+                <button
+                  type="button"
+                  key={item.id}
+                  role="tab"
+                  aria-selected={sportFilter === item.id}
+                  className={sportFilter === item.id ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setSportFilter(item.id)}
                 >
-                  {item.status}
-                </span>
-              </div>
-              <p className="muted-inline">{item.competitions.join(" · ")}</p>
+                  {item.label} <span className="tab-num">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="filter-bar">
+            <div className="segmented-tabs" role="tablist" aria-label="Filtrar estado">
+              {(
+                [
+                  { id: "all", label: "Todos" },
+                  { id: "in", label: "Em direto" },
+                  { id: "pre", label: "Por começar" },
+                  { id: "post", label: "Terminados" },
+                ] as const
+              ).map((p) => (
+                <button
+                  type="button"
+                  key={p.id}
+                  role="tab"
+                  aria-selected={phaseFilter === p.id}
+                  className={phaseFilter === p.id ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setPhaseFilter(p.id)}
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
-          ))}
+
+            <div className="filter-controls">
+              <button
+                type="button"
+                className={onlyAnalyzed ? "toggle-btn active" : "toggle-btn"}
+                onClick={() => setOnlyAnalyzed((v) => !v)}
+              >
+                Só com odds / Log5
+              </button>
+              <div className="inline-search">
+                <Search size={15} />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Procurar equipa ou liga…"
+                  aria-label="Procurar evento multidesportivo"
+                />
+              </div>
+            </div>
+          </div>
+
+          {loading && !board ? (
+            <div className="empty-box">A consultar os calendários multidesportivos…</div>
+          ) : events.length === 0 ? (
+            <div className="empty-box">
+              {board?.failedCompetitions.some((x) => x.includes("chave gratuita")) &&
+              ["all", "handball", "futsal", "cs2"].includes(sportFilter)
+                ? "Sem eventos para este filtro. Andebol, Futsal e CS2 requerem configuração opcional de SPORTS_API_KEY ou GGSCORE_API_KEY."
+                : "Não existem eventos devolvidos para esta seleção e data."}
+            </div>
+          ) : (
+            <div className="multisport-grid">
+              {events.map((event) => (
+                <MultiSportCard
+                  key={event.id}
+                  event={event}
+                  labelDate={labelDate}
+                />
+              ))}
+            </div>
+          )}
+
+          {board && board.failedCompetitions.length > 0 && (
+            <div className="notice-box">
+              <Database size={16} />
+              <span>
+                Fontes opcionais sem resposta ou chave não configurada:{" "}
+                {board.failedCompetitions.join(" · ")}. Todos os feeds ESPN ativos continuam disponíveis.
+              </span>
+            </div>
+          )}
         </div>
-      </div>
+      )}
+
+      {tab === "standings" && (
+        <div className="stack-lg">
+          <div className="segmented-tabs" role="tablist" aria-label="Liga da classificação">
+            {MULTI_SPORT_STANDINGS_LEAGUES.map((cfg, idx) => (
+              <button
+                type="button"
+                key={cfg.slug}
+                role="tab"
+                aria-selected={standingsLeagueIdx === idx}
+                className={standingsLeagueIdx === idx ? "seg-tab active" : "seg-tab"}
+                onClick={() => setStandingsLeagueIdx(idx)}
+              >
+                {cfg.name}
+              </button>
+            ))}
+          </div>
+
+          {standingsLoading ? (
+            <div className="empty-box">A carregar classificações oficiais ESPN…</div>
+          ) : !standings || standings.groups.length === 0 ? (
+            <div className="empty-box">
+              Classificação indisponível neste momento para esta liga.
+            </div>
+          ) : (
+            <div className="stack-lg">
+              {standings.groups.map((group) => (
+                <div key={group.name}>
+                  <div className="subpanel-head">
+                    <div>
+                      <h3>{group.name}</h3>
+                      <p>Classificação oficial ESPN · registo, percentagem de vitórias e diferencial</p>
+                    </div>
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>Equipa</th>
+                          <th>V</th>
+                          <th>D</th>
+                          <th>% Vit.</th>
+                          <th>Média PF</th>
+                          <th>Média PA</th>
+                          <th>Dif.</th>
+                          <th>Série</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {group.entries.map((row) => (
+                          <tr key={`${group.name}-${row.team}`}>
+                            <td className="mono-num">{row.rank ?? "—"}</td>
+                            <td>
+                              <strong>{row.team}</strong>
+                            </td>
+                            <td className="mono-num">{row.wins ?? "—"}</td>
+                            <td className="mono-num">{row.losses ?? "—"}</td>
+                            <td className="mono-num">
+                              {row.winPct !== null ? `${(row.winPct * 100).toFixed(1)}%` : "—"}
+                            </td>
+                            <td className="mono-num">{row.avgFor ?? "—"}</td>
+                            <td className="mono-num">{row.avgAgainst ?? "—"}</td>
+                            <td className="mono-num">{row.differential ?? "—"}</td>
+                            <td className="mono-num">{row.streak ?? "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "coverage" && (
+        <div className="coverage-section">
+          <h3>Cobertura e transparência das fontes multidesportivas</h3>
+          <p className="card-body-text">
+            Todas as ligas ESPN fornecem registos W-L oficiais, parciais por período, líderes estatísticos e cotações reais quando disponibilizadas pelas operadoras ligadas ao feed. Nenhum número ou odd é inventado.
+          </p>
+          <div className="coverage-grid">
+            {MULTI_SPORT_FEED_COVERAGE.map((item) => (
+              <div className="clean-card" key={item.sport}>
+                <div className="clean-card-head">
+                  <strong>{item.sport}</strong>
+                  <span
+                    className={
+                      item.status === "Ligado" ? "text-positive" : "text-warning"
+                    }
+                  >
+                    {item.status}
+                  </span>
+                </div>
+                <p className="muted-inline">{item.competitions.join(" · ")}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -174,8 +458,37 @@ function MultiSportCard({
   event: MultiSportEvent;
   labelDate: (value: string) => string;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const [summary, setSummary] = useState<MultiSportEventSummary | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+
   const live = event.phase === "in";
   const finished = event.phase === "post";
+
+  const handleToggleDetails = async () => {
+    const next = !expanded;
+    setExpanded(next);
+    if (
+      next &&
+      !summary &&
+      event.espnSport &&
+      event.espnSlug &&
+      /^\d+$/.test(event.id)
+    ) {
+      setSummaryLoading(true);
+      try {
+        const res = await loadMultiSportEventSummary(
+          event.espnSport,
+          event.espnSlug,
+          event.id
+        );
+        setSummary(res);
+      } finally {
+        setSummaryLoading(false);
+      }
+    }
+  };
+
   return (
     <article
       className={
@@ -189,21 +502,200 @@ function MultiSportCard({
       <div className="clean-card-head">
         <span className="muted-inline">
           {event.competition} · {labelDate(event.start)}
+          {event.broadcast ? ` · ${event.broadcast}` : ""}
         </span>
         <span className={`state-text state-${event.phase}`}>
-          {live ? "Em direto" : finished ? "Terminado" : event.detail || "Agendado"}
+          {live ? `Em direto (${event.detail})` : finished ? "Terminado" : event.detail || "Agendado"}
         </span>
       </div>
+
       <div className="multisport-scores">
         <div>
-          <span>{event.home}</span>
+          <span className="multisport-team-line">
+            {event.homeRank ? <small className="rank-prefix">#{event.homeRank}</small> : null}
+            {event.home}
+            {event.homeRecord ? (
+              <small className="muted-inline"> ({event.homeRecord})</small>
+            ) : null}
+          </span>
           <strong className="mono-num">{event.homeScore ?? "—"}</strong>
         </div>
         <div>
-          <span>{event.away}</span>
+          <span className="multisport-team-line">
+            {event.awayRank ? <small className="rank-prefix">#{event.awayRank}</small> : null}
+            {event.away}
+            {event.awayRecord ? (
+              <small className="muted-inline"> ({event.awayRecord})</small>
+            ) : null}
+          </span>
           <strong className="mono-num">{event.awayScore ?? "—"}</strong>
         </div>
       </div>
+
+      {event.linescores && (
+        <div className="linescore-strip mono-num">
+          <span>
+            Parciais Casa: {event.linescores.home.join(" · ")}
+          </span>
+          <span>
+            Fora: {event.linescores.away.join(" · ")}
+          </span>
+        </div>
+      )}
+
+      {event.odds && (
+        <div className="card-meta-line">
+          {event.odds.homeOdds && event.odds.awayOdds ? (
+            <span className="mono-num">
+              Odds ({event.odds.provider ?? "Book"}): Casa{" "}
+              <b>{event.odds.homeOdds.toFixed(2)}</b> · Fora{" "}
+              <b>{event.odds.awayOdds.toFixed(2)}</b>
+            </span>
+          ) : null}
+          {event.odds.details && <span>Linha: {event.odds.details}</span>}
+          {event.odds.overUnder !== null && (
+            <span className="mono-num">Total O/U {event.odds.overUnder}</span>
+          )}
+        </div>
+      )}
+
+      {event.analysis && (
+        <div className="multisport-analysis-box">
+          <div className="clean-card-head">
+            <span className="muted-label">
+              Fiabilidade {event.analysis.reliabilityScore}/100 · {event.analysis.basis}
+            </span>
+          </div>
+          {event.analysis.modelProbHome !== null &&
+            event.analysis.modelProbAway !== null && (
+              <p className="card-body-text mono-num">
+                Log5 W-L: Casa <b>{pct(event.analysis.modelProbHome)}</b> · Fora{" "}
+                <b>{pct(event.analysis.modelProbAway)}</b>
+                {event.odds?.fairHome && event.odds?.fairAway
+                  ? ` (Justa mercado: ${pct(event.odds.fairHome)} / ${pct(event.odds.fairAway)})`
+                  : ""}
+              </p>
+            )}
+          {event.analysis.bestPlay && event.analysis.bestEdge !== null && (
+            <p className="text-positive mono-num" style={{ fontSize: 12 }}>
+              Valor detetado: {event.analysis.bestPlay} · Edge{" "}
+              +{pct(event.analysis.bestEdge)} · EV{" "}
+              {event.analysis.expectedValue !== null
+                ? `+${pct(event.analysis.expectedValue)}`
+                : "—"}{" "}
+              · ¼-Kelly {pct(event.analysis.kellyFraction)}
+            </p>
+          )}
+          <small className="muted-label">{event.analysis.paceNote}</small>
+        </div>
+      )}
+
+      {event.leaders && event.leaders.length > 0 && (
+        <div className="card-meta-line">
+          {event.leaders.slice(0, 2).map((l, idx) => (
+            <span key={`${l.player}-${idx}`}>
+              {l.category}: <b>{l.player}</b> ({l.value})
+            </span>
+          ))}
+        </div>
+      )}
+
+      {event.espnSport && event.espnSlug && /^\d+$/.test(event.id) && (
+        <div>
+          <button
+            type="button"
+            className="ghost-btn"
+            onClick={() => void handleToggleDetails()}
+          >
+            <ChevronDown size={14} className={expanded ? "rotated" : ""} />
+            {expanded ? "Ocultar raio-X ESPN" : "Raio-X completo (Boxscore, Lesões & Linha)"}
+          </button>
+
+          {expanded && (
+            <div className="details-stack">
+              {summaryLoading ? (
+                <p className="muted-inline">A carregar estatísticas oficiais ESPN…</p>
+              ) : !summary || summary.status === "unavailable" ? (
+                <p className="muted-inline">
+                  Detalhes adicionais ainda não publicados pela ESPN para este evento.
+                </p>
+              ) : (
+                <>
+                  {summary.predictor && (
+                    <div className="details-block">
+                      <strong>
+                        ESPN Matchup Predictor: Casa{" "}
+                        {summary.predictor.homePct.toFixed(1)}% · Fora{" "}
+                        {summary.predictor.awayPct.toFixed(1)}%
+                      </strong>
+                    </div>
+                  )}
+                  {summary.seasonSeriesSummary && (
+                    <div className="details-block">
+                      <span>Confronto direto época: {summary.seasonSeriesSummary}</span>
+                    </div>
+                  )}
+                  {summary.lineMovement && (
+                    <div className="details-block mono-num">
+                      <strong>
+                        Movimento de linhas ({summary.lineMovement.provider ?? "Operador"})
+                      </strong>
+                      {summary.lineMovement.spreadOpen ||
+                      summary.lineMovement.spreadClose ? (
+                        <span>
+                          Spread: {summary.lineMovement.spreadOpen ?? "—"} →{" "}
+                          {summary.lineMovement.spreadClose ?? "—"}
+                        </span>
+                      ) : null}
+                      {summary.lineMovement.totalOpen ||
+                      summary.lineMovement.totalClose ? (
+                        <span>
+                          Total: {summary.lineMovement.totalOpen ?? "—"} →{" "}
+                          {summary.lineMovement.totalClose ?? "—"}
+                        </span>
+                      ) : null}
+                      {summary.lineMovement.mlHomeOpen ||
+                      summary.lineMovement.mlHomeClose ? (
+                        <span>
+                          ML Casa (US): {summary.lineMovement.mlHomeOpen ?? "—"} →{" "}
+                          {summary.lineMovement.mlHomeClose ?? "—"}
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
+                  {summary.teamStats.length > 0 && (
+                    <div className="details-block">
+                      <strong>Comparativo estatístico de equipa</strong>
+                      <div className="espn-stats-grid">
+                        {summary.teamStats.slice(0, 8).map((st) => (
+                          <div className="espn-stat-row" key={st.name}>
+                            <b>{st.home}</b>
+                            <span>{st.name}</span>
+                            <b>{st.away}</b>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {summary.injuries.length > 0 && (
+                    <div className="details-block">
+                      <strong>Boletim clínico / baixas</strong>
+                      {summary.injuries.map((team) => (
+                        <p key={team.team}>
+                          <b>{team.team}:</b>{" "}
+                          {team.items
+                            .map((i) => `${i.player} (${i.status})`)
+                            .join(", ")}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </article>
   );
 }

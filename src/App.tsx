@@ -18,10 +18,14 @@ import {
   X,
 } from "lucide-react";
 import {
+  applyHistoricalStrengthToMatch,
   buildValueRows,
+  collectCompletedMatchesForLedger,
   loadBoard,
+  loadMatchDetails,
   refreshLiveMatches,
   type Board,
+  type MatchDetail,
   type MatchView,
 } from "./lib/football";
 import {
@@ -29,6 +33,13 @@ import {
   resolveForecastOutcome,
   resolveMarketOutcomes,
 } from "./lib/calibration";
+import { loadHistoricalResults, mergeHistoricalResults } from "./lib/historical-ledger";
+import { bootstrapActiveLeaguesHistory } from "./lib/historical-sync";
+import {
+  loadMatchAgentContext,
+  type MatchAgentContext,
+} from "./lib/agent-engine";
+import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import BetPerformance from "./components/BetPerformance";
 import { BetSlipDrawer, BetSlipPanel } from "./components/BetSlipPanel";
 import DecisionScanner from "./components/DecisionScanner";
@@ -111,7 +122,11 @@ export default function App() {
 
   const requestSequence = useRef(0);
   const liveMatchesRef = useRef<MatchView[]>([]);
+  const bootstrapInFlightRef = useRef(false);
+  const autoBootstrapDoneRef = useRef(false);
+  const autoEnrichedKeysRef = useRef<Set<string>>(new Set());
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [logoError, setLogoError] = useState(false);
   const [goalAlerts, setGoalAlerts] = useState<
     Array<{ id: string; match: string; team: string; score: string }>
   >([]);
@@ -120,6 +135,15 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const [historyCount, setHistoryCount] = useState<number>(() =>
+    typeof window === "undefined" ? 0 : loadHistoricalResults(window.localStorage).length
+  );
+  const [historyBootstrapping, setHistoryBootstrapping] = useState(false);
+  const [agentContexts, setAgentContexts] = useState<Record<string, MatchAgentContext | null>>({});
+  const [agentLoadingIds, setAgentLoadingIds] = useState<Record<string, boolean>>({});
+  const [agentBatchBusy, setAgentBatchBusy] = useState(false);
+  const [liveDetails, setLiveDetails] = useState<Record<string, MatchDetail>>({});
+  const liveDetailsFetchedAtRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -257,7 +281,159 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const syncLiveDetails = async (force = false) => {
+      const liveList = liveMatchesRef.current
+        .filter((m) => m.phase === "in")
+        .slice(0, 8);
+      if (!liveList.length) return;
+      const now = Date.now();
+      const due = liveList.filter(
+        (m) => force || now - (liveDetailsFetchedAtRef.current[m.id] ?? 0) >= 24_000
+      );
+      if (!due.length) return;
+      for (const m of due) liveDetailsFetchedAtRef.current[m.id] = now;
+      const fetched = await Promise.all(
+        due.map(async (m) => [m.id, await loadMatchDetails(m.leagueId, m.id, "in")] as const)
+      );
+      if (cancelled) return;
+      setLiveDetails((prev) => {
+        const next = { ...prev };
+        for (const [id, det] of fetched) {
+          if (det.status !== "unavailable" || !next[id]) {
+            next[id] = det;
+          }
+        }
+        return next;
+      });
+    };
+
+    void syncLiveDetails(false);
+    const timer = window.setInterval(() => void syncLiveDetails(true), 28_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [matches.length]);
+
   const opportunities = useMemo(() => buildValueRows(matches), [matches]);
+
+  const applyLocalHistoryToCurrentBoard = () => {
+    if (typeof window === "undefined") return;
+    const latestHistory = loadHistoricalResults(window.localStorage);
+    setHistoryCount(latestHistory.length);
+    setBoard((existing) =>
+      existing
+        ? {
+            ...existing,
+            matches: existing.matches.map((item) =>
+              applyHistoricalStrengthToMatch(item, latestHistory)
+            ),
+          }
+        : existing
+    );
+  };
+
+  const runHistoryBootstrap = async (force = false) => {
+    if (typeof window === "undefined" || bootstrapInFlightRef.current || !matches.length) return;
+    bootstrapInFlightRef.current = true;
+    setHistoryBootstrapping(true);
+    try {
+      const report = await bootstrapActiveLeaguesHistory(window.localStorage, matches, {
+        daysBack: 14,
+        targetMinMatches: 25,
+        maxLeaguesPerRun: force ? 8 : 6,
+        force,
+      });
+      setHistoryCount(report.total);
+      if (report.imported > 0) {
+        applyLocalHistoryToCurrentBoard();
+      }
+    } catch {
+      // Background history sync is non-blocking; existing form model remains valid.
+    } finally {
+      bootstrapInFlightRef.current = false;
+      setHistoryBootstrapping(false);
+    }
+  };
+
+  const enrichSingleMatch = async (match: MatchView) => {
+    setAgentLoadingIds((prev) => ({ ...prev, [match.id]: true }));
+    try {
+      const ctx = await loadMatchAgentContext(match.leagueId, match.id);
+      setAgentContexts((prev) => ({ ...prev, [match.id]: ctx }));
+    } finally {
+      setAgentLoadingIds((prev) => ({ ...prev, [match.id]: false }));
+    }
+  };
+
+  const enrichTopMatches = async (force = false) => {
+    const candidates = matches
+      .filter((m) => m.phase === "pre" && (force || agentContexts[m.id] === undefined))
+      .sort(
+        (a, b) =>
+          (b.odds ? 2 : 0) +
+          (b.modelSource === "historical-strength" ? 1 : 0) -
+          ((a.odds ? 2 : 0) + (a.modelSource === "historical-strength" ? 1 : 0))
+      )
+      .slice(0, 8);
+    if (!candidates.length) return;
+    setAgentBatchBusy(true);
+    try {
+      const results = await Promise.all(
+        candidates.map(async (m) => [m.id, await loadMatchAgentContext(m.leagueId, m.id)] as const)
+      );
+      setAgentContexts((prev) => {
+        const next = { ...prev };
+        for (const [id, ctx] of results) next[id] = ctx;
+        return next;
+      });
+    } finally {
+      setAgentBatchBusy(false);
+    }
+  };
+
+  // Auto-ingest verified finished matches from the loaded board into the local historical ledger,
+  // lazily bootstrap active pre-match leagues that lack >=25 local historical results,
+  // and enrich top pre-match games with ESPN Summary context once per board date.
+  useEffect(() => {
+    if (typeof window === "undefined" || !matches.length) return;
+    const completed = collectCompletedMatchesForLedger(matches);
+    if (completed.length > 0) {
+      const report = mergeHistoricalResults(window.localStorage, completed);
+      setHistoryCount(report.total);
+      if (report.imported > 0) {
+        applyLocalHistoryToCurrentBoard();
+      }
+    }
+    if (!autoBootstrapDoneRef.current && matches.some((m) => m.phase === "pre")) {
+      autoBootstrapDoneRef.current = true;
+      void runHistoryBootstrap(false);
+    }
+    const preCandidates = matches
+      .filter((m) => m.phase === "pre")
+      .sort(
+        (a, b) =>
+          (b.odds ? 2 : 0) +
+          (b.modelSource === "historical-strength" ? 1 : 0) -
+          ((a.odds ? 2 : 0) + (a.modelSource === "historical-strength" ? 1 : 0))
+      )
+      .slice(0, 8)
+      .filter((m) => !autoEnrichedKeysRef.current.has(m.id));
+    if (preCandidates.length > 0) {
+      for (const m of preCandidates) autoEnrichedKeysRef.current.add(m.id);
+      void Promise.all(
+        preCandidates.map(async (m) => [m.id, await loadMatchAgentContext(m.leagueId, m.id)] as const)
+      ).then((results) => {
+        setAgentContexts((prev) => {
+          const next = { ...prev };
+          for (const [id, ctx] of results) next[id] = ctx;
+          return next;
+        });
+      });
+    }
+  }, [matches]);
 
   useEffect(() => {
     if (!matches.length) return;
@@ -287,7 +463,7 @@ export default function App() {
             draw: m.modelRaw.draw,
             away: m.modelRaw.away,
             capturedAt: new Date().toISOString(),
-            modelVersion: "poisson-dixon-coles-opponent-venue-v2",
+            modelVersion: "poisson-dixon-coles-opponent-venue-v3",
             markets: Object.fromEntries(
               m.markets
                 .filter(
@@ -399,7 +575,17 @@ export default function App() {
       <aside className={mobileNavOpen ? "sidebar open" : "sidebar"}>
         <div className="brand-header">
           <div className="brand-mark">
-            <Activity size={20} />
+            {logoError ? (
+              <Activity size={20} />
+            ) : (
+              <img
+                src={appLogo}
+                alt="Logótipo Marb0r0Bets"
+                className="brand-logo-img"
+                referrerPolicy="no-referrer"
+                onError={() => setLogoError(true)}
+              />
+            )}
           </div>
           <div className="brand-text">
             <strong>
@@ -619,6 +805,14 @@ export default function App() {
               loading={loading}
               refreshing={refreshing}
               statusLabel={feedLabel}
+              historyCount={historyCount}
+              historyBootstrapping={historyBootstrapping}
+              onBootstrapHistory={() => void runHistoryBootstrap(true)}
+              agentContexts={agentContexts}
+              liveDetails={liveDetails}
+              forecastRecords={forecastRecords}
+              agentBatchBusy={agentBatchBusy}
+              onEnrichTopMatches={() => void enrichTopMatches(true)}
               slip={slip}
               togglePick={togglePick}
               refresh={() => void refresh(true)}
@@ -634,6 +828,8 @@ export default function App() {
               statusLabel={feedLabel}
               refreshing={refreshing}
               refresh={() => void refresh(true)}
+              agentContexts={agentContexts}
+              liveDetails={liveDetails}
               slip={slip}
               togglePick={togglePick}
               searchQuery={query}
@@ -685,6 +881,12 @@ export default function App() {
               opportunities={opportunities}
               statusLabel={feedLabel}
               records={forecastRecords}
+              contexts={agentContexts}
+              liveDetails={liveDetails}
+              loadingIds={agentLoadingIds}
+              batchBusy={agentBatchBusy}
+              onEnrichSingle={(m) => void enrichSingleMatch(m)}
+              onEnrichBatch={() => void enrichTopMatches()}
             />
           )}
 

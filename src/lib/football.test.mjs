@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, estimateExpectedGoals, readOdds, applyHistoricalStrengthToMatch } from "./football.ts";
+import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, estimateExpectedGoals, readOdds, applyHistoricalStrengthToMatch, computeMarketConsensus, collectCompletedMatchesForLedger, calculateLiveForecast } from "./football.ts";
 import { estimateHistoricalTeamStrength } from "./team-strength.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 import { runMatchAgents } from "./agent-engine.ts";
@@ -172,7 +172,8 @@ test("market audit stays unavailable when no markets can be checked", () => {
   assert.equal(report.marketAudit.status, "unavailable");
   assert.equal(report.marketAudit.checks, 0);
   assert.equal(report.activeModules, report.findings.filter(x => x.status === "executed").length
-    + report.marketSpecialists.filter(x => x.status === "executed").length);
+    + report.marketSpecialists.filter(x => x.status === "executed").length
+    + report.agentConsensus.executedAgents);
 });
 
 import { calculateForecastMetrics, getForecastCalibrationBins, isValidForecastDistribution, resolveForecastOutcome } from "./calibration.ts";
@@ -375,3 +376,86 @@ test("all derived market probabilities agree with historical settlement rules", 
       market.name + " probability must match its settlement rule");
   }
 });
+
+test("computeMarketConsensus blends model and fair market transparently without leaking into pure model edge", () => {
+  const baseMatch = {
+    id: "cons-1",
+    league: "Liga Portugal",
+    leagueId: "por.1",
+    home: "Benfica",
+    away: "Arouca",
+    kickoff: "2099-11-16T20:00:00Z",
+    phase: "pre",
+    detail: "",
+    homeScore: null,
+    awayScore: null,
+    formHome: "WWWWW",
+    formAway: "LLLLD",
+    homeXg: 2.1,
+    awayXg: 0.7,
+    model: { home: 0.7, draw: 0.18, away: 0.12, over25: 0.58, btts: 0.45 },
+    modelRaw: { home: 0.7, draw: 0.18, away: 0.12 },
+    markets: [],
+    odds: { home: 1.45, draw: 4.6, away: 7.5 },
+    book: "ESPN BET",
+    modelSource: "historical-strength",
+    historicalMatches: 64
+  };
+  const consensus = computeMarketConsensus(baseMatch);
+  assert.ok(consensus !== null);
+  assert.ok(Math.abs(consensus.home + consensus.draw + consensus.away - 1) < 1e-10);
+  assert.equal(consensus.modelWeight, 0.55);
+  assert.equal(consensus.topOutcome, "1");
+  assert.equal(consensus.sameFavorite, true);
+  assert.equal(consensus.highConfluence, true);
+  // Reject implausible overround (> 1.18)
+  assert.equal(computeMarketConsensus({ ...baseMatch, odds: { home: 1.1, draw: 1.8, away: 2.0 } }), null);
+  // Recent form gets lighter modelWeight (0.25) and never qualifies for highConfluence
+  const formConsensus = computeMarketConsensus({ ...baseMatch, modelSource: "recent-form", historicalMatches: 0 });
+  assert.ok(formConsensus !== null);
+  assert.equal(formConsensus.modelWeight, 0.25);
+  assert.equal(formConsensus.highConfluence, false);
+});
+
+test("collectCompletedMatchesForLedger extracts only settled matches with valid integer scores", () => {
+  const rows = collectCompletedMatchesForLedger([
+    { leagueId: "por.1", home: "Porto", away: "Braga", kickoff: "2026-01-10T20:00:00Z", phase: "post", homeScore: 2, awayScore: 0 },
+    { leagueId: "por.1", home: "Sporting", away: "Faro", kickoff: "2026-01-10T21:00:00Z", phase: "in", homeScore: 1, awayScore: 0 },
+    { leagueId: "por.1", home: "Guimaraes", away: "Chaves", kickoff: "2026-01-11T15:00:00Z", phase: "pre", homeScore: null, awayScore: null },
+    { leagueId: "por.1", home: "Bad", away: "Score", kickoff: "2026-01-10T15:00:00Z", phase: "post", homeScore: -1, awayScore: 2 }
+  ]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].home, "Porto");
+  assert.equal(rows[0].homeGoals, 2);
+  assert.equal(rows[0].awayGoals, 0);
+});
+
+test("calculateLiveForecast penalizes red cards and falls back to shots on target when live xG is absent", () => {
+  const liveMatch = {
+    id: "live-rc", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
+    kickoff: "2026-01-10T20:00:00Z", phase: "in", detail: "45'", homeScore: 0, awayScore: 0,
+    formHome: "WWWWW", formAway: "WWWWW", homeXg: 1.4, awayXg: 1.4,
+    model: { home: 0.4, draw: 0.25, away: 0.35, over25: 0.5, btts: 0.5 },
+    modelRaw: { home: 0.4, draw: 0.25, away: 0.35 },
+    markets: [], odds: null, book: null, modelSource: "recent-form", historicalMatches: 0
+  };
+  const baseline = calculateLiveForecast(liveMatch, []);
+  const withAwayRed = calculateLiveForecast(
+    liveMatch,
+    [],
+    [{ id: "rc-1", clock: "38'", minuteNum: 38, text: "Red card Fora", team: "Fora", side: "away", type: "red-card" }]
+  );
+  assert.ok(baseline && withAwayRed);
+  assert.ok(withAwayRed.remainingXg.away < baseline.remainingXg.away);
+  assert.ok(withAwayRed.remainingXg.home > baseline.remainingXg.home);
+  assert.ok(withAwayRed.probabilities.home > baseline.probabilities.home);
+  assert.ok(withAwayRed.liveFactors?.some((f) => f.includes("Expulsão fora")));
+
+  const withShots = calculateLiveForecast(liveMatch, [
+    { name: "Shots on Target", home: "5", away: "1", category: "Remates" }
+  ]);
+  assert.ok(withShots);
+  assert.ok(withShots.remainingXg.home > withShots.remainingXg.away);
+  assert.ok(withShots.liveFactors?.includes("Ritmo de remates enquadrados"));
+});
+

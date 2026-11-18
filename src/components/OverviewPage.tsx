@@ -1,9 +1,17 @@
 import { useMemo } from "react";
-import { Activity, ArrowRight, ArrowUpRight, BrainCircuit, Database, Gauge, RefreshCw, ShieldCheck, Target, Zap } from "lucide-react";
-import { COMPETITIONS, type Board, type MatchView, type ValueRow } from "../lib/football";
+import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, BrainCircuit, CheckCircle2, Database, Gauge, RefreshCw, ShieldCheck, Sparkles, Target, Ticket, Users } from "lucide-react";
+import { calculateLiveForecast, COMPETITIONS, type Board, type MatchDetail, type MatchView, type ValueRow } from "../lib/football";
 import { buildDecisionScan } from "../lib/decision-engine";
+import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
+import {
+  calculateForecastMetrics,
+  getLeagueMarketCalibrationMetrics,
+  getMarketDegradationAlerts,
+  getMarketRecoveryStatuses,
+} from "../lib/calibration";
+import { superviseForecast } from "../lib/supervisor";
 import { MatchCard } from "./MatchCenter";
-import type { Page, SlipPick } from "../types";
+import { pct, type ForecastRecord, type Page, type SlipPick } from "../types";
 
 type Props = {
   board: Board | null;
@@ -13,6 +21,14 @@ type Props = {
   loading: boolean;
   refreshing: boolean;
   statusLabel: string;
+  historyCount: number;
+  historyBootstrapping: boolean;
+  onBootstrapHistory: () => void;
+  agentContexts: Record<string, MatchAgentContext | null>;
+  liveDetails?: Record<string, MatchDetail>;
+  forecastRecords: ForecastRecord[];
+  agentBatchBusy: boolean;
+  onEnrichTopMatches: () => void;
   slip: SlipPick[];
   togglePick: (pick: SlipPick) => void;
   refresh: () => void;
@@ -27,13 +43,26 @@ export default function OverviewPage({
   loading,
   refreshing,
   statusLabel,
+  historyCount,
+  historyBootstrapping,
+  onBootstrapHistory,
+  agentContexts,
+  liveDetails,
+  forecastRecords,
+  agentBatchBusy,
+  onEnrichTopMatches,
   slip,
   togglePick,
   refresh,
   setPage,
 }: Props) {
-  const liveCount = matches.filter((m) => m.phase === "in").length;
+  const liveMatches = matches.filter((m) => m.phase === "in");
+  const liveCount = liveMatches.length;
   const pricedCount = matches.filter((m) => Boolean(m.odds)).length;
+  const preMatches = matches.filter((m) => m.phase === "pre");
+  const historicalModelCount = preMatches.filter(
+    (m) => m.modelSource === "historical-strength"
+  ).length;
   const scan = useMemo(
     () =>
       buildDecisionScan(matches, {
@@ -43,11 +72,128 @@ export default function OverviewPage({
     [matches, board?.feedStatus, board?.generatedAt]
   );
 
+  const globalCalibration = useMemo(
+    () => calculateForecastMetrics(forecastRecords),
+    [forecastRecords]
+  );
+  const degradationAlerts = useMemo(
+    () => getMarketDegradationAlerts(forecastRecords, { windowSize: 30, minimumSample: 20 }),
+    [forecastRecords]
+  );
+  const leagueMarketMetrics = useMemo(
+    () => getLeagueMarketCalibrationMetrics(forecastRecords, 30),
+    [forecastRecords]
+  );
+  const recoveryStatuses = useMemo(
+    () => getMarketRecoveryStatuses(forecastRecords, { windowSize: 30, minimumSample: 20 }),
+    [forecastRecords]
+  );
+  const calibrationSnapshot = useMemo(
+    () => ({
+      observations: globalCalibration.observations,
+      brier: globalCalibration.brier,
+      logLoss: globalCalibration.logLoss,
+      degradedMarkets: [
+        ...new Set(
+          degradationAlerts.filter((a) => a.degraded).map((a) => `${a.league} (${a.market})`)
+        ),
+      ],
+    }),
+    [globalCalibration, degradationAlerts]
+  );
+
+  const agentDecisions = useMemo(() => {
+    const reports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot);
+    const matchById = new Map(matches.map((m) => [m.id, m]));
+    return reports.map((report) => {
+      const supervisor = superviseForecast({
+        match: report.match,
+        forecast: report.probabilities,
+        marketFair:
+          report.market.fairHome !== null &&
+          report.market.fairDraw !== null &&
+          report.market.fairAway !== null
+            ? {
+                home: report.market.fairHome,
+                draw: report.market.fairDraw,
+                away: report.market.fairAway,
+              }
+            : null,
+        dataQuality: report.blockingFlags,
+        marketMetrics: leagueMarketMetrics.filter((m) => m.league === report.league),
+        degradedMarkets: [
+          ...new Set([
+            ...degradationAlerts
+              .filter((a) => a.league === report.league && a.degraded)
+              .map((a) => a.market),
+            ...recoveryStatuses
+              .filter((s) => s.league === report.league && s.status === "recovering")
+              .map((s) => s.market),
+          ]),
+        ],
+      });
+      return { report, supervisor, match: matchById.get(report.matchId) };
+    });
+  }, [matches, agentContexts, calibrationSnapshot, leagueMarketMetrics, degradationAlerts, recoveryStatuses]);
+
+  const consensus75Verdicts = useMemo(
+    () =>
+      agentDecisions
+        .filter((x) => x.report.agentConsensus.meetsThreshold75)
+        .sort(
+          (a, b) =>
+            b.report.agentConsensus.consensusPct - a.report.agentConsensus.consensusPct ||
+            b.report.reliabilityScore - a.report.reliabilityScore
+        ),
+    [agentDecisions]
+  );
+
+  const actionableVerdicts = useMemo(
+    () =>
+      agentDecisions
+        .filter(
+          (x) =>
+            x.supervisor.decision !== "abster" &&
+            (x.report.recommendation.action === "apostar" ||
+              x.report.recommendation.action === "apoio_principal")
+        )
+        .sort((a, b) => {
+          const rankA = a.report.recommendation.action === "apostar" ? 0 : 1;
+          const rankB = b.report.recommendation.action === "apostar" ? 0 : 1;
+          if (rankA !== rankB) return rankA - rankB;
+          const evA = a.report.recommendation.expectedValue ?? 0;
+          const evB = b.report.recommendation.expectedValue ?? 0;
+          if (rankA === 0 && Math.abs(evB - evA) > 0.002) return evB - evA;
+          return b.report.reliabilityScore - a.report.reliabilityScore;
+        })
+        .slice(0, 6),
+    [agentDecisions]
+  );
+
+  const confluenceRanking = useMemo(
+    () =>
+      matches
+        .filter((m) => m.phase === "pre" && Boolean(m.consensus))
+        .sort((a, b) => {
+          const ca = a.consensus!;
+          const cb = b.consensus!;
+          if (ca.highConfluence !== cb.highConfluence) return ca.highConfluence ? -1 : 1;
+          return cb.topProbability * cb.marketAgreement - ca.topProbability * ca.marketAgreement;
+        })
+        .slice(0, 5),
+    [matches]
+  );
+
   const featuredMatches = useMemo(() => {
     const live = matches.filter((m) => m.phase === "in");
-    const preWithOdds = matches.filter((m) => m.phase === "pre" && m.odds);
+    const confluence = matches.filter(
+      (m) => m.phase === "pre" && m.consensus?.highConfluence
+    );
+    const preWithOdds = matches.filter(
+      (m) => m.phase === "pre" && m.odds && !m.consensus?.highConfluence
+    );
     const rest = matches.filter((m) => m.phase !== "in" && !(m.phase === "pre" && m.odds));
-    return [...live, ...preWithOdds, ...rest].slice(0, 4);
+    return [...live, ...confluence, ...preWithOdds, ...rest].slice(0, 4);
   }, [matches]);
 
   const lastUpdate = board?.generatedAt
@@ -66,21 +212,29 @@ export default function OverviewPage({
           </div>
           <h2>Decisões claras com base estatística verificável.</h2>
           <p>
-            Acompanha jogos reais da ESPN, compara probabilidades independentes Poisson/Dixon–Coles com odds publicadas e audita cada previsão ao longo do tempo.
+            Acompanha jogos reais da ESPN, cruza o modelo Dixon–Coles ajustado ao histórico de cada liga com o mercado justo sem margem e audita cada previsão ao longo do tempo.
           </p>
           <div className="hero-actions">
             <button type="button" className="primary-btn" onClick={() => setPage("Jogos e mercados")}>
               Explorar jogos e mercados <ArrowRight size={16} />
             </button>
-            <button type="button" className="secondary-btn" onClick={() => setPage("Scanner e simulador")}>
-              Abrir scanner de valor <Target size={16} />
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={onBootstrapHistory}
+              disabled={historyBootstrapping || !matches.length}
+            >
+              <Database size={16} className={historyBootstrapping ? "spin" : ""} />
+              {historyBootstrapping
+                ? "A sincronizar histórico…"
+                : "Sincronizar histórico das ligas"}
             </button>
           </div>
         </div>
 
         <div className="hero-summary">
           <div className="hero-summary-head">
-            <span className="muted-label">Estado do feed</span>
+            <span className="muted-label">Estado do feed e base histórica</span>
             <button type="button" className="ghost-btn" onClick={refresh} disabled={refreshing}>
               <RefreshCw size={14} className={refreshing ? "spin" : ""} />
               {refreshing ? "A atualizar…" : "Atualizar"}
@@ -92,12 +246,12 @@ export default function OverviewPage({
               <span>Jogos carregados</span>
             </div>
             <div>
-              <strong>{loading ? "—" : liveCount}</strong>
-              <span>Em direto</span>
+              <strong>{loading ? "—" : `${historicalModelCount}/${preMatches.length}`}</strong>
+              <span>Com força histórica</span>
             </div>
             <div>
-              <strong>{loading ? "—" : scan.candidates.length}</strong>
-              <span>Sinais elegíveis</span>
+              <strong>{historyCount.toLocaleString("pt-PT")}</strong>
+              <span>Jogos no histórico</span>
             </div>
           </div>
           <div className="hero-summary-meta">
@@ -117,15 +271,15 @@ export default function OverviewPage({
             <Activity size={17} />
           </div>
           <strong>{loading ? "—" : matches.length}</strong>
-          <small>{statusLabel}</small>
+          <small>{liveCount} em direto agora</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Em direto agora</span>
-            <Zap size={17} />
+            <span>Prognóstico histórico</span>
+            <Database size={17} />
           </div>
-          <strong>{loading ? "—" : liveCount}</strong>
-          <small>Sondagem live a cada 10s</small>
+          <strong>{loading ? "—" : historicalModelCount}</strong>
+          <small>{historyCount.toLocaleString("pt-PT")} jogos guardados</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
@@ -133,16 +287,355 @@ export default function OverviewPage({
             <Target size={17} />
           </div>
           <strong>{loading ? "—" : pricedCount}</strong>
-          <small>Cotações reais da fonte</small>
+          <small>{confluenceRanking.filter((m) => m.consensus?.highConfluence).length} em alta confluência</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Sinais com edge positivo</span>
+            <span>Consenso &gt;75% / +EV</span>
             <Gauge size={17} />
           </div>
-          <strong>{opportunities.length}</strong>
-          <small>{scan.candidates.length} passam filtro estrito</small>
+          <strong>
+            {consensus75Verdicts.length} · {actionableVerdicts.filter((x) => x.report.recommendation.action === "apostar").length}
+          </strong>
+          <small>
+            {consensus75Verdicts.length} jogos acima de 75% · {scan.candidates.length} filtro +EV
+          </small>
         </div>
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <span className="eyebrow">Conselho dos 12 Agentes Especialistas</span>
+            <h3>Consenso &gt; 75% dos Agentes ({consensus75Verdicts.length})</h3>
+            <p>
+              Sempre que mais de 75% dos agentes decisivos (mín. 4 votos decisivos e ≥ 3 a favor) convergem no mesmo desfecho, o jogo surge aqui — mesmo antes da publicação final de odds.
+            </p>
+          </div>
+          <button type="button" className="link-btn" onClick={() => setPage("Jogos e mercados")}>
+            Filtrar em Jogos <ArrowRight size={15} />
+          </button>
+        </div>
+
+        {loading && !preMatches.length ? (
+          <div className="empty-box">A calcular votação dos 12 agentes…</div>
+        ) : consensus75Verdicts.length === 0 ? (
+          <div className="empty-box">
+            Nenhum encontro pré-jogo atingiu mais de 75% de consenso unânime entre os agentes neste momento ({preMatches.length} analisados).
+          </div>
+        ) : (
+          <div className="consensus75-grid">
+            {consensus75Verdicts.map(({ report, match }) => {
+              const ac = report.agentConsensus;
+              const rec = report.recommendation;
+              const key = ac.topOutcome === "1" ? "home" : ac.topOutcome === "X" ? "draw" : "away";
+              const targetOdds = match?.odds ? match.odds[key] : null;
+              const pickId = match && ac.topOutcome ? `${match.id}:${ac.topOutcome}` : "";
+              const inSlip = Boolean(pickId && slip.some((s) => s.id === pickId));
+              const modelProb = report.probabilities ? report.probabilities[key] : null;
+
+              return (
+                <article className="consensus75-card" key={`c75-${report.matchId}`}>
+                  <div className="verdict-card-head">
+                    <div>
+                      <span className="muted-label">
+                        {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}
+                        {report.enriched ? " · ESPN Summary" : ""}
+                      </span>
+                      <h4>{report.match}</h4>
+                    </div>
+                    <span className="consensus75-badge mono-num">
+                      {ac.consensusPct.toFixed(1)}% · {ac.votesForTop}/{ac.decisiveVotes} AGENTES
+                    </span>
+                  </div>
+
+                  <div className="verdict-headline">
+                    {ac.topOutcome === "X" ? "Empate (X)" : `${ac.topSelection} (${ac.topOutcome})`}
+                    {targetOdds !== null ? ` @ ${targetOdds.toFixed(2)}` : " · Sem odds publicadas"}
+                  </div>
+
+                  <div className="agent-vote-breakdown mono-num">
+                    <span>1: {ac.breakdown["1"]}</span>
+                    <span>X: {ac.breakdown.X}</span>
+                    <span>2: {ac.breakdown["2"]}</span>
+                    <span>Neutros/Espera: {ac.breakdown.neutro + (ac.totalAgents - ac.executedAgents)}</span>
+                    {modelProb !== null && <span>Modelo: {pct(modelProb)}</span>}
+                    <span>Fiab.: {report.reliabilityScore}/100</span>
+                  </div>
+
+                  <p className="card-body-text">
+                    {rec.reasons[0] ?? ac.summary}
+                    {rec.reasons[1] ? ` ${rec.reasons[1]}` : ""}
+                  </p>
+
+                  <div className="verdict-card-foot">
+                    <span className="muted-inline">
+                      A favor:{" "}
+                      {ac.votes
+                        .filter((v) => v.vote === ac.topOutcome)
+                        .slice(0, 4)
+                        .map((v) => v.agent.split(" ")[0])
+                        .join(", ")}
+                    </span>
+                    {match && targetOdds !== null && ac.topOutcome && ac.topSelection && (
+                      <button
+                        type="button"
+                        className={inSlip ? "secondary-btn" : "primary-btn"}
+                        onClick={() =>
+                          togglePick({
+                            id: pickId,
+                            matchId: match.id,
+                            match: report.match,
+                            league: report.league,
+                            market: `${ac.topOutcome} · ${ac.topSelection}`,
+                            selection: ac.topSelection!,
+                            odds: targetOdds,
+                          })
+                        }
+                      >
+                        <Ticket size={14} />
+                        {inSlip ? "No Boletim" : `Adicionar (${ac.topOutcome} @ ${targetOdds.toFixed(2)})`}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {liveMatches.length > 0 && (
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <span className="eyebrow">Acompanhamento em tempo real</span>
+              <h3>Em Direto — 11 Iniciais e Acontecimentos ({liveMatches.length})</h3>
+              <p>
+                Estado tático das equipas em campo, substituições, cartões e projeção live recalculada com expulsões e ritmo de remates.
+              </p>
+            </div>
+            <button type="button" className="link-btn" onClick={() => setPage("Jogos e mercados")}>
+              Abrir centro live <ArrowRight size={15} />
+            </button>
+          </div>
+          <div className="verdict-cards-grid">
+            {liveMatches.slice(0, 6).map((m) => {
+              const det = liveDetails?.[m.id];
+              const fc = calculateLiveForecast(m, det?.statistics, det?.timeline);
+              const events = (det?.timeline ?? []).filter((e) => e.type !== "info").slice(-4).reverse();
+              const hLineup = det?.lineups.home;
+              const aLineup = det?.lineups.away;
+              return (
+                <article className="clean-card is-live" key={`ov-live-${m.id}`}>
+                  <div className="clean-card-head">
+                    <div>
+                      <span className="muted-label">
+                        {m.league} · {m.detail || "Em direto"}
+                      </span>
+                      <strong>
+                        {m.home} {m.homeScore ?? 0} – {m.awayScore ?? 0} {m.away}
+                      </strong>
+                    </div>
+                    {fc && (
+                      <span className="verdict-label mono-num">
+                        MIN {fc.minute} · {pct(fc.probabilities.home)} / {pct(fc.probabilities.draw)} / {pct(fc.probabilities.away)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="live-lineup-pill">
+                    <Users size={13} />
+                    <span>
+                      11 Iniciais:{" "}
+                      {hLineup || aLineup
+                        ? `${hLineup?.formation ?? `${hLineup?.starters.length ?? 0}j`} vs ${aLineup?.formation ?? `${aLineup?.starters.length ?? 0}j`}`
+                        : "A sincronizar escalações…"}
+                    </span>
+                  </div>
+
+                  {fc?.liveFactors && fc.liveFactors.length > 0 && (
+                    <div className="muted-inline">
+                      Fatores live ativos: {fc.liveFactors.join(" · ")}
+                    </div>
+                  )}
+
+                  {events.length > 0 ? (
+                    <div className="live-events-compact">
+                      {events.map((ev) => (
+                        <div className="live-ticker-item" key={`ov-ev-${ev.id}`}>
+                          <span className={`live-event-badge is-${ev.type}`}>
+                            {ev.clock || "LIVE"}
+                          </span>
+                          <span className="live-ticker-text">{ev.text}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="muted-inline">Sem cartões, golos ou substituições registados até ao momento.</div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <span className="eyebrow">Veredicto dos Agentes e Supervisor</span>
+            <h3>Em quem apostar hoje e porquê</h3>
+            <p>
+              Recomendação direta gerada pelos agentes (Dixon–Coles histórico, consenso mercado, ¼-Kelly e contexto ESPN Summary). Quando não há margem matemática suficiente, os agentes dizem explicitamente para não apostar.
+            </p>
+          </div>
+          <div className="toolbar-actions">
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={onEnrichTopMatches}
+              disabled={agentBatchBusy || !preMatches.length}
+            >
+              <Sparkles size={14} className={agentBatchBusy ? "spin" : ""} />
+              {agentBatchBusy ? "A aprofundar ESPN…" : "Atualizar contexto ESPN"}
+            </button>
+            <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
+              Ver todos os agentes <ArrowRight size={15} />
+            </button>
+          </div>
+        </div>
+
+        {loading && !preMatches.length ? (
+          <div className="empty-box">A analisar encontros pré-jogo com os agentes…</div>
+        ) : !preMatches.length ? (
+          <div className="empty-box">
+            Não há jogos por iniciar nesta data; o veredicto pré-jogo aguarda novos encontros.
+          </div>
+        ) : actionableVerdicts.length === 0 ? (
+          <div className="notice-box">
+            <ShieldCheck size={16} />
+            <span>
+              Sem apostas recomendadas hoje ({preMatches.length} jogos analisados · {pricedCount} com odds 1X2). Nenhuma seleção atingiu simultaneamente +EV ≥ 2%, edge ≥ 3% e odd &gt; 1,40, nem alta confluência segura — disciplina estatística recomenda não apostar.
+            </span>
+          </div>
+        ) : (
+          <div className="verdict-cards-grid">
+            {actionableVerdicts.map(({ report, supervisor, match }) => {
+              const rec = report.recommendation;
+              const isValueBet = rec.action === "apostar";
+              const canAddToSlip = Boolean(
+                match && rec.targetOutcome && rec.targetPick && rec.targetSelection && rec.targetOdds
+              );
+              const pickId = canAddToSlip ? `${match!.id}:${rec.targetOutcome}` : "";
+              const inSlip = canAddToSlip && slip.some((s) => s.id === pickId);
+
+              return (
+                <article
+                  key={`verdict-${report.matchId}`}
+                  className={isValueBet ? "verdict-card is-value" : "verdict-card"}
+                >
+                  <div className="verdict-card-head">
+                    <div>
+                      <span className="muted-label">
+                        {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}
+                        {report.enriched ? " · ESPN Summary ativo" : ""}
+                      </span>
+                      <h4>{report.match}</h4>
+                    </div>
+                    <span className={isValueBet ? "verdict-action-tag is-bet" : "verdict-action-tag is-support"}>
+                      {isValueBet ? "APOSTA +EV" : "APOIO PRINCIPAL"}
+                    </span>
+                  </div>
+
+                  <div className="verdict-headline">{rec.headline}</div>
+
+                  <div className="verdict-metrics mono-num">
+                    <div>
+                      <span>Odd</span>
+                      <strong>{rec.targetOdds !== null ? rec.targetOdds.toFixed(2) : "—"}</strong>
+                    </div>
+                    <div>
+                      <span>Modelo</span>
+                      <strong>{rec.modelProbability !== null ? pct(rec.modelProbability) : "—"}</strong>
+                    </div>
+                    <div>
+                      <span>Consenso</span>
+                      <strong>{rec.consensusProbability !== null ? pct(rec.consensusProbability) : "—"}</strong>
+                    </div>
+                    <div>
+                      <span>EV / Edge</span>
+                      <strong className={rec.expectedValue !== null && rec.expectedValue >= 0.02 ? "text-positive" : ""}>
+                        {rec.expectedValue !== null
+                          ? `${rec.expectedValue >= 0 ? "+" : ""}${(rec.expectedValue * 100).toFixed(1)}%`
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Stake sug.</span>
+                      <strong>
+                        {rec.stakePct > 0
+                          ? `${Math.min(rec.stakePct, supervisor.recommendedMaxStakePct).toFixed(1)}%`
+                          : "Observar / 1X"}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Fiabilidade</span>
+                      <strong>{report.reliabilityScore}/100</strong>
+                    </div>
+                  </div>
+
+                  <ul className="verdict-reasons">
+                    {rec.reasons.map((reason, idx) => (
+                      <li key={idx}>
+                        <CheckCircle2 size={14} className="text-positive" />
+                        <span>{reason}</span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  {(rec.caution || supervisor.decision === "observar") && (
+                    <div className="verdict-caution">
+                      <AlertTriangle size={14} className="text-warning" />
+                      <span>
+                        {rec.caution ? `${rec.caution} ` : ""}
+                        {supervisor.decision === "observar"
+                          ? `Supervisor em modo observar (teto ${supervisor.recommendedMaxStakePct}%).`
+                          : ""}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="verdict-card-foot">
+                    <span className="muted-inline">
+                      Supervisor: {supervisor.decision.toUpperCase()} · {report.activeModules} módulos
+                    </span>
+                    {canAddToSlip && (
+                      <button
+                        type="button"
+                        className={inSlip ? "secondary-btn" : "primary-btn"}
+                        onClick={() =>
+                          togglePick({
+                            id: pickId,
+                            matchId: match!.id,
+                            match: report.match,
+                            league: report.league,
+                            market: rec.targetPick!,
+                            selection: rec.targetSelection!,
+                            odds: rec.targetOdds!,
+                          })
+                        }
+                      >
+                        <Ticket size={14} />
+                        {inSlip ? "No Boletim" : `Adicionar (${rec.targetOutcome} @ ${rec.targetOdds!.toFixed(2)})`}
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       <div className="two-col-grid">
@@ -151,7 +644,7 @@ export default function OverviewPage({
             <div>
               <span className="eyebrow">Prioridade do dia</span>
               <h3>Jogos em destaque</h3>
-              <p>Encontros em direto e pré-jogo com odds disponíveis para análise imediata.</p>
+              <p>Encontros em direto, jogos em alta confluência modelo-mercado e pré-jogo com odds.</p>
             </div>
             <button type="button" className="link-btn" onClick={() => setPage("Jogos e mercados")}>
               Ver todos ({matches.length}) <ArrowRight size={15} />
@@ -171,6 +664,8 @@ export default function OverviewPage({
                   slip={slip}
                   togglePick={togglePick}
                   highlightedTeam={highlightedTeams[m.id]}
+                  context={agentContexts[m.id] ?? null}
+                  externalDetail={liveDetails?.[m.id] ?? null}
                 />
               ))}
             </div>
@@ -181,9 +676,60 @@ export default function OverviewPage({
           <section className="panel">
             <div className="panel-head">
               <div>
+                <span className="eyebrow">Ensemble Modelo + Mercado</span>
+                <h3>Prognósticos de maior confluência</h3>
+                <p>
+                  Combinação log-linear entre Dixon–Coles histórico e mercado justo (sem margem), ordenada por acordo e probabilidade.
+                </p>
+              </div>
+              <button type="button" className="link-btn" onClick={() => setPage("Jogos e mercados")}>
+                Filtrar jogos <ArrowUpRight size={15} />
+              </button>
+            </div>
+
+            {confluenceRanking.length > 0 ? (
+              <div className="signal-list">
+                {confluenceRanking.map((m) => {
+                  const c = m.consensus!;
+                  return (
+                    <div className="signal-row" key={`conf-${m.id}`}>
+                      <div className="signal-main">
+                        <strong>
+                          {m.home} vs {m.away}
+                        </strong>
+                        <span>
+                          {m.league} · {c.topOutcome} ({c.topSelection}) ·{" "}
+                          {m.modelSource === "historical-strength"
+                            ? `Histórico ${m.historicalMatches}j`
+                            : "Forma recente"}
+                        </span>
+                      </div>
+                      <div className="signal-nums">
+                        <b className={c.highConfluence ? "text-positive" : ""}>
+                          {pct(c.topProbability)} consenso
+                        </b>
+                        <span>
+                          Acordo {pct(c.marketAgreement)} ·{" "}
+                          {c.highConfluence ? "Alta confluência" : "Convergência"}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="empty-box">
+                Sem jogos pré-jogo com odds completas para calcular o consenso modelo-mercado nesta data.
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <div>
                 <span className="eyebrow">Modelo vs Mercado</span>
-                <h3>Melhores oportunidades</h3>
-                <p>Seleções pré-jogo com odd superior a 1,40 e vantagem matemática positiva.</p>
+                <h3>Melhores oportunidades (+EV)</h3>
+                <p>Seleções pré-jogo em que o modelo puro estima probabilidade superior à odd publicada.</p>
               </div>
               <button type="button" className="link-btn" onClick={() => setPage("Scanner e simulador")}>
                 Abrir scanner <ArrowUpRight size={15} />
@@ -248,22 +794,22 @@ export default function OverviewPage({
 
             <ol className="step-list">
               <li>
-                <strong>01. Dados observados sem preenchimento artificial</strong>
-                <p>Resultados, estatísticas e odds aparecem apenas quando publicados pela fonte oficial.</p>
+                <strong>01. Ingestão automática de histórico real</strong>
+                <p>Os resultados terminados do calendário e dos últimos 14 dias das ligas ativas alimentam a base local.</p>
               </li>
               <li>
-                <strong>02. Distribuição Poisson / Dixon–Coles</strong>
-                <p>Calcula forças ofensivas e defensivas com histórico local validado ou forma recente.</p>
+                <strong>02. Modelo Poisson / Dixon–Coles com escala invariante</strong>
+                <p>Estima ataque/defesa casa e fora ajustados ao adversário e correlação empírica de empates.</p>
               </li>
               <li>
-                <strong>03. Validação contínua e calibração</strong>
-                <p>Todas as previsões pré-jogo são guardadas localmente para medir Brier Score, Log Loss e ROI.</p>
+                <strong>03. Separação estrita entre valor (+EV) e consenso</strong>
+                <p>O scanner de valor usa apenas probabilidades independentes; o consenso agrega mercado justo para maior fiabilidade de resultado.</p>
               </li>
             </ol>
 
             <div className="notice-box">
               <ShieldCheck size={16} />
-              <span>As probabilidades são estimativas estatísticas para apoio à análise e não constituem aconselhamento de apostas.</span>
+              <span>Nenhum modelo estatístico atinge 100% de certeza no desporto real; todas as métricas ficam auditáveis localmente.</span>
             </div>
           </section>
         </div>

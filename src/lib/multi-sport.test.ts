@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {loadMultiSportBoard,normalizeCs2Upcoming,normalizeSportsApiFixtures} from "./multi-sport.ts";
+import {loadMultiSportBoard,loadMultiSportEventSummary,loadMultiSportStandings,normalizeCs2Upcoming,normalizeSportsApiFixtures,parseWinLossRecord} from "./multi-sport.ts";
 
 test("normalizes free SportsAPI handball and futsal fixtures",()=>{
  const events=normalizeSportsApiFixtures([
@@ -53,3 +53,48 @@ test("reports unavailable when every scoreboard provider fails",async()=>{
   assert.equal(board.events.length,0);
  }finally{globalThis.fetch=original;}
 });
+
+test("parses W-L records, real ESPN odds, linescores, and Log5 analysis on expanded sports",async()=>{
+ const original=globalThis.fetch;
+ globalThis.fetch=async(input:RequestInfo|URL)=>{
+  const url=String(input);
+  if(url.includes("/hockey/nhl/scoreboard"))return new Response(JSON.stringify({events:[{id:"nhl-1",date:"2026-11-20T00:00:00Z",status:{type:{state:"pre",shortDetail:"Agendado"}},competitions:[{competitors:[{homeAway:"home",records:[{type:"total",summary:"16-4"}],linescores:[{displayValue:"2"},{displayValue:"1"}],team:{id:"1",displayName:"Carolina Hurricanes"}},{homeAway:"away",records:[{type:"total",summary:"6-14"}],linescores:[{displayValue:"0"},{displayValue:"1"}],team:{id:"2",displayName:"Buffalo Sabres"}}],odds:[{provider:{name:"DraftKings"},overUnder:6.5,moneyline:{home:{close:{odds:"-120"}},away:{close:{odds:"+100"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
+  return new Response(JSON.stringify({events:[]}),{status:200,headers:{"content-type":"application/json"}});
+ };
+ try{
+  const parsed=parseWinLossRecord("16-4");
+  assert.equal(parsed.games,20);
+  assert.equal(parsed.winPct,0.8);
+  const board=await loadMultiSportBoard(4,true,{includeExpandedSports:true});
+  const nhl=board.events.find(e=>e.id==="nhl-1");
+  assert.ok(nhl);
+  assert.equal(nhl.sport,"hockey");
+  assert.equal(nhl.homeRecord,"16-4");
+  assert.ok(nhl.odds?.homeOdds&&nhl.odds.awayOdds);
+  assert.ok(nhl.analysis?.modelProbHome&&nhl.analysis.modelProbHome>0.6);
+  assert.equal(nhl.analysis?.bestPlay,"Carolina Hurricanes");
+  assert.ok((nhl.analysis?.kellyFraction??0)>0);
+ }finally{globalThis.fetch=original;}
+});
+
+test("normalizes ESPN official standings and event summary",async()=>{
+ const original=globalThis.fetch;
+ globalThis.fetch=async(input:RequestInfo|URL)=>{
+  const url=String(input);
+  if(url.includes("/standings"))return new Response(JSON.stringify({children:[{name:"Eastern",standings:{entries:[{team:{displayName:"Boston Celtics",abbreviation:"BOS"},stats:[{name:"playoffSeed",value:1},{name:"wins",value:15},{name:"losses",value:3},{name:"winPercent",value:0.833},{name:"avgPointsFor",displayValue:"118.4"},{name:"avgPointsAgainst",displayValue:"107.1"},{name:"differential",displayValue:"+11.3"},{name:"streak",displayValue:"W4"}]}]}}]}),{status:200,headers:{"content-type":"application/json"}});
+  if(url.includes("/summary"))return new Response(JSON.stringify({boxscore:{teams:[{homeAway:"home",statistics:[{name:"fgPct",label:"FG%",displayValue:"51.2%"}]},{homeAway:"away",statistics:[{name:"fgPct",label:"FG%",displayValue:"44.8%"}]}]},injuries:[{team:{displayName:"Boston Celtics"},injuries:[{athlete:{displayName:"Player A"},status:"Out"}]}],predictor:{homeTeam:{gameProjection:"68.4"},awayTeam:{gameProjection:"31.6"}}}),{status:200,headers:{"content-type":"application/json"}});
+  return new Response("not found",{status:404});
+ };
+ try{
+  const standings=await loadMultiSportStandings("basketball","basketball","nba");
+  assert.equal(standings.status,"available");
+  assert.equal(standings.groups[0].entries[0].team,"Boston Celtics");
+  assert.equal(standings.groups[0].entries[0].wins,15);
+  const summary=await loadMultiSportEventSummary("basketball","nba","401910002");
+  assert.equal(summary.status,"available");
+  assert.equal(summary.teamStats[0].home,"51.2%");
+  assert.equal(summary.injuries[0].items[0].player,"Player A");
+  assert.equal(summary.predictor?.homePct,68.4);
+ }finally{globalThis.fetch=original;}
+});
+

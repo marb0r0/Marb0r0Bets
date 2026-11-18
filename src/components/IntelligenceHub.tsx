@@ -1,8 +1,13 @@
 import { useMemo, useState, type ChangeEvent } from "react";
-import { BrainCircuit, ChartNoAxesCombined, Database, Download, Search, ShieldCheck, Upload } from "lucide-react";
+import { BrainCircuit, ChartNoAxesCombined, CheckCircle2, Database, Download, RefreshCw, Search, ShieldCheck, Sparkles, Upload, XCircle } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { AGENT_PHASES, AGENT_REGISTRY } from "../lib/agents";
-import { runAgentsForBoard } from "../lib/agent-engine";
+import {
+  buildPhaseOperationalBoard,
+  loadMatchAgentContext,
+  runAgentsForBoard,
+  type MatchAgentContext,
+} from "../lib/agent-engine";
 import { calculateAgentScorecards } from "../lib/agent-performance";
 import {
   calculateForecastMetrics,
@@ -16,7 +21,7 @@ import {
   getOutcomeCalibrationMetrics,
   getTemporalValidation,
 } from "../lib/calibration";
-import { COMPETITIONS, type MatchView, type ValueRow } from "../lib/football";
+import { COMPETITIONS, type MatchDetail, type MatchView, type ValueRow } from "../lib/football";
 import {
   exportHistoricalResults,
   importHistoricalResults,
@@ -25,11 +30,12 @@ import {
 } from "../lib/historical-ledger";
 import { syncEspnHistoricalResults } from "../lib/historical-sync";
 import { buildHistoricalTeamTable } from "../lib/historical-team-stats";
+import { INNOVATION_PILLARS, PROGNOSTIC_INNOVATIONS } from "../lib/innovations";
 import { runMarketDebate } from "../lib/market-debate";
 import { superviseForecast } from "../lib/supervisor";
 import { pct, type ForecastRecord } from "../types";
 
-type HubTab = "decisions" | "calibration" | "history" | "catalog";
+type HubTab = "decisions" | "calibration" | "history" | "catalog" | "innovations";
 type CalibSubTab = "overview" | "leagues" | "health";
 
 export default function IntelligenceHub({
@@ -37,11 +43,23 @@ export default function IntelligenceHub({
   opportunities,
   statusLabel,
   records,
+  contexts: externalContexts,
+  liveDetails,
+  loadingIds: externalLoadingIds,
+  batchBusy: externalBatchBusy,
+  onEnrichSingle,
+  onEnrichBatch,
 }: {
   matches: MatchView[];
   opportunities: ValueRow[];
   statusLabel: string;
   records: ForecastRecord[];
+  contexts?: Record<string, MatchAgentContext | null>;
+  liveDetails?: Record<string, MatchDetail>;
+  loadingIds?: Record<string, boolean>;
+  batchBusy?: boolean;
+  onEnrichSingle?: (match: MatchView) => void;
+  onEnrichBatch?: () => void;
 }) {
   const [tab, setTab] = useState<HubTab>("decisions");
 
@@ -52,7 +70,7 @@ export default function IntelligenceHub({
           <span className="eyebrow">Agentes · Calibração · Base Histórica</span>
           <h2>Modelos e auditoria</h2>
           <p>
-            Supervisão de prognósticos, debate entre perfis de decisão, calibração histórica Walk-Forward e gestão da base de resultados.
+            Supervisão de prognósticos, fiabilidade multi-fator dos agentes, debate entre perfis de decisão, calibração Walk-Forward e base de resultados.
           </p>
         </div>
         <span className="status-text">{records.length} previsões registadas</span>
@@ -95,10 +113,28 @@ export default function IntelligenceHub({
         >
           Catálogo ({AGENT_REGISTRY.length})
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "innovations"}
+          className={tab === "innovations" ? "seg-tab active" : "seg-tab"}
+          onClick={() => setTab("innovations")}
+        >
+          100 Ideias ({PROGNOSTIC_INNOVATIONS.length})
+        </button>
       </div>
 
       {tab === "decisions" && (
-        <AgentDecisionsView matches={matches} records={records} />
+        <AgentDecisionsView
+          matches={matches}
+          records={records}
+          externalContexts={externalContexts}
+          liveDetails={liveDetails}
+          externalLoadingIds={externalLoadingIds}
+          externalBatchBusy={externalBatchBusy}
+          onEnrichSingle={onEnrichSingle}
+          onEnrichBatch={onEnrichBatch}
+        />
       )}
       {tab === "calibration" && <CalibrationView records={records} />}
       {tab === "history" && <HistoricalDatabaseView />}
@@ -110,6 +146,7 @@ export default function IntelligenceHub({
           statusLabel={statusLabel}
         />
       )}
+      {tab === "innovations" && <InnovationsRoadmapView />}
     </section>
   );
 }
@@ -117,17 +154,60 @@ export default function IntelligenceHub({
 function AgentDecisionsView({
   matches,
   records,
+  externalContexts,
+  liveDetails,
+  externalLoadingIds,
+  externalBatchBusy,
+  onEnrichSingle,
+  onEnrichBatch,
 }: {
   matches: MatchView[];
   records: ForecastRecord[];
+  externalContexts?: Record<string, MatchAgentContext | null>;
+  liveDetails?: Record<string, MatchDetail>;
+  externalLoadingIds?: Record<string, boolean>;
+  externalBatchBusy?: boolean;
+  onEnrichSingle?: (match: MatchView) => void;
+  onEnrichBatch?: () => void;
 }) {
-  const reports = useMemo(() => runAgentsForBoard(matches), [matches]);
-  const leagueMarketMetrics = useMemo(
-    () => getLeagueMarketCalibrationMetrics(records, 30),
+  const [localContexts, setLocalContexts] = useState<Record<string, MatchAgentContext | null>>({});
+  const [localLoadingIds, setLocalLoadingIds] = useState<Record<string, boolean>>({});
+  const [localBatchBusy, setLocalBatchBusy] = useState(false);
+  const contexts = externalContexts ?? localContexts;
+  const loadingIds = externalLoadingIds ?? localLoadingIds;
+  const batchBusy = externalBatchBusy ?? localBatchBusy;
+  const [search, setSearch] = useState("");
+  const [onlyStrongOrValue, setOnlyStrongOrValue] = useState(false);
+  const [onlyConsensus75, setOnlyConsensus75] = useState(false);
+
+  const globalCalibration = useMemo(
+    () => calculateForecastMetrics(records),
     [records]
   );
   const degradationAlerts = useMemo(
     () => getMarketDegradationAlerts(records, { windowSize: 30, minimumSample: 20 }),
+    [records]
+  );
+  const calibrationSnapshot = useMemo(
+    () => ({
+      observations: globalCalibration.observations,
+      brier: globalCalibration.brier,
+      logLoss: globalCalibration.logLoss,
+      degradedMarkets: [
+        ...new Set(
+          degradationAlerts.filter((a) => a.degraded).map((a) => `${a.league} (${a.market})`)
+        ),
+      ],
+    }),
+    [globalCalibration, degradationAlerts]
+  );
+
+  const reports = useMemo(
+    () => runAgentsForBoard(matches, contexts, calibrationSnapshot),
+    [matches, contexts, calibrationSnapshot]
+  );
+  const leagueMarketMetrics = useMemo(
+    () => getLeagueMarketCalibrationMetrics(records, 30),
     [records]
   );
   const recoveryStatuses = useMemo(
@@ -152,7 +232,7 @@ function AgentDecisionsView({
                   away: report.market.fairAway,
                 }
               : null,
-          dataQuality: report.dataQuality,
+          dataQuality: report.blockingFlags,
           marketMetrics: leagueMarketMetrics.filter(
             (metric) => metric.league === report.league
           ),
@@ -175,53 +255,273 @@ function AgentDecisionsView({
   );
 
   const verdicts = useMemo(
-    () => matches.filter((m) => m.phase === "pre").map(runMarketDebate),
-    [matches]
+    () =>
+      matches
+        .filter((m) => m.phase === "pre")
+        .map((m) => runMarketDebate(m, contexts[m.id] ?? null)),
+    [matches, contexts]
   );
   const scorecards = useMemo(() => calculateAgentScorecards(records), [records]);
+  const phaseBoard = useMemo(
+    () => buildPhaseOperationalBoard(matches, contexts, globalCalibration.observations, liveDetails),
+    [matches, contexts, globalCalibration.observations, liveDetails]
+  );
 
-  if (!reports.length) {
-    return (
-      <div className="empty-box">
-        <BrainCircuit size={26} />
-        <h4>Sem jogos por iniciar nesta data</h4>
-        <p>
-          Quando o feed ESPN disponibilizar encontros pré-jogo, o supervisor e o conselho de especialistas executam a avaliação automaticamente.
-        </p>
-      </div>
-    );
-  }
+  const enrichSingleMatch = async (match: MatchView) => {
+    if (onEnrichSingle) {
+      onEnrichSingle(match);
+      return;
+    }
+    setLocalLoadingIds((prev) => ({ ...prev, [match.id]: true }));
+    try {
+      const ctx = await loadMatchAgentContext(match.leagueId, match.id);
+      setLocalContexts((prev) => ({ ...prev, [match.id]: ctx }));
+    } finally {
+      setLocalLoadingIds((prev) => ({ ...prev, [match.id]: false }));
+    }
+  };
+
+  const enrichTopMatches = async () => {
+    if (onEnrichBatch) {
+      onEnrichBatch();
+      return;
+    }
+    const candidates = matches
+      .filter((m) => m.phase === "pre" && contexts[m.id] === undefined)
+      .slice(0, 6);
+    if (!candidates.length) return;
+    setLocalBatchBusy(true);
+    try {
+      const results = await Promise.all(
+        candidates.map(async (m) => [m.id, await loadMatchAgentContext(m.leagueId, m.id)] as const)
+      );
+      setLocalContexts((prev) => {
+        const next = { ...prev };
+        for (const [id, ctx] of results) next[id] = ctx;
+        return next;
+      });
+    } finally {
+      setLocalBatchBusy(false);
+    }
+  };
+
+  const q = search.trim().toLowerCase();
+  const visibleReportIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const r of reports) {
+      if (q && !`${r.match} ${r.league}`.toLowerCase().includes(q)) continue;
+      if (onlyConsensus75 && !r.agentConsensus.meetsThreshold75) continue;
+      if (
+        onlyStrongOrValue &&
+        r.recommendation.action !== "apostar" &&
+        r.recommendation.action !== "apoio_principal" &&
+        r.reliabilityScore < 60
+      ) {
+        continue;
+      }
+      ids.add(r.matchId);
+    }
+    return ids;
+  }, [reports, q, onlyStrongOrValue, onlyConsensus75]);
+
+  const consensus75Count = useMemo(
+    () => reports.filter((r) => r.agentConsensus.meetsThreshold75).length,
+    [reports]
+  );
+
+  const visibleSupervised = supervised.filter((x) =>
+    visibleReportIds.has(x.report.matchId)
+  );
+  const visibleVerdicts = verdicts.filter((v) => visibleReportIds.has(v.matchId));
+  const visibleReports = reports.filter((r) => visibleReportIds.has(r.matchId));
+
+  const avgReliability = reports.length
+    ? Math.round(
+        reports.reduce((s, r) => s + r.reliabilityScore, 0) / reports.length
+      )
+    : 0;
+  const enrichedCount = reports.filter((r) => r.enriched).length;
 
   return (
     <div className="stack-lg">
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Jogos pré-jogo avaliados</span>
+            <span>Especialistas operacionais</span>
           </div>
-          <strong>{reports.length}</strong>
-          <small>Motor Poisson / Dixon–Coles</small>
+          <strong>
+            {phaseBoard.activeSpecialists}/{phaseBoard.totalSpecialists}
+          </strong>
+          <small>{phaseBoard.phases.filter((p) => p.status === "ativo").length}/8 fases ativas agora</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Abstenções do supervisor</span>
+            <span>Fiabilidade média</span>
           </div>
-          <strong>{supervised.filter((x) => x.result.decision === "abster").length}</strong>
-          <small>Falta de amostra ou qualidade</small>
+          <strong>{reports.length ? `${avgReliability}/100` : "—"}</strong>
+          <small>{enrichedCount} jogo(s) com resumo ESPN</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Seleções aprovadas pelo juiz</span>
+            <span>Apostas recomendadas (+EV)</span>
+          </div>
+          <strong>
+            {supervised.filter((x) => x.report.recommendation.action === "apostar" && x.result.decision !== "abster").length}
+          </strong>
+          <small>
+            {supervised.filter((x) => x.result.decision === "abster").length} abstenções · {reports.length} pré-jogo
+          </small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Seleções do conselho (Juiz)</span>
           </div>
           <strong>{verdicts.filter((v) => v.selection).length}</strong>
-          <small>Exigem voto neutro favorável</small>
+          <small>Consenso + ¼-Kelly + EV ≥ 2%</small>
         </div>
-        <div className="kpi-card">
-          <div className="kpi-head">
-            <span>Perfis auditados</span>
+      </div>
+
+      <div>
+        <div className="subpanel-head">
+          <div>
+            <h3>Painel operacional das 8 fases ({phaseBoard.totalSpecialists} especialistas)</h3>
+            <p>
+              Estado em tempo real de cada fase de jogo (pré-jogo, 1.ª parte, intervalo, 2.ª parte, reta final, prolongamento, pós-jogo e supervisão transversal).
+            </p>
           </div>
-          <strong>{scorecards.length}</strong>
-          <small>Simulação retrospectiva</small>
+        </div>
+        <div className="phase-ops-grid">
+          {phaseBoard.phases.map((p) => (
+            <article key={p.phaseId} className="phase-ops-card">
+              <div className="phase-ops-head">
+                <strong>{p.phaseName}</strong>
+                <span className={`phase-status is-${p.status === "ativo" ? "active" : p.status === "em espera" ? "waiting" : "idle"}`}>
+                  {p.status.toUpperCase()}
+                </span>
+              </div>
+              <div className="phase-ops-meta mono-num">
+                <span>
+                  {p.activeAgents}/{p.totalAgents} agentes ativos
+                </span>
+                <span>{p.matchingFixtures} jogos</span>
+              </div>
+              <p className="card-body-text">{p.summary}</p>
+              <small className="muted-inline">Supervisor: {p.supervisor}</small>
+            </article>
+          ))}
+        </div>
+      </div>
+
+      {phaseBoard.liveBriefs.length > 0 && (
+        <div>
+          <div className="subpanel-head">
+            <div>
+              <h3>Agentes ao vivo — Projeções Poisson em direto ({phaseBoard.liveBriefs.length})</h3>
+              <p>
+                Atualização dinâmica das probabilidades finais com base no marcador atual e no minuto decorrido (sem odds live verificadas).
+              </p>
+            </div>
+          </div>
+          <div className="cards-list">
+            {phaseBoard.liveBriefs.map((brief) => {
+              const det = liveDetails?.[brief.matchId];
+              const hStarters = det?.lineups.home?.starters.length ?? 0;
+              const aStarters = det?.lineups.away?.starters.length ?? 0;
+              return (
+                <article className="clean-card is-live" key={`live-brief-${brief.matchId}`}>
+                  <div className="clean-card-head">
+                    <div>
+                      <strong>{brief.match}</strong>
+                      <span className="muted-inline">
+                        {brief.league} · {brief.detail} · Fase: {brief.phaseId}
+                      </span>
+                    </div>
+                    <span className="verdict-label">LIVE · MIN {brief.forecast.minute}</span>
+                  </div>
+                  <p className="card-body-text">
+                    Marcador projetado final:{" "}
+                    <b className="mono-num">
+                      {brief.forecast.projectedFinal.home.toFixed(2)} – {brief.forecast.projectedFinal.away.toFixed(2)}
+                    </b>{" "}
+                    · Casa <b className="mono-num">{pct(brief.forecast.probabilities.home)}</b> · Empate{" "}
+                    <b className="mono-num">{pct(brief.forecast.probabilities.draw)}</b> · Fora{" "}
+                    <b className="mono-num">{pct(brief.forecast.probabilities.away)}</b>
+                    {brief.forecast.bestMarket
+                      ? ` · Mercado mais provável: ${brief.forecast.bestMarket.name} (${pct(brief.forecast.bestMarket.probability)})`
+                      : ""}
+                  </p>
+                  {(brief.forecast.liveFactors?.length || hStarters > 0 || aStarters > 0) && (
+                    <div className="card-meta-line">
+                      {brief.forecast.liveFactors && brief.forecast.liveFactors.length > 0 && (
+                        <span>Ajustes live: {brief.forecast.liveFactors.join(" · ")}</span>
+                      )}
+                      {(hStarters > 0 || aStarters > 0) && (
+                        <span>
+                          11 Iniciais: {det?.lineups.home?.formation ?? `${hStarters}j`} vs {det?.lineups.away?.formation ?? `${aStarters}j`} ({det?.timeline.length ?? 0} lances)
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {!reports.length && (
+        <div className="empty-box">
+          <BrainCircuit size={26} />
+          <h4>Sem jogos pré-jogo por iniciar nesta data</h4>
+          <p>
+            Quando o feed ESPN disponibilizar encontros pré-jogo, o supervisor e o conselho de especialistas executam a avaliação pré-jogo automaticamente.
+          </p>
+        </div>
+      )}
+
+      {reports.length > 0 && (
+        <>
+
+      <div className="filter-bar">
+        <div className="filter-controls">
+          <button
+            type="button"
+            className="primary-btn"
+            onClick={() => void enrichTopMatches()}
+            disabled={batchBusy}
+          >
+            {batchBusy ? (
+              <RefreshCw size={14} className="spin" />
+            ) : (
+              <Sparkles size={14} />
+            )}
+            {batchBusy ? "A aprofundar dados ESPN…" : "Aprofundar Top 8 com ESPN Summary"}
+          </button>
+          <button
+            type="button"
+            className={onlyConsensus75 ? "toggle-btn active" : "toggle-btn"}
+            onClick={() => setOnlyConsensus75((v) => !v)}
+          >
+            Só Consenso &gt;75% ({consensus75Count})
+          </button>
+          <button
+            type="button"
+            className={onlyStrongOrValue ? "toggle-btn active" : "toggle-btn"}
+            onClick={() => setOnlyStrongOrValue((v) => !v)}
+          >
+            Só valor ou fiabilidade ≥ 60
+          </button>
+        </div>
+
+        <div className="inline-search">
+          <Search size={15} />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filtrar encontro ou liga…"
+            aria-label="Filtrar análises de agentes"
+          />
         </div>
       </div>
 
@@ -230,33 +530,52 @@ function AgentDecisionsView({
           <div>
             <h3>Supervisor de prognósticos</h3>
             <p>
-              Valida a qualidade dos dados, compara o modelo com o mercado justo e suspende mercados com degradação histórica.
+              Valida a qualidade dos dados, mede divergência (TVD), define teto máximo de stake e suspende mercados degradados.
             </p>
           </div>
         </div>
         <div className="cards-list">
-          {supervised.map(({ report: r, result }) => (
+          {visibleSupervised.map(({ report: r, result }) => (
             <article className="clean-card" key={`sup-${r.matchId}`}>
               <div className="clean-card-head">
                 <div>
                   <strong>{r.match}</strong>
                   <span className="muted-inline">
-                    {r.league} · Confiança {result.confidence}
+                    {r.league} · Confiança {result.confidence} · Fiabilidade {r.reliabilityScore}/100 ({r.reliabilityBreakdown.grade})
                   </span>
                 </div>
                 <span className={`verdict-label verdict-${result.decision}`}>
                   {result.decision.toUpperCase()}
                 </span>
               </div>
+              <div className="verdict-inline-headline">{r.recommendation.headline}</div>
               <p className="card-body-text">{result.reason}</p>
+              {r.recommendation.reasons.length > 0 && (
+                <ul className="verdict-reasons compact">
+                  {r.recommendation.reasons.map((reason, idx) => (
+                    <li key={idx}>
+                      <span>{reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {r.recommendation.caution && (
+                <p className="text-warning">{r.recommendation.caution}</p>
+              )}
               <div className="card-meta-line">
                 <span>Modelo: {result.modelPick ?? "indisponível"}</span>
                 <span aria-hidden="true">·</span>
                 <span>Mercado: {result.marketPick ?? "sem odds"}</span>
+                <span aria-hidden="true">·</span>
+                <span className="mono-num">
+                  Stake máx.: {result.recommendedMaxStakePct}%
+                </span>
                 {result.disagreement && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span className="text-warning">Divergência detetada</span>
+                    <span className="text-warning">
+                      Divergência {result.disagreementSeverity}
+                    </span>
                   </>
                 )}
               </div>
@@ -273,40 +592,57 @@ function AgentDecisionsView({
                     .join(" · ")}
                 </p>
               )}
+              <details className="clean-details">
+                <summary>Ver checklist de auditoria ({result.auditChecklist.filter((c) => c.passed).length}/{result.auditChecklist.length})</summary>
+                <div className="details-stack">
+                  {result.auditChecklist.map((item) => (
+                    <p key={item.check} className="checklist-line">
+                      {item.passed ? (
+                        <CheckCircle2 size={14} className="text-positive" />
+                      ) : (
+                        <XCircle size={14} className="text-warning" />
+                      )}
+                      <span>
+                        <b>{item.check}:</b> {item.detail}
+                      </span>
+                    </p>
+                  ))}
+                </div>
+              </details>
             </article>
           ))}
         </div>
       </div>
 
-      {verdicts.length > 0 && (
+      {visibleVerdicts.length > 0 && (
         <div>
           <div className="subpanel-head">
             <div>
               <h3>Conselho de especialistas (Agressivo · Neutro · Positivo)</h3>
               <p>
-                Os três perfis partilham a mesma probabilidade base; o juiz exige maioria com voto neutro favorável, odd &gt; 1,40 e EV positivo.
+                Os três perfis partilham a mesma probabilidade base; o juiz exige maioria com voto neutro favorável, odd &gt; 1,40, edge ≥ 3% e EV ≥ 2%.
               </p>
             </div>
           </div>
 
           <div className="cards-list">
-            {verdicts.map((v) => (
+            {visibleVerdicts.map((v) => (
               <article className="clean-card" key={`debate-${v.matchId}`}>
                 <div className="clean-card-head">
                   <div>
                     <strong>{v.match}</strong>
                     <span className="muted-inline">
-                      {v.debates.length} mercados · {v.debates.length * 3} avaliações
+                      {v.debates.length} mercados · {v.formContext}
                     </span>
                   </div>
                   <span className="verdict-label">{v.decision.toUpperCase()}</span>
                 </div>
                 <p className="card-body-text">{v.reason}</p>
                 {v.selection && (
-                  <p className="text-positive">
+                  <p className="text-positive mono-num">
                     Escolha do juiz: {v.selection.market} · {pct(v.selection.probability)} · odd{" "}
-                    {v.selection.odds.toFixed(2)} · EV {pct(v.selection.expectedValue)} (limiar{" "}
-                    {pct(v.selection.threshold)})
+                    {v.selection.odds.toFixed(2)} · EV {pct(v.selection.expectedValue)} · ¼-Kelly{" "}
+                    {pct(v.selection.kellyFraction)}
                   </p>
                 )}
                 <details className="clean-details">
@@ -317,7 +653,7 @@ function AgentDecisionsView({
                         <strong>
                           {d.market} · {pct(d.probability)} ·{" "}
                           {d.odds === null ? "sem odds" : `odd ${d.odds.toFixed(2)}`} · Juiz:{" "}
-                          {d.judgeDecision}
+                          {d.judgeDecision} ({d.consensusStrength})
                         </strong>
                         {d.agents.map((a) => (
                           <p key={a.stance}>
@@ -339,66 +675,157 @@ function AgentDecisionsView({
       <div>
         <div className="subpanel-head">
           <div>
-            <h3>Relatórios detalhados por encontro</h3>
-            <p>Auditoria de coerência entre mercados e execução dos módulos analíticos.</p>
+            <h3>Relatórios detalhados e fiabilidade por encontro</h3>
+            <p>
+              Diagnóstico multi-pilar (amostra, forma, odds, coerência, contexto ESPN), entropia, fração Kelly e execução dos 8 módulos.
+            </p>
           </div>
         </div>
         <div className="cards-list">
-          {reports.map((r) => (
-            <article className="clean-card" key={r.matchId}>
-              <div className="clean-card-head">
-                <div>
-                  <strong>{r.match}</strong>
-                  <span className="muted-inline">
-                    {r.league} · Confiança {r.confidence} · {r.activeModules} módulos executados
-                  </span>
-                </div>
-                <span className="verdict-label">{r.decision.toUpperCase()}</span>
-              </div>
-              {r.forecastAvailable && r.probabilities && r.topPick ? (
-                <p className="card-body-text">
-                  1X2: Casa <b>{pct(r.probabilities.home)}</b> · Empate{" "}
-                  <b>{pct(r.probabilities.draw)}</b> · Fora <b>{pct(r.probabilities.away)}</b> — Tendência:{" "}
-                  <b>{r.topPick.label}</b>
-                </p>
-              ) : (
-                <p className="card-body-text">
-                  Prognóstico 1X2 indisponível: dados de forma ou histórico insuficientes.
-                </p>
-              )}
-              <details className="clean-details">
-                <summary>Ver relatório de módulos e coerência</summary>
-                <div className="details-stack">
-                  {r.findings.map((f) => (
-                    <p key={f.agent}>
-                      <b>{f.agent}</b> (
-                      {f.status === "executed"
-                        ? "Executado"
-                        : f.status === "waiting"
-                          ? "A aguardar"
-                          : "Sem dados"}
-                      ): {f.summary}
-                    </p>
-                  ))}
-                  <div className="details-block">
-                    <strong>
-                      Auditoria de coerência ({r.marketAudit.checks} verificações):{" "}
-                      {r.marketAudit.status === "coherent"
-                        ? "Coerente"
-                        : r.marketAudit.status === "warning"
-                          ? "Incoerências detetadas"
-                          : "Indisponível"}
-                    </strong>
-                    {r.marketAudit.issues.map((issue) => (
-                      <p key={issue}>{issue}</p>
-                    ))}
+          {visibleReports.map((r) => {
+            const rawMatch = matches.find((m) => m.id === r.matchId);
+            const busy = Boolean(loadingIds[r.matchId]);
+            return (
+              <article className="clean-card" key={r.matchId}>
+                <div className="clean-card-head">
+                  <div>
+                    <strong>{r.match}</strong>
+                    <span className="muted-inline">
+                      {r.league} · Fiabilidade{" "}
+                      <b className="mono-num">{r.reliabilityScore}/100</b> ({r.reliabilityBreakdown.grade}) ·{" "}
+                      {r.activeModules} módulos executados
+                    </span>
+                  </div>
+                  <div className="toolbar-actions">
+                    {rawMatch && !r.enriched && (
+                      <button
+                        type="button"
+                        className="ghost-btn"
+                        disabled={busy}
+                        onClick={() => void enrichSingleMatch(rawMatch)}
+                      >
+                        <RefreshCw size={12} className={busy ? "spin" : ""} />
+                        {busy ? "A carregar…" : "Aprofundar ESPN"}
+                      </button>
+                    )}
+                    <span className="verdict-label">{r.decision.toUpperCase()}</span>
                   </div>
                 </div>
-              </details>
-            </article>
-          ))}
+
+                {r.forecastAvailable && r.probabilities && r.topPick ? (
+                  <div className="stack-md">
+                    <p className="card-body-text">
+                      Modelo puro 1X2: Casa <b>{pct(r.probabilities.home)}</b> · Empate{" "}
+                      <b>{pct(r.probabilities.draw)}</b> · Fora <b>{pct(r.probabilities.away)}</b> — Tendência:{" "}
+                      <b>{r.topPick.label}</b>
+                    </p>
+                    {rawMatch?.consensus && (
+                      <p className="card-body-text">
+                        Consenso Modelo+Mercado ({Math.round(rawMatch.consensus.modelWeight * 100)}%/
+                        {Math.round((1 - rawMatch.consensus.modelWeight) * 100)}%):{" "}
+                        <b>
+                          {rawMatch.consensus.topOutcome} · {rawMatch.consensus.topSelection} (
+                          {pct(rawMatch.consensus.topProbability)})
+                        </b>{" "}
+                        · Acordo {pct(rawMatch.consensus.marketAgreement)}
+                        {rawMatch.consensus.highConfluence ? " · Alta confluência" : ""}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="card-body-text">
+                    Prognóstico 1X2 indisponível: dados de forma ou histórico insuficientes.
+                  </p>
+                )}
+
+                <div className="reliability-pillars mono-num">
+                  <span>Amostra {r.reliabilityBreakdown.sampleScore}/20</span>
+                  <span>Forma {r.reliabilityBreakdown.formScore}/20</span>
+                  <span>Odds {r.reliabilityBreakdown.marketScore}/20</span>
+                  <span>Coerência {r.reliabilityBreakdown.coherenceScore}/20</span>
+                  <span>Contexto {r.reliabilityBreakdown.contextScore}/20</span>
+                  {r.entropyRatio !== null && (
+                    <span>Entropia {(r.entropyRatio * 100).toFixed(0)}%</span>
+                  )}
+                  {r.overround !== null && (
+                    <span>Margem {((r.overround - 1) * 100).toFixed(1)}%</span>
+                  )}
+                  {r.kellyFraction > 0 && (
+                    <span className="text-positive">¼-Kelly {pct(r.kellyFraction)}</span>
+                  )}
+                </div>
+
+                <details className="clean-details">
+                  <summary>Ver relatório de módulos, forma e coerência</summary>
+                  <div className="details-stack">
+                    <div className="details-block">
+                      <strong>Ritmo de golos e forma</strong>
+                      <p>
+                        xG total esperado: <b className="mono-num">{r.goalProfile.expectedTotal.toFixed(2)}</b> · Over 2,5:{" "}
+                        <b className="mono-num">
+                          {r.goalProfile.over25Prob !== null ? pct(r.goalProfile.over25Prob) : "—"}
+                        </b>{" "}
+                        · BTTS:{" "}
+                        <b className="mono-num">
+                          {r.goalProfile.bttsProb !== null ? pct(r.goalProfile.bttsProb) : "—"}
+                        </b>
+                      </p>
+                      <p>
+                        Casa ({r.formAnalysis.home.streak}) · Fora ({r.formAnalysis.away.streak})
+                      </p>
+                    </div>
+                    {r.findings.map((f) => (
+                      <p key={f.agent}>
+                        <b>{f.agent}</b> (
+                        {f.status === "executed"
+                          ? "Executado"
+                          : f.status === "waiting"
+                            ? "A aguardar"
+                            : "Sem dados"}
+                        ): {f.summary}
+                      </p>
+                    ))}
+                    <div className="details-block">
+                      <strong>
+                        Votação do Conselho de 12 Agentes ({r.agentConsensus.consensusPct.toFixed(1)}% ·{" "}
+                        {r.agentConsensus.votesForTop}/{r.agentConsensus.decisiveVotes} decisivos
+                        {r.agentConsensus.meetsThreshold75 ? " · CONSENSO > 75%" : ""})
+                      </strong>
+                      <div className="agent-vote-list">
+                        {r.agentConsensus.votes.map((v) => (
+                          <div className="agent-vote-row" key={v.id}>
+                            <span className="agent-vote-name">{v.agent}</span>
+                            <span className={`agent-vote-tag vote-${v.vote}`}>
+                              {v.status === "waiting" ? "ESPERA" : v.vote.toUpperCase()}
+                            </span>
+                            <span className="agent-vote-reason">{v.reason}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="details-block">
+                      <strong>
+                        Auditoria de coerência ({r.marketAudit.checks} verificações):{" "}
+                        {r.marketAudit.status === "coherent"
+                          ? "Coerente"
+                          : r.marketAudit.status === "warning"
+                            ? "Incoerências detetadas"
+                            : "Indisponível"}
+                      </strong>
+                      {r.marketAudit.issues.map((issue) => (
+                        <p key={issue}>{issue}</p>
+                      ))}
+                    </div>
+                  </div>
+                </details>
+              </article>
+            );
+          })}
         </div>
       </div>
+
+        </>
+      )}
 
       {scorecards.length > 0 && (
         <div>
@@ -1471,3 +1898,137 @@ function AgentCatalogView({
     </div>
   );
 }
+
+function InnovationsRoadmapView() {
+  const [pillar, setPillar] = useState<string>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "Implementada" | "Em evolução">("all");
+  const [search, setSearch] = useState("");
+
+  const implementedCount = PROGNOSTIC_INNOVATIONS.filter(
+    (item) => item.status === "Implementada"
+  ).length;
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return PROGNOSTIC_INNOVATIONS.filter(
+      (item) =>
+        (pillar === "all" || item.pillar === pillar) &&
+        (statusFilter === "all" || item.status === statusFilter) &&
+        (!q ||
+          `${item.id} ${item.title} ${item.detail} ${item.pillar} ${item.phase}`
+            .toLowerCase()
+            .includes(q))
+    );
+  }, [pillar, statusFilter, search]);
+
+  return (
+    <div className="stack-lg">
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Ideias catalogadas</span>
+          </div>
+          <strong>{PROGNOSTIC_INNOVATIONS.length}</strong>
+          <small>{INNOVATION_PILLARS.length} pilares técnicos de engenharia</small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Já implementadas na app</span>
+          </div>
+          <strong className="text-positive">{implementedCount}</strong>
+          <small>
+            {Math.round((implementedCount / PROGNOSTIC_INNOVATIONS.length) * 100)}% do plano ativo no motor
+          </small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Em evolução / próximas fases</span>
+          </div>
+          <strong>{PROGNOSTIC_INNOVATIONS.length - implementedCount}</strong>
+          <small>Sem promessas irreais ou dados inventados</small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Visíveis no filtro</span>
+          </div>
+          <strong>{filtered.length}</strong>
+          <small>Prontas para consulta e auditoria</small>
+        </div>
+      </div>
+
+      <div className="filter-bar">
+        <div className="filter-controls">
+          <select
+            value={pillar}
+            onChange={(e) => setPillar(e.target.value)}
+            aria-label="Filtrar por pilar de inovação"
+          >
+            <option value="all">Todos os pilares ({INNOVATION_PILLARS.length})</option>
+            {INNOVATION_PILLARS.map((p) => (
+              <option key={p} value={p}>
+                {p}
+              </option>
+            ))}
+          </select>
+
+          <div className="segmented-tabs" role="tablist" aria-label="Estado das ideias">
+            {(["all", "Implementada", "Em evolução"] as const).map((st) => (
+              <button
+                type="button"
+                key={st}
+                role="tab"
+                aria-selected={statusFilter === st}
+                className={statusFilter === st ? "seg-tab active" : "seg-tab"}
+                onClick={() => setStatusFilter(st)}
+              >
+                {st === "all" ? "Todas (100)" : st}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="inline-search">
+          <Search size={15} />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Procurar ideia (ex.: Kelly, xG, 11, CLV)…"
+            aria-label="Procurar ideia de prognóstico"
+          />
+        </div>
+      </div>
+
+      <div className="innovations-grid">
+        {filtered.map((item) => (
+          <article
+            key={item.id}
+            className={
+              item.status === "Implementada" ? "innovation-card is-done" : "innovation-card"
+            }
+          >
+            <div className="innovation-card-head">
+              <span className="innovation-num mono-num">
+                #{String(item.id).padStart(3, "0")}
+              </span>
+              <span className="innovation-meta">{item.phase} · Impacto {item.impact}</span>
+              <span
+                className={
+                  item.status === "Implementada"
+                    ? "innovation-status is-done"
+                    : "innovation-status is-next"
+                }
+              >
+                {item.status}
+              </span>
+            </div>
+            <strong>{item.title}</strong>
+            <p className="card-body-text">{item.detail}</p>
+            <small className="muted-inline">{item.pillar}</small>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+

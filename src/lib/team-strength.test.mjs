@@ -124,3 +124,41 @@ test("matches historical teams despite case and whitespace variations", () => {
   assert.equal(result.homeMatches, 3);
   assert.equal(result.awayMatches, 3);
 });
+
+test("large league sample preserves strong-vs-weak separation without vanishing gradient under ridge", () => {
+  const teams = ["Forte FC", "Fraco FC", "Medio 1", "Medio 2", "Medio 3", "Medio 4", "Medio 5", "Medio 6"];
+  const bigHistory = [];
+  let day = 1;
+  for (let round = 0; round < 5; round++) {
+    for (let i = 0; i < teams.length; i++) {
+      for (let j = 0; j < teams.length; j++) {
+        if (i === j) continue;
+        const h = teams[i];
+        const a = teams[j];
+        const homeGoals = h === "Forte FC" ? 3 : h === "Fraco FC" ? 0 : 1;
+        const awayGoals = a === "Forte FC" ? 2 : a === "Fraco FC" ? 0 : 1;
+        bigHistory.push({
+          leagueId: "BIG",
+          kickoff: new Date(Date.UTC(2026, 0, 1) + day * 43_200_000).toISOString(),
+          home: h,
+          away: a,
+          homeGoals,
+          awayGoals
+        });
+        day++;
+      }
+    }
+  }
+  const res = estimateHistoricalTeamStrength(bigHistory, {
+    leagueId: "BIG",
+    kickoff: "2027-01-01T00:00:00Z",
+    home: "Forte FC",
+    away: "Fraco FC"
+  });
+  assert.equal(res.eligible, true);
+  assert.ok(res.leagueMatches > 200);
+  assert.ok(res.homeAttack > 1.4, `expected homeAttack > 1.4, got ${res.homeAttack}`);
+  assert.ok(res.awayAttack < 0.75, `expected awayAttack < 0.75, got ${res.awayAttack}`);
+  assert.ok(res.homeXg > res.awayXg * 2.5);
+  assert.ok(res.empiricalRho !== undefined && res.empiricalRho >= -0.16 && res.empiricalRho <= 0.02);
+});

@@ -10,3 +10,36 @@ test("probability below 75 percent is considered only after descending one-point
 test("rejects an apparent positive EV when the model edge over fair market odds is below 3%",()=>{const r=runMarketDebate({...base,markets:[{name:"1",probability:.64,group:"Resultado"}]});assert.equal(r.selection,null);assert.equal(r.debates[0].judgeDecision,"valor insuficiente");assert.ok((r.debates[0].edge??1)<.03);});
 test("rejects incomplete or implausible 1X2 overround instead of inventing fair odds",()=>{const r=runMarketDebate({...base,odds:{home:1.2,draw:1.2,away:1.2}});assert.equal(r.selection,null);assert.equal(r.debates[0].judgeDecision,"dados insuficientes");assert.equal(r.debates[0].fairMarketProbability,null);});
 test("does not let the positive or aggressive profile bypass the neutral evidence gates",()=>{const r=runMarketDebate({...base,markets:[{name:"1",probability:.68,group:"Resultado"}]});assert.equal(r.selection,null);assert.notEqual(r.debates[0].agents[1].vote,"aprovar");assert.ok((r.debates[0].edge??1)<.03);});
+
+test("computes Quarter-Kelly, overround, and unanimous consensus strength on eligible selection",()=>{
+  const r=runMarketDebate(base);
+  assert.ok(r.selection);
+  assert.ok(r.selection.kellyFraction>0&&r.selection.kellyFraction<=0.05);
+  assert.ok(r.selection.overround!==null&&r.selection.overround>=1);
+  assert.equal(r.debates[0].consensusStrength,"unânime");
+  assert.ok(r.confidenceScore>=60);
+  assert.match(r.formContext,/Forma casa/);
+});
+
+test("evaluates Over/Under 2,5 market odds from ESPN Summary context when 1X2 has no edge",()=>{
+  const noEdge1x2={
+    ...base,
+    modelRaw:{home:0.50,draw:0.25,away:0.25},
+    odds:{home:1.90,draw:3.60,away:3.80},
+    markets:[
+      {name:"1",probability:0.50,group:"Resultado"},
+      {name:"Over 2,5",probability:0.66,group:"Total de golos"},
+    ],
+  };
+  const ctx={
+    eventId:"1",leagueId:"por.1",fetchedAt:"2099-01-01T12:00:00Z",
+    standings:null,lastFive:null,availability:null,seasonStats:null,
+    lineMovement:{provider:"DraftKings",openHomeOdds:null,closeHomeOdds:null,openDrawOdds:null,closeDrawOdds:null,openAwayOdds:null,closeAwayOdds:null,overUnderLine:2.5,overOdds:1.95,underOdds:1.90,spreadLine:null},
+  };
+  const verdict=runMarketDebate(noEdge1x2,ctx);
+  assert.equal(verdict.decision,"aposta consensual");
+  assert.equal(verdict.selection?.market,"Over 2,5");
+  assert.equal(verdict.selection?.odds,1.95);
+});
+
+
