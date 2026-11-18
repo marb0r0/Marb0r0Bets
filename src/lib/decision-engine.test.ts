@@ -91,3 +91,23 @@ test("historical league ROI keeps each competition and market separate", async (
   assert.equal(ligaB?.observations, 1);
   assert.equal(ligaB?.roi, 1);
 });
+
+
+test("blocks recommendations when the feed is unavailable", () => {
+  const scan = buildDecisionScan([match()], { now: Date.parse("2026-11-18T00:00:00Z"), feedStatus: "unavailable" });
+  assert.equal(scan.candidates.length, 0);
+  assert.match(scan.blockedReason ?? "", /Feed indisponível/);
+});
+
+test("blocks recommendations when board data is older than three minutes", () => {
+  const now = Date.parse("2026-11-18T00:04:00Z");
+  const scan = buildDecisionScan([match()], { now, feedStatus: "available", generatedAt: "2026-11-18T00:00:00Z" });
+  assert.equal(scan.candidates.length, 0);
+  assert.match(scan.blockedReason ?? "", /desatualizados/);
+});
+
+test("allows fresh partial feeds but leaves no false blocked state", () => {
+  const scan = buildDecisionScan([match()], { now: Date.parse("2026-11-18T00:00:00Z"), feedStatus: "partial", generatedAt: "2026-11-17T23:59:30Z" });
+  assert.equal(scan.candidates.length, 1);
+  assert.equal(scan.blockedReason, null);
+});
