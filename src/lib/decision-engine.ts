@@ -23,6 +23,7 @@ export type DecisionScan = {
   preMatchCount: number;
   missingOddsCount: number;
   invalidPriceCount: number;
+  blockedReason: string | null;
 };
 
 export type DecisionScanOptions = {
@@ -32,6 +33,9 @@ export type DecisionScanOptions = {
   minimumEdge?: number;
   minimumExpectedValue?: number;
   now?: number;
+  feedStatus?: "available" | "partial" | "unavailable" | "empty";
+  generatedAt?: string;
+  maxDataAgeMs?: number;
 };
 
 const isProbability = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1;
@@ -44,6 +48,15 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
   const minimumEdge = options.minimumEdge ?? 0.03;
   const minimumExpectedValue = options.minimumExpectedValue ?? 0.02;
   const now = options.now ?? Date.now();
+  const maxDataAgeMs = options.maxDataAgeMs ?? 180_000;
+  if (!Number.isFinite(maxDataAgeMs) || maxDataAgeMs < 0) throw new RangeError("Janela de atualidade inválida.");
+  const generatedAt = options.generatedAt === undefined ? null : Date.parse(options.generatedAt);
+  const staleData = generatedAt !== null && (!Number.isFinite(generatedAt) || generatedAt > now || now - generatedAt > maxDataAgeMs);
+  const blockedReason = options.feedStatus === "unavailable"
+    ? "Feed indisponível: recomendações suspensas até recuperar dados."
+    : staleData
+      ? "Dados desatualizados: recomendações suspensas até uma atualização confirmada do feed."
+      : null;
 
   if (!Number.isFinite(minimumOdds) || minimumOdds < 1) throw new RangeError("Odd mínima inválida.");
   if (!Number.isInteger(startingProbability) || startingProbability < 1 || startingProbability > 100) throw new RangeError("Probabilidade inicial inválida.");
@@ -52,6 +65,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
   if (!Number.isFinite(minimumExpectedValue)) throw new RangeError("Valor esperado mínimo inválido.");
 
   const preMatch = matches.filter(match => match.phase === "pre" && Number.isFinite(Date.parse(match.kickoff)) && Date.parse(match.kickoff) > now);
+  if (blockedReason) return { threshold: null, candidates: [], preMatchCount: preMatch.length, missingOddsCount: 0, invalidPriceCount: 0, blockedReason };
   let missingOddsCount = 0;
   let invalidPriceCount = 0;
   const priced: Omit<DecisionCandidate, "threshold">[] = [];
@@ -122,11 +136,12 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
       candidates: selected.map(candidate => ({ ...candidate, threshold })),
       preMatchCount: preMatch.length,
       missingOddsCount,
-      invalidPriceCount
+      invalidPriceCount,
+      blockedReason: null
     };
   }
 
-  return { threshold: null, candidates: [], preMatchCount: preMatch.length, missingOddsCount, invalidPriceCount };
+  return { threshold: null, candidates: [], preMatchCount: preMatch.length, missingOddsCount, invalidPriceCount, blockedReason: null };
 }
 
 export type HistoricalMarketRecord = {
