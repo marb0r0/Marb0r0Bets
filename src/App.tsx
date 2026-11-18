@@ -1,523 +1,743 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, ArrowRight, ArrowUpRight, Bell, BrainCircuit, CalendarDays, ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Clock3, Crosshair, Database, FlaskConical, Gauge, LayoutDashboard, Menu, Search, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Target, Ticket, X, Zap, Trophy, Users, UserRound, Shield, MapPin } from "lucide-react";
-import { COMPETITIONS, loadBoard, loadMatchDetails, refreshLiveMatches, simulateMatch, buildValueRows, type Board, type MatchView, type ValueRow, type SimulationStats, calculateLiveForecast, type MatchDetail } from "./lib/football";
-import { AGENT_PHASES, AGENT_REGISTRY } from "./lib/agents";
-import { runAgentsForBoard } from "./lib/agent-engine";
-import { runMarketDebate } from "./lib/market-debate";
-import { calculateAgentScorecards } from "./lib/agent-performance";
-import { superviseForecast } from "./lib/supervisor";
-import { calculateForecastMetrics, getForecastCalibrationBins, getOutcomeCalibrationMetrics, getLeagueForecastMetrics, getLeagueMarketCalibrationMetrics, getMarketDegradationAlerts, getMarketRecoveryStatuses, getMarketCalibrationMetrics, getModelVersionValidation, getTemporalValidation, isValidForecastDistribution, resolveForecastOutcome, resolveMarketOutcomes } from "./lib/calibration";
-import { exportHistoricalResults, importHistoricalResults, loadHistoricalResults, type StoredHistoricalResult } from "./lib/historical-ledger";
-import { syncEspnHistoricalResults } from "./lib/historical-sync";
-import { buildHistoricalTeamTable, buildHistoricalPerformanceRankings, buildHistoricalTeamEvolution } from "./lib/historical-team-stats";
-import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, fetchPlayerStatistics, fetchTeamSeasonStatistics, type CompetitionTeam, type CompetitionStanding, type SquadPlayer, type PlayerStatistic, type TeamSeasonMetric } from "./lib/team-data";
-import { loadMultiSportBoard, MULTI_SPORT_FEED_COVERAGE, type MultiSportBoard, type MultiSportEvent } from "./lib/multi-sport";
+import {
+  Activity,
+  BrainCircuit,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
+  Database,
+  LayoutDashboard,
+  Menu,
+  RefreshCw,
+  Search,
+  Target,
+  Ticket,
+  Trophy,
+  Wallet,
+  X,
+} from "lucide-react";
+import {
+  buildValueRows,
+  loadBoard,
+  refreshLiveMatches,
+  type Board,
+  type MatchView,
+} from "./lib/football";
+import {
+  isValidForecastDistribution,
+  resolveForecastOutcome,
+  resolveMarketOutcomes,
+} from "./lib/calibration";
 import BetPerformance from "./components/BetPerformance";
+import { BetSlipDrawer, BetSlipPanel } from "./components/BetSlipPanel";
 import DecisionScanner from "./components/DecisionScanner";
+import IntelligenceHub from "./components/IntelligenceHub";
+import MatchCenter from "./components/MatchCenter";
+import OverviewPage from "./components/OverviewPage";
+import SimulatorPanel from "./components/SimulatorPanel";
+import SportsHub from "./components/SportsHub";
+import TeamHub from "./components/TeamHub";
+import type { ForecastRecord, Page, SlipPick } from "./types";
 
-type Page = "Visão geral" | "Centro de decisão" | "Scanner de valor" | "Simulador" | "Backtesting" | "Agentes IA" | "Boletim virtual" | "Histórico" | "Desempenho" | "Competições e Equipas" | "Outras modalidades";
-type SlipPick = {id:string;matchId:string;match:string;league:string;market:string;selection:string;odds:number};
-const nav:{label:Page;icon:any;group:string}[]=[
- {label:"Visão geral",icon:LayoutDashboard,group:"WORKSPACE"},{label:"Centro de decisão",icon:Crosshair,group:"WORKSPACE"},
- {label:"Scanner de valor",icon:Target,group:"ANÁLISE"},{label:"Competições e Equipas",icon:Trophy,group:"ANÁLISE"},{label:"Outras modalidades",icon:Activity,group:"ANÁLISE"},{label:"Histórico",icon:Database,group:"ANÁLISE"},{label:"Desempenho",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Boletim virtual",icon:Ticket,group:"ANÁLISE"},{label:"Simulador",icon:FlaskConical,group:"ANÁLISE"},{label:"Backtesting",icon:ChartNoAxesCombined,group:"ANÁLISE"},{label:"Agentes IA",icon:BrainCircuit,group:"INTELIGÊNCIA"}
+const NAV_GROUPS: Array<{
+  group: string;
+  items: Array<{ label: Page; icon: typeof LayoutDashboard }>;
+}> = [
+  {
+    group: "Análise diária",
+    items: [
+      { label: "Visão geral", icon: LayoutDashboard },
+      { label: "Jogos e mercados", icon: Crosshair },
+      { label: "Scanner e simulador", icon: Target },
+    ],
+  },
+  {
+    group: "Dados e modalidades",
+    items: [
+      { label: "Equipas e ligas", icon: Trophy },
+      { label: "Outras modalidades", icon: Activity },
+    ],
+  },
+  {
+    group: "Modelos e registo",
+    items: [
+      { label: "Modelos e auditoria", icon: BrainCircuit },
+      { label: "As minhas apostas", icon: Wallet },
+    ],
+  },
 ];
-type ForecastRecord={id:string;match:string;league:string;kickoff:string;home:number;draw:number;away:number;result?:"home"|"draw"|"away";capturedAt?:string;modelVersion?:string;markets?:Record<string,{probability:number;outcome?:boolean;odds?:number}>};
-const FORECAST_KEY="marb0ro-bets:forecast-ledger:v1";
-function readForecasts():ForecastRecord[]{try{const raw=localStorage.getItem(FORECAST_KEY);const parsed=raw?JSON.parse(raw):[];return Array.isArray(parsed)?parsed.filter((x):x is ForecastRecord=>Boolean(x&&typeof x.id==="string"&&typeof x.match==="string"&&typeof x.kickoff==="string"&&isValidForecastDistribution([x.home,x.draw,x.away])&&(x.result===undefined||x.result==="home"||x.result==="draw"||x.result==="away"))):[]}catch{return[]}}
-function App(){
- const [page,setPage]=useState<Page>("Visão geral"),[mobile,setMobile]=useState(false),[query,setQuery]=useState(""),[dateOffset,setDateOffset]=useState(0),[slip,setSlip]=useState<SlipPick[]>([]),[stake,setStake]=useState(10),[forecastRecords,setForecastRecords]=useState<ForecastRecord[]>(()=>typeof window==="undefined"?[]:readForecasts());
- const requestSequence=useRef(0);
- const liveMatchesRef=useRef<MatchView[]>([]);
- const searchInputRef=useRef<HTMLInputElement|null>(null);
- const [searchOpen,setSearchOpen]=useState(false);
- const [goalAlerts,setGoalAlerts]=useState<Array<{id:string;match:string;team:string;score:string}>>([]);
- const [highlightedTeams,setHighlightedTeams]=useState<Record<string,string>>({});
- const [board,setBoard]=useState<Board|null>(null),[loading,setLoading]=useState(true),[refreshing,setRefreshing]=useState(false),[error,setError]=useState("");
- const [runs,setRuns]=useState(10000),[homeXg,setHomeXg]=useState(1.65),[awayXg,setAwayXg]=useState(1.05),[simResult,setSimResult]=useState<SimulationStats|null>(null);
- useEffect(()=>{if(searchOpen)searchInputRef.current?.focus();},[searchOpen]);
- useEffect(()=>{
-  const onKeyDown=(event:KeyboardEvent)=>{
-   const target=event.target as HTMLElement|null;
-   const editing=Boolean(target?.closest("input,textarea,select,[contenteditable=\"true\"]"));
-   if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==="k"){event.preventDefault();setSearchOpen(true);setPage("Centro de decisão");return;}
-   if(event.key==="Escape"){if(query){setQuery("");return;}if(searchOpen){setSearchOpen(false);return;}if(mobile)setMobile(false);return;}
-   if(event.key==="/"&&!editing){event.preventDefault();setSearchOpen(true);setPage("Centro de decisão");}
-  };
-  window.addEventListener("keydown",onKeyDown);
-  return()=>window.removeEventListener("keydown",onKeyDown);
- },[query,searchOpen,mobile]);
- const refresh=async(force=false)=>{const sequence=++requestSequence.current,requestedOffset=dateOffset;force?setRefreshing(true):setLoading(true);setError("");try{const data=await loadBoard(requestedOffset,force);if(sequence===requestSequence.current)setBoard(data);}catch{if(sequence===requestSequence.current)setError("Não foi possível contactar a ESPN neste momento.");}finally{if(sequence===requestSequence.current){setLoading(false);setRefreshing(false);}}};
- useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(true),45000);return()=>window.clearInterval(timer);},[dateOffset]);
- const matches=board?.matches??[];
- useEffect(()=>{liveMatchesRef.current=matches;},[matches]);
- useEffect(()=>{
-  let inFlight=false;
-  const timer=window.setInterval(async()=>{
-   const current=liveMatchesRef.current.filter(match=>match.phase==="in");
-   if(!current.length||inFlight)return;
-   inFlight=true;
-   try{
-    const updates=await refreshLiveMatches(current);
-    if(!updates.length)return;
-    const currentById=new Map(current.map(match=>[match.id,match]));
-    for(const fresh of updates){
-     const old=currentById.get(fresh.id);
-     if(!old||old.phase!=="in"||old.homeScore===null||old.awayScore===null||fresh.homeScore===null||fresh.awayScore===null)continue;
-     const homeDelta=fresh.homeScore-old.homeScore,awayDelta=fresh.awayScore-old.awayScore;
-     if(homeDelta<=0&&awayDelta<=0)continue;
-     const team=homeDelta>0?fresh.home:fresh.away;
-     const id=fresh.id+":"+fresh.homeScore+":"+fresh.awayScore+":"+Date.now();
-     setGoalAlerts(items=>[...items,{id,match:fresh.home+" vs "+fresh.away,team,score:fresh.homeScore+" – "+fresh.awayScore}]);
-     window.setTimeout(()=>setGoalAlerts(items=>items.filter(item=>item.id!==id)),10000);
-     setHighlightedTeams(items=>({...items,[fresh.id]:team}));
-     window.setTimeout(()=>setHighlightedTeams(items=>{if(items[fresh.id]!==team)return items;const next={...items};delete next[fresh.id];return next;}),20000);
-    }
-    setBoard(existing=>{
-     if(!existing)return existing;
-     const byId=new Map(updates.map(match=>[match.id,match]));
-     return {...existing,matches:existing.matches.map(old=>byId.get(old.id)??old),generatedAt:new Date().toISOString(),fromCache:false};
-    });
-   }catch{/* A falha de uma sondagem não interrompe a próxima atualização. */}
-   finally{inFlight=false;}
-  },10000);
-  return()=>window.clearInterval(timer);
- },[]);
- const opportunities=useMemo(()=>buildValueRows(matches),[matches]);
- useEffect(()=>{if(!matches.length)return;setForecastRecords(current=>{const next=[...current];let changed=false;for(const m of matches){const index=next.findIndex(x=>x.id===m.id);if(m.phase==="pre"&&index<0&&((m.formHome.replace(/[^WDL]/gi,"").length>=3&&m.formAway.replace(/[^WDL]/gi,"").length>=3)||(m.modelSource==="historical-strength"&&m.historicalMatches>=8))&&isValidForecastDistribution([m.modelRaw.home,m.modelRaw.draw,m.modelRaw.away])){next.push({id:m.id,match:m.home+" vs "+m.away,league:m.league,kickoff:m.kickoff,home:m.modelRaw.home,draw:m.modelRaw.draw,away:m.modelRaw.away,capturedAt:new Date().toISOString(),modelVersion:"poisson-dixon-coles-opponent-venue-v2",markets:Object.fromEntries(m.markets.filter(x=>Number.isFinite(x.probability)&&x.probability>=0&&x.probability<=1).map(x=>[x.name,{probability:x.probability,...(m.odds&&x.name==="1"?{odds:m.odds.home}:m.odds&&x.name==="X"?{odds:m.odds.draw}:m.odds&&x.name==="2"?{odds:m.odds.away}:{})}]))});changed=true;}else if(m.phase==="post"&&index>=0&&!next[index].result&&m.homeScore!==null&&m.awayScore!==null&&Number.isFinite(m.homeScore)&&Number.isFinite(m.awayScore)&&m.homeScore>=0&&m.awayScore>=0){next[index]={...next[index],result:resolveForecastOutcome(m.homeScore,m.awayScore),markets:resolveMarketOutcomes(next[index].markets??{},m.homeScore,m.awayScore)};changed=true;}}if(changed){try{localStorage.setItem(FORECAST_KEY,JSON.stringify(next.slice(-2000)));}catch{/* storage may be unavailable */}return next;}return current;});},[matches]);
- const filteredMatches=useMemo(()=>matches.filter(m=>(m.home+" "+m.away+" "+m.league).toLowerCase().includes(query.toLowerCase())),[matches,query]);
- const filteredRows=useMemo(()=>opportunities.filter(o=>(o.match+" "+o.market+" "+o.league).toLowerCase().includes(query.toLowerCase())),[opportunities,query]);
- const title=page==="Visão geral"?"Visão geral":page;
- const liveCount=matches.filter(m=>m.phase==="in").length;
- const togglePick=(pick:SlipPick)=>setSlip(current=>current.some(x=>x.id===pick.id)?current.filter(x=>x.id!==pick.id):[...current.filter(x=>x.matchId!==pick.matchId),pick]);
- const feedLabel=board?.feedStatus==="available"?"ESPN LIGADA":board?.feedStatus==="partial"?"FEED PARCIAL":board?.feedStatus==="empty"?"SEM JOGOS":"SEM LIGAÇÃO";
- return <div className="app-shell">
-  <aside className={mobile?"sidebar open":"sidebar"}>
-   <div className="brand"><div className="brand-mark"><Activity size={21}/></div><div><b>MARB0R0<span>BETS</span></b><small>SPORTS INTELLIGENCE</small></div><button className="mobile-close" onClick={()=>setMobile(false)}><X size={18}/></button></div>
-   <div className="workspace-switch"><div className="workspace-avatar">M</div><div><b>Workspace principal</b><small>Plano pessoal</small></div><ChevronDown size={15}/></div>
-   {["WORKSPACE","ANÁLISE","INTELIGÊNCIA"].map(group=><div className="nav-group" key={group}><div className="nav-label">{group}</div>{nav.filter(n=>n.group===group).map(item=>{const Icon=item.icon;return <button key={item.label} className={page===item.label?"nav-item active":"nav-item"} onClick={()=>{setPage(item.label);setMobile(false)}}><Icon size={17}/><span>{item.label}</span>{item.label==="Boletim virtual"&&slip.length>0&&<em className="nav-count">{slip.length}</em>}{item.label==="Centro de decisão"&&<i className="live-dot"/>}</button>})}</div>)}
-   <div className="sidebar-bottom"><div className="data-status"><span className={board?.feedStatus==="available"?"status-dot":"status-dot offline"}/><div><b>{board?.feedStatus==="available"?"Feed ESPN ativo":"Estado do feed"}</b><small>{loading?"A obter jogos…":board?.feedStatus==="unavailable"?"Fonte indisponível":board?.feedStatus==="partial"?"Algumas ligas falharam":board?.feedStatus==="empty"?"Sem eventos hoje":"Atualização automática · 45 s"}</small></div></div><button className="nav-item" onClick={()=>setPage("Visão geral")}><Settings2 size={17}/> Definições</button><div className="profile"><div className="profile-avatar">MB</div><div><b>O meu perfil</b><small>Analista</small></div><ChevronDown size={15}/></div></div>
-  </aside>
-  {mobile&&<button className="sidebar-backdrop" aria-label="Fechar menu" onClick={()=>setMobile(false)}/>}
-  <main className="main">
-   <header className="topbar"><button className="menu-btn" onClick={()=>setMobile(true)}><Menu/></button><div className="crumb">Workspace <span>/</span> <b>{title}</b></div><div className="top-actions"><div className={"searchbox"+(searchOpen?" is-open":"")} role="search"><button type="button" className="search-toggle" aria-label="Abrir pesquisa" aria-expanded={searchOpen} onClick={()=>setSearchOpen(value=>!value)}><Search size={16}/></button><Search className="search-leading" size={15}/><input ref={searchInputRef} aria-label="Pesquisar jogos e competições" placeholder="Pesquisar jogos, ligas..." value={query} onFocus={()=>setPage("Centro de decisão")} onChange={e=>{setQuery(e.target.value);if(e.target.value.trim())setPage("Centro de decisão");}}/><kbd>Ctrl K</kbd>{query&&<button type="button" className="search-clear" aria-label="Limpar pesquisa" onClick={()=>{setQuery("");searchInputRef.current?.focus();}}><X size={14}/></button>}</div><button className="icon-btn" onClick={()=>void refresh(true)} title="Atualizar feed"><Bell size={18}/><i/></button><div className="top-avatar">MB</div></div></header>
-   <div className="content">
-    {goalAlerts.length>0&&<div className="goal-alert-stack" aria-live="assertive">{goalAlerts.map(alert=><div className="goal-alert" key={alert.id}><span className="goal-alert-icon">⚽</span><div><b>GOLO · {alert.team}</b><small>{alert.match} · {alert.score}</small></div></div>)}</div>}
-    <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line"/> PAINEL DE CONTROLO</div><h1>{title}<span className="heading-period">.</span></h1><p>Dados de jogos reais, modelos transparentes e análise sem ruído.</p></div><div className="date-picker-control"><button className="date-arrow" onClick={()=>setDateOffset(v=>Math.max(-7,v-1))} disabled={dateOffset<=-7} aria-label="Dia anterior"><ChevronLeft size={15}/></button><div className="date-pill"><CalendarDays size={15}/><span>{dateOffset===0?"Hoje":dateOffset===1?"Amanhã":dateOffset===-1?"Ontem":new Date(Date.now()+dateOffset*86400000).toLocaleDateString("pt-PT",{day:"2-digit",month:"short"})} · {new Date(Date.now()+dateOffset*86400000).toLocaleDateString("pt-PT",{day:"2-digit",month:"short",year:"numeric"})}</span></div><button className="date-arrow" onClick={()=>setDateOffset(v=>Math.min(7,v+1))} disabled={dateOffset>=7} aria-label="Dia seguinte"><ChevronRight size={15}/></button></div></div>
-    {error&&<div className="notice"><Database size={16}/>{error} Não mostramos jogos fictícios quando a fonte falha.</div>}
-    {page==="Visão geral"&&<Dashboard highlightedTeams={highlightedTeams} matches={matches} opportunities={opportunities} setPage={setPage} loading={loading} status={feedLabel} refreshing={refreshing} refresh={()=>void refresh(true)} slip={slip} togglePick={togglePick}/>}
-    {page==="Centro de decisão"&&<Matches highlightedTeams={highlightedTeams} matches={filteredMatches} loading={loading} status={feedLabel} refreshing={refreshing} refresh={()=>void refresh(true)} slip={slip} togglePick={togglePick}/>}
-    {page==="Scanner de valor"&&<DecisionScanner matches={matches} records={forecastRecords} board={board}/>}
-    {page==="Simulador"&&<section className="panel simulator"><div className="panel-head"><div><div className="eyebrow">MODELO DE PROBABILIDADE</div><h2>Simulador de resultados</h2><p>Distribuição Poisson/Dixon–Coles. Os parâmetros são estimativas do modelo, não xG observado da fonte.</p></div><span className="tag"><FlaskConical size={13}/> MONTE CARLO</span></div><div className="sim-grid"><div className="sim-controls"><label>Golos esperados estimados · casa <strong>{homeXg.toFixed(2)}</strong></label><input type="range" min="0.2" max="3.5" step=".05" value={homeXg} onChange={e=>{setHomeXg(+e.target.value);setSimResult(null)}}/><label>Golos esperados estimados · fora <strong>{awayXg.toFixed(2)}</strong></label><input type="range" min="0.2" max="3.5" step=".05" value={awayXg} onChange={e=>{setAwayXg(+e.target.value);setSimResult(null)}}/><label>Iterações</label><select value={runs} onChange={e=>setRuns(+e.target.value)}><option value={1000}>1.000 simulações</option><option value={10000}>10.000 simulações</option><option value={50000}>50.000 simulações</option><option value={100000}>100.000 simulações</option></select><button className="primary-btn full" onClick={()=>setSimResult(simulateMatch(homeXg,awayXg,runs))}><Zap size={16}/> Executar simulação</button></div><div className="sim-results"><div className="sim-placeholder">{simResult?<><div className="result-score">{(simResult.avgHomeGoals).toFixed(2)} <span>—</span> {(simResult.avgAwayGoals).toFixed(2)}</div><div className="result-caption">Média de golos · {simResult.simulations.toLocaleString("pt-PT")} iterações</div><div className="prob-row"><span>Vitória casa</span><b>{pct(simResult.homeWinPct)}</b></div><div className="prob-row"><span>Empate</span><b>{pct(simResult.drawPct)}</b></div><div className="prob-row"><span>Vitória fora</span><b>{pct(simResult.awayWinPct)}</b></div><div className="prob-row"><span>Mais de 2.5 golos</span><b>{pct(simResult.over25Pct)}</b></div><div className="prob-row"><span>Ambas marcam</span><b>{pct(simResult.bttsPct)}</b></div><div className="top-scores">{simResult.mostFrequentScores.slice(0,4).map(x=><span key={x.score}>{x.score} · {pct(x.pct)}</span>)}</div></>:<><div className="sim-icon"><FlaskConical size={26}/></div><h3>Pronto para simular</h3><p>Define os parâmetros e executa a simulação. Resultados gerados localmente com amostragem Poisson.</p></>}</div></div></div><div className="notice"><ShieldCheck size={16}/> O simulador é uma experiência estatística. Não prevê resultados certos nem recomenda apostas.</div></section>}
-    {page==="Boletim virtual"&&<BetSlip picks={slip} setPicks={setSlip} stake={stake} setStake={setStake} setPage={setPage}/> }
-    {page==="Competições e Equipas"&&<TeamHub/>}
-    {page==="Outras modalidades"&&<SportsHub dateOffset={dateOffset}/>}
-    {page==="Histórico"&&<HistoricalDatabase/>}
-    {page==="Desempenho"&&<BetPerformance/>}
-    {page==="Backtesting"&&<Backtesting records={forecastRecords}/>}
-    {page==="Agentes IA"&&<Agents matches={matches} opportunities={opportunities} status={feedLabel} records={forecastRecords}/> }
-   </div>
-  </main>
- </div>
-}
-function pct(v:number){return (v*100).toFixed(1)+"%";}
-type EligiblePick={name:string;probability:number;odds:number;minimumProbability:number;selection:string};
-function findBestEligiblePick(match:MatchView):EligiblePick|null{
- if(match.phase!=="pre"||!match.odds)return null;
- const candidates=[
-  {key:"1",selection:match.home,odds:match.odds.home},
-  {key:"X",selection:"Empate",odds:match.odds.draw},
-  {key:"2",selection:match.away,odds:match.odds.away}
- ].flatMap(option=>{
-  const market=match.markets.find(item=>item.group==="Resultado"&&item.name===option.key);
-  return market&&Number.isFinite(market.probability)&&market.probability>=0&&market.probability<=1&&Number.isFinite(option.odds)&&option.odds>1.4
-   ?[{name:option.key+" · "+option.selection,selection:option.selection,probability:market.probability,odds:option.odds}]:[];
- });
- for(let minimum=75;minimum>=1;minimum--){
-  const eligible=candidates.filter(candidate=>candidate.probability*100>=minimum);
-  if(eligible.length){
-   const best=eligible.sort((a,b)=>b.probability-a.probability||b.odds-a.odds)[0];
-   return {...best,minimumProbability:minimum};
+
+const FORECAST_KEY = "marb0ro-bets:forecast-ledger:v1";
+
+function readForecasts(): ForecastRecord[] {
+  try {
+    const raw = localStorage.getItem(FORECAST_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (x): x is ForecastRecord =>
+            Boolean(
+              x &&
+                typeof x.id === "string" &&
+                typeof x.match === "string" &&
+                typeof x.kickoff === "string" &&
+                isValidForecastDistribution([x.home, x.draw, x.away]) &&
+                (x.result === undefined ||
+                  x.result === "home" ||
+                  x.result === "draw" ||
+                  x.result === "away")
+            )
+        )
+      : [];
+  } catch {
+    return [];
   }
- }
- return null;
 }
-function Dashboard({matches,opportunities,setPage,loading,status,refreshing,refresh,slip,togglePick,highlightedTeams}:{matches:MatchView[];highlightedTeams:Record<string,string>;opportunities:ValueRow[];setPage:(p:Page)=>void;loading:boolean;status:string;refreshing:boolean;refresh:()=>void;slip:SlipPick[];togglePick:(p:SlipPick)=>void}){
- const live=matches.filter(m=>m.phase==="in").length,priced=matches.filter(m=>m.odds).length;
- return <><section className="sports-hero"><div className="hero-copy"><div className="hero-kicker"><span className="live-dot"/> SPORTS INTELLIGENCE · {new Date().toLocaleDateString("pt-PT",{weekday:"long",day:"2-digit",month:"long"})}</div><h2>O jogo começa <span>na análise.</span></h2><p>Calendário, resultados, probabilidades e mercados num único centro de decisão.</p><div className="hero-actions"><button className="hero-primary" onClick={()=>setPage("Centro de decisão")}>Explorar jogos <ArrowRight size={15}/></button><button className="hero-secondary" onClick={()=>setPage("Agentes IA")}><BrainCircuit size={15}/> Ver agentes</button></div></div><div className="hero-scoreboard"><div className="hero-stat"><b>{loading?"—":matches.length}</b><span>JOGOS NO FEED</span></div><div className="hero-stat"><b>{loading?"—":live}</b><span>EM DIRETO</span></div><div className="hero-stat"><b>{opportunities.length}</b><span>SINAIS CALCULADOS</span></div><small><span className="status-dot"/> {status} · fonte ESPN</small></div><div className="hero-orbit hero-orbit-one"/><div className="hero-orbit hero-orbit-two"/></section><div className="metric-grid"><Metric icon={Activity} label="Jogos encontrados" value={loading?"—":String(matches.length)} change={status} tone="green"/><Metric icon={Zap} label="Em direto agora" value={loading?"—":String(live)} change="Estado ESPN" tone="green"/><Metric icon={Target} label="Jogos com odds" value={loading?"—":String(priced)} change="Cotações publicadas pela fonte" tone="blue"/><Metric icon={Gauge} label="Oportunidades com edge" value={String(opportunities.length)} change="Modelo independente · odds feed" tone="purple"/></div>
- <div className="dashboard-grid"><section className="panel performance"><div className="panel-head"><div><div className="eyebrow">ESTADO DA INGESTÃO</div><h2>Feed de competições</h2><p>Scoreboards públicos ESPN · atualizações automáticas a cada 45 segundos.</p></div><button className="subtle-btn" onClick={refresh}>{refreshing?"A atualizar…":"Atualizar agora"} <ArrowUpRight size={14}/></button></div><div className="feed-summary"><div className="feed-status-icon"><Activity size={23}/></div><div><b>{status}</b><p>{matches.length} jogos recebidos · {priced} encontros com odds 1X2 publicadas.</p><small>{loading?"A carregar o primeiro pedido…": "Última consulta: "+new Date().toLocaleTimeString("pt-PT",{hour:"2-digit",minute:"2-digit"})}</small></div></div><div className="source-pills"><span>ESPN Scoreboard</span><span>{COMPETITIONS.length} competições</span><span>Cache 45–120 s</span></div></section>
- <section className="panel quick-insight"><div className="panel-head"><div><div className="eyebrow">METODOLOGIA</div><h2>Como calculamos</h2></div><div className="spark"><Sparkles size={17}/></div></div><div className="method-list"><div><b>01 · Dados observados</b><p>Resultados, estado do jogo e odds apenas quando publicados pela ESPN.</p></div><div><b>02 · Modelo independente</b><p>Poisson + correção Dixon–Coles, com forma recente quando disponível.</p></div><div><b>03 · Sinal de valor</b><p>Probabilidade do modelo comparada com odd real, sem inventar cotações.</p></div></div><button className="text-btn" onClick={()=>setPage("Agentes IA")}>Ver metodologia <ArrowRight size={15}/></button></section>
- <section className="panel live-panel"><div className="panel-head"><div><div className="eyebrow">ACOMPANHAMENTO</div><h2>Jogos em destaque</h2></div><button className="text-btn" onClick={()=>setPage("Centro de decisão")}>Ver todos <ArrowRight size={15}/></button></div><MatchRows matches={matches} compact loading={loading} slip={slip} togglePick={togglePick} highlightedTeams={highlightedTeams}/></section>
- <section className="panel opportunities-panel"><div className="panel-head"><div><div className="eyebrow">MODELO × MERCADO</div><h2>Oportunidades calculadas</h2></div><button className="text-btn" onClick={()=>setPage("Scanner de valor")}>Abrir scanner <ArrowRight size={15}/></button></div><OpportunityRows rows={opportunities.slice(0,4)}/></section></div>
- <div className="bottom-note"><Database size={14}/> Feed: ESPN público. O modelo ainda não está calibrado historicamente; os sinais são estimativas e não aconselhamento de apostas.</div></>
-}
-function Metric({icon:Icon,label,value,change,tone}:{icon:any;label:string;value:string;change:string;tone:string}){return <div className="metric-card"><div className="metric-top"><div className={"metric-icon "+tone}><Icon size={17}/></div><span className="metric-menu">•••</span></div><div className="metric-value">{value}</div><div className="metric-label">{label}</div><div className="metric-change">{change}</div></div>}
-function MatchRows({matches,compact=false,loading=false,slip=[],togglePick=()=>{},highlightedTeams={}}:{matches:MatchView[];highlightedTeams?:Record<string,string>;compact?:boolean;loading?:boolean;slip?:SlipPick[];togglePick?:(p:SlipPick)=>void}){const shown=matches.slice(0,compact?3:100);if(loading&&!shown.length)return <div className="empty">A consultar os scoreboards da ESPN…</div>;if(!shown.length)return <div className="empty">Não há jogos disponíveis para a data selecionada.</div>;return <div className="match-list">{shown.map(m=><MatchCard key={m.id} match={m} slip={slip} togglePick={togglePick} highlightedTeam={highlightedTeams[m.id]}/>)}</div>}
-function MatchCard({match:m,slip,togglePick,highlightedTeam}:{match:MatchView;slip:SlipPick[];togglePick:(p:SlipPick)=>void;highlightedTeam?:string}){
- const [expanded,setExpanded]=useState(false),[detail,setDetail]=useState<MatchDetail|null>(null),[loading,setLoading]=useState(false);
- const topMarket=findBestEligiblePick(m);
- const liveForecast=m.phase==="in"?calculateLiveForecast(m,detail?.statistics):null;
- useEffect(()=>{if(!expanded||detail)return;let active=true;setLoading(true);void loadMatchDetails(m.leagueId,m.id,m.phase).then(value=>{if(active)setDetail(value)}).finally(()=>{if(active)setLoading(false)});return()=>{active=false};},[expanded,detail,m.id,m.leagueId,m.phase]);
- return <div className={m.phase==="in"?"match-card live-match":m.phase==="post"?"match-card finished-match":"match-card"}><button className="match-row match-row-action" onClick={()=>setExpanded(v=>!v)} aria-expanded={expanded}><div className="league-mark">{m.league.slice(0,2).toUpperCase()}</div><div className="match-info"><b><span className={highlightedTeam===m.home?"goal-team-highlight":""}>{m.home}</span> <span>vs</span> <span className={highlightedTeam===m.away?"goal-team-highlight":""}>{m.away}</span></b><small>{m.league} · golos esperados estimados {m.homeXg.toFixed(2)} : {m.awayXg.toFixed(2)}</small></div><div className="match-score"><b>{m.phase==="pre"?"— : —":(m.homeScore??0)+" – "+(m.awayScore??0)}</b><small>{m.phase==="in"?(m.detail||"Em direto"):new Date(m.kickoff).toLocaleTimeString("pt-PT",{hour:"2-digit",minute:"2-digit"})}</small></div><span className={m.phase==="in"?"live-label":m.phase==="post"?"finished-label":"soon-label"}>{m.phase==="in"&&<i/>}{m.phase==="in"?"LIVE":m.phase==="post"?"TERMINADO":"BREVE"}</span><ChevronDown className={expanded?"match-chevron rotated":"match-chevron"} size={15}/></button>
- {<div className="most-likely-pick" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,margin:"0 14px 10px",padding:"10px 12px",border:"1px solid var(--border, #2b3440)",borderRadius:10,background:"var(--surface-soft, rgba(255,255,255,.025))"}}>{topMarket?<><div style={{minWidth:0,display:"flex",flexDirection:"column",gap:3}}><small style={{fontSize:10,fontWeight:800,letterSpacing:".08em",opacity:.72}}>MELHOR PROBABILIDADE · ODD {" > "}1,40</small><b style={{fontSize:13,overflowWrap:"anywhere"}}>{topMarket.name}</b><small style={{fontSize:10,opacity:.72}}>Odd {topMarket.odds.toFixed(2)} · mínimo encontrado {topMarket.minimumProbability}%</small></div><strong style={{fontSize:16,whiteSpace:"nowrap"}}>{pct(topMarket.probability)}</strong></>:<div style={{display:"flex",flexDirection:"column",gap:3}}><b style={{fontSize:12}}>Sem seleção elegível</b><small style={{fontSize:10,opacity:.72}}>{m.phase!=="pre"?"Jogo iniciado ou terminado · sem recomendação pré-jogo.":!m.odds?"Sem odds 1X2 reais publicadas.":"Nenhuma seleção com odd superior a 1,40 e probabilidade mínima de 1%."}</small></div>}</div>}
- {m.phase==="in"&&<div className="most-likely-pick" style={{display:"block",margin:"0 14px 10px",padding:"11px 12px",border:"1px solid var(--border, #2b3440)",borderRadius:10,background:"var(--surface-soft, rgba(255,255,255,.025))"}}>
-  <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}><b style={{fontSize:12}}>ANÁLISE LIVE · PROJEÇÃO DO RESULTADO FINAL</b><small style={{opacity:.7}}>Min. {liveForecast?.minute??"—"}</small></div>
-  {liveForecast?<><div style={{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:8,marginTop:9}}>{[{label:"Casa",value:liveForecast.probabilities.home},{label:"Empate",value:liveForecast.probabilities.draw},{label:"Fora",value:liveForecast.probabilities.away}].map(item=><div key={item.label} style={{padding:"7px",borderRadius:8,border:"1px solid var(--border, #2b3440)"}}><small style={{display:"block",opacity:.7}}>{item.label}</small><b>{pct(item.value)}</b></div>)}</div>
-  <div style={{marginTop:9,fontSize:12}}>Resultado final médio projetado: <b>{liveForecast.projectedFinal.home.toFixed(2)} – {liveForecast.projectedFinal.away.toFixed(2)}</b></div>
-  <div style={{marginTop:6,fontSize:12}}>Mercado com maior probabilidade: <b>{liveForecast.bestMarket?.name??"—"}</b> · <b>{liveForecast.bestMarket?pct(liveForecast.bestMarket.probability):"—"}</b></div>
-  <small style={{display:"block",marginTop:7,opacity:.72}}>Sem odds live verificadas: não é possível confirmar odd superior a 1,40 nem valor esperado. Não tratar como aposta recomendada.</small></>:<small style={{display:"block",marginTop:8,opacity:.72}}>Não foi possível interpretar o minuto ou o marcador live. A previsão live fica indisponível até haver dados válidos.</small>}
-  <small style={{display:"block",marginTop:5,opacity:.65}}>Modelo condicionado ao marcador e minuto; {liveForecast?.liveXgUsed?"ajustado pelo ritmo de xG publicado pela ESPN.":"usa a expectativa pré-jogo porque não há xG live válido disponível."} Não usa odds de fecho como se fossem odds live.</small>
- </div>}{m.phase==="pre"&&m.odds&&<div className="match-market-strip"><span className="market-caption">ODDS 1X2 · {m.book??"ESPN"}</span>{([{key:"1",selection:m.home,odds:m.odds.home},{key:"X",selection:"Empate",odds:m.odds.draw},{key:"2",selection:m.away,odds:m.odds.away}] as const).map(x=>{const pick:SlipPick={id:m.id+":"+x.key,matchId:m.id,match:m.home+" vs "+m.away,league:m.league,market:x.key+" · "+x.selection,selection:x.selection,odds:x.odds};const active=slip.some(p=>p.id===pick.id);return <button type="button" key={x.key} className={active?"market-pick selected":"market-pick"} onClick={()=>togglePick(pick)} aria-pressed={active}><small>{x.key}</small><b>{x.odds.toFixed(2)}</b></button>})}</div>}
- {expanded&&<div className="match-detail"><div className="detail-title">PROBABILIDADES POR MERCADO · {m.modelSource==="historical-strength"?"FORÇA HISTÓRICA + POISSON/DIXON–COLES":"FORMA RECENTE + POISSON/DIXON–COLES"}</div>{m.modelSource==="historical-strength"&&<p className="detail-empty">Estimativa baseada em {m.historicalMatches} resultados anteriores da mesma competição, com força ofensiva/defensiva e vantagem casa/fora.</p>}{m.modelSource==="recent-form"&&<p className="detail-empty">Histórico insuficiente ou indisponível; foi mantido o modelo de forma recente. Jogos futuros nunca entram no cálculo.</p>}<div className="detail-stats">{(["Resultado","Dupla hipótese","Total de golos","Ambas marcam","Golos por equipa","Baliza inviolada","Vence a zero","Handicap europeu","Intervalo de golos"] as const).map(group=><div key={group} style={{display:"block",padding:"8px 0"}}><b style={{display:"block",marginBottom:6}}>{group}</b><div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(145px,1fr))",gap:6}}>{m.markets.filter(x=>x.group===group).map(x=><div key={x.name} style={{display:"flex",justifyContent:"space-between",gap:8,padding:"7px 9px",border:"1px solid var(--border, #2b3440)",borderRadius:8}}><span>{x.name}</span><b>{(x.probability*100).toFixed(1)}%</b></div>)}</div></div>)}</div><p className="detail-empty">Estimativas derivadas da distribuição de marcadores; não são odds nem garantias. Mercados sem suporte de dados devem ser interpretados com cautela.</p>{loading?<div className="empty">A carregar estatísticas e acontecimentos da ESPN…</div>:detail?.status==="unavailable"?<div className="empty">O resumo detalhado não está disponível neste momento.</div>:<><div className="detail-title">ESTATÍSTICAS PUBLICADAS PELA ESPN</div>{detail?.statistics.length?<>{Array.from(new Set(detail.statistics.map(x=>x.category))).map(category=><div key={category}><b className="detail-category">{category}</b><div className="detail-stats">{detail.statistics.filter(x=>x.category===category).map(x=><div key={x.name}><span>{x.home}</span><small>{x.name}</small><span>{x.away}</span></div>)}</div></div>)}<p className="detail-empty">Só são apresentados indicadores efetivamente publicados pela ESPN. xG, remates, cantos e cartões podem não estar disponíveis em todos os jogos.</p></>:<p className="detail-empty">Sem estatísticas adicionais publicadas para este jogo. Não são preenchidos valores em falta.</p>}<div className="detail-title">LINHA TEMPORAL</div>{detail?.timeline.length?<div className="detail-timeline">{detail.timeline.slice(-8).map(x=><div key={x.id}><b>{x.clock||"—"}</b><span>{x.text}{x.team?" · "+x.team:""}</span></div>)}</div>:<p className="detail-empty">Sem acontecimentos publicados no resumo.</p>}</>}</div>}
- </div>
-}
-function Matches({matches,loading,status,refreshing,refresh,slip,togglePick,highlightedTeams}:{matches:MatchView[];highlightedTeams:Record<string,string>;loading:boolean;status:string;refreshing:boolean;refresh:()=>void;slip:SlipPick[];togglePick:(p:SlipPick)=>void}){const [phase,setPhase]=useState<"all"|"in"|"pre"|"post">("all"),[league,setLeague]=useState("all");const leagues=Array.from(new Set(matches.map(m=>m.league))).sort((a,b)=>a.localeCompare(b));const visible=matches.filter(m=>(phase==="all"||m.phase===phase)&&(league==="all"||m.league===league));const counts={all:matches.length,in:matches.filter(m=>m.phase==="in").length,pre:matches.filter(m=>m.phase==="pre").length,post:matches.filter(m=>m.phase==="post").length};return <section className="panel"><div className="panel-head"><div><div className="eyebrow">LIVE · JOGOS · ANÁLISE</div><h2>Centro de decisão</h2><p>Live, calendário, resultados e análise do mesmo jogo, numa única área de trabalho.</p></div><button className="subtle-btn" onClick={refresh}>{refreshing?"A atualizar…":"Atualizar"} <ArrowUpRight size={14}/></button></div><div className="feed-inline"><span className="status-dot"/>{status} · {matches.length} jogos</div><div className="match-toolbar"><div className="match-tabs">{([{id:"all",label:"Todos"},{id:"in",label:"Em direto"},{id:"pre",label:"Por começar"},{id:"post",label:"Terminados"}] as const).map(x=><button key={x.id} className={phase===x.id?"match-tab active":"match-tab"} onClick={()=>setPhase(x.id)}>{x.label}<span>{counts[x.id]}</span></button>)}</div><label className="league-filter"><span>COMPETIÇÃO</span><select value={league} onChange={e=>setLeague(e.target.value)}><option value="all">Todas as competições</option>{leagues.map(x=><option key={x} value={x}>{x}</option>)}</select></label></div><MatchRows matches={visible} loading={loading} slip={slip} togglePick={togglePick} highlightedTeams={highlightedTeams}/><div className="notice"><Database size={16}/> A ESPN é usada como fonte de calendário, resultados e estatísticas disponíveis. Odds podem não estar publicadas em todos os jogos.</div></section>}
-function OpportunityRows({rows}:{rows:ValueRow[]}){if(!rows.length)return <div className="empty">Sem sinais calculáveis: a fonte não publicou odds 1X2 ou o modelo não identificou edge positivo nesta amostra.</div>;return <div className="match-list">{rows.map((r,i)=><div className="match-row" key={r.match+r.market}><div className="league-mark">EV</div><div className="match-info"><b>{r.match}</b><small>{r.league} · {r.market}</small></div><div className="match-score"><b>{r.edge}</b><small>edge estimado</small></div><span className="edge">{r.odds}</span></div>)}</div>}
-function Scanner({rows,hasOdds}:{rows:ValueRow[];hasOdds:boolean}){return <section className="panel"><div className="panel-head"><div><div className="eyebrow">DETEÇÃO DE VALOR</div><h2>Scanner de oportunidades</h2><p>Compara a probabilidade Dixon–Coles independente com as odds publicadas.</p></div><span className="tag"><SlidersHorizontal size={14}/> 1X2</span></div><div className="table-wrap"><table><thead><tr><th>ENCONTRO</th><th>MERCADO</th><th>PROB. MODELO</th><th>ODD ESPN</th><th>EDGE</th><th>RISCO</th></tr></thead><tbody>{rows.map(r=><tr key={r.match+r.market}><td><b>{r.match}</b><small>{r.league}</small></td><td>{r.market}</td><td>{r.prob}</td><td>{r.odds}</td><td><span className="edge">{r.edge}</span></td><td><span className="risk">{r.risk}</span></td></tr>)}</tbody></table>{!rows.length&&<div className="empty">{hasOdds?"Não foi identificado edge positivo acima de 1,5% nos jogos com odds.":"A ESPN não publicou odds 1X2 para os jogos recebidos. O scanner não inventa cotações nem mostra oportunidades fictícias."}</div>}</div><div className="notice"><ShieldCheck size={16}/> Edge = probabilidade estimada × odd decimal − 1. A probabilidade é independente das odds usadas na comparação. Modelo ainda sem calibração histórica.</div></section>}
-function BetSlip({picks,setPicks,stake,setStake,setPage}:{picks:SlipPick[];setPicks:(v:SlipPick[]|((p:SlipPick[])=>SlipPick[]))=>void;stake:number;setStake:(v:number)=>void;setPage:(p:Page)=>void}){const total=picks.reduce((v,p)=>v*p.odds,1),valid=Number.isFinite(stake)&&stake>0;return <section className="panel betslip-panel"><div className="panel-head"><div><div className="eyebrow">SIMULAÇÃO · SEM DINHEIRO REAL</div><h2>Boletim virtual</h2><p>Seleciona mercados 1X2 no centro de jogos e testa cenários com uma stake fictícia.</p></div><span className="tag"><Ticket size={14}/> {picks.length} SELEÇÕES</span></div>{!picks.length?<div className="empty-state"><Ticket size={28}/><h3>O teu boletim está vazio</h3><p>Vai ao centro de jogos e escolhe uma odd 1X2 publicada pela ESPN para a adicionar ao boletim.</p><button className="primary-btn" onClick={()=>setPage("Centro de decisão")}>Explorar jogos <ArrowRight size={15}/></button></div>:<><div className="slip-picks">{picks.map(p=><div className="slip-pick" key={p.id}><div className="slip-pick-main"><b>{p.match}</b><small>{p.league} · {p.market}</small></div><strong>{p.odds.toFixed(2)}</strong><button className="slip-remove" onClick={()=>setPicks(current=>current.filter(x=>x.id!==p.id))} aria-label="Remover seleção"><X size={15}/></button></div>)}</div><div className="slip-controls"><label>Stake virtual (€)<input type="number" min="0.01" max="10000" step="0.5" value={stake} onChange={e=>setStake(Math.max(0,Number(e.target.value)))}/></label><div className="slip-total"><span>Odd combinada</span><b>{total.toFixed(2)}</b></div><div className="slip-total"><span>Retorno potencial</span><b>{valid?(stake*total).toFixed(2)+" €":"—"}</b></div><div className="slip-total"><span>Lucro potencial</span><b>{valid?(stake*(total-1)).toFixed(2)+" €":"—"}</b></div></div><div className="slip-actions"><button className="subtle-btn" onClick={()=>setPicks([])}>Limpar boletim</button><span>Simulação educativa · não é uma aposta real</span></div></>}<div className="notice"><ShieldCheck size={16}/> As odds são valores publicados pela fonte no momento da consulta e podem mudar. Retorno calculado matematicamente, não é uma previsão nem garantia de ganho.</div></section>}
 
-function TeamHub(){
- const [leagueId,setLeagueId]=useState<string>("por.1");
- const [teams,setTeams]=useState<CompetitionTeam[]>([]);
- const [standings,setStandings]=useState<CompetitionStanding[]>([]);
- const [standingsSeason,setStandingsSeason]=useState<string|null>(null);
- const [loadingStandings,setLoadingStandings]=useState(false);
- const [teamId,setTeamId]=useState("");
- const [squad,setSquad]=useState<SquadPlayer[]>([]);
- const [selectedPlayerId,setSelectedPlayerId]=useState("");
- const [playerStats,setPlayerStats]=useState<PlayerStatistic[]>([]);
- const [loadingPlayerStats,setLoadingPlayerStats]=useState(false);
- const [playerStatsMessage,setPlayerStatsMessage]=useState("");
- const [comparisonPlayerId,setComparisonPlayerId]=useState("");
- const [comparisonStats,setComparisonStats]=useState<PlayerStatistic[]>([]);
- const [comparisonLoading,setComparisonLoading]=useState(false);
- const [comparisonMessage,setComparisonMessage]=useState("");
- const [teamSeasonMetrics,setTeamSeasonMetrics]=useState<TeamSeasonMetric[]>([]);
- const [teamSeasonSample,setTeamSeasonSample]=useState(0);
- const [teamSeasonLoading,setTeamSeasonLoading]=useState(false);
- const [teamSeasonMessage,setTeamSeasonMessage]=useState("");
- const [comparisonTeamId,setComparisonTeamId]=useState("");
- const [comparisonTeamMetrics,setComparisonTeamMetrics]=useState<TeamSeasonMetric[]>([]);
- const [comparisonTeamLoading,setComparisonTeamLoading]=useState(false);
- const [comparisonTeamMessage,setComparisonTeamMessage]=useState("");
- const [teamSeason,setTeamSeason]=useState(new Date().getUTCFullYear());
- const [loadingTeams,setLoadingTeams]=useState(false);
- const [loadingSquad,setLoadingSquad]=useState(false);
- const [error,setError]=useState("");
- const [records,setRecords]=useState<StoredHistoricalResult[]>(()=>typeof window==="undefined"?[]:loadHistoricalResults(window.localStorage));
- const [search,setSearch]=useState("");
- const selectedLeague=COMPETITIONS.find(x=>x.id===leagueId);
- const selectedTeam=teams.find(x=>x.id===teamId)??(()=>{const row=standings.find(x=>x.teamId===teamId);return row?{id:row.teamId,name:row.teamName,abbreviation:row.teamName,logo:row.logo,location:""}:undefined;})();
- const selectedOfficialStanding=standings.find(x=>x.teamId===teamId);
- const table=useMemo(()=>buildHistoricalTeamTable(records,leagueId),[records,leagueId]);
- const performanceRankings=useMemo(()=>buildHistoricalPerformanceRankings(records,leagueId,3),[records,leagueId]);
- const teamEvolution=useMemo(()=>selectedTeam?buildHistoricalTeamEvolution(records,leagueId,selectedTeam.name):[],[records,leagueId,selectedTeam]);
- const teamStats=useMemo(()=>table.find(x=>x.team.trim().toLocaleLowerCase()===selectedTeam?.name.trim().toLocaleLowerCase())??null,[table,selectedTeam]);
- useEffect(()=>{
-  let active=true;
-  setLoadingTeams(true);setError("");setTeams([]);setTeamId("");setSquad([]);setSelectedPlayerId("");setPlayerStats([]);setComparisonPlayerId("");setComparisonStats([]);setComparisonTeamId("");setComparisonTeamMetrics([]);
-  fetchCompetitionTeams(leagueId).then(result=>{if(!active)return;setTeams(result.items);if(result.warning)setError(result.warning);}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar as equipas.");}).finally(()=>{if(active)setLoadingTeams(false);});
-  setLoadingStandings(true);setStandings([]);setStandingsSeason(null);
-  fetchCompetitionStandings(leagueId).then(result=>{if(!active)return;setStandings(result.items);setStandingsSeason(result.season);if(result.warning)setError(current=>current||result.warning||"");}).catch(e=>{if(active)setError(current=>current|| (e instanceof Error?e.message:"Não foi possível carregar a classificação oficial."));}).finally(()=>{if(active)setLoadingStandings(false);});
-  return()=>{active=false;};
- },[leagueId]);
- useEffect(()=>{
-  let active=true;
-  if(!teamId){setSquad([]);return()=>{active=false;};}
-  setLoadingSquad(true);setSquad([]);setSelectedPlayerId("");setComparisonPlayerId("");setComparisonStats([]);setComparisonTeamId("");setComparisonTeamMetrics([]);
-  fetchTeamSquad(leagueId,teamId).then(result=>{if(active){setSquad(result.items);if(result.warning)setError(result.warning);}}).catch(e=>{if(active)setError(e instanceof Error?e.message:"Não foi possível carregar o plantel.");}).finally(()=>{if(active)setLoadingSquad(false);});
-  return()=>{active=false;};
- },[leagueId,teamId]);
- useEffect(()=>{
-  let active=true;
-  if(!teamId){setTeamSeasonMetrics([]);setTeamSeasonSample(0);setTeamSeasonMessage("");return()=>{active=false;};}
-  setTeamSeasonLoading(true);setTeamSeasonMetrics([]);setTeamSeasonMessage("");
-  fetchTeamSeasonStatistics(leagueId,teamId,teamSeason,10).then(result=>{
-   if(active){setTeamSeasonMetrics(result.items);setTeamSeasonSample(result.matchesSampled);setTeamSeasonMessage(result.warning??"");}
-  }).catch(e=>{if(active)setTeamSeasonMessage(e instanceof Error?e.message:"Não foi possível carregar as estatísticas avançadas.");})
-   .finally(()=>{if(active)setTeamSeasonLoading(false);});
-  return()=>{active=false;};
- },[leagueId,teamId,teamSeason]);
- useEffect(()=>{
-  let active=true;
-  if(!comparisonTeamId||comparisonTeamId===teamId){setComparisonTeamMetrics([]);setComparisonTeamMessage("");return()=>{active=false;};}
-  setComparisonTeamLoading(true);setComparisonTeamMetrics([]);setComparisonTeamMessage("");
-  fetchTeamSeasonStatistics(leagueId,comparisonTeamId,teamSeason,10).then(result=>{
-   if(active){setComparisonTeamMetrics(result.items);setComparisonTeamMessage(result.warning??"");}
-  }).catch(e=>{if(active)setComparisonTeamMessage(e instanceof Error?e.message:"Não foi possível carregar as estatísticas da segunda equipa.");})
-   .finally(()=>{if(active)setComparisonTeamLoading(false);});
-  return()=>{active=false;};
- },[leagueId,comparisonTeamId,teamSeason,teamId]);
- useEffect(()=>{
-  let active=true;
-  if(!selectedPlayerId){setPlayerStats([]);setPlayerStatsMessage("");return()=>{active=false;};}
-  setLoadingPlayerStats(true);setPlayerStats([]);setPlayerStatsMessage("");
-  fetchPlayerStatistics(leagueId,selectedPlayerId).then(result=>{if(active){setPlayerStats(result.items);setPlayerStatsMessage(result.warning??"");}}).catch(e=>{if(active)setPlayerStatsMessage(e instanceof Error?e.message:"Não foi possível carregar as estatísticas individuais.");}).finally(()=>{if(active)setLoadingPlayerStats(false);});
-  return()=>{active=false;};
- },[leagueId,selectedPlayerId]);
- useEffect(()=>{
-  let active=true;
-  if(!comparisonPlayerId){setComparisonStats([]);setComparisonMessage("");return()=>{active=false;};}
-  setComparisonLoading(true);setComparisonStats([]);setComparisonMessage("");
-  fetchPlayerStatistics(leagueId,comparisonPlayerId).then(result=>{if(active){setComparisonStats(result.items);setComparisonMessage(result.warning??"");}})
-   .catch(e=>{if(active)setComparisonMessage(e instanceof Error?e.message:"Não foi possível carregar a comparação.");})
-   .finally(()=>{if(active)setComparisonLoading(false);});
-  return()=>{active=false;};
- },[leagueId,comparisonPlayerId]);
- const comparisonPlayer=squad.find(player=>player.id===comparisonPlayerId);
- const comparisonTeam=teams.find(team=>team.id===comparisonTeamId);
- const comparisonTeamKeys=[...new Set([...teamSeasonMetrics,...comparisonTeamMetrics].map(metric=>metric.name))];
- const selectedPlayer=squad.find(player=>player.id===selectedPlayerId);
- const comparisonKeys=[...new Set([...playerStats,...comparisonStats].map(stat=>stat.category+"|"+stat.name))];
- const filteredTeams=teams.filter(team=>team.name.toLocaleLowerCase().includes(search.toLocaleLowerCase()));
- const statsCards=teamStats?[
-  ["Jogos",teamStats.played],["Vitórias",teamStats.wins],["Empates",teamStats.draws],["Derrotas",teamStats.losses],
-  ["Pontos",teamStats.points],["Pontos/jogo",(teamStats.points/teamStats.played).toFixed(2)],
-  ["Golos marcados",teamStats.goalsFor],["Golos sofridos",teamStats.goalsAgainst],["Diferença",teamStats.goalDifference>0?"+"+teamStats.goalDifference:teamStats.goalDifference],
-  ["GM por jogo",teamStats.goalsForPerMatch.toFixed(2)],["GS por jogo",teamStats.goalsAgainstPerMatch.toFixed(2)],
-  ["Balizas a zero",teamStats.cleanSheets],["Sem marcar",teamStats.failedToScore],
-  ["Vitórias em casa",teamStats.homeWins],["Empates em casa",teamStats.homeDraws],["Derrotas em casa",teamStats.homeLosses],["Vitórias fora",teamStats.awayWins],["Empates fora",teamStats.awayDraws],["Derrotas fora",teamStats.awayLosses],["Golos casa",teamStats.homeGoalsFor],["Sofridos casa",teamStats.homeGoalsAgainst],["Golos fora",teamStats.awayGoalsFor],["Sofridos fora",teamStats.awayGoalsAgainst],["Jogos em casa",teamStats.homePlayed],["Jogos fora",teamStats.awayPlayed]
- ]: [];
- return <section className="panel">
-  <div className="panel-head"><div><div className="eyebrow">CENTRO DE COMPETIÇÕES · PERFIS DE CLUBES</div><h2>Campeonatos, equipas e plantéis</h2><p>Consulta equipas e jogadores publicados pela ESPN e cruza-os com estatísticas históricas confirmadas guardadas nesta aplicação.</p></div><span className="tag"><Trophy size={13}/> {COMPETITIONS.length} COMPETIÇÕES</span></div>
-  <div className="history-import">
-   <label htmlFor="team-league">Campeonato / competição</label>
-   <select id="team-league" value={leagueId} onChange={e=>setLeagueId(e.target.value)}>{COMPETITIONS.map(league=><option key={league.id} value={league.id}>{league.name}</option>)}</select>
-   <label htmlFor="team-search">Procurar equipa</label>
-   <input id="team-search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Escreve o nome de uma equipa..."/>
-   <label htmlFor="team-select">Equipa</label>
-   <select id="team-select" value={teamId} onChange={e=>setTeamId(e.target.value)} disabled={loadingTeams||teams.length===0}>
-    <option value="">{loadingTeams?"A carregar equipas…":teams.length?"Seleciona uma equipa":"Sem equipas disponíveis"}</option>
-    {filteredTeams.map(team=><option key={team.id} value={team.id}>{team.name}</option>)}
-   </select>
-  </div>
-  {error&&<div className="notice"><ShieldCheck size={16}/>{error} A cobertura depende da competição e dos dados publicados pela fonte.</div>}
-  <div className="inner"><div className="panel-head"><div><div className="eyebrow">TABELA OFICIAL · ESPN</div><h2>Classificação do campeonato {standingsSeason?"· "+standingsSeason:""}</h2><p>Todos os indicadores publicados pela ESPN para esta competição. Seleciona uma equipa na tabela para abrir a ficha e o plantel.</p></div><span className="tag">{loadingStandings?"A CARREGAR":standings.length+" EQUIPAS"}</span></div>
-   {loadingStandings?<div className="empty-state">A carregar classificação oficial…</div>:standings.length?<div className="table-wrap"><table><thead><tr><th>EQUIPA</th>{[...new Set(standings.flatMap(row=>Object.keys(row.stats)))].map(key=><th key={key}>{key.replace(/([A-Z])/g," $1").replace(/_/g," ").toUpperCase()}</th>)}</tr></thead><tbody>{standings.map(row=><tr key={row.group+"-"+row.teamId}><td><button className="subtle-btn" onClick={()=>setTeamId(row.teamId)}>{row.teamName}</button></td>{[...new Set(standings.flatMap(item=>Object.keys(item.stats)))].map(key=><td key={key}>{row.stats[key]??"—"}</td>)}</tr>)}</tbody></table></div>:<div className="empty-state"><Trophy size={25}/><h3>Classificação oficial indisponível</h3><p>A ESPN não publicou a tabela para esta competição ou não suporta esta época. A tabela histórica local aparece abaixo quando há resultados importados.</p></div>}
-  </div>
-  {table.length>0&&<div className="inner"><div className="panel-head"><div><div className="eyebrow">CLASSIFICAÇÃO HISTÓRICA</div><h2>Tabela do campeonato</h2><p>Ordenação por pontos, diferença de golos e golos marcados. Apenas resultados importados/confirmados.</p></div><span className="tag">{table.length} EQUIPAS</span></div><div className="table-wrap"><table><thead><tr><th>#</th><th>EQUIPA</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GM</th><th>GS</th><th>DG</th><th>PTS</th><th>GM/J</th><th>GS/J</th><th>CS</th><th>SM</th></tr></thead><tbody>{table.map((row,index)=><tr key={row.team}><td>{index+1}</td><td><b>{row.team}</b></td><td>{row.played}</td><td>{row.wins}</td><td>{row.draws}</td><td>{row.losses}</td><td>{row.goalsFor}</td><td>{row.goalsAgainst}</td><td>{row.goalDifference>0?"+"+row.goalDifference:row.goalDifference}</td><td><b>{row.points}</b></td><td>{row.goalsForPerMatch.toFixed(2)}</td><td>{row.goalsAgainstPerMatch.toFixed(2)}</td><td>{row.cleanSheets}</td><td>{row.failedToScore}</td></tr>)}</tbody></table></div></div>}{performanceRankings.length>0&&<div className="inner"><div className="panel-head"><div><div className="eyebrow">RANKINGS DE DESEMPENHO · AMOSTRA MÍNIMA 3 JOGOS</div><h2>Ataque, defesa e rendimento casa/fora</h2><p>Rankings calculados por golos marcados/sofridos por jogo e pontos por jogo em cada condição. Apenas equipas com pelo menos três resultados.</p></div><span className="tag">{performanceRankings.length} EQUIPAS</span></div><div className="table-wrap"><table><thead><tr><th>EQUIPA</th><th>J</th><th>ATAQUE #</th><th>GM/J</th><th>DEFESA #</th><th>GS/J</th><th>CASA #</th><th>PTS/J CASA</th><th>FORA #</th><th>PTS/J FORA</th></tr></thead><tbody>{performanceRankings.map(row=><tr key={row.team}><td><b>{row.team}</b></td><td>{row.played}</td><td>{row.attackRank}.º</td><td>{row.goalsForPerMatch.toFixed(2)}</td><td>{row.defenceRank}.º</td><td>{row.goalsAgainstPerMatch.toFixed(2)}</td><td>{row.homeRank===null?"—":row.homeRank+".º"}</td><td>{row.homePointsPerMatch===null?"—":row.homePointsPerMatch.toFixed(2)}</td><td>{row.awayRank===null?"—":row.awayRank+".º"}</td><td>{row.awayPointsPerMatch===null?"—":row.awayPointsPerMatch.toFixed(2)}</td></tr>)}</tbody></table></div><p className="detail-empty">Melhor ataque: {performanceRankings.slice().sort((a,b)=>b.goalsForPerMatch-a.goalsForPerMatch)[0]?.team} · Melhor defesa: {performanceRankings.slice().sort((a,b)=>a.goalsAgainstPerMatch-b.goalsAgainstPerMatch)[0]?.team}. Estes indicadores descrevem apenas a cobertura histórica local.</p></div>}{selectedTeam&&<div className="inner">
-   <div className="panel-head">
-    <div style={{display:"flex",alignItems:"center",gap:14}}>
-     {selectedTeam.logo?<img src={selectedTeam.logo} alt="" style={{width:58,height:58,objectFit:"contain"}}/>:<div className="agent-icon"><Trophy/></div>}
-     <div><div className="eyebrow">{selectedLeague?.name}</div><h2>{selectedTeam.name}</h2><p><MapPin size={13} style={{display:"inline"}}/> {selectedTeam.location} · ID ESPN {selectedTeam.id}</p></div>
+export default function App() {
+  const [page, setPage] = useState<Page>("Visão geral");
+  const [scannerTab, setScannerTab] = useState<"scanner" | "simulator">("scanner");
+  const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [dateOffset, setDateOffset] = useState(0);
+  const [slip, setSlip] = useState<SlipPick[]>([]);
+  const [stake, setStake] = useState(10);
+  const [forecastRecords, setForecastRecords] = useState<ForecastRecord[]>(() =>
+    typeof window === "undefined" ? [] : readForecasts()
+  );
+
+  const requestSequence = useRef(0);
+  const liveMatchesRef = useRef<MatchView[]>([]);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [goalAlerts, setGoalAlerts] = useState<
+    Array<{ id: string; match: string; team: string; score: string }>
+  >([]);
+  const [highlightedTeams, setHighlightedTeams] = useState<Record<string, string>>({});
+  const [board, setBoard] = useState<Board | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const editing = Boolean(
+        target?.closest('input,textarea,select,[contenteditable="true"]')
+      );
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPage("Jogos e mercados");
+        window.setTimeout(() => searchInputRef.current?.focus(), 20);
+        return;
+      }
+      if (event.key === "Escape") {
+        if (slipDrawerOpen) {
+          setSlipDrawerOpen(false);
+          return;
+        }
+        if (query) {
+          setQuery("");
+          return;
+        }
+        if (mobileNavOpen) setMobileNavOpen(false);
+        return;
+      }
+      if (event.key === "/" && !editing) {
+        event.preventDefault();
+        setPage("Jogos e mercados");
+        window.setTimeout(() => searchInputRef.current?.focus(), 20);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [query, mobileNavOpen, slipDrawerOpen]);
+
+  const refresh = async (force = false) => {
+    const sequence = ++requestSequence.current;
+    const requestedOffset = dateOffset;
+    force ? setRefreshing(true) : setLoading(true);
+    setError("");
+    try {
+      const data = await loadBoard(requestedOffset, force);
+      if (sequence === requestSequence.current) setBoard(data);
+    } catch {
+      if (sequence === requestSequence.current) {
+        setError("Não foi possível contactar a ESPN neste momento.");
+      }
+    } finally {
+      if (sequence === requestSequence.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => void refresh(true), 45000);
+    return () => window.clearInterval(timer);
+  }, [dateOffset]);
+
+  const matches = board?.matches ?? [];
+  useEffect(() => {
+    liveMatchesRef.current = matches;
+  }, [matches]);
+
+  useEffect(() => {
+    let inFlight = false;
+    const timer = window.setInterval(async () => {
+      const current = liveMatchesRef.current.filter((match) => match.phase === "in");
+      if (!current.length || inFlight) return;
+      inFlight = true;
+      try {
+        const updates = await refreshLiveMatches(current);
+        if (!updates.length) return;
+        const currentById = new Map(current.map((match) => [match.id, match]));
+        for (const fresh of updates) {
+          const old = currentById.get(fresh.id);
+          if (
+            !old ||
+            old.phase !== "in" ||
+            old.homeScore === null ||
+            old.awayScore === null ||
+            fresh.homeScore === null ||
+            fresh.awayScore === null
+          ) {
+            continue;
+          }
+          const homeDelta = fresh.homeScore - old.homeScore;
+          const awayDelta = fresh.awayScore - old.awayScore;
+          if (homeDelta <= 0 && awayDelta <= 0) continue;
+          const team = homeDelta > 0 ? fresh.home : fresh.away;
+          const id = `${fresh.id}:${fresh.homeScore}:${fresh.awayScore}:${Date.now()}`;
+          setGoalAlerts((items) => [
+            ...items,
+            {
+              id,
+              match: `${fresh.home} vs ${fresh.away}`,
+              team,
+              score: `${fresh.homeScore} – ${fresh.awayScore}`,
+            },
+          ]);
+          window.setTimeout(
+            () => setGoalAlerts((items) => items.filter((item) => item.id !== id)),
+            10000
+          );
+          setHighlightedTeams((items) => ({ ...items, [fresh.id]: team }));
+          window.setTimeout(
+            () =>
+              setHighlightedTeams((items) => {
+                if (items[fresh.id] !== team) return items;
+                const next = { ...items };
+                delete next[fresh.id];
+                return next;
+              }),
+            20000
+          );
+        }
+        setBoard((existing) => {
+          if (!existing) return existing;
+          const byId = new Map(updates.map((match) => [match.id, match]));
+          return {
+            ...existing,
+            matches: existing.matches.map((old) => byId.get(old.id) ?? old),
+            generatedAt: new Date().toISOString(),
+            fromCache: false,
+          };
+        });
+      } catch {
+        // Polling failure does not interrupt the next interval.
+      } finally {
+        inFlight = false;
+      }
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const opportunities = useMemo(() => buildValueRows(matches), [matches]);
+
+  useEffect(() => {
+    if (!matches.length) return;
+    setForecastRecords((current) => {
+      const next = [...current];
+      let changed = false;
+      for (const m of matches) {
+        const index = next.findIndex((x) => x.id === m.id);
+        if (
+          m.phase === "pre" &&
+          index < 0 &&
+          ((m.formHome.replace(/[^WDL]/gi, "").length >= 3 &&
+            m.formAway.replace(/[^WDL]/gi, "").length >= 3) ||
+            (m.modelSource === "historical-strength" && m.historicalMatches >= 8)) &&
+          isValidForecastDistribution([
+            m.modelRaw.home,
+            m.modelRaw.draw,
+            m.modelRaw.away,
+          ])
+        ) {
+          next.push({
+            id: m.id,
+            match: `${m.home} vs ${m.away}`,
+            league: m.league,
+            kickoff: m.kickoff,
+            home: m.modelRaw.home,
+            draw: m.modelRaw.draw,
+            away: m.modelRaw.away,
+            capturedAt: new Date().toISOString(),
+            modelVersion: "poisson-dixon-coles-opponent-venue-v2",
+            markets: Object.fromEntries(
+              m.markets
+                .filter(
+                  (x) =>
+                    Number.isFinite(x.probability) &&
+                    x.probability >= 0 &&
+                    x.probability <= 1
+                )
+                .map((x) => [
+                  x.name,
+                  {
+                    probability: x.probability,
+                    ...(m.odds && x.name === "1"
+                      ? { odds: m.odds.home }
+                      : m.odds && x.name === "X"
+                        ? { odds: m.odds.draw }
+                        : m.odds && x.name === "2"
+                          ? { odds: m.odds.away }
+                          : {}),
+                  },
+                ])
+            ),
+          });
+          changed = true;
+        } else if (
+          m.phase === "post" &&
+          index >= 0 &&
+          !next[index].result &&
+          m.homeScore !== null &&
+          m.awayScore !== null &&
+          Number.isFinite(m.homeScore) &&
+          Number.isFinite(m.awayScore) &&
+          m.homeScore >= 0 &&
+          m.awayScore >= 0
+        ) {
+          next[index] = {
+            ...next[index],
+            result: resolveForecastOutcome(m.homeScore, m.awayScore),
+            markets: resolveMarketOutcomes(
+              next[index].markets ?? {},
+              m.homeScore,
+              m.awayScore
+            ),
+          };
+          changed = true;
+        }
+      }
+      if (changed) {
+        try {
+          localStorage.setItem(FORECAST_KEY, JSON.stringify(next.slice(-2000)));
+        } catch {
+          // storage may be unavailable
+        }
+        return next;
+      }
+      return current;
+    });
+  }, [matches]);
+
+  const filteredMatches = useMemo(
+    () =>
+      matches.filter((m) =>
+        (m.home + " " + m.away + " " + m.league)
+          .toLowerCase()
+          .includes(query.toLowerCase())
+      ),
+    [matches, query]
+  );
+
+  const togglePick = (pick: SlipPick) =>
+    setSlip((current) =>
+      current.some((x) => x.id === pick.id)
+        ? current.filter((x) => x.id !== pick.id)
+        : [...current.filter((x) => x.matchId !== pick.matchId), pick]
+    );
+
+  const feedLabel =
+    board?.feedStatus === "available"
+      ? "ESPN ligada"
+      : board?.feedStatus === "partial"
+        ? "Feed parcial"
+        : board?.feedStatus === "empty"
+          ? "Sem jogos"
+          : "Sem ligação";
+
+  const selectedDateLabel =
+    dateOffset === 0
+      ? "Hoje"
+      : dateOffset === 1
+        ? "Amanhã"
+        : dateOffset === -1
+          ? "Ontem"
+          : new Date(Date.now() + dateOffset * 86400000).toLocaleDateString(
+              "pt-PT",
+              { day: "2-digit", month: "short" }
+            );
+  const fullDateLabel = new Date(
+    Date.now() + dateOffset * 86400000
+  ).toLocaleDateString("pt-PT", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+
+  const combinedSlipOdds = slip.reduce((acc, p) => acc * p.odds, 1);
+
+  return (
+    <div className="app-shell">
+      <aside className={mobileNavOpen ? "sidebar open" : "sidebar"}>
+        <div className="brand-header">
+          <div className="brand-mark">
+            <Activity size={20} />
+          </div>
+          <div className="brand-text">
+            <strong>
+              MARB0R0<span>BETS</span>
+            </strong>
+            <small>Sports Intelligence</small>
+          </div>
+          <button
+            type="button"
+            className="mobile-close"
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Fechar menu"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <nav className="sidebar-nav" aria-label="Navegação principal">
+          {NAV_GROUPS.map((group) => (
+            <div className="nav-group" key={group.group}>
+              <div className="nav-group-label">{group.group}</div>
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = page === item.label;
+                return (
+                  <button
+                    type="button"
+                    key={item.label}
+                    className={active ? "nav-item active" : "nav-item"}
+                    onClick={() => {
+                      setPage(item.label);
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <Icon size={17} />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        <div className="sidebar-footer">
+          <div className="feed-card">
+            <div className="feed-card-row">
+              <span
+                className={
+                  board?.feedStatus === "available"
+                    ? "status-indicator is-online"
+                    : "status-indicator is-warn"
+                }
+              />
+              <strong>{feedLabel}</strong>
+            </div>
+            <small>
+              {loading
+                ? "A obter jogos…"
+                : board?.feedStatus === "unavailable"
+                  ? "Fonte indisponível"
+                  : "Atualização automática · 45s"}
+            </small>
+          </div>
+        </div>
+      </aside>
+
+      {mobileNavOpen && (
+        <button
+          type="button"
+          className="sidebar-backdrop"
+          aria-label="Fechar menu"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
+      <main className="main-area">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="menu-btn"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Abrir menu"
+            >
+              <Menu size={20} />
+            </button>
+            <div className="breadcrumb">
+              <span>Marb0r0Bets</span>
+              <span aria-hidden="true">/</span>
+              <strong>{page}</strong>
+            </div>
+          </div>
+
+          <div className="topbar-right">
+            <div className="global-search" role="search">
+              <Search size={15} />
+              <input
+                ref={searchInputRef}
+                aria-label="Pesquisar jogos e competições"
+                placeholder="Pesquisar jogos ou ligas…"
+                value={query}
+                onFocus={() => setPage("Jogos e mercados")}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  if (e.target.value.trim()) setPage("Jogos e mercados");
+                }}
+              />
+              {query ? (
+                <button
+                  type="button"
+                  className="search-clear"
+                  aria-label="Limpar pesquisa"
+                  onClick={() => {
+                    setQuery("");
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  <X size={14} />
+                </button>
+              ) : (
+                <kbd>Ctrl K</kbd>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className={slip.length > 0 ? "slip-trigger has-picks" : "slip-trigger"}
+              onClick={() => setSlipDrawerOpen(true)}
+              aria-label="Abrir boletim virtual"
+            >
+              <Ticket size={16} />
+              <span>Boletim</span>
+              {slip.length > 0 && (
+                <strong className="mono-num">
+                  {slip.length} · {combinedSlipOdds.toFixed(2)}
+                </strong>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="icon-square-btn"
+              onClick={() => void refresh(true)}
+              title="Atualizar feed ESPN"
+              aria-label="Atualizar feed ESPN"
+            >
+              <RefreshCw size={16} className={refreshing ? "spin" : ""} />
+            </button>
+          </div>
+        </header>
+
+        <div className="content-container">
+          {goalAlerts.length > 0 && (
+            <div className="goal-toast-stack" aria-live="assertive">
+              {goalAlerts.map((alert) => (
+                <div className="goal-toast" key={alert.id}>
+                  <strong>GOLO · {alert.team}</strong>
+                  <span>
+                    {alert.match} · {alert.score}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="page-header">
+            <div>
+              <h1>{page}</h1>
+              <p>
+                Dados reais, modelos estatísticos transparentes e auditoria local sem ruído.
+              </p>
+            </div>
+
+            <div className="date-switcher">
+              <button
+                type="button"
+                className="date-step-btn"
+                onClick={() => setDateOffset((v) => Math.max(-7, v - 1))}
+                disabled={dateOffset <= -7}
+                aria-label="Dia anterior"
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <div className="date-display">
+                <CalendarDays size={15} />
+                <span>
+                  {selectedDateLabel} · {fullDateLabel}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="date-step-btn"
+                onClick={() => setDateOffset((v) => Math.min(7, v + 1))}
+                disabled={dateOffset >= 7}
+                aria-label="Dia seguinte"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div className="notice-box error" style={{ marginBottom: 18 }}>
+              <Database size={16} />
+              <span>
+                {error} Não mostramos jogos fictícios quando a fonte falha.
+              </span>
+            </div>
+          )}
+
+          {page === "Visão geral" && (
+            <OverviewPage
+              board={board}
+              matches={matches}
+              opportunities={opportunities}
+              highlightedTeams={highlightedTeams}
+              loading={loading}
+              refreshing={refreshing}
+              statusLabel={feedLabel}
+              slip={slip}
+              togglePick={togglePick}
+              refresh={() => void refresh(true)}
+              setPage={setPage}
+            />
+          )}
+
+          {page === "Jogos e mercados" && (
+            <MatchCenter
+              matches={filteredMatches}
+              highlightedTeams={highlightedTeams}
+              loading={loading}
+              statusLabel={feedLabel}
+              refreshing={refreshing}
+              refresh={() => void refresh(true)}
+              slip={slip}
+              togglePick={togglePick}
+              searchQuery={query}
+              onSearchChange={setQuery}
+            />
+          )}
+
+          {page === "Scanner e simulador" && (
+            <div className="stack-lg">
+              <div className="segmented-tabs" role="tablist" aria-label="Ferramentas de análise">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={scannerTab === "scanner"}
+                  className={scannerTab === "scanner" ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setScannerTab("scanner")}
+                >
+                  Scanner de valor
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={scannerTab === "simulator"}
+                  className={scannerTab === "simulator" ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setScannerTab("simulator")}
+                >
+                  Simulador Monte Carlo
+                </button>
+              </div>
+              {scannerTab === "scanner" ? (
+                <DecisionScanner
+                  matches={matches}
+                  records={forecastRecords}
+                  board={board}
+                />
+              ) : (
+                <SimulatorPanel matches={matches} />
+              )}
+            </div>
+          )}
+
+          {page === "Equipas e ligas" && <TeamHub />}
+
+          {page === "Outras modalidades" && <SportsHub dateOffset={dateOffset} />}
+
+          {page === "Modelos e auditoria" && (
+            <IntelligenceHub
+              matches={matches}
+              opportunities={opportunities}
+              statusLabel={feedLabel}
+              records={forecastRecords}
+            />
+          )}
+
+          {page === "As minhas apostas" && (
+            <div className="stack-lg">
+              <div className="segmented-tabs" role="tablist" aria-label="Apostas e boletim">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={betsTab === "performance"}
+                  className={betsTab === "performance" ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setBetsTab("performance")}
+                >
+                  Desempenho e registo real
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={betsTab === "slip"}
+                  className={betsTab === "slip" ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setBetsTab("slip")}
+                >
+                  Boletim virtual ({slip.length})
+                </button>
+              </div>
+              {betsTab === "performance" ? (
+                <BetPerformance />
+              ) : (
+                <BetSlipPanel
+                  picks={slip}
+                  setPicks={setSlip}
+                  stake={stake}
+                  setStake={setStake}
+                  onExploreMatches={() => setPage("Jogos e mercados")}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      </main>
+
+      <BetSlipDrawer
+        open={slipDrawerOpen}
+        onClose={() => setSlipDrawerOpen(false)}
+        picks={slip}
+        setPicks={setSlip}
+        stake={stake}
+        setStake={setStake}
+        setPage={(targetPage) => {
+          setPage(targetPage);
+          if (targetPage === "As minhas apostas") setBetsTab("slip");
+        }}
+      />
     </div>
-    <span className="tag"><Users size={13}/> {squad.length} JOGADORES</span>
-   </div>
-   {selectedOfficialStanding&&<><div className="eyebrow">ESTATÍSTICAS OFICIAIS DA TABELA · ESPN</div><div className="metric-grid">{Object.entries(selectedOfficialStanding.stats).map(([key,value])=><Metric key={key} icon={Trophy} label={key.replace(/([A-Z])/g," $1").replace(/_/g," ")} value={value} change="Valor publicado pela ESPN" tone="blue"/>)}</div></>}
-   <div className="inner">
-    <div className="panel-head"><div><div className="eyebrow">DESEMPENHO AVANÇADO · ESPN</div><h2>Estatísticas recentes da equipa</h2><p>Médias por jogo a partir dos últimos 10 jogos concluídos com resumo estatístico disponível.</p></div><span className="tag">{teamSeasonLoading?"A CARREGAR":teamSeasonSample+" JOGOS"}</span></div>
-    <label htmlFor="team-season">Época</label><select id="team-season" value={teamSeason} onChange={e=>setTeamSeason(Number(e.target.value))}>{[new Date().getUTCFullYear(),new Date().getUTCFullYear()-1,new Date().getUTCFullYear()-2].map(year=><option key={year} value={year}>{year}</option>)}</select>
-    {teamSeasonLoading?<div className="empty-state">A recolher resumos dos jogos concluídos…</div>:teamSeasonMetrics.length?<><div className="notice"><Activity size={16}/> Média calculada sobre jogos com estatísticas disponíveis. Amostra: {teamSeasonSample} jogos. Cada indicador pode ter cobertura diferente.</div><div className="metric-grid">{teamSeasonMetrics.map(metric=><Metric key={metric.name} icon={Activity} label={metric.name+(metric.unit==="%"?" (%)":"")} value={metric.average.toFixed(2)+(metric.unit||"")} change={metric.category+" · "+metric.matches+" jogos"} tone="blue"/>)}</div></>:<div className="empty-state"><Database size={24}/><p>{teamSeasonMessage||"Não existem estatísticas avançadas disponíveis para esta equipa/época."}</p></div>}
-   </div>
-   <div className="inner"><div className="panel-head"><div><div className="eyebrow">COMPARADOR DE EQUIPAS · ESPN</div><h2>Comparar desempenho entre equipas</h2><p>Compara médias por jogo da época selecionada. Cada valor mostra a amostra real disponível.</p></div></div>
-    <label htmlFor="compare-team">Segunda equipa</label><select id="compare-team" value={comparisonTeamId} onChange={e=>setComparisonTeamId(e.target.value)}><option value="">Seleciona uma equipa…</option>{teams.filter(team=>team.id!==teamId).map(team=><option key={team.id} value={team.id}>{team.name}</option>)}</select>
-    {comparisonTeamId&&(comparisonTeamLoading?<div className="empty-state">A carregar estatísticas da segunda equipa…</div>:comparisonTeamKeys.length?<div className="table-wrap"><table><thead><tr><th>INDICADOR</th><th>{selectedTeam.name}</th><th>{comparisonTeam?.name??"Segunda equipa"}</th></tr></thead><tbody>{comparisonTeamKeys.map(name=>{const left=teamSeasonMetrics.find(metric=>metric.name===name);const right=comparisonTeamMetrics.find(metric=>metric.name===name);const unit=left?.unit??right?.unit??"";return <tr key={name}><td>{name}<small style={{display:"block",opacity:.7}}>{left?.category??right?.category??"Estatística"}</small></td><td>{left?left.average.toFixed(2)+unit+" · "+left.matches+" jogos":"—"}</td><td>{right?right.average.toFixed(2)+unit+" · "+right.matches+" jogos":"—"}</td></tr>;})}</tbody></table></div>:<div className="empty-state"><Database size={22}/><p>{comparisonTeamMessage||"Não existem indicadores publicados que permitam comparar estas equipas."}</p></div>)}
-   </div>
-   <div className="eyebrow">ESTATÍSTICAS HISTÓRICAS · RESULTADOS CONFIRMADOS IMPORTADOS</div>
-   {teamStats?<>
-    <div className="metric-grid">{statsCards.map(([label,value])=><Metric key={label} icon={Activity} label={String(label)} value={String(value)} change="Histórico local confirmado" tone="blue"/>)}</div>
-    <div className="table-wrap"><table><thead><tr><th>CASA/FORA</th><th>JOGOS</th><th>GM</th><th>GS</th><th>GM/J</th><th>GS/J</th></tr></thead><tbody>
-     <tr><td>Casa</td><td>{teamStats.homePlayed}</td><td>{teamStats.homeGoalsFor}</td><td>{teamStats.homeGoalsAgainst}</td><td>{teamStats.homePlayed?(teamStats.homeGoalsFor/teamStats.homePlayed).toFixed(2):"—"}</td><td>{teamStats.homePlayed?(teamStats.homeGoalsAgainst/teamStats.homePlayed).toFixed(2):"—"}</td></tr>
-     <tr><td>Fora</td><td>{teamStats.awayPlayed}</td><td>{teamStats.awayGoalsFor}</td><td>{teamStats.awayGoalsAgainst}</td><td>{teamStats.awayPlayed?(teamStats.awayGoalsFor/teamStats.awayPlayed).toFixed(2):"—"}</td><td>{teamStats.awayPlayed?(teamStats.awayGoalsAgainst/teamStats.awayPlayed).toFixed(2):"—"}</td></tr>
-    </tbody></table></div>
-    <p><b>Últimos resultados:</b> {teamStats.recentForm.map((x,i)=><span key={i} className={"form-chip "+(x==="W"?"win":x==="D"?"draw":"loss")}>{x}</span>)} · <small>Último jogo: {new Date(teamStats.lastMatch).toLocaleDateString("pt-PT")}</small></p>
-    <div className="panel-head"><div><div className="eyebrow">EVOLUÇÃO AO LONGO DA ÉPOCA</div><h2>Progressão da equipa</h2><p>Classificação acumulada após cada jogo concluído no histórico disponível.</p></div><span className="tag">{teamEvolution.length} JOGOS</span></div>
-    {teamEvolution.length?<div className="table-wrap"><table><thead><tr><th>DATA</th><th>ADVERSÁRIO</th><th>CASA/FORA</th><th>RESULTADO</th><th>PTS ACUM.</th><th>GM ACUM.</th><th>GS ACUM.</th><th>POSIÇÃO</th></tr></thead><tbody>{teamEvolution.map((row,index)=><tr key={row.kickoff+"-"+index}><td>{new Date(row.kickoff).toLocaleDateString("pt-PT")}</td><td>{row.opponent}</td><td>{row.venue}</td><td>{row.goalsFor}–{row.goalsAgainst} ({row.result})</td><td>{row.cumulativePoints}</td><td>{row.cumulativeGoalsFor}</td><td>{row.cumulativeGoalsAgainst}</td><td>{row.leaguePosition}.º</td></tr>)}</tbody></table></div>:<p className="detail-empty">Ainda não há jogos suficientes para mostrar a evolução desta equipa.</p>}
-   </>:<div className="empty-state"><Database size={26}/><h3>Sem histórico suficiente desta equipa</h3><p>Importa ou sincroniza resultados desta competição na página Histórico. Não serão inventadas estatísticas oficiais.</p></div>}
-   <div className="panel-head"><div><div className="eyebrow">PLANTEL REGISTADO NA FONTE</div><h2>Jogadores</h2><p>Nome, posição, número, idade, nacionalidade e medidas quando fornecidos pela ESPN.</p></div><span className="tag"><UserRound size={13}/> {loadingSquad?"A CARREGAR":squad.length+" JOGADORES"}</span></div>
-   {loadingSquad?<div className="empty-state">A consultar o plantel da equipa…</div>:squad.length?<div className="table-wrap"><table><thead><tr><th>JOGADOR</th><th>POSIÇÃO</th><th>N.º</th><th>IDADE</th><th>NACIONALIDADE</th><th>ALTURA</th><th>PESO</th></tr></thead><tbody>{squad.map(player=><tr key={player.id}><td><div style={{display:"flex",alignItems:"center",gap:8}}>{player.photo&&<img src={player.photo} alt="" loading="lazy" style={{width:30,height:30,borderRadius:"50%",objectFit:"cover"}}/>}<button className="subtle-btn" onClick={()=>setSelectedPlayerId(current=>current===player.id?"":player.id)} aria-expanded={selectedPlayerId===player.id}><b>{player.name}</b></button></div></td><td>{player.position}</td><td>{player.jersey}</td><td>{player.age??"—"}</td><td>{player.nationality}</td><td>{player.height}</td><td>{player.weight}</td></tr>)}</tbody></table></div>:<div className="empty-state"><Users size={26}/><h3>Plantel não disponibilizado</h3><p>A fonte não forneceu jogadores para esta equipa. Experimenta outra competição ou equipa.</p></div>}
-   {selectedPlayerId&&<div className="inner"><div className="panel-head"><div><div className="eyebrow">FICHA INDIVIDUAL · ESPN</div><h2>{selectedPlayer?.name??"Jogador selecionado"}</h2><p>Estatísticas da época disponibilizadas pela fonte para esta competição.</p></div><span className="tag">{loadingPlayerStats?"A CARREGAR":"ESTATÍSTICAS"}</span></div>{loadingPlayerStats?<div className="empty-state">A consultar estatísticas individuais…</div>:playerStats.length?<div className="metric-grid">{playerStats.map((stat,index)=><Metric key={stat.category+"-"+stat.name+"-"+index} icon={Activity} label={stat.name} value={stat.value} change={stat.category} tone="blue"/>)}</div>:<div className="empty-state"><Database size={24}/><p>{playerStatsMessage||"A fonte não disponibilizou estatísticas para este jogador."}</p></div>}
-    <div className="inner"><div className="panel-head"><div><div className="eyebrow">COMPARADOR INDIVIDUAL · ESPN</div><h2>Comparar jogadores do plantel</h2><p>Compara lado a lado os indicadores publicados para a mesma competição e época.</p></div></div>
-     <label htmlFor="compare-player">Segundo jogador</label><select id="compare-player" value={comparisonPlayerId} onChange={e=>setComparisonPlayerId(e.target.value)}><option value="">Seleciona um jogador…</option>{squad.filter(player=>player.id!==selectedPlayerId).map(player=><option key={player.id} value={player.id}>{player.name} · {player.position}</option>)}</select>
-     {comparisonPlayerId&&(comparisonLoading?<div className="empty-state">A carregar estatísticas do segundo jogador…</div>:comparisonKeys.length?<div className="table-wrap"><table><thead><tr><th>INDICADOR</th><th>{selectedPlayer?.name??"Jogador A"}</th><th>{comparisonPlayer?.name??"Jogador B"}</th></tr></thead><tbody>{comparisonKeys.map(key=>{const [category,name]=key.split("|");const left=playerStats.find(stat=>stat.category===category&&stat.name===name);const right=comparisonStats.find(stat=>stat.category===category&&stat.name===name);return <tr key={key}><td>{name}<small style={{display:"block",opacity:.7}}>{category}</small></td><td>{left?.value??"—"}</td><td>{right?.value??"—"}</td></tr>;})}</tbody></table></div>:<div className="empty-state"><Database size={22}/><p>{comparisonMessage||"Não existem indicadores comuns publicados para comparação."}</p></div>)}
-    </div></div>}
-  </div>}
-  {!selectedTeam&&<div className="empty-state"><Trophy size={28}/><h3>{loadingTeams?"A carregar clubes…":"Seleciona um campeonato e uma equipa"}</h3><p>Depois de escolheres a equipa, mostramos as estatísticas disponíveis e o plantel publicado pela fonte.</p></div>}
-  <div className="notice"><ShieldCheck size={16}/> Integridade dos dados: o catálogo de competições inclui ligas masculinas e femininas. Algumas competições podem não ter cobertura ESPN estável. Plantéis e atributos individuais dependem do feed; estatísticas históricas dependem dos resultados que sincronizaste/importaste localmente.</div>
- </section>;
-}
-
-function HistoricalDatabase(){
- const [records,setRecords]=useState<StoredHistoricalResult[]>(()=>typeof window==="undefined"?[]:loadHistoricalResults(window.localStorage));
- const [json,setJson]=useState("");
- const [message,setMessage]=useState("");
- const [busy,setBusy]=useState(false);
- const [syncLeague,setSyncLeague]=useState<string>("por.1");
- const [tableLeague,setTableLeague]=useState<string>("por.1");
- const teamTable=useMemo(()=>buildHistoricalTeamTable(records,tableLeague),[records,tableLeague]);
- const [syncEnd,setSyncEnd]=useState(()=>new Date().toISOString().slice(0,10));
- const [syncStart,setSyncStart]=useState(()=>new Date(Date.now()-6*86400000).toISOString().slice(0,10));
- const refresh=()=>setRecords(loadHistoricalResults(window.localStorage));
- const handleSync=async()=>{
-  setBusy(true);setMessage("");
-  try{const report=await syncEspnHistoricalResults(window.localStorage,syncLeague,syncStart,syncEnd);refresh();setMessage("ESPN: "+report.imported+" novos resultados, "+report.duplicates+" duplicados, "+report.successfulDays+"/"+report.requestedDays+" dias consultados com sucesso, "+report.failedDays.length+" dias falhados. Total guardado: "+report.total+".");}
-  catch(error){setMessage(error instanceof Error?error.message:"Não foi possível sincronizar resultados ESPN.");}
-  finally{setBusy(false);}
- };
- const handleImport=()=>{
-  setBusy(true);setMessage("");
-  try{const report=importHistoricalResults(window.localStorage,json);refresh();setJson("");setMessage(`Importação concluída: ${report.imported} novos, ${report.duplicates} duplicados, ${report.invalid} inválidos. Total: ${report.total}.`);}
-  catch(error){setMessage(error instanceof Error?error.message:"Não foi possível importar o histórico.");}
-  finally{setBusy(false);}
- };
- const handleFile=(event:React.ChangeEvent<HTMLInputElement>)=>{
-  const file=event.target.files?.[0];if(!file)return;
-  if(file.size>25_000_000){setMessage("O ficheiro excede o limite de 25 MB.");event.target.value="";return;}
-  const reader=new FileReader();
-  reader.onload=()=>{setJson(typeof reader.result==="string"?reader.result:"");setMessage("Ficheiro carregado. Confirma a importação para validar e guardar os resultados.");};
-  reader.onerror=()=>setMessage("Não foi possível ler o ficheiro selecionado.");
-  reader.readAsText(file);event.target.value="";
- };
- const handleExport=()=>{
-  try{const data=exportHistoricalResults(window.localStorage);const blob=new Blob([data],{type:"application/json"});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="marb0ro-historico-resultados.json";document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);setMessage(`Exportação preparada: ${records.length} resultados.`);}
-  catch{setMessage("Não foi possível exportar o histórico.");}
- };
- const byLeague=useMemo(()=>{const counts=new Map<string,number>();for(const row of records)counts.set(row.leagueId,(counts.get(row.leagueId)??0)+1);return [...counts.entries()].sort((a,b)=>b[1]-a[1]);},[records]);
- return <section className="panel">
-  <div className="panel-head"><div><div className="eyebrow">BASE DE DADOS LOCAL · RESULTADOS CONFIRMADOS</div><h2>Gestão do histórico</h2><p>Importa resultados verificados para preparar as estimativas de força ofensiva e defensiva por equipa.</p></div><span className="tag"><Database size={13}/> {records.length.toLocaleString("pt-PT")} REGISTOS</span></div>
-  <div className="metric-grid">
-   <Metric icon={Database} label="Resultados guardados" value={records.length.toLocaleString("pt-PT")} change="Neste navegador" tone="blue"/>
-   <Metric icon={Target} label="Competições" value={String(byLeague.length)} change="Com histórico importado" tone="green"/>
-   <Metric icon={ShieldCheck} label="Capacidade máxima" value="50.000" change="Registos validados" tone="purple"/>
-   <Metric icon={Activity} label="Chave de armazenamento" value="v1" change="Histórico independente do backtesting" tone="blue"/>
-  </div>
-  <div className="history-actions">
-   <label className="history-file">Selecionar ficheiro JSON<input type="file" accept=".json,application/json" onChange={handleFile}/></label>
-   <button className="subtle-btn" onClick={handleExport} disabled={records.length===0}>Exportar histórico</button>
-   <button className="subtle-btn" onClick={refresh}>Atualizar contagem</button>
-  </div>
-  <div className="history-import">
-   <div className="eyebrow">SINCRONIZAÇÃO ESPN · RESULTADOS FINALIZADOS</div>
-   <p>Consulta o marcador final publicado pela ESPN para uma competição e intervalo de até 31 dias. A disponibilidade de épocas antigas depende do arquivo público da fonte.</p>
-   <label htmlFor="sync-league">Competição</label>
-   <select id="sync-league" value={syncLeague} onChange={e=>setSyncLeague(e.target.value)} disabled={busy}>{COMPETITIONS.map(league=><option key={league.id} value={league.id}>{league.name}</option>)}</select>
-   <div className="history-date-grid"><div><label htmlFor="sync-start">Data inicial</label><input id="sync-start" type="date" value={syncStart} max={syncEnd} onChange={e=>setSyncStart(e.target.value)} disabled={busy}/></div><div><label htmlFor="sync-end">Data final</label><input id="sync-end" type="date" value={syncEnd} min={syncStart} onChange={e=>setSyncEnd(e.target.value)} disabled={busy}/></div></div>
-   <button className="primary-btn" onClick={()=>void handleSync()} disabled={busy||!syncStart||!syncEnd}>{busy?"A consultar ESPN…":"Sincronizar resultados da ESPN"}</button>
-   <div className="history-divider"/>
-   <label htmlFor="historical-json">Importar JSON versionado</label>
-   <textarea id="historical-json" value={json} onChange={e=>setJson(e.target.value)} placeholder='Cola aqui o JSON exportado pela aplicação. O formato deve conter schema "marb0ro-historical-results/v1" e uma lista results.' rows={7}/>
-   <button className="primary-btn" onClick={handleImport} disabled={busy||!json.trim()}>Validar e importar resultados</button>
-  </div>
-  {message&&<div className="notice" role="status"><ShieldCheck size={16}/>{message}</div>}
-  <div className="panel-head"><div><div className="eyebrow">COBERTURA DO HISTÓRICO</div><h2>Resultados por competição</h2><p>Os registos são ordenados por volume. Uma amostra maior não garante, por si só, melhor previsão.</p></div></div>
-  {byLeague.length===0?<div className="empty-state"><Database size={28}/><h3>A base histórica está vazia</h3><p>Importa um ficheiro JSON validado. Não são criados resultados fictícios nem estimativas sem dados.</p></div>:<div className="table-wrap"><table><thead><tr><th>COMPETIÇÃO</th><th>RESULTADOS</th></tr></thead><tbody>{byLeague.map(([league,count])=><tr key={league}><td>{league}</td><td>{count.toLocaleString("pt-PT")}</td></tr>)}</tbody></table></div>}
-  <div className="panel-head"><div><div className="eyebrow">ANÁLISE DESCRITIVA · RESULTADOS CONFIRMADOS</div><h2>Estatísticas por equipa</h2><p>Classificação calculada exclusivamente a partir dos resultados guardados nesta base histórica.</p></div></div>
-  <div className="history-import">
-   <label htmlFor="table-league">Competição a analisar</label>
-   <select id="table-league" value={tableLeague} onChange={e=>setTableLeague(e.target.value)}>{COMPETITIONS.map(league=><option key={league.id} value={league.id}>{league.name}</option>)}</select>
-  </div>
-  {teamTable.length===0?<div className="empty-state"><Database size={28}/><h3>Sem resultados para esta competição</h3><p>Sincroniza ou importa resultados confirmados para construir a classificação.</p></div>:<div className="table-wrap"><table><thead><tr><th>#</th><th>EQUIPA</th><th>J</th><th>V</th><th>E</th><th>D</th><th>GM</th><th>GS</th><th>DG</th><th>PTS</th><th>FORMA</th></tr></thead><tbody>{teamTable.map((team,index)=><tr key={team.team}><td>{index+1}</td><td>{team.team}</td><td>{team.played}</td><td>{team.wins}</td><td>{team.draws}</td><td>{team.losses}</td><td>{team.goalsFor}</td><td>{team.goalsAgainst}</td><td>{team.goalDifference>0?"+"+team.goalDifference:team.goalDifference}</td><td><strong>{team.points}</strong></td><td><span className="form-chips">{team.recentForm.map((item,i)=><span key={i} className={"form-chip "+(item==="W"?"win":item==="D"?"draw":"loss")}>{item}</span>)}</span></td></tr>)}</tbody></table></div>}
-  <div className="notice"><ShieldCheck size={16}/> Privacidade e integridade: os dados ficam apenas neste navegador/dispositivo. A importação valida datas, marcadores, duplicados e versão do formato. A sincronização ESPN consulta apenas resultados finalizados disponíveis no scoreboard público; não garante arquivo de épocas antigas. Os dados continuam locais a este navegador.</div>
- </section>;
-}
-
-function Backtesting({records}:{records:ForecastRecord[]}){
- const metrics=calculateForecastMetrics(records),bins=getForecastCalibrationBins(records,5),outcomeMetrics=getOutcomeCalibrationMetrics(records,30),leagues=getLeagueForecastMetrics(records),temporal=getTemporalValidation(records),marketMetrics=getMarketCalibrationMetrics(records),leagueMarketMetrics=getLeagueMarketCalibrationMetrics(records,30),modelVersions=getModelVersionValidation(records,{trainFraction:0.7,minimumTestSample:20}),degradationAlerts=getMarketDegradationAlerts(records,{windowSize:30,minimumSample:20}),recoveryStatuses=getMarketRecoveryStatuses(records,{windowSize:30,minimumSample:20});
- return <section className="panel"><div className="panel-head"><div><div className="eyebrow">VALIDAÇÃO HISTÓRICA · WALK-FORWARD</div><h2>Backtesting e calibração</h2><p>Previsões capturadas antes do jogo e avaliadas apenas após resultado final recebido da ESPN.</p></div><span className="tag">REGISTO LOCAL</span></div>
- <div className="metric-grid"><Metric icon={Database} label="Previsões registadas" value={String(records.length)} change="Neste navegador" tone="blue"/><Metric icon={Target} label="Resultados avaliados" value={String(metrics.observations)} change="Amostra resolvida" tone="green"/><Metric icon={Gauge} label="Brier Score 1X2" value={metrics.brier===null?"—":metrics.brier.toFixed(4)} change="Menor é melhor · 0 ideal" tone="purple"/><Metric icon={ChartNoAxesCombined} label="Log Loss 1X2" value={metrics.logLoss===null?"—":metrics.logLoss.toFixed(4)} change="Menor é melhor" tone="blue"/></div>
- {metrics.observations===0?<div className="empty-state"><ChartNoAxesCombined size={28}/><h3>A recolher previsões pré-jogo</h3><p>O registo começa quando a aplicação observa jogos por começar e existe uma distribuição 1X2 válida. Jogos já iniciados ou terminados no primeiro contacto não são tratados como previsões históricas.</p></div>:<><div className="panel-head"><div><div className="eyebrow">FIABILIDADE POR CONFIANÇA</div><h2>Calibração das previsões</h2><p>Compara confiança prevista e acerto observado. Só sinaliza excesso de confiança quando a média prevista ultrapassa o limite superior do intervalo de Wilson de 95%, com pelo menos 20 jogos no intervalo.</p></div></div><div className="table-wrap"><table><thead><tr><th>FAIXA DE CONFIANÇA</th><th>PREVISÕES</th><th>CONFIANÇA MÉDIA</th><th>ACERTO OBSERVADO</th><th>DIFERENÇA</th><th>INTERVALO 95% DO ACERTO</th><th>DIAGNÓSTICO</th></tr></thead><tbody>{bins.map(bin=><tr key={bin.label}><td>{bin.label}</td><td>{bin.count}</td><td>{(bin.meanConfidence*100).toFixed(1)}%</td><td>{(bin.accuracy*100).toFixed(1)}%</td><td>{bin.confidenceGap>=0?"+":""}{(bin.confidenceGap*100).toFixed(1)} p.p.</td><td>{(bin.accuracyLower*100).toFixed(1)}% – {(bin.accuracyUpper*100).toFixed(1)}%</td><td>{bin.overconfident?"Excesso de confiança":bin.eligible?"Sem alerta estatístico":"A acumular amostra"}</td></tr>)}</tbody></table></div><div className="panel-head"><div><div className="eyebrow">CALIBRAÇÃO POR RESULTADO · 1X2</div><h2>Casa, empate e fora: probabilidades vs frequência real</h2><p>Cada resultado é avaliado como evento independente. O intervalo de 95% mostra a incerteza da frequência observada; não ajusta as probabilidades do modelo.</p></div></div><div className="table-wrap"><table><thead><tr><th>RESULTADO</th><th>JOGOS</th><th>PROB. MÉDIA</th><th>FREQUÊNCIA REAL</th><th>INTERVALO 95%</th><th>BRIER</th><th>LOG LOSS</th><th>AMOSTRA</th></tr></thead><tbody>{outcomeMetrics.map(row=><tr key={row.outcome}><td>{row.outcome==="home"?"Vitória casa":row.outcome==="draw"?"Empate":"Vitória fora"}</td><td>{row.observations}</td><td>{row.meanProbability===null?"—":(row.meanProbability*100).toFixed(1)+"%"}</td><td>{row.observedRate===null?"—":(row.observedRate*100).toFixed(1)+"%"}</td><td>{row.wilsonLower===null||row.wilsonUpper===null?"—":(row.wilsonLower*100).toFixed(1)+"% – "+(row.wilsonUpper*100).toFixed(1)+"%"}</td><td>{row.brier===null?"—":row.brier.toFixed(4)}</td><td>{row.logLoss===null?"—":row.logLoss.toFixed(4)}</td><td>{row.eligible?"Suficiente":"A acumular"}</td></tr>)}</tbody></table></div><div className="table-wrap"><table><thead><tr><th>JOGO</th><th>PREVISÃO CASA</th><th>EMPATE</th><th>FORA</th><th>RESULTADO</th></tr></thead><tbody>{records.slice(-30).reverse().map(x=><tr key={x.id}><td><b>{x.match}</b><small>{x.league} · {new Date(x.kickoff).toLocaleDateString("pt-PT")}</small></td><td>{pct(x.home)}</td><td>{pct(x.draw)}</td><td>{pct(x.away)}</td><td>{x.result==="home"?"Casa":x.result==="draw"?"Empate":x.result==="away"?"Fora":"Pendente"}</td></tr>)}</tbody></table></div></>}
- <div className="panel-head"><div><div className="eyebrow">VALIDAÇÃO TEMPORAL · 70/30</div><h2>Treino histórico vs período recente</h2><p>Separação cronológica por data do jogo, sem misturar partidas futuras no conjunto histórico.</p></div></div><div className="metric-grid"><Metric icon={Database} label="Período histórico" value={String(temporal.trainCount)} change={temporal.train.brier===null?"Sem amostra":"Brier "+temporal.train.brier.toFixed(4)} tone="blue"/><Metric icon={Target} label="Período de teste" value={String(temporal.testCount)} change={temporal.test.brier===null?"Sem amostra":"Brier "+temporal.test.brier.toFixed(4)} tone="green"/></div><div className="panel-head"><div><div className="eyebrow">COMPARAÇÃO ENTRE VERSÕES · WALK-FORWARD</div><h2>Qualidade fora da amostra</h2><p>Cada versão é avaliada cronologicamente: os primeiros 70% formam o período histórico e os 30% finais são reservados para teste. Só se destaca uma versão com pelo menos 20 jogos resolvidos no teste.</p></div></div><div className="table-wrap"><table><thead><tr><th>VERSÃO</th><th>RESOLVIDOS</th><th>TREINO</th><th>TESTE</th><th>BRIER TESTE</th><th>LOG LOSS</th><th>ACERTO</th><th>AMOSTRA</th></tr></thead><tbody>{modelVersions.map(row=><tr key={row.modelVersion}><td>{row.modelVersion}</td><td>{row.totalResolved}</td><td>{row.trainCount}</td><td>{row.testCount}</td><td>{row.testBrier===null?"—":row.testBrier.toFixed(4)}</td><td>{row.testLogLoss===null?"—":row.testLogLoss.toFixed(4)}</td><td>{row.testAccuracy===null?"—":(row.testAccuracy*100).toFixed(1)+"%"}</td><td>{row.eligible?"Suficiente":"Insuficiente"}</td></tr>)}</tbody></table>{modelVersions.length===0&&<p className="detail-empty">Ainda não existem versões identificadas com previsões resolvidas. As novas previsões ficam associadas à versão do modelo no momento do registo.</p>}</div><div className="panel-head"><div><div className="eyebrow">COMPARAÇÃO POR COMPETIÇÃO</div><h2>Desempenho por liga</h2><p>Resultados com menos de 20 jogos resolvidos são apresentados como amostra insuficiente.</p></div></div><div className="table-wrap"><table><thead><tr><th>LIGA</th><th>JOGOS</th><th>ACERTO 1X2</th><th>BRIER</th><th>ESTADO</th></tr></thead><tbody>{leagues.map(row=><tr key={row.league}><td>{row.league}</td><td>{row.observations}</td><td>{row.accuracy===null?"—":(row.accuracy*100).toFixed(1)+"%"}</td><td>{row.brier===null?"—":row.brier.toFixed(4)}</td><td>{row.eligible?"Amostra mínima atingida":"Amostra insuficiente"}</td></tr>)}</tbody></table></div><div className="panel-head"><div><div className="eyebrow">VALIDAÇÃO POR MERCADO</div><h2>Desempenho de cada probabilidade</h2><p>Over/Under, BTTS, dupla hipótese, golos por equipa, baliza inviolada e handicaps, avaliados contra o marcador final.</p></div></div><div className="table-wrap"><table><thead><tr><th>MERCADO</th><th>JOGOS</th><th>ACERTO</th><th>BRIER</th><th>LOG LOSS</th><th>AMOSTRA</th></tr></thead><tbody>{marketMetrics.map(row=><tr key={row.market}><td>{row.market}</td><td>{row.observations}</td><td>{row.accuracy===null?"—":(row.accuracy*100).toFixed(1)+"%"}</td><td>{row.brier===null?"—":row.brier.toFixed(4)}</td><td>{row.logLoss===null?"—":row.logLoss.toFixed(4)}</td><td>{row.eligible?"Suficiente":"A acumular"}</td></tr>)}</tbody></table>{marketMetrics.length===0&&<p className="detail-empty">Ainda não existem previsões de mercados resolvidas. Os mercados começam a ser avaliados a partir de novas previsões pré-jogo guardadas nesta versão.</p>}</div><div className="panel-head"><div><div className="eyebrow">CALIBRAÇÃO CRUZADA</div><h2>Mercado por competição</h2><p>Impede que o desempenho de uma liga esconda erros noutra. Só amostras com 30 ou mais resultados são consideradas suficientes.</p></div></div><div className="table-wrap"><table><thead><tr><th>LIGA</th><th>MERCADO</th><th>JOGOS</th><th>BRIER</th><th>LOG LOSS</th><th>ESTADO</th></tr></thead><tbody>{leagueMarketMetrics.map(row=><tr key={row.league+"-"+row.market}><td>{row.league}</td><td>{row.market}</td><td>{row.observations}</td><td>{row.brier===null?"—":row.brier.toFixed(4)}</td><td>{row.logLoss===null?"—":row.logLoss.toFixed(4)}</td><td>{row.eligible?"Suficiente":"A acumular"}</td></tr>)}</tbody></table>{leagueMarketMetrics.length===0&&<p className="detail-empty">Ainda não existem amostras resolvidas por liga e mercado.</p>}</div><div className="panel-head"><div><div className="eyebrow">MONITORIZAÇÃO DE DEGRADAÇÃO · JANELAS CRONOLÓGICAS</div><h2>Mercados a perder qualidade</h2><p>Compara os últimos 30 resultados resolvidos com os 30 anteriores, por competição e mercado. Só sinaliza degradação quando Brier e Log Loss pioram ambos acima dos limites definidos.</p></div><span className="tag">{degradationAlerts.filter(row=>row.degraded).length} ALERTAS</span></div><div className="table-wrap"><table><thead><tr><th>LIGA</th><th>MERCADO</th><th>AMOSTRA ANTERIOR</th><th>AMOSTRA RECENTE</th><th>Δ BRIER</th><th>Δ LOG LOSS</th><th>ESTADO</th></tr></thead><tbody>{degradationAlerts.map(row=><tr key={row.league+"-"+row.market}><td>{row.league}</td><td>{row.market}</td><td>{row.previousObservations}</td><td>{row.recentObservations}</td><td>{row.brierDelta>=0?"+":""}{row.brierDelta.toFixed(4)}</td><td>{row.logLossDelta>=0?"+":""}{row.logLossDelta.toFixed(4)}</td><td>{row.degraded?"Degradação detetada":"Sem alerta"}</td></tr>)}</tbody></table>{degradationAlerts.length===0&&<p className="detail-empty">Ainda não existem 20 resultados resolvidos em cada uma das duas janelas cronológicas por mercado e competição.</p>}</div><div className="panel-head"><div><div className="eyebrow">RECUPERAÇÃO CONTROLADA</div><h2>Mercados em recuperação</h2><p>São necessárias três janelas cronológicas com amostra suficiente: referência, degradação e recuperação. Só regressam ao estado recuperado quando Brier e Log Loss melhoram e ficam próximos da referência anterior.</p></div></div><div className="table-wrap"><table><thead><tr><th>LIGA</th><th>MERCADO</th><th>BRIER · REFERÊNCIA</th><th>BRIER · RECENTE</th><th>LOG LOSS · REFERÊNCIA</th><th>LOG LOSS · RECENTE</th><th>ESTADO</th></tr></thead><tbody>{recoveryStatuses.map(row=><tr key={row.league+"-"+row.market}><td>{row.league}</td><td>{row.market}</td><td>{row.baselineBrier.toFixed(4)}</td><td>{row.recoveryBrier.toFixed(4)}</td><td>{row.baselineLogLoss.toFixed(4)}</td><td>{row.recoveryLogLoss.toFixed(4)}</td><td>{row.status==="recovered"?"Recuperado":"Em recuperação"}</td></tr>)}</tbody></table>{recoveryStatuses.length===0&&<p className="detail-empty">Ainda não existem três janelas consecutivas com amostra suficiente para avaliar recuperação.</p>}</div><div className="notice"><ShieldCheck size={16}/> Os alertas são específicos por liga e mercado. O supervisor suspende a confiança nesses mercados; não altera automaticamente probabilidades nem suspende mercados diferentes.</div><div className="notice"><ShieldCheck size={16}/> Métricas binárias por mercado. A amostra mínima é de 30 resultados resolvidos; não se ajustam probabilidades automaticamente com amostras pequenas.</div><div className="notice"><ShieldCheck size={16}/> Brier e Log Loss avaliam a distribuição 1X2. A comparação temporal é descritiva: não treina nem altera automaticamente os pesos. A comparação por liga só deve orientar decisões depois de pelo menos 20 resultados verificados.</div></section>;
-}
-function MarketDebatePanel({matches,records}:{matches:MatchView[];records:ForecastRecord[]}) {
- const verdicts=useMemo(()=>matches.filter(m=>m.phase==="pre").map(runMarketDebate),[matches]);
- if(!verdicts.length)return null;
- const approved=verdicts.filter(v=>v.selection).length;
- const formatPct=(v:number)=>`${(v*100).toFixed(1)}%`;
- const scorecards=useMemo(()=>calculateAgentScorecards(records),[records]);
- return <div className="inner">
-  <div className="panel-head"><div><div className="eyebrow">DEBATE POR MERCADO · 3 PERFIS + JUIZ</div><h2>Conselho de especialistas</h2><p>Três perfis analisam cada mercado, trocam objeções e o juiz exige maioria com voto neutro favorável.</p></div><span className="tag">{approved} SELEÇÕES</span></div>
-  <div className="notice"><ShieldCheck size={16}/> 3 agentes por mercado: agressivo, neutro e positivo. A probabilidade base é partilhada e não é artificialmente aumentada por nenhum perfil. Só há seleção com odd verificável superior a 1,40 e EV positivo; mercados sem odds ficam em observação. A redução de 75% para 1% é feita em passos de 1 ponto percentual.</div>
-  <article className="match-card" style={{padding:14,marginBottom:12}}>
-   <div className="panel-head"><div><div className="eyebrow">AUDITORIA RETROSPETIVA DOS PERFIS</div><h3>Resultados por mercado e perfil de decisão</h3><p>Compara três regras de limiar aplicadas à mesma previsão base. São simulações retrospectivas de critérios, não três agentes independentes nem previsões autónomas.</p></div><span className="tag">{scorecards.length} PERFIS/MERCADO</span></div>
-   {scorecards.length===0?<p>Ainda não existem resultados históricos resolvidos por mercado. Os registos começam a formar-se à medida que os jogos terminam.</p>:<div className="agent-output">{scorecards.map(s=><div key={s.market+"-"+s.stance} style={{padding:"7px 0",borderTop:"1px solid var(--border, #2b3440)"}}><b>{s.market}</b> · regra {s.stance} · limiar {formatPct(s.threshold)}<p>{s.observations} seleções · {s.hitRate===null?"sem taxa de acerto":formatPct(s.hitRate)} de acerto · base do mercado: {s.baselineRate===null?"—":formatPct(s.baselineRate)} · diferença: {s.lift===null?"—":(s.lift>=0?"+":"")+formatPct(s.lift)}</p><p>Brier: {s.brier===null?"—":s.brier.toFixed(4)} · Log Loss: {s.logLoss===null?"—":s.logLoss.toFixed(4)} · limite inferior Wilson 95%: {s.wilsonLower===null?"—":formatPct(s.wilsonLower)}</p><p>Odds guardadas: {s.pricedObservations} · odd média: {s.averageOdds===null?"—":s.averageOdds.toFixed(2)} · ROI flat: {s.roi===null?"—":formatPct(s.roi)}</p><small>{s.roiEligible?"ROI com amostra mínima":s.pricedObservations?"ROI ainda sem 20 odds válidas":"Sem odds históricas capturadas"}</small><small>{s.status==="histórico validado"?"Histórico validado (limite inferior ≥50%)":s.status==="em avaliação"?"Amostra suficiente, mas ainda sem evidência robusta de vantagem":"Precisa de pelo menos 20 seleções resolvidas"}</small></div>)}</div>}
-   <div className="notice"><ShieldCheck size={16}/> ROI usa apenas odds registadas antes do jogo e stake fixa de uma unidade. Sem odds, não há estimativa de rentabilidade. Estes resultados não treinam nem alteram o modelo ou a decisão do juiz; perfis com limiares diferentes continuam a partilhar as mesmas probabilidades base.</div>
-  </article>
-  <div className="match-list">{verdicts.map(v=><article className="match-card" key={"debate-"+v.matchId} style={{padding:14}}>
-   <div className="match-row"><div className="match-teams"><b>{v.match}</b><small>{v.debates.length} mercados · {v.debates.length*3} especialistas</small></div><span className="tag">{v.decision.toUpperCase()}</span></div>
-   <p>{v.reason}</p>
-   {v.selection&&<p><b>Escolha do juiz:</b> {v.selection.market} · {formatPct(v.selection.probability)} · odd {v.selection.odds.toFixed(2)} · EV {formatPct(v.selection.expectedValue)} · limiar {formatPct(v.selection.threshold)}.</p>}
-   <details><summary>Ver debate completo dos especialistas</summary><div className="agent-output">{v.debates.map(d=><div key={d.market+"-"+d.judgeDecision} style={{padding:"9px 0",borderTop:"1px solid var(--border, #2b3440)"}}>
-    <b>{d.market}</b> · {formatPct(d.probability)} · {d.odds===null?"sem odds verificadas":"odd "+d.odds.toFixed(2)} · Juiz: {d.judgeDecision}
-    {d.agents.map(a=><p key={a.stance}><b>{a.name}</b> — {a.vote.toUpperCase()} · {a.argument}<br/><small>Interação: {a.challenge}</small></p>)}
-    <small>{d.judgeReason}</small>
-   </div>)}</div></details>
-  </article>)}</div>
- </div>;
-}
-function AgentMatchReports({matches,records}:{matches:MatchView[];records:ForecastRecord[]}) {
- const reports=runAgentsForBoard(matches);
- const leagueMarketMetrics=getLeagueMarketCalibrationMetrics(records,30);
- const degradationAlerts=getMarketDegradationAlerts(records,{windowSize:30,minimumSample:20});
- const recoveryStatuses=getMarketRecoveryStatuses(records,{windowSize:30,minimumSample:20});
- const supervised=reports.map(report=>({report,result:superviseForecast({match:report.match,forecast:report.probabilities,marketFair:report.market.fairHome!==null&&report.market.fairDraw!==null&&report.market.fairAway!==null?{home:report.market.fairHome,draw:report.market.fairDraw,away:report.market.fairAway}:null,dataQuality:report.dataQuality,marketMetrics:leagueMarketMetrics.filter(metric=>metric.league===report.league),degradedMarkets:[...new Set([...degradationAlerts.filter(alert=>alert.league===report.league&&alert.degraded).map(alert=>alert.market),...recoveryStatuses.filter(status=>status.league===report.league&&status.status==="recovering").map(status=>status.market)])]})}));
- if(!reports.length)return <div className="notice"><Activity size={16}/> Ainda não existem jogos por iniciar no dia selecionado. Quando o feed ESPN disponibilizar encontros, os módulos executam a análise automaticamente.</div>;
- return <div className="inner"><div className="panel-head"><div><div className="eyebrow">SUPERVISÃO INTELIGENTE · FASE 7</div><h2>Supervisor de prognósticos</h2><p>Valida previsões, compara a direção do modelo com o mercado e reduz a confiança quando faltam dados ou histórico.</p></div><span className="tag">{supervised.filter(x=>x.result.decision==="abster").length} ABSTENÇÕES</span></div><div className="match-list">{supervised.map(({report:r,result})=><article className="match-card" key={"supervisor-"+r.matchId} style={{padding:14}}><div className="match-row"><div className="match-teams"><b>{r.match}</b><small>{r.league} · Confiança {result.confidence}</small></div><span className="tag">{result.decision.toUpperCase()}</span></div><p>{result.reason}</p><small>Escolha do modelo: {result.modelPick??"indisponível"} · Mercado: {result.marketPick??"sem odds"}{result.disagreement?" · Divergência detetada":""}</small>{result.degradedMarkets.length>0&&<p style={{color:"var(--danger, #ef6b6b)"}}>Mercados temporariamente suspensos por degradação: {result.degradedMarkets.join(" · ")}.</p>}{result.reliableMarkets.length>0&&<p>Mercados com histórico fiável: {result.reliableMarkets.map(x=>x.market+" ("+x.observations+" jogos, Brier "+x.brier.toFixed(3)+")").join(" · ")}</p>}</article>)}</div><div className="notice"><ShieldCheck size={16}/> O supervisor não escolhe um “melhor modelo” entre modelos independentes porque esta versão só disponibiliza um motor Poisson/Dixon–Coles. As métricas históricas são usadas como controlo, não como treino automático.</div><MarketDebatePanel matches={matches} records={records}/><div className="inner"><div className="panel-head"><div><div className="eyebrow">ANÁLISE AUTOMÁTICA POR ENCONTRO</div><h2>Prognósticos do modelo</h2><p>Probabilidades 1X2 apenas com forma recente suficiente ou histórico confirmado elegível; o modelo histórico ajusta força dos adversários e recência.</p></div><span className="tag">{reports.length} JOGOS</span></div><div className="match-list">{reports.map(r=><article className="match-card" key={r.matchId} style={{padding:16}}><div className="match-row"><div className="match-teams"><b>{r.match}</b><small>{r.league} · {r.confidence==="moderada"?"Confiança moderada":"Confiança baixa"}</small></div><span className="tag">{r.decision.toUpperCase()}</span></div>{r.forecastAvailable&&r.probabilities&&r.topPick?<><div style={{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:10,marginTop:14}}><div><small>CASA</small><b>{pct(r.probabilities.home)}</b></div><div><small>EMPATE</small><b>{pct(r.probabilities.draw)}</b></div><div><small>FORA</small><b>{pct(r.probabilities.away)}</b></div></div><p style={{marginTop:12}}>Tendência: <b>{r.topPick.label}</b> ({pct(r.topPick.probability)}). Módulos executados: {r.activeModules}/14.</p></>:<p style={{marginTop:12}}>Prognóstico 1X2 indisponível: os dados de forma recentes não atingem o mínimo necessário. Módulos executados: {r.activeModules}/8.</p>}{r.market.bestEdge!==null&&r.market.bestSelection&&<p>Maior diferença face ao mercado sem margem: <b>{(r.market.bestEdge*100).toFixed(1)} p.p.</b> · {r.market.bestSelection}.</p>}{r.dataQuality.length>0&&<small style={{display:"block",opacity:.8}}>Limitações: {r.dataQuality.join(" · ")}.</small>}<details style={{marginTop:10}}><summary>Ver relatório dos agentes</summary><div className="agent-output">{r.findings.map(f=><p key={f.agent}><b>{f.agent}</b> · {f.status==="executed"?"Executado":f.status==="waiting"?"A aguardar":"Sem dados"} — {f.summary}</p>)}<hr/><b>Auditoria de coerência dos mercados</b><p>{r.marketAudit.status==="coherent"?"Mercados coerentes":r.marketAudit.status==="warning"?"Foram encontradas incoerências":"Auditoria indisponível"} · {r.marketAudit.checks} verificações</p>{r.marketAudit.issues.map(issue=><p key={issue}>{issue}</p>)}<b>Especialistas por mercado</b>{r.marketSpecialists.map(s=><div key={s.specialist} style={{padding:"8px 0",borderTop:"1px solid var(--border, #2b3440)"}}><b>{s.specialist}</b> · {s.status==="executed"?"Executado":"Bloqueado"}<p>{s.note}</p>{s.markets.length>0&&<div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(135px,1fr))",gap:6}}>{s.markets.map(m=><span key={m.name}>{m.name}: <b>{pct(m.probability)}</b></span>)}</div>}</div>)}</div></details></article>)}</div></div></div>;
-}
-function Agents({matches,opportunities,status,records}:{matches:MatchView[];opportunities:ValueRow[];status:string;records:ForecastRecord[]}){
- const [selectedPhase,setSelectedPhase]=useState("all");
- const [search,setSearch]=useState("");
- const live=matches.filter(m=>m.phase==="in").length;
- const filtered=AGENT_REGISTRY.filter(agent=>(selectedPhase==="all"||agent.phase===selectedPhase)&&(agent.name+" "+agent.family+" "+agent.responsibility).toLowerCase().includes(search.toLowerCase()));
- const reports=useMemo(()=>runAgentsForBoard(matches),[matches]);
- const activeCount=reports.reduce((sum,report)=>sum+report.activeModules,0);
- return <section className="panel">
-  <div className="panel-head"><div><div className="eyebrow">ARQUITETURA HIERÁRQUICA · INTELIGÊNCIA</div><h2>Rede de 120 agentes especializados</h2><p>8 supervisores de fase · 15 especialistas por fase · 8 famílias analíticas transversais.</p></div><span className="tag"><BrainCircuit size={13}/> {AGENT_REGISTRY.length} AGENTES</span></div>
-  <div className="metric-grid" style={{marginTop:18}}>
-   <Metric icon={BrainCircuit} label="Agentes catalogados" value={String(AGENT_REGISTRY.length)} change="15 em cada fase" tone="purple"/>
-   <Metric icon={Activity} label="Supervisores" value={String(AGENT_PHASES.length)} change="Um por fase" tone="blue"/>
-   <Metric icon={Zap} label="Jogos live observados" value={String(live)} change="Feed ESPN selecionado" tone="green"/>
-   <Metric icon={ShieldCheck} label="Execuções de módulos" value={String(activeCount)} change={`${reports.length} jogos pré-jogo analisados`} tone="blue"/>
-  </div>
-  <div className="notice"><ShieldCheck size={16}/> Execução real: os módulos de forma, golos, mercado, risco e especialistas por mercado são executados por jogo quando existem dados. Os restantes especialistas ficam em espera quando faltam escalações, lesões, tática ou estatísticas live. Os 120 continuam a ser o catálogo completo, não 120 processos autónomos.</div>
-  <AgentMatchReports matches={matches} records={records}/>
-  <div className="match-toolbar">
-   <div className="match-tabs">{AGENT_PHASES.map(phase=><button key={phase.id} className={"match-tab "+(selectedPhase===phase.id?"active":"")} onClick={()=>setSelectedPhase(phase.id)}>{phase.name}<span>{AGENT_REGISTRY.filter(a=>a.phase===phase.id).length}</span></button>)}<button className={"match-tab "+(selectedPhase==="all"?"active":"")} onClick={()=>setSelectedPhase("all")}>Todas<span>{AGENT_REGISTRY.length}</span></button></div>
-   <label className="league-filter"><span>PROCURAR ESPECIALISTA</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Ex.: xG, odds, lesões…"/></label>
-  </div>
-  {AGENT_PHASES.filter(phase=>selectedPhase==="all"||phase.id===selectedPhase).map(phase=>{
-   const group=filtered.filter(agent=>agent.phase===phase.id);
-   if(!group.length)return null;
-   return <div key={phase.id} className="inner">
-    <div className="panel-head"><div><div className="eyebrow">{phase.name.toUpperCase()}</div><h2>{phase.supervisor}</h2><p>{phase.description}</p></div><span className="tag">{group.length} ESPECIALISTAS</span></div>
-    <div className="agent-grid agent-grid-expanded">{group.map(agent=><article className="agent-card agent-card-rich" key={agent.id}>
-     <div className="agent-icon"><BrainCircuit size={18}/></div>
-     <div className="agent-card-title"><b>{agent.name}</b><span className="agent-ready">CATALOGADO</span></div>
-     <p>{agent.responsibility}</p>
-     <div className="agent-output"><b>{agent.family}</b><br/>{agent.method}<br/><small>Dados necessários: {agent.requires.join(", ")}</small></div>
-    </article>)}</div>
-   </div>;
-  })}
-  <div className="notice"><Database size={16}/> Monitorização atual: {matches.length} jogos no feed, {live} em direto, {opportunities.length} sinais matemáticos com odds disponíveis. Estado do feed: {status}. Um agente sem dados obrigatórios não emite prognóstico.</div>
- </section>
-}
-export default App;
-
-function SportsHub({dateOffset}:{dateOffset:number}){
- const [board,setBoard]=useState<MultiSportBoard|null>(null);
- const [loading,setLoading]=useState(true);
- const [refreshing,setRefreshing]=useState(false);
- const [filter,setFilter]=useState<"all"|"basketball"|"tennis"|"handball"|"futsal"|"cs2">("all");
- const refresh=async(force=false)=>{force?setRefreshing(true):setLoading(true);try{setBoard(await loadMultiSportBoard(dateOffset,force));}finally{setLoading(false);setRefreshing(false);}};
- useEffect(()=>{void refresh();const timer=window.setInterval(()=>void refresh(true),60000);return()=>window.clearInterval(timer);},[dateOffset]);
- const events=(board?.events??[]).filter(event=>filter==="all"||event.sport===filter);
- const labelDate=(value:string)=>{const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleString("pt-PT",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}):"Hora por confirmar";};
- const statusText=board?.status==="available"?"FEEDS ATIVOS":board?.status==="partial"?"FEED PARCIAL":board?.status==="empty"?"SEM EVENTOS":"SEM LIGAÇÃO";
- return <section className="panel multisport-panel">
-  <div className="panel-head"><div><div className="eyebrow">CENTRO MULTIDESPORTIVO</div><h2>Calendário de outras modalidades</h2><p>Resultados e jogos reais. Os feeds gratuitos têm limites próprios; não mostramos odds ou previsões sem dados suficientes.</p></div><button className="subtle-btn" onClick={()=>void refresh(true)} disabled={refreshing}>{refreshing?"A atualizar…":"Atualizar"}</button></div>
-  <div className="multisport-status"><span className={board?.status==="available"?"status-dot":"status-dot offline"}/><b>{loading?"A carregar calendários…":statusText}</b><span>{board?new Date(board.generatedAt).toLocaleTimeString("pt-PT",{hour:"2-digit",minute:"2-digit"}):""}</span></div>
-  <div className="multisport-filters">
-   <button className={filter==="all"?"active":""} onClick={()=>setFilter("all")}>Todas</button>
-   <button className={filter==="basketball"?"active":""} onClick={()=>setFilter("basketball")}>🏀 Basquetebol</button>
-   <button className={filter==="tennis"?"active":""} onClick={()=>setFilter("tennis")}>🎾 Ténis</button>
-   <button className={filter==="handball"?"active":""} onClick={()=>setFilter("handball")}>🤾 Andebol</button>
-   <button className={filter==="futsal"?"active":""} onClick={()=>setFilter("futsal")}>⚽ Futsal</button>
-   <button className={filter==="cs2"?"active":""} onClick={()=>setFilter("cs2")}>🎮 CS2</button>
-  </div>
-  {loading&&!board?<div className="empty-state">A consultar os calendários gratuitos…</div>:events.length===0?<div className="empty-state">{board?.failedCompetitions.some(x=>x.includes("chave gratuita"))?"Falta configurar uma ou mais chaves gratuitas no ambiente da Vercel.":"Não há jogos devolvidos pelos feeds para esta seleção/data."}</div>:<div className="multisport-list">{events.map(event=><MultiSportCard key={event.id} event={event} labelDate={labelDate}/>)}</div>}
-  {board&&board.failedCompetitions.length>0&&<div className="notice"><Database size={16}/> Fontes sem resposta ou por configurar: {board.failedCompetitions.join(" · ")}. Os restantes calendários continuam disponíveis.</div>}
-  <div className="multisport-coverage"><div className="eyebrow">FONTES E LIMITES GRATUITOS</div><div className="multisport-coverage-grid">{MULTI_SPORT_FEED_COVERAGE.map(item=><div className="multisport-coverage-item" key={item.sport}><div><b>{item.sport}</b><span className={item.status==="Ligado"?"coverage-on":"coverage-pending"}>{item.status}</span></div><p>{item.competitions.join(" · ")}</p></div>)}</div><p className="multisport-footnote">Basquetebol e ténis: ESPN pública não oficial. Andebol e futsal: SportsAPI, plano grátis (limite conservador de 100 pedidos/dia, cache de 6 horas para calendário e 30 minutos para jogos em direto). CS2: GGScore gratuito (3 pedidos/dia, cache de 12 horas); disponibiliza calendário, não rondas nem resultados em direto. As chaves ficam no servidor e nunca no navegador.</p></div>
- </section>;
-}
-function MultiSportCard({event,labelDate}:{event:MultiSportEvent;labelDate:(value:string)=>string}){
- const live=event.phase==="in",finished=event.phase==="post";
- return <article className={"multisport-event"+(live?" is-live":finished?" is-finished":"")}><div className="multisport-event-meta"><b>{event.competition}</b><span className={live?"live-label":finished?"finished-label":"scheduled-label"}>{live?"EM DIRETO":finished?"TERMINADO":event.detail||"AGENDADO"}</span><time>{labelDate(event.start)}</time></div><div className="multisport-contestants"><div><span>{event.home}</span><strong>{event.homeScore??"—"}</strong></div><div><span>{event.away}</span><strong>{event.awayScore??"—"}</strong></div></div></article>;
+  );
 }
