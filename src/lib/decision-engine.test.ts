@@ -111,3 +111,13 @@ test("allows fresh partial feeds but leaves no false blocked state", () => {
   assert.equal(scan.candidates.length, 1);
   assert.equal(scan.blockedReason, null);
 });
+
+test("blocks recommendations when the feed is empty", () => {
+  const scan = buildDecisionScan([match()], { now: Date.parse("2026-11-18T00:00:00Z"), feedStatus: "empty" });
+  assert.equal(scan.candidates.length, 0);
+  assert.match(scan.blockedReason ?? "", /sem jogos confirmados/);
+});
+
+test("rejects an invalid reference clock instead of silently scanning", () => {
+  assert.throws(() => buildDecisionScan([match()], { now: Number.NaN }), RangeError);
+});
