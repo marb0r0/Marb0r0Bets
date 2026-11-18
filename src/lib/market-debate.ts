@@ -100,12 +100,12 @@ function debateMarket(match:MatchView,market:MarketProbability,judgeThreshold:nu
 }
 export function runMarketDebate(match:MatchView):MatchMarketVerdict {
   const formEligible=match.formHome.replace(/[^WDL]/gi,"").length>=3&&match.formAway.replace(/[^WDL]/gi,"").length>=3;
-  const historyEligible=match.modelSource==="historical-strength"&&match.historicalMatches>=8;
+  const historyEligible=match.modelSource==="historical-strength"&&match.historicalMatches>=30&&(match.historicalHomeMatches??0)>=3&&(match.historicalAwayMatches??0)>=3;
   const distribution=[match.modelRaw.home,match.modelRaw.draw,match.modelRaw.away];
   const distributionValid=distribution.every(value=>Number.isFinite(value)&&value>=0&&value<=1)&&Math.abs(distribution.reduce((a,b)=>a+b,0)-1)<=.02;
-  const eligible=match.phase==="pre"&&Number.isFinite(Date.parse(match.kickoff))&&Date.parse(match.kickoff)>Date.now()&&(formEligible||historyEligible)&&distributionValid;
+  const eligible=match.phase==="pre"&&Number.isFinite(Date.parse(match.kickoff))&&Date.parse(match.kickoff)>Date.now()&&historyEligible&&distributionValid;
   const markets=(match.markets??[]).filter(m=>Number.isFinite(m.probability)&&m.probability>=0&&m.probability<=1);
-  if(!eligible)return {matchId:match.id,match:`${match.home} vs ${match.away}`,debates:markets.map(m=>debateMarket(match,m,.75,false)),selection:null,decision:"sem aposta",reason:match.phase!=="pre"?"Debate automático disponível apenas para pré-jogo; mercados live exigem probabilidades e odds live.":"O juiz suspendeu a decisão por falta de forma recente, histórico elegível ou distribuição 1X2 válida."};
+  if(!eligible)return {matchId:match.id,match:`${match.home} vs ${match.away}`,debates:markets.map(m=>debateMarket(match,m,.75,false)),selection:null,decision:"sem aposta",reason:match.phase!=="pre"?"Debate automático disponível apenas para pré-jogo; mercados live exigem probabilidades e odds live.":"O juiz suspendeu a decisão: exige pelo menos 30 jogos históricos confirmados, 3 jogos de cada equipa no histórico, e distribuição 1X2 válida. A forma recente isolada não autoriza uma recomendação."};
   let debates:MarketDebate[]=markets.map(m=>debateMarket(match,m,.75));
   let selected:MatchMarketVerdict["selection"]=null;
   for(let threshold=.75;threshold>=.009;threshold=Math.round((threshold-.01)*100)/100){
