@@ -54,6 +54,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const formAway=match.formAway.replace(/[^WDL]/gi,"").length;
  const hasForm=formHome>=3&&formAway>=3;
  const hasHistoricalStrength=match.modelSource==="historical-strength"&&match.historicalMatches>=8;
+ const marketAudit=auditMarkets(match.markets??[]);
  const hasUsableTeamData=hasForm||hasHistoricalStrength;
  const kickoffMs=Date.parse(match.kickoff);
  const validPreMatch=match.phase==="pre"&&Number.isFinite(kickoffMs)&&kickoffMs>Date.now();
@@ -83,7 +84,6 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const evaluated=fair&&probabilities?outcomes.map(o=>({...o,edge:o.probability-fair[o.key],ev:o.odds?o.probability*o.odds-1:null})).sort((a,b)=>b.edge-a.edge):[];
  const best=evaluated[0],value=Boolean(best&&best.edge>=0.03&&best.ev!==null&&best.ev>=0.02&&forecastAvailable);
  const marketSpecialists=specialistFindings(match,forecastAvailable);
- const marketAudit=auditMarkets(match.markets??[]);
  const findings:AgentFinding[]=[
   {agent:"Forma e contexto",status:hasUsableTeamData?"executed":"blocked",summary:hasHistoricalStrength?`Força ofensiva/defensiva ajustada à qualidade dos adversários e ao tempo, com ${match.historicalMatches} resultados confirmados anteriores da liga.`:hasForm?`Forma ESPN analisada: ${formHome} registos casa e ${formAway} fora.`:"Sem forma recente nem histórico confirmado suficiente."},
   {agent:"Modelo de golos",status:forecastAvailable?"executed":"blocked",summary:forecastAvailable?`Poisson/Dixon–Coles (${hasHistoricalStrength?"força histórica":"forma recente"}): ${pct(probabilities!.home)} casa, ${pct(probabilities!.draw)} empate, ${pct(probabilities!.away)} fora.`:"Sem dados suficientes para sustentar probabilidades."},
