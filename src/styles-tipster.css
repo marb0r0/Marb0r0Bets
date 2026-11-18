@@ -1,0 +1,98 @@
+/* Tipster mode — confidence grades & scanner enhancements */
+
+.panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.grade-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--line);
+}
+
+.grade-badge.grade-aplus {
+  background: rgba(184, 233, 148, 0.22);
+  border-color: rgba(184, 233, 148, 0.55);
+  color: var(--accent);
+}
+
+.grade-badge.grade-a {
+  background: rgba(126, 217, 155, 0.16);
+  border-color: rgba(126, 217, 155, 0.4);
+  color: var(--positive);
+}
+
+.grade-badge.grade-b {
+  background: rgba(232, 195, 116, 0.14);
+  border-color: rgba(232, 195, 116, 0.4);
+  color: var(--warning);
+}
+
+.grade-badge.grade-c {
+  background: rgba(239, 152, 152, 0.12);
+  border-color: rgba(239, 152, 152, 0.35);
+  color: var(--danger);
+}
+
+.grade-dist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 14px !important;
+  line-height: 1.4;
+}
+
+.row-grade-aplus {
+  background: rgba(184, 233, 148, 0.06);
+}
+
+.row-grade-a {
+  background: rgba(126, 217, 155, 0.04);
+}
+
+.row-grade-b {
+  background: rgba(232, 195, 116, 0.04);
+}
+
+.reasons-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: 220px;
+}
+
+.reason-tag {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--positive);
+  line-height: 1.3;
+}
+
+.caution-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--warning);
+  line-height: 1.3;
+}
+
+.tipster-notice {
+  border-color: rgba(184, 233, 148, 0.35);
+  background: rgba(184, 233, 148, 0.08);
+}
+
+.tipster-notice strong {
+  color: var(--accent);
+}
