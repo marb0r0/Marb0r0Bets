@@ -1,4 +1,11 @@
 import type { MatchView } from "./football.ts";
+import {
+  gradeOpportunity,
+  TIPSTER_STRICT,
+  TIPSTER_STANDARD,
+  type ConfidenceGrade,
+  type TipsterConfig,
+} from "./tipster-engine.ts";
 
 export type DecisionCandidate = {
   matchId: string;
@@ -15,6 +22,14 @@ export type DecisionCandidate = {
   threshold: number;
   modelBasis: "historical-strength" | "recent-form";
   historicalMatches: number;
+  /** Novo: grau de confiança tipster */
+  grade: ConfidenceGrade;
+  /** Novo: stake recomendado (% da banca) */
+  recommendedStakePct: number;
+  /** Novo: ação sugerida */
+  action: "apostar" | "stake_reduzido" | "observar" | "ignorar";
+  reasons: string[];
+  cautions: string[];
 };
 
 export type DecisionScan = {
@@ -24,6 +39,10 @@ export type DecisionScan = {
   missingOddsCount: number;
   invalidPriceCount: number;
   blockedReason: string | null;
+  /** Modo usado no scan */
+  mode: "tipster" | "standard";
+  /** Contagem por grau */
+  gradeCounts: Record<ConfidenceGrade, number>;
 };
 
 export type DecisionScanOptions = {
@@ -36,17 +55,29 @@ export type DecisionScanOptions = {
   feedStatus?: "available" | "partial" | "unavailable" | "empty";
   generatedAt?: string;
   maxDataAgeMs?: number;
+  /** Ativa filtros rigorosos de tipster (default: true) */
+  tipsterMode?: boolean;
+  /** Configuração tipster customizada */
+  tipsterConfig?: TipsterConfig;
+  /** Mapa liga → ROI histórico do mercado 1X2 (opcional) */
+  leagueRoiMap?: Record<string, { roi: number; sample: number }>;
+  /** Consenso de agentes por matchId (0–1) */
+  consensusMap?: Record<string, number>;
 };
 
 const isProbability = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1;
 const isOdds = (value: number) => Number.isFinite(value) && value > 1;
 
 export function buildDecisionScan(matches: MatchView[], options: DecisionScanOptions = {}): DecisionScan {
-  const minimumOdds = options.minimumOdds ?? 1.4;
-  const startingProbability = options.startingProbability ?? 75;
-  const minimumProbability = options.minimumProbability ?? 1;
-  const minimumEdge = options.minimumEdge ?? 0.03;
-  const minimumExpectedValue = options.minimumExpectedValue ?? 0.02;
+  const tipsterMode = options.tipsterMode !== false; // default true
+  const cfg = options.tipsterConfig ?? (tipsterMode ? TIPSTER_STRICT : TIPSTER_STANDARD);
+
+  const minimumOdds = options.minimumOdds ?? cfg.minOdds;
+  const maxOdds = cfg.maxOdds;
+  const startingProbability = options.startingProbability ?? Math.round(cfg.minProbability * 100 + 15);
+  const minimumProbability = options.minimumProbability ?? Math.round(cfg.minProbability * 100);
+  const minimumEdge = options.minimumEdge ?? cfg.minEdge;
+  const minimumExpectedValue = options.minimumExpectedValue ?? cfg.minExpectedValue;
   const now = options.now ?? Date.now();
   if (!Number.isFinite(now)) throw new RangeError("Relógio de referência inválido.");
   const maxDataAgeMs = options.maxDataAgeMs ?? 180_000;
@@ -67,11 +98,25 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
   if (!Number.isFinite(minimumEdge) || minimumEdge < 0) throw new RangeError("Edge mínimo inválido.");
   if (!Number.isFinite(minimumExpectedValue)) throw new RangeError("Valor esperado mínimo inválido.");
 
+  const emptyGrades: Record<ConfidenceGrade, number> = { "A+": 0, A: 0, B: 0, C: 0 };
+
   const preMatch = matches.filter(match => match.phase === "pre" && Number.isFinite(Date.parse(match.kickoff)) && Date.parse(match.kickoff) > now);
-  if (blockedReason) return { threshold: null, candidates: [], preMatchCount: preMatch.length, missingOddsCount: 0, invalidPriceCount: 0, blockedReason };
+  if (blockedReason) {
+    return {
+      threshold: null,
+      candidates: [],
+      preMatchCount: preMatch.length,
+      missingOddsCount: 0,
+      invalidPriceCount: 0,
+      blockedReason,
+      mode: tipsterMode ? "tipster" : "standard",
+      gradeCounts: emptyGrades,
+    };
+  }
+
   let missingOddsCount = 0;
   let invalidPriceCount = 0;
-  const priced: Omit<DecisionCandidate, "threshold">[] = [];
+  const priced: Array<Omit<DecisionCandidate, "threshold" | "grade" | "recommendedStakePct" | "action" | "reasons" | "cautions"> & { raw: true }> = [];
 
   for (const match of preMatch) {
     if (!match.odds) {
@@ -98,7 +143,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
     ];
 
     for (const option of optionsByMarket) {
-      if (!isOdds(option.odds) || option.odds <= minimumOdds || option.probability === undefined || !isProbability(option.probability)) continue;
+      if (!isOdds(option.odds) || option.odds <= minimumOdds || option.odds > maxOdds || option.probability === undefined || !isProbability(option.probability)) continue;
       const edge = option.probability - option.fair;
       const expectedValue = option.probability * option.odds - 1;
       if (edge < minimumEdge || expectedValue < minimumExpectedValue) continue;
@@ -115,7 +160,8 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         edge,
         expectedValue,
         modelBasis: match.modelSource,
-        historicalMatches: match.historicalMatches
+        historicalMatches: match.historicalMatches,
+        raw: true,
       });
     }
   }
@@ -127,28 +173,94 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
     if (!eligible.length) continue;
 
     // One selection per fixture: avoid presenting correlated alternatives as separate opportunities.
-    const selected: Omit<DecisionCandidate, "threshold">[] = [];
+    const selected: DecisionCandidate[] = [];
     const usedMatches = new Set<string>();
+    const gradeCounts: Record<ConfidenceGrade, number> = { "A+": 0, A: 0, B: 0, C: 0 };
+
     for (const candidate of eligible) {
       if (usedMatches.has(candidate.matchId)) continue;
       usedMatches.add(candidate.matchId);
-      selected.push(candidate);
+
+      const leagueInfo = options.leagueRoiMap?.[candidate.league];
+      const consensus = options.consensusMap?.[candidate.matchId] ?? null;
+
+      const graded = gradeOpportunity({
+        probability: candidate.probability,
+        odds: candidate.odds,
+        edge: candidate.edge,
+        expectedValue: candidate.expectedValue,
+        consensusPct: consensus,
+        historicalMatches: candidate.historicalMatches,
+        leagueRoi: leagueInfo?.roi ?? null,
+        leagueSample: leagueInfo?.sample ?? null,
+        modelBasis: candidate.modelBasis,
+        config: cfg,
+      });
+
+      // Em modo tipster só mostramos A+, A e (opcionalmente) B
+      if (tipsterMode && graded.grade === "C") continue;
+
+      gradeCounts[graded.grade]++;
+
+      selected.push({
+        matchId: candidate.matchId,
+        match: candidate.match,
+        league: candidate.league,
+        kickoff: candidate.kickoff,
+        market: candidate.market,
+        selection: candidate.selection,
+        probability: candidate.probability,
+        odds: candidate.odds,
+        fairMarketProbability: candidate.fairMarketProbability,
+        edge: candidate.edge,
+        expectedValue: candidate.expectedValue,
+        threshold,
+        modelBasis: candidate.modelBasis,
+        historicalMatches: candidate.historicalMatches,
+        grade: graded.grade,
+        recommendedStakePct: graded.stakePct,
+        action: graded.action,
+        reasons: graded.reasons,
+        cautions: graded.cautions,
+      });
     }
+
+    // Ordenar por grau e depois por EV
+    const gradeOrder: Record<ConfidenceGrade, number> = { "A+": 0, A: 1, B: 2, C: 3 };
+    selected.sort(
+      (a, b) =>
+        gradeOrder[a.grade] - gradeOrder[b.grade] ||
+        b.expectedValue - a.expectedValue ||
+        b.edge - a.edge
+    );
+
     return {
       threshold,
-      candidates: selected.map(candidate => ({ ...candidate, threshold })),
+      candidates: selected,
       preMatchCount: preMatch.length,
       missingOddsCount,
       invalidPriceCount,
-      blockedReason: null
+      blockedReason: null,
+      mode: tipsterMode ? "tipster" : "standard",
+      gradeCounts,
     };
   }
 
-  return { threshold: null, candidates: [], preMatchCount: preMatch.length, missingOddsCount, invalidPriceCount, blockedReason: null };
+  return {
+    threshold: null,
+    candidates: [],
+    preMatchCount: preMatch.length,
+    missingOddsCount,
+    invalidPriceCount,
+    blockedReason: null,
+    mode: tipsterMode ? "tipster" : "standard",
+    gradeCounts: emptyGrades,
+  };
 }
 
 export type HistoricalMarketRecord = {
   markets?: Record<string, { probability: number; outcome?: boolean; odds?: number }>;
+  league?: string;
 };
 
 export type HistoricalMarketPerformance = {
@@ -207,7 +319,6 @@ export function calculateHistoricalMarketPerformance(
   });
 }
 
-
 export type HistoricalLeagueMarketPerformance = HistoricalMarketPerformance & {
   league: string;
 };
@@ -239,4 +350,30 @@ export function calculateHistoricalLeagueMarketPerformance(
   ).sort((a, b) =>
     b.observations - a.observations || a.league.localeCompare(b.league) || a.market.localeCompare(b.market)
   );
+}
+
+/**
+ * Constrói mapa liga → melhor ROI 1X2 para uso no filtro tipster.
+ */
+export function buildLeagueRoiMap(
+  records: Array<HistoricalMarketRecord & { league?: string }>,
+  minimumProbability = 0.55,
+  minimumOdds = 1.5,
+  minimumSample = 20
+): Record<string, { roi: number; sample: number }> {
+  const perLeague = calculateHistoricalLeagueMarketPerformance(
+    records,
+    minimumProbability,
+    minimumOdds,
+    minimumSample
+  );
+  const map: Record<string, { roi: number; sample: number }> = {};
+  for (const row of perLeague) {
+    if (row.roi === null) continue;
+    const current = map[row.league];
+    if (!current || row.observations > current.sample) {
+      map[row.league] = { roi: row.roi, sample: row.observations };
+    }
+  }
+  return map;
 }
