@@ -82,7 +82,7 @@ export function runMatchAgents(match:MatchView):MatchAgentReport {
  const confidenceEvidence=forecastAvailable&&hasHistoricalStrength&&match.historicalMatches>=30&&formHome>=3&&formAway>=3&&Boolean(fair)&&marketAudit.status==="coherent";
  if(forecastAvailable&&!confidenceEvidence)dataQuality.push("Confiança limitada: só será moderada com pelo menos 30 jogos históricos confirmados, forma mínima, odds completas plausíveis e mercados coerentes.");
  const evaluated=fair&&probabilities?outcomes.map(o=>({...o,edge:o.probability-fair[o.key],ev:o.odds?o.probability*o.odds-1:null})).sort((a,b)=>b.edge-a.edge):[];
- const best=evaluated[0],value=Boolean(best&&best.edge>=0.03&&best.ev!==null&&best.ev>=0.02&&forecastAvailable);
+ const best=evaluated[0],value=Boolean(best&&best.edge>=0.03&&best.ev!==null&&best.ev>=0.02&&confidenceEvidence);
  const marketSpecialists=specialistFindings(match,forecastAvailable);
  const findings:AgentFinding[]=[
   {agent:"Forma e contexto",status:hasUsableTeamData?"executed":"blocked",summary:hasHistoricalStrength?`Força ofensiva/defensiva ajustada à qualidade dos adversários e ao tempo, com ${match.historicalMatches} resultados confirmados anteriores da liga.`:hasForm?`Forma ESPN analisada: ${formHome} registos casa e ${formAway} fora.`:"Sem forma recente nem histórico confirmado suficiente."},
