@@ -36,6 +36,10 @@ function GradeBadge({ grade }: { grade: ConfidenceGrade }) {
   return <span className={`grade-badge grade-${grade.replace("+", "plus").toLowerCase()}`}>{grade}</span>;
 }
 
+function scanKey(matches: MatchView[], tipsterMode: boolean, onlyAPlus: boolean): string {
+  return `${matches.length}:${tipsterMode}:${onlyAPlus}`;
+}
+
 export default function DecisionScanner({
   matches,
   records,
@@ -67,7 +71,13 @@ export default function DecisionScanner({
   );
 
   const ruled = useMemo(() => {
-    if (!tipsterMode || !discipline) return scan.candidates.map((c) => ({ ...c, ruleDecision: null as null, recommendedStakePct: c.recommendedStakePct }));
+    if (!tipsterMode || !discipline) {
+      return scan.candidates.map((c) => ({
+        ...c,
+        ruleDecision: null as null,
+        recommendedStakePct: c.recommendedStakePct,
+      }));
+    }
     return applyTipsterRulesToCandidates(
       scan.candidates.map((c) => ({
         ...c,
@@ -108,9 +118,7 @@ export default function DecisionScanner({
         kickoff: item.kickoff,
       });
       const match = matches.find((m) => m.id === item.matchId);
-      if (match?.odds) {
-        captureEntryOdds(window.localStorage, match.id, match.odds, "scanner");
-      }
+      if (match?.odds) captureEntryOdds(window.localStorage, match.id, match.odds, "scanner");
       const after = window.localStorage.getItem("marb0ro-bets:tip-journal:v1");
       if (before !== after) added++;
     }
@@ -174,18 +182,10 @@ export default function DecisionScanner({
           </p>
         </div>
         <div className="panel-actions">
-          <button type="button" className={tipsterMode ? "primary-btn" : "secondary-btn"} onClick={() => setTipsterMode(true)}>
-            Tipster
-          </button>
-          <button type="button" className={!tipsterMode ? "primary-btn" : "secondary-btn"} onClick={() => setTipsterMode(false)}>
-            Standard
-          </button>
+          <button type="button" className={tipsterMode ? "primary-btn" : "secondary-btn"} onClick={() => setTipsterMode(true)}>Tipster</button>
+          <button type="button" className={!tipsterMode ? "primary-btn" : "secondary-btn"} onClick={() => setTipsterMode(false)}>Standard</button>
           {tipsterMode && (
-            <button
-              type="button"
-              className={onlyAPlus ? "primary-btn" : "secondary-btn"}
-              onClick={() => setOnlyAPlus((v) => !v)}
-            >
+            <button type="button" className={onlyAPlus ? "primary-btn" : "secondary-btn"} onClick={() => setOnlyAPlus((v) => !v)}>
               {onlyAPlus ? "Só A+" : "A+/A/B"}
             </button>
           )}
@@ -198,52 +198,23 @@ export default function DecisionScanner({
       </div>
 
       <div className="kpi-grid">
-        <div className="kpi-card">
-          <div className="kpi-head"><span>Limiar</span><Target size={17} /></div>
-          <strong>{scan.threshold === null ? "—" : `${scan.threshold}%`}</strong>
-          <small>Probabilidade mínima</small>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-head"><span>Após regras</span><Activity size={17} /></div>
-          <strong>{ruled.length}</strong>
-          <small>{actionable.length} acionáveis · scan {scan.candidates.length}</small>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-head"><span>EV médio</span><TrendingUp size={17} /></div>
-          <strong>{averageExpectedValue === null ? "—" : percent(averageExpectedValue)}</strong>
-          <small>Pós-calibração</small>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-head"><span>Graus</span><Award size={17} /></div>
+        <div className="kpi-card"><div className="kpi-head"><span>Limiar</span><Target size={17} /></div><strong>{scan.threshold === null ? "—" : `${scan.threshold}%`}</strong><small>Probabilidade mínima</small></div>
+        <div className="kpi-card"><div className="kpi-head"><span>Após regras</span><Activity size={17} /></div><strong>{ruled.length}</strong><small>{actionable.length} acionáveis · scan {scan.candidates.length}</small></div>
+        <div className="kpi-card"><div className="kpi-head"><span>EV médio</span><TrendingUp size={17} /></div><strong>{averageExpectedValue === null ? "—" : percent(averageExpectedValue)}</strong><small>Pós-calibração</small></div>
+        <div className="kpi-card"><div className="kpi-head"><span>Graus</span><Award size={17} /></div>
           <strong className="grade-dist">
             <span className="grade-badge grade-aplus">A+ {ruled.filter((c) => c.grade === "A+").length}</span>{" "}
             <span className="grade-badge grade-a">A {ruled.filter((c) => c.grade === "A").length}</span>{" "}
             <span className="grade-badge grade-b">B {ruled.filter((c) => c.grade === "B").length}</span>
-          </strong>
-          <small>Após disciplina</small>
+          </strong><small>Após disciplina</small>
         </div>
       </div>
 
       {paused && discipline?.pauseReason && (
-        <div className="notice-box error" role="alert">
-          <ShieldCheck size={16} />
-          <span><strong>Pausa disciplinar:</strong> {discipline.pauseReason}</span>
-        </div>
+        <div className="notice-box error" role="alert"><ShieldCheck size={16} /><span><strong>Pausa disciplinar:</strong> {discipline.pauseReason}</span></div>
       )}
-
-      {journalMsg && (
-        <div className="notice-box success" role="status">
-          <BookPlus size={16} />
-          <span>{journalMsg}</span>
-        </div>
-      )}
-
-      {scan.blockedReason && (
-        <div className="notice-box error" role="alert">
-          <ShieldCheck size={16} />
-          <span>{scan.blockedReason}</span>
-        </div>
-      )}
+      {journalMsg && (<div className="notice-box success" role="status"><BookPlus size={16} /><span>{journalMsg}</span></div>)}
+      {scan.blockedReason && (<div className="notice-box error" role="alert"><ShieldCheck size={16} /><span>{scan.blockedReason}</span></div>)}
 
       {lineAlerts.length > 0 && (
         <div className="stack-md">
@@ -257,80 +228,29 @@ export default function DecisionScanner({
       )}
 
       <div>
-        <div className="subpanel-head">
-          <div>
-            <h3>Seleções (regras aplicadas)</h3>
-            <p>Checklist, transparência e stake ajustado por correlação / sweet spot.</p>
-          </div>
-        </div>
+        <div className="subpanel-head"><div><h3>Seleções (regras aplicadas)</h3><p>Checklist, transparência e stake ajustado.</p></div></div>
         {!ruled.length ? (
-          <div className="empty-box">
-            {scan.blockedReason ??
-              (paused
-                ? "Pausa disciplinar — sem novas tips."
-                : tipsterMode
-                  ? "Nada passou qualidade + regras. Isso é positivo para o ROI."
-                  : "Sem jogos nos filtros standard.")}
-          </div>
+          <div className="empty-box">{scan.blockedReason ?? (paused ? "Pausa disciplinar — sem novas tips." : tipsterMode ? "Nada passou qualidade + regras." : "Sem jogos nos filtros standard.")}</div>
         ) : (
           <div className="table-wrap">
             <table>
-              <thead>
-                <tr>
-                  <th>Grau</th>
-                  <th>Jogo</th>
-                  <th>Mercado</th>
-                  <th>Prob.</th>
-                  <th>Odd</th>
-                  <th>Edge</th>
-                  <th>Stake</th>
-                  <th>T</th>
-                  <th>Motivos</th>
-                </tr>
-              </thead>
+              <thead><tr><th>Grau</th><th>Jogo</th><th>Mercado</th><th>Prob.</th><th>Odd</th><th>Edge</th><th>Stake</th><th>T</th><th>Motivos</th></tr></thead>
               <tbody>
                 {ruled.map((item) => {
-                  const rd = (item as { ruleDecision?: { transparencyScore?: number; reasons?: string[]; cautions?: string[]; checklist?: Array<{ id: string; label: string; ok: boolean }> } }).ruleDecision;
+                  const rd = (item as { ruleDecision?: { transparencyScore?: number; reasons?: string[]; cautions?: string[] } }).ruleDecision;
                   return (
                     <tr key={item.matchId} className={`row-grade-${item.grade.replace("+", "plus").toLowerCase()}`}>
-                      <td>
-                        <GradeBadge grade={item.grade} />
-                        <small>{gradeLabel(item.grade).split("·")[1]?.trim()}</small>
-                      </td>
-                      <td>
-                        <strong>{item.match}</strong>
-                        <small>
-                          {item.league} ·{" "}
-                          {new Date(item.kickoff).toLocaleString("pt-PT", {
-                            day: "2-digit",
-                            month: "short",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </small>
-                      </td>
-                      <td>
-                        {marketName(item.market)}
-                        <small>{item.selection}</small>
-                      </td>
+                      <td><GradeBadge grade={item.grade} /><small>{gradeLabel(item.grade).split("·")[1]?.trim()}</small></td>
+                      <td><strong>{item.match}</strong><small>{item.league} · {new Date(item.kickoff).toLocaleString("pt-PT", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</small></td>
+                      <td>{marketName(item.market)}<small>{item.selection}</small></td>
                       <td className="mono-num">{percent(item.probability)}</td>
                       <td className="mono-num">{item.odds.toFixed(2)}</td>
-                      <td className="mono-num text-positive">
-                        <strong>+{percent(item.edge)}</strong>
-                      </td>
-                      <td className="mono-num">
-                        {item.recommendedStakePct > 0 ? (item.recommendedStakePct * 100).toFixed(2) + "%" : "—"}
-                      </td>
+                      <td className="mono-num text-positive"><strong>+{percent(item.edge)}</strong></td>
+                      <td className="mono-num">{item.recommendedStakePct > 0 ? (item.recommendedStakePct * 100).toFixed(2) + "%" : "—"}</td>
                       <td className="mono-num">{rd?.transparencyScore ?? "—"}</td>
                       <td className="reasons-cell">
-                        {[...item.reasons, ...(rd?.reasons ?? [])].slice(0, 2).map((r) => (
-                          <small key={r} className="reason-tag">{r}</small>
-                        ))}
-                        {[...item.cautions, ...(rd?.cautions ?? [])].slice(0, 1).map((c) => (
-                          <small key={c} className="caution-tag">
-                            <AlertTriangle size={11} /> {c}
-                          </small>
-                        ))}
+                        {[...item.reasons, ...(rd?.reasons ?? [])].slice(0, 2).map((r) => (<small key={r} className="reason-tag">{r}</small>))}
+                        {[...item.cautions, ...(rd?.cautions ?? [])].slice(0, 1).map((c) => (<small key={c} className="caution-tag"><AlertTriangle size={11} /> {c}</small>))}
                       </td>
                     </tr>
                   );
@@ -344,16 +264,14 @@ export default function DecisionScanner({
       {ruled[0] && (ruled[0] as { ruleDecision?: { checklist?: Array<{ id: string; label: string; ok: boolean }> } }).ruleDecision?.checklist && (
         <div>
           <div className="subpanel-head">
-            <div_div>
+            <div>
               <h3>Checklist (1.ª seleção)</h3>
               <p>Pré-aposta automática da melhor oportunidade listada.</p>
             </div>
           </div>
           <ul className="stack-md">
             {(ruled[0] as { ruleDecision: { checklist: Array<{ id: string; label: string; ok: boolean }> } }).ruleDecision.checklist.map((item) => (
-              <li key={item.id} className={item.ok ? "text-positive" : "text-danger"}>
-                {item.ok ? "✓" : "✗"} {item.label}
-              </li>
+              <li key={item.id} className={item.ok ? "text-positive" : "text-danger"}>{item.ok ? "✓" : "✗"} {item.label}</li>
             ))}
           </ul>
         </div>
@@ -363,11 +281,7 @@ export default function DecisionScanner({
         <div className="subpanel-head"><div><h3>Histórico por mercado</h3></div></div>
         <div className="table-wrap">
           <table>
-            <thead>
-              <tr>
-                <th>Mercado</th><th>Amostra</th><th>Acerto</th><th>Wilson</th><th>ROI</th>
-              </tr>
-            </thead>
+            <thead><tr><th>Mercado</th><th>Amostra</th><th>Acerto</th><th>Wilson</th><th>ROI</th></tr></thead>
             <tbody>
               {history.map((row) => (
                 <tr key={row.market}>
@@ -388,9 +302,7 @@ export default function DecisionScanner({
           <div className="subpanel-head"><div><h3>ROI por liga (ban se ≤ −5% e n≥30)</h3></div></div>
           <div className="table-wrap">
             <table>
-              <thead>
-                <tr><th>Liga</th><th>Mercado</th><th>n</th><th>ROI</th></tr>
-              </thead>
+              <thead><tr><th>Liga</th><th>Mercado</th><th>n</th><th>ROI</th></tr></thead>
               <tbody>
                 {leagueHistory.slice(0, 20).map((row) => (
                   <tr key={`${row.league}:${row.market}`}>
@@ -408,15 +320,8 @@ export default function DecisionScanner({
 
       <div className="notice-box">
         <ShieldCheck size={16} />
-        <span>
-          Pipeline: modelo → shrinkage → edge gate → graus → regras de disciplina → diário + snapshot de odd.
-          Objetivo: ROI e CLV, não volume.
-        </span>
+        <span>Pipeline: modelo → shrinkage → edge gate → graus → regras → diário + snapshot de odd. Objetivo: ROI e CLV.</span>
       </div>
     </section>
   );
-}
-
-function scanKey(matches: MatchView[], tipsterMode: boolean, onlyAPlus: boolean): string {
-  return `${matches.length}:${tipsterMode}:${onlyAPlus}`;
 }
