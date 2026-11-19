@@ -1,7 +1,8 @@
-/** Gestão de banca rígida para modo tipster */
+/** Gestão de banca rígida para modo tipster (+ sync com bet-ledger) */
 
 import { TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
 import { pauseForDrawdown } from "./tipster-rules.ts";
+import { recordBet, settleBet, attachClosingOdds } from "./bet-ledger.ts";
 
 export const BANKROLL_KEY = "marb0ro-bets:bankroll:v1";
 export const BANKROLL_BETS_KEY = "marb0ro-bets:bankroll-bets:v1";
@@ -29,6 +30,9 @@ export type BankrollBet = {
   placedAt: string;
   status: "open" | "won" | "lost" | "void";
   pnl?: number;
+  league?: string;
+  probability?: number;
+  kickoff?: string;
 };
 
 export interface SimpleStorage {
@@ -153,6 +157,53 @@ function saveBankrollBets(storage: SimpleStorage, bets: BankrollBet[]): Bankroll
   return next;
 }
 
+function syncLedgerPlace(
+  storage: SimpleStorage,
+  bet: BankrollBet,
+  league: string,
+  probability: number,
+  kickoff: string
+): void {
+  try {
+    recordBet(storage, {
+      id: bet.id,
+      matchId: bet.matchId,
+      match: bet.match,
+      league: league || "—",
+      market: bet.market,
+      selection: bet.selection,
+      capturedAt: bet.placedAt,
+      kickoff: kickoff || bet.placedAt,
+      probability: Number.isFinite(probability) ? Math.max(0.01, Math.min(0.99, probability)) : 0.55,
+      odds: bet.odds,
+      stake: bet.stake,
+      grade: bet.grade === "A+" || bet.grade === "A" || bet.grade === "B" || bet.grade === "C" ? bet.grade : undefined,
+    });
+  } catch {
+    /* ledger opcional */
+  }
+}
+
+function syncLedgerSettle(
+  storage: SimpleStorage,
+  betId: string,
+  outcome: "won" | "lost" | "void",
+  closingOdds?: number
+): void {
+  try {
+    if (closingOdds && closingOdds > 1) {
+      try {
+        attachClosingOdds(storage, betId, closingOdds);
+      } catch {
+        /* */
+      }
+    }
+    settleBet(storage, betId, outcome);
+  } catch {
+    /* já liquidado ou ausente */
+  }
+}
+
 export type PlaceTipStakeInput = {
   tipId?: string;
   matchId: string;
@@ -162,6 +213,9 @@ export type PlaceTipStakeInput = {
   odds: number;
   stakePct: number;
   grade?: string;
+  league?: string;
+  probability?: number;
+  kickoff?: string;
 };
 
 export type PlaceTipStakeResult =
@@ -204,9 +258,19 @@ export function placeTipStake(
     grade: input.grade,
     placedAt: new Date().toISOString(),
     status: "open",
+    league: input.league,
+    probability: input.probability,
+    kickoff: input.kickoff,
   };
   const nextSnap = registerStake(storage, stake);
   saveBankrollBets(storage, [...existing, bet]);
+  syncLedgerPlace(
+    storage,
+    bet,
+    input.league ?? "—",
+    input.probability ?? 0.55,
+    input.kickoff ?? bet.placedAt
+  );
   return {
     ok: true,
     stake,
@@ -219,7 +283,8 @@ export function placeTipStake(
 export function settleBankrollBet(
   storage: SimpleStorage,
   betId: string,
-  outcome: "won" | "lost" | "void"
+  outcome: "won" | "lost" | "void",
+  closingOdds?: number
 ): BankrollSnapshot {
   const bets = loadBankrollBets(storage);
   let pnl = 0;
@@ -236,18 +301,21 @@ export function settleBankrollBet(
   });
   if (!found) return loadBankroll(storage);
   saveBankrollBets(storage, next);
-  return releaseStake(storage, stake, pnl);
+  const snap = releaseStake(storage, stake, pnl);
+  syncLedgerSettle(storage, betId, outcome, closingOdds);
+  return snap;
 }
 
 export function settleBankrollBetByTipId(
   storage: SimpleStorage,
   tipId: string,
-  outcome: "won" | "lost" | "void"
+  outcome: "won" | "lost" | "void",
+  closingOdds?: number
 ): BankrollSnapshot | null {
   const bets = loadBankrollBets(storage);
   const open = bets.find((b) => b.status === "open" && (b.tipId === tipId || b.id === tipId));
   if (!open) return null;
-  return settleBankrollBet(storage, open.id, outcome);
+  return settleBankrollBet(storage, open.id, outcome, closingOdds);
 }
 
 export type ExposureStatus = {

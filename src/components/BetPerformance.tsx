@@ -14,6 +14,7 @@ import {
 } from "../lib/bet-ledger";
 import BankrollPanel from "./BankrollPanel";
 import TipJournalPanel from "./TipJournalPanel";
+import AgentBrierPanel from "./AgentBrierPanel";
 
 const euro = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
 const dateTimeLocal = () => {
@@ -175,13 +176,16 @@ export default function BetPerformance() {
     <div className="stack-lg">
       <BankrollPanel />
       <TipJournalPanel />
+      <AgentBrierPanel />
 
       <section className="panel stack-lg">
         <div className="panel-head">
           <div>
             <span className="eyebrow">Controlo pessoal · Histórico local</span>
             <h2>Desempenho das apostas</h2>
-            <p>Regista apostas realizadas. CLV aparece quando preenches closing odds no ledger.</p>
+            <p>
+              Stakes do scanner tipster sincronizam aqui automaticamente. CLV quando há closing odds.
+            </p>
           </div>
           <span className="status-text">{metrics.total} registos</span>
         </div>
