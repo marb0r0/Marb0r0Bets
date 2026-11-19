@@ -7,12 +7,11 @@ import {
   adaptiveModelMarketBlend,
   normalizeTriple,
   totalVariation,
+  reliabilityFromScore,
   type ProbabilityTriple,
   type BlendResult,
 } from "./agent-quality.ts";
 import { loadTipJournal, type TipJournalEntry } from "./tip-journal.ts";
-import { loadFamilyStats, type FamilyStat } from "./agent-family-stats.ts";
-import { reliabilityFromScore } from "./agent-quality.ts";
 
 export interface SimpleStorage {
   getItem(key: string): string | null;
@@ -21,27 +20,19 @@ export interface SimpleStorage {
 
 const clamp01 = (x: number) => (Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0);
 
-// ─── 1. Holdout temporal por família ─────────────────────────────────────────
-
 export const HOLDOUT_META_KEY = "marb0ro-bets:family-holdout-meta:v1";
 
-/** Usa só settles com capturedAt > cutoff para pesos (evita overfit). */
 export function buildHoldoutFamilyReliability(
   storage: SimpleStorage,
-  {
-    holdoutDays = 14,
-    now = Date.now(),
-  }: { holdoutDays?: number; now?: number } = {}
+  { holdoutDays = 14, now = Date.now() }: { holdoutDays?: number; now?: number } = {}
 ): Record<string, number> {
   const cutoff = now - holdoutDays * 86400_000;
   const journal = loadTipJournal(storage);
   const byFam: Record<string, { n: number; hits: number; brier: number }> = {};
-
   for (const tip of journal) {
     if (tip.outcome !== "won" && tip.outcome !== "lost") continue;
     const t = Date.parse(tip.capturedAt);
-    if (!Number.isFinite(t) || t > cutoff) continue; // só passado relativamente ao cutoff = treino
-    // Holdout puro: pesos calculados em tips antigas; avaliação futura usa este mapa
+    if (!Number.isFinite(t) || t > cutoff) continue;
     const fams = tip.agentFamilies?.length ? tip.agentFamilies : ["geral"];
     const y = tip.outcome === "won" ? 1 : 0;
     const p = clamp01(tip.probability);
@@ -54,7 +45,6 @@ export function buildHoldoutFamilyReliability(
       byFam[k] = prev;
     }
   }
-
   const map: Record<string, number> = {};
   for (const [fam, s] of Object.entries(byFam)) {
     map[fam] = reliabilityFromScore({
@@ -74,22 +64,11 @@ export function buildHoldoutFamilyReliability(
   return map;
 }
 
-// ─── 2. Calibração tipo Platt por liga×mercado ────────────────────────────────
-
 export const CALIBRATION_KEY = "marb0ro-bets:league-market-calibration:v1";
 
-export type CalibrationBin = {
-  n: number;
-  sumP: number;
-  sumY: number;
-};
-
+export type CalibrationBin = { n: number; sumP: number; sumY: number };
 export type LeagueMarketCalibration = {
-  /** chave league|market */
-  [key: string]: {
-    bins: CalibrationBin[]; // 10 bins 0-0.1 ... 0.9-1
-    updatedAt: string;
-  };
+  [key: string]: { bins: CalibrationBin[]; updatedAt: string };
 };
 
 function binIndex(p: number): number {
@@ -128,7 +107,6 @@ export function updateCalibrationFromJournal(storage: SimpleStorage): LeagueMark
   return cal;
 }
 
-/** Mapeia prob modelo → prob calibrada (média empírica do bin; fallback identidade). */
 export function calibrateProbability(
   storage: SimpleStorage,
   league: string,
@@ -142,7 +120,6 @@ export function calibrateProbability(
   const bi = binIndex(rawProb);
   const b = entry.bins[bi];
   if (b.n < 8) {
-    // suavizar com vizinhos
     let n = b.n;
     let y = b.sumY;
     if (bi > 0) {
@@ -155,15 +132,17 @@ export function calibrateProbability(
     }
     if (n < 8) return { probability: clamp01(rawProb), note: `Calibração frágil (n=${n}).` };
     const emp = y / n;
-    const blended = 0.55 * clamp01(rawProb) + 0.45 * emp;
-    return { probability: blended, note: `Calibrado (suave) liga×mercado n=${n}.` };
+    return {
+      probability: 0.55 * clamp01(rawProb) + 0.45 * emp,
+      note: `Calibrado (suave) liga×mercado n=${n}.`,
+    };
   }
   const emp = b.sumY / b.n;
-  const blended = 0.4 * clamp01(rawProb) + 0.6 * emp;
-  return { probability: blended, note: `Calibrado liga×mercado n=${b.n}.` };
+  return {
+    probability: 0.4 * clamp01(rawProb) + 0.6 * emp,
+    note: `Calibrado liga×mercado n=${b.n}.`,
+  };
 }
-
-// ─── 3. Blend modelo↔mercado por CLV histórico da liga ───────────────────────
 
 export function leagueClvBias(storage: SimpleStorage, league: string): number {
   const journal = loadTipJournal(storage);
@@ -174,7 +153,6 @@ export function leagueClvBias(storage: SimpleStorage, league: string): number {
   return rows.reduce((s, t) => s + (t.clv as number), 0) / rows.length;
 }
 
-/** Se CLV da liga é negativo, reduz peso do modelo. */
 export function clvAwareModelMarketBlend(
   model: ProbabilityTriple,
   market: ProbabilityTriple | null,
@@ -185,7 +163,6 @@ export function clvAwareModelMarketBlend(
   const base = adaptiveModelMarketBlend(model, market, { historicalMatches });
   if (!storage || !market) return base;
   const clv = leagueClvBias(storage, league);
-  // clv < 0 → modelo a perder para o mercado → cortar modelWeight
   let modelW = base.modelWeight;
   if (clv < -0.02) modelW *= 0.7;
   else if (clv < 0) modelW *= 0.85;
@@ -206,8 +183,6 @@ export function clvAwareModelMarketBlend(
     note: `${base.note} CLV liga ${(clv * 100).toFixed(1)}% → modelo ${(modelW * 100).toFixed(0)}%.`,
   };
 }
-
-// ─── 4. Agente closing line / line movement ──────────────────────────────────
 
 export type LineAgentSignal = {
   vote: "1" | "X" | "2" | "neutro";
@@ -234,7 +209,6 @@ export function lineMovementAgent(input: {
       reason: "Sem linha aberta/fecho.",
     };
   }
-  // Odd a descer = dinheiro a favor da seleção
   const movePct = (openOdds - closeOdds) / openOdds;
   if (movePct >= 0.04) {
     return {
@@ -266,8 +240,6 @@ export function lineMovementAgent(input: {
   };
 }
 
-// ─── 5. Correlação de tips no mesmo dia ───────────────────────────────────────
-
 export function filterCorrelatedCandidates<T extends {
   matchId: string;
   league: string;
@@ -279,23 +251,20 @@ export function filterCorrelatedCandidates<T extends {
   const out: T[] = [];
   const leagueCount = new Map<string, number>();
   const hourBuckets = new Map<string, number>();
-
   for (const c of sorted) {
     const day = c.kickoff.slice(0, 10);
     const hour = new Date(c.kickoff).getUTCHours();
-    const bucket = `${day}|${Math.floor(hour / 3)}`; // janelas de 3h
+    const bucket = `${day}|${Math.floor(hour / 3)}`;
     const lc = leagueCount.get(c.league) ?? 0;
     const hc = hourBuckets.get(bucket) ?? 0;
     if (lc >= maxPerCluster) continue;
-    if (hc >= 2) continue; // no máximo 2 tips na mesma janela 3h
+    if (hc >= 2) continue;
     leagueCount.set(c.league, lc + 1);
     hourBuckets.set(bucket, hc + 1);
     out.push(c);
   }
   return out;
 }
-
-// ─── 6. Lineups / lesões — prior Bayesiano suave ─────────────────────────────
 
 export function injuryLineupPrior(input: {
   homeInjuries: number;
@@ -305,24 +274,19 @@ export function injuryLineupPrior(input: {
   probs: ProbabilityTriple;
 }): { adjusted: ProbabilityTriple; note: string; material: boolean } {
   const { homeInjuries, awayInjuries, homeRoster, awayRoster, probs } = input;
-  // Só material se diferença de lesões ≥ 2 ou roster muito incompleto
   const homeMissing = homeRoster > 0 && homeRoster < 14;
   const awayMissing = awayRoster > 0 && awayRoster < 14;
-  const injDiff = awayInjuries - homeInjuries; // positivo = mais lesões no fora → favorece casa
+  const injDiff = awayInjuries - homeInjuries;
   const material =
     Math.abs(injDiff) >= 2 || homeMissing || awayMissing || homeInjuries >= 3 || awayInjuries >= 3;
-
   if (!material) {
     return { adjusted: probs, note: "Lineup/lesões sem impacto material.", material: false };
   }
-
-  // Shift Bayesiano suave (±3pp máx no lado favorecido)
   let shift = 0;
   if (Math.abs(injDiff) >= 2) shift += 0.012 * Math.sign(injDiff) * Math.min(3, Math.abs(injDiff));
   if (homeMissing) shift -= 0.02;
   if (awayMissing) shift += 0.02;
   shift = Math.max(-0.03, Math.min(0.03, shift));
-
   const home = clamp01(probs.home + shift);
   const away = clamp01(probs.away - shift);
   const draw = clamp01(1 - home - away);
@@ -332,8 +296,6 @@ export function injuryLineupPrior(input: {
     material: true,
   };
 }
-
-// ─── 7. Forma ajustada ao adversário ─────────────────────────────────────────
 
 export function opponentAdjustedForm(input: {
   homeFormPpg: number | null;
@@ -345,21 +307,13 @@ export function opponentAdjustedForm(input: {
 }): { homeStrength: number; awayStrength: number; note: string } {
   const formH = input.homeFormPpg ?? 1.2;
   const formA = input.awayFormPpg ?? 1.2;
-  // Rank: menor é melhor; converter em score 0-1
   const rankScore = (r: number | null) =>
     r === null || r <= 0 ? 0.5 : clamp01(1 - (r - 1) / 20);
-  const ptsScore = (p: number | null) =>
-    p === null ? 0.5 : clamp01(p / 60);
-
+  const ptsScore = (p: number | null) => (p === null ? 0.5 : clamp01(p / 60));
   const homeStrength =
-    0.45 * clamp01(formH / 3) +
-    0.3 * rankScore(input.homeRank) +
-    0.25 * ptsScore(input.homePoints);
+    0.45 * clamp01(formH / 3) + 0.3 * rankScore(input.homeRank) + 0.25 * ptsScore(input.homePoints);
   const awayStrength =
-    0.45 * clamp01(formA / 3) +
-    0.3 * rankScore(input.awayRank) +
-    0.25 * ptsScore(input.awayPoints);
-
+    0.45 * clamp01(formA / 3) + 0.3 * rankScore(input.awayRank) + 0.25 * ptsScore(input.awayPoints);
   return {
     homeStrength,
     awayStrength,
@@ -367,14 +321,11 @@ export function opponentAdjustedForm(input: {
   };
 }
 
-// ─── 8. Mercados secundários só como feature ─────────────────────────────────
-
 export function secondaryMarketFeatures(markets: Array<{ name: string; probability: number }>): {
   over25: number | null;
   btts: number | null;
   homeOver15: number | null;
   note: string;
-  /** ajuste sugerido à prob 1X2 (não emite tip O/U) */
   homeBump: number;
   awayBump: number;
 } {
@@ -384,7 +335,6 @@ export function secondaryMarketFeatures(markets: Array<{ name: string; probabili
   const homeOver15 = get("Casa over 1,5");
   let homeBump = 0;
   let awayBump = 0;
-  // Jogo aberto (over alto) + BTTS → ligeiro corte em favoritos extremos
   if (over25 !== null && over25 > 0.58 && btts !== null && btts > 0.55) {
     homeBump -= 0.01;
     awayBump -= 0.01;
@@ -399,8 +349,6 @@ export function secondaryMarketFeatures(markets: Array<{ name: string; probabili
     note: "Secundários só como feature 1X2 (sem tip O/U/BTTS).",
   };
 }
-
-// ─── 9. Supervisor veto por TVD ───────────────────────────────────────────────
 
 export type SupervisorDecision = {
   decision: "abster" | "observar" | "acompanhar";
@@ -440,8 +388,6 @@ export function supervisorTvdVeto(input: {
   return { decision: "acompanhar", reasons, tvd };
 }
 
-// ─── 10. Score de informação nova ────────────────────────────────────────────
-
 export function newInformationScore(input: {
   lineMovePct: number;
   injuryMaterial: boolean;
@@ -452,7 +398,6 @@ export function newInformationScore(input: {
   if (Math.abs(input.lineMovePct) >= 0.04) score += 0.35;
   if (input.injuryMaterial) score += 0.25;
   if (input.contextFreshMinutes !== null && input.contextFreshMinutes < 90) score += 0.2;
-  // informação nova + odd ainda estática = edge potencial
   if (input.injuryMaterial && input.oddsStatic) score += 0.25;
   score = clamp01(score);
   return {
@@ -464,8 +409,6 @@ export function newInformationScore(input: {
         : `Info nova fraca (${(score * 100).toFixed(0)}).`,
   };
 }
-
-// ─── 12. Brier rolling 30/90 por família ──────────────────────────────────────
 
 export type RollingBrierRow = {
   family: string;
@@ -485,11 +428,9 @@ export function computeRollingBrierByFamily(
   const journal = loadTipJournal(storage);
   const ms30 = 30 * 86400_000;
   const ms90 = 90 * 86400_000;
-
   type Acc = { n: number; brier: number; hits: number };
   const map30 = new Map<string, Acc>();
   const map90 = new Map<string, Acc>();
-
   const add = (m: Map<string, Acc>, fam: string, tip: TipJournalEntry) => {
     const y = tip.outcome === "won" ? 1 : 0;
     const p = clamp01(tip.probability);
@@ -499,7 +440,6 @@ export function computeRollingBrierByFamily(
     prev.hits += y;
     m.set(fam, prev);
   };
-
   for (const tip of journal) {
     if (tip.outcome !== "won" && tip.outcome !== "lost") continue;
     const t = Date.parse(tip.capturedAt);
@@ -512,7 +452,6 @@ export function computeRollingBrierByFamily(
       if (age <= ms30) add(map30, k, tip);
     }
   }
-
   const families = new Set([...map30.keys(), ...map90.keys()]);
   const rows: RollingBrierRow[] = [];
   for (const family of families) {
@@ -537,8 +476,6 @@ export function computeRollingBrierByFamily(
   }
   return rows.sort((a, b) => (a.brier90 ?? 9) - (b.brier90 ?? 9));
 }
-
-// ─── Pipeline helper: enriquecer candidato ───────────────────────────────────
 
 export type EvolutionEnrichment = {
   calibratedProbability: number;
@@ -567,10 +504,8 @@ export function enrichCandidateWithEvolution(
 ): EvolutionEnrichment {
   const reasons: string[] = [];
   const cautions: string[] = [];
-
   const cal = calibrateProbability(storage, input.league, input.market, input.probability);
   reasons.push(cal.note);
-
   const line = lineMovementAgent({
     market: input.market,
     openOdds: input.openOdds,
@@ -578,7 +513,6 @@ export function enrichCandidateWithEvolution(
   });
   if (line.steamSupport) reasons.push(line.reason);
   if (line.steamAgainst) cautions.push(line.reason);
-
   const supervisor = supervisorTvdVeto({
     model: input.model,
     market: input.marketFair,
@@ -587,21 +521,18 @@ export function enrichCandidateWithEvolution(
     steamAgainst: line.steamAgainst,
   });
   cautions.push(...supervisor.reasons);
-
   const info = newInformationScore({
     lineMovePct: line.movePct,
     injuryMaterial: false,
     contextFreshMinutes: null,
     oddsStatic: Math.abs(line.movePct) < 0.015,
   });
-
   let stakeFactor = 1;
   if (supervisor.decision === "abster") stakeFactor = 0;
   else if (supervisor.decision === "observar") stakeFactor = 0.5;
   if (line.steamAgainst) stakeFactor *= 0.5;
   if (line.steamSupport) stakeFactor = Math.min(1.15, stakeFactor * 1.1);
   if (info.boostConfidence) stakeFactor = Math.min(1.2, stakeFactor * 1.05);
-
   return {
     calibratedProbability: cal.probability,
     calibrationNote: cal.note,
