@@ -1,0 +1,226 @@
+/**
+ * Regras operacionais do tipster (disciplina, filtros e checklist).
+ */
+import type { ConfidenceGrade } from "./tipster-engine.ts";
+
+export const TIPSTER_DISCIPLINE_KEY = "marb0ro-bets:tipster-discipline:v1";
+
+export type DisciplineState = {
+  dailyTips: Record<string, number>;
+  consecutiveLosses: number;
+  pausedUntil: string | null;
+  pauseReason: string | null;
+  updatedAt: string;
+};
+
+export type TipsterRulesConfig = {
+  maxActionableTipsPerDay: number;
+  minHoursToKickoff: number;
+  oddSweetMin: number;
+  oddSweetMax: number;
+  maxSameLeagueTips: number;
+  sameLeagueStakeFactor: number;
+  leagueBanRoi: number;
+  leagueBanMinSample: number;
+  losingStreakPause: number;
+  pauseHours: number;
+  drawdownPausePct: number;
+  allowedMarkets: Array<"1" | "X" | "2">;
+};
+
+export const DEFAULT_TIPSTER_RULES: TipsterRulesConfig = {
+  maxActionableTipsPerDay: 3,
+  minHoursToKickoff: 3,
+  oddSweetMin: 1.6,
+  oddSweetMax: 2.2,
+  maxSameLeagueTips: 1,
+  sameLeagueStakeFactor: 0.7,
+  leagueBanRoi: -0.05,
+  leagueBanMinSample: 30,
+  losingStreakPause: 5,
+  pauseHours: 48,
+  drawdownPausePct: 0.08,
+  allowedMarkets: ["1", "X", "2"],
+};
+
+export interface SimpleStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+const todayKey = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+export function defaultDiscipline(): DisciplineState {
+  return {
+    dailyTips: {},
+    consecutiveLosses: 0,
+    pausedUntil: null,
+    pauseReason: null,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function loadDiscipline(storage: SimpleStorage): DisciplineState {
+  try {
+    const raw = storage.getItem(TIPSTER_DISCIPLINE_KEY);
+    if (!raw) return defaultDiscipline();
+    const p = JSON.parse(raw) as Partial<DisciplineState>;
+    return {
+      dailyTips: p.dailyTips && typeof p.dailyTips === "object" ? p.dailyTips : {},
+      consecutiveLosses: Number(p.consecutiveLosses) || 0,
+      pausedUntil: typeof p.pausedUntil === "string" ? p.pausedUntil : null,
+      pauseReason: typeof p.pauseReason === "string" ? p.pauseReason : null,
+      updatedAt: typeof p.updatedAt === "string" ? p.updatedAt : new Date().toISOString(),
+    };
+  } catch {
+    return defaultDiscipline();
+  }
+}
+
+export function saveDiscipline(storage: SimpleStorage, state: DisciplineState): DisciplineState {
+  const next = { ...state, updatedAt: new Date().toISOString() };
+  storage.setItem(TIPSTER_DISCIPLINE_KEY, JSON.stringify(next));
+  return next;
+}
+
+export function isPaused(state: DisciplineState, now = Date.now()): boolean {
+  if (!state.pausedUntil) return false;
+  const t = Date.parse(state.pausedUntil);
+  return Number.isFinite(t) && t > now;
+}
+
+export type CandidateLike = {
+  matchId: string;
+  league: string;
+  market: "1" | "X" | "2";
+  odds: number;
+  kickoff: string;
+  grade: ConfidenceGrade;
+  edge: number;
+  expectedValue: number;
+  probability: number;
+  consensusPct?: number | null;
+  historicalMatches?: number;
+  recommendedStakePct: number;
+};
+
+export type RuleDecision = {
+  accept: boolean;
+  stakeFactor: number;
+  reasons: string[];
+  cautions: string[];
+  checklist: Array<{ id: string; label: string; ok: boolean }>;
+  transparencyScore: number;
+};
+
+function hoursToKickoff(kickoff: string, now: number): number | null {
+  const t = Date.parse(kickoff);
+  if (!Number.isFinite(t)) return null;
+  return (t - now) / 3600_000;
+}
+
+export function transparencyScore(c: CandidateLike, consensusPct: number | null): number {
+  let s = 0;
+  s += Math.min(25, (c.historicalMatches ?? 0) >= 25 ? 25 : ((c.historicalMatches ?? 0) / 25) * 25);
+  s += Math.min(25, Math.max(0, c.edge) / 0.12 * 25);
+  s += consensusPct !== null ? Math.min(25, consensusPct * 25) : 8;
+  const h = hoursToKickoff(c.kickoff, Date.now());
+  s += h !== null && h >= 3 ? 15 : h !== null && h >= 1 ? 8 : 0;
+  if (c.grade === "A+") s += 10;
+  else if (c.grade === "A") s += 6;
+  else if (c.grade === "B") s += 2;
+  return Math.round(Math.max(0, Math.min(100, s)));
+}
+
+export function evaluateCandidateRules(
+  c: CandidateLike,
+  ctx: {
+    discipline: DisciplineState;
+    selectedLeaguesToday: string[];
+    leagueRoi?: { roi: number; sample: number } | null;
+    onlyAPlus?: boolean;
+    now?: number;
+    cfg?: TipsterRulesConfig;
+  }
+): RuleDecision {
+  const cfg = ctx.cfg ?? DEFAULT_TIPSTER_RULES;
+  const now = ctx.now ?? Date.now();
+  const reasons: string[] = [];
+  const cautions: string[] = [];
+  let stakeFactor = 1;
+  let accept = true;
+  const day = todayKey();
+  const tipsToday = ctx.discipline.dailyTips[day] ?? 0;
+  const paused = isPaused(ctx.discipline, now);
+  const hours = hoursToKickoff(c.kickoff, now);
+  const consensus = c.consensusPct ?? null;
+
+  const checklist = [
+    { id: "pause", label: paused ? `Em pausa: ${ctx.discipline.pauseReason ?? "disciplina"}` : "Sem pausa ativa", ok: !paused },
+    { id: "daily", label: `Tips A+/A hoje: ${tipsToday}/${cfg.maxActionableTipsPerDay}`, ok: tipsToday < cfg.maxActionableTipsPerDay },
+    {
+      id: "kickoff",
+      label: hours === null ? "Kickoff inválido" : hours >= cfg.minHoursToKickoff ? `≥${cfg.minHoursToKickoff}h (${hours.toFixed(1)}h)` : `Poucas horas (${hours.toFixed(1)}h)`,
+      ok: hours !== null && hours >= cfg.minHoursToKickoff,
+    },
+    { id: "market", label: `Mercado ${c.market} permitido`, ok: cfg.allowedMarkets.includes(c.market) },
+    { id: "odds", label: `Odd ${c.odds.toFixed(2)} (sweet ${cfg.oddSweetMin}–${cfg.oddSweetMax})`, ok: c.odds >= cfg.oddSweetMin && c.odds <= cfg.oddSweetMax },
+    {
+      id: "league",
+      label: ctx.leagueRoi && ctx.leagueRoi.sample >= cfg.leagueBanMinSample ? `ROI liga ${(ctx.leagueRoi.roi * 100).toFixed(1)}%` : "ROI liga sem amostra ban",
+      ok: !(ctx.leagueRoi && ctx.leagueRoi.sample >= cfg.leagueBanMinSample && ctx.leagueRoi.roi <= cfg.leagueBanRoi),
+    },
+    { id: "grade", label: ctx.onlyAPlus ? `Só A+ (${c.grade})` : `Grau ${c.grade}`, ok: ctx.onlyAPlus ? c.grade === "A+" : c.grade === "A+" || c.grade === "A" || c.grade === "B" },
+  ];
+
+  if (paused) { accept = false; cautions.push(ctx.discipline.pauseReason ?? "Pausa disciplinar."); }
+  if (tipsToday >= cfg.maxActionableTipsPerDay && (c.grade === "A+" || c.grade === "A")) { accept = false; cautions.push(`Limite diário ${cfg.maxActionableTipsPerDay} tips.`); }
+  if (hours !== null && hours < cfg.minHoursToKickoff) { accept = false; cautions.push(`<${cfg.minHoursToKickoff}h ao kickoff.`); }
+  if (!cfg.allowedMarkets.includes(c.market)) { accept = false; cautions.push("Mercado fora da whitelist."); }
+  if (ctx.onlyAPlus && c.grade !== "A+") { accept = false; cautions.push("Modo só A+."); }
+  if (ctx.leagueRoi && ctx.leagueRoi.sample >= cfg.leagueBanMinSample && ctx.leagueRoi.roi <= cfg.leagueBanRoi) {
+    accept = false; cautions.push(`Liga banida ROI ${(ctx.leagueRoi.roi * 100).toFixed(1)}%.`);
+  }
+  if (c.odds < cfg.oddSweetMin || c.odds > cfg.oddSweetMax) { stakeFactor *= 0.6; cautions.push("Odd fora do sweet spot — stake ×0.6."); }
+  else reasons.push("Odd no sweet spot.");
+  const sameLeague = ctx.selectedLeaguesToday.filter((l) => l === c.league).length;
+  if (sameLeague >= cfg.maxSameLeagueTips) { stakeFactor *= cfg.sameLeagueStakeFactor; cautions.push(`Mesma liga — stake ×${cfg.sameLeagueStakeFactor}.`); }
+  if (c.grade === "A+" || c.grade === "A") reasons.push(`Grau ${c.grade}.`);
+  if (consensus !== null && consensus >= 0.72) reasons.push(`Consenso ${(consensus * 100).toFixed(0)}%.`);
+  const score = transparencyScore(c, consensus);
+  if (score >= 70) reasons.push(`Transparência ${score}/100.`);
+  else cautions.push(`Transparência ${score}/100.`);
+
+  return { accept, stakeFactor: Math.max(0.25, Math.min(1, stakeFactor)), reasons, cautions, checklist, transparencyScore: score };
+}
+
+export function applyTipsterRulesToCandidates<T extends CandidateLike>(
+  candidates: T[],
+  ctx: {
+    discipline: DisciplineState;
+    leagueRoiMap?: Record<string, { roi: number; sample: number }>;
+    onlyAPlus?: boolean;
+    now?: number;
+    cfg?: TipsterRulesConfig;
+  }
+): Array<T & { ruleDecision: RuleDecision; recommendedStakePct: number }> {
+  const selectedLeagues: string[] = [];
+  const out: Array<T & { ruleDecision: RuleDecision; recommendedStakePct: number }> = [];
+  for (const c of candidates) {
+    const decision = evaluateCandidateRules(c, {
+      discipline: ctx.discipline,
+      selectedLeaguesToday: selectedLeagues,
+      leagueRoi: ctx.leagueRoiMap?.[c.league] ?? null,
+      onlyAPlus: ctx.onlyAPlus,
+      now: ctx.now,
+      cfg: ctx.cfg,
+    });
+    if (!decision.accept) continue;
+    if (c.grade === "A+" || c.grade === "A") selectedLeagues.push(c.league);
+    out.push({ ...c, ruleDecision: decision, recommendedStakePct: c.recommendedStakePct * decision.stakeFactor });
+  }
+  return out;
+}
