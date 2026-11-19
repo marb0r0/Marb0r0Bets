@@ -1,11 +1,5 @@
 /**
- * Qualidade de prognósticos dos agentes.
- *
- * Objetivos:
- * 1) Consenso ponderado (não basta maioria — peso por fiabilidade histórica)
- * 2) Blend adaptativo modelo vs mercado (quando o mercado é mais fiável, não forçar o modelo)
- * 3) Shrinkage de probabilidade em amostras pequenas
- * 4) Regras claras de abstenção (menos tips falsas = melhor ROI)
+ * Qualidade de prognósticos dos agentes (+ refineEngineConsensusPct para scanner).
  */
 
 export type OutcomeSide = "home" | "draw" | "away";
@@ -18,25 +12,19 @@ export type ProbabilityTriple = {
 
 export type AgentVote = {
   agentId: string;
-  /** Família do agente (forma, golos, tática, mercado, …) */
   family?: string;
   side: OutcomeSide;
-  /** Confiança interna 0–1 se existir */
   confidence?: number;
-  /** Peso histórico 0–1 (ex.: accuracy / inverse brier). Default 0.5 */
   reliability?: number;
 };
 
 export type ConsensusResult = {
-  /** 0–1: fração ponderada no lado vencedor */
   consensusPct: number;
   side: OutcomeSide | null;
   weightedVotes: number;
   rawVotes: number;
   distribution: Record<OutcomeSide, number>;
-  /** true se consenso suficiente para tipster A+ */
   strong: boolean;
-  /** true se há empate ou dispersão alta */
   fractured: boolean;
   note: string;
 };
@@ -69,7 +57,6 @@ export function normalizeTriple(p: ProbabilityTriple): ProbabilityTriple {
   return { home: p.home / s, draw: p.draw / s, away: p.away / s };
 }
 
-/** Distância de variação total entre duas distribuições. */
 export function totalVariation(a: ProbabilityTriple, b: ProbabilityTriple): number {
   return (
     0.5 *
@@ -77,10 +64,6 @@ export function totalVariation(a: ProbabilityTriple, b: ProbabilityTriple): numb
   );
 }
 
-/**
- * Consenso ponderado de votos de agentes.
- * reliability default 0.5; confidence multiplica o peso.
- */
 export function computeWeightedConsensus(
   votes: AgentVote[],
   {
@@ -91,10 +74,20 @@ export function computeWeightedConsensus(
   const distribution: Record<OutcomeSide, number> = { home: 0, draw: 0, away: 0 };
   let weightedVotes = 0;
 
+  const familyCounts = new Map<string, number>();
+  for (const v of votes) {
+    const f = (v.family || "unknown").toLowerCase();
+    familyCounts.set(f, (familyCounts.get(f) ?? 0) + 1);
+  }
+  const n = Math.max(1, votes.length);
+
   for (const v of votes) {
     const rel = clamp01(v.reliability ?? 0.5);
     const conf = clamp01(v.confidence ?? 0.7);
-    const w = rel * (0.4 + 0.6 * conf);
+    const f = (v.family || "unknown").toLowerCase();
+    const share = (familyCounts.get(f) ?? 1) / n;
+    const antiHerd = share > 0.4 ? 0.55 + 0.45 * (0.4 / share) : 1;
+    const w = rel * (0.35 + 0.65 * conf) * antiHerd;
     if (w <= 0) continue;
     distribution[v.side] += w;
     weightedVotes += w;
@@ -109,13 +102,13 @@ export function computeWeightedConsensus(
       distribution,
       strong: false,
       fractured: true,
-      note: votes.length < minVotes
-        ? `Poucos votos (${votes.length} < ${minVotes}) — consenso frágil.`
-        : "Sem peso útil nos votos.",
+      note:
+        votes.length < minVotes
+          ? `Poucos votos (${votes.length} < ${minVotes}) — consenso frágil.`
+          : "Sem peso útil nos votos.",
     };
   }
 
-  // normalizar
   for (const k of SIDE_KEYS) distribution[k] /= weightedVotes;
 
   let best: OutcomeSide = "home";
@@ -141,15 +134,59 @@ export function computeWeightedConsensus(
     note: strong
       ? `Consenso forte em ${best} (${(consensusPct * 100).toFixed(0)}% ponderado).`
       : fractured
-        ? `Consenso fragmentado — lidera ${best} com apenas ${(consensusPct * 100).toFixed(0)}%.`
+        ? `Consenso fragmentado — lidera ${best} com ${(consensusPct * 100).toFixed(0)}%.`
         : `Consenso moderado em ${best} (${(consensusPct * 100).toFixed(0)}%).`,
   };
 }
 
-/**
- * Blend adaptativo modelo ↔ mercado.
- * Quanto maior a TVD e quanto mais fraca a amostra histórica, mais peso no mercado.
- */
+function defaultFamilyReliability(family: string): number {
+  const f = family.toLowerCase();
+  if (f.includes("mercado") || f.includes("market") || f.includes("line")) return 0.62;
+  if (f.includes("forma") || f.includes("form")) return 0.58;
+  if (f.includes("gol") || f.includes("xg") || f.includes("poisson")) return 0.56;
+  if (f.includes("hist") || f.includes("força") || f.includes("strength")) return 0.55;
+  return 0.5;
+}
+
+export function engineVotesToAgentVotes(
+  votes: Array<{
+    id?: string;
+    agent?: string;
+    family?: string;
+    vote: "1" | "X" | "2" | "neutro";
+    confidence?: number;
+  }>,
+  familyReliability?: Record<string, number>
+): AgentVote[] {
+  const out: AgentVote[] = [];
+  for (const v of votes) {
+    if (v.vote === "neutro") continue;
+    const side: OutcomeSide = v.vote === "1" ? "home" : v.vote === "X" ? "draw" : "away";
+    const fam = (v.family || "geral").toLowerCase();
+    out.push({
+      agentId: v.id || v.agent || fam,
+      family: fam,
+      side,
+      confidence: v.confidence,
+      reliability: familyReliability?.[fam] ?? defaultFamilyReliability(fam),
+    });
+  }
+  return out;
+}
+
+export function refineEngineConsensusPct(
+  votes: Array<{
+    id?: string;
+    agent?: string;
+    family?: string;
+    vote: "1" | "X" | "2" | "neutro";
+    confidence?: number;
+  }>,
+  familyReliability?: Record<string, number>
+): ConsensusResult {
+  return computeWeightedConsensus(engineVotesToAgentVotes(votes, familyReliability));
+}
+
 export function adaptiveModelMarketBlend(
   model: ProbabilityTriple,
   market: ProbabilityTriple | null,
@@ -170,24 +207,18 @@ export function adaptiveModelMarketBlend(
   }
   const mk = normalizeTriple(market);
   const tvd = totalVariation(m, mk);
-
-  // Base: mais histórico → mais confiança no modelo
-  let modelW = historicalMatches >= 40 ? 0.62 : historicalMatches >= 20 ? 0.52 : historicalMatches >= 8 ? 0.42 : 0.32;
-
-  // Se o modelo diverge muito do mercado, reduzir peso do modelo (possível info omitida)
+  let modelW =
+    historicalMatches >= 40 ? 0.62 : historicalMatches >= 20 ? 0.52 : historicalMatches >= 8 ? 0.42 : 0.32;
   if (tvd >= 0.2) modelW *= 0.55;
   else if (tvd >= 0.12) modelW *= 0.75;
   else if (tvd <= 0.05) modelW = Math.min(maxModelWeight, modelW + 0.08);
-
   modelW = Math.min(maxModelWeight, Math.max(0.2, modelW));
   const marketW = 1 - modelW;
-
   const blended = normalizeTriple({
     home: modelW * m.home + marketW * mk.home,
     draw: modelW * m.draw + marketW * mk.draw,
     away: modelW * m.away + marketW * mk.away,
   });
-
   return {
     blended,
     modelWeight: modelW,
@@ -197,23 +228,16 @@ export function adaptiveModelMarketBlend(
   };
 }
 
-/**
- * Shrinkage: puxa probabilidade da seleção para o mercado quando a amostra é pequena.
- * Reduz overconfidence típica de modelos com form recente curta.
- */
 export function shrinkProbability(
   modelProb: number,
   marketProb: number | null,
   historicalMatches: number,
-  {
-    fullSample = 35,
-  }: { fullSample?: number } = {}
+  { fullSample = 35 }: { fullSample?: number } = {}
 ): number {
   const p = clamp01(modelProb);
   if (marketProb === null || !Number.isFinite(marketProb)) return p;
   const m = clamp01(marketProb);
   const w = clamp01(historicalMatches / fullSample);
-  // w=1 → confia no modelo; w=0 → 50/50 modelo-mercado (nunca só mercado para não apagar edge)
   return w * p + (1 - w) * (0.55 * p + 0.45 * m);
 }
 
@@ -234,14 +258,9 @@ export type QualityGateResult = {
   cautions: string[];
 };
 
-/**
- * Portão de qualidade antes de emitir prognóstico acionável.
- * Aplica shrinkage e regras de abstenção tipster.
- */
 export function applyQualityGate(input: QualityGateInput): QualityGateResult {
   const reasons: string[] = [];
   const cautions: string[] = [];
-
   if (input.supervisorDecision === "abster") {
     return {
       pass: false,
@@ -250,25 +269,18 @@ export function applyQualityGate(input: QualityGateInput): QualityGateResult {
       cautions: ["Supervisor recomenda abstenção — não emitir tip."],
     };
   }
-
   const adjusted = shrinkProbability(
     input.probability,
     input.marketFairProb,
     input.historicalMatches
   );
-
   if (adjusted < input.probability - 0.02) {
     cautions.push(
-      `Probabilidade ajustada ${(input.probability * 100).toFixed(1)}% → ${(adjusted * 100).toFixed(1)}% (shrinkage por amostra).`
+      `Probabilidade ajustada ${(input.probability * 100).toFixed(1)}% → ${(adjusted * 100).toFixed(1)}% (shrinkage).`
     );
   }
-
-  // Recomputar edge/EV com probabilidade ajustada se tivermos mercado
   let edge = input.edge;
-  if (input.marketFairProb !== null) {
-    edge = adjusted - input.marketFairProb;
-  }
-
+  if (input.marketFairProb !== null) edge = adjusted - input.marketFairProb;
   if (edge < 0.04) {
     return {
       pass: false,
@@ -277,36 +289,20 @@ export function applyQualityGate(input: QualityGateInput): QualityGateResult {
       cautions: [...cautions, "Edge residual < 4% após ajuste — sem valor suficiente."],
     };
   }
-
   if (input.consensusPct !== null && input.consensusPct < 0.55) {
     cautions.push("Consenso de agentes abaixo de 55% — elevar cautela.");
   }
-
-  if (input.historicalMatches < 12) {
-    cautions.push("Histórico local < 12 jogos — amostra frágil.");
-  }
-
+  if (input.historicalMatches < 12) cautions.push("Histórico local < 12 jogos — amostra frágil.");
   if (input.supervisorDecision === "observar") {
     cautions.push("Supervisor em modo observar — stake reduzido ou só registo.");
   }
-
   reasons.push(`Edge ${(edge * 100).toFixed(1)}% com probabilidade calibrada.`);
   if (input.consensusPct !== null && input.consensusPct >= 0.72) {
     reasons.push(`Consenso agentes ${(input.consensusPct * 100).toFixed(0)}%.`);
   }
-
-  return {
-    pass: true,
-    adjustedProbability: adjusted,
-    reasons,
-    cautions,
-  };
+  return { pass: true, adjustedProbability: adjusted, reasons, cautions };
 }
 
-/**
- * Constrói mapa matchId → consensusPct a partir de votos por jogo.
- * Para ligar ao DecisionScanner / buildDecisionScan({ consensusMap }).
- */
 export function buildConsensusMap(
   votesByMatch: Record<string, AgentVote[]>,
   options?: { strongThreshold?: number; minVotes?: number }
@@ -319,9 +315,6 @@ export function buildConsensusMap(
   return map;
 }
 
-/**
- * Converte accuracy/brier histórico num peso de fiabilidade 0–1.
- */
 export function reliabilityFromScore(input: {
   observations: number;
   accuracy?: number | null;
@@ -330,15 +323,12 @@ export function reliabilityFromScore(input: {
   if (!input.observations || input.observations < 5) return 0.4;
   let score = 0.5;
   if (typeof input.accuracy === "number" && Number.isFinite(input.accuracy)) {
-    // 33% random → ~0.35; 55% → ~0.7
     score = 0.25 + clamp01((input.accuracy - 0.33) / 0.35) * 0.55;
   }
   if (typeof input.brier === "number" && Number.isFinite(input.brier)) {
-    // brier baixo é bom; 0.22 típico, 0.15 bom
     const brierScore = clamp01((0.28 - input.brier) / 0.15);
     score = 0.5 * score + 0.5 * (0.3 + 0.5 * brierScore);
   }
-  // mais observações → confiar mais no score
   const nFactor = clamp01(input.observations / 40);
   return clamp01(0.35 * (1 - nFactor) + score * nFactor);
 }
