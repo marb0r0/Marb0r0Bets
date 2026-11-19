@@ -1,4 +1,2 @@
-/* PART1_PLACEHOLDER - will be replaced */
-export default function App() {
-  return <div>Loading App shell…</div>;
-}
+/** @deprecated Use src/App.tsx — kept so old re-exports do not break the build. */
+export { default } from "./App";
