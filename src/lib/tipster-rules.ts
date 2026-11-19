@@ -2,7 +2,6 @@
  * Regras operacionais do tipster (disciplina, filtros e checklist).
  */
 import type { ConfidenceGrade } from "./tipster-engine.ts";
-import { filterCorrelatedCandidates } from "./agent-evolution.ts";
 
 export const TIPSTER_DISCIPLINE_KEY = "marb0ro-bets:tipster-discipline:v1";
 
@@ -168,6 +167,30 @@ function hoursToKickoff(kickoff: string, now: number): number | null {
   return (t - now) / 3600_000;
 }
 
+/** Máx 1 tip por liga e 2 por janela de 3h (correlação). */
+function filterCorrelatedLocal<T extends { matchId: string; league: string; kickoff: string; expectedValue: number }>(
+  candidates: T[],
+  maxPerLeague = 1
+): T[] {
+  const sorted = [...candidates].sort((a, b) => b.expectedValue - a.expectedValue);
+  const out: T[] = [];
+  const leagueCount = new Map<string, number>();
+  const hourBuckets = new Map<string, number>();
+  for (const c of sorted) {
+    const day = c.kickoff.slice(0, 10);
+    const hour = new Date(c.kickoff).getUTCHours();
+    const bucket = `${day}|${Math.floor(hour / 3)}`;
+    const lc = leagueCount.get(c.league) ?? 0;
+    const hc = hourBuckets.get(bucket) ?? 0;
+    if (lc >= maxPerLeague) continue;
+    if (hc >= 2) continue;
+    leagueCount.set(c.league, lc + 1);
+    hourBuckets.set(bucket, hc + 1);
+    out.push(c);
+  }
+  return out;
+}
+
 export function transparencyScore(c: CandidateLike, consensusPct: number | null): number {
   let s = 0;
   s += Math.min(25, (c.historicalMatches ?? 0) >= 25 ? 25 : ((c.historicalMatches ?? 0) / 25) * 25);
@@ -272,14 +295,11 @@ export function applyTipsterRulesToCandidates<T extends CandidateLike>(
     onlyAPlus?: boolean;
     now?: number;
     cfg?: TipsterRulesConfig;
-    /** Desliga filtro de correlação (liga + janela 3h) */
     skipCorrelationFilter?: boolean;
   }
 ): Array<T & { ruleDecision: RuleDecision; recommendedStakePct: number }> {
   if (!Array.isArray(candidates)) return [];
-  const ranked = ctx.skipCorrelationFilter
-    ? candidates
-    : filterCorrelatedCandidates(candidates, 1);
+  const ranked = ctx.skipCorrelationFilter ? candidates : filterCorrelatedLocal(candidates, 1);
   const selectedLeagues: string[] = [];
   const out: Array<T & { ruleDecision: RuleDecision; recommendedStakePct: number }> = [];
   for (const c of ranked) {
