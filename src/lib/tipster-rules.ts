@@ -92,6 +92,51 @@ export function isPaused(state: DisciplineState, now = Date.now()): boolean {
   return Number.isFinite(t) && t > now;
 }
 
+export function registerActionableTip(storage: SimpleStorage): DisciplineState {
+  const state = loadDiscipline(storage);
+  const day = todayKey();
+  const dailyTips = { ...state.dailyTips, [day]: (state.dailyTips[day] ?? 0) + 1 };
+  return saveDiscipline(storage, { ...state, dailyTips });
+}
+
+export function registerTipResult(
+  storage: SimpleStorage,
+  won: boolean,
+  cfg: TipsterRulesConfig = DEFAULT_TIPSTER_RULES
+): DisciplineState {
+  const state = loadDiscipline(storage);
+  if (won) {
+    return saveDiscipline(storage, {
+      ...state,
+      consecutiveLosses: 0,
+      pausedUntil: null,
+      pauseReason: null,
+    });
+  }
+  const consecutiveLosses = state.consecutiveLosses + 1;
+  let pausedUntil = state.pausedUntil;
+  let pauseReason = state.pauseReason;
+  if (consecutiveLosses >= cfg.losingStreakPause) {
+    pausedUntil = new Date(Date.now() + cfg.pauseHours * 3600_000).toISOString();
+    pauseReason = `${consecutiveLosses} derrotas seguidas — pausa de ${cfg.pauseHours}h.`;
+  }
+  return saveDiscipline(storage, { ...state, consecutiveLosses, pausedUntil, pauseReason });
+}
+
+export function pauseForDrawdown(
+  storage: SimpleStorage,
+  drawdownPct: number,
+  cfg: TipsterRulesConfig = DEFAULT_TIPSTER_RULES
+): DisciplineState {
+  const state = loadDiscipline(storage);
+  if (!Number.isFinite(drawdownPct) || drawdownPct < cfg.drawdownPausePct) return state;
+  return saveDiscipline(storage, {
+    ...state,
+    pausedUntil: new Date(Date.now() + cfg.pauseHours * 3600_000).toISOString(),
+    pauseReason: `Drawdown ${(drawdownPct * 100).toFixed(1)}% ≥ ${(cfg.drawdownPausePct * 100).toFixed(0)}% — pausa ${cfg.pauseHours}h.`,
+  });
+}
+
 export type CandidateLike = {
   matchId: string;
   league: string;
@@ -158,6 +203,27 @@ export function evaluateCandidateRules(
   const hours = hoursToKickoff(c.kickoff, now);
   const consensus = c.consensusPct ?? null;
 
+  if (!Number.isFinite(c.odds) || c.odds <= 1) {
+    return {
+      accept: false,
+      stakeFactor: 0,
+      reasons: [],
+      cautions: ["Odd inválida."],
+      checklist: [{ id: "odds", label: "Odd inválida", ok: false }],
+      transparencyScore: 0,
+    };
+  }
+  if (!Number.isFinite(c.probability) || c.probability < 0 || c.probability > 1) {
+    return {
+      accept: false,
+      stakeFactor: 0,
+      reasons: [],
+      cautions: ["Probabilidade inválida."],
+      checklist: [{ id: "prob", label: "Probabilidade inválida", ok: false }],
+      transparencyScore: 0,
+    };
+  }
+
   const checklist = [
     { id: "pause", label: paused ? `Em pausa: ${ctx.discipline.pauseReason ?? "disciplina"}` : "Sem pausa ativa", ok: !paused },
     { id: "daily", label: `Tips A+/A hoje: ${tipsToday}/${cfg.maxActionableTipsPerDay}`, ok: tipsToday < cfg.maxActionableTipsPerDay },
@@ -178,7 +244,7 @@ export function evaluateCandidateRules(
 
   if (paused) { accept = false; cautions.push(ctx.discipline.pauseReason ?? "Pausa disciplinar."); }
   if (tipsToday >= cfg.maxActionableTipsPerDay && (c.grade === "A+" || c.grade === "A")) { accept = false; cautions.push(`Limite diário ${cfg.maxActionableTipsPerDay} tips.`); }
-  if (hours !== null && hours < cfg.minHoursToKickoff) { accept = false; cautions.push(`<${cfg.minHoursToKickoff}h ao kickoff.`); }
+  if (hours === null || hours < cfg.minHoursToKickoff) { accept = false; cautions.push(`<${cfg.minHoursToKickoff}h ao kickoff ou data inválida.`); }
   if (!cfg.allowedMarkets.includes(c.market)) { accept = false; cautions.push("Mercado fora da whitelist."); }
   if (ctx.onlyAPlus && c.grade !== "A+") { accept = false; cautions.push("Modo só A+."); }
   if (ctx.leagueRoi && ctx.leagueRoi.sample >= cfg.leagueBanMinSample && ctx.leagueRoi.roi <= cfg.leagueBanRoi) {
@@ -189,8 +255,8 @@ export function evaluateCandidateRules(
   const sameLeague = ctx.selectedLeaguesToday.filter((l) => l === c.league).length;
   if (sameLeague >= cfg.maxSameLeagueTips) { stakeFactor *= cfg.sameLeagueStakeFactor; cautions.push(`Mesma liga — stake ×${cfg.sameLeagueStakeFactor}.`); }
   if (c.grade === "A+" || c.grade === "A") reasons.push(`Grau ${c.grade}.`);
-  if (consensus !== null && consensus >= 0.72) reasons.push(`Consenso ${(consensus * 100).toFixed(0)}%.`);
-  const score = transparencyScore(c, consensus);
+  if (consensus !== null && Number.isFinite(consensus) && consensus >= 0.72) reasons.push(`Consenso ${(consensus * 100).toFixed(0)}%.`);
+  const score = transparencyScore(c, consensus !== null && Number.isFinite(consensus) ? consensus : null);
   if (score >= 70) reasons.push(`Transparência ${score}/100.`);
   else cautions.push(`Transparência ${score}/100.`);
 
@@ -207,9 +273,11 @@ export function applyTipsterRulesToCandidates<T extends CandidateLike>(
     cfg?: TipsterRulesConfig;
   }
 ): Array<T & { ruleDecision: RuleDecision; recommendedStakePct: number }> {
+  if (!Array.isArray(candidates)) return [];
   const selectedLeagues: string[] = [];
   const out: Array<T & { ruleDecision: RuleDecision; recommendedStakePct: number }> = [];
   for (const c of candidates) {
+    if (!c || typeof c.matchId !== "string") continue;
     const decision = evaluateCandidateRules(c, {
       discipline: ctx.discipline,
       selectedLeaguesToday: selectedLeagues,
@@ -220,7 +288,10 @@ export function applyTipsterRulesToCandidates<T extends CandidateLike>(
     });
     if (!decision.accept) continue;
     if (c.grade === "A+" || c.grade === "A") selectedLeagues.push(c.league);
-    out.push({ ...c, ruleDecision: decision, recommendedStakePct: c.recommendedStakePct * decision.stakeFactor });
+    const stakePct = Number.isFinite(c.recommendedStakePct)
+      ? Math.max(0, c.recommendedStakePct * decision.stakeFactor)
+      : 0;
+    out.push({ ...c, ruleDecision: decision, recommendedStakePct: stakePct });
   }
   return out;
 }
