@@ -1,7 +1,7 @@
 /** KPIs de sessão tipster — leitura rápida no scanner / apostas */
 
-import { loadDiscipline, isPaused, type DisciplineState } from "./tipster-rules.ts";
-import { loadTipJournal, buildWeeklyReview, type TipJournalEntry } from "./tip-journal.ts";
+import { loadDiscipline, isPaused } from "./tipster-rules.ts";
+import { loadTipJournal, buildWeeklyReview } from "./tip-journal.ts";
 
 export interface SimpleStorage {
   getItem(key: string): string | null;
