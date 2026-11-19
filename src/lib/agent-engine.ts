@@ -1,5 +1,15 @@
 import { calculateLiveForecast, COMPETITIONS, type LiveForecast, type MatchDetail, type MatchView } from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, type AgentPhase } from "./agents.ts";
+import {
+  decorrelateAgentVotes,
+  indexHistoricalRecordsByLeague,
+  runEvolutionAgentsForMatch,
+  type IndexedHistoricalContext,
+  type MatchEvolutionDiagnostics,
+} from "./evolution-agents.ts";
+import { loadHistoricalResults } from "./historical-ledger.ts";
+import type { HistoricalMatchResult } from "./team-strength.ts";
+import { buildFamilyReliabilityMap } from "./agent-family-stats.ts";
 
 export type AgentFinding = {
   agent: string;
@@ -123,6 +133,12 @@ export type MatchAgentContext = {
     awayGoals: string | null;
     awayConceded: string | null;
   } | null;
+  weather?: {
+    tempC: number | null;
+    windKmh: number | null;
+    condition: string | null;
+    isRainOrWind?: boolean;
+  } | null;
 };
 
 export type CalibrationSnapshot = {
@@ -180,6 +196,8 @@ export type MatchAgentReport = {
   decision: "sem aposta" | "observar" | "valor potencial";
   activeModules: number;
   enriched: boolean;
+  decorrelatedConsensus?: ReturnType<typeof decorrelateAgentVotes>;
+  evolutionDiagnostics?: MatchEvolutionDiagnostics;
 };
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
@@ -663,6 +681,38 @@ export async function loadMatchAgentContext(
       };
     }
 
+    // 6. Weather context (ESPN gameInfo.weather when published)
+    const rawWeather = raw.gameInfo?.weather;
+    let weather: MatchAgentContext["weather"] = null;
+    if (rawWeather && typeof rawWeather === "object") {
+      const tempRaw = Number(rawWeather.temperature ?? rawWeather.highTemperature);
+      const windRaw = Number(rawWeather.windSpeed);
+      const cond =
+        typeof rawWeather.displayValue === "string"
+          ? rawWeather.displayValue
+          : typeof rawWeather.conditionDescription === "string"
+            ? rawWeather.conditionDescription
+            : null;
+      if (Number.isFinite(tempRaw) || Number.isFinite(windRaw) || cond) {
+        // ESPN US temperature is often in Fahrenheit (>45 typically unless warm Portugal summer); keep raw if <=45 else convert F->C
+        const tempC = Number.isFinite(tempRaw)
+          ? tempRaw > 45
+            ? Number((((tempRaw - 32) * 5) / 9).toFixed(1))
+            : tempRaw
+          : null;
+        const windKmh = Number.isFinite(windRaw) ? Math.round(windRaw * 1.60934) : null;
+        weather = {
+          tempC,
+          windKmh,
+          condition: cond,
+          isRainOrWind: Boolean(
+            (cond && /rain|storm|snow|chuva|wind|gale/i.test(cond)) ||
+              (windKmh !== null && windKmh >= 28)
+          ),
+        };
+      }
+    }
+
     const result: MatchAgentContext = {
       eventId,
       leagueId,
@@ -672,6 +722,7 @@ export async function loadMatchAgentContext(
       lineMovement,
       availability,
       seasonStats,
+      weather,
     };
     contextCache.set(key, { expires: Date.now() + 180_000, value: result });
     return result;
@@ -680,10 +731,18 @@ export async function loadMatchAgentContext(
   }
 }
 
+export type RunMatchAgentsOptions = {
+  historicalResults?: HistoricalMatchResult[];
+  indexedHistory?: IndexedHistoricalContext;
+  liveDetail?: MatchDetail | null;
+  familyWeights?: Record<string, number>;
+};
+
 export function runMatchAgents(
   match: MatchView,
   context?: MatchAgentContext | null,
-  calibration?: CalibrationSnapshot | null
+  calibration?: CalibrationSnapshot | null,
+  options?: RunMatchAgentsOptions
 ): MatchAgentReport {
   const formHomeStats = analyzeForm(match.formHome);
   const formAwayStats = analyzeForm(match.formAway);
@@ -817,8 +876,41 @@ export function runMatchAgents(
       best.ev >= 0.02 &&
       forecastAvailable
   );
-  const bestKelly =
+  const bestSteamMovePct = (() => {
+    const lm = context?.lineMovement;
+    if (!best || !lm) return 0;
+    const open =
+      best.key === "home"
+        ? lm.openHomeOdds
+        : best.key === "draw"
+          ? lm.openDrawOdds
+          : lm.openAwayOdds;
+    const close =
+      best.key === "home"
+        ? lm.closeHomeOdds
+        : best.key === "draw"
+          ? lm.closeDrawOdds
+          : lm.closeAwayOdds;
+    if (!open || !close || open <= 1 || close <= 1) return 0;
+    return (open - close) / open;
+  })();
+  const bestSteamAgainst = bestSteamMovePct <= -0.05;
+  const bestSevereSteamAgainst = bestSteamMovePct <= -0.08 && Boolean(best && best.edge < 0.06);
+  const bestInjuryAgainst = Boolean(
+    best &&
+      context?.availability &&
+      ((best.key === "home" &&
+        context.availability.homeInjuries - context.availability.awayInjuries >= 3) ||
+        (best.key === "away" &&
+          context.availability.awayInjuries - context.availability.homeInjuries >= 3))
+  );
+
+  const rawBestKelly =
     value && best?.odds ? quarterKelly(best.probability, best.odds) : 0;
+  const bestKelly =
+    bestSteamAgainst || bestInjuryAgainst
+      ? Number((rawBestKelly * 0.5).toFixed(4))
+      : rawBestKelly;
   const entropyRatio = probabilities ? shannonEntropyRatio(probabilities) : null;
   const overround = implied ? sum : null;
 
@@ -1038,6 +1130,12 @@ export function runMatchAgents(
   }
   if (marketGapWarning) {
     cautionNotes.push("Divergência ≥ 20 p.p. entre modelo e mercado: possível informação externa não refletida.");
+  }
+  if (bestSteamAgainst) {
+    cautionNotes.push("Pressão de mercado (steam) contra a seleção principal — stake reduzido a 50%.");
+  }
+  if (bestInjuryAgainst) {
+    cautionNotes.push("Desequilíbrio relevante de baixas médicas contra o lado selecionado.");
   }
   if (!hasHistoricalStrength && forecastAvailable) {
     cautionNotes.push("Baseado apenas em forma recente (sem 8+ jogos históricos da liga sincronizados).");
@@ -1408,11 +1506,40 @@ export function runMatchAgents(
     })(),
   ];
 
+  // Merge evolution agents (#3, #4, #9, #10, #13, #15, #19, #34, #37, #49, #71, #73, #74, #77, #79, #80)
+  let resolvedHistory = options?.historicalResults;
+  if (!resolvedHistory && !options?.indexedHistory && typeof window !== "undefined") {
+    try {
+      resolvedHistory = loadHistoricalResults(window.localStorage);
+    } catch {
+      resolvedHistory = [];
+    }
+  }
+  const evoResult = runEvolutionAgentsForMatch(match, context, {
+    historicalResults: resolvedHistory,
+    indexedHistory: options?.indexedHistory,
+    liveDetail: options?.liveDetail,
+  });
+  const allVotes: AgentConsensusVote[] = [...agentVotes, ...evoResult.evolutionAgents];
+
+  let resolvedFamilyWeights = options?.familyWeights;
+  if (!resolvedFamilyWeights && typeof window !== "undefined") {
+    try {
+      const famMap = buildFamilyReliabilityMap(window.localStorage);
+      resolvedFamilyWeights = Object.fromEntries(
+        Object.entries(famMap).map(([k, v]) => [k, Number((0.6 + v * 0.8).toFixed(3))])
+      );
+    } catch {
+      resolvedFamilyWeights = undefined;
+    }
+  }
+  const decorrelatedConsensus = decorrelateAgentVotes(allVotes, resolvedFamilyWeights);
+
   const breakdown = { "1": 0, X: 0, "2": 0, neutro: 0 };
-  for (const v of agentVotes) {
+  for (const v of allVotes) {
     if (v.status === "executed") breakdown[v.vote]++;
   }
-  const executedAgents = agentVotes.filter((v) => v.status === "executed").length;
+  const executedAgents = allVotes.filter((v) => v.status === "executed").length;
   const decisiveVotes = breakdown["1"] + breakdown.X + breakdown["2"];
   const rankedSides: Array<{ code: "1" | "X" | "2"; count: number }> = (
     [
@@ -1436,9 +1563,9 @@ export function runMatchAgents(
           : null;
 
   const agentConsensus: AgentConsensusSummary = {
-    votes: agentVotes,
+    votes: allVotes,
     executedAgents,
-    totalAgents: agentVotes.length,
+    totalAgents: allVotes.length,
     decisiveVotes,
     breakdown,
     topOutcome: topOutcomeConsensus,
@@ -1512,7 +1639,7 @@ export function runMatchAgents(
         caution,
       };
     }
-  } else if (value && best && best.odds && best.odds > 1.4 && !marketGapWarning) {
+  } else if (value && best && best.odds && best.odds > 1.4 && !marketGapWarning && !bestSevereSteamAgainst) {
     const code = outcomeCode(best.key);
     const consProb = match.consensus
       ? best.key === "home"
@@ -1673,19 +1800,53 @@ export function runMatchAgents(
     activeModules:
       findings.filter((x) => x.status === "executed").length +
       marketSpecialists.filter((x) => x.status === "executed").length +
-      agentVotes.filter((x) => x.status === "executed").length,
+      allVotes.filter((x) => x.status === "executed").length,
     enriched: Boolean(context),
+    decorrelatedConsensus,
+    evolutionDiagnostics: evoResult.diagnostics,
   };
 }
 
 export function runAgentsForBoard(
   matches: MatchView[],
   contexts?: Record<string, MatchAgentContext | null>,
-  calibration?: CalibrationSnapshot | null
+  calibration?: CalibrationSnapshot | null,
+  options?: {
+    historicalResults?: HistoricalMatchResult[];
+    liveDetails?: Record<string, MatchDetail>;
+    familyWeights?: Record<string, number>;
+  }
 ): MatchAgentReport[] {
+  let hist = options?.historicalResults;
+  if (!hist && typeof window !== "undefined") {
+    try {
+      hist = loadHistoricalResults(window.localStorage);
+    } catch {
+      hist = [];
+    }
+  }
+  const indexedHistory = hist && hist.length > 0 ? indexHistoricalRecordsByLeague(hist) : undefined;
+  let familyWeights = options?.familyWeights;
+  if (!familyWeights && typeof window !== "undefined") {
+    try {
+      const famMap = buildFamilyReliabilityMap(window.localStorage);
+      familyWeights = Object.fromEntries(
+        Object.entries(famMap).map(([k, v]) => [k, Number((0.6 + v * 0.8).toFixed(3))])
+      );
+    } catch {
+      familyWeights = undefined;
+    }
+  }
   return matches
     .filter((m) => m.phase === "pre")
-    .map((m) => runMatchAgents(m, contexts?.[m.id] ?? null, calibration));
+    .map((m) =>
+      runMatchAgents(m, contexts?.[m.id] ?? null, calibration, {
+        historicalResults: hist,
+        indexedHistory,
+        liveDetail: options?.liveDetails?.[m.id] ?? null,
+        familyWeights,
+      })
+    );
 }
 
 export type PhaseOperationalStatus = {
@@ -1754,7 +1915,7 @@ export function buildPhaseOperationalBoard(
     const pId = detectLiveAgentPhase(m.detail);
     liveByPhase[pId] = (liveByPhase[pId] ?? 0) + 1;
     const det = liveDetails[m.id];
-    const fc = calculateLiveForecast(m, det?.statistics, det?.timeline);
+    const fc = calculateLiveForecast(m, det?.statistics, det?.timeline, det?.lineups);
     if (fc) {
       liveBriefs.push({
         matchId: m.id,

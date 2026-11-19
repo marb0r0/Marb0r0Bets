@@ -45,7 +45,7 @@ export function loadOddsSnapshot(storage: SimpleStorage, matchId: string): OddsS
   }
 }
 
-/** Captura odd atual como proxy de "entry"; closing preenche-se ao kickoff. */
+/** Captura odd atual como proxy de "entry"; preserva a primeira captura registada. */
 export function captureEntryOdds(
   storage: SimpleStorage,
   matchId: string,
@@ -53,6 +53,7 @@ export function captureEntryOdds(
   source = "scan"
 ): void {
   if ([odds.home, odds.draw, odds.away].some((o) => !Number.isFinite(o) || o <= 1)) return;
+  if (loadOddsSnapshot(storage, matchId)) return;
   saveOddsSnapshot(storage, {
     matchId,
     capturedAt: new Date().toISOString(),

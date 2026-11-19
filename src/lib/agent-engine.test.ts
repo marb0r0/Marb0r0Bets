@@ -104,7 +104,7 @@ test("buildPhaseOperationalBoard accounts for all 120 specialists across 8 phase
   assert.ok(board.activeSpecialists>0&&board.activeSpecialists<=120);
 });
 
-test("12-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
+test("21-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
   const strongContext={
     eventId:"1",leagueId:"por.1",fetchedAt:"2099-01-01T12:00:00Z",
     standings:{homeRank:1,homePoints:52,homePlayed:20,homeDiff:"+32",awayRank:15,awayPoints:14,awayPlayed:20,awayDiff:"-21"},
@@ -114,7 +114,7 @@ test("12-agent consensus detects >75% agreement even without odds and rejects sp
     seasonStats:{homeGoals:"45",homeConceded:"10",awayGoals:"12",awayConceded:"35"}
   };
   const strongNoOdds=runMatchAgents({...base,odds:null},strongContext);
-  assert.equal(strongNoOdds.agentConsensus.totalAgents,12);
+  assert.equal(strongNoOdds.agentConsensus.totalAgents,21);
   assert.equal(strongNoOdds.agentConsensus.meetsThreshold75,true);
   assert.ok(strongNoOdds.agentConsensus.consensusPct>75);
   assert.equal(strongNoOdds.agentConsensus.topOutcome,"1");

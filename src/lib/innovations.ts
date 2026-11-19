@@ -50,7 +50,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Poisson Inflacionado no Zero (ZIP) para equipas defensivas",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Modela excesso de jogos sem sofrer ou marcar em ligas de baixa pontuação e confrontos de bloco baixo.",
   },
   {
@@ -59,7 +59,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Modelo Weibull Count para tempo entre golos",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Substitui a taxa constante exponencial por intensidade variável conforme a duração e ritmo do encontro.",
   },
   {
@@ -104,7 +104,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Elo dinâmico com margem de vitória e fator casa específico",
     impact: "Alto",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Atualiza ratings Elo por jogo ponderando xG diferencial e força do fator casa individual de cada estádio.",
   },
   {
@@ -113,7 +113,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Fator de regressão à média para finalização extrema",
     impact: "Alto",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Penaliza sobre-rendimento insustentável (golos acima de PSxG) nos últimos 5 a 8 encontros.",
   },
 
@@ -142,7 +142,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Recálculo automático de xG após publicação do 11 inicial",
     impact: "Alto",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Dispara reavaliação 45 minutos antes do apito inicial ao detetar rotação massiva ou ausência de ponta-de-lança.",
   },
   {
@@ -160,7 +160,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Deteção de fadiga acumulada por minutos recentes do plantel",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Mede minutos jogados nos últimos 14 dias pelos 11 titulares confirmados incluindo seleções.",
   },
   {
@@ -169,7 +169,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Impacto de substituições em tempo real na taxa de ataque",
     impact: "Médio",
     phase: "Em direto",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Ajusta projeção de golos nos últimos 30 minutos quando entram avançados frescos ou médios de contenção.",
   },
   {
@@ -178,7 +178,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Perfil disciplinar por jogador (risco de 2.º amarelo)",
     impact: "Médio",
     phase: "Em direto",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Identifica defesas ou médios já amarelados face a extremos rápidos para ajustar risco de expulsão.",
   },
   {
@@ -196,7 +196,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Score de profundidade do banco de suplentes",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Compara qualidade média do banco entre ambas as equipas para prever reviravoltas na 2.ª parte.",
   },
   {
@@ -205,7 +205,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Normalização de nomes e IDs de atletas entre fontes",
     impact: "Médio",
     phase: "Arquitetura",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Mapeia identidades únicas de jogadores para evitar duplicações ou omissões ao cruzar notícias de última hora.",
   },
 
@@ -243,7 +243,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Ajuste por estado do marcador (game state)",
     impact: "Alto",
     phase: "Em direto",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Incorpora subida de pressão da equipa em desvantagem e gestão defensiva de quem vence após os 70 minutos.",
   },
   {
@@ -252,7 +252,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Modelação de minutos de compensação por paragens e VAR",
     impact: "Médio",
     phase: "Em direto",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Estima tempo útil adicional com base em substituições, golos e intervenções médicas registadas na timeline.",
   },
   {
@@ -261,7 +261,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Detetor de momentum e pressão nos últimos 10 minutos",
     impact: "Médio",
     phase: "Em direto",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Compara deltas sucessivos de cantos e remates entre polls consecutivos de 30 segundos.",
   },
   {
@@ -270,7 +270,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Alertas de suspensão por golo anulado ou revisão VAR",
     impact: "Médio",
     phase: "Em direto",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Congela sinais de entrada durante verificações VAR para não recomendar odds em reajustamento.",
   },
   {
@@ -279,7 +279,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Fair odds instantâneas para próximo golo em direto",
     impact: "Alto",
     phase: "Em direto",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Calcula probabilidade da equipa marcar o próximo golo considerando tempo restante e posse efetiva.",
   },
   {
@@ -297,7 +297,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Reconciliação automática de score entre scoreboard e summary",
     impact: "Médio",
     phase: "Em direto",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Valida consistência entre marcador principal e lista de acontecimentos antes de recalcular probabilidades.",
   },
 
@@ -326,7 +326,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Benchmark sistemático contra Closing Line Value (CLV)",
     impact: "Alto",
     phase: "Pós-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Guarda a odd final antes do apito inicial para validar se as entradas batem consistentemente o fecho.",
   },
   {
@@ -335,7 +335,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Método Shin para correção do viés favorito-zebra",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Desconta assimetria de margem aplicada pelas casas em outsiders de odd elevada.",
   },
   {
@@ -362,7 +362,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Conversão coerente entre Handicap Asiático e linhas 1X2",
     impact: "Alto",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Deteta oportunidades onde o handicap asiático -0.5 ou DNB oferece preço superior ao mercado 1X2.",
   },
   {
@@ -389,7 +389,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Curva ótima de timing por competição (abertura vs T-1h)",
     impact: "Médio",
     phase: "Pós-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Mede em que janelas horárias cada liga apresenta maior ineficiência relativa antes do fecho.",
   },
 
@@ -427,7 +427,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Pesos dinâmicos por agente consoante Brier Score histórico",
     impact: "Alto",
     phase: "Pós-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Reforça o peso de voto dos agentes mais precisos por liga e despromove agentes mal calibrados.",
   },
   {
@@ -463,7 +463,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Penalização de votos redundantes altamente correlacionados",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Usa ponderação efetiva de independência entre sinais históricos e sinais derivados de mercado.",
   },
   {
@@ -472,7 +472,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Agente de contexto climático e estado do relvado",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Reduz expectativa de golos totais em jogos sob vento forte ou chuva intensa.",
   },
   {
@@ -501,7 +501,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Otimização simultânea de portefólio para jogos correlacionados",
     impact: "Alto",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Evita sobre-alocação quando múltiplas seleções ocorrem à mesma hora ou na mesma competição.",
   },
   {
@@ -510,7 +510,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Redução automática de stake com incerteza de amostra (Kelly Bayesiano)",
     impact: "Alto",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Encolhe o tamanho da aposta quando há poucos jogos históricos ou dispersão alta entre estimativas.",
   },
   {
@@ -519,7 +519,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Simulação Monte Carlo de drawdown antes de confirmar boletim",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Estima probabilidade de drawdown >15% em 100 entradas consecutivas com o perfil atual de odds.",
   },
   {
@@ -528,7 +528,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Trava automática de exposição diária e semanal (Stop-Loss)",
     impact: "Alto",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Limita risco total diário a um teto configurável da banca para disciplinar jornadas atípicas.",
   },
   {
@@ -546,7 +546,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Cálculo de edge mínimo exigido ajustado pela variância da odd",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Exige margem de valor superior em odds >3.50 face a favoritos de odd 1.65.",
   },
   {
@@ -573,7 +573,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Rebalanceamento dinâmico da banca após fecho de jornada",
     impact: "Médio",
     phase: "Pós-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Atualiza unidades de referência com base no saldo fechado e não em picos intradiários.",
   },
 
@@ -611,7 +611,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Temperature Scaling e regressão isotónica pós-treino",
     impact: "Alto",
     phase: "Pós-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Corrige desvios sistemáticos de subconfiança ou sobreconfiança por competição sem alterar a ordenação.",
   },
   {
@@ -647,7 +647,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Teste de Diebold–Mariano contra baseline de mercado",
     impact: "Médio",
     phase: "Pós-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Verifica estatisticamente se a redução de Log Loss face às odds justas não resulta de acaso.",
   },
   {
@@ -676,7 +676,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Diferencial de dias de descanso entre equipas",
     impact: "Alto",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Penaliza equipas que jogaram há menos de 72 horas em competições europeias ou taças nacionais.",
   },
   {
@@ -694,7 +694,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Motivação por objetivo de tabela (título, Europa, manutenção)",
     impact: "Alto",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Pondera jogos nas últimas 8 jornadas consoante a proximidade matemática a objetivos na classificação.",
   },
   {
@@ -703,7 +703,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Fator dérbi e rivalidade histórica no ritmo e cartões",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Ajusta expetativa de empate, faltas e intensidade disciplinar em clássicos regionais.",
   },
   {
@@ -730,7 +730,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Contexto de eliminatória a duas mãos (vantagem da 1.ª mão)",
     impact: "Alto",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Incorpora o resultado agregado da primeira mão na necessidade de atacar ou gerir vantagem.",
   },
   {
@@ -748,7 +748,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Regressão rápida para equipas recém-promovidas no início da época",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Combina histórico da 2.ª divisão com valor de plantel antes de acumular 10 jornadas.",
   },
   {
@@ -757,7 +757,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Histórico direto recente ponderado por plantel atual",
     impact: "Médio",
     phase: "Pré-jogo",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Usa confrontos diretos dos últimos 24 meses apenas quando os treinadores ou núcleos principais se mantêm.",
   },
 
@@ -822,7 +822,7 @@ export const PROGNOSTIC_INNOVATIONS: PrognosticInnovation[] = [
     title: "Simulação ponto-a-ponto Markov para sets e tie-breaks no ténis",
     impact: "Alto",
     phase: "Multi-desporto",
-    status: "Em evolução",
+    status: "Implementada",
     detail: "Propaga probabilidade de ganhar ponto ao serviço para calcular handicaps de jogos e totais de sets.",
   },
   {

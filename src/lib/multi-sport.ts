@@ -1,3 +1,5 @@
+import { tennisMarkovMatchWin } from "./evolution-agents.ts";
+
 export type OtherSport =
   | "basketball"
   | "tennis"
@@ -33,6 +35,7 @@ export type MultiSportAnalysis = {
   kellyFraction: number;
   paceNote: string;
   basis: string;
+  markovSets?: { setHome: number; setAway: number; expectedSets: number } | null;
 };
 
 export type MultiSportLeader = {
@@ -458,6 +461,23 @@ export function evaluateMultiSportEvent(
       ? "Probabilidade implícita do mercado após remoção da margem."
       : "Estatísticas descritivas de parciais/marcador ESPN.";
 
+  let markovSets: MultiSportAnalysis["markovSets"] = null;
+  if (event.sport === "tennis") {
+    const baseProb = modelProbHome ?? event.odds?.fairHome ?? null;
+    if (baseProb !== null) {
+      const delta = (baseProb - 0.5) * 0.18;
+      const mk = tennisMarkovMatchWin(0.62 + delta, 0.62 - delta, 3);
+      markovSets = {
+        setHome: mk.setHome,
+        setAway: mk.setAway,
+        expectedSets: mk.expectedSets,
+      };
+      if (!event.linescores) {
+        paceNote = `Modelo Markov BO3: ${mk.expectedSets.toFixed(2)} sets esperados (${(mk.setHome * 100).toFixed(1)}% p/ set ${event.home}).`;
+      }
+    }
+  }
+
   return {
     reliabilityScore,
     favorite,
@@ -471,6 +491,7 @@ export function evaluateMultiSportEvent(
     kellyFraction,
     paceNote,
     basis,
+    markovSets,
   };
 }
 

@@ -301,17 +301,18 @@ async function pollClosingLinesOnce() {
   });
   if (!due.length) return;
 
-  const byLeague = new Map<string, TrackedOddsEntry[]>();
+  const byLeagueDate = new Map<string, { leagueId: string; dateStr: string; items: TrackedOddsEntry[] }>();
   for (const item of due) {
-    const list = byLeague.get(item.leagueId) ?? [];
-    list.push(item);
-    byLeague.set(item.leagueId, list);
+    const dateStr = item.kickoff.slice(0, 10).replace(/-/g, "");
+    const bucketKey = `${item.leagueId}|${dateStr}`;
+    const bucket = byLeagueDate.get(bucketKey) ?? { leagueId: item.leagueId, dateStr, items: [] };
+    bucket.items.push(item);
+    byLeagueDate.set(bucketKey, bucket);
   }
 
   let changed = false;
-  for (const [leagueId, items] of byLeague.entries()) {
+  for (const { leagueId, dateStr, items } of byLeagueDate.values()) {
     try {
-      const dateStr = items[0].kickoff.slice(0, 10).replace(/-/g, "");
       const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${dateStr}`;
       const resp = await fetch(url, { signal: AbortSignal.timeout(8000) });
       if (!resp.ok) continue;

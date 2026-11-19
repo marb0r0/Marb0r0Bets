@@ -360,7 +360,7 @@ export function MatchCard({
   const topMarket = findBestEligiblePick(m);
   const liveForecast =
     m.phase === "in"
-      ? calculateLiveForecast(m, activeDetail?.statistics, activeDetail?.timeline)
+      ? calculateLiveForecast(m, activeDetail?.statistics, activeDetail?.timeline, activeDetail?.lineups)
       : null;
   const agentReport = useMemo(
     () => (m.phase === "pre" ? runMatchAgents(m, context) : null),
@@ -566,13 +566,22 @@ export function MatchCard({
             <>
               <span className="eligible-kicker">
                 Projeção live · Min. {liveForecast.minute}
+                {liveForecast.addedMinutesEstimate ? ` (+${liveForecast.addedMinutesEstimate}' est.)` : ""}
                 {liveForecast.liveFactors?.length ? ` · ${liveForecast.liveFactors.join(" · ")}` : ""}
               </span>
               <strong>
                 Final projetado {liveForecast.projectedFinal.home.toFixed(2)} – {liveForecast.projectedFinal.away.toFixed(2)} ·{" "}
                 {liveForecast.bestMarket ? `${liveForecast.bestMarket.name} (${pct(liveForecast.bestMarket.probability)})` : "—"}
               </strong>
-              <small>Sem odds live verificadas; não tratar como recomendação.</small>
+              <small>
+                {liveForecast.varFreezeAlert
+                  ? "VAR ativo: sinal em pausa até confirmação do lance."
+                  : !liveForecast.scoreReconciled
+                    ? "Marcador em reconciliação com timeline ESPN."
+                    : liveForecast.nextGoal
+                      ? `Próx. golo justo: Casa @${liveForecast.nextGoal.fairHomeOdds ?? "—"} · Fora @${liveForecast.nextGoal.fairAwayOdds ?? "—"}${liveForecast.momentumNote ? ` · ${liveForecast.momentumNote}` : ""}`
+                      : liveForecast.momentumNote ?? "Sem odds live verificadas; não tratar como recomendação."}
+              </small>
             </>
           ) : agentReport && agentReport.agentConsensus.meetsThreshold75 ? (
             <>
@@ -613,7 +622,7 @@ export function MatchCard({
           )}
         </div>
 
-        <div className="match-footer-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div className="match-footer-actions">
           {m.phase === "pre" && m.odds && (
             <div className="odds-pick-group" aria-label={`Odds 1X2 ${m.book ?? "ESPN"}`}>
               {(

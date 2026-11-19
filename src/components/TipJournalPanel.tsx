@@ -32,7 +32,11 @@ export default function TipJournalPanel() {
   useEffect(() => {
     const sync = () => setEntries(loadTipJournal(window.localStorage));
     window.addEventListener("marb0ro:state-updated", sync);
-    return () => window.removeEventListener("marb0ro:state-updated", sync);
+    window.addEventListener("marb0ro:hydrated", sync);
+    return () => {
+      window.removeEventListener("marb0ro:state-updated", sync);
+      window.removeEventListener("marb0ro:hydrated", sync);
+    };
   }, []);
 
   const review = useMemo(() => buildWeeklyReview(entries), [entries]);
@@ -157,9 +161,9 @@ export default function TipJournalPanel() {
                 <tr>
                   <th>Grau</th>
                   <th>Jogo</th>
-                  <th>Odd</th>
-                  <th>Edge</th>
-                  <th>Fecho / CLV</th>
+                  <th className="num-col">Odd</th>
+                  <th className="num-col">Edge</th>
+                  <th className="num-col">Fecho / CLV</th>
                   <th>Resultado</th>
                 </tr>
               </thead>
@@ -167,7 +171,7 @@ export default function TipJournalPanel() {
                 {ordered.slice(0, 40).map((e) => (
                   <tr key={e.id}>
                     <td>
-                      <span className={`grade-badge grade-${e.grade.replace("+", "plus").toLowerCase()}`}>
+                      <span className={`grade-text is-${e.grade.replace("+", "plus").toLowerCase()}`}>
                         {e.grade}
                       </span>
                       <small>{gradeLabel(e.grade).split("·")[1]?.trim()}</small>
@@ -178,19 +182,19 @@ export default function TipJournalPanel() {
                         {e.selection} · {e.league}
                       </small>
                     </td>
-                    <td className="mono-num">{e.odds.toFixed(2)}</td>
-                    <td className="mono-num text-positive">+{(e.edge * 100).toFixed(1)}%</td>
-                    <td>
+                    <td className="mono-num num-col">{e.odds.toFixed(2)}</td>
+                    <td className="mono-num num-col text-positive">+{(e.edge * 100).toFixed(1)}%</td>
+                    <td className="num-col">
                       {e.outcome === "pending" || !e.outcome ? (
                         <input
                           type="text"
                           inputMode="decimal"
                           placeholder="Odd fecho"
+                          className="closing-odd-input"
                           value={closingDraft[e.id] ?? ""}
                           onChange={(ev) =>
                             setClosingDraft((d) => ({ ...d, [e.id]: ev.target.value }))
                           }
-                          style={{ width: 80 }}
                         />
                       ) : (
                         <span className="mono-num">

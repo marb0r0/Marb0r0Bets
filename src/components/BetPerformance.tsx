@@ -12,6 +12,8 @@ import {
   type BetRecord,
   type BetStatus,
 } from "../lib/bet-ledger";
+import { settleBankrollBet } from "../lib/bankroll";
+import { updateTipOutcome } from "../lib/tip-journal";
 import BankrollPanel from "./BankrollPanel";
 import TipJournalPanel from "./TipJournalPanel";
 import AgentBrierPanel from "./AgentBrierPanel";
@@ -58,9 +60,11 @@ export default function BetPerformance() {
     const refreshFromBus = () => setRecords(loadBetLedger(window.localStorage));
     window.addEventListener("storage", sync);
     window.addEventListener("marb0ro:state-updated", refreshFromBus);
+    window.addEventListener("marb0ro:hydrated", refreshFromBus);
     return () => {
       window.removeEventListener("storage", sync);
       window.removeEventListener("marb0ro:state-updated", refreshFromBus);
+      window.removeEventListener("marb0ro:hydrated", refreshFromBus);
     };
   }, []);
 
@@ -132,7 +136,10 @@ export default function BetPerformance() {
     setError("");
     setMessage("");
     try {
-      setRecords(settleBet(window.localStorage, betId, result));
+      const updated = settleBet(window.localStorage, betId, result);
+      settleBankrollBet(window.localStorage, betId, result);
+      updateTipOutcome(window.localStorage, betId, result);
+      setRecords(updated);
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       setMessage("Resultado atualizado.");
     } catch (cause) {
@@ -278,7 +285,7 @@ export default function BetPerformance() {
               <table>
                 <thead>
                   <tr>
-                    <th>Encontro</th><th>Mercado</th><th>Prob.</th><th>Odd</th><th>Stake</th><th>Estado</th><th>Resultado</th>
+                    <th>Encontro</th><th>Mercado</th><th className="num-col">Prob.</th><th className="num-col">Odd</th><th className="num-col">Stake</th><th>Estado</th><th className="num-col">Resultado</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -289,11 +296,11 @@ export default function BetPerformance() {
                         <small>{bet.league}</small>
                       </td>
                       <td>{bet.market}<small>{bet.selection}</small></td>
-                      <td className="mono-num">{(bet.probability * 100).toFixed(1)}%</td>
-                      <td className="mono-num">{bet.odds.toFixed(2)}</td>
-                      <td className="mono-num">{money(bet.stake)}</td>
+                      <td className="mono-num num-col">{(bet.probability * 100).toFixed(1)}%</td>
+                      <td className="mono-num num-col">{bet.odds.toFixed(2)}</td>
+                      <td className="mono-num num-col">{money(bet.stake)}</td>
                       <td><span className={`bet-state bet-state-${bet.status}`}>{statusLabel[bet.status]}</span></td>
-                      <td>
+                      <td className="num-col">
                         {bet.status === "pending" ? (
                           <div className="bet-settle-actions">
                             <button type="button" onClick={() => settle(bet.id, "won")}>Ganha</button>

@@ -1,3 +1,7 @@
+import { normalizePlayerKey } from "./evolution-agents.ts";
+
+export { normalizePlayerKey };
+
 export type CompetitionTeam = {
   id: string;
   name: string;
@@ -175,15 +179,16 @@ export async function fetchTeamSquad(leagueId: string, teamId: string): Promise<
     return Array.isArray(row?.athletes) ? row.athletes : [];
   });
   const items = [...athletes, ...grouped].map(athleteFrom).filter((player): player is SquadPlayer => Boolean(player));
-  const uniqueById = new Map<string, SquadPlayer>();
+  const uniqueByKey = new Map<string, SquadPlayer>();
   for (const player of items) {
-    const previous = uniqueById.get(player.id);
+    const key = normalizePlayerKey(player.name, player.id);
+    const previous = uniqueByKey.get(key);
     if (!previous) {
-      uniqueById.set(player.id, player);
+      uniqueByKey.set(key, player);
       continue;
     }
-    uniqueById.set(player.id, {
-      id: player.id,
+    uniqueByKey.set(key, {
+      id: player.id || previous.id,
       name: player.name || previous.name,
       position: player.position !== "Por indicar" ? player.position : previous.position,
       jersey: player.jersey !== "—" ? player.jersey : previous.jersey,
@@ -194,7 +199,7 @@ export async function fetchTeamSquad(leagueId: string, teamId: string): Promise<
       photo: player.photo ?? previous.photo
     });
   }
-  const unique = [...uniqueById.values()];
+  const unique = [...uniqueByKey.values()];
   return { items: unique, source: "ESPN · plantel registado", warning: unique.length ? null : "A ESPN não disponibilizou jogadores para este plantel." };
 }
 

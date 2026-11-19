@@ -3,6 +3,7 @@ import { PiggyBank, ShieldAlert, Wallet, TrendingDown } from "lucide-react";
 import {
   getExposureStatus,
   loadBankroll,
+  rebalanceSettledUnit,
   setBankrollAmount,
 } from "../lib/bankroll";
 import { TIPSTER_STRICT } from "../lib/tipster-engine";
@@ -24,12 +25,21 @@ export default function BankrollPanel() {
       setInput(String(latest.bankroll));
     };
     window.addEventListener("marb0ro:state-updated", sync);
-    return () => window.removeEventListener("marb0ro:state-updated", sync);
+    window.addEventListener("marb0ro:hydrated", sync);
+    return () => {
+      window.removeEventListener("marb0ro:state-updated", sync);
+      window.removeEventListener("marb0ro:hydrated", sync);
+    };
   }, []);
 
   const status = useMemo(() => {
     if (typeof window === "undefined") return null;
     return getExposureStatus(window.localStorage, TIPSTER_STRICT);
+  }, [snap]);
+
+  const settledUnit = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    return rebalanceSettledUnit(window.localStorage, 0.01);
   }, [snap]);
 
   const save = () => {
@@ -44,6 +54,14 @@ export default function BankrollPanel() {
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Valor inválido.");
     }
+  };
+
+  const handleRebalance = () => {
+    setErr("");
+    const res = rebalanceSettledUnit(window.localStorage, 0.01);
+    setMsg(
+      `Unidade reequilibrada sobre saldo fechado (${euro.format(res.closedBankroll)}): 1u = ${euro.format(res.unitEuro)}.`
+    );
   };
 
   if (!status) return null;
@@ -84,21 +102,28 @@ export default function BankrollPanel() {
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Stake hoje</span>
+            <span>Stake hoje / Semana</span>
             <PiggyBank size={17} />
           </div>
-          <strong>{euro.format(status.dailyStaked)}</strong>
-          <small>{(status.dailyUsedPct * 100).toFixed(0)}% do teto</small>
+          <strong>
+            {euro.format(status.dailyStaked)} / {euro.format(status.weeklyStaked)}
+          </strong>
+          <small>
+            Hoje {(status.dailyUsedPct * 100).toFixed(0)}% · Semana {(status.weeklyUsedPct * 100).toFixed(0)}% (teto {euro.format(status.weeklyLimit)})
+          </small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Disponível hoje</span>
+            <span>Disponível hoje / Unidade</span>
             <Wallet size={17} />
           </div>
           <strong className={status.canBet ? "text-positive" : "text-danger"}>
             {euro.format(status.dailyRemaining)}
           </strong>
-          <small>{status.message}</small>
+          <small>
+            {settledUnit ? `1u fechada: ${euro.format(settledUnit.unitEuro)} · ` : ""}
+            {status.message}
+          </small>
         </div>
       </div>
 
@@ -123,6 +148,9 @@ export default function BankrollPanel() {
           <button type="button" className="primary-btn" onClick={save}>
             Guardar banca
           </button>
+          <button type="button" className="secondary-btn" onClick={handleRebalance}>
+            Reequilibrar unidade (saldo fechado)
+          </button>
         </div>
         {err && (
           <div className="notice-box error" role="alert">
@@ -139,7 +167,7 @@ export default function BankrollPanel() {
             <ShieldAlert size={16} />
             <span>
               {!status.canBet
-                ? "Exposição diária esgotada. Não abras novas posições hoje."
+                ? status.message || "Exposição diária/semanal esgotada. Não abras novas posições."
                 : "Drawdown elevado (≥8%). O tipster pode estar em pausa disciplinar."}
             </span>
           </div>

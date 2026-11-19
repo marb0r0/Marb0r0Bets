@@ -12,6 +12,8 @@ export type BankrollSnapshot = {
   peakBankroll: number;
   dailyStaked: number;
   dailyDate: string;
+  weeklyStaked?: number;
+  weeklyWeek?: string;
   openExposure: number;
   updatedAt: string;
 };
@@ -45,12 +47,25 @@ const todayKey = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+const weekKey = () => {
+  const now = new Date();
+  const target = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const dayNr = (target.getUTCDay() + 6) % 7;
+  target.setUTCDate(target.getUTCDate() - dayNr + 3);
+  const firstThursday = new Date(Date.UTC(target.getUTCFullYear(), 0, 4));
+  const diff = (target.getTime() - firstThursday.getTime()) / 86_400_000;
+  const weekNum = 1 + Math.round(diff / 7);
+  return `${target.getUTCFullYear()}-W${String(weekNum).padStart(2, "0")}`;
+};
+
 export function defaultBankroll(amount = 1000): BankrollSnapshot {
   return {
     bankroll: amount,
     peakBankroll: amount,
     dailyStaked: 0,
     dailyDate: todayKey(),
+    weeklyStaked: 0,
+    weeklyWeek: weekKey(),
     openExposure: 0,
     updatedAt: new Date().toISOString(),
   };
@@ -66,6 +81,9 @@ export function loadBankroll(storage: SimpleStorage): BankrollSnapshot {
     const dailyDate = typeof parsed.dailyDate === "string" ? parsed.dailyDate : todayKey();
     let dailyStaked = Number(parsed.dailyStaked) || 0;
     if (dailyDate !== todayKey()) dailyStaked = 0;
+    const weeklyWeek = typeof parsed.weeklyWeek === "string" ? parsed.weeklyWeek : weekKey();
+    let weeklyStaked = Number(parsed.weeklyStaked) || 0;
+    if (weeklyWeek !== weekKey()) weeklyStaked = 0;
     const openExposure = Math.max(0, Number(parsed.openExposure) || 0);
     const peakBankroll = Math.max(bankroll, Number(parsed.peakBankroll) || bankroll);
     return {
@@ -73,6 +91,8 @@ export function loadBankroll(storage: SimpleStorage): BankrollSnapshot {
       peakBankroll,
       dailyStaked,
       dailyDate: todayKey(),
+      weeklyStaked,
+      weeklyWeek: weekKey(),
       openExposure,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
     };
@@ -89,6 +109,8 @@ export function saveBankroll(storage: SimpleStorage, snap: BankrollSnapshot): Ba
     peakBankroll,
     dailyStaked: snap.dailyDate === todayKey() ? Math.max(0, snap.dailyStaked) : 0,
     dailyDate: todayKey(),
+    weeklyStaked: snap.weeklyWeek === weekKey() ? Math.max(0, snap.weeklyStaked ?? 0) : 0,
+    weeklyWeek: weekKey(),
     openExposure: Math.max(0, snap.openExposure),
     updatedAt: new Date().toISOString(),
   };
@@ -112,6 +134,7 @@ export function registerStake(storage: SimpleStorage, stake: number): BankrollSn
   return saveBankroll(storage, {
     ...current,
     dailyStaked: (current.dailyDate === todayKey() ? current.dailyStaked : 0) + stake,
+    weeklyStaked: (current.weeklyWeek === weekKey() ? (current.weeklyStaked ?? 0) : 0) + stake,
     openExposure: current.openExposure + stake,
   });
 }
@@ -323,6 +346,10 @@ export type ExposureStatus = {
   peakBankroll: number;
   drawdownPct: number;
   dailyStaked: number;
+  weeklyStaked: number;
+  weeklyLimit: number;
+  weeklyRemaining: number;
+  weeklyUsedPct: number;
   openExposure: number;
   dailyRemaining: number;
   exposureRemaining: number;
@@ -337,23 +364,64 @@ export function getExposureStatus(
 ): ExposureStatus {
   const snap = loadBankroll(storage);
   const maxDaily = snap.bankroll * config.maxDailyExposurePct;
+  const weeklyLimit = maxDaily * 4;
   const dailyStaked = snap.dailyDate === todayKey() ? snap.dailyStaked : 0;
+  const weeklyStaked = snap.weeklyWeek === weekKey() ? (snap.weeklyStaked ?? 0) : 0;
   const dailyRemaining = Math.max(0, maxDaily - dailyStaked);
+  const weeklyRemaining = Math.max(0, weeklyLimit - weeklyStaked);
   const exposureRemaining = Math.max(0, maxDaily - snap.openExposure);
-  const canBet = dailyRemaining >= snap.bankroll * 0.002 && exposureRemaining >= snap.bankroll * 0.002;
+  const minUnit = snap.bankroll * 0.002;
+  const canBet =
+    dailyRemaining >= minUnit &&
+    weeklyRemaining >= minUnit &&
+    exposureRemaining >= minUnit;
   const drawdownPct = computeDrawdownPct(snap);
   return {
     bankroll: snap.bankroll,
     peakBankroll: snap.peakBankroll,
     drawdownPct,
     dailyStaked,
+    weeklyStaked,
+    weeklyLimit,
+    weeklyRemaining,
+    weeklyUsedPct: weeklyLimit > 0 ? weeklyStaked / weeklyLimit : 0,
     openExposure: snap.openExposure,
     dailyRemaining,
     exposureRemaining,
     dailyUsedPct: maxDaily > 0 ? dailyStaked / maxDaily : 0,
     canBet,
     message: canBet
-      ? `Disponível hoje: ${dailyRemaining.toFixed(2)} € · DD ${(drawdownPct * 100).toFixed(1)}%`
-      : "Exposição diária esgotada — proteger banca.",
+      ? `Disponível hoje: ${dailyRemaining.toFixed(2)} € · Semana: ${weeklyRemaining.toFixed(2)} € · DD ${(drawdownPct * 100).toFixed(1)}%`
+      : weeklyRemaining < minUnit
+        ? "Stop-Loss semanal atingido — proteger banca até próxima semana."
+        : "Exposição diária esgotada — proteger banca.",
+  };
+}
+
+/** #60 Rebalances base unit size strictly from closed/settled bankroll (excluding open exposure & intraday peaks). */
+export function rebalanceSettledUnit(
+  storage: SimpleStorage,
+  unitPct = 0.01
+): {
+  closedBankroll: number;
+  openExposure: number;
+  unitEuro: number;
+  unitPct: number;
+  rebalancedAt: string;
+} {
+  const snap = loadBankroll(storage);
+  const closedBankroll = Math.max(0, Number((snap.bankroll - snap.openExposure).toFixed(2)));
+  const safePct = Math.max(0.002, Math.min(0.03, unitPct));
+  const unitEuro = Number((closedBankroll * safePct).toFixed(2));
+  const updated = saveBankroll(storage, {
+    ...snap,
+    peakBankroll: Math.max(snap.bankroll, closedBankroll),
+  });
+  return {
+    closedBankroll,
+    openExposure: updated.openExposure,
+    unitEuro,
+    unitPct: safePct,
+    rebalancedAt: updated.updatedAt,
   };
 }

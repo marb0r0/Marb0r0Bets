@@ -603,12 +603,41 @@ textarea:focus-visible {
   white-space: nowrap;
 }
 
+.stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.app-error-banner {
+  margin-bottom: 18px;
+}
+
+.card-foot-actions,
+.match-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.compact-link-btn {
+  font-size: 12px;
+  min-height: 26px;
+  margin-top: 2px;
+}
+
+.closing-odd-input {
+  width: 84px;
+}
+
 /* Hero Banner */
 .hero-banner {
-  background: linear-gradient(125deg, #16251c 0%, #111914 60%);
+  background: var(--surface);
   border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--accent);
   border-radius: var(--radius-lg);
-  padding: 26px;
+  padding: 24px 26px;
   display: grid;
   grid-template-columns: 1.4fr 1fr;
   gap: 24px;
@@ -921,11 +950,16 @@ textarea {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   overflow: hidden;
+  transition: border-color 0.16s ease;
+}
+
+.match-card:hover {
+  border-color: var(--line-strong);
 }
 
 .match-card.is-live {
   border-color: rgba(126, 217, 155, 0.45);
-  background: linear-gradient(110deg, rgba(35, 76, 51, 0.35), var(--surface-raised));
+  border-left: 3px solid var(--positive);
 }
 
 .match-card.is-finished {
@@ -1415,9 +1449,10 @@ table {
 }
 
 th {
-  padding: 12px 14px;
-  font-size: 12px;
+  padding: 10px 12px;
+  font-size: 11px;
   font-weight: 700;
+  letter-spacing: 0.03em;
   color: var(--text-muted);
   background: var(--surface-raised);
   border-bottom: 1px solid var(--line);
@@ -1425,16 +1460,23 @@ th {
 }
 
 td {
-  padding: 12px 14px;
+  padding: 9px 12px;
   font-size: 13px;
   color: var(--text);
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
 
+th.num-col,
+td.num-col {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 td small {
   display: block;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-muted);
 }
 
@@ -1883,7 +1925,7 @@ input[type="range"] {
 
 .verdict-card.is-value {
   border-color: rgba(184, 233, 148, 0.42);
-  background: linear-gradient(155deg, rgba(184, 233, 148, 0.08), var(--surface-raised) 55%);
+  border-left: 3px solid var(--accent);
 }
 
 .verdict-card-head {
@@ -1903,22 +1945,16 @@ input[type="range"] {
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 700;
-  padding: 4px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
+  letter-spacing: 0.03em;
   white-space: nowrap;
 }
 
 .verdict-action-tag.is-bet {
   color: var(--positive);
-  border-color: rgba(126, 217, 155, 0.4);
-  background: rgba(126, 217, 155, 0.1);
 }
 
 .verdict-action-tag.is-support {
   color: var(--info);
-  border-color: rgba(125, 197, 221, 0.35);
-  background: rgba(125, 197, 221, 0.08);
 }
 
 .verdict-headline {
@@ -2323,8 +2359,9 @@ input[type="range"] {
 }
 
 .consensus75-card {
-  background: linear-gradient(155deg, rgba(126, 217, 155, 0.08), var(--surface-raised) 60%);
-  border: 1px solid rgba(126, 217, 155, 0.42);
+  background: var(--surface-raised);
+  border: 1px solid rgba(126, 217, 155, 0.36);
+  border-left: 3px solid var(--positive);
   border-radius: var(--radius-md);
   padding: 16px;
   display: flex;
@@ -2336,10 +2373,7 @@ input[type="range"] {
   font-size: 11px;
   font-weight: 700;
   color: var(--positive);
-  padding: 4px 8px;
-  border-radius: 6px;
-  border: 1px solid rgba(126, 217, 155, 0.4);
-  background: rgba(126, 217, 155, 0.12);
+  letter-spacing: 0.02em;
   white-space: nowrap;
 }
 

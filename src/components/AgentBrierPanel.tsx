@@ -11,7 +11,11 @@ export default function AgentBrierPanel() {
   useEffect(() => {
     const sync = () => setTick((t) => t + 1);
     window.addEventListener("marb0ro:state-updated", sync);
-    return () => window.removeEventListener("marb0ro:state-updated", sync);
+    window.addEventListener("marb0ro:hydrated", sync);
+    return () => {
+      window.removeEventListener("marb0ro:state-updated", sync);
+      window.removeEventListener("marb0ro:hydrated", sync);
+    };
   }, []);
 
   const rows = useMemo(() => {

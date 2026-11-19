@@ -1,8 +1,15 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, Calculator, ShieldCheck, Ticket, Trash2, Wallet, X } from "lucide-react";
 import { calibrateProbability } from "../lib/agent-evolution";
-import { getExposureStatus, placeTipStake, registerStake } from "../lib/bankroll";
+import {
+  getExposureStatus,
+  loadBankrollBets,
+  placeTipStake,
+  registerStake,
+  saveBankrollBets,
+} from "../lib/bankroll";
 import { recordBet } from "../lib/bet-ledger";
+import { optimizePortfolioStakes, simulatePortfolioDrawdown } from "../lib/evolution-agents";
 import type { MatchView } from "../lib/football";
 import { addTipEntry } from "../lib/tip-journal";
 import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
@@ -79,6 +86,35 @@ function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
     const suggestedEuro =
       exposure && suggestedPct > 0 ? +(exposure.bankroll * suggestedPct).toFixed(2) : 0;
 
+    const simLegs = picks.map((p) => {
+      const m = matchById.get(p.matchId);
+      const side = extractSideKey(p);
+      let prob = Math.min(0.92, Math.max(0.08, 1 / Math.max(1.05, p.odds)));
+      if (m && side) {
+        const raw = side === "1" ? m.modelRaw.home : side === "X" ? m.modelRaw.draw : m.modelRaw.away;
+        prob =
+          typeof window !== "undefined"
+            ? calibrateProbability(window.localStorage, m.league, side, raw).probability
+            : raw;
+      }
+      const legKelly = computeStakePct(prob, p.odds, TIPSTER_STRICT, 1);
+      return {
+        probability: prob,
+        odds: p.odds,
+        stakePct: legKelly > 0 ? legKelly : 0.01,
+      };
+    });
+    const drawdownSim = simLegs.length > 0 ? simulatePortfolioDrawdown(simLegs, 600, 100, 42) : null;
+
+    const clusterInput = picks.map((p, idx) => ({
+      matchId: p.matchId,
+      league: p.league,
+      kickoff: matchById.get(p.matchId)?.kickoff ?? new Date().toISOString(),
+      stakePct: simLegs[idx]?.stakePct ?? 0.01,
+    }));
+    const portfolioAlloc = optimizePortfolioStakes(clusterInput, 0.04);
+    const hasClusterPenalty = portfolioAlloc.some((x) => x.correlationScale < 0.99);
+
     return {
       exposure,
       totalOdds,
@@ -90,6 +126,8 @@ function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
       firstSide,
       firstProb,
       firstEdge,
+      drawdownSim,
+      hasClusterPenalty,
     };
   }, [picks, matches]);
 }
@@ -179,20 +217,44 @@ function registerSlipSelection(
   const firstLeague = picks[0].league;
   const prob = stats.jointProb ?? Math.max(0.02, Math.min(0.95, 1 / stats.totalOdds));
 
+  const comboOdds = Number(stats.totalOdds.toFixed(2));
+  const kickoffIso = stats.firstMatch?.kickoff ?? new Date().toISOString();
+  const capturedIso = new Date().toISOString();
+  const comboLeague = picks.every((p) => p.league === firstLeague) ? firstLeague : "Múltipla";
+
   recordBet(window.localStorage, {
     id: comboId,
     matchId: picks[0].matchId,
     match: comboMatch,
-    league: picks.every((p) => p.league === firstLeague) ? firstLeague : "Múltipla",
+    league: comboLeague,
     market: `Combinada (${picks.length})`,
     selection: comboSelection,
-    capturedAt: new Date().toISOString(),
-    kickoff: stats.firstMatch?.kickoff ?? new Date().toISOString(),
+    capturedAt: capturedIso,
+    kickoff: kickoffIso,
     probability: prob,
-    odds: Number(stats.totalOdds.toFixed(2)),
+    odds: comboOdds,
     stake,
   });
   registerStake(window.localStorage, stake);
+  const existingBankrollBets = loadBankrollBets(window.localStorage);
+  saveBankrollBets(window.localStorage, [
+    ...existingBankrollBets,
+    {
+      id: comboId,
+      matchId: picks[0].matchId,
+      match: comboMatch,
+      market: `Combinada (${picks.length})`,
+      selection: comboSelection,
+      odds: comboOdds,
+      stake,
+      stakePct: exposure.bankroll > 0 ? stake / exposure.bankroll : 0,
+      placedAt: capturedIso,
+      status: "open",
+      league: comboLeague,
+      probability: prob,
+      kickoff: kickoffIso,
+    },
+  ]);
   window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
   onStateMutated?.();
   return {
@@ -304,12 +366,33 @@ export function BetSlipPanel({
               <Calculator size={15} />
               <span>
                 Banca atual: <strong>{euro.format(stats.exposure.bankroll)}</strong> · Disponível hoje:{" "}
-                <strong>{euro.format(stats.exposure.dailyRemaining)}</strong>
+                <strong>{euro.format(stats.exposure.dailyRemaining)}</strong> · Semanal restante:{" "}
+                <strong>{euro.format(stats.exposure.weeklyRemaining)}</strong>
                 {stats.suggestedEuro > 0
                   ? ` · ¼-Kelly sugere ${euro.format(stats.suggestedEuro)} (${(stats.suggestedPct * 100).toFixed(2)}%)`
                   : stats.allProbsKnown
                     ? " · Edge insuficiente para Kelly positivo."
                     : ""}
+              </span>
+            </div>
+          )}
+
+          {stats.drawdownSim && stats.drawdownSim.runs > 0 && (
+            <div className="notice-box">
+              <ShieldCheck size={15} />
+              <span>
+                Monte Carlo (100 apostas): Risco{" "}
+                <strong>{stats.drawdownSim.riskLabel}</strong> · Prob. DD ≥15%:{" "}
+                <strong className="mono-num">
+                  {(stats.drawdownSim.probDrawdown15Pct * 100).toFixed(1)}%
+                </strong>{" "}
+                · Mediana:{" "}
+                <strong className="mono-num">
+                  {(stats.drawdownSim.medianEndBankrollPct * 100).toFixed(0)}%
+                </strong>
+                {stats.hasClusterPenalty
+                  ? " · Alerta: seleções correlacionadas na mesma liga/janela horária."
+                  : ""}
               </span>
             </div>
           )}

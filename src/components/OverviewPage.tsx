@@ -10,6 +10,7 @@ import {
   getMarketRecoveryStatuses,
 } from "../lib/calibration";
 import { superviseForecast } from "../lib/supervisor";
+import { buildHighAccuracyCorePicks } from "../lib/high-accuracy";
 import { MatchCard } from "./MatchCenter";
 import { pct, type ForecastRecord, type Page, type SlipPick } from "../types";
 
@@ -186,6 +187,20 @@ export default function OverviewPage({
     [matches]
   );
 
+  const matchById = useMemo(() => new Map(matches.map((m) => [m.id, m])), [matches]);
+
+  const highAccuracyScan = useMemo(
+    () =>
+      buildHighAccuracyCorePicks(matches, {
+        records: forecastRecords,
+        agentContexts,
+        minProbability: 0.74,
+        minHistoricalMatches: 20,
+        maxPerMatch: 1,
+      }),
+    [matches, forecastRecords, agentContexts]
+  );
+
   const featuredMatches = useMemo(() => {
     const live = matches.filter((m) => m.phase === "in");
     const confluence = matches.filter(
@@ -293,14 +308,14 @@ export default function OverviewPage({
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Consenso &gt;75% / +EV</span>
+            <span>Core ≥74% / +EV</span>
             <Gauge size={17} />
           </div>
-          <strong>
-            {consensus75Verdicts.length} · {actionableVerdicts.filter((x) => x.report.recommendation.action === "apostar").length}
+          <strong className="mono-num">
+            {highAccuracyScan.picks.length} · {actionableVerdicts.filter((x) => x.report.recommendation.action === "apostar").length}
           </strong>
           <small>
-            {consensus75Verdicts.length} jogos acima de 75% · {scan.candidates.length} filtro +EV
+            {highAccuracyScan.eliteCount} Elite ≥80% · {consensus75Verdicts.length} consenso &gt;75% · {scan.candidates.length} +EV
           </small>
         </div>
       </section>
@@ -379,7 +394,7 @@ export default function OverviewPage({
                         .map((v) => v.agent.split(" ")[0])
                         .join(", ")}
                     </span>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <div className="card-foot-actions">
                       {onInspectMatch && match && (
                         <button
                           type="button"
@@ -623,7 +638,7 @@ export default function OverviewPage({
                     <span className="muted-inline">
                       Supervisor: {supervisor.decision.toUpperCase()} · {report.activeModules} módulos
                     </span>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <div className="card-foot-actions">
                       {onInspectMatch && match && (
                         <button
                           type="button"
@@ -658,6 +673,126 @@ export default function OverviewPage({
                 </article>
               );
             })}
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
+          <div>
+            <span className="eyebrow">Alta Probabilidade de Acerto · Anti-Degradação</span>
+            <h3>Core Alta Precisão (≥ 74%)</h3>
+            <p>
+              Seleções pré-jogo de elevado acerto (1X, X2, Over 1,5, Under 3,5 e golos equipa) apenas com histórico Dixon–Coles ≥20 jogos e sem divergência ou degradação.
+            </p>
+          </div>
+          <button type="button" className="link-btn" onClick={() => setPage("Scanner e simulador")}>
+            Abrir scanner completo <ArrowRight size={15} />
+          </button>
+        </div>
+
+        {loading && !preMatches.length ? (
+          <div className="empty-box">A calcular seleções de alta precisão…</div>
+        ) : highAccuracyScan.picks.length === 0 ? (
+          <div className="empty-box">
+            Sem seleções Core ≥74% elegíveis nesta data ({highAccuracyScan.eligibleFixtures} encontros com histórico ≥20j avaliados).
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Patamar</th>
+                  <th>Jogo</th>
+                  <th>Mercado</th>
+                  <th className="num-col">Prob.</th>
+                  <th className="num-col">Odd justa</th>
+                  <th className="num-col">Acordo</th>
+                  <th className="num-col">Score</th>
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {highAccuracyScan.picks.slice(0, 6).map((pick) => {
+                  const m = matchById.get(pick.matchId);
+                  const realOdd =
+                    m?.odds && (pick.market === "1" || pick.market === "2")
+                      ? pick.market === "1"
+                        ? m.odds.home
+                        : m.odds.away
+                      : null;
+                  const slipId = `${pick.matchId}:${pick.market}`;
+                  const inSlip = slip.some((s) => s.id === slipId);
+                  return (
+                    <tr key={`ov-core-${pick.id}`}>
+                      <td>
+                        <strong className={pick.tier.startsWith("Elite") ? "text-positive" : ""}>
+                          {pick.tier}
+                        </strong>
+                        <small>{pick.historicalMatches}j liga</small>
+                      </td>
+                      <td>
+                        <strong>{pick.match}</strong>
+                        <small>
+                          {pick.league} ·{" "}
+                          {new Date(pick.kickoff).toLocaleTimeString("pt-PT", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </small>
+                      </td>
+                      <td>
+                        <strong>{pick.market}</strong>
+                        <small>{pick.selection}</small>
+                      </td>
+                      <td className="mono-num num-col">
+                        <strong className="text-positive">{pct(pick.probability)}</strong>
+                      </td>
+                      <td className="mono-num num-col">≤ {pick.fairOdds.toFixed(2)}</td>
+                      <td className="mono-num num-col">
+                        {pick.modelAgreement !== null ? pct(pick.modelAgreement) : "—"}
+                      </td>
+                      <td className="mono-num num-col">
+                        <strong>{pick.confidenceScore}</strong>
+                      </td>
+                      <td>
+                        <div className="card-foot-actions">
+                          {togglePick && realOdd !== null && m && (
+                            <button
+                              type="button"
+                              className={inSlip ? "secondary-btn" : "primary-btn"}
+                              onClick={() =>
+                                togglePick({
+                                  id: slipId,
+                                  matchId: m.id,
+                                  match: pick.match,
+                                  league: pick.league,
+                                  market: `${pick.market} · ${pick.selection}`,
+                                  selection: pick.selection,
+                                  odds: realOdd,
+                                })
+                              }
+                            >
+                              <Ticket size={13} />
+                              {inSlip ? "No Boletim" : `@ ${realOdd.toFixed(2)}`}
+                            </button>
+                          )}
+                          {onInspectMatch && (
+                            <button
+                              type="button"
+                              className="secondary-btn"
+                              onClick={() => onInspectMatch(pick.matchId)}
+                            >
+                              <Crosshair size={13} /> Raio-X
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </section>
@@ -737,6 +872,15 @@ export default function OverviewPage({
                           Acordo {pct(c.marketAgreement)} ·{" "}
                           {c.highConfluence ? "Alta confluência" : "Convergência"}
                         </span>
+                        {onInspectMatch && (
+                          <button
+                            type="button"
+                            className="link-btn compact-link-btn"
+                            onClick={() => onInspectMatch(m.id)}
+                          >
+                            Raio-X <ArrowUpRight size={12} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -776,6 +920,15 @@ export default function OverviewPage({
                       <span>
                         Prob. {(item.probability * 100).toFixed(1)}% · Odd {item.odds.toFixed(2)}
                       </span>
+                      {onInspectMatch && (
+                        <button
+                          type="button"
+                          className="link-btn compact-link-btn"
+                          onClick={() => onInspectMatch(item.matchId)}
+                        >
+                          Raio-X <ArrowUpRight size={12} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -820,7 +973,7 @@ export default function OverviewPage({
             <ol className="step-list">
               <li>
                 <strong>01. Ingestão automática de histórico real</strong>
-                <p>Os resultados terminados do calendário e dos últimos 14 dias das ligas ativas alimentam a base local.</p>
+                <p>Os resultados terminados do calendário e dos últimos 28 dias das ligas ativas alimentam a base local.</p>
               </li>
               <li>
                 <strong>02. Modelo Poisson / Dixon–Coles com escala invariante</strong>

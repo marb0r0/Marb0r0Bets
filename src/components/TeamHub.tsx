@@ -51,10 +51,21 @@ export default function TeamHub() {
   const [loadingTeams, setLoadingTeams] = useState(false);
   const [loadingSquad, setLoadingSquad] = useState(false);
   const [error, setError] = useState("");
-  const [records] = useState<StoredHistoricalResult[]>(() =>
+  const [records, setRecords] = useState<StoredHistoricalResult[]>(() =>
     typeof window === "undefined" ? [] : loadHistoricalResults(window.localStorage)
   );
   const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncHistory = () => setRecords(loadHistoricalResults(window.localStorage));
+    window.addEventListener("marb0ro:state-updated", syncHistory);
+    window.addEventListener("marb0ro:hydrated", syncHistory);
+    return () => {
+      window.removeEventListener("marb0ro:state-updated", syncHistory);
+      window.removeEventListener("marb0ro:hydrated", syncHistory);
+    };
+  }, []);
 
   const selectedLeague = COMPETITIONS.find((x) => x.id === leagueId);
   const selectedTeam =
@@ -72,6 +83,10 @@ export default function TeamHub() {
         : undefined;
     })();
   const selectedOfficialStanding = standings.find((x) => x.teamId === teamId);
+  const standingStatKeys = useMemo(
+    () => [...new Set(standings.flatMap((row) => Object.keys(row.stats)))],
+    [standings]
+  );
   const table = useMemo(() => buildHistoricalTeamTable(records, leagueId), [records, leagueId]);
   const performanceRankings = useMemo(
     () => buildHistoricalPerformanceRankings(records, leagueId, 3),
@@ -468,13 +483,11 @@ export default function TeamHub() {
                   <thead>
                     <tr>
                       <th>Equipa</th>
-                      {[...new Set(standings.flatMap((row) => Object.keys(row.stats)))].map(
-                        (key) => (
-                          <th key={key}>
-                            {key.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}
-                          </th>
-                        )
-                      )}
+                      {standingStatKeys.map((key) => (
+                        <th key={key}>
+                          {key.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -489,13 +502,11 @@ export default function TeamHub() {
                             {row.teamName}
                           </button>
                         </td>
-                        {[...new Set(standings.flatMap((item) => Object.keys(item.stats)))].map(
-                          (key) => (
-                            <td key={key} className="mono-num">
-                              {row.stats[key] ?? "—"}
-                            </td>
-                          )
-                        )}
+                        {standingStatKeys.map((key) => (
+                          <td key={key} className="mono-num">
+                            {row.stats[key] ?? "—"}
+                          </td>
+                        ))}
                       </tr>
                     ))}
                   </tbody>

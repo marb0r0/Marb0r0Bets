@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   BrainCircuit,
@@ -50,15 +50,16 @@ export default function MatchXRayModal({
   onStateMutated,
 }: Props) {
   const [tab, setTab] = useState<XRayTab>("matrix");
-  const [detail, setDetail] = useState<MatchDetail | null>(null);
+  const [detailState, setDetailState] = useState<{ matchId: string; data: MatchDetail } | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [selectedSide, setSelectedSide] = useState<"1" | "X" | "2">("1");
+  const lastSideMatchIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setDetail(null);
     setFeedback("");
     setTab("matrix");
+    setDetailState(null);
   }, [m?.id]);
 
   useEffect(() => {
@@ -70,13 +71,17 @@ export default function MatchXRayModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [m, onClose]);
 
+  const matchId = m?.id ?? null;
+  const leagueId = m?.leagueId ?? null;
+  const phase = m?.phase ?? null;
+
   useEffect(() => {
-    if (!m || externalDetail || detail) return;
+    if (!matchId || !leagueId || !phase || externalDetail) return;
     let active = true;
     setLoadingDetail(true);
-    void loadMatchDetails(m.leagueId, m.id, m.phase)
+    void loadMatchDetails(leagueId, matchId, phase)
       .then((res) => {
-        if (active) setDetail(res);
+        if (active) setDetailState({ matchId, data: res });
       })
       .finally(() => {
         if (active) setLoadingDetail(false);
@@ -84,9 +89,10 @@ export default function MatchXRayModal({
     return () => {
       active = false;
     };
-  }, [m, externalDetail, detail]);
+  }, [matchId, leagueId, phase, externalDetail]);
 
-  const activeDetail = externalDetail ?? detail;
+  const activeDetail =
+    externalDetail ?? (detailState && detailState.matchId === matchId ? detailState.data : null);
 
   const matrix = useMemo(() => {
     if (!m) return [];
@@ -107,7 +113,10 @@ export default function MatchXRayModal({
     return out.sort((a, b) => b.p - a.p).slice(0, 6);
   }, [matrix]);
 
-  const agentReport = useMemo(() => (m ? runMatchAgents(m, context) : null), [m, context]);
+  const agentReport = useMemo(
+    () => (m ? runMatchAgents(m, context, null, { liveDetail: activeDetail }) : null),
+    [m, context, activeDetail]
+  );
   const debate = useMemo(() => (m ? runMarketDebate(m, context) : null), [m, context]);
 
   const supervisor = useMemo(() => {
@@ -128,7 +137,12 @@ export default function MatchXRayModal({
   }, [m, agentReport, records]);
 
   useEffect(() => {
-    if (!m) return;
+    if (!m) {
+      lastSideMatchIdRef.current = null;
+      return;
+    }
+    if (lastSideMatchIdRef.current === m.id) return;
+    lastSideMatchIdRef.current = m.id;
     if (agentReport?.agentConsensus.topOutcome) {
       setSelectedSide(agentReport.agentConsensus.topOutcome);
     } else {
@@ -140,7 +154,7 @@ export default function MatchXRayModal({
       probs.sort((a, b) => b[1] - a[1]);
       setSelectedSide(probs[0][0]);
     }
-  }, [m?.id, agentReport?.agentConsensus.topOutcome]);
+  }, [m?.id, m?.modelRaw.home, m?.modelRaw.draw, m?.modelRaw.away, agentReport?.agentConsensus.topOutcome]);
 
   if (!m) return null;
 
@@ -316,7 +330,7 @@ export default function MatchXRayModal({
             className={tab === "agents" ? "seg-tab active" : "seg-tab"}
             onClick={() => setTab("agents")}
           >
-            12 Agentes & Debate
+            {agentReport ? agentReport.agentConsensus.totalAgents : 21} Agentes & Debate
           </button>
           <button
             type="button"
@@ -526,6 +540,60 @@ export default function MatchXRayModal({
                   <span>
                     <strong>Supervisor ({supervisor.decision}):</strong> {supervisor.reason}
                   </span>
+                </div>
+              )}
+
+              {agentReport.decorrelatedConsensus && (
+                <div className="notice-box">
+                  <Activity size={16} />
+                  <span>{agentReport.decorrelatedConsensus.summary}</span>
+                </div>
+              )}
+
+              {agentReport.evolutionDiagnostics && (
+                <div className="subpanel-box">
+                  <h4>Modelos & Contexto Avançado</h4>
+                  <div className="details-stack">
+                    {agentReport.evolutionDiagnostics.elo?.eligible && (
+                      <p className="muted-inline mono-num">
+                        <b>Elo Dinâmico:</b> {agentReport.evolutionDiagnostics.elo.homeElo} (+
+                        {agentReport.evolutionDiagnostics.elo.homeFieldBonus} HFA) vs{" "}
+                        {agentReport.evolutionDiagnostics.elo.awayElo} · Prob.{" "}
+                        {pct(agentReport.evolutionDiagnostics.elo.eloProbHome)} /{" "}
+                        {pct(agentReport.evolutionDiagnostics.elo.eloProbDraw)} /{" "}
+                        {pct(agentReport.evolutionDiagnostics.elo.eloProbAway)}
+                      </p>
+                    )}
+                    {agentReport.evolutionDiagnostics.zip && (
+                      <p className="muted-inline mono-num">
+                        <b>ZIP vs Dixon–Coles:</b> 0-0{" "}
+                        {pct(agentReport.evolutionDiagnostics.zip.zipDraw)} empates · Δ0-0{" "}
+                        {(agentReport.evolutionDiagnostics.zip.zeroZeroDeltaPp * 100).toFixed(2)} p.p. · Weibull c=
+                        {agentReport.evolutionDiagnostics.weibullShape.toFixed(2)}
+                      </p>
+                    )}
+                    {agentReport.evolutionDiagnostics.shin && (
+                      <p className="muted-inline mono-num">
+                        <b>Shin (z={agentReport.evolutionDiagnostics.shin.z.toFixed(4)}):</b>{" "}
+                        {pct(agentReport.evolutionDiagnostics.shin.home)} /{" "}
+                        {pct(agentReport.evolutionDiagnostics.shin.draw)} /{" "}
+                        {pct(agentReport.evolutionDiagnostics.shin.away)}
+                      </p>
+                    )}
+                    {agentReport.evolutionDiagnostics.asianHandicaps.length > 0 && (
+                      <p className="muted-inline mono-num">
+                        <b>Handicap Asiático Justo:</b>{" "}
+                        {agentReport.evolutionDiagnostics.asianHandicaps
+                          .slice(0, 4)
+                          .map((ah) => `${ah.line} @${ah.fairOdds.toFixed(2)}`)
+                          .join(" · ")}
+                      </p>
+                    )}
+                    <p className="muted-inline">
+                      <b>Fadiga & H2H:</b> Casa {agentReport.evolutionDiagnostics.restHome?.note ?? "—"} · Fora{" "}
+                      {agentReport.evolutionDiagnostics.restAway?.note ?? "—"} · {agentReport.evolutionDiagnostics.h2h.note}
+                    </p>
+                  </div>
                 </div>
               )}
 

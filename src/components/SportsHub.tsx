@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ChevronDown,
@@ -54,17 +54,21 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
   const [standings, setStandings] = useState<MultiSportStandings | null>(null);
   const [standingsLoading, setStandingsLoading] = useState(false);
 
+  const requestSeqRef = useRef(0);
+
   const refresh = async (force = false) => {
+    const seq = ++requestSeqRef.current;
     force ? setRefreshing(true) : setLoading(true);
     try {
-      setBoard(
-        await loadMultiSportBoard(dateOffset, force, {
-          includeExpandedSports: true,
-        })
-      );
+      const next = await loadMultiSportBoard(dateOffset, force, {
+        includeExpandedSports: true,
+      });
+      if (seq === requestSeqRef.current) setBoard(next);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 
@@ -205,7 +209,7 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
             <span>Com odds / rating Log5</span>
           </div>
           <strong>{analyzedCount}</strong>
-          <small>Basado em W-L real ou cotações</small>
+          <small>Baseado em W-L real ou cotações</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
@@ -584,6 +588,13 @@ function MultiSportCard({
                 ? `+${pct(event.analysis.expectedValue)}`
                 : "—"}{" "}
               · ¼-Kelly {pct(event.analysis.kellyFraction)}
+            </p>
+          )}
+          {event.analysis.markovSets && (
+            <p className="card-body-text mono-num" style={{ fontSize: 12 }}>
+              Markov Ténis: Set Casa <b>{pct(event.analysis.markovSets.setHome)}</b> · Fora{" "}
+              <b>{pct(event.analysis.markovSets.setAway)}</b> · ~
+              {event.analysis.markovSets.expectedSets.toFixed(2)} sets
             </p>
           )}
           <small className="muted-label">{event.analysis.paceNote}</small>

@@ -8,6 +8,7 @@ import {
 } from "./tipster-engine.ts";
 import { applyQualityGate } from "./agent-quality.ts";
 import { supervisorTvdVeto } from "./agent-evolution.ts";
+import { minEdgeForOdds } from "./evolution-agents.ts";
 
 export type DecisionCandidate = {
   matchId: string;
@@ -182,8 +183,12 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
       const probability = gate.adjustedProbability;
       const edge = probability - option.fair;
       const expectedValue = probability * option.odds - 1;
+      const effectiveMinEdge =
+        options.minimumEdge === undefined && option.odds > 2.2
+          ? minEdgeForOdds(option.odds, minimumEdge)
+          : minimumEdge;
 
-      if (!gate.pass || edge < minimumEdge || expectedValue < minimumExpectedValue) continue;
+      if (!gate.pass || edge < effectiveMinEdge || expectedValue < minimumExpectedValue) continue;
 
       priced.push({
         matchId: match.id,

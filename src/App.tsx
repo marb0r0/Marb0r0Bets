@@ -39,6 +39,7 @@ import {
   loadMatchAgentContext,
   type MatchAgentContext,
 } from "./lib/agent-engine";
+import { autoSettleTipsFromMatches } from "./lib/auto-settle";
 import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import BetPerformance from "./components/BetPerformance";
 import { BetSlipDrawer, BetSlipPanel } from "./components/BetSlipPanel";
@@ -172,7 +173,7 @@ export default function App() {
     void hydrateFromServer(window.localStorage).then((res) => {
       if (!active || !res.synced) return;
       if (res.forecastRecords.length) setForecastRecords(res.forecastRecords);
-      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+      window.dispatchEvent(new CustomEvent("marb0ro:hydrated"));
     });
     void fetchClosingLinesMap().then((map) => {
       if (!active || !Object.keys(map).length) return;
@@ -392,9 +393,9 @@ export default function App() {
     setHistoryBootstrapping(true);
     try {
       const report = await bootstrapActiveLeaguesHistory(window.localStorage, matches, {
-        daysBack: 14,
+        daysBack: 28,
         targetMinMatches: 25,
-        maxLeaguesPerRun: force ? 8 : 6,
+        maxLeaguesPerRun: force ? 10 : 8,
         force,
       });
       setHistoryCount(report.total);
@@ -419,6 +420,20 @@ export default function App() {
     }
   };
 
+  const loadContextsInBatches = async (list: MatchView[]) => {
+    for (let i = 0; i < list.length; i += 5) {
+      const chunk = list.slice(i, i + 5);
+      const results = await Promise.all(
+        chunk.map(async (m) => [m.id, await loadMatchAgentContext(m.leagueId, m.id)] as const)
+      );
+      setAgentContexts((prev) => {
+        const next = { ...prev };
+        for (const [id, ctx] of results) next[id] = ctx;
+        return next;
+      });
+    }
+  };
+
   const enrichTopMatches = async (force = false) => {
     const candidates = matches
       .filter((m) => m.phase === "pre" && (force || agentContexts[m.id] === undefined))
@@ -428,18 +443,11 @@ export default function App() {
           (b.modelSource === "historical-strength" ? 1 : 0) -
           ((a.odds ? 2 : 0) + (a.modelSource === "historical-strength" ? 1 : 0))
       )
-      .slice(0, 8);
+      .slice(0, 14);
     if (!candidates.length) return;
     setAgentBatchBusy(true);
     try {
-      const results = await Promise.all(
-        candidates.map(async (m) => [m.id, await loadMatchAgentContext(m.leagueId, m.id)] as const)
-      );
-      setAgentContexts((prev) => {
-        const next = { ...prev };
-        for (const [id, ctx] of results) next[id] = ctx;
-        return next;
-      });
+      await loadContextsInBatches(candidates);
     } finally {
       setAgentBatchBusy(false);
     }
@@ -470,19 +478,11 @@ export default function App() {
           (b.modelSource === "historical-strength" ? 1 : 0) -
           ((a.odds ? 2 : 0) + (a.modelSource === "historical-strength" ? 1 : 0))
       )
-      .slice(0, 8)
+      .slice(0, 14)
       .filter((m) => !autoEnrichedKeysRef.current.has(m.id));
     if (preCandidates.length > 0) {
       for (const m of preCandidates) autoEnrichedKeysRef.current.add(m.id);
-      void Promise.all(
-        preCandidates.map(async (m) => [m.id, await loadMatchAgentContext(m.leagueId, m.id)] as const)
-      ).then((results) => {
-        setAgentContexts((prev) => {
-          const next = { ...prev };
-          for (const [id, ctx] of results) next[id] = ctx;
-          return next;
-        });
-      });
+      void loadContextsInBatches(preCandidates);
     }
     void trackBoardClosingLines(matches)
       .then(() => fetchClosingLinesMap())
@@ -494,6 +494,10 @@ export default function App() {
           window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
         }
       });
+    const settledReport = autoSettleTipsFromMatches(window.localStorage, matches);
+    if (settledReport.settled > 0) {
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+    }
   }, [matches]);
 
   useEffect(() => {
@@ -856,7 +860,7 @@ export default function App() {
           </div>
 
           {error && (
-            <div className="notice-box error" style={{ marginBottom: 18 }}>
+            <div className="notice-box error app-error-banner">
               <Database size={16} />
               <span>
                 {error} Não mostramos jogos fictícios quando a fonte falha.
@@ -936,6 +940,8 @@ export default function App() {
                   board={board}
                   agentContexts={agentContexts}
                   closingLines={closingLines}
+                  slip={slip}
+                  togglePick={togglePick}
                   onInspectMatch={setInspectedMatchId}
                 />
               ) : (

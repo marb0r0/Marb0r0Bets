@@ -30,6 +30,12 @@ import {
 } from "../lib/historical-ledger";
 import { syncEspnHistoricalResults } from "../lib/historical-sync";
 import { buildHistoricalTeamTable } from "../lib/historical-team-stats";
+import {
+  computeOptimalTimingByLeague,
+  dieboldMarianoTest,
+  fitTemperatureScaling,
+} from "../lib/evolution-agents";
+import { loadTipJournal } from "../lib/tip-journal";
 import { INNOVATION_PILLARS, PROGNOSTIC_INNOVATIONS } from "../lib/innovations";
 import { runMarketDebate } from "../lib/market-debate";
 import { superviseForecast } from "../lib/supervisor";
@@ -203,8 +209,8 @@ function AgentDecisionsView({
   );
 
   const reports = useMemo(
-    () => runAgentsForBoard(matches, contexts, calibrationSnapshot),
-    [matches, contexts, calibrationSnapshot]
+    () => runAgentsForBoard(matches, contexts, calibrationSnapshot, { liveDetails }),
+    [matches, contexts, calibrationSnapshot, liveDetails]
   );
   const leagueMarketMetrics = useMemo(
     () => getLeagueMarketCalibrationMetrics(records, 30),
@@ -787,10 +793,15 @@ function AgentDecisionsView({
                     ))}
                     <div className="details-block">
                       <strong>
-                        Votação do Conselho de 12 Agentes ({r.agentConsensus.consensusPct.toFixed(1)}% ·{" "}
+                        Votação do Conselho de {r.agentConsensus.totalAgents} Agentes ({r.agentConsensus.consensusPct.toFixed(1)}% ·{" "}
                         {r.agentConsensus.votesForTop}/{r.agentConsensus.decisiveVotes} decisivos
                         {r.agentConsensus.meetsThreshold75 ? " · CONSENSO > 75%" : ""})
                       </strong>
+                      {r.decorrelatedConsensus && (
+                        <p className="muted-inline" style={{ marginTop: 4 }}>
+                          {r.decorrelatedConsensus.summary}
+                        </p>
+                      )}
                       <div className="agent-vote-list">
                         {r.agentConsensus.votes.map((v) => (
                           <div className="agent-vote-row" key={v.id}>
@@ -803,6 +814,42 @@ function AgentDecisionsView({
                         ))}
                       </div>
                     </div>
+                    {r.evolutionDiagnostics && (
+                      <div className="details-block">
+                        <strong>Diagnóstico Avançado (Elo · ZIP · Shin · AH · H2H · Fadiga)</strong>
+                        {r.evolutionDiagnostics.elo?.eligible && (
+                          <p className="mono-num">
+                            Elo Dinâmico: {r.evolutionDiagnostics.elo.homeElo} (+
+                            {r.evolutionDiagnostics.elo.homeFieldBonus} HFA) vs{" "}
+                            {r.evolutionDiagnostics.elo.awayElo} ·{" "}
+                            {pct(r.evolutionDiagnostics.elo.eloProbHome)} /{" "}
+                            {pct(r.evolutionDiagnostics.elo.eloProbDraw)} /{" "}
+                            {pct(r.evolutionDiagnostics.elo.eloProbAway)}
+                          </p>
+                        )}
+                        {r.evolutionDiagnostics.shin && (
+                          <p className="mono-num">
+                            Shin sem viés favorito–zebra (z={r.evolutionDiagnostics.shin.z.toFixed(4)}):{" "}
+                            {pct(r.evolutionDiagnostics.shin.home)} /{" "}
+                            {pct(r.evolutionDiagnostics.shin.draw)} /{" "}
+                            {pct(r.evolutionDiagnostics.shin.away)}
+                          </p>
+                        )}
+                        {r.evolutionDiagnostics.asianHandicaps.length > 0 && (
+                          <p className="mono-num">
+                            Handicaps Asiáticos:{" "}
+                            {r.evolutionDiagnostics.asianHandicaps
+                              .slice(0, 4)
+                              .map((ah) => `${ah.line} @${ah.fairOdds.toFixed(2)}`)
+                              .join(" · ")}
+                          </p>
+                        )}
+                        <p>{r.evolutionDiagnostics.h2h.note}</p>
+                        {r.evolutionDiagnostics.twoLeg.isSecondLeg && (
+                          <p>{r.evolutionDiagnostics.twoLeg.note}</p>
+                        )}
+                      </div>
+                    )}
                     <div className="details-block">
                       <strong>
                         Auditoria de coerência ({r.marketAudit.checks} verificações):{" "}
@@ -894,6 +941,18 @@ function CalibrationView({ records }: { records: ForecastRecord[] }) {
     windowSize: 30,
     minimumSample: 20,
   });
+  const tempScaling = useMemo(() => fitTemperatureScaling(records), [records]);
+  const dmTest = useMemo(() => dieboldMarianoTest(records), [records]);
+  const clvTiming = useMemo(() => {
+    if (typeof window === "undefined") {
+      return { buckets: [], bestWindowByLeague: {} };
+    }
+    try {
+      return computeOptimalTimingByLeague(loadTipJournal(window.localStorage));
+    } catch {
+      return { buckets: [], bestWindowByLeague: {} };
+    }
+  }, [records]);
 
   const calibrationChartData = bins.map((bin) => ({
     label: bin.label,
@@ -1332,6 +1391,77 @@ function CalibrationView({ records }: { records: ForecastRecord[] }) {
                       : `Brier ${temporal.test.brier.toFixed(4)}`}
                   </small>
                 </div>
+              </div>
+
+              <div className="two-col-grid">
+                <div className="mini-stat">
+                  <span>Temperature Scaling pós-treino</span>
+                  <strong className="mono-num">
+                    {tempScaling.eligible ? `T = ${tempScaling.temperature.toFixed(2)}` : `${tempScaling.sample}/15 jogos`}
+                  </strong>
+                  <small>
+                    {tempScaling.eligible && tempScaling.rawLogLoss !== null && tempScaling.calibratedLogLoss !== null
+                      ? `Log Loss ${tempScaling.rawLogLoss.toFixed(4)} → ${tempScaling.calibratedLogLoss.toFixed(4)} (Δ -${tempScaling.improvement.toFixed(4)})`
+                      : "Requer ≥15 previsões resolvidas para calibrar temperatura."}
+                  </small>
+                </div>
+                <div className="mini-stat">
+                  <span>Teste Diebold–Mariano vs Mercado</span>
+                  <strong className="mono-num">
+                    {dmTest.eligible && dmTest.statistic !== null
+                      ? `z = ${dmTest.statistic.toFixed(2)} (p=${dmTest.pValue?.toFixed(3)})`
+                      : `${dmTest.sample}/15 jogos c/ odds`}
+                  </strong>
+                  <small>{dmTest.note}</small>
+                </div>
+              </div>
+
+              <div>
+                <div className="subpanel-head">
+                  <div>
+                    <h3>Curva ótima de timing CLV por competição</h3>
+                    <p>Compara desempenho médio contra fecho por janela horária antes do kickoff.</p>
+                  </div>
+                </div>
+                {clvTiming.buckets.length === 0 ? (
+                  <div className="empty-box">
+                    Sem tips liquidadas com odd de fecho registada para calcular a curva de timing CLV.
+                  </div>
+                ) : (
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Liga</th>
+                          <th>Janela</th>
+                          <th>Entradas</th>
+                          <th>CLV Médio</th>
+                          <th>Taxa +CLV</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {clvTiming.buckets.map((b) => (
+                          <tr key={`${b.league}-${b.bucket}`}>
+                            <td>
+                              <strong>{b.league}</strong>
+                            </td>
+                            <td className="mono-num">{b.bucket}</td>
+                            <td className="mono-num">{b.observations}</td>
+                            <td
+                              className={
+                                b.avgClv > 0 ? "mono-num text-positive" : "mono-num text-warning"
+                              }
+                            >
+                              {b.avgClv >= 0 ? "+" : ""}
+                              {(b.avgClv * 100).toFixed(2)}%
+                            </td>
+                            <td className="mono-num">{pct(b.positiveClvRate)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
 
               <div>
