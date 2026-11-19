@@ -1,12 +1,15 @@
 /** Gestão de banca rígida para modo tipster */
 
 import { TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
+import { pauseForDrawdown } from "./tipster-rules.ts";
 
 export const BANKROLL_KEY = "marb0ro-bets:bankroll:v1";
 export const BANKROLL_BETS_KEY = "marb0ro-bets:bankroll-bets:v1";
 
 export type BankrollSnapshot = {
   bankroll: number;
+  /** Pico histórico para calcular drawdown */
+  peakBankroll: number;
   dailyStaked: number;
   dailyDate: string;
   openExposure: number;
@@ -45,6 +48,7 @@ const todayKey = () => {
 export function defaultBankroll(amount = 1000): BankrollSnapshot {
   return {
     bankroll: amount,
+    peakBankroll: amount,
     dailyStaked: 0,
     dailyDate: todayKey(),
     openExposure: 0,
@@ -63,8 +67,13 @@ export function loadBankroll(storage: SimpleStorage): BankrollSnapshot {
     let dailyStaked = Number(parsed.dailyStaked) || 0;
     if (dailyDate !== todayKey()) dailyStaked = 0;
     const openExposure = Math.max(0, Number(parsed.openExposure) || 0);
+    const peakBankroll = Math.max(
+      bankroll,
+      Number(parsed.peakBankroll) || bankroll
+    );
     return {
       bankroll,
+      peakBankroll,
       dailyStaked,
       dailyDate: todayKey(),
       openExposure,
@@ -76,8 +85,11 @@ export function loadBankroll(storage: SimpleStorage): BankrollSnapshot {
 }
 
 export function saveBankroll(storage: SimpleStorage, snap: BankrollSnapshot): BankrollSnapshot {
+  const bankroll = Math.max(0, snap.bankroll);
+  const peakBankroll = Math.max(bankroll, Number(snap.peakBankroll) || bankroll);
   const normalized: BankrollSnapshot = {
-    bankroll: Math.max(0, snap.bankroll),
+    bankroll,
+    peakBankroll,
     dailyStaked: snap.dailyDate === todayKey() ? Math.max(0, snap.dailyStaked) : 0,
     dailyDate: todayKey(),
     openExposure: Math.max(0, snap.openExposure),
@@ -90,7 +102,11 @@ export function saveBankroll(storage: SimpleStorage, snap: BankrollSnapshot): Ba
 export function setBankrollAmount(storage: SimpleStorage, amount: number): BankrollSnapshot {
   if (!Number.isFinite(amount) || amount <= 0) throw new TypeError("Banca inválida.");
   const current = loadBankroll(storage);
-  return saveBankroll(storage, { ...current, bankroll: amount });
+  return saveBankroll(storage, {
+    ...current,
+    bankroll: amount,
+    peakBankroll: Math.max(current.peakBankroll, amount),
+  });
 }
 
 export function registerStake(storage: SimpleStorage, stake: number): BankrollSnapshot {
@@ -105,11 +121,27 @@ export function registerStake(storage: SimpleStorage, stake: number): BankrollSn
 
 export function releaseStake(storage: SimpleStorage, stake: number, pnl: number): BankrollSnapshot {
   const current = loadBankroll(storage);
-  return saveBankroll(storage, {
+  const nextBankroll = current.bankroll + pnl;
+  const next = saveBankroll(storage, {
     ...current,
-    bankroll: current.bankroll + pnl,
+    bankroll: nextBankroll,
+    peakBankroll: Math.max(current.peakBankroll, nextBankroll),
     openExposure: Math.max(0, current.openExposure - Math.max(0, stake)),
   });
+  // Drawdown pause se cair ≥ limiar vs pico
+  try {
+    const dd = computeDrawdownPct(next);
+    if (dd >= 0.08) pauseForDrawdown(storage, dd);
+  } catch {
+    // storage
+  }
+  return next;
+}
+
+/** Drawdown actual vs pico (0–1). */
+export function computeDrawdownPct(snap: BankrollSnapshot): number {
+  if (!snap.peakBankroll || snap.peakBankroll <= 0) return 0;
+  return Math.max(0, (snap.peakBankroll - snap.bankroll) / snap.peakBankroll);
 }
 
 export function loadBankrollBets(storage: SimpleStorage): BankrollBet[] {
@@ -137,7 +169,6 @@ export type PlaceTipStakeInput = {
   market: string;
   selection: string;
   odds: number;
-  /** Fração da banca 0–1 (ex. 0.012 = 1.2%) */
   stakePct: number;
   grade?: string;
 };
@@ -146,9 +177,6 @@ export type PlaceTipStakeResult =
   | { ok: true; stake: number; snap: BankrollSnapshot; bet: BankrollBet; message: string }
   | { ok: false; message: string };
 
-/**
- * 1 clique a partir do scanner: calcula stake em €, regista exposição e regista a bet aberta.
- */
 export function placeTipStake(
   storage: SimpleStorage,
   input: PlaceTipStakeInput,
@@ -216,20 +244,39 @@ export function settleBankrollBet(
   const bets = loadBankrollBets(storage);
   let pnl = 0;
   let stake = 0;
+  let found = false;
   const next = bets.map((b) => {
     if (b.id !== betId || b.status !== "open") return b;
+    found = true;
     stake = b.stake;
     if (outcome === "won") pnl = b.stake * (b.odds - 1);
     else if (outcome === "lost") pnl = -b.stake;
     else pnl = 0;
     return { ...b, status: outcome, pnl };
   });
+  if (!found) return loadBankroll(storage);
   saveBankrollBets(storage, next);
   return releaseStake(storage, stake, pnl);
 }
 
+/** Liquida bet aberta ligada a um tipId do diário. */
+export function settleBankrollBetByTipId(
+  storage: SimpleStorage,
+  tipId: string,
+  outcome: "won" | "lost" | "void"
+): BankrollSnapshot | null {
+  const bets = loadBankrollBets(storage);
+  const open = bets.find(
+    (b) => b.status === "open" && (b.tipId === tipId || b.id === tipId)
+  );
+  if (!open) return null;
+  return settleBankrollBet(storage, open.id, outcome);
+}
+
 export type ExposureStatus = {
   bankroll: number;
+  peakBankroll: number;
+  drawdownPct: number;
   dailyStaked: number;
   openExposure: number;
   dailyRemaining: number;
@@ -249,8 +296,11 @@ export function getExposureStatus(
   const dailyRemaining = Math.max(0, maxDaily - dailyStaked);
   const exposureRemaining = Math.max(0, maxDaily - snap.openExposure);
   const canBet = dailyRemaining >= snap.bankroll * 0.002 && exposureRemaining >= snap.bankroll * 0.002;
+  const drawdownPct = computeDrawdownPct(snap);
   return {
     bankroll: snap.bankroll,
+    peakBankroll: snap.peakBankroll,
+    drawdownPct,
     dailyStaked,
     openExposure: snap.openExposure,
     dailyRemaining,
@@ -258,7 +308,7 @@ export function getExposureStatus(
     dailyUsedPct: maxDaily > 0 ? dailyStaked / maxDaily : 0,
     canBet,
     message: canBet
-      ? `Disponível hoje: ${dailyRemaining.toFixed(2)} € (${(config.maxDailyExposurePct * 100).toFixed(0)}% máx.)`
+      ? `Disponível hoje: ${dailyRemaining.toFixed(2)} € · DD ${(drawdownPct * 100).toFixed(1)}%`
       : "Exposição diária esgotada — proteger banca.",
   };
 }
