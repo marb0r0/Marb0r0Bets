@@ -1,9 +1,21 @@
-/** Diário de tips com revisão semanal */
+/** Diário de tips com CLV, post-mortem, banca e fiabilidade de agentes */
 
 import type { ConfidenceGrade } from "./tipster-engine.ts";
+import { registerTipResult } from "./tipster-rules.ts";
+import { settleBankrollBetByTipId } from "./bankroll.ts";
+import { recordTipFamiliesOutcome } from "./agent-family-stats.ts";
 
 export const TIP_JOURNAL_KEY = "marb0ro-bets:tip-journal:v1";
 export const TIP_JOURNAL_MAX = 5000;
+
+export type ErrorTag =
+  | "modelo"
+  | "lineup"
+  | "variance"
+  | "odd_late"
+  | "disciplina"
+  | "dados"
+  | "outro";
 
 export type TipJournalEntry = {
   id: string;
@@ -26,12 +38,18 @@ export type TipJournalEntry = {
   closingOdds?: number;
   clv?: number;
   notes?: string;
+  errorTag?: ErrorTag;
+  postMortem?: string;
+  transparencyScore?: number;
+  agentFamilies?: string[];
 };
 
 export interface SimpleStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
 }
+
+const ERROR_TAGS: ErrorTag[] = ["modelo", "lineup", "variance", "odd_late", "disciplina", "dados", "outro"];
 
 function validEntry(v: unknown): TipJournalEntry | null {
   if (!v || typeof v !== "object") return null;
@@ -40,6 +58,10 @@ function validEntry(v: unknown): TipJournalEntry | null {
   if (typeof r.match !== "string" || typeof r.league !== "string") return null;
   if (!["A+", "A", "B", "C"].includes(String(r.grade))) return null;
   if (!Number.isFinite(Number(r.probability)) || !Number.isFinite(Number(r.odds))) return null;
+  const errorTag = ERROR_TAGS.includes(r.errorTag as ErrorTag) ? (r.errorTag as ErrorTag) : undefined;
+  const agentFamilies = Array.isArray(r.agentFamilies)
+    ? r.agentFamilies.map(String).filter(Boolean)
+    : undefined;
   return {
     id: String(r.id),
     matchId: String(r.matchId),
@@ -64,6 +86,12 @@ function validEntry(v: unknown): TipJournalEntry | null {
     closingOdds: Number.isFinite(Number(r.closingOdds)) ? Number(r.closingOdds) : undefined,
     clv: Number.isFinite(Number(r.clv)) ? Number(r.clv) : undefined,
     notes: typeof r.notes === "string" ? r.notes : undefined,
+    errorTag,
+    postMortem: typeof r.postMortem === "string" ? r.postMortem : undefined,
+    transparencyScore: Number.isFinite(Number(r.transparencyScore))
+      ? Number(r.transparencyScore)
+      : undefined,
+    agentFamilies,
   };
 }
 
@@ -97,19 +125,57 @@ export function updateTipOutcome(
   storage: SimpleStorage,
   id: string,
   outcome: "won" | "lost" | "void",
-  closingOdds?: number
+  opts?: { closingOdds?: number; errorTag?: ErrorTag; postMortem?: string }
 ): TipJournalEntry[] {
   const current = loadTipJournal(storage);
+  let changed: TipJournalEntry | null = null;
   const next = current.map((e) => {
     if (e.id !== id) return e;
+    if (e.outcome && e.outcome !== "pending") return e;
+    const closingOdds = opts?.closingOdds;
     const clv = closingOdds && closingOdds > 1 ? e.odds / closingOdds - 1 : e.clv;
-    return {
+    changed = {
       ...e,
       outcome,
       ...(closingOdds && closingOdds > 1 ? { closingOdds, clv } : {}),
+      ...(opts?.errorTag ? { errorTag: opts.errorTag } : {}),
+      ...(opts?.postMortem ? { postMortem: opts.postMortem } : {}),
     };
+    return changed;
   });
-  return saveTipJournal(storage, next);
+  const saved = saveTipJournal(storage, next);
+  if (changed) {
+    try {
+      if (outcome === "won" || outcome === "lost") {
+        registerTipResult(storage, outcome === "won");
+        recordTipFamiliesOutcome(
+          storage,
+          (changed as TipJournalEntry).agentFamilies,
+          outcome === "won",
+          Math.min(0.95, Math.max(0.4, (changed as TipJournalEntry).probability))
+        );
+      }
+      settleBankrollBetByTipId(storage, id, outcome);
+    } catch {
+      /* optional modules */
+    }
+  }
+  return saved;
+}
+
+export function setTipPostMortem(
+  storage: SimpleStorage,
+  id: string,
+  postMortem: string,
+  errorTag?: ErrorTag
+): TipJournalEntry[] {
+  const current = loadTipJournal(storage);
+  return saveTipJournal(
+    storage,
+    current.map((e) =>
+      e.id === id ? { ...e, postMortem, ...(errorTag ? { errorTag } : {}) } : e
+    )
+  );
 }
 
 export type WeeklyReview = {
@@ -123,6 +189,7 @@ export type WeeklyReview = {
   avgEdge: number | null;
   avgClv: number | null;
   notes: string[];
+  errorBreakdown: Partial<Record<ErrorTag, number>>;
 };
 
 export function buildWeeklyReview(entries: TipJournalEntry[], now = Date.now()): WeeklyReview {
@@ -135,6 +202,12 @@ export function buildWeeklyReview(entries: TipJournalEntry[], now = Date.now()):
   const lost = settled.filter((e) => e.outcome === "lost").length;
   const edges = recent.map((e) => e.edge).filter((x) => Number.isFinite(x));
   const clvs = recent.map((e) => e.clv).filter((x): x is number => x !== undefined && Number.isFinite(x));
+  const errorBreakdown: Partial<Record<ErrorTag, number>> = {};
+  for (const e of recent) {
+    if (e.outcome === "lost" && e.errorTag) {
+      errorBreakdown[e.errorTag] = (errorBreakdown[e.errorTag] ?? 0) + 1;
+    }
+  }
   const notes: string[] = [];
   if (recent.length === 0) notes.push("Sem tips nesta semana.");
   if (byGrade["A+"] + byGrade.A === 0 && recent.length > 0) {
@@ -151,6 +224,10 @@ export function buildWeeklyReview(entries: TipJournalEntry[], now = Date.now()):
         : `CLV médio negativo (${(avg * 100).toFixed(1)}%) — mercado a fechar contra as tips.`
     );
   }
+  const topError = Object.entries(errorBreakdown).sort((a, b) => b[1] - a[1])[0];
+  if (topError) notes.push(`Erro mais frequente em tips perdidas: ${topError[0]} (${topError[1]}x).`);
+  const missingPm = settled.filter((e) => e.outcome === "lost" && !e.postMortem).length;
+  if (missingPm > 0) notes.push(`${missingPm} tip(s) perdida(s) sem post-mortem — preenche para aprender.`);
   const start = new Date(now - weekMs);
   return {
     weekLabel: `${start.toLocaleDateString("pt-PT")} – ${new Date(now).toLocaleDateString("pt-PT")}`,
@@ -163,5 +240,6 @@ export function buildWeeklyReview(entries: TipJournalEntry[], now = Date.now()):
     avgEdge: edges.length ? edges.reduce((s, x) => s + x, 0) / edges.length : null,
     avgClv: clvs.length ? clvs.reduce((s, x) => s + x, 0) / clvs.length : null,
     notes,
+    errorBreakdown,
   };
 }
