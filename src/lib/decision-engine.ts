@@ -6,6 +6,7 @@ import {
   type ConfidenceGrade,
   type TipsterConfig,
 } from "./tipster-engine.ts";
+import { applyQualityGate } from "./agent-quality.ts";
 
 export type DecisionCandidate = {
   matchId: string;
@@ -22,11 +23,8 @@ export type DecisionCandidate = {
   threshold: number;
   modelBasis: "historical-strength" | "recent-form";
   historicalMatches: number;
-  /** Novo: grau de confiança tipster */
   grade: ConfidenceGrade;
-  /** Novo: stake recomendado (% da banca) */
   recommendedStakePct: number;
-  /** Novo: ação sugerida */
   action: "apostar" | "stake_reduzido" | "observar" | "ignorar";
   reasons: string[];
   cautions: string[];
@@ -39,9 +37,7 @@ export type DecisionScan = {
   missingOddsCount: number;
   invalidPriceCount: number;
   blockedReason: string | null;
-  /** Modo usado no scan */
   mode: "tipster" | "standard";
-  /** Contagem por grau */
   gradeCounts: Record<ConfidenceGrade, number>;
 };
 
@@ -55,13 +51,9 @@ export type DecisionScanOptions = {
   feedStatus?: "available" | "partial" | "unavailable" | "empty";
   generatedAt?: string;
   maxDataAgeMs?: number;
-  /** Ativa filtros rigorosos de tipster (default: true) */
   tipsterMode?: boolean;
-  /** Configuração tipster customizada */
   tipsterConfig?: TipsterConfig;
-  /** Mapa liga → ROI histórico do mercado 1X2 (opcional) */
   leagueRoiMap?: Record<string, { roi: number; sample: number }>;
-  /** Consenso de agentes por matchId (0–1) */
   consensusMap?: Record<string, number>;
 };
 
@@ -69,7 +61,7 @@ const isProbability = (value: number) => Number.isFinite(value) && value >= 0 &&
 const isOdds = (value: number) => Number.isFinite(value) && value > 1;
 
 export function buildDecisionScan(matches: MatchView[], options: DecisionScanOptions = {}): DecisionScan {
-  const tipsterMode = options.tipsterMode !== false; // default true
+  const tipsterMode = options.tipsterMode !== false;
   const cfg = options.tipsterConfig ?? (tipsterMode ? TIPSTER_STRICT : TIPSTER_STANDARD);
 
   const minimumOdds = options.minimumOdds ?? cfg.minOdds;
@@ -116,7 +108,21 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
 
   let missingOddsCount = 0;
   let invalidPriceCount = 0;
-  const priced: Array<Omit<DecisionCandidate, "threshold" | "grade" | "recommendedStakePct" | "action" | "reasons" | "cautions"> & { raw: true }> = [];
+  const priced: Array<{
+    matchId: string;
+    match: string;
+    league: string;
+    kickoff: string;
+    market: "1" | "X" | "2";
+    selection: string;
+    probability: number;
+    odds: number;
+    fairMarketProbability: number;
+    edge: number;
+    expectedValue: number;
+    modelBasis: "historical-strength" | "recent-form";
+    historicalMatches: number;
+  }> = [];
 
   for (const match of preMatch) {
     if (!match.odds) {
@@ -130,7 +136,6 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
     }
     const implied = prices.map(price => 1 / price);
     const overround = implied.reduce((sum, value) => sum + value, 0);
-    // Reject incomplete, stale-looking or abnormal books instead of manufacturing fair probabilities.
     if (!Number.isFinite(overround) || overround < 1 || overround > 1.18) {
       invalidPriceCount++;
       continue;
@@ -144,9 +149,23 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
 
     for (const option of optionsByMarket) {
       if (!isOdds(option.odds) || option.odds <= minimumOdds || option.odds > maxOdds || option.probability === undefined || !isProbability(option.probability)) continue;
-      const edge = option.probability - option.fair;
-      const expectedValue = option.probability * option.odds - 1;
-      if (edge < minimumEdge || expectedValue < minimumExpectedValue) continue;
+
+      const consensus = options.consensusMap?.[match.id] ?? null;
+      const gate = applyQualityGate({
+        probability: option.probability,
+        marketFairProb: option.fair,
+        edge: option.probability - option.fair,
+        expectedValue: option.probability * option.odds - 1,
+        consensusPct: consensus,
+        historicalMatches: match.historicalMatches,
+      });
+
+      const probability = gate.adjustedProbability;
+      const edge = probability - option.fair;
+      const expectedValue = probability * option.odds - 1;
+
+      if (!gate.pass || edge < minimumEdge || expectedValue < minimumExpectedValue) continue;
+
       priced.push({
         matchId: match.id,
         match: match.home + " vs " + match.away,
@@ -154,14 +173,13 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         kickoff: match.kickoff,
         market: option.market,
         selection: option.selection,
-        probability: option.probability,
+        probability,
         odds: option.odds,
         fairMarketProbability: option.fair,
         edge,
         expectedValue,
         modelBasis: match.modelSource,
         historicalMatches: match.historicalMatches,
-        raw: true,
       });
     }
   }
@@ -172,7 +190,6 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
       .sort((a, b) => b.expectedValue - a.expectedValue || b.edge - a.edge || b.probability - a.probability);
     if (!eligible.length) continue;
 
-    // One selection per fixture: avoid presenting correlated alternatives as separate opportunities.
     const selected: DecisionCandidate[] = [];
     const usedMatches = new Set<string>();
     const gradeCounts: Record<ConfidenceGrade, number> = { "A+": 0, A: 0, B: 0, C: 0 };
@@ -197,7 +214,6 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         config: cfg,
       });
 
-      // Em modo tipster só mostramos A+, A e (opcionalmente) B
       if (tipsterMode && graded.grade === "C") continue;
 
       gradeCounts[graded.grade]++;
@@ -225,7 +241,6 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
       });
     }
 
-    // Ordenar por grau e depois por EV
     const gradeOrder: Record<ConfidenceGrade, number> = { "A+": 0, A: 1, B: 2, C: 3 };
     selected.sort(
       (a, b) =>
@@ -323,11 +338,6 @@ export type HistoricalLeagueMarketPerformance = HistoricalMarketPerformance & {
   league: string;
 };
 
-/**
- * Calculates flat-stake ROI independently for each league and 1X2 market.
- * Records without a league name, captured odds, or settled outcome are excluded.
- * The same minimum sample rule as the overall report is applied per group.
- */
 export function calculateHistoricalLeagueMarketPerformance(
   records: Array<HistoricalMarketRecord & { league?: string }>,
   minimumProbability = 0.75,
@@ -352,9 +362,6 @@ export function calculateHistoricalLeagueMarketPerformance(
   );
 }
 
-/**
- * Constrói mapa liga → melhor ROI 1X2 para uso no filtro tipster.
- */
 export function buildLeagueRoiMap(
   records: Array<HistoricalMarketRecord & { league?: string }>,
   minimumProbability = 0.55,
