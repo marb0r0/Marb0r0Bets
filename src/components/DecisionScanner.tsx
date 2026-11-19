@@ -22,14 +22,15 @@ import {
   applyTipsterRulesToCandidates,
   isPaused,
   loadDiscipline,
+  registerActionableTip,
 } from "../lib/tipster-rules";
 import { captureEntryOdds } from "../lib/closing-line";
+import { buildSessionKpis, formatSessionLine } from "../lib/tipster-session";
 
 type Props = {
   matches: MatchView[];
   records: HistoricalMarketRecord[];
   board: Board | null;
-  /** Opcional: se omitido, o scanner carrega contextos e calcula sozinho */
   consensusMap?: Record<string, number>;
   lineAlerts?: LineAlert[];
   agentContexts?: Record<string, MatchAgentContext | null>;
@@ -56,9 +57,9 @@ export default function DecisionScanner({
   const [onlyAPlus, setOnlyAPlus] = useState(false);
   const [journalMsg, setJournalMsg] = useState("");
   const [localContexts, setLocalContexts] = useState<Record<string, MatchAgentContext | null>>({});
+  const [sessionTick, setSessionTick] = useState(0);
   const enrichedRef = useRef<Set<string>>(new Set());
 
-  // Auto-enrich top 8 pre-match if parent did not pass contexts
   useEffect(() => {
     if (agentContextsProp) return;
     const pre = matches
@@ -124,8 +125,17 @@ export default function DecisionScanner({
 
   const discipline = useMemo(
     () => (typeof window === "undefined" ? null : loadDiscipline(window.localStorage)),
-    [matches.length, tipsterMode, onlyAPlus]
+    [matches.length, tipsterMode, onlyAPlus, sessionTick]
   );
+
+  const sessionLine = useMemo(() => {
+    if (typeof window === "undefined") return "";
+    const k = buildSessionKpis(window.localStorage, {
+      consensusMap,
+      preMatchCount: matches.filter((m) => m.phase === "pre").length,
+    });
+    return formatSessionLine(k);
+  }, [consensusMap, matches, sessionTick]);
 
   const leagueRoiMap = useMemo(() => buildLeagueRoiMap(records, 0.55, 1.5, 20), [records]);
 
@@ -161,6 +171,7 @@ export default function DecisionScanner({
   useEffect(() => {
     if (typeof window === "undefined" || !ruled.length) return;
     let added = 0;
+    let actionableAdded = 0;
     for (const item of ruled) {
       if (item.grade === "C") continue;
       const before = window.localStorage.getItem("marb0ro-bets:tip-journal:v1");
@@ -187,14 +198,27 @@ export default function DecisionScanner({
         ],
         capturedAt: new Date().toISOString(),
         kickoff: item.kickoff,
+        transparencyScore: (item as { ruleDecision?: { transparencyScore?: number } }).ruleDecision
+          ?.transparencyScore,
       });
       const match = matches.find((m) => m.id === item.matchId);
       if (match?.odds) captureEntryOdds(window.localStorage, match.id, match.odds, "scanner");
       const after = window.localStorage.getItem("marb0ro-bets:tip-journal:v1");
-      if (before !== after) added++;
+      if (before !== after) {
+        added++;
+        if (item.grade === "A+" || item.grade === "A") {
+          registerActionableTip(window.localStorage);
+          actionableAdded++;
+        }
+      }
     }
     if (added > 0) {
-      setJournalMsg(`${added} tip(s) no diário.`);
+      setJournalMsg(
+        `${added} tip(s) no diário` +
+          (actionableAdded ? ` · ${actionableAdded} slot(s) A+/A` : "") +
+          "."
+      );
+      setSessionTick((t) => t + 1);
       window.setTimeout(() => setJournalMsg(""), 4000);
     }
   }, [ruled, matches]);
@@ -242,14 +266,12 @@ export default function DecisionScanner({
           <span className="eyebrow">
             {tipsterMode
               ? onlyAPlus
-                ? "Modo Tipster · Só A+ · Consenso automático"
-                : "Modo Tipster · Consenso de agentes automático"
+                ? "Modo Tipster · Só A+ · Sessão ativa"
+                : "Modo Tipster · Consenso + disciplina"
               : "Modo Standard"}
           </span>
           <h2>Scanner inteligente de valor</h2>
-          <p>
-            Consenso calculado a partir dos agentes (top 8 pré-live). Regras: 3 tips/dia, sweet spot, ≥3h, ban ROI.
-          </p>
+          <p>{sessionLine || "Consenso automático · regras de disciplina · diário."}</p>
         </div>
         <div className="panel-actions">
           <button type="button" className={tipsterMode ? "primary-btn" : "secondary-btn"} onClick={() => setTipsterMode(true)}>Tipster</button>
@@ -270,13 +292,13 @@ export default function DecisionScanner({
       <div className="kpi-grid">
         <div className="kpi-card"><div className="kpi-head"><span>Limiar</span><Target size={17} /></div><strong>{scan.threshold === null ? "—" : `${scan.threshold}%`}</strong><small>Prob. mínima</small></div>
         <div className="kpi-card"><div className="kpi-head"><span>Após regras</span><Activity size={17} /></div><strong>{ruled.length}</strong><small>{actionable.length} acionáveis · scan {scan.candidates.length}</small></div>
-        <div className="kpi-card"><div className="kpi-head"><span>EV médio</span><TrendingUp size={17} /></div><strong>{averageExpectedValue === null ? "—" : percent(averageExpectedValue)}</strong><small>Consenso em {consensusCount} jogos</small></div>
+        <div className="kpi-card"><div className="kpi-head"><span>EV médio</span><TrendingUp size={17} /></div><strong>{averageExpectedValue === null ? "—" : percent(averageExpectedValue)}</strong><small>Consenso {consensusCount}</small></div>
         <div className="kpi-card"><div className="kpi-head"><span>Graus</span><Award size={17} /></div>
           <strong className="grade-dist">
             <span className="grade-badge grade-aplus">A+ {ruled.filter((c) => c.grade === "A+").length}</span>{" "}
             <span className="grade-badge grade-a">A {ruled.filter((c) => c.grade === "A").length}</span>{" "}
             <span className="grade-badge grade-b">B {ruled.filter((c) => c.grade === "B").length}</span>
-          </strong><small>Após disciplina</small>
+          </strong><small>Disciplina on</small>
         </div>
       </div>
 
@@ -297,20 +319,8 @@ export default function DecisionScanner({
         </div>
       )}
 
-      {tipsterMode && (
-        <div className="notice-box tipster-notice">
-          <Award size={16} />
-          <span>
-            <strong>Consenso automático:</strong>{" "}
-            {consensusCount > 0
-              ? `${consensusCount} jogos com votos de agentes.`
-              : "A carregar contextos ESPN dos top pré-live…"}
-          </span>
-        </div>
-      )}
-
       <div>
-        <div className="subpanel-head"><div><h3>Seleções</h3><p>Uma por jogo · grau · EV · regras.</p></div></div>
+        <div className="subpanel-head"><div><h3>Seleções</h3><p>Uma por jogo · regras · slots diários.</p></div></div>
         {!ruled.length ? (
           <div className="empty-box">{scan.blockedReason ?? (paused ? "Pausa disciplinar." : tipsterMode ? "Nada passou qualidade + regras." : "Sem jogos standard.")}</div>
         ) : (
@@ -386,7 +396,7 @@ export default function DecisionScanner({
       <div className="notice-box">
         <ShieldCheck size={16} />
         <span>
-          UI completa de main preservada. O scanner obtém consenso sozinho (agentes + ESPN) sem alterar App.tsx.
+          Pipeline: agentes → consenso → shrinkage → graus → regras → diário + slots diários + CLV no settle.
         </span>
       </div>
     </section>
