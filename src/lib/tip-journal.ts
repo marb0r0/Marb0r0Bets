@@ -1,7 +1,9 @@
-/** Diário de tips com revisão semanal, post-mortem e CLV */
+/** Diário de tips com revisão semanal, post-mortem, CLV e liga à banca */
 
 import type { ConfidenceGrade } from "./tipster-engine.ts";
 import { registerTipResult } from "./tipster-rules.ts";
+import { settleBankrollBetByTipId } from "./bankroll.ts";
+import { recordTipFamiliesOutcome } from "./agent-family-stats.ts";
 
 export const TIP_JOURNAL_KEY = "marb0ro-bets:tip-journal:v1";
 export const TIP_JOURNAL_MAX = 5000;
@@ -39,6 +41,8 @@ export type TipJournalEntry = {
   errorTag?: ErrorTag;
   postMortem?: string;
   transparencyScore?: number;
+  /** Famílias de agentes que apoiaram a tip (para feedback de fiabilidade) */
+  agentFamilies?: string[];
 };
 
 export interface SimpleStorage {
@@ -56,6 +60,9 @@ function validEntry(v: unknown): TipJournalEntry | null {
   if (!["A+", "A", "B", "C"].includes(String(r.grade))) return null;
   if (!Number.isFinite(Number(r.probability)) || !Number.isFinite(Number(r.odds))) return null;
   const errorTag = ERROR_TAGS.includes(r.errorTag as ErrorTag) ? (r.errorTag as ErrorTag) : undefined;
+  const agentFamilies = Array.isArray(r.agentFamilies)
+    ? r.agentFamilies.map(String).filter(Boolean)
+    : undefined;
   return {
     id: String(r.id),
     matchId: String(r.matchId),
@@ -85,6 +92,7 @@ function validEntry(v: unknown): TipJournalEntry | null {
     transparencyScore: Number.isFinite(Number(r.transparencyScore))
       ? Number(r.transparencyScore)
       : undefined,
+    agentFamilies,
   };
 }
 
@@ -124,6 +132,8 @@ export function updateTipOutcome(
   let changed: TipJournalEntry | null = null;
   const next = current.map((e) => {
     if (e.id !== id) return e;
+    // Evitar re-liquidar
+    if (e.outcome && e.outcome !== "pending") return e;
     const closingOdds = opts?.closingOdds;
     const clv =
       closingOdds && closingOdds > 1 ? e.odds / closingOdds - 1 : e.clv;
@@ -137,12 +147,21 @@ export function updateTipOutcome(
     return changed;
   });
   const saved = saveTipJournal(storage, next);
-  // Disciplina: streak de derrotas / reset em win
-  if (changed && (outcome === "won" || outcome === "lost")) {
+
+  if (changed) {
     try {
-      registerTipResult(storage, outcome === "won");
+      if (outcome === "won" || outcome === "lost") {
+        registerTipResult(storage, outcome === "won");
+        recordTipFamiliesOutcome(
+          storage,
+          (changed as TipJournalEntry).agentFamilies,
+          outcome === "won",
+          Math.min(0.95, Math.max(0.4, (changed as TipJournalEntry).probability))
+        );
+      }
+      settleBankrollBetByTipId(storage, id, outcome);
     } catch {
-      // storage
+      // storage / módulos opcionais
     }
   }
   return saved;
