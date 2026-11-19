@@ -3,6 +3,7 @@ import type { Board, MatchView } from "../lib/football";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
 import { collectLineAlerts } from "../lib/line-alerts";
 import { refineEngineConsensusPct } from "../lib/agent-quality";
+import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
 import DecisionScanner from "./DecisionScanner";
 import type { HistoricalMarketRecord } from "../lib/decision-engine";
 
@@ -13,7 +14,7 @@ type Props = {
   agentContexts: Record<string, MatchAgentContext | null>;
 };
 
-/** Wrapper: consensusMap 0–1 via agent-quality v2 + lineAlerts → DecisionScanner */
+/** Wrapper: consensusMap 0–1 via agent-quality v2 + fiabilidade histórica + lineAlerts */
 export default function DecisionScannerConnected({
   matches,
   records,
@@ -21,12 +22,14 @@ export default function DecisionScannerConnected({
   agentContexts,
 }: Props) {
   const consensusMap = useMemo(() => {
+    const familyReliability =
+      typeof window !== "undefined" ? buildFamilyReliabilityMap(window.localStorage) : {};
     const reports = runAgentsForBoard(matches, agentContexts);
     const map: Record<string, number> = {};
     for (const r of reports) {
       const votes = r.agentConsensus?.votes ?? [];
       if (votes.length >= 3) {
-        const refined = refineEngineConsensusPct(votes);
+        const refined = refineEngineConsensusPct(votes, familyReliability);
         if (refined.side && refined.consensusPct > 0) {
           map[r.matchId] = refined.consensusPct;
           continue;
