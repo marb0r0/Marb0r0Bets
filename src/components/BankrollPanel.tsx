@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { PiggyBank, ShieldAlert, Wallet } from "lucide-react";
+import { PiggyBank, ShieldAlert, Wallet, TrendingDown } from "lucide-react";
 import {
   getExposureStatus,
   loadBankroll,
@@ -37,6 +37,8 @@ export default function BankrollPanel() {
 
   if (!status) return null;
 
+  const ddHigh = status.drawdownPct >= 0.08;
+
   return (
     <section className="panel stack-md">
       <div className="panel-head">
@@ -44,8 +46,8 @@ export default function BankrollPanel() {
           <span className="eyebrow">Disciplina · Teto diário {(TIPSTER_STRICT.maxDailyExposurePct * 100).toFixed(0)}%</span>
           <h2>Gestão de banca</h2>
           <p>
-            Stake máxima por aposta {(TIPSTER_STRICT.maxStakePct * 100).toFixed(1)}% · ¼-Kelly com teto.
-            Quando a exposição diária esgota, o modo tipster deixa de sugerir novos stakes.
+            Stake máx {(TIPSTER_STRICT.maxStakePct * 100).toFixed(1)}% · ¼-Kelly. Pausa automática se
+            drawdown ≥ 8%.
           </p>
         </div>
       </div>
@@ -57,7 +59,17 @@ export default function BankrollPanel() {
             <Wallet size={17} />
           </div>
           <strong>{euro.format(status.bankroll)}</strong>
-          <small>Capital de trabalho</small>
+          <small>Pico {euro.format(status.peakBankroll)}</small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Drawdown</span>
+            <TrendingDown size={17} />
+          </div>
+          <strong className={ddHigh ? "text-danger" : undefined}>
+            {(status.drawdownPct * 100).toFixed(1)}%
+          </strong>
+          <small>{ddHigh ? "≥8% — modo defensivo" : "desde o pico"}</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
@@ -65,15 +77,7 @@ export default function BankrollPanel() {
             <PiggyBank size={17} />
           </div>
           <strong>{euro.format(status.dailyStaked)}</strong>
-          <small>{(status.dailyUsedPct * 100).toFixed(0)}% do teto diário</small>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-head">
-            <span>Exposição aberta</span>
-            <ShieldAlert size={17} />
-          </div>
-          <strong>{euro.format(status.openExposure)}</strong>
-          <small>Apostas ainda pendentes</small>
+          <small>{(status.dailyUsedPct * 100).toFixed(0)}% do teto</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
@@ -91,7 +95,7 @@ export default function BankrollPanel() {
         <div className="subpanel-head">
           <div>
             <h3>Definir banca</h3>
-            <p>Atualiza o capital base usado para calcular stakes percentuais.</p>
+            <p>Capital base para stakes percentuais.</p>
           </div>
         </div>
         <div className="toolbar-actions">
@@ -119,10 +123,14 @@ export default function BankrollPanel() {
             {msg}
           </div>
         )}
-        {!status.canBet && (
+        {(!status.canBet || ddHigh) && (
           <div className="notice-box error" role="alert">
             <ShieldAlert size={16} />
-            <span>Modo defensivo: exposição diária esgotada. Não abras novas posições hoje.</span>
+            <span>
+              {!status.canBet
+                ? "Exposição diária esgotada. Não abras novas posições hoje."
+                : "Drawdown elevado (≥8%). O tipster pode estar em pausa disciplinar."}
+            </span>
           </div>
         )}
       </div>
