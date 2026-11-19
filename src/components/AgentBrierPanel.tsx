@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Activity, RefreshCw } from "lucide-react";
 import {
   computeRollingBrierByFamily,
@@ -7,6 +7,12 @@ import {
 
 export default function AgentBrierPanel() {
   const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    const sync = () => setTick((t) => t + 1);
+    window.addEventListener("marb0ro:state-updated", sync);
+    return () => window.removeEventListener("marb0ro:state-updated", sync);
+  }, []);
 
   const rows = useMemo(() => {
     if (typeof window === "undefined") return [];

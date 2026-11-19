@@ -55,8 +55,13 @@ export default function BetPerformance() {
         setRecords(loadBetLedger(window.localStorage));
       }
     };
+    const refreshFromBus = () => setRecords(loadBetLedger(window.localStorage));
     window.addEventListener("storage", sync);
-    return () => window.removeEventListener("storage", sync);
+    window.addEventListener("marb0ro:state-updated", refreshFromBus);
+    return () => {
+      window.removeEventListener("storage", sync);
+      window.removeEventListener("marb0ro:state-updated", refreshFromBus);
+    };
   }, []);
 
   const metrics = useMemo(() => calculateBetMetrics(records), [records]);
@@ -112,6 +117,7 @@ export default function BetPerformance() {
         stake: amount,
       });
       setRecords(loadBetLedger(window.localStorage));
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       setMatch("");
       setLeague("");
       setSelection("");
@@ -127,6 +133,7 @@ export default function BetPerformance() {
     setMessage("");
     try {
       setRecords(settleBet(window.localStorage, betId, result));
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       setMessage("Resultado atualizado.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível liquidar o registo.");
@@ -166,6 +173,7 @@ export default function BetPerformance() {
     try {
       const result = importBetLedger(window.localStorage, await file.text());
       setRecords(loadBetLedger(window.localStorage));
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       setMessage(`Cópia restaurada: ${result.imported} novos; ${result.skipped} ignorados.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível restaurar a cópia.");

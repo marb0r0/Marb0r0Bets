@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import type { Board, MatchView } from "../lib/football";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
 import { collectLineAlerts } from "../lib/line-alerts";
+import type { ClosingLineItem } from "../lib/server-sync";
 import DecisionScanner from "./DecisionScanner";
 import type { HistoricalMarketRecord } from "../lib/decision-engine";
 
@@ -10,14 +11,18 @@ type Props = {
   records: HistoricalMarketRecord[];
   board: Board | null;
   agentContexts: Record<string, MatchAgentContext | null>;
+  closingLines?: Record<string, ClosingLineItem>;
+  onInspectMatch?: (matchId: string) => void;
 };
 
-/** Wrapper: consensusMap (0–1) + lineAlerts → DecisionScanner */
+/** Wrapper: consensusMap (0–1) + lineAlerts + agentContexts → DecisionScanner */
 export default function DecisionScannerConnected({
   matches,
   records,
   board,
   agentContexts,
+  closingLines,
+  onInspectMatch,
 }: Props) {
   const consensusMap = useMemo(() => {
     const reports = runAgentsForBoard(matches, agentContexts);
@@ -36,19 +41,20 @@ export default function DecisionScannerConnected({
       .filter((m) => m.phase === "pre")
       .map((m) => {
         const lm = agentContexts[m.id]?.lineMovement;
+        const cl = closingLines?.[m.id];
         return {
           matchId: m.id,
           match: `${m.home} vs ${m.away}`,
-          openHomeOdds: lm?.openHomeOdds ?? null,
-          closeHomeOdds: lm?.closeHomeOdds ?? m.odds?.home ?? null,
-          openDrawOdds: lm?.openDrawOdds ?? null,
-          closeDrawOdds: lm?.closeDrawOdds ?? m.odds?.draw ?? null,
-          openAwayOdds: lm?.openAwayOdds ?? null,
-          closeAwayOdds: lm?.closeAwayOdds ?? m.odds?.away ?? null,
+          openHomeOdds: lm?.openHomeOdds ?? cl?.openOdds?.home ?? null,
+          closeHomeOdds: lm?.closeHomeOdds ?? cl?.closingOdds?.home ?? m.odds?.home ?? null,
+          openDrawOdds: lm?.openDrawOdds ?? cl?.openOdds?.draw ?? null,
+          closeDrawOdds: lm?.closeDrawOdds ?? cl?.closingOdds?.draw ?? m.odds?.draw ?? null,
+          openAwayOdds: lm?.openAwayOdds ?? cl?.openOdds?.away ?? null,
+          closeAwayOdds: lm?.closeAwayOdds ?? cl?.closingOdds?.away ?? m.odds?.away ?? null,
         };
       });
     return collectLineAlerts(inputs);
-  }, [matches, agentContexts]);
+  }, [matches, agentContexts, closingLines]);
 
   return (
     <DecisionScanner
@@ -57,6 +63,9 @@ export default function DecisionScannerConnected({
       board={board}
       consensusMap={consensusMap}
       lineAlerts={lineAlerts}
+      agentContexts={agentContexts}
+      closingLines={closingLines}
+      onInspectMatch={onInspectMatch}
     />
   );
 }

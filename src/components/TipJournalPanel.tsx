@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BookOpen, CheckCircle2, NotebookPen, AlertTriangle } from "lucide-react";
 import {
   buildWeeklyReview,
@@ -29,6 +29,12 @@ export default function TipJournalPanel() {
   const [pmDraft, setPmDraft] = useState<Record<string, string>>({});
   const [tagDraft, setTagDraft] = useState<Record<string, ErrorTag>>({});
 
+  useEffect(() => {
+    const sync = () => setEntries(loadTipJournal(window.localStorage));
+    window.addEventListener("marb0ro:state-updated", sync);
+    return () => window.removeEventListener("marb0ro:state-updated", sync);
+  }, []);
+
   const review = useMemo(() => buildWeeklyReview(entries), [entries]);
   const session = useMemo(
     () => (typeof window === "undefined" ? null : buildSessionKpis(window.localStorage)),
@@ -52,12 +58,14 @@ export default function TipJournalPanel() {
         postMortem: postMortem?.trim() || undefined,
       })
     );
+    window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
   };
 
   const savePm = (id: string) => {
     const text = pmDraft[id]?.trim();
     if (!text) return;
     setEntries(setTipPostMortem(window.localStorage, id, text, tagDraft[id]));
+    window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
   };
 
   return (

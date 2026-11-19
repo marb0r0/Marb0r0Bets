@@ -151,7 +151,7 @@ export function loadBankrollBets(storage: SimpleStorage): BankrollBet[] {
   }
 }
 
-function saveBankrollBets(storage: SimpleStorage, bets: BankrollBet[]): BankrollBet[] {
+export function saveBankrollBets(storage: SimpleStorage, bets: BankrollBet[]): BankrollBet[] {
   const next = bets.slice(-2000);
   storage.setItem(BANKROLL_BETS_KEY, JSON.stringify(next));
   return next;

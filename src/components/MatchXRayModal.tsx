@@ -1,0 +1,684 @@
+import { Fragment, useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  BrainCircuit,
+  ShieldCheck,
+  Ticket,
+  TrendingUp,
+  Users,
+  Wallet,
+  X,
+} from "lucide-react";
+import { loadMatchDetails, scoreMatrix, type MatchDetail, type MatchView } from "../lib/football";
+import { runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
+import { calibrateProbability, lineMovementAgent } from "../lib/agent-evolution";
+import { runMarketDebate } from "../lib/market-debate";
+import { superviseForecast } from "../lib/supervisor";
+import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
+import { getExposureStatus, placeTipStake } from "../lib/bankroll";
+import { addTipEntry } from "../lib/tip-journal";
+import { computeClv } from "../lib/closing-line";
+import type { ClosingLineItem } from "../lib/server-sync";
+import { pct, type ForecastRecord, type SlipPick } from "../types";
+import { getMarketCalibrationMetrics, getMarketDegradationAlerts } from "../lib/calibration";
+
+type Props = {
+  match: MatchView | null;
+  context: MatchAgentContext | null;
+  externalDetail: MatchDetail | null;
+  closingLine: ClosingLineItem | null;
+  records: ForecastRecord[];
+  slip: SlipPick[];
+  togglePick: (pick: SlipPick) => void;
+  onClose: () => void;
+  onStateMutated?: () => void;
+};
+
+type XRayTab = "matrix" | "agents" | "context" | "markets";
+
+const euro = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
+
+export default function MatchXRayModal({
+  match: m,
+  context,
+  externalDetail,
+  closingLine,
+  records,
+  slip,
+  togglePick,
+  onClose,
+  onStateMutated,
+}: Props) {
+  const [tab, setTab] = useState<XRayTab>("matrix");
+  const [detail, setDetail] = useState<MatchDetail | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [selectedSide, setSelectedSide] = useState<"1" | "X" | "2">("1");
+
+  useEffect(() => {
+    setDetail(null);
+    setFeedback("");
+    setTab("matrix");
+  }, [m?.id]);
+
+  useEffect(() => {
+    if (!m) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [m, onClose]);
+
+  useEffect(() => {
+    if (!m || externalDetail || detail) return;
+    let active = true;
+    setLoadingDetail(true);
+    void loadMatchDetails(m.leagueId, m.id, m.phase)
+      .then((res) => {
+        if (active) setDetail(res);
+      })
+      .finally(() => {
+        if (active) setLoadingDetail(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [m, externalDetail, detail]);
+
+  const activeDetail = externalDetail ?? detail;
+
+  const matrix = useMemo(() => {
+    if (!m) return [];
+    try {
+      return scoreMatrix(m.homeXg, m.awayXg, -0.1, 6);
+    } catch {
+      return [];
+    }
+  }, [m]);
+
+  const topExactScores = useMemo(() => {
+    const out: Array<{ score: string; p: number }> = [];
+    matrix.forEach((row, h) =>
+      row.forEach((p, a) => {
+        if (h <= 4 && a <= 4) out.push({ score: `${h}–${a}`, p });
+      })
+    );
+    return out.sort((a, b) => b.p - a.p).slice(0, 6);
+  }, [matrix]);
+
+  const agentReport = useMemo(() => (m ? runMatchAgents(m, context) : null), [m, context]);
+  const debate = useMemo(() => (m ? runMarketDebate(m, context) : null), [m, context]);
+
+  const supervisor = useMemo(() => {
+    if (!m || !agentReport) return null;
+    const marketMetrics = getMarketCalibrationMetrics(records, 30);
+    const degradation = getMarketDegradationAlerts(records, { windowSize: 30, minimumSample: 20 });
+    return superviseForecast({
+      match: `${m.home} vs ${m.away}`,
+      forecast: m.modelRaw,
+      marketFair: m.consensus?.fairMarket ?? null,
+      dataQuality: [
+        ...(m.modelSource === "recent-form" ? ["Amostra histórica curta — a usar forma recente."] : []),
+        ...(!m.odds ? ["Sem odds 1X2 publicadas."] : []),
+      ],
+      marketMetrics,
+      degradedMarkets: degradation.filter((d) => d.degraded).map((d) => `${d.league} (${d.market})`),
+    });
+  }, [m, agentReport, records]);
+
+  useEffect(() => {
+    if (!m) return;
+    if (agentReport?.agentConsensus.topOutcome) {
+      setSelectedSide(agentReport.agentConsensus.topOutcome);
+    } else {
+      const probs: Array<["1" | "X" | "2", number]> = [
+        ["1", m.modelRaw.home],
+        ["X", m.modelRaw.draw],
+        ["2", m.modelRaw.away],
+      ];
+      probs.sort((a, b) => b[1] - a[1]);
+      setSelectedSide(probs[0][0]);
+    }
+  }, [m?.id, agentReport?.agentConsensus.topOutcome]);
+
+  if (!m) return null;
+
+  const sideInfo = {
+    "1": {
+      label: m.home,
+      rawProb: m.modelRaw.home,
+      fairProb: m.consensus?.fairMarket.home ?? null,
+      odds: m.odds?.home ?? null,
+      openOdds: context?.lineMovement?.openHomeOdds ?? closingLine?.openOdds?.home ?? null,
+      closeOdds: closingLine?.closingOdds?.home ?? context?.lineMovement?.closeHomeOdds ?? null,
+    },
+    X: {
+      label: "Empate",
+      rawProb: m.modelRaw.draw,
+      fairProb: m.consensus?.fairMarket.draw ?? null,
+      odds: m.odds?.draw ?? null,
+      openOdds: context?.lineMovement?.openDrawOdds ?? closingLine?.openOdds?.draw ?? null,
+      closeOdds: closingLine?.closingOdds?.draw ?? context?.lineMovement?.closeDrawOdds ?? null,
+    },
+    "2": {
+      label: m.away,
+      rawProb: m.modelRaw.away,
+      fairProb: m.consensus?.fairMarket.away ?? null,
+      odds: m.odds?.away ?? null,
+      openOdds: context?.lineMovement?.openAwayOdds ?? closingLine?.openOdds?.away ?? null,
+      closeOdds: closingLine?.closingOdds?.away ?? context?.lineMovement?.closeAwayOdds ?? null,
+    },
+  }[selectedSide];
+
+  const calibrated =
+    typeof window !== "undefined"
+      ? calibrateProbability(window.localStorage, m.league, selectedSide, sideInfo.rawProb)
+      : { probability: sideInfo.rawProb, note: "Sem calibração local." };
+
+  const exposure =
+    typeof window !== "undefined" ? getExposureStatus(window.localStorage, TIPSTER_STRICT) : null;
+
+  const oddVal = sideInfo.odds;
+  const edge =
+    sideInfo.fairProb !== null ? calibrated.probability - sideInfo.fairProb : null;
+  const ev = oddVal !== null ? calibrated.probability * oddVal - 1 : null;
+  const kellyPct =
+    oddVal !== null ? computeStakePct(calibrated.probability, oddVal, TIPSTER_STRICT, 1) : 0;
+  const kellyEuro = exposure ? +(exposure.bankroll * kellyPct).toFixed(2) : 0;
+  const clv =
+    oddVal !== null && sideInfo.closeOdds !== null
+      ? computeClv(oddVal, sideInfo.closeOdds)
+      : null;
+
+  const lineSignal = lineMovementAgent({
+    market: selectedSide,
+    openOdds: sideInfo.openOdds,
+    closeOdds: sideInfo.closeOdds ?? oddVal,
+  });
+
+  const graded =
+    oddVal !== null && edge !== null && ev !== null
+      ? gradeOpportunity({
+          probability: calibrated.probability,
+          odds: oddVal,
+          edge,
+          expectedValue: ev,
+          consensusPct: agentReport ? agentReport.agentConsensus.consensusPct / 100 : null,
+          historicalMatches: m.historicalMatches,
+          modelBasis: m.modelSource,
+          reliabilityGrade: agentReport?.reliabilityBreakdown?.grade ?? null,
+        })
+      : null;
+
+  const registerKellyBet = () => {
+    if (typeof window === "undefined" || !oddVal || kellyPct <= 0) return;
+    const tipId = `tip:${m.id}:${selectedSide}`;
+    addTipEntry(window.localStorage, {
+      id: tipId,
+      matchId: m.id,
+      match: `${m.home} vs ${m.away}`,
+      league: m.league,
+      market: selectedSide,
+      selection: sideInfo.label,
+      grade: graded?.grade ?? "B",
+      probability: calibrated.probability,
+      odds: oddVal,
+      edge: edge ?? 0,
+      expectedValue: ev ?? 0,
+      stakePct: kellyPct,
+      reasons: graded?.reasons.length ? graded.reasons : ["Registo via Raio-X"],
+      cautions: graded?.cautions ?? [],
+      capturedAt: new Date().toISOString(),
+      kickoff: m.kickoff,
+    });
+    const res = placeTipStake(window.localStorage, {
+      tipId,
+      matchId: m.id,
+      match: `${m.home} vs ${m.away}`,
+      market: selectedSide,
+      selection: sideInfo.label,
+      odds: oddVal,
+      stakePct: kellyPct,
+      grade: graded?.grade ?? "B",
+      league: m.league,
+      probability: calibrated.probability,
+      kickoff: m.kickoff,
+    });
+    setFeedback(res.message);
+    if (res.ok) window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+    onStateMutated?.();
+  };
+
+  const slipPick: SlipPick | null = oddVal
+    ? {
+        id: `${m.id}:${selectedSide}`,
+        matchId: m.id,
+        match: `${m.home} vs ${m.away}`,
+        league: m.league,
+        market: `${selectedSide} · ${sideInfo.label}`,
+        selection: sideInfo.label,
+        odds: oddVal,
+      }
+    : null;
+  const inSlip = slipPick ? slip.some((s) => s.id === slipPick.id) : false;
+
+  const kickoffLabel = new Date(m.kickoff).toLocaleString("pt-PT", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  return (
+    <div className="xray-overlay" role="dialog" aria-modal="true" aria-label={`Raio-X ${m.home} vs ${m.away}`}>
+      <button type="button" className="xray-backdrop" aria-label="Fechar Raio-X" onClick={onClose} />
+      <div className="xray-modal">
+        <div className="xray-head">
+          <div>
+            <span className="eyebrow">
+              {m.league} · {kickoffLabel} ·{" "}
+              {m.phase === "in"
+                ? `Em direto (${m.homeScore ?? 0}–${m.awayScore ?? 0})`
+                : m.phase === "post"
+                  ? `Terminado (${m.homeScore ?? 0}–${m.awayScore ?? 0})`
+                  : "Pré-jogo"}
+            </span>
+            <h2>
+              {m.home} vs {m.away}
+            </h2>
+            <p className="muted-inline">
+              xG estimado {m.homeXg.toFixed(2)} – {m.awayXg.toFixed(2)} ·{" "}
+              {m.modelSource === "historical-strength"
+                ? `Força histórica (${m.historicalMatches} jogos)`
+                : "Forma recente"}
+            </p>
+          </div>
+          <button type="button" className="icon-ghost-btn" onClick={onClose} aria-label="Fechar">
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="segmented-tabs" role="tablist" aria-label="Secções do Raio-X">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "matrix"}
+            className={tab === "matrix" ? "seg-tab active" : "seg-tab"}
+            onClick={() => setTab("matrix")}
+          >
+            Matriz & Valor
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "agents"}
+            className={tab === "agents" ? "seg-tab active" : "seg-tab"}
+            onClick={() => setTab("agents")}
+          >
+            12 Agentes & Debate
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "context"}
+            className={tab === "context" ? "seg-tab active" : "seg-tab"}
+            onClick={() => setTab("context")}
+          >
+            Contexto & Linha
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "markets"}
+            className={tab === "markets" ? "seg-tab active" : "seg-tab"}
+            onClick={() => setTab("markets")}
+          >
+            Mercados ({m.markets.length})
+          </button>
+        </div>
+
+        <div className="xray-body">
+          {tab === "matrix" && (
+            <div className="stack-lg">
+              <div className="xray-side-bar">
+                {(["1", "X", "2"] as const).map((side) => {
+                  const p =
+                    side === "1"
+                      ? m.modelRaw.home
+                      : side === "X"
+                        ? m.modelRaw.draw
+                        : m.modelRaw.away;
+                  const o =
+                    side === "1"
+                      ? m.odds?.home
+                      : side === "X"
+                        ? m.odds?.draw
+                        : m.odds?.away;
+                  return (
+                    <button
+                      type="button"
+                      key={side}
+                      className={selectedSide === side ? "xray-side-btn active" : "xray-side-btn"}
+                      onClick={() => setSelectedSide(side)}
+                    >
+                      <span>
+                        {side} · {side === "1" ? m.home : side === "X" ? "Empate" : m.away}
+                      </span>
+                      <strong className="mono-num">
+                        {pct(p)} {o ? `· @${o.toFixed(2)}` : ""}
+                      </strong>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="kpi-grid">
+                <div className="kpi-card">
+                  <div className="kpi-head">
+                    <span>Prob. Calibrada</span>
+                    <Activity size={16} />
+                  </div>
+                  <strong>{pct(calibrated.probability)}</strong>
+                  <small>Bruta {pct(sideInfo.rawProb)} · {calibrated.note}</small>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-head">
+                    <span>Edge vs Mercado</span>
+                    <TrendingUp size={16} />
+                  </div>
+                  <strong className={edge !== null && edge > 0 ? "text-positive" : "text-warning"}>
+                    {edge === null ? "—" : `${edge >= 0 ? "+" : ""}${pct(edge)}`}
+                  </strong>
+                  <small>
+                    Mercado justo {sideInfo.fairProb !== null ? pct(sideInfo.fairProb) : "sem odds"}
+                  </small>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-head">
+                    <span>¼-Kelly Sugerido</span>
+                    <Wallet size={16} />
+                  </div>
+                  <strong>{kellyPct > 0 ? `${(kellyPct * 100).toFixed(2)}%` : "0%"}</strong>
+                  <small>
+                    {exposure
+                      ? `${euro.format(kellyEuro)} de ${euro.format(exposure.bankroll)}`
+                      : "Sem banca"}
+                  </small>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-head">
+                    <span>EV / Grau</span>
+                    <ShieldCheck size={16} />
+                  </div>
+                  <strong>
+                    {ev === null ? "—" : `${ev >= 0 ? "+" : ""}${pct(ev)}`}
+                  </strong>
+                  <small>{graded ? `Grau ${graded.grade}` : "Sem odds verificadas"}</small>
+                </div>
+              </div>
+
+              {m.phase === "pre" && oddVal && (
+                <div className="xray-actions-bar">
+                  <button
+                    type="button"
+                    className="primary-btn"
+                    disabled={kellyPct <= 0 || (exposure ? !exposure.canBet : false)}
+                    onClick={registerKellyBet}
+                  >
+                    <Wallet size={15} />
+                    Registar na Banca ({euro.format(kellyEuro)})
+                  </button>
+                  {slipPick && (
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={() => togglePick(slipPick)}
+                    >
+                      <Ticket size={15} />
+                      {inSlip ? "Remover do Boletim" : "Adicionar ao Boletim"}
+                    </button>
+                  )}
+                  {feedback && <span className="text-positive">{feedback}</span>}
+                </div>
+              )}
+
+              {matrix.length > 0 && (
+                <div className="two-col-grid">
+                  <div>
+                    <div className="subpanel-head">
+                      <div>
+                        <h3>Matriz de Placar Exato (Dixon–Coles)</h3>
+                        <p>Casa (linhas) × Fora (colunas) · 0 a 4 golos.</p>
+                      </div>
+                    </div>
+                    <div className="score-matrix-grid">
+                      <div className="matrix-corner" />
+                      {[0, 1, 2, 3, 4].map((a) => (
+                        <div className="matrix-axis" key={`col-${a}`}>
+                          {a}
+                        </div>
+                      ))}
+                      {[0, 1, 2, 3, 4].map((h) => (
+                        <Fragment key={`row-${h}`}>
+                          <div className="matrix-axis">
+                            {h}
+                          </div>
+                          {[0, 1, 2, 3, 4].map((a) => {
+                            const p = matrix[h]?.[a] ?? 0;
+                            const alpha = Math.min(0.45, p * 3.2);
+                            return (
+                              <div
+                                className="matrix-cell mono-num"
+                                key={`${h}-${a}`}
+                                style={{ backgroundColor: `rgba(184, 233, 148, ${alpha.toFixed(3)})` }}
+                                title={`${h}–${a}: ${(p * 100).toFixed(2)}%`}
+                              >
+                                {(p * 100).toFixed(1)}%
+                              </div>
+                            );
+                          })}
+                        </Fragment>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="subpanel-head">
+                      <div>
+                        <h3>Placares mais prováveis</h3>
+                        <p>Derivados da matriz conjunta.</p>
+                      </div>
+                    </div>
+                    <div className="signal-list">
+                      {topExactScores.map((item) => (
+                        <div className="signal-row" key={item.score}>
+                          <div className="signal-main">
+                            <strong className="mono-num">{item.score}</strong>
+                            <span>Resultado exato</span>
+                          </div>
+                          <div className="signal-nums">
+                            <b>{(item.p * 100).toFixed(1)}%</b>
+                            <span>Odd justa {(1 / Math.max(0.01, item.p)).toFixed(2)}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "agents" && agentReport && (
+            <div className="stack-lg">
+              <div className="notice-box tipster-notice">
+                <BrainCircuit size={16} />
+                <span>
+                  <strong>Consenso ({agentReport.agentConsensus.consensusPct.toFixed(1)}%):</strong>{" "}
+                  {agentReport.agentConsensus.summary} · Fiabilidade {agentReport.reliabilityScore}/100 ({agentReport.reliabilityBreakdown.grade})
+                </span>
+              </div>
+
+              {supervisor && (
+                <div className="notice-box">
+                  <ShieldCheck size={16} />
+                  <span>
+                    <strong>Supervisor ({supervisor.decision}):</strong> {supervisor.reason}
+                  </span>
+                </div>
+              )}
+
+              {debate && (
+                <div className="subpanel-box">
+                  <h4>Debate de Mercado (3 perfis)</h4>
+                  <p className="muted-inline">
+                    Decisão: <strong>{debate.decision}</strong> — {debate.reason}
+                  </p>
+                </div>
+              )}
+
+              <div className="agent-vote-list">
+                {agentReport.agentConsensus.votes.map((v) => (
+                  <div className="agent-vote-row" key={v.id}>
+                    <span className="agent-vote-name">
+                      {v.agent}
+                      <small style={{ display: "block", fontWeight: 400, color: "var(--text-muted)" }}>
+                        {v.family}
+                      </small>
+                    </span>
+                    <span className={`agent-vote-tag vote-${v.vote}`}>{v.vote}</span>
+                    <span className="agent-vote-reason">{v.reason}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === "context" && (
+            <div className="stack-lg">
+              <div className="kpi-grid">
+                <div className="kpi-card">
+                  <div className="kpi-head">
+                    <span>Movimento de Linha ({selectedSide})</span>
+                    <TrendingUp size={16} />
+                  </div>
+                  <strong>
+                    {sideInfo.openOdds ? sideInfo.openOdds.toFixed(2) : "—"} →{" "}
+                    {oddVal ? oddVal.toFixed(2) : "—"}
+                  </strong>
+                  <small>{lineSignal.reason}</small>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-head">
+                    <span>Closing Line & CLV</span>
+                    <ShieldCheck size={16} />
+                  </div>
+                  <strong className={clv !== null && clv > 0 ? "text-positive" : undefined}>
+                    {sideInfo.closeOdds ? sideInfo.closeOdds.toFixed(2) : "A monitorizar"}
+                    {clv !== null ? ` (${clv >= 0 ? "+" : ""}${(clv * 100).toFixed(1)}%)` : ""}
+                  </strong>
+                  <small>
+                    {closingLine?.lockedAt
+                      ? `Fecho capturado ${new Date(closingLine.lockedAt).toLocaleTimeString("pt-PT")}`
+                      : "Captura automática no servidor ao kickoff"}
+                  </small>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-head">
+                    <span>Classificação</span>
+                    <Users size={16} />
+                  </div>
+                  <strong>
+                    {context?.standings?.homeRank ?? "—"}º vs {context?.standings?.awayRank ?? "—"}º
+                  </strong>
+                  <small>
+                    {context?.standings
+                      ? `${context.standings.homePoints ?? "—"} pts vs ${context.standings.awayPoints ?? "—"} pts`
+                      : "Resumo competitivo em carregamento"}
+                  </small>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-head">
+                    <span>Baixas / Elenco</span>
+                    <Activity size={16} />
+                  </div>
+                  <strong>
+                    {context?.availability
+                      ? `${context.availability.homeInjuries} vs ${context.availability.awayInjuries}`
+                      : "—"}
+                  </strong>
+                  <small>
+                    {context?.availability?.injuryNames.length
+                      ? context.availability.injuryNames.slice(0, 3).join(", ")
+                      : "Sem baixas reportadas na ESPN"}
+                  </small>
+                </div>
+              </div>
+
+              {loadingDetail && !activeDetail ? (
+                <div className="empty-box">A carregar 11 iniciais e acontecimentos da ESPN…</div>
+              ) : activeDetail ? (
+                <div className="two-col-grid">
+                  <div className="subpanel-box">
+                    <h4>11 Iniciais</h4>
+                    {activeDetail.lineups.home?.starters.length ||
+                    activeDetail.lineups.away?.starters.length ? (
+                      <div className="stack-md">
+                        <p className="muted-inline">
+                          <strong>{m.home}:</strong>{" "}
+                          {activeDetail.lineups.home?.starters.map((p) => p.name).join(", ") || "Por confirmar"}
+                        </p>
+                        <p className="muted-inline">
+                          <strong>{m.away}:</strong>{" "}
+                          {activeDetail.lineups.away?.starters.map((p) => p.name).join(", ") || "Por confirmar"}
+                        </p>
+                      </div>
+                    ) : (
+                      <p className="muted-inline">Onzes ainda não publicados pela ESPN.</p>
+                    )}
+                  </div>
+                  <div className="subpanel-box">
+                    <h4>Acontecimentos ({activeDetail.timeline.length})</h4>
+                    {activeDetail.timeline.length ? (
+                      <div className="timeline-list">
+                        {activeDetail.timeline.slice(-8).map((ev) => (
+                          <div className="timeline-item" key={ev.id}>
+                            <strong>{ev.clock || "—"}</strong>
+                            <span className="timeline-event-text">{ev.text}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="muted-inline">Sem eventos registados.</p>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          )}
+
+          {tab === "markets" && (
+            <div className="market-groups-grid">
+              {Array.from(new Set(m.markets.map((x) => x.group))).map((group) => (
+                <div className="market-group-box" key={group}>
+                  <h4>{group}</h4>
+                  <div className="market-kv-list">
+                    {m.markets
+                      .filter((x) => x.group === group)
+                      .map((item) => (
+                        <div className="market-kv" key={item.name}>
+                          <span>{item.name}</span>
+                          <b>{pct(item.probability)}</b>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

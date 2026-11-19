@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, BrainCircuit, CheckCircle2, Database, Gauge, RefreshCw, ShieldCheck, Sparkles, Target, Ticket, Users } from "lucide-react";
+import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, BrainCircuit, CheckCircle2, Crosshair, Database, Gauge, RefreshCw, ShieldCheck, Sparkles, Target, Ticket, Users } from "lucide-react";
 import { calculateLiveForecast, COMPETITIONS, type Board, type MatchDetail, type MatchView, type ValueRow } from "../lib/football";
 import { buildDecisionScan } from "../lib/decision-engine";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
@@ -33,6 +33,7 @@ type Props = {
   togglePick: (pick: SlipPick) => void;
   refresh: () => void;
   setPage: (page: Page) => void;
+  onInspectMatch?: (matchId: string) => void;
 };
 
 export default function OverviewPage({
@@ -55,6 +56,7 @@ export default function OverviewPage({
   togglePick,
   refresh,
   setPage,
+  onInspectMatch,
 }: Props) {
   const liveMatches = matches.filter((m) => m.phase === "in");
   const liveCount = liveMatches.length;
@@ -377,26 +379,37 @@ export default function OverviewPage({
                         .map((v) => v.agent.split(" ")[0])
                         .join(", ")}
                     </span>
-                    {match && targetOdds !== null && ac.topOutcome && ac.topSelection && (
-                      <button
-                        type="button"
-                        className={inSlip ? "secondary-btn" : "primary-btn"}
-                        onClick={() =>
-                          togglePick({
-                            id: pickId,
-                            matchId: match.id,
-                            match: report.match,
-                            league: report.league,
-                            market: `${ac.topOutcome} · ${ac.topSelection}`,
-                            selection: ac.topSelection!,
-                            odds: targetOdds,
-                          })
-                        }
-                      >
-                        <Ticket size={14} />
-                        {inSlip ? "No Boletim" : `Adicionar (${ac.topOutcome} @ ${targetOdds.toFixed(2)})`}
-                      </button>
-                    )}
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      {onInspectMatch && match && (
+                        <button
+                          type="button"
+                          className="secondary-btn"
+                          onClick={() => onInspectMatch(match.id)}
+                        >
+                          <Crosshair size={14} /> Raio-X
+                        </button>
+                      )}
+                      {match && targetOdds !== null && ac.topOutcome && ac.topSelection && (
+                        <button
+                          type="button"
+                          className={inSlip ? "secondary-btn" : "primary-btn"}
+                          onClick={() =>
+                            togglePick({
+                              id: pickId,
+                              matchId: match.id,
+                              match: report.match,
+                              league: report.league,
+                              market: `${ac.topOutcome} · ${ac.topSelection}`,
+                              selection: ac.topSelection!,
+                              odds: targetOdds,
+                            })
+                          }
+                        >
+                          <Ticket size={14} />
+                          {inSlip ? "No Boletim" : `Adicionar (${ac.topOutcome} @ ${targetOdds.toFixed(2)})`}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               );
@@ -610,26 +623,37 @@ export default function OverviewPage({
                     <span className="muted-inline">
                       Supervisor: {supervisor.decision.toUpperCase()} · {report.activeModules} módulos
                     </span>
-                    {canAddToSlip && (
-                      <button
-                        type="button"
-                        className={inSlip ? "secondary-btn" : "primary-btn"}
-                        onClick={() =>
-                          togglePick({
-                            id: pickId,
-                            matchId: match!.id,
-                            match: report.match,
-                            league: report.league,
-                            market: rec.targetPick!,
-                            selection: rec.targetSelection!,
-                            odds: rec.targetOdds!,
-                          })
-                        }
-                      >
-                        <Ticket size={14} />
-                        {inSlip ? "No Boletim" : `Adicionar (${rec.targetOutcome} @ ${rec.targetOdds!.toFixed(2)})`}
-                      </button>
-                    )}
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      {onInspectMatch && match && (
+                        <button
+                          type="button"
+                          className="secondary-btn"
+                          onClick={() => onInspectMatch(match.id)}
+                        >
+                          <Crosshair size={14} /> Raio-X
+                        </button>
+                      )}
+                      {canAddToSlip && (
+                        <button
+                          type="button"
+                          className={inSlip ? "secondary-btn" : "primary-btn"}
+                          onClick={() =>
+                            togglePick({
+                              id: pickId,
+                              matchId: match!.id,
+                              match: report.match,
+                              league: report.league,
+                              market: rec.targetPick!,
+                              selection: rec.targetSelection!,
+                              odds: rec.targetOdds!,
+                            })
+                          }
+                        >
+                          <Ticket size={14} />
+                          {inSlip ? "No Boletim" : `Adicionar (${rec.targetOutcome} @ ${rec.targetOdds!.toFixed(2)})`}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </article>
               );
@@ -666,6 +690,7 @@ export default function OverviewPage({
                   highlightedTeam={highlightedTeams[m.id]}
                   context={agentContexts[m.id] ?? null}
                   externalDetail={liveDetails?.[m.id] ?? null}
+                  onInspectMatch={onInspectMatch}
                 />
               ))}
             </div>

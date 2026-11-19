@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, Database, RefreshCw, Search, ShieldCheck, Users } from "lucide-react";
+import { ChevronDown, Crosshair, Database, RefreshCw, Search, ShieldCheck, Users } from "lucide-react";
 import {
   calculateLiveForecast,
   loadMatchDetails,
@@ -26,6 +26,7 @@ type MatchCenterProps = {
   togglePick: (pick: SlipPick) => void;
   searchQuery: string;
   onSearchChange: (value: string) => void;
+  onInspectMatch?: (matchId: string) => void;
 };
 
 const MARKET_GROUPS = [
@@ -62,6 +63,7 @@ export default function MatchCenter({
   togglePick,
   searchQuery,
   onSearchChange,
+  onInspectMatch,
 }: MatchCenterProps) {
   const [phase, setPhase] = useState<"all" | "in" | "pre" | "post">("all");
   const [league, setLeague] = useState("all");
@@ -219,6 +221,7 @@ export default function MatchCenter({
               highlightedTeam={highlightedTeams[m.id]}
               context={agentContexts?.[m.id] ?? null}
               externalDetail={liveDetails?.[m.id] ?? null}
+              onInspectMatch={onInspectMatch}
             />
           ))}
         </div>
@@ -329,6 +332,7 @@ export function MatchCard({
   highlightedTeam,
   context = null,
   externalDetail = null,
+  onInspectMatch,
 }: {
   match: MatchView;
   slip: SlipPick[];
@@ -336,6 +340,7 @@ export function MatchCard({
   highlightedTeam?: string;
   context?: MatchAgentContext | null;
   externalDetail?: MatchDetail | null;
+  onInspectMatch?: (matchId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [detailTab, setDetailTab] = useState<"markets" | "stats" | "timeline" | "lineups">(
@@ -608,41 +613,55 @@ export function MatchCard({
           )}
         </div>
 
-        {m.phase === "pre" && m.odds && (
-          <div className="odds-pick-group" aria-label={`Odds 1X2 ${m.book ?? "ESPN"}`}>
-            {(
-              [
-                { key: "1", selection: m.home, odds: m.odds.home },
-                { key: "X", selection: "Empate", odds: m.odds.draw },
-                { key: "2", selection: m.away, odds: m.odds.away },
-              ] as const
-            ).map((opt) => {
-              const pick: SlipPick = {
-                id: `${m.id}:${opt.key}`,
-                matchId: m.id,
-                match: `${m.home} vs ${m.away}`,
-                league: m.league,
-                market: `${opt.key} · ${opt.selection}`,
-                selection: opt.selection,
-                odds: opt.odds,
-              };
-              const active = slip.some((item) => item.id === pick.id);
-              return (
-                <button
-                  type="button"
-                  key={opt.key}
-                  className={active ? "odd-btn selected" : "odd-btn"}
-                  onClick={() => togglePick(pick)}
-                  aria-pressed={active}
-                  title={active ? "Remover do boletim virtual" : "Adicionar ao boletim virtual"}
-                >
-                  <span>{opt.key}</span>
-                  <strong>{opt.odds.toFixed(2)}</strong>
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <div className="match-footer-actions" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          {m.phase === "pre" && m.odds && (
+            <div className="odds-pick-group" aria-label={`Odds 1X2 ${m.book ?? "ESPN"}`}>
+              {(
+                [
+                  { key: "1", selection: m.home, odds: m.odds.home },
+                  { key: "X", selection: "Empate", odds: m.odds.draw },
+                  { key: "2", selection: m.away, odds: m.odds.away },
+                ] as const
+              ).map((opt) => {
+                const pick: SlipPick = {
+                  id: `${m.id}:${opt.key}`,
+                  matchId: m.id,
+                  match: `${m.home} vs ${m.away}`,
+                  league: m.league,
+                  market: `${opt.key} · ${opt.selection}`,
+                  selection: opt.selection,
+                  odds: opt.odds,
+                };
+                const active = slip.some((item) => item.id === pick.id);
+                return (
+                  <button
+                    type="button"
+                    key={opt.key}
+                    className={active ? "odd-btn selected" : "odd-btn"}
+                    onClick={() => togglePick(pick)}
+                    aria-pressed={active}
+                    title={active ? "Remover do boletim" : "Adicionar ao boletim"}
+                  >
+                    <span>{opt.key}</span>
+                    <strong>{opt.odds.toFixed(2)}</strong>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {onInspectMatch && (
+            <button
+              type="button"
+              className="secondary-btn xray-trigger-btn"
+              onClick={() => onInspectMatch(m.id)}
+              title="Abrir Raio-X completo do jogo (Matriz, 12 Agentes, CLV, Onzes)"
+            >
+              <Crosshair size={14} />
+              Raio-X
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Expandable Match Drawer */}

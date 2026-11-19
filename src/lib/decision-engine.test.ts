@@ -20,7 +20,15 @@ const match = (overrides: Partial<MatchView> = {}): MatchView => ({
 });
 
 test("requires odds strictly above 1.40, positive edge and positive expected value", () => {
-  const scan = buildDecisionScan([match()], { now: Date.parse("2026-11-18T00:00:00Z") });
+  const scan = buildDecisionScan([match()], {
+    now: Date.parse("2026-11-18T00:00:00Z"),
+    tipsterMode: false,
+    minimumOdds: 1.4,
+    startingProbability: 75,
+    minimumProbability: 1,
+    minimumEdge: 0,
+    minimumExpectedValue: 0.02,
+  });
   assert.equal(scan.threshold, 75);
   assert.equal(scan.candidates.length, 1);
   assert.equal(scan.candidates[0].market, "1");
@@ -37,9 +45,18 @@ test("lowers the probability threshold one percentage point at a time", () => {
       { name: "X", probability: .17, group: "Resultado" },
       { name: "2", probability: .1, group: "Resultado" }
     ],
-    odds: { home: 1.55, draw: 4.2, away: 6.5 }
+    odds: { home: 1.55, draw: 4.2, away: 6.5 },
+    historicalMatches: 40,
   });
-  const scan = buildDecisionScan([candidate], { now: Date.parse("2026-11-18T00:00:00Z") });
+  const scan = buildDecisionScan([candidate], {
+    now: Date.parse("2026-11-18T00:00:00Z"),
+    tipsterMode: false,
+    minimumOdds: 1.4,
+    startingProbability: 75,
+    minimumProbability: 1,
+    minimumEdge: 0,
+    minimumExpectedValue: 0.02,
+  });
   assert.equal(scan.threshold, 73);
   assert.equal(scan.candidates[0].probability, .73);
 });
@@ -107,7 +124,11 @@ test("blocks recommendations when board data is older than three minutes", () =>
 });
 
 test("allows fresh partial feeds but leaves no false blocked state", () => {
-  const scan = buildDecisionScan([match()], { now: Date.parse("2026-11-18T00:00:00Z"), feedStatus: "partial", generatedAt: "2026-11-17T23:59:30Z" });
+  const scan = buildDecisionScan([match({ odds: { home: 1.75, draw: 3.8, away: 5.0 }, historicalMatches: 40 })], {
+    now: Date.parse("2026-11-18T00:00:00Z"),
+    feedStatus: "partial",
+    generatedAt: "2026-11-17T23:59:30Z",
+  });
   assert.equal(scan.candidates.length, 1);
   assert.equal(scan.blockedReason, null);
 });

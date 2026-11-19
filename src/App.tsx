@@ -42,13 +42,23 @@ import {
 import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import BetPerformance from "./components/BetPerformance";
 import { BetSlipDrawer, BetSlipPanel } from "./components/BetSlipPanel";
-import DecisionScanner from "./components/DecisionScanner";
+import DecisionScannerConnected from "./components/DecisionScannerConnected";
 import IntelligenceHub from "./components/IntelligenceHub";
 import MatchCenter from "./components/MatchCenter";
+import MatchXRayModal from "./components/MatchXRayModal";
 import OverviewPage from "./components/OverviewPage";
+import { OfflineIndicator, PWAInstallButton } from "./components/PWAStatus";
 import SimulatorPanel from "./components/SimulatorPanel";
 import SportsHub from "./components/SportsHub";
 import TeamHub from "./components/TeamHub";
+import {
+  applyClosingLinesToLedgers,
+  fetchClosingLinesMap,
+  hydrateFromServer,
+  pushStateToServer,
+  trackBoardClosingLines,
+  type ClosingLineItem,
+} from "./lib/server-sync";
 import type { ForecastRecord, Page, SlipPick } from "./types";
 
 const NAV_GROUPS: Array<{
@@ -144,6 +154,43 @@ export default function App() {
   const [agentBatchBusy, setAgentBatchBusy] = useState(false);
   const [liveDetails, setLiveDetails] = useState<Record<string, MatchDetail>>({});
   const liveDetailsFetchedAtRef = useRef<Record<string, number>>({});
+  const [inspectedMatchId, setInspectedMatchId] = useState<string | null>(null);
+  const [closingLines, setClosingLines] = useState<Record<string, ClosingLineItem>>({});
+  const syncTimerRef = useRef<number | null>(null);
+
+  const scheduleServerPush = () => {
+    if (typeof window === "undefined") return;
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => {
+      void pushStateToServer(window.localStorage);
+    }, 1200);
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let active = true;
+    void hydrateFromServer(window.localStorage).then((res) => {
+      if (!active || !res.synced) return;
+      if (res.forecastRecords.length) setForecastRecords(res.forecastRecords);
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+    });
+    void fetchClosingLinesMap().then((map) => {
+      if (!active || !Object.keys(map).length) return;
+      setClosingLines(map);
+      const updated = applyClosingLinesToLedgers(window.localStorage, map);
+      if (updated > 0) {
+        window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+        scheduleServerPush();
+      }
+    });
+    const onBusUpdate = () => scheduleServerPush();
+    window.addEventListener("marb0ro:state-updated", onBusUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener("marb0ro:state-updated", onBusUpdate);
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -158,6 +205,10 @@ export default function App() {
         return;
       }
       if (event.key === "Escape") {
+        if (inspectedMatchId) {
+          setInspectedMatchId(null);
+          return;
+        }
         if (slipDrawerOpen) {
           setSlipDrawerOpen(false);
           return;
@@ -177,7 +228,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [query, mobileNavOpen, slipDrawerOpen]);
+  }, [query, mobileNavOpen, slipDrawerOpen, inspectedMatchId]);
 
   const refresh = async (force = false) => {
     const sequence = ++requestSequence.current;
@@ -433,6 +484,16 @@ export default function App() {
         });
       });
     }
+    void trackBoardClosingLines(matches)
+      .then(() => fetchClosingLinesMap())
+      .then((map) => {
+        if (!Object.keys(map).length) return;
+        setClosingLines(map);
+        const updated = applyClosingLinesToLedgers(window.localStorage, map);
+        if (updated > 0) {
+          window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+        }
+      });
   }, [matches]);
 
   useEffect(() => {
@@ -517,6 +578,7 @@ export default function App() {
         } catch {
           // storage may be unavailable
         }
+        scheduleServerPush();
         return next;
       }
       return current;
@@ -569,9 +631,13 @@ export default function App() {
   });
 
   const combinedSlipOdds = slip.reduce((acc, p) => acc * p.odds, 1);
+  const inspectedMatch = inspectedMatchId
+    ? matches.find((m) => m.id === inspectedMatchId) ?? null
+    : null;
 
   return (
     <div className="app-shell">
+      <OfflineIndicator />
       <aside className={mobileNavOpen ? "sidebar open" : "sidebar"}>
         <div className="brand-header">
           <div className="brand-mark">
@@ -710,11 +776,13 @@ export default function App() {
               )}
             </div>
 
+            <PWAInstallButton />
+
             <button
               type="button"
               className={slip.length > 0 ? "slip-trigger has-picks" : "slip-trigger"}
               onClick={() => setSlipDrawerOpen(true)}
-              aria-label="Abrir boletim virtual"
+              aria-label="Abrir boletim"
             >
               <Ticket size={16} />
               <span>Boletim</span>
@@ -817,6 +885,7 @@ export default function App() {
               togglePick={togglePick}
               refresh={() => void refresh(true)}
               setPage={setPage}
+              onInspectMatch={setInspectedMatchId}
             />
           )}
 
@@ -834,6 +903,7 @@ export default function App() {
               togglePick={togglePick}
               searchQuery={query}
               onSearchChange={setQuery}
+              onInspectMatch={setInspectedMatchId}
             />
           )}
 
@@ -860,10 +930,13 @@ export default function App() {
                 </button>
               </div>
               {scannerTab === "scanner" ? (
-                <DecisionScanner
+                <DecisionScannerConnected
                   matches={matches}
                   records={forecastRecords}
                   board={board}
+                  agentContexts={agentContexts}
+                  closingLines={closingLines}
+                  onInspectMatch={setInspectedMatchId}
                 />
               ) : (
                 <SimulatorPanel matches={matches} />
@@ -920,7 +993,9 @@ export default function App() {
                   setPicks={setSlip}
                   stake={stake}
                   setStake={setStake}
+                  matches={matches}
                   onExploreMatches={() => setPage("Jogos e mercados")}
+                  onStateMutated={scheduleServerPush}
                 />
               )}
             </div>
@@ -935,10 +1010,24 @@ export default function App() {
         setPicks={setSlip}
         stake={stake}
         setStake={setStake}
+        matches={matches}
         setPage={(targetPage) => {
           setPage(targetPage);
           if (targetPage === "As minhas apostas") setBetsTab("slip");
         }}
+        onStateMutated={scheduleServerPush}
+      />
+
+      <MatchXRayModal
+        match={inspectedMatch}
+        context={inspectedMatch ? (agentContexts[inspectedMatch.id] ?? null) : null}
+        externalDetail={inspectedMatch ? (liveDetails[inspectedMatch.id] ?? null) : null}
+        closingLine={inspectedMatch ? (closingLines[inspectedMatch.id] ?? null) : null}
+        records={forecastRecords}
+        slip={slip}
+        togglePick={togglePick}
+        onClose={() => setInspectedMatchId(null)}
+        onStateMutated={scheduleServerPush}
       />
     </div>
   );

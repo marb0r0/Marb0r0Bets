@@ -25,6 +25,7 @@ const parsedPort = Number(effectivePort);
 const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 3000;
 const host = readArg("--host") || process.env.HOST || "0.0.0.0";
 const distDir = path.resolve(process.cwd(), "dist");
+const dataDir = path.resolve(process.cwd(), ".data");
 const isDev = process.env.NODE_ENV === "development";
 
 const VITE_CLIENT_STUB = `
@@ -71,23 +72,434 @@ export function injectQuery(url, queryToInject) {
 export class ErrorOverlay {}
 `;
 
+/* ── Persistent local store helpers (.data/*.json) ───────────────────────── */
+
+function ensureDataDir() {
+  try {
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+  } catch {
+    // non-fatal if filesystem is read-only
+  }
+}
+
+function readJsonFile<T>(filename: string, fallback: T): T {
+  try {
+    const file = path.join(dataDir, filename);
+    if (!fs.existsSync(file)) return fallback;
+    const raw = fs.readFileSync(file, "utf-8");
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJsonFile(filename: string, data: unknown) {
+  try {
+    ensureDataDir();
+    const file = path.join(dataDir, filename);
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(data), "utf-8");
+    fs.renameSync(tmp, file);
+  } catch {
+    // non-fatal if filesystem is read-only
+  }
+}
+
+/* ── Shared API Cache (protects free-tier quotas across reloads) ────────── */
+
+type CachedApiEntry = {
+  status: number;
+  body: unknown;
+  expiresAt: number;
+  cachedAt: string;
+};
+
+const apiCache = new Map<string, CachedApiEntry>(
+  Object.entries(readJsonFile<Record<string, CachedApiEntry>>("api-cache.json", {}))
+);
+
+function persistApiCache() {
+  const pruned: Record<string, CachedApiEntry> = {};
+  const now = Date.now();
+  for (const [k, v] of apiCache.entries()) {
+    if (v.expiresAt > now) pruned[k] = v;
+  }
+  writeJsonFile("api-cache.json", pruned);
+}
+
+async function runWithServerCache(
+  cacheKey: string,
+  ttlMs: number,
+  handler: (req: Request, res: Response) => Promise<unknown>,
+  req: Request,
+  res: Response
+) {
+  const existing = apiCache.get(cacheKey);
+  if (existing && existing.expiresAt > Date.now()) {
+    res.setHeader("X-Cache", "HIT");
+    res.setHeader("X-Cached-At", existing.cachedAt);
+    res.status(existing.status).json(existing.body);
+    return;
+  }
+
+  let capturedStatus = 200;
+  let capturedBody: unknown = null;
+  let sent = false;
+
+  const proxyRes = {
+    setHeader(name: string, value: string | string[]) {
+      res.setHeader(name, value);
+      return this;
+    },
+    status(code: number) {
+      capturedStatus = code;
+      res.status(code);
+      return this;
+    },
+    json(body: unknown) {
+      capturedBody = body;
+      sent = true;
+      if (capturedStatus >= 200 && capturedStatus < 300 && ttlMs > 0) {
+        apiCache.set(cacheKey, {
+          status: capturedStatus,
+          body,
+          expiresAt: Date.now() + ttlMs,
+          cachedAt: new Date().toISOString(),
+        });
+        persistApiCache();
+      }
+      res.setHeader("X-Cache", "MISS");
+      return res.json(body);
+    },
+  } as unknown as Response;
+
+  await handler(req, proxyRes);
+  if (!sent && !res.headersSent) {
+    res.status(502).json({ error: "upstream_no_response" });
+  }
+}
+
+/* ── Persistent User Workspace Store (/api/state) ───────────────────────── */
+
+type WorkspaceState = {
+  betLedger: Array<Record<string, unknown>>;
+  tipJournal: Array<Record<string, unknown>>;
+  forecastRecords: Array<Record<string, unknown>>;
+  oddsSnapshots: Array<Record<string, unknown>>;
+  bankroll: Record<string, unknown> | null;
+  bankrollBets: Array<Record<string, unknown>>;
+  updatedAt: string;
+};
+
+const defaultState = (): WorkspaceState => ({
+  betLedger: [],
+  tipJournal: [],
+  forecastRecords: [],
+  oddsSnapshots: [],
+  bankroll: null,
+  bankrollBets: [],
+  updatedAt: new Date().toISOString(),
+});
+
+let workspaceState: WorkspaceState = {
+  ...defaultState(),
+  ...readJsonFile<Partial<WorkspaceState>>("state-store.json", {}),
+};
+
+function mergeById(
+  current: Array<Record<string, unknown>>,
+  incoming: unknown,
+  keyField = "id",
+  limit = 5000
+): Array<Record<string, unknown>> {
+  if (!Array.isArray(incoming)) return current;
+  const map = new Map<string, Record<string, unknown>>();
+  for (const item of current) {
+    const k = item?.[keyField];
+    if (typeof k === "string" && k) map.set(k, item);
+  }
+  for (const item of incoming) {
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const k = rec[keyField];
+    if (typeof k === "string" && k) {
+      const prev = map.get(k);
+      // Prefer settled/newer records over pending ones
+      if (!prev) {
+        map.set(k, rec);
+      } else {
+        const prevSettled =
+          (prev.status && prev.status !== "pending" && prev.status !== "open") ||
+          (prev.outcome && prev.outcome !== "pending") ||
+          Boolean(prev.result);
+        const nextSettled =
+          (rec.status && rec.status !== "pending" && rec.status !== "open") ||
+          (rec.outcome && rec.outcome !== "pending") ||
+          Boolean(rec.result);
+        map.set(k, nextSettled || !prevSettled ? { ...prev, ...rec } : { ...rec, ...prev });
+      }
+    }
+  }
+  return Array.from(map.values()).slice(-limit);
+}
+
+/* ── Server-Side Closing Line Collector (/api/closing-lines) ────────────── */
+
+type TrackedOddsEntry = {
+  matchId: string;
+  leagueId: string;
+  match: string;
+  kickoff: string;
+  openOdds: { home: number; draw: number; away: number } | null;
+  latestOdds: { home: number; draw: number; away: number } | null;
+  closingOdds: { home: number; draw: number; away: number } | null;
+  lockedAt: string | null;
+  updatedAt: string;
+};
+
+const closingStore = new Map<string, TrackedOddsEntry>(
+  Object.entries(readJsonFile<Record<string, TrackedOddsEntry>>("closing-lines.json", {}))
+);
+
+function persistClosingStore() {
+  const entries = Array.from(closingStore.entries()).slice(-1500);
+  writeJsonFile("closing-lines.json", Object.fromEntries(entries));
+}
+
+function parseAmericanToDecimal(raw?: string): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim().toUpperCase();
+  if (trimmed === "EVEN") return 2.0;
+  const n = Number(trimmed.replace("+", ""));
+  if (!Number.isFinite(n) || n === 0) return null;
+  if (n > 0) return +(1 + n / 100).toFixed(3);
+  return +(1 + 100 / Math.abs(n)).toFixed(3);
+}
+
+function extractEspnOdds(comp: Record<string, unknown>): { home: number; draw: number; away: number } | null {
+  const oddsArr = Array.isArray(comp.odds) ? comp.odds : [];
+  for (const o of oddsArr) {
+    if (!o || typeof o !== "object") continue;
+    const ml = (o as Record<string, unknown>).moneyline as Record<string, Record<string, Record<string, string>>> | undefined;
+    if (!ml) continue;
+    const h = parseAmericanToDecimal(ml.home?.close?.odds ?? ml.home?.open?.odds);
+    const d = parseAmericanToDecimal(ml.draw?.close?.odds ?? ml.draw?.open?.odds);
+    const a = parseAmericanToDecimal(ml.away?.close?.odds ?? ml.away?.open?.odds);
+    if (h && d && a && h > 1 && d > 1 && a > 1) return { home: h, draw: d, away: a };
+  }
+  return null;
+}
+
+async function pollClosingLinesOnce() {
+  const now = Date.now();
+  const due = Array.from(closingStore.values()).filter((entry) => {
+    if (entry.lockedAt) return false;
+    const ko = Date.parse(entry.kickoff);
+    if (!Number.isFinite(ko)) return false;
+    // Monitor matches from 90 mins before kickoff up to 25 mins after kickoff
+    return ko - now <= 90 * 60_000 && now - ko <= 25 * 60_000;
+  });
+  if (!due.length) return;
+
+  const byLeague = new Map<string, TrackedOddsEntry[]>();
+  for (const item of due) {
+    const list = byLeague.get(item.leagueId) ?? [];
+    list.push(item);
+    byLeague.set(item.leagueId, list);
+  }
+
+  let changed = false;
+  for (const [leagueId, items] of byLeague.entries()) {
+    try {
+      const dateStr = items[0].kickoff.slice(0, 10).replace(/-/g, "");
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${dateStr}`;
+      const resp = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!resp.ok) continue;
+      const json = (await resp.json()) as { events?: Array<Record<string, unknown>> };
+      const events = Array.isArray(json.events) ? json.events : [];
+      const eventById = new Map(events.map((e) => [String(e.id), e]));
+
+      for (const item of items) {
+        const ev = eventById.get(item.matchId);
+        if (!ev) continue;
+        const comp = Array.isArray(ev.competitions) ? (ev.competitions[0] as Record<string, unknown> | undefined) : undefined;
+        const statusObj = (ev.status as Record<string, Record<string, string>> | undefined)?.type;
+        const phaseState = statusObj?.state;
+        const freshOdds = comp ? extractEspnOdds(comp) : null;
+        if (freshOdds && phaseState === "pre") {
+          item.latestOdds = freshOdds;
+          item.updatedAt = new Date().toISOString();
+          changed = true;
+        }
+        if (phaseState === "in" || phaseState === "post" || Date.parse(item.kickoff) <= now) {
+          const finalPreOdds = freshOdds && phaseState === "pre" ? freshOdds : item.latestOdds ?? item.openOdds;
+          if (finalPreOdds) {
+            item.closingOdds = finalPreOdds;
+            item.lockedAt = new Date().toISOString();
+            item.updatedAt = item.lockedAt;
+            changed = true;
+          }
+        }
+      }
+    } catch {
+      // ignore transient upstream failures during background closing line capture
+    }
+  }
+  if (changed) persistClosingStore();
+}
+
 async function startServer() {
   const app = express();
+  app.use(express.json({ limit: "4mb" }));
   const useViteDev = isDev || !fs.existsSync(path.join(distDir, "index.html"));
 
   app.get("/health", (_req: Request, res: Response) => {
-    res.status(200).json({ ok: true, mode: useViteDev ? "development" : "production" });
+    res.status(200).json({
+      ok: true,
+      mode: useViteDev ? "development" : "production",
+      trackedClosingLines: closingStore.size,
+    });
   });
 
   app.all("/api/cs2", (req: Request, res: Response) => {
-    void cs2Handler(req, res);
+    if (req.method !== "GET") {
+      void cs2Handler(req, res);
+      return;
+    }
+    void runWithServerCache("cs2:upcoming", 12 * 60 * 60 * 1000, cs2Handler, req, res);
   });
+
   app.all("/api/multi-sport", (req: Request, res: Response) => {
-    void multiSportHandler(req, res);
+    if (req.method !== "GET") {
+      void multiSportHandler(req, res);
+      return;
+    }
+    const sport = String(req.query.sport ?? "");
+    const date = String(req.query.date ?? "");
+    void runWithServerCache(
+      `multi-sport:${sport}:${date}`,
+      6 * 60 * 60 * 1000,
+      multiSportHandler,
+      req,
+      res
+    );
   });
+
   app.all("/api/multi-sport-live", (req: Request, res: Response) => {
-    void multiSportLiveHandler(req, res);
+    if (req.method !== "GET") {
+      void multiSportLiveHandler(req, res);
+      return;
+    }
+    void runWithServerCache("multi-sport-live", 30 * 60 * 1000, multiSportLiveHandler, req, res);
   });
+
+  /* ── Persistent Workspace State Endpoints ─────────────────────────────── */
+
+  app.get("/api/state", (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).json(workspaceState);
+  });
+
+  app.post("/api/state", (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Partial<WorkspaceState>;
+    workspaceState = {
+      betLedger: mergeById(workspaceState.betLedger, body.betLedger, "id", 20000),
+      tipJournal: mergeById(workspaceState.tipJournal, body.tipJournal, "id", 5000),
+      forecastRecords: mergeById(workspaceState.forecastRecords, body.forecastRecords, "id", 2000),
+      oddsSnapshots: mergeById(workspaceState.oddsSnapshots, body.oddsSnapshots, "matchId", 2000),
+      bankroll:
+        body.bankroll && typeof body.bankroll === "object"
+          ? (() => {
+              const incomingTime = Date.parse(String((body.bankroll as Record<string, unknown>).updatedAt ?? ""));
+              const currentTime = Date.parse(String(workspaceState.bankroll?.updatedAt ?? ""));
+              if (!workspaceState.bankroll || !Number.isFinite(currentTime) || incomingTime >= currentTime) {
+                return body.bankroll as Record<string, unknown>;
+              }
+              return workspaceState.bankroll;
+            })()
+          : workspaceState.bankroll,
+      bankrollBets: mergeById(workspaceState.bankrollBets, body.bankrollBets, "id", 5000),
+      updatedAt: new Date().toISOString(),
+    };
+    writeJsonFile("state-store.json", workspaceState);
+    res.status(200).json(workspaceState);
+  });
+
+  /* ── Closing Line Collector Endpoints ─────────────────────────────────── */
+
+  app.get("/api/closing-lines", (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).json({
+      items: Array.from(closingStore.values()),
+      updatedAt: new Date().toISOString(),
+    });
+  });
+
+  app.post("/api/closing-lines/track", (req: Request, res: Response) => {
+    const rows = Array.isArray(req.body?.matches) ? req.body.matches : [];
+    const nowIso = new Date().toISOString();
+    let updated = 0;
+
+    for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
+      const r = row as Record<string, unknown>;
+      const matchId = typeof r.matchId === "string" ? r.matchId : "";
+      const leagueId = typeof r.leagueId === "string" ? r.leagueId : "";
+      const kickoff = typeof r.kickoff === "string" ? r.kickoff : "";
+      const match = typeof r.match === "string" ? r.match : "";
+      const odds = r.odds as { home?: number; draw?: number; away?: number } | undefined;
+      if (!matchId || !leagueId || !kickoff) continue;
+
+      const validOdds =
+        odds &&
+        Number.isFinite(odds.home) &&
+        Number.isFinite(odds.draw) &&
+        Number.isFinite(odds.away) &&
+        (odds.home ?? 0) > 1 &&
+        (odds.draw ?? 0) > 1 &&
+        (odds.away ?? 0) > 1
+          ? { home: odds.home!, draw: odds.draw!, away: odds.away! }
+          : null;
+
+      const prev = closingStore.get(matchId);
+      const koMs = Date.parse(kickoff);
+      const alreadyStarted = Number.isFinite(koMs) && koMs <= Date.now();
+
+      if (!prev) {
+        closingStore.set(matchId, {
+          matchId,
+          leagueId,
+          match,
+          kickoff,
+          openOdds: validOdds,
+          latestOdds: validOdds,
+          closingOdds: alreadyStarted ? validOdds : null,
+          lockedAt: alreadyStarted && validOdds ? nowIso : null,
+          updatedAt: nowIso,
+        });
+        updated++;
+      } else if (!prev.lockedAt && validOdds) {
+        if (!prev.openOdds) prev.openOdds = validOdds;
+        if (!alreadyStarted) {
+          prev.latestOdds = validOdds;
+          prev.updatedAt = nowIso;
+        } else {
+          prev.closingOdds = prev.latestOdds ?? validOdds;
+          prev.lockedAt = nowIso;
+          prev.updatedAt = nowIso;
+        }
+        updated++;
+      }
+    }
+
+    if (updated > 0) persistClosingStore();
+    res.status(200).json({ tracked: closingStore.size, updated });
+  });
+
+  const closingInterval = setInterval(() => {
+    void pollClosingLinesOnce();
+  }, 4 * 60 * 1000);
+  closingInterval.unref();
 
   let viteInstance: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
   let vitePromise: Promise<{ middlewares: express.RequestHandler; close: () => Promise<void> }> | null = null;
@@ -109,7 +521,7 @@ async function startServer() {
             ws: false,
           },
           appType: "spa",
-        }),
+        })
       )
       .then((vite) => {
         viteInstance = vite;
@@ -152,6 +564,7 @@ async function startServer() {
   const shutdown = () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    clearInterval(closingInterval);
     const forceTimer = setTimeout(() => process.exit(0), 2000);
     forceTimer.unref();
 

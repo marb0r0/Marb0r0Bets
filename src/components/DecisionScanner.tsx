@@ -31,6 +31,8 @@ import { getExposureStatus, placeTipStake } from "../lib/bankroll";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
 import { autoSettleTipsFromMatches } from "../lib/auto-settle";
 
+import type { ClosingLineItem } from "../lib/server-sync";
+
 type Props = {
   matches: MatchView[];
   records: HistoricalMarketRecord[];
@@ -38,6 +40,8 @@ type Props = {
   consensusMap?: Record<string, number>;
   lineAlerts?: LineAlert[];
   agentContexts?: Record<string, MatchAgentContext | null>;
+  closingLines?: Record<string, ClosingLineItem>;
+  onInspectMatch?: (matchId: string) => void;
 };
 
 const percent = (value: number | null) =>
@@ -56,6 +60,8 @@ export default function DecisionScanner({
   consensusMap: consensusMapProp,
   lineAlerts: lineAlertsProp,
   agentContexts: agentContextsProp,
+  closingLines,
+  onInspectMatch,
 }: Props) {
   const [tipsterMode, setTipsterMode] = useState(true);
   const [onlyAPlus, setOnlyAPlus] = useState(false);
@@ -396,28 +402,45 @@ export default function DecisionScanner({
         ) : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Grau</th><th>Jogo</th><th>Mercado</th><th>Prob.</th><th>Odd</th><th>Edge</th><th>Stake</th><th>Banca</th><th>Motivos</th></tr></thead>
+              <thead><tr><th>Grau</th><th>Jogo</th><th>Mercado</th><th>Prob.</th><th>Odd</th><th>Edge</th><th>Stake</th><th>Ações</th><th>Motivos</th></tr></thead>
               <tbody>
                 {ruled.map((item) => {
                   const rd = (item as { ruleDecision?: { reasons?: string[]; cautions?: string[] } }).ruleDecision;
                   const canStake = item.grade === "A+" || item.grade === "A";
+                  const tracked = closingLines?.[item.matchId];
+                  const openOdd =
+                    item.market === "1"
+                      ? tracked?.openOdds?.home
+                      : item.market === "X"
+                        ? tracked?.openOdds?.draw
+                        : tracked?.openOdds?.away;
                   return (
                     <tr key={item.matchId} className={`row-grade-${item.grade.replace("+", "plus").toLowerCase()}`}>
                       <td><GradeBadge grade={item.grade} /><small>{gradeLabel(item.grade).split("·")[1]?.trim()}</small></td>
                       <td><strong>{item.match}</strong><small>{item.league}</small></td>
                       <td>{marketName(item.market)}<small>{item.selection}</small></td>
                       <td className="mono-num">{percent(item.probability)}</td>
-                      <td className="mono-num">{item.odds.toFixed(2)}</td>
+                      <td className="mono-num">
+                        {item.odds.toFixed(2)}
+                        {openOdd && Math.abs(openOdd - item.odds) >= 0.03 && (
+                          <small>Abertura {openOdd.toFixed(2)}</small>
+                        )}
+                      </td>
                       <td className="mono-num text-positive"><strong>+{percent(item.edge)}</strong></td>
                       <td className="mono-num">{item.recommendedStakePct > 0 ? (item.recommendedStakePct * 100).toFixed(2) + "%" : "—"}</td>
                       <td>
-                        {canStake ? (
-                          <button type="button" className="primary-btn" disabled={exposure ? !exposure.canBet : false} onClick={() => placeStake(item)}>
-                            <Wallet size={12} /> Stake
-                          </button>
-                        ) : (
-                          <small>—</small>
-                        )}
+                        <div className="toolbar-actions">
+                          {canStake && (
+                            <button type="button" className="primary-btn" disabled={exposure ? !exposure.canBet : false} onClick={() => placeStake(item)}>
+                              <Wallet size={12} /> Stake
+                            </button>
+                          )}
+                          {onInspectMatch && (
+                            <button type="button" className="secondary-btn" onClick={() => onInspectMatch(item.matchId)}>
+                              Raio-X
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="reasons-cell">
                         {[...item.reasons, ...(rd?.reasons ?? [])].slice(0, 2).map((r) => (<small key={r} className="reason-tag">{r}</small>))}
@@ -476,7 +499,7 @@ export default function DecisionScanner({
       <div className="notice-box">
         <ShieldCheck size={16} />
         <span>
-          Branch limpa a partir de main · pacote 1–4: diário↔banca · fiabilidade por família · auto-settle · drawdown.
+          Gestão ativa: diário integrado na banca · fiabilidade ponderada por família de agentes · auto-settle ao apito final · pausa automática em drawdown ≥ 8%.
         </span>
       </div>
     </section>

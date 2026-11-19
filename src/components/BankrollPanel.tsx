@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { PiggyBank, ShieldAlert, Wallet, TrendingDown } from "lucide-react";
 import {
   getExposureStatus,
@@ -17,6 +17,16 @@ export default function BankrollPanel() {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
 
+  useEffect(() => {
+    const sync = () => {
+      const latest = loadBankroll(window.localStorage);
+      setSnap(latest);
+      setInput(String(latest.bankroll));
+    };
+    window.addEventListener("marb0ro:state-updated", sync);
+    return () => window.removeEventListener("marb0ro:state-updated", sync);
+  }, []);
+
   const status = useMemo(() => {
     if (typeof window === "undefined") return null;
     return getExposureStatus(window.localStorage, TIPSTER_STRICT);
@@ -29,6 +39,7 @@ export default function BankrollPanel() {
     try {
       const next = setBankrollAmount(window.localStorage, amount);
       setSnap(next);
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       setMsg("Banca atualizada.");
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Valor inválido.");
