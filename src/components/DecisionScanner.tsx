@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Download, ShieldCheck, Target, TrendingUp, Award, AlertTriangle, BookPlus } from "lucide-react";
+import { Activity, Download, ShieldCheck, Target, TrendingUp, Award, AlertTriangle, BookPlus, Wallet } from "lucide-react";
 import type { Board, MatchView } from "../lib/football";
 import { toSafeCsv } from "../lib/csv";
 import {
@@ -26,6 +26,8 @@ import {
 } from "../lib/tipster-rules";
 import { captureEntryOdds } from "../lib/closing-line";
 import { buildSessionKpis, formatSessionLine } from "../lib/tipster-session";
+import { refineEngineConsensusPct } from "../lib/agent-quality";
+import { getExposureStatus, placeTipStake } from "../lib/bankroll";
 
 type Props = {
   matches: MatchView[];
@@ -56,6 +58,7 @@ export default function DecisionScanner({
   const [tipsterMode, setTipsterMode] = useState(true);
   const [onlyAPlus, setOnlyAPlus] = useState(false);
   const [journalMsg, setJournalMsg] = useState("");
+  const [bankMsg, setBankMsg] = useState("");
   const [localContexts, setLocalContexts] = useState<Record<string, MatchAgentContext | null>>({});
   const [sessionTick, setSessionTick] = useState(0);
   const enrichedRef = useRef<Set<string>>(new Set());
@@ -92,6 +95,14 @@ export default function DecisionScanner({
     const reports = runAgentsForBoard(matches, contexts);
     const map: Record<string, number> = {};
     for (const r of reports) {
+      const votes = r.agentConsensus?.votes ?? [];
+      if (votes.length >= 3) {
+        const refined = refineEngineConsensusPct(votes);
+        if (refined.side && refined.consensusPct > 0) {
+          map[r.matchId] = refined.consensusPct;
+          continue;
+        }
+      }
       const pct = r.agentConsensus?.consensusPct;
       if (typeof pct === "number" && Number.isFinite(pct) && pct > 0) {
         map[r.matchId] = pct > 1 ? pct / 100 : pct;
@@ -127,6 +138,11 @@ export default function DecisionScanner({
     () => (typeof window === "undefined" ? null : loadDiscipline(window.localStorage)),
     [matches.length, tipsterMode, onlyAPlus, sessionTick]
   );
+
+  const exposure = useMemo(() => {
+    if (typeof window === "undefined") return null;
+    return getExposureStatus(window.localStorage);
+  }, [sessionTick]);
 
   const sessionLine = useMemo(() => {
     if (typeof window === "undefined") return "";
@@ -223,6 +239,23 @@ export default function DecisionScanner({
     }
   }, [ruled, matches]);
 
+  const placeStake = (item: (typeof ruled)[number]) => {
+    if (typeof window === "undefined") return;
+    const res = placeTipStake(window.localStorage, {
+      tipId: `tip:${item.matchId}:${item.market}`,
+      matchId: item.matchId,
+      match: item.match,
+      market: item.market,
+      selection: item.selection,
+      odds: item.odds,
+      stakePct: item.recommendedStakePct,
+      grade: item.grade,
+    });
+    setBankMsg(res.message);
+    setSessionTick((t) => t + 1);
+    window.setTimeout(() => setBankMsg(""), 5000);
+  };
+
   const history = useMemo(
     () => calculateHistoricalMarketPerformance(records, (scan.threshold ?? 58) / 100, 1.55),
     [records, scan.threshold]
@@ -266,12 +299,15 @@ export default function DecisionScanner({
           <span className="eyebrow">
             {tipsterMode
               ? onlyAPlus
-                ? "Modo Tipster · Só A+ · Sessão ativa"
-                : "Modo Tipster · Consenso + disciplina"
+                ? "Modo Tipster · Só A+ · Qualidade v2"
+                : "Modo Tipster · Agentes v2 + banca"
               : "Modo Standard"}
           </span>
           <h2>Scanner inteligente de valor</h2>
-          <p>{sessionLine || "Consenso automático · regras de disciplina · diário."}</p>
+          <p>
+            {sessionLine || "Consenso ponderado · anti-herding · disciplina."}
+            {exposure ? ` · Banca ${exposure.bankroll.toFixed(0)}€ · ${exposure.message}` : ""}
+          </p>
         </div>
         <div className="panel-actions">
           <button type="button" className={tipsterMode ? "primary-btn" : "secondary-btn"} onClick={() => setTipsterMode(true)}>Tipster</button>
@@ -291,14 +327,14 @@ export default function DecisionScanner({
 
       <div className="kpi-grid">
         <div className="kpi-card"><div className="kpi-head"><span>Limiar</span><Target size={17} /></div><strong>{scan.threshold === null ? "—" : `${scan.threshold}%`}</strong><small>Prob. mínima</small></div>
-        <div className="kpi-card"><div className="kpi-head"><span>Após regras</span><Activity size={17} /></div><strong>{ruled.length}</strong><small>{actionable.length} acionáveis · scan {scan.candidates.length}</small></div>
-        <div className="kpi-card"><div className="kpi-head"><span>EV médio</span><TrendingUp size={17} /></div><strong>{averageExpectedValue === null ? "—" : percent(averageExpectedValue)}</strong><small>Consenso {consensusCount}</small></div>
+        <div className="kpi-card"><div className="kpi-head"><span>Após regras</span><Activity size={17} /></div><strong>{ruled.length}</strong><small>{actionable.length} acionáveis</small></div>
+        <div className="kpi-card"><div className="kpi-head"><span>EV médio</span><TrendingUp size={17} /></div><strong>{averageExpectedValue === null ? "—" : percent(averageExpectedValue)}</strong><small>Consenso v2 · {consensusCount}</small></div>
         <div className="kpi-card"><div className="kpi-head"><span>Graus</span><Award size={17} /></div>
           <strong className="grade-dist">
             <span className="grade-badge grade-aplus">A+ {ruled.filter((c) => c.grade === "A+").length}</span>{" "}
             <span className="grade-badge grade-a">A {ruled.filter((c) => c.grade === "A").length}</span>{" "}
             <span className="grade-badge grade-b">B {ruled.filter((c) => c.grade === "B").length}</span>
-          </strong><small>Disciplina on</small>
+          </strong><small>Qualidade + regras</small>
         </div>
       </div>
 
@@ -306,6 +342,7 @@ export default function DecisionScanner({
         <div className="notice-box error" role="alert"><ShieldCheck size={16} /><span><strong>Pausa:</strong> {discipline.pauseReason}</span></div>
       )}
       {journalMsg && (<div className="notice-box success" role="status"><BookPlus size={16} /><span>{journalMsg}</span></div>)}
+      {bankMsg && (<div className="notice-box success" role="status"><Wallet size={16} /><span>{bankMsg}</span></div>)}
       {scan.blockedReason && (<div className="notice-box error" role="alert"><ShieldCheck size={16} /><span>{scan.blockedReason}</span></div>)}
 
       {lineAlerts.length > 0 && (
@@ -320,16 +357,17 @@ export default function DecisionScanner({
       )}
 
       <div>
-        <div className="subpanel-head"><div><h3>Seleções</h3><p>Uma por jogo · regras · slots diários.</p></div></div>
+        <div className="subpanel-head"><div><h3>Seleções</h3><p>Stake em € com 1 clique (respeita exposição diária).</p></div></div>
         {!ruled.length ? (
           <div className="empty-box">{scan.blockedReason ?? (paused ? "Pausa disciplinar." : tipsterMode ? "Nada passou qualidade + regras." : "Sem jogos standard.")}</div>
         ) : (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Grau</th><th>Jogo</th><th>Mercado</th><th>Prob.</th><th>Odd</th><th>Edge</th><th>Stake</th><th>Motivos</th></tr></thead>
+              <thead><tr><th>Grau</th><th>Jogo</th><th>Mercado</th><th>Prob.</th><th>Odd</th><th>Edge</th><th>Stake</th><th>Banca</th><th>Motivos</th></tr></thead>
               <tbody>
                 {ruled.map((item) => {
                   const rd = (item as { ruleDecision?: { reasons?: string[]; cautions?: string[] } }).ruleDecision;
+                  const canStake = item.grade === "A+" || item.grade === "A";
                   return (
                     <tr key={item.matchId} className={`row-grade-${item.grade.replace("+", "plus").toLowerCase()}`}>
                       <td><GradeBadge grade={item.grade} /><small>{gradeLabel(item.grade).split("·")[1]?.trim()}</small></td>
@@ -339,6 +377,21 @@ export default function DecisionScanner({
                       <td className="mono-num">{item.odds.toFixed(2)}</td>
                       <td className="mono-num text-positive"><strong>+{percent(item.edge)}</strong></td>
                       <td className="mono-num">{item.recommendedStakePct > 0 ? (item.recommendedStakePct * 100).toFixed(2) + "%" : "—"}</td>
+                      <td>
+                        {canStake ? (
+                          <button
+                            type="button"
+                            className="primary-btn"
+                            disabled={exposure ? !exposure.canBet : false}
+                            onClick={() => placeStake(item)}
+                            title="Registar stake na banca"
+                          >
+                            <Wallet size={12} /> Stake
+                          </button>
+                        ) : (
+                          <small>—</small>
+                        )}
+                      </td>
                       <td className="reasons-cell">
                         {[...item.reasons, ...(rd?.reasons ?? [])].slice(0, 2).map((r) => (<small key={r} className="reason-tag">{r}</small>))}
                         {[...item.cautions, ...(rd?.cautions ?? [])].slice(0, 1).map((c) => (<small key={c} className="caution-tag"><AlertTriangle size={11} /> {c}</small>))}
@@ -396,7 +449,8 @@ export default function DecisionScanner({
       <div className="notice-box">
         <ShieldCheck size={16} />
         <span>
-          Pipeline: agentes → consenso → shrinkage → graus → regras → diário + slots diários + CLV no settle.
+          Agentes v2: peso por fiabilidade × confiança × anti-herding de famílias · consenso forte exige margem ≥12pp e diversidade.
+          Banca: botão Stake regista % da banca com teto de exposição diária.
         </span>
       </div>
     </section>
