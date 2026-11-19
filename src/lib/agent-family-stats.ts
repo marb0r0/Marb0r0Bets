@@ -1,6 +1,7 @@
 /** Fiabilidade histórica por família de agente (feedback → pesos do consenso v2) */
 
 import { reliabilityFromScore } from "./agent-quality.ts";
+import { buildHoldoutFamilyReliability } from "./agent-evolution.ts";
 
 export const AGENT_FAMILY_STATS_KEY = "marb0ro-bets:agent-family-stats:v1";
 
@@ -71,7 +72,27 @@ export function recordFamilyOutcome(
   return next;
 }
 
+/** Prefere holdout temporal (tips antigas); fallback para stats acumuladas. */
 export function buildFamilyReliabilityMap(storage: SimpleStorage): Record<string, number> {
+  try {
+    const holdout = buildHoldoutFamilyReliability(storage, { holdoutDays: 14 });
+    if (Object.keys(holdout).length >= 1) {
+      // Mistura holdout (70%) com acumulado (30%) quando ambos existem
+      const stats = loadFamilyStats(storage);
+      const map: Record<string, number> = { ...holdout };
+      for (const [fam, s] of Object.entries(stats)) {
+        const acc = reliabilityFromScore({
+          observations: s.observations,
+          accuracy: s.observations > 0 ? s.hits / s.observations : null,
+          brier: s.observations > 0 ? s.brierSum / s.observations : null,
+        });
+        map[fam] = holdout[fam] !== undefined ? 0.7 * holdout[fam] + 0.3 * acc : acc;
+      }
+      return map;
+    }
+  } catch {
+    /* fallback */
+  }
   const stats = loadFamilyStats(storage);
   const map: Record<string, number> = {};
   for (const [fam, s] of Object.entries(stats)) {
