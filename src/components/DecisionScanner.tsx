@@ -12,6 +12,12 @@ import {
 import { gradeLabel, type ConfidenceGrade } from "../lib/tipster-engine";
 import { addTipEntry } from "../lib/tip-journal";
 import type { LineAlert } from "../lib/line-alerts";
+import {
+  applyTipsterRulesToCandidates,
+  isPaused,
+  loadDiscipline,
+} from "../lib/tipster-rules";
+import { captureEntryOdds } from "../lib/closing-line";
 
 type Props = {
   matches: MatchView[];
@@ -38,7 +44,13 @@ export default function DecisionScanner({
   lineAlerts = [],
 }: Props) {
   const [tipsterMode, setTipsterMode] = useState(true);
+  const [onlyAPlus, setOnlyAPlus] = useState(false);
   const [journalMsg, setJournalMsg] = useState("");
+
+  const discipline = useMemo(
+    () => (typeof window === "undefined" ? null : loadDiscipline(window.localStorage)),
+    [scanKey(matches, tipsterMode, onlyAPlus)]
+  );
 
   const leagueRoiMap = useMemo(() => buildLeagueRoiMap(records, 0.55, 1.5, 20), [records]);
 
@@ -54,10 +66,21 @@ export default function DecisionScanner({
     [matches, board?.feedStatus, board?.generatedAt, tipsterMode, leagueRoiMap, consensusMap]
   );
 
+  const ruled = useMemo(() => {
+    if (!tipsterMode || !discipline) return scan.candidates.map((c) => ({ ...c, ruleDecision: null as null, recommendedStakePct: c.recommendedStakePct }));
+    return applyTipsterRulesToCandidates(
+      scan.candidates.map((c) => ({
+        ...c,
+        consensusPct: consensusMap?.[c.matchId] ?? null,
+      })),
+      { discipline, leagueRoiMap, onlyAPlus }
+    );
+  }, [scan.candidates, tipsterMode, discipline, leagueRoiMap, onlyAPlus, consensusMap]);
+
   useEffect(() => {
-    if (typeof window === "undefined" || !scan.candidates.length) return;
+    if (typeof window === "undefined" || !ruled.length) return;
     let added = 0;
-    for (const item of scan.candidates) {
+    for (const item of ruled) {
       if (item.grade === "C") continue;
       const before = window.localStorage.getItem("marb0ro-bets:tip-journal:v1");
       addTipEntry(window.localStorage, {
@@ -73,50 +96,64 @@ export default function DecisionScanner({
         edge: item.edge,
         expectedValue: item.expectedValue,
         stakePct: item.recommendedStakePct,
-        reasons: item.reasons,
-        cautions: item.cautions,
+        reasons: [
+          ...item.reasons,
+          ...((item as { ruleDecision?: { reasons?: string[] } }).ruleDecision?.reasons ?? []),
+        ],
+        cautions: [
+          ...item.cautions,
+          ...((item as { ruleDecision?: { cautions?: string[] } }).ruleDecision?.cautions ?? []),
+        ],
         capturedAt: new Date().toISOString(),
         kickoff: item.kickoff,
       });
+      const match = matches.find((m) => m.id === item.matchId);
+      if (match?.odds) {
+        captureEntryOdds(window.localStorage, match.id, match.odds, "scanner");
+      }
       const after = window.localStorage.getItem("marb0ro-bets:tip-journal:v1");
       if (before !== after) added++;
     }
     if (added > 0) {
-      setJournalMsg(`${added} tip(s) adicionada(s) ao diário.`);
+      setJournalMsg(`${added} tip(s) no diário (com snapshot de odd).`);
       window.setTimeout(() => setJournalMsg(""), 4000);
     }
-  }, [scan.candidates]);
+  }, [ruled, matches]);
 
   const history = useMemo(
     () => calculateHistoricalMarketPerformance(records, (scan.threshold ?? 58) / 100, 1.55),
     [records, scan.threshold]
   );
   const leagueHistory = useMemo(
-    () =>
-      calculateHistoricalLeagueMarketPerformance(records, (scan.threshold ?? 58) / 100, 1.55),
+    () => calculateHistoricalLeagueMarketPerformance(records, (scan.threshold ?? 58) / 100, 1.55),
     [records, scan.threshold]
   );
 
-  const averageExpectedValue = scan.candidates.length
-    ? scan.candidates.reduce((sum, item) => sum + item.expectedValue, 0) / scan.candidates.length
+  const averageExpectedValue = ruled.length
+    ? ruled.reduce((sum, item) => sum + item.expectedValue, 0) / ruled.length
     : null;
-  const actionable = scan.candidates.filter((c) => c.grade === "A+" || c.grade === "A");
+  const actionable = ruled.filter((c) => c.grade === "A+" || c.grade === "A");
+  const paused = discipline ? isPaused(discipline) : false;
 
   const csvRows = [
-    ["Grau", "Jogo", "Liga", "Mercado", "Seleção", "Prob", "Odd", "Edge", "EV", "Stake %", "Motivos"],
-    ...scan.candidates.map((item) => [
-      item.grade,
-      item.match,
-      item.league,
-      item.market,
-      item.selection,
-      item.probability.toFixed(4),
-      item.odds.toFixed(2),
-      item.edge.toFixed(4),
-      item.expectedValue.toFixed(4),
-      (item.recommendedStakePct * 100).toFixed(2) + "%",
-      item.reasons.join(" | "),
-    ]),
+    ["Grau", "Jogo", "Liga", "Mercado", "Seleção", "Prob", "Odd", "Edge", "EV", "Stake %", "Transparência", "Motivos"],
+    ...ruled.map((item) => {
+      const rd = (item as { ruleDecision?: { transparencyScore?: number; reasons?: string[] } }).ruleDecision;
+      return [
+        item.grade,
+        item.match,
+        item.league,
+        item.market,
+        item.selection,
+        item.probability.toFixed(4),
+        item.odds.toFixed(2),
+        item.edge.toFixed(4),
+        item.expectedValue.toFixed(4),
+        (item.recommendedStakePct * 100).toFixed(2) + "%",
+        rd?.transparencyScore ?? "",
+        [...item.reasons, ...(rd?.reasons ?? [])].join(" | "),
+      ];
+    }),
   ];
   const downloadUrl = "data:text/csv;charset=utf-8," + encodeURIComponent(toSafeCsv(csvRows));
 
@@ -125,25 +162,36 @@ export default function DecisionScanner({
       <div className="panel-head">
         <div>
           <span className="eyebrow">
-            {tipsterMode ? "Modo Tipster · Qualidade de agentes · A+/A/B" : "Modo Standard"}
+            {tipsterMode
+              ? onlyAPlus
+                ? "Modo Tipster · Só A+ · Disciplina ativa"
+                : "Modo Tipster · Regras + qualidade"
+              : "Modo Standard"}
           </span>
           <h2>Scanner inteligente de valor</h2>
           <p>
-            {tipsterMode
-              ? "Shrinkage de probabilidade, edge residual e consenso ponderado. Tips A+/A/B vão para o diário."
-              : "Filtros clássicos de probabilidade, odd e valor esperado."}
+            Limite 3 tips/dia, ban de ligas ruins, sweet spot de odd, ≥3h ao kickoff, checklist e score de transparência.
           </p>
         </div>
         <div className="panel-actions">
           <button type="button" className={tipsterMode ? "primary-btn" : "secondary-btn"} onClick={() => setTipsterMode(true)}>
-            Modo Tipster
+            Tipster
           </button>
           <button type="button" className={!tipsterMode ? "primary-btn" : "secondary-btn"} onClick={() => setTipsterMode(false)}>
-            Modo Standard
+            Standard
           </button>
-          {scan.candidates.length > 0 && (
+          {tipsterMode && (
+            <button
+              type="button"
+              className={onlyAPlus ? "primary-btn" : "secondary-btn"}
+              onClick={() => setOnlyAPlus((v) => !v)}
+            >
+              {onlyAPlus ? "Só A+" : "A+/A/B"}
+            </button>
+          )}
+          {ruled.length > 0 && (
             <a className="secondary-btn" href={downloadUrl} download="marb0ro-decisao.csv">
-              <Download size={14} /> Exportar CSV
+              <Download size={14} /> CSV
             </a>
           )}
         </div>
@@ -156,25 +204,32 @@ export default function DecisionScanner({
           <small>Probabilidade mínima</small>
         </div>
         <div className="kpi-card">
-          <div className="kpi-head"><span>Oportunidades</span><Activity size={17} /></div>
-          <strong>{scan.candidates.length}</strong>
-          <small>{actionable.length} acionáveis (A+/A)</small>
+          <div className="kpi-head"><span>Após regras</span><Activity size={17} /></div>
+          <strong>{ruled.length}</strong>
+          <small>{actionable.length} acionáveis · scan {scan.candidates.length}</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head"><span>EV médio</span><TrendingUp size={17} /></div>
           <strong>{averageExpectedValue === null ? "—" : percent(averageExpectedValue)}</strong>
-          <small>Após calibração</small>
+          <small>Pós-calibração</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head"><span>Graus</span><Award size={17} /></div>
           <strong className="grade-dist">
-            <span className="grade-badge grade-aplus">A+ {scan.gradeCounts["A+"]}</span>{" "}
-            <span className="grade-badge grade-a">A {scan.gradeCounts.A}</span>{" "}
-            <span className="grade-badge grade-b">B {scan.gradeCounts.B}</span>
+            <span className="grade-badge grade-aplus">A+ {ruled.filter((c) => c.grade === "A+").length}</span>{" "}
+            <span className="grade-badge grade-a">A {ruled.filter((c) => c.grade === "A").length}</span>{" "}
+            <span className="grade-badge grade-b">B {ruled.filter((c) => c.grade === "B").length}</span>
           </strong>
-          <small>Confiança tipster</small>
+          <small>Após disciplina</small>
         </div>
       </div>
+
+      {paused && discipline?.pauseReason && (
+        <div className="notice-box error" role="alert">
+          <ShieldCheck size={16} />
+          <span><strong>Pausa disciplinar:</strong> {discipline.pauseReason}</span>
+        </div>
+      )}
 
       {journalMsg && (
         <div className="notice-box success" role="status">
@@ -193,44 +248,29 @@ export default function DecisionScanner({
       {lineAlerts.length > 0 && (
         <div className="stack-md">
           {lineAlerts.slice(0, 6).map((a, i) => (
-            <div
-              key={`${a.matchId}-${i}`}
-              className={`notice-box ${a.kind === "against" ? "error" : a.kind === "support" ? "success" : ""}`}
-            >
+            <div key={`${a.matchId}-${i}`} className={`notice-box ${a.kind === "against" ? "error" : a.kind === "support" ? "success" : ""}`}>
               <AlertTriangle size={16} />
-              <span>
-                <strong>{a.match}</strong> · {a.message}
-              </span>
+              <span><strong>{a.match}</strong> · {a.message}</span>
             </div>
           ))}
-        </div>
-      )}
-
-      {tipsterMode && (
-        <div className="notice-box tipster-notice">
-          <Award size={16} />
-          <span>
-            <strong>Qualidade ativa:</strong> shrinkage por amostra, gate de edge residual ≥ 4%, consenso de agentes quando disponível.
-            {consensusMap && Object.keys(consensusMap).length > 0
-              ? ` ${Object.keys(consensusMap).length} jogos com consenso.`
-              : " Sem mapa de consenso nesta sessão — graus usam modelo/liga."}
-          </span>
         </div>
       )}
 
       <div>
         <div className="subpanel-head">
           <div>
-            <h3>Seleções filtradas</h3>
-            <p>Uma por jogo · ordenadas por grau e EV.</p>
+            <h3>Seleções (regras aplicadas)</h3>
+            <p>Checklist, transparência e stake ajustado por correlação / sweet spot.</p>
           </div>
         </div>
-        {!scan.candidates.length ? (
+        {!ruled.length ? (
           <div className="empty-box">
             {scan.blockedReason ??
-              (tipsterMode
-                ? "Nenhuma oportunidade passou o portão de qualidade. Normal — prioriza ROI."
-                : "Sem jogos a passar os filtros standard.")}
+              (paused
+                ? "Pausa disciplinar — sem novas tips."
+                : tipsterMode
+                  ? "Nada passou qualidade + regras. Isso é positivo para o ROI."
+                  : "Sem jogos nos filtros standard.")}
           </div>
         ) : (
           <div className="table-wrap">
@@ -243,77 +283,89 @@ export default function DecisionScanner({
                   <th>Prob.</th>
                   <th>Odd</th>
                   <th>Edge</th>
-                  <th>EV</th>
                   <th>Stake</th>
+                  <th>T</th>
                   <th>Motivos</th>
                 </tr>
               </thead>
               <tbody>
-                {scan.candidates.map((item) => (
-                  <tr key={item.matchId} className={`row-grade-${item.grade.replace("+", "plus").toLowerCase()}`}>
-                    <td>
-                      <GradeBadge grade={item.grade} />
-                      <small>{gradeLabel(item.grade).split("·")[1]?.trim() ?? item.action}</small>
-                    </td>
-                    <td>
-                      <strong>{item.match}</strong>
-                      <small>
-                        {item.league} ·{" "}
-                        {new Date(item.kickoff).toLocaleString("pt-PT", {
-                          day: "2-digit",
-                          month: "short",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </small>
-                    </td>
-                    <td>
-                      {marketName(item.market)}
-                      <small>{item.selection}</small>
-                    </td>
-                    <td className="mono-num">{percent(item.probability)}</td>
-                    <td className="mono-num">{item.odds.toFixed(2)}</td>
-                    <td className="mono-num text-positive">
-                      <strong>+{percent(item.edge)}</strong>
-                    </td>
-                    <td className="mono-num">{percent(item.expectedValue)}</td>
-                    <td className="mono-num">
-                      {item.recommendedStakePct > 0 ? (item.recommendedStakePct * 100).toFixed(2) + "%" : "—"}
-                    </td>
-                    <td className="reasons-cell">
-                      {item.reasons.slice(0, 2).map((r) => (
-                        <small key={r} className="reason-tag">{r}</small>
-                      ))}
-                      {item.cautions.slice(0, 1).map((c) => (
-                        <small key={c} className="caution-tag">
-                          <AlertTriangle size={11} /> {c}
+                {ruled.map((item) => {
+                  const rd = (item as { ruleDecision?: { transparencyScore?: number; reasons?: string[]; cautions?: string[]; checklist?: Array<{ id: string; label: string; ok: boolean }> } }).ruleDecision;
+                  return (
+                    <tr key={item.matchId} className={`row-grade-${item.grade.replace("+", "plus").toLowerCase()}`}>
+                      <td>
+                        <GradeBadge grade={item.grade} />
+                        <small>{gradeLabel(item.grade).split("·")[1]?.trim()}</small>
+                      </td>
+                      <td>
+                        <strong>{item.match}</strong>
+                        <small>
+                          {item.league} ·{" "}
+                          {new Date(item.kickoff).toLocaleString("pt-PT", {
+                            day: "2-digit",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
                         </small>
-                      ))}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td>
+                        {marketName(item.market)}
+                        <small>{item.selection}</small>
+                      </td>
+                      <td className="mono-num">{percent(item.probability)}</td>
+                      <td className="mono-num">{item.odds.toFixed(2)}</td>
+                      <td className="mono-num text-positive">
+                        <strong>+{percent(item.edge)}</strong>
+                      </td>
+                      <td className="mono-num">
+                        {item.recommendedStakePct > 0 ? (item.recommendedStakePct * 100).toFixed(2) + "%" : "—"}
+                      </td>
+                      <td className="mono-num">{rd?.transparencyScore ?? "—"}</td>
+                      <td className="reasons-cell">
+                        {[...item.reasons, ...(rd?.reasons ?? [])].slice(0, 2).map((r) => (
+                          <small key={r} className="reason-tag">{r}</small>
+                        ))}
+                        {[...item.cautions, ...(rd?.cautions ?? [])].slice(0, 1).map((c) => (
+                          <small key={c} className="caution-tag">
+                            <AlertTriangle size={11} /> {c}
+                          </small>
+                        ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </div>
 
-      <div>
-        <div className="subpanel-head">
-          <div>
-            <h3>Desempenho histórico por mercado</h3>
+      {ruled[0] && (ruled[0] as { ruleDecision?: { checklist?: Array<{ id: string; label: string; ok: boolean }> } }).ruleDecision?.checklist && (
+        <div>
+          <div className="subpanel-head">
+            <div_div>
+              <h3>Checklist (1.ª seleção)</h3>
+              <p>Pré-aposta automática da melhor oportunidade listada.</p>
+            </div>
           </div>
+          <ul className="stack-md">
+            {(ruled[0] as { ruleDecision: { checklist: Array<{ id: string; label: string; ok: boolean }> } }).ruleDecision.checklist.map((item) => (
+              <li key={item.id} className={item.ok ? "text-positive" : "text-danger"}>
+                {item.ok ? "✓" : "✗"} {item.label}
+              </li>
+            ))}
+          </ul>
         </div>
+      )}
+
+      <div>
+        <div className="subpanel-head"><div><h3>Histórico por mercado</h3></div></div>
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Mercado</th>
-                <th>Amostra</th>
-                <th>Acerto</th>
-                <th>Wilson 95%</th>
-                <th>ROI Flat</th>
-                <th>Estado</th>
+                <th>Mercado</th><th>Amostra</th><th>Acerto</th><th>Wilson</th><th>ROI</th>
               </tr>
             </thead>
             <tbody>
@@ -324,13 +376,6 @@ export default function DecisionScanner({
                   <td className="mono-num">{percent(row.hitRate)}</td>
                   <td className="mono-num">{percent(row.wilsonLower)}</td>
                   <td className="mono-num">{percent(row.roi)}</td>
-                  <td>
-                    {row.eligible
-                      ? row.roi !== null && row.roi > 0
-                        ? "ROI positivo"
-                        : "ROI não positivo"
-                      : "A acumular"}
-                  </td>
                 </tr>
               ))}
             </tbody>
@@ -340,23 +385,14 @@ export default function DecisionScanner({
 
       {leagueHistory.length > 0 && (
         <div>
-          <div className="subpanel-head">
-            <div>
-              <h3>ROI por competição</h3>
-            </div>
-          </div>
+          <div className="subpanel-head"><div><h3>ROI por liga (ban se ≤ −5% e n≥30)</h3></div></div>
           <div className="table-wrap">
             <table>
               <thead>
-                <tr>
-                  <th>Liga</th>
-                  <th>Mercado</th>
-                  <th>Amostra</th>
-                  <th>ROI</th>
-                </tr>
+                <tr><th>Liga</th><th>Mercado</th><th>n</th><th>ROI</th></tr>
               </thead>
               <tbody>
-                {leagueHistory.slice(0, 24).map((row) => (
+                {leagueHistory.slice(0, 20).map((row) => (
                   <tr key={`${row.league}:${row.market}`}>
                     <td><strong>{row.league}</strong></td>
                     <td>{marketName(row.market)}</td>
@@ -373,10 +409,14 @@ export default function DecisionScanner({
       <div className="notice-box">
         <ShieldCheck size={16} />
         <span>
-          Prognósticos passam por shrinkage e portão de qualidade antes de aparecer como tip.
-          Menos volume, mais exigência — objetivo ROI, não número de tips.
+          Pipeline: modelo → shrinkage → edge gate → graus → regras de disciplina → diário + snapshot de odd.
+          Objetivo: ROI e CLV, não volume.
         </span>
       </div>
     </section>
   );
+}
+
+function scanKey(matches: MatchView[], tipsterMode: boolean, onlyAPlus: boolean): string {
+  return `${matches.length}:${tipsterMode}:${onlyAPlus}`;
 }
