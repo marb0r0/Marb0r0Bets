@@ -1,9 +1,10 @@
-/** Diário de tips com CLV, post-mortem, banca e fiabilidade de agentes */
+/** Diário de tips com CLV, post-mortem, banca, calibração e fiabilidade de agentes */
 
 import type { ConfidenceGrade } from "./tipster-engine.ts";
 import { registerTipResult } from "./tipster-rules.ts";
 import { settleBankrollBetByTipId } from "./bankroll.ts";
 import { recordTipFamiliesOutcome } from "./agent-family-stats.ts";
+import { updateCalibrationFromJournal } from "./agent-evolution.ts";
 
 export const TIP_JOURNAL_KEY = "marb0ro-bets:tip-journal:v1";
 export const TIP_JOURNAL_MAX = 5000;
@@ -155,7 +156,13 @@ export function updateTipOutcome(
           Math.min(0.95, Math.max(0.4, (changed as TipJournalEntry).probability))
         );
       }
-      settleBankrollBetByTipId(storage, id, outcome);
+      settleBankrollBetByTipId(
+        storage,
+        id,
+        outcome,
+        opts?.closingOdds && opts.closingOdds > 1 ? opts.closingOdds : undefined
+      );
+      updateCalibrationFromJournal(storage);
     } catch {
       /* optional modules */
     }

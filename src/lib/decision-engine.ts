@@ -7,6 +7,7 @@ import {
   type TipsterConfig,
 } from "./tipster-engine.ts";
 import { applyQualityGate } from "./agent-quality.ts";
+import { supervisorTvdVeto } from "./agent-evolution.ts";
 
 export type DecisionCandidate = {
   matchId: string;
@@ -122,6 +123,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
     expectedValue: number;
     modelBasis: "historical-strength" | "recent-form";
     historicalMatches: number;
+    supervisorCautions: string[];
   }> = [];
 
   for (const match of preMatch) {
@@ -141,16 +143,32 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
       continue;
     }
     const fair = implied.map(value => value / overround);
+    const modelProbs = {
+      home: match.markets.find(item => item.group === "Resultado" && item.name === "1")?.probability ?? fair[0],
+      draw: match.markets.find(item => item.group === "Resultado" && item.name === "X")?.probability ?? fair[1],
+      away: match.markets.find(item => item.group === "Resultado" && item.name === "2")?.probability ?? fair[2],
+    };
+    const marketFair = { home: fair[0], draw: fair[1], away: fair[2] };
+    const consensus = options.consensusMap?.[match.id] ?? null;
+
+    const supervisor = supervisorTvdVeto({
+      model: modelProbs,
+      market: marketFair,
+      historicalMatches: match.historicalMatches,
+      consensusPct: consensus,
+    });
+
+    if (supervisor.decision === "abster") continue;
+
     const optionsByMarket = [
-      { market: "1" as const, selection: match.home, odds: match.odds.home, probability: match.markets.find(item => item.group === "Resultado" && item.name === "1")?.probability, fair: fair[0] },
-      { market: "X" as const, selection: "Empate", odds: match.odds.draw, probability: match.markets.find(item => item.group === "Resultado" && item.name === "X")?.probability, fair: fair[1] },
-      { market: "2" as const, selection: match.away, odds: match.odds.away, probability: match.markets.find(item => item.group === "Resultado" && item.name === "2")?.probability, fair: fair[2] }
+      { market: "1" as const, selection: match.home, odds: match.odds.home, probability: modelProbs.home, fair: fair[0] },
+      { market: "X" as const, selection: "Empate", odds: match.odds.draw, probability: modelProbs.draw, fair: fair[1] },
+      { market: "2" as const, selection: match.away, odds: match.odds.away, probability: modelProbs.away, fair: fair[2] }
     ];
 
     for (const option of optionsByMarket) {
       if (!isOdds(option.odds) || option.odds <= minimumOdds || option.odds > maxOdds || option.probability === undefined || !isProbability(option.probability)) continue;
 
-      const consensus = options.consensusMap?.[match.id] ?? null;
       const gate = applyQualityGate({
         probability: option.probability,
         marketFairProb: option.fair,
@@ -158,6 +176,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         expectedValue: option.probability * option.odds - 1,
         consensusPct: consensus,
         historicalMatches: match.historicalMatches,
+        supervisorDecision: supervisor.decision === "observar" ? "observar" : "acompanhar",
       });
 
       const probability = gate.adjustedProbability;
@@ -180,6 +199,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         expectedValue,
         modelBasis: match.modelSource,
         historicalMatches: match.historicalMatches,
+        supervisorCautions: [...supervisor.reasons, ...gate.cautions],
       });
     }
   }
@@ -237,7 +257,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         recommendedStakePct: graded.stakePct,
         action: graded.action,
         reasons: graded.reasons,
-        cautions: graded.cautions,
+        cautions: [...graded.cautions, ...candidate.supervisorCautions],
       });
     }
 
