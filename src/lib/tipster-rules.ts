@@ -2,6 +2,7 @@
  * Regras operacionais do tipster (disciplina, filtros e checklist).
  */
 import type { ConfidenceGrade } from "./tipster-engine.ts";
+import { filterCorrelatedCandidates } from "./agent-evolution.ts";
 
 export const TIPSTER_DISCIPLINE_KEY = "marb0ro-bets:tipster-discipline:v1";
 
@@ -271,12 +272,17 @@ export function applyTipsterRulesToCandidates<T extends CandidateLike>(
     onlyAPlus?: boolean;
     now?: number;
     cfg?: TipsterRulesConfig;
+    /** Desliga filtro de correlação (liga + janela 3h) */
+    skipCorrelationFilter?: boolean;
   }
 ): Array<T & { ruleDecision: RuleDecision; recommendedStakePct: number }> {
   if (!Array.isArray(candidates)) return [];
+  const ranked = ctx.skipCorrelationFilter
+    ? candidates
+    : filterCorrelatedCandidates(candidates, 1);
   const selectedLeagues: string[] = [];
   const out: Array<T & { ruleDecision: RuleDecision; recommendedStakePct: number }> = [];
-  for (const c of candidates) {
+  for (const c of ranked) {
     if (!c || typeof c.matchId !== "string") continue;
     const decision = evaluateCandidateRules(c, {
       discipline: ctx.discipline,
