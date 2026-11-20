@@ -132,7 +132,7 @@ test("21-agent consensus detects >75% agreement even without odds and rejects sp
   };
   const splitReport=runMatchAgents(balancedMatch);
   assert.equal(splitReport.agentConsensus.meetsThreshold75,false);
-  assert.ok(splitReport.agentConsensus.consensusPct<=75);
+  assert.ok(splitReport.decorrelatedConsensus.weightedConsensusPct<=75);
 });
 
 
