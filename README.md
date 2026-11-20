@@ -48,3 +48,8 @@ As rotas `/api/multi-sport`, `/api/multi-sport-live` e `/api/cs2` são funções
 
 ## Limitações importantes
 Os feeds gratuitos não incluem odds para estas modalidades. O CS2 no plano gratuito da GGScore é apenas calendário, sem live rounds. Não são geradas previsões ou recomendações de aposta sem dados suficientes e modelos próprios validados para cada modalidade. As probabilidades são estimativas, nunca garantias.
+
+
+## Validação dos prognósticos multi-desporto
+
+A aplicação distingue estimativas exploratórias de modelos historicamente validados. As recomendações para modalidades fora do futebol ficam bloqueadas até existirem previsões pré-evento auditáveis e evidência fora da amostra de desempenho superior ao mercado sem margem. Consulta [`docs/MULTISPORT_VALIDATION.md`](docs/MULTISPORT_VALIDATION.md) para a metodologia e os critérios de ativação.
