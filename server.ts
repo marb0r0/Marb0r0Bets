@@ -185,6 +185,7 @@ type WorkspaceState = {
   betLedger: Array<Record<string, unknown>>;
   tipJournal: Array<Record<string, unknown>>;
   forecastRecords: Array<Record<string, unknown>>;
+  multiSportForecastRecords: Array<Record<string, unknown>>;
   oddsSnapshots: Array<Record<string, unknown>>;
   bankroll: Record<string, unknown> | null;
   bankrollBets: Array<Record<string, unknown>>;
@@ -195,6 +196,7 @@ const defaultState = (): WorkspaceState => ({
   betLedger: [],
   tipJournal: [],
   forecastRecords: [],
+  multiSportForecastRecords: [],
   oddsSnapshots: [],
   bankroll: null,
   bankrollBets: [],
@@ -407,6 +409,7 @@ async function startServer() {
       betLedger: mergeById(workspaceState.betLedger, body.betLedger, "id", 20000),
       tipJournal: mergeById(workspaceState.tipJournal, body.tipJournal, "id", 5000),
       forecastRecords: mergeById(workspaceState.forecastRecords, body.forecastRecords, "id", 2000),
+      multiSportForecastRecords: mergeById(workspaceState.multiSportForecastRecords ?? [], body.multiSportForecastRecords, "id", 10000),
       oddsSnapshots: mergeById(workspaceState.oddsSnapshots, body.oddsSnapshots, "matchId", 2000),
       bankroll:
         body.bankroll && typeof body.bankroll === "object"

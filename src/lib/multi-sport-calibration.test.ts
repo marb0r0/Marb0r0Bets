@@ -21,7 +21,7 @@ function sample(index: number, result: "home" | "away" = "home"): MultiSportFore
     sampleRole: "out_of_sample",
     probabilityHome: 0.7,
     probabilityAway: 0.3,
-    marketProbabilityHome: 0.55,
+    marketProbabilityHome: 0.5,
     result,
   };
 }
@@ -65,15 +65,15 @@ test("requires the model to beat the margin-free market on both proper scores", 
   const report = evaluateMultiSportValidation(records);
   assert.equal(report.length, 1);
   assert.equal(report[0].eligible, true);
-  assert.equal(isMultiSportRecommendationEligible(report[0], 0.7, 0.55, 1.7), true);
-  assert.equal(isMultiSportRecommendationEligible(report[0], 0.55, 0.55, 1.7), false);
-  assert.equal(isMultiSportRecommendationEligible({ ...report[0], eligible: false }, 0.7, 0.55, 1.7), false);
+  assert.equal(isMultiSportRecommendationEligible(report[0], 0.7, 0.5, 1.7), true);
+  assert.equal(isMultiSportRecommendationEligible(report[0], 0.55, 0.5, 1.7), false);
+  assert.equal(isMultiSportRecommendationEligible({ ...report[0], eligible: false }, 0.7, 0.5, 1.7), false);
 });
 
 test("does not compare model and market on different event samples", () => {
   const records = Array.from({ length: 100 }, (_, index) => ({
     ...sample(index, index < 70 ? "home" : "away"),
-    marketProbabilityHome: index < 50 ? 0.55 : null,
+    marketProbabilityHome: index < 50 ? 0.5 : null,
   }));
   const report = evaluateMultiSportValidation(records);
   assert.equal(report[0].eligible, false);

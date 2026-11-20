@@ -21,6 +21,16 @@ import {
   type OtherSport,
 } from "../lib/multi-sport";
 import { pct } from "../types";
+import { pushStateToServer } from "../lib/server-sync";
+import {
+  appendMultiSportForecast,
+  createMultiSportForecastSnapshot,
+  loadMultiSportForecastLedger,
+  saveMultiSportForecastLedger,
+  settleMultiSportForecast,
+  summarizeMultiSportLedger,
+  type MultiSportLedgerSummary,
+} from "../lib/multi-sport-ledger";
 
 type SportFilter = "all" | OtherSport;
 type PhaseFilter = "all" | "in" | "pre" | "post";
@@ -48,6 +58,8 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
   const [phaseFilter, setPhaseFilter] = useState<PhaseFilter>("all");
   const [onlyAnalyzed, setOnlyAnalyzed] = useState(false);
   const [search, setSearch] = useState("");
+  const [ledgerSummary, setLedgerSummary] = useState<MultiSportLedgerSummary[]>([]);
+  const [ledgerSync, setLedgerSync] = useState<"idle" | "saved" | "local">("idle");
 
   // Standings state
   const [standingsLeagueIdx, setStandingsLeagueIdx] = useState(0);
@@ -75,6 +87,53 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
   useEffect(() => {
     void refresh();
   }, [dateOffset]);
+
+  useEffect(() => {
+    if (!board || typeof window === "undefined") return;
+    let records = loadMultiSportForecastLedger(window.localStorage);
+    let changed = false;
+    const now = new Date().toISOString();
+
+    for (const event of board.events) {
+      if (event.phase === "pre" && event.analysis && event.analysis.modelProbHome !== null &&
+          event.analysis.modelProbAway !== null &&
+          event.analysis.basis.startsWith("Baseline exploratório Log5")) {
+        const modelVersion = "log5-wl-exploratory-v1";
+        const snapshot = createMultiSportForecastSnapshot({
+          id: `${event.sport}:${event.competition}:${event.id}:${event.start}:${modelVersion}`,
+          event,
+          modelVersion,
+          probabilityHome: event.analysis.modelProbHome,
+          probabilityAway: event.analysis.modelProbAway,
+          forecastAt: now,
+        });
+        if (snapshot) {
+          const next = appendMultiSportForecast(records, snapshot);
+          if (next !== records) { records = next; changed = true; }
+        }
+      }
+
+      if (event.phase === "post" && event.homeScore !== null && event.awayScore !== null) {
+        const homeScore = Number(event.homeScore);
+        const awayScore = Number(event.awayScore);
+        if (Number.isFinite(homeScore) && Number.isFinite(awayScore) && homeScore !== awayScore) {
+          const idPrefix = `${event.sport}:${event.competition}:${event.id}:${event.start}:`;
+          const record = records.find(item => item.id.startsWith(idPrefix) && item.status === "pending");
+          if (record) {
+            records = settleMultiSportForecast(records, record.id, homeScore > awayScore ? "home" : "away", now);
+            changed = true;
+          }
+        }
+      }
+    }
+
+    if (changed) {
+      saveMultiSportForecastLedger(window.localStorage, records);
+      setLedgerSync("local");
+      void pushStateToServer(window.localStorage).then(ok => setLedgerSync(ok ? "saved" : "local"));
+    }
+    setLedgerSummary(summarizeMultiSportLedger(records));
+  }, [board]);
 
   const hasLive = useMemo(
     () => (board?.events ?? []).some((e) => e.phase === "in"),
@@ -218,6 +277,31 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
           <strong>{activeSportsCount}</strong>
           <small>Com eventos nesta janela</small>
         </div>
+      </div>
+
+      <div className="details-block" style={{ marginBottom: 18 }}>
+        <div className="card-head-row">
+          <strong><Database size={14} style={{ verticalAlign: "middle" }} /> Histórico automático de previsões</strong>
+          <span className="muted-label">
+            {ledgerSync === "saved" ? "Sincronizado" : ledgerSync === "local" ? "Guardado localmente · sincronização pendente" : "Registo ativo"}
+          </span>
+        </div>
+        <p className="muted-inline">
+          As estimativas Log5 exploratórias são guardadas antes do início e liquidadas após o resultado. Ainda não são recomendações de aposta.
+        </p>
+        {ledgerSummary.length === 0 ? (
+          <p className="muted-inline">Ainda não existem previsões pré-evento elegíveis para registo.</p>
+        ) : (
+          <div className="espn-stats-grid">
+            {ledgerSummary.map(item => (
+              <div className="espn-stat-row" key={item.sport}>
+                <b>{item.sport}</b>
+                <span>{item.forecasts} registos · {item.settled} liquidados · {item.pending} pendentes</span>
+                <b>{item.brier === null ? "Brier —" : `Brier ${item.brier.toFixed(3)}`}</b>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="segmented-tabs" role="tablist" aria-label="Vista multidesportiva">

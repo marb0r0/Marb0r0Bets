@@ -11,6 +11,10 @@ import {
 import { ODDS_SNAPSHOT_KEY, computeClv, type OddsSnapshot } from "./closing-line.ts";
 import type { MatchView } from "./football.ts";
 import type { ForecastRecord } from "../types.ts";
+import {
+  MULTI_SPORT_FORECAST_LEDGER_KEY,
+  type MultiSportForecastLedgerRecord,
+} from "./multi-sport-ledger.ts";
 
 export const FORECAST_LEDGER_KEY = "marb0ro-bets:forecast-ledger:v1";
 
@@ -30,6 +34,7 @@ type ServerWorkspaceState = {
   betLedger?: unknown[];
   tipJournal?: unknown[];
   forecastRecords?: ForecastRecord[];
+  multiSportForecastRecords?: MultiSportForecastLedgerRecord[];
   oddsSnapshots?: OddsSnapshot[];
   bankroll?: Record<string, unknown> | null;
   bankrollBets?: unknown[];
@@ -73,9 +78,11 @@ function mergeArrayById<T extends Record<string, unknown>>(
 
 export async function hydrateFromServer(storage: Storage): Promise<{
   forecastRecords: ForecastRecord[];
+  multiSportForecastRecords: MultiSportForecastLedgerRecord[];
   synced: boolean;
 }> {
   let localForecasts: ForecastRecord[] = [];
+  let localMultiSportForecasts: MultiSportForecastLedgerRecord[] = [];
   try {
     const raw = storage.getItem(FORECAST_LEDGER_KEY);
     localForecasts = raw ? (JSON.parse(raw) as ForecastRecord[]) : [];
@@ -83,10 +90,17 @@ export async function hydrateFromServer(storage: Storage): Promise<{
   } catch {
     localForecasts = [];
   }
+  try {
+    const raw = storage.getItem(MULTI_SPORT_FORECAST_LEDGER_KEY);
+    localMultiSportForecasts = raw ? (JSON.parse(raw) as MultiSportForecastLedgerRecord[]) : [];
+    if (!Array.isArray(localMultiSportForecasts)) localMultiSportForecasts = [];
+  } catch {
+    localMultiSportForecasts = [];
+  }
 
   try {
     const resp = await fetch("/api/state", { cache: "no-store" });
-    if (!resp.ok) return { forecastRecords: localForecasts, synced: false };
+    if (!resp.ok) return { forecastRecords: localForecasts, multiSportForecastRecords: localMultiSportForecasts, synced: false };
     const remote = (await resp.json()) as ServerWorkspaceState;
 
     const mergedBets = mergeArrayById(loadBetLedger(storage), remote.betLedger, "id");
@@ -137,20 +151,33 @@ export async function hydrateFromServer(storage: Storage): Promise<{
     ).slice(-2000) as ForecastRecord[];
     storage.setItem(FORECAST_LEDGER_KEY, JSON.stringify(mergedForecasts));
 
-    return { forecastRecords: mergedForecasts, synced: true };
+    const mergedMultiSportForecasts = mergeArrayById(
+      localMultiSportForecasts as Array<MultiSportForecastLedgerRecord & Record<string, unknown>>,
+      remote.multiSportForecastRecords,
+      "id"
+    ).slice(-10000) as MultiSportForecastLedgerRecord[];
+    storage.setItem(MULTI_SPORT_FORECAST_LEDGER_KEY, JSON.stringify(mergedMultiSportForecasts));
+
+    return { forecastRecords: mergedForecasts, multiSportForecastRecords: mergedMultiSportForecasts, synced: true };
   } catch {
-    return { forecastRecords: localForecasts, synced: false };
+    return { forecastRecords: localForecasts, multiSportForecastRecords: localMultiSportForecasts, synced: false };
   }
 }
 
 export async function pushStateToServer(storage: Storage): Promise<boolean> {
   try {
     let forecastRecords: ForecastRecord[] = [];
+    let multiSportForecastRecords: MultiSportForecastLedgerRecord[] = [];
     let oddsSnapshots: OddsSnapshot[] = [];
     try {
       forecastRecords = JSON.parse(storage.getItem(FORECAST_LEDGER_KEY) ?? "[]");
     } catch {
       forecastRecords = [];
+    }
+    try {
+      multiSportForecastRecords = JSON.parse(storage.getItem(MULTI_SPORT_FORECAST_LEDGER_KEY) ?? "[]");
+    } catch {
+      multiSportForecastRecords = [];
     }
     try {
       oddsSnapshots = JSON.parse(storage.getItem(ODDS_SNAPSHOT_KEY) ?? "[]");
@@ -164,6 +191,7 @@ export async function pushStateToServer(storage: Storage): Promise<boolean> {
       bankroll: loadBankroll(storage),
       bankrollBets: loadBankrollBets(storage),
       forecastRecords: Array.isArray(forecastRecords) ? forecastRecords.slice(-2000) : [],
+      multiSportForecastRecords: Array.isArray(multiSportForecastRecords) ? multiSportForecastRecords.slice(-10000) : [],
       oddsSnapshots: Array.isArray(oddsSnapshots) ? oddsSnapshots.slice(-2000) : [],
     };
 

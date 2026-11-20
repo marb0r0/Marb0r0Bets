@@ -1,0 +1,106 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  appendMultiSportForecast,
+  createMultiSportForecastSnapshot,
+  settleMultiSportForecast,
+  summarizeMultiSportLedger,
+  type MultiSportForecastLedgerRecord,
+} from "./multi-sport-ledger.ts";
+import type { MultiSportEvent } from "./multi-sport.ts";
+
+const event: MultiSportEvent = {
+  id: "nba-2026-01",
+  sport: "basketball",
+  competition: "NBA",
+  home: "Home",
+  away: "Away",
+  start: "2026-12-10T20:00:00.000Z",
+  phase: "pre",
+  detail: "Scheduled",
+  homeScore: null,
+  awayScore: null,
+  homeGamesPlayed: 20,
+  awayGamesPlayed: 18,
+  odds: {
+    provider: "Example",
+    details: null,
+    overUnder: null,
+    homeOdds: 1.8,
+    awayOdds: 2.1,
+    fairHome: 0.538,
+    fairAway: 0.462,
+    overround: 1.005,
+  },
+  analysis: {
+    reliabilityScore: 80,
+    favorite: "Home",
+    modelProbHome: 0.61,
+    modelProbAway: 0.39,
+    edgeHome: 0.072,
+    edgeAway: -0.072,
+    bestPlay: null,
+    bestEdge: null,
+    expectedValue: null,
+    kellyFraction: 0,
+    paceNote: "test",
+    basis: "Baseline exploratório Log5",
+    validationStatus: "unvalidated",
+    recommendationStatus: "blocked_unvalidated",
+  },
+};
+
+function record(): MultiSportForecastLedgerRecord {
+  const snapshot = createMultiSportForecastSnapshot({
+    id: "snapshot-1",
+    event,
+    modelVersion: "log5-wl-exploratory-v1",
+    probabilityHome: 0.61,
+    probabilityAway: 0.39,
+    forecastAt: "2026-12-10T18:00:00.000Z",
+  });
+  assert.ok(snapshot);
+  return snapshot;
+}
+
+test("creates only valid pre-event immutable forecast snapshots", () => {
+  assert.ok(record());
+  const late = createMultiSportForecastSnapshot({
+    id: "late",
+    event,
+    modelVersion: "v1",
+    probabilityHome: 0.61,
+    probabilityAway: 0.39,
+    forecastAt: "2026-12-10T21:00:00.000Z",
+  });
+  assert.equal(late, null);
+});
+
+test("appends forecasts once and does not overwrite an existing snapshot", () => {
+  const first = record();
+  const list = appendMultiSportForecast([], first);
+  assert.equal(list.length, 1);
+  assert.equal(appendMultiSportForecast(list, { ...first, probabilityHome: 0.99 })[0].probabilityHome, 0.61);
+});
+
+test("settles only the outcome while preserving original probabilities", () => {
+  const first = record();
+  const settled = settleMultiSportForecast([first], first.id, "home", "2026-12-10T23:00:00.000Z");
+  assert.equal(settled[0].result, "home");
+  assert.equal(settled[0].status, "settled");
+  assert.equal(settled[0].probabilityHome, 0.61);
+  assert.equal(settled[0].forecastAt, first.forecastAt);
+  assert.equal(settleMultiSportForecast(settled, first.id, "away")[0].result, "home");
+});
+
+test("does not settle before kickoff and summarizes settled metrics by sport", () => {
+  const first = record();
+  const early = settleMultiSportForecast([first], first.id, "home", "2026-12-10T19:00:00.000Z");
+  assert.equal(early[0].status, "pending");
+  const done = settleMultiSportForecast([first], first.id, "home", "2026-12-10T23:00:00.000Z");
+  const summary = summarizeMultiSportLedger(done);
+  assert.equal(summary.length, 1);
+  assert.equal(summary[0].sport, "basketball");
+  assert.equal(summary[0].settled, 1);
+  assert.equal(summary[0].brier, (0.61 - 1) ** 2);
+});
