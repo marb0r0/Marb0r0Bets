@@ -95,8 +95,8 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
     const now = new Date().toISOString();
 
     for (const event of board.events) {
-      if (event.phase === "pre" && event.analysis?.modelProbHome !== null &&
-          event.analysis?.modelProbHome !== undefined && event.analysis.modelProbAway !== null &&
+      if (event.phase === "pre" && event.analysis && event.analysis.modelProbHome !== null &&
+          event.analysis.modelProbAway !== null &&
           event.analysis.basis.startsWith("Baseline exploratório Log5")) {
         const modelVersion = "log5-wl-exploratory-v1";
         const snapshot = createMultiSportForecastSnapshot({
