@@ -17,7 +17,16 @@ A regra do produto é: **não transformar uma estimativa exploratória num progn
 - A elegibilidade exige, por defeito, pelo menos 100 previsões comparáveis e que o modelo supere o mercado sem margem tanto em Brier como em Log Loss, nos mesmos eventos.
 - A função de elegibilidade de valor exige ainda edge face à probabilidade de mercado sem margem e EV positivo à odd realmente disponível.
 
-## Próximas fases
+## Implementação da fase de histórico
+
+Já existe um primeiro registo multi-desporto separado do diário de apostas de futebol:
+- snapshots pré-evento com ID determinístico, modalidade, competição, evento, kickoff, hora da previsão, versão do baseline, probabilidades e probabilidade de mercado sem margem;
+- deduplicação por ID para que atualizações do calendário não reescrevam uma previsão anterior;
+- liquidação do resultado final sem alterar as probabilidades originais;
+- armazenamento local e sincronização com o estado persistente do servidor;
+- resumo por modalidade com número de previsões, liquidadas, pendentes e Brier Score.
+
+A captura automática atual limita-se às estimativas exploratórias Log5 que já existem. Não cria previsões artificiais para modalidades sem modelo independente. Empates, resultados sem score final e eventos cancelados ficam por resolver até existir uma regra de liquidação específica para cada desporto.
 
 ### P0 — Integridade dos dados
 1. Criar snapshots imutáveis por evento e modalidade: hora da previsão, kickoff, versão do modelo, features, fonte e odds.
@@ -70,4 +79,4 @@ O limiar de 100 é um bloqueio mínimo de engenharia, não uma garantia de signi
 
 ## Limitações atuais
 
-A nova biblioteca de validação está preparada, mas ainda não está ligada a um histórico persistente de previsões multi-desporto. Por isso, as recomendações multi-desporto permanecem bloqueadas nesta fase. Isto é intencional: é preferível não sugerir uma aposta do que apresentar como vantagem uma diferença não validada.
+O histórico persistente multi-desporto e a captura/liquidação inicial estão implementados nesta branch. Ainda é necessário verificar a execução em CI, validar a cobertura de resultados finais por modalidade e ligar a avaliação de calibração ao histórico persistente. As recomendações multi-desporto permanecem bloqueadas nesta fase. Isto é intencional: é preferível não sugerir uma aposta do que apresentar como vantagem uma diferença não validada.
