@@ -53,12 +53,24 @@ export function createMultiSportForecastSnapshot(args: {
   return record;
 }
 
+function isValidLedgerRecord(value: unknown): value is MultiSportForecastLedgerRecord {
+  if (!isValidMultiSportForecast(value)) return false;
+  const row = value as MultiSportForecastLedgerRecord;
+  if (row.status === "pending") return row.result === undefined && row.settledAt === undefined;
+  if (row.status === "settled") {
+    return (row.result === "home" || row.result === "away") &&
+      typeof row.settledAt === "string" && Number.isFinite(Date.parse(row.settledAt));
+  }
+  return row.status === "void" && row.result === undefined &&
+    typeof row.settledAt === "string" && Number.isFinite(Date.parse(row.settledAt));
+}
+
 /** Store only pre-event snapshots. Existing IDs are immutable and never overwritten. */
 export function appendMultiSportForecast(
   records: MultiSportForecastLedgerRecord[],
   incoming: MultiSportForecastLedgerRecord
 ): MultiSportForecastLedgerRecord[] {
-  if (!isValidMultiSportForecast(incoming) || incoming.result !== undefined) return records;
+  if (!isValidLedgerRecord(incoming) || incoming.status !== "pending" || incoming.result !== undefined) return records;
   if (records.some(record => record.id === incoming.id)) return records;
   return [...records, incoming].slice(-10000);
 }
@@ -105,10 +117,7 @@ export function summarizeMultiSportLedger(
 export function loadMultiSportForecastLedger(storage: Storage): MultiSportForecastLedgerRecord[] {
   try {
     const parsed = JSON.parse(storage.getItem(MULTI_SPORT_FORECAST_LEDGER_KEY) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter((row): row is MultiSportForecastLedgerRecord =>
-      isValidMultiSportForecast(row) &&
-      (row.status === "pending" || row.status === "settled" || row.status === "void")
-    ) : [];
+    return Array.isArray(parsed) ? parsed.filter(isValidLedgerRecord) : [];
   } catch {
     return [];
   }
