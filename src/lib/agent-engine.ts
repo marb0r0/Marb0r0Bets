@@ -1734,8 +1734,8 @@ export function runMatchAgents(
     const edgeVal = modelProb - fair[key];
     const evVal = modelProb * oddsVal - 1;
     recommendation = {
-      action: "apoio_principal",
-      headline: `Apoio Principal (${c.highConfluence ? "Alta Confluência" : "Favorito Consensual"}): ${c.topOutcome === "X" ? "Empate" : `Vitória ${c.topSelection}`}`,
+      action: "observar",
+      headline: `Mercado e modelo convergem — observar: ${c.topSelection}`,
       targetOutcome: c.topOutcome,
       targetPick: `${c.topOutcome} · ${c.topSelection}`,
       targetSelection: c.topSelection,
@@ -1746,9 +1746,9 @@ export function runMatchAgents(
       expectedValue: evVal,
       stakePct: 0,
       reasons: [
-        `Convergência Modelo + Mercado (${pct(c.marketAgreement)} de acordo): consenso de ${pct(c.topProbability)} para ${c.topSelection} (${c.topOutcome}) à odd ${oddsVal.toFixed(2)}.`,
+        `Convergência modelo/mercado (${pct(c.marketAgreement)}), mas o consenso por si só não prova valor esperado positivo.`,
         ...contextReasons,
-        `Nota de preço: sem margem +EV acima dos filtros (${evVal >= 0 ? `+${(evVal * 100).toFixed(1)}%` : `${(evVal * 100).toFixed(1)}%`} EV vs odd mínima > 1,40); útil como tendência principal em mercados mais seguros (ex.: 1X/X2) ou aguardando subida da odd.`,
+        `Preço atual @ ${oddsVal.toFixed(2)}: edge ${pct(edgeVal)} e EV ${pct(evVal)}. Manter como tendência até cumprir os critérios de entrada e qualidade de amostra.`,
       ],
       caution,
     };
