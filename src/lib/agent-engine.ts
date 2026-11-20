@@ -1569,7 +1569,7 @@ export function runMatchAgents(
     meetsThreshold75,
     summary:
       topOutcomeConsensus && decisiveVotes > 0
-        ? `${consensusPct.toFixed(1)}% dos agentes decisivos (${votesForTop}/${decisiveVotes}) apontam ${topSelectionConsensus} (${topOutcomeConsensus})${meetsThreshold75 ? " — ACIMA DE 75%" : ""}.`
+        ? decorrelatedConsensus.summary
         : "Sem quórum decisivo dos agentes para consenso.",
   };
 
