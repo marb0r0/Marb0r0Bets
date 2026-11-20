@@ -36,6 +36,8 @@ export type MultiSportAnalysis = {
   paceNote: string;
   basis: string;
   markovSets?: { setHome: number; setAway: number; expectedSets: number } | null;
+  validationStatus: "unvalidated";
+  recommendationStatus: "blocked_unvalidated" | "insufficient_data";
 };
 
 export type MultiSportLeader = {
@@ -367,9 +369,10 @@ export function evaluateMultiSportEvent(
   const aGames = event.awayGamesPlayed ?? 0;
   const hPct = event.homeWinPct ?? null;
   const aPct = event.awayWinPct ?? null;
-  const hasRecords = hPct !== null && aPct !== null && hGames >= 4 && aGames >= 4;
-  const hasOdds =
-    Boolean(event.odds?.fairHome && event.odds?.fairAway && event.odds?.homeOdds && event.odds?.awayOdds);
+  const hasRecords = hPct !== null && aPct !== null && hGames >= 8 && aGames >= 8;
+  const hasOdds = [event.odds?.fairHome, event.odds?.fairAway, event.odds?.homeOdds, event.odds?.awayOdds]
+    .every((value) => typeof value === "number" && Number.isFinite(value) && value > 0) &&
+    (event.odds?.homeOdds ?? 0) > 1 && (event.odds?.awayOdds ?? 0) > 1;
 
   if (!hasRecords && !hasOdds && !event.linescores) return null;
 
@@ -396,30 +399,26 @@ export function evaluateMultiSportEvent(
   let expectedValue: number | null = null;
   let kellyFraction = 0;
 
+  // Edges may be inspected internally, but no value recommendation is released
+  // until this sport/model has passed chronological out-of-sample calibration.
   if (
     event.phase === "pre" &&
     modelProbHome !== null &&
     modelProbAway !== null &&
-    event.odds?.fairHome &&
-    event.odds?.fairAway &&
-    event.odds?.homeOdds &&
-    event.odds?.awayOdds
+    hasOdds &&
+    event.odds?.fairHome !== null && event.odds?.fairHome !== undefined &&
+    event.odds?.fairAway !== null && event.odds?.fairAway !== undefined &&
+    event.odds?.homeOdds !== null && event.odds?.homeOdds !== undefined &&
+    event.odds?.awayOdds !== null && event.odds?.awayOdds !== undefined
   ) {
     edgeHome = modelProbHome - event.odds.fairHome;
     edgeAway = modelProbAway - event.odds.fairAway;
     const evHome = modelProbHome * event.odds.homeOdds - 1;
     const evAway = modelProbAway * event.odds.awayOdds - 1;
-    if (edgeHome >= edgeAway && edgeHome >= 0.035 && evHome >= 0.025) {
-      bestPlay = event.home;
-      bestEdge = edgeHome;
-      expectedValue = evHome;
-      kellyFraction = quarterKelly(modelProbHome, event.odds.homeOdds);
-    } else if (edgeAway > edgeHome && edgeAway >= 0.035 && evAway >= 0.025) {
-      bestPlay = event.away;
-      bestEdge = edgeAway;
-      expectedValue = evAway;
-      kellyFraction = quarterKelly(modelProbAway, event.odds.awayOdds);
-    }
+    // Keep raw comparisons for diagnostics only. A positive EV from an
+    // unvalidated baseline is not evidence of a real edge and must not become a pick.
+    void evHome;
+    void evAway;
   }
 
   const favorite =
@@ -456,10 +455,10 @@ export function evaluateMultiSportEvent(
   );
 
   const basis = hasRecords
-    ? `Estimativa Log5 baseada em registo oficial W-L (${hGames}j vs ${aGames}j)${hasOdds ? " comparada com odds justas sem margem" : ""}.`
+    ? `Baseline exploratório Log5 com registos W-L oficiais (${hGames}j vs ${aGames}j)${hasOdds ? "; comparável com odds sem margem" : ""}. Ainda sem calibração histórica fora da amostra.`
     : hasOdds
-      ? "Probabilidade implícita do mercado após remoção da margem."
-      : "Estatísticas descritivas de parciais/marcador ESPN.";
+      ? "Odds de mercado sem margem disponíveis; não existe modelo independente validado para este evento."
+      : "Estatísticas descritivas de parciais/marcador; sem probabilidade validada.";
 
   let markovSets: MultiSportAnalysis["markovSets"] = null;
   if (event.sport === "tennis") {
@@ -492,6 +491,8 @@ export function evaluateMultiSportEvent(
     paceNote,
     basis,
     markovSets,
+    validationStatus: "unvalidated",
+    recommendationStatus: modelProbHome !== null && hasOdds ? "blocked_unvalidated" : "insufficient_data",
   };
 }
 
