@@ -156,7 +156,10 @@ export type MatchAgentReport = {
   modelSource: "recent-form" | "historical-strength";
   historicalMatches: number;
   forecastAvailable: boolean;
+  /** Operational forecast: logarithmic blend of model and de-vigged market when available. */
   probabilities: { home: number; draw: number; away: number } | null;
+  /** Original independent model distribution, retained for audit. */
+  rawModelProbabilities: { home: number; draw: number; away: number } | null;
   topPick: { label: string; probability: number } | null;
   confidence: "baixa" | "moderada";
   reliabilityScore: number;
@@ -762,8 +765,32 @@ export function runMatchAgents(
     validPreMatch && hasUsableTeamData && validDistribution(match.modelRaw);
   const p = match.modelRaw;
   const total = p.home + p.draw + p.away;
-  const probabilities = forecastAvailable
+  const rawModelProbabilities = forecastAvailable
     ? { home: p.home / total, draw: p.draw / total, away: p.away / total }
+    : null;
+  const consensusTotal = match.consensus
+    ? match.consensus.home + match.consensus.draw + match.consensus.away
+    : 0;
+  const consensusIsValid = Boolean(
+    match.consensus &&
+    [match.consensus.home, match.consensus.draw, match.consensus.away].every(
+      (probability) => Number.isFinite(probability) && probability >= 0 && probability <= 1
+    ) &&
+    Number.isFinite(match.consensus.modelWeight) &&
+    match.consensus.modelWeight >= 0 && match.consensus.modelWeight <= 1 &&
+    Number.isFinite(match.consensus.marketAgreement) &&
+    match.consensus.marketAgreement >= 0 && match.consensus.marketAgreement <= 1 &&
+    Math.abs(consensusTotal - 1) <= 0.02
+  );
+  // Operational forecasts use the existing model/market log-pool; raw model stays separate for audit.
+  const probabilities = rawModelProbabilities
+    ? consensusIsValid && match.consensus
+      ? {
+          home: match.consensus.home / consensusTotal,
+          draw: match.consensus.draw / consensusTotal,
+          away: match.consensus.away / consensusTotal,
+        }
+      : rawModelProbabilities
     : null;
   const outcomes = probabilities
     ? [
@@ -818,6 +845,11 @@ export function runMatchAgents(
   }
   if (!match.odds)
     dataQuality.push("Odds 1X2 completas não fornecidas pela ESPN");
+  if (forecastAvailable && consensusIsValid && match.consensus) {
+    dataQuality.push(
+      `Ensemble ativo: modelo independente ${Math.round(match.consensus.modelWeight * 100)}% / mercado sem margem ${Math.round((1 - match.consensus.modelWeight) * 100)}%; previsão bruta preservada para auditoria.`
+    );
+  }
 
   const implied =
     match.odds &&
@@ -845,6 +877,15 @@ export function runMatchAgents(
     blockingFlags.push(msg);
   }
 
+  const marketGapWarning =
+    fair && rawModelProbabilities
+      ? Math.max(
+          Math.abs(rawModelProbabilities.home - fair.home),
+          Math.abs(rawModelProbabilities.draw - fair.draw),
+          Math.abs(rawModelProbabilities.away - fair.away)
+        ) >= 0.2
+      : false;
+
   const confidenceEvidence =
     forecastAvailable &&
     hasHistoricalStrength &&
@@ -852,7 +893,9 @@ export function runMatchAgents(
     formHome >= 3 &&
     formAway >= 3 &&
     Boolean(fair) &&
-    marketAudit.status === "coherent";
+    marketAudit.status === "coherent" &&
+    consensusIsValid &&
+    !marketGapWarning;
   if (forecastAvailable && !confidenceEvidence)
     dataQuality.push(
       "Confiança limitada: só será moderada com pelo menos 30 jogos históricos confirmados, forma mínima, odds completas plausíveis e mercados coerentes."
@@ -874,7 +917,8 @@ export function runMatchAgents(
       best.edge >= 0.03 &&
       best.ev !== null &&
       best.ev >= 0.02 &&
-      forecastAvailable
+      confidenceEvidence &&
+      !marketGapWarning
   );
   const bestSteamMovePct = (() => {
     const lm = context?.lineMovement;
@@ -1090,7 +1134,7 @@ export function runMatchAgents(
       agent: "Modelo de golos",
       status: forecastAvailable ? "executed" : "blocked",
       summary: forecastAvailable
-        ? `Poisson/Dixon–Coles (${hasHistoricalStrength ? "força histórica" : "forma recente"}): ${pct(probabilities!.home)} / ${pct(probabilities!.draw)} / ${pct(probabilities!.away)} · xG ${match.homeXg.toFixed(2)} vs ${match.awayXg.toFixed(2)}.`
+        ? `Ensemble 1X2 (${hasHistoricalStrength ? "Dixon–Coles histórico" : "forma recente"} + mercado sem margem): ${pct(probabilities!.home)} / ${pct(probabilities!.draw)} / ${pct(probabilities!.away)}; modelo bruto ${rawModelProbabilities ? `${pct(rawModelProbabilities.home)} / ${pct(rawModelProbabilities.draw)} / ${pct(rawModelProbabilities.away)}` : "—"} · xG ${match.homeXg.toFixed(2)} vs ${match.awayXg.toFixed(2)}.`
         : "Sem dados suficientes para sustentar probabilidades.",
     },
     {
@@ -1112,15 +1156,6 @@ export function runMatchAgents(
     liveOrTempoFinding,
     learningFinding,
   ];
-
-  const marketGapWarning =
-    fair && probabilities
-      ? Math.max(
-          Math.abs(probabilities.home - fair.home),
-          Math.abs(probabilities.draw - fair.draw),
-          Math.abs(probabilities.away - fair.away)
-        ) >= 0.2
-      : false;
 
   const cautionNotes: string[] = [];
   if (context?.availability && (context.availability.homeInjuries > 0 || context.availability.awayInjuries > 0)) {
@@ -1171,8 +1206,8 @@ export function runMatchAgents(
   const pickMaxCode = (h: number, d: number, a: number): "1" | "X" | "2" =>
     h >= d && h >= a ? "1" : d >= a ? "X" : "2";
 
-  const topModelCode: "1" | "X" | "2" | null = probabilities
-    ? pickMaxCode(probabilities.home, probabilities.draw, probabilities.away)
+  const topModelCode: "1" | "X" | "2" | null = rawModelProbabilities
+    ? pickMaxCode(rawModelProbabilities.home, rawModelProbabilities.draw, rawModelProbabilities.away)
     : null;
 
   // 12-agent multi-domain voting council for transparent >75% agent consensus detection
@@ -1189,7 +1224,7 @@ export function runMatchAgents(
           reason: "Requer ≥8 jogos históricos confirmados na liga.",
         };
       }
-      const pTop = topModelCode === "1" ? probabilities.home : topModelCode === "X" ? probabilities.draw : probabilities.away;
+      const pTop = topModelCode === "1" ? rawModelProbabilities!.home : topModelCode === "X" ? rawModelProbabilities!.draw : rawModelProbabilities!.away;
       return {
         id: "hist-strength",
         agent: "Força Histórica Dixon–Coles",
@@ -1672,8 +1707,8 @@ export function runMatchAgents(
     const evVal = modelProb * oddsVal - 1;
     const consProb = match.consensus ? match.consensus[key] : null;
     recommendation = {
-      action: "apoio_principal",
-      headline: `Apoio Principal (Consenso >75% · ${consensusPct.toFixed(0)}%): ${topOutcomeConsensus === "X" ? "Empate" : `Vitória ${topSelectionConsensus}`}`,
+      action: "observar",
+      headline: `Consenso elevado — observar: ${topOutcomeConsensus === "X" ? "Empate" : `Vitória ${topSelectionConsensus}`}`,
       targetOutcome: topOutcomeConsensus,
       targetPick: `${topOutcomeConsensus} · ${topSelectionConsensus}`,
       targetSelection: topSelectionConsensus,
@@ -1686,7 +1721,7 @@ export function runMatchAgents(
       reasons: [
         agentConsensus.summary,
         ...contextReasons,
-        `Cotação atual ${oddsVal.toFixed(2)} (${evVal >= 0 ? `+${(evVal * 100).toFixed(1)}%` : `${(evVal * 100).toFixed(1)}%`} EV): forte consenso dos agentes (>75%), recomendada como apoio principal ou dupla hipótese segura.`,
+        `O consenso dos agentes é um sinal auxiliar, não prova de valor. Edge ${pct(edgeVal)} e EV ${pct(evVal)} foram calculados, mas os requisitos cumulativos de qualidade e entrada não foram todos satisfeitos; manter em observação.`,
       ],
       caution,
     };
@@ -1703,8 +1738,8 @@ export function runMatchAgents(
     const edgeVal = modelProb - fair[key];
     const evVal = modelProb * oddsVal - 1;
     recommendation = {
-      action: "apoio_principal",
-      headline: `Apoio Principal (${c.highConfluence ? "Alta Confluência" : "Favorito Consensual"}): ${c.topOutcome === "X" ? "Empate" : `Vitória ${c.topSelection}`}`,
+      action: "observar",
+      headline: `Mercado e modelo convergem — observar: ${c.topSelection}`,
       targetOutcome: c.topOutcome,
       targetPick: `${c.topOutcome} · ${c.topSelection}`,
       targetSelection: c.topSelection,
@@ -1715,9 +1750,9 @@ export function runMatchAgents(
       expectedValue: evVal,
       stakePct: 0,
       reasons: [
-        `Convergência Modelo + Mercado (${pct(c.marketAgreement)} de acordo): consenso de ${pct(c.topProbability)} para ${c.topSelection} (${c.topOutcome}) à odd ${oddsVal.toFixed(2)}.`,
+        `Convergência modelo/mercado (${pct(c.marketAgreement)}), mas o consenso por si só não prova valor esperado positivo.`,
         ...contextReasons,
-        `Nota de preço: sem margem +EV acima dos filtros (${evVal >= 0 ? `+${(evVal * 100).toFixed(1)}%` : `${(evVal * 100).toFixed(1)}%`} EV vs odd mínima > 1,40); útil como tendência principal em mercados mais seguros (ex.: 1X/X2) ou aguardando subida da odd.`,
+        `Preço atual @ ${oddsVal.toFixed(2)}: edge ${pct(edgeVal)} e EV ${pct(evVal)}. Manter como tendência até cumprir os critérios de entrada e qualidade de amostra.`,
       ],
       caution,
     };
@@ -1744,7 +1779,7 @@ export function runMatchAgents(
         ...contextReasons,
         marketGapWarning
           ? `O modelo (${pct(probabilities[topKey])}) diverge em excesso do mercado justo (${pct(topFair)}) sem justificação confirmada.`
-          : `Consenso de agentes (${consensusPct.toFixed(0)}%) abaixo de 75% e nenhuma seleção cumpre simultaneamente odd > 1,40, edge ≥ 3% e EV ≥ 2%.`,
+          : `Nenhuma seleção cumpriu cumulativamente os requisitos de qualidade da amostra, odd > 1,40, edge ≥ 3 p.p. e EV ≥ 2%.`,
       ],
       caution,
     };
@@ -1759,6 +1794,7 @@ export function runMatchAgents(
     historicalMatches: hasHistoricalStrength ? match.historicalMatches : 0,
     forecastAvailable,
     probabilities,
+    rawModelProbabilities,
     topPick: top ? { label: top.label, probability: top.probability } : null,
     confidence: confidenceEvidence ? "moderada" : "baixa",
     reliabilityScore: reliabilityTotal,

@@ -5,6 +5,8 @@ import { estimateHistoricalTeamStrength } from "./team-strength.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 import { runMatchAgents } from "./agent-engine.ts";
 
+const withMarketConsensus = match => ({ ...match, consensus: computeMarketConsensus(match) });
+
 test("Dixon-Coles score matrix is normalized", () => {
   const matrix = scoreMatrix(1.55, 1.05);
   const total = matrix.flat().reduce((sum, value) => sum + value, 0);
@@ -31,7 +33,7 @@ test("model rejects invalid xG and simulation sizes", () => {
   assert.throws(() => simulateMatch(1, 1, 0), RangeError);
 });
 
-test("scanner requires real odds and uses independent model probabilities", () => {
+test("value scanner requires real odds, 30 historical matches, and a valid model-market ensemble", () => {
   const base = {
     id: "fixture-1", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
     kickoff: "2099-11-15T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
@@ -40,9 +42,15 @@ test("scanner requires real odds and uses independent model probabilities", () =
     modelRaw: { home: .6, draw: .2, away: .2 }, book: "Example"
   };
   assert.deepEqual(buildValueRows([{ ...base, odds: null }]), []);
-  const rows = buildValueRows([{ ...base, odds: { home: 2.1, draw: 3.4, away: 3.6 } }]);
+  const recentForm = withMarketConsensus({
+    ...base, odds: { home: 2.1, draw: 3.4, away: 3.6 }, modelSource: "recent-form", historicalMatches: 0
+  });
+  assert.deepEqual(buildValueRows([recentForm]), []);
+  const rows = buildValueRows([withMarketConsensus({
+    ...base, odds: { home: 2.1, draw: 3.4, away: 3.6 }, modelSource: "historical-strength", historicalMatches: 30
+  })]);
   assert.ok(rows.length > 0);
-  assert.ok(rows.every(row => row.rawEdge > .015));
+  assert.ok(rows.every(row => row.rawEdge > .02));
 });
 
 test("hierarchical agent registry contains 120 unique specialists across eight phases", () => {
@@ -264,18 +272,18 @@ test("expected goals apply a transparent home advantage and shrink sparse form",
 });
 
 
-test("value scanner accepts historical-strength forecasts when ESPN form is sparse", () => {
+test("value scanner accepts sparse ESPN form only when historical strength has at least 30 games", () => {
   const base = {
     id: "historical-scanner", league: "Liga Portugal", leagueId: "por.1", home: "Casa", away: "Fora",
     kickoff: "2099-11-15T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
     formHome: "W", formAway: "L", homeXg: 1.6, awayXg: 0.95,
     model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
     modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.1, draw: 3.4, away: 3.6 }, book: "Example",
-    modelSource: "historical-strength", historicalMatches: 24
+    modelSource: "historical-strength", historicalMatches: 30
   };
-  assert.ok(buildValueRows([base]).length > 0);
-  assert.deepEqual(buildValueRows([{ ...base, modelSource: "recent-form", historicalMatches: 0 }]), []);
-  assert.deepEqual(buildValueRows([{ ...base, historicalMatches: 7 }]), []);
+  assert.ok(buildValueRows([withMarketConsensus(base)]).length > 0);
+  assert.deepEqual(buildValueRows([withMarketConsensus({ ...base, modelSource: "recent-form", historicalMatches: 0 })]), []);
+  assert.deepEqual(buildValueRows([withMarketConsensus({ ...base, historicalMatches: 29 })]), []);
 });
 
 test("scanner rejects abnormal bookmaker overround instead of presenting false value", () => {
@@ -284,10 +292,11 @@ test("scanner rejects abnormal bookmaker overround instead of presenting false v
     kickoff: "2099-11-15T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
     formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
     model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
-    modelRaw: { home: .6, draw: .2, away: .2 }, book: "Example"
+    modelRaw: { home: .6, draw: .2, away: .2 }, book: "Example",
+    modelSource: "historical-strength", historicalMatches: 30
   };
-  assert.deepEqual(buildValueRows([{ ...base, odds: { home: 2, draw: 5, away: 8 } }]), []);
-  assert.ok(buildValueRows([{ ...base, odds: { home: 2.1, draw: 3.4, away: 3.6 } }]).length > 0);
+  assert.deepEqual(buildValueRows([withMarketConsensus({ ...base, odds: { home: 2, draw: 5, away: 8 } })]), []);
+  assert.ok(buildValueRows([withMarketConsensus({ ...base, odds: { home: 2.1, draw: 3.4, away: 3.6 } })]).length > 0);
 });
 
 test("agent engine blocks fair-market comparison when bookmaker margin is implausible", () => {
@@ -313,14 +322,15 @@ test("value scanner only evaluates future pre-match fixtures with valid decimal 
     kickoff: "2099-11-15T18:00:00Z", phase: "pre", detail: "", homeScore: null, awayScore: null,
     formHome: "WWDWW", formAway: "LLDLD", homeXg: 1.6, awayXg: 0.95,
     model: { home: .6, draw: .2, away: .2, over25: .5, btts: .5 },
-    modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.1, draw: 3.4, away: 3.6 }, book: "Example"
+    modelRaw: { home: .6, draw: .2, away: .2 }, odds: { home: 2.1, draw: 3.4, away: 3.6 }, book: "Example",
+    modelSource: "historical-strength", historicalMatches: 30
   };
-  assert.ok(buildValueRows([base]).length > 0);
-  assert.deepEqual(buildValueRows([{ ...base, phase: "in" }]), []);
-  assert.deepEqual(buildValueRows([{ ...base, phase: "post" }]), []);
-  assert.deepEqual(buildValueRows([{ ...base, kickoff: "not-a-date" }]), []);
-  assert.deepEqual(buildValueRows([{ ...base, odds: { home: 1, draw: 3.4, away: 3.6 } }]), []);
-  assert.deepEqual(buildValueRows([{ ...base, kickoff: "2000-01-01T00:00:00Z" }]), []);
+  assert.ok(buildValueRows([withMarketConsensus(base)]).length > 0);
+  assert.deepEqual(buildValueRows([withMarketConsensus({ ...base, phase: "in" })]), []);
+  assert.deepEqual(buildValueRows([withMarketConsensus({ ...base, phase: "post" })]), []);
+  assert.deepEqual(buildValueRows([withMarketConsensus({ ...base, kickoff: "not-a-date" })]), []);
+  assert.deepEqual(buildValueRows([withMarketConsensus({ ...base, odds: { home: 1, draw: 3.4, away: 3.6 } })]), []);
+  assert.deepEqual(buildValueRows([withMarketConsensus({ ...base, kickoff: "2000-01-01T00:00:00Z" })]), []);
 });
 
 
