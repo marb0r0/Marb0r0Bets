@@ -567,13 +567,13 @@ function MultiSportCard({
         <div className="multisport-analysis-box">
           <div className="clean-card-head">
             <span className="muted-label">
-              Fiabilidade {event.analysis.reliabilityScore}/100 · {event.analysis.basis}
+              Qualidade dos dados {event.analysis.reliabilityScore}/100 · Modelo não validado · {event.analysis.basis}
             </span>
           </div>
           {event.analysis.modelProbHome !== null &&
             event.analysis.modelProbAway !== null && (
               <p className="card-body-text mono-num">
-                Log5 W-L: Casa <b>{pct(event.analysis.modelProbHome)}</b> · Fora{" "}
+                Baseline Log5 exploratório (não calibrado): Casa <b>{pct(event.analysis.modelProbHome)}</b> · Fora{" "}
                 <b>{pct(event.analysis.modelProbAway)}</b>
                 {event.odds?.fairHome && event.odds?.fairAway
                   ? ` (Justa mercado: ${pct(event.odds.fairHome)} / ${pct(event.odds.fairAway)})`
