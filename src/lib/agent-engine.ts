@@ -776,6 +776,10 @@ export function runMatchAgents(
     [match.consensus.home, match.consensus.draw, match.consensus.away].every(
       (probability) => Number.isFinite(probability) && probability >= 0 && probability <= 1
     ) &&
+    Number.isFinite(match.consensus.modelWeight) &&
+    match.consensus.modelWeight >= 0 && match.consensus.modelWeight <= 1 &&
+    Number.isFinite(match.consensus.marketAgreement) &&
+    match.consensus.marketAgreement >= 0 && match.consensus.marketAgreement <= 1 &&
     Math.abs(consensusTotal - 1) <= 0.02
   );
   // Operational forecasts use the existing model/market log-pool; raw model stays separate for audit.
@@ -1717,7 +1721,7 @@ export function runMatchAgents(
       reasons: [
         agentConsensus.summary,
         ...contextReasons,
-        `O consenso dos agentes é um sinal auxiliar, não prova de valor. Edge ${pct(edgeVal)} e EV ${pct(evVal)} não atingem simultaneamente os critérios de entrada; manter em observação.`,
+        `O consenso dos agentes é um sinal auxiliar, não prova de valor. Edge ${pct(edgeVal)} e EV ${pct(evVal)} foram calculados, mas os requisitos cumulativos de qualidade e entrada não foram todos satisfeitos; manter em observação.`,
       ],
       caution,
     };
@@ -1775,7 +1779,7 @@ export function runMatchAgents(
         ...contextReasons,
         marketGapWarning
           ? `O modelo (${pct(probabilities[topKey])}) diverge em excesso do mercado justo (${pct(topFair)}) sem justificação confirmada.`
-          : `Consenso de agentes (${consensusPct.toFixed(0)}%) abaixo de 75% e nenhuma seleção cumpre simultaneamente odd > 1,40, edge ≥ 3% e EV ≥ 2%.`,
+          : `Nenhuma seleção cumpriu cumulativamente os requisitos de qualidade da amostra, odd > 1,40, edge ≥ 3 p.p. e EV ≥ 2%.`,
       ],
       caution,
     };
