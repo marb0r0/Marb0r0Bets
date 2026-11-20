@@ -140,13 +140,13 @@ export function evaluateMultiSportValidation(
 export function isMultiSportRecommendationEligible(
   report: MultiSportValidationReport | null | undefined,
   modelProbability: number,
+  marketProbability: number,
   decimalOdds: number,
   minimumEdge = 0.03,
   minimumExpectedValue = 0.02
 ): boolean {
   if (!report?.eligible || !validProbability(modelProbability) ||
-      !Number.isFinite(decimalOdds) || decimalOdds <= 1) return false;
-  const marketProbability = 1 / decimalOdds;
+      !validProbability(marketProbability) || !Number.isFinite(decimalOdds) || decimalOdds <= 1) return false;
   const edge = modelProbability - marketProbability;
   const expectedValue = modelProbability * decimalOdds - 1;
   return edge >= minimumEdge && expectedValue >= minimumExpectedValue;
