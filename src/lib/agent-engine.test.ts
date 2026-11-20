@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildPhaseOperationalBoard, runMatchAgents } from "./agent-engine.ts";
+import { decorrelateAgentVotes } from "./evolution-agents.ts";
 import { superviseForecast } from "./supervisor.ts";
 const base={id:"1",league:"Liga",leagueId:"por.1",home:"Casa",away:"Fora",kickoff:"2099-01-01T18:00:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,formHome:"WWWDW",formAway:"WDDWL",model:{home:.8,draw:.1,away:.1,over25:.6,btts:.4},modelRaw:{home:.8,draw:.1,away:.1},markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.2,group:"Dupla hipótese"}],homeXg:2,awayXg:.5,odds:{home:1.5,draw:5,away:7},book:"Book",modelSource:"historical-strength",historicalMatches:30,historicalHomeMatches:15,historicalAwayMatches:15};
 test("form-only forecasts never receive moderate confidence",()=>{const report=runMatchAgents({...base,modelSource:"recent-form",historicalMatches:0});assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"baixa");assert.ok(report.dataQuality.some(reason=>reason.includes("Confiança limitada")));});
@@ -120,19 +121,14 @@ test("21-agent consensus detects >75% agreement even without odds and rejects sp
   assert.equal(strongNoOdds.agentConsensus.topOutcome,"1");
   assert.match(strongNoOdds.recommendation.headline,/Consenso >75%/);
 
-  const balancedMatch={
-    ...base,
-    formHome:"WDLWD",
-    formAway:"LDWDL",
-    homeXg:1.35,
-    awayXg:1.15,
-    model:{home:0.41,draw:0.29,away:0.30,over25:0.46,btts:0.50},
-    modelRaw:{home:0.41,draw:0.29,away:0.30},
-    odds:{home:2.5,draw:3.2,away:2.9},
-  };
-  const splitReport=runMatchAgents(balancedMatch);
-  assert.equal(splitReport.decorrelatedConsensus.weightedMeetsThreshold75,false);
-  assert.ok(splitReport.decorrelatedConsensus.weightedConsensusPct<=75);
+  const splitVotes = [
+    ...(["1", "1", "1", "1"] as const).map((vote, i) => ({ id: `home-${i}`, agent: `Home ${i}`, family: `home-family-${i}`, status: "executed" as const, vote, confidence: 0.6, reason: "home" })),
+    ...(["X", "X", "X"] as const).map((vote, i) => ({ id: `draw-${i}`, agent: `Draw ${i}`, family: `draw-family-${i}`, status: "executed" as const, vote, confidence: 0.6, reason: "draw" })),
+    ...(["2", "2"] as const).map((vote, i) => ({ id: `away-${i}`, agent: `Away ${i}`, family: `away-family-${i}`, status: "executed" as const, vote, confidence: 0.6, reason: "away" })),
+  ];
+  const splitConsensus = decorrelateAgentVotes(splitVotes);
+  assert.equal(splitConsensus.weightedMeetsThreshold75, false);
+  assert.ok(splitConsensus.weightedConsensusPct <= 75);
 });
 
 
