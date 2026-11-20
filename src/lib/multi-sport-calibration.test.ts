@@ -65,9 +65,9 @@ test("requires the model to beat the margin-free market on both proper scores", 
   const report = evaluateMultiSportValidation(records);
   assert.equal(report.length, 1);
   assert.equal(report[0].eligible, true);
-  assert.equal(isMultiSportRecommendationEligible(report[0], 0.7, 1.7), true);
-  assert.equal(isMultiSportRecommendationEligible(report[0], 0.55, 1.7), false);
-  assert.equal(isMultiSportRecommendationEligible({ ...report[0], eligible: false }, 0.7, 1.7), false);
+  assert.equal(isMultiSportRecommendationEligible(report[0], 0.7, 0.55, 1.7), true);
+  assert.equal(isMultiSportRecommendationEligible(report[0], 0.55, 0.55, 1.7), false);
+  assert.equal(isMultiSportRecommendationEligible({ ...report[0], eligible: false }, 0.7, 0.55, 1.7), false);
 });
 
 test("does not compare model and market on different event samples", () => {
