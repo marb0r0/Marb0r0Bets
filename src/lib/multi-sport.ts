@@ -354,14 +354,6 @@ function parseOdds(comp: NonNullable<RawEvent["competitions"]>[number] | undefin
   };
 }
 
-function quarterKelly(prob: number, odds: number): number {
-  if (!Number.isFinite(prob) || !Number.isFinite(odds) || odds <= 1) return 0;
-  const b = odds - 1;
-  const full = (prob * b - (1 - prob)) / b;
-  if (!Number.isFinite(full) || full <= 0) return 0;
-  return Math.min(0.04, Math.max(0, full * 0.25));
-}
-
 export function evaluateMultiSportEvent(
   event: MultiSportEvent
 ): MultiSportAnalysis | null {
