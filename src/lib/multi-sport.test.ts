@@ -72,8 +72,10 @@ test("parses W-L records, real ESPN odds, linescores, and Log5 analysis on expan
   assert.equal(nhl.homeRecord,"16-4");
   assert.ok(nhl.odds?.homeOdds&&nhl.odds.awayOdds);
   assert.ok(nhl.analysis?.modelProbHome&&nhl.analysis.modelProbHome>0.6);
-  assert.equal(nhl.analysis?.bestPlay,"Carolina Hurricanes");
-  assert.ok((nhl.analysis?.kellyFraction??0)>0);
+  assert.equal(nhl.analysis?.bestPlay,null);
+  assert.equal(nhl.analysis?.kellyFraction,0);
+  assert.equal(nhl.analysis?.validationStatus,"unvalidated");
+  assert.equal(nhl.analysis?.recommendationStatus,"blocked_unvalidated");
  }finally{globalThis.fetch=original;}
 });
 
