@@ -1541,18 +1541,12 @@ export function runMatchAgents(
   }
   const executedAgents = allVotes.filter((v) => v.status === "executed").length;
   const decisiveVotes = breakdown["1"] + breakdown.X + breakdown["2"];
-  const rankedSides: Array<{ code: "1" | "X" | "2"; count: number }> = (
-    [
-      { code: "1" as const, count: breakdown["1"] },
-      { code: "X" as const, count: breakdown.X },
-      { code: "2" as const, count: breakdown["2"] },
-    ]
-  ).sort((a, b) => b.count - a.count);
-  const lead = rankedSides[0];
-  const votesForTop = decisiveVotes > 0 ? lead.count : 0;
-  const topOutcomeConsensus = decisiveVotes > 0 && votesForTop > 0 ? lead.code : null;
-  const consensusPct = decisiveVotes > 0 ? Number(((votesForTop / decisiveVotes) * 100).toFixed(1)) : 0;
-  const meetsThreshold75 = decisiveVotes >= 4 && votesForTop >= 3 && consensusPct > 75;
+
+  // Family-decorrelated consensus drives decisions; raw votes remain available for audit.
+  const topOutcomeConsensus = decorrelatedConsensus.topOutcome;
+  const votesForTop = topOutcomeConsensus ? breakdown[topOutcomeConsensus] : 0;
+  const consensusPct = decorrelatedConsensus.weightedConsensusPct;
+  const meetsThreshold75 = decorrelatedConsensus.weightedMeetsThreshold75;
   const topSelectionConsensus =
     topOutcomeConsensus === "1"
       ? match.home
