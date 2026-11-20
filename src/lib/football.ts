@@ -571,13 +571,14 @@ export function buildValueRows(matches:MatchView[]):ValueRow[]{
     // This scanner prices pre-match markets only; live and settled fixtures need separate models.
     const kickoffMs=Date.parse(m.kickoff);
     if(m.phase!=="pre"||!Number.isFinite(kickoffMs)||kickoffMs<=Date.now())continue;
-    const formHome=m.formHome.replace(/[^WDL]/gi,"").length,formAway=m.formAway.replace(/[^WDL]/gi,"").length;
-    const hasHistoricalStrength=m.modelSource==="historical-strength"&&m.historicalMatches>=8;
-    if(!m.odds||(!(formHome>=3&&formAway>=3)&&!hasHistoricalStrength))continue;
+    // The value scanner is stricter than descriptive forecasts: require a
+    // substantial historical-strength sample and a valid model/market ensemble.
+    const hasHistoricalStrength=m.modelSource==="historical-strength"&&m.historicalMatches>=30;
+    if(!m.odds||!hasHistoricalStrength||!m.consensus)continue;
     if([m.odds.home,m.odds.draw,m.odds.away].some(price=>!Number.isFinite(price)||price<=1))continue;
-    const raw=[m.modelRaw.home,m.modelRaw.draw,m.modelRaw.away];
+    const raw=[m.consensus.home,m.consensus.draw,m.consensus.away];
     const rawTotal=raw.reduce((sum,value)=>sum+value,0);
-    if(raw.some(value=>!Number.isFinite(value)||value<0)||rawTotal<=0)continue;
+    if(raw.some(value=>!Number.isFinite(value)||value<0||value>1)||Math.abs(rawTotal-1)>0.02)continue;
     const probs=raw.map(value=>value/rawTotal) as [number,number,number];
     const marketRaw=[1/m.odds.home,1/m.odds.draw,1/m.odds.away];
     if(marketRaw.some(value=>!Number.isFinite(value)||value<=0))continue;
