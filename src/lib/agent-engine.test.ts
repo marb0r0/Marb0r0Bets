@@ -1,17 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildPhaseOperationalBoard, runMatchAgents } from "./agent-engine.ts";
+import { computeMarketConsensus } from "./football.ts";
 import { decorrelateAgentVotes } from "./evolution-agents.ts";
 import { superviseForecast } from "./supervisor.ts";
 const base={id:"1",league:"Liga",leagueId:"por.1",home:"Casa",away:"Fora",kickoff:"2099-01-01T18:00:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,formHome:"WWWDW",formAway:"WDDWL",model:{home:.8,draw:.1,away:.1,over25:.6,btts:.4},modelRaw:{home:.8,draw:.1,away:.1},markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.2,group:"Dupla hipótese"}],homeXg:2,awayXg:.5,odds:{home:1.5,draw:5,away:7},book:"Book",modelSource:"historical-strength",historicalMatches:30,historicalHomeMatches:15,historicalAwayMatches:15};
-test("form-only forecasts never receive moderate confidence",()=>{const report=runMatchAgents({...base,modelSource:"recent-form",historicalMatches:0});assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"baixa");assert.ok(report.dataQuality.some(reason=>reason.includes("Confiança limitada")));});
-test("20 historical matches are not enough for moderate confidence",()=>{const report=runMatchAgents({...base,historicalMatches:20});assert.equal(report.confidence,"baixa");});
-test("moderate confidence requires at least 30 historical matches, usable odds and coherent markets",()=>{const report=runMatchAgents(base);assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"moderada");});
-test("incoherent market probabilities force low confidence",()=>{const report=runMatchAgents({...base,markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.4,group:"Dupla hipótese"}]});assert.equal(report.confidence,"baixa");assert.equal(report.marketAudit.status,"warning");});
-test("missing odds force low confidence even with sufficient history",()=>{const report=runMatchAgents({...base,odds:null});assert.equal(report.confidence,"baixa");});
+const withMarketConsensus=(match:any)=>({...match,consensus:computeMarketConsensus(match)});
+test("form-only forecasts never receive moderate confidence",()=>{const report=runMatchAgents(withMarketConsensus({...base,modelSource:"recent-form",historicalMatches:0}));assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"baixa");assert.ok(report.dataQuality.some(reason=>reason.includes("Confiança limitada")));});
+test("20 historical matches are not enough for moderate confidence",()=>{const report=runMatchAgents(withMarketConsensus({...base,historicalMatches:20}));assert.equal(report.confidence,"baixa");});
+test("moderate confidence requires at least 30 historical matches, usable odds and coherent markets",()=>{const report=runMatchAgents(withMarketConsensus(base));assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"moderada");});
+test("incoherent market probabilities force low confidence",()=>{const report=runMatchAgents(withMarketConsensus({...base,markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.4,group:"Dupla hipótese"}]}));assert.equal(report.confidence,"baixa");assert.equal(report.marketAudit.status,"warning");});
+test("missing odds force low confidence even with sufficient history",()=>{const report=runMatchAgents(withMarketConsensus({...base,odds:null}));assert.equal(report.confidence,"baixa");});
 
 test("computes 5-pillar reliability breakdown, entropy, overround, form streaks, and Kelly sizing",()=>{
-  const report=runMatchAgents(base);
+  const report=runMatchAgents(withMarketConsensus(base));
   assert.ok(report.reliabilityScore>=60);
   assert.equal(report.reliabilityBreakdown.formScore,20);
   assert.equal(report.reliabilityBreakdown.coherenceScore,20);
@@ -31,7 +33,7 @@ test("enriches tactical, availability, and learning modules when ESPN summary co
     availability:{homeRosterCount:20,awayRosterCount:19,homeInjuries:1,awayInjuries:2,injuryNames:["Jogador X (Out)"]},
     seasonStats:{homeGoals:"38",homeConceded:"10",awayGoals:"18",awayConceded:"22"}
   };
-  const report=runMatchAgents(base,context,{observations:45,brier:0.175,logLoss:0.52});
+  const report=runMatchAgents(withMarketConsensus(base),context,{observations:45,brier:0.175,logLoss:0.52});
   assert.equal(report.enriched,true);
   assert.equal(report.reliabilityBreakdown.contextScore,20);
   const tactics=report.findings.find(f=>f.agent==="Tática e alinhamentos");
@@ -46,7 +48,7 @@ test("enriches tactical, availability, and learning modules when ESPN summary co
 });
 
 test("blockingFlags stays empty on valid historical match so supervisor does not falsely abstain",()=>{
-  const report=runMatchAgents(base);
+  const report=runMatchAgents(withMarketConsensus(base));
   assert.deepEqual(report.blockingFlags,[]);
   const sup=superviseForecast({
     match:report.match,
@@ -58,9 +60,9 @@ test("blockingFlags stays empty on valid historical match so supervisor does not
   assert.notEqual(sup.decision,"abster");
 });
 
-test("recommendation states clear bet pick, stake, and Portuguese reasons for +EV and apoio_principal",()=>{
+test("only evidence-backed value can create a bet; consensus alone remains observational",()=>{
   const valueMatch={...base,modelRaw:{home:0.72,draw:0.18,away:0.10},odds:{home:1.75,draw:3.9,away:4.8},markets:[{name:"1",probability:0.72,group:"Resultado"},{name:"X2",probability:0.28,group:"Dupla hipótese"}]};
-  const valueReport=runMatchAgents(valueMatch);
+  const valueReport=runMatchAgents(withMarketConsensus(valueMatch));
   assert.equal(valueReport.recommendation.action,"apostar");
   assert.equal(valueReport.recommendation.targetOutcome,"1");
   assert.equal(valueReport.recommendation.targetOdds,1.75);
@@ -68,7 +70,7 @@ test("recommendation states clear bet pick, stake, and Portuguese reasons for +E
   assert.match(valueReport.recommendation.headline,/Apostar em:/);
   assert.ok(valueReport.recommendation.reasons.length>=2);
 
-  const noOddsReport=runMatchAgents({...base,odds:null});
+  const noOddsReport=runMatchAgents(withMarketConsensus({...base,odds:null}));
   assert.equal(noOddsReport.recommendation.action,"observar");
 
   const consensusOnlyReport=runMatchAgents({
@@ -81,8 +83,8 @@ test("recommendation states clear bet pick, stake, and Portuguese reasons for +E
       marketAgreement:0.96,modelWeight:0.5,sameFavorite:true,highConfluence:true,
     },
   });
-  assert.equal(consensusOnlyReport.recommendation.action,"apoio_principal");
-  assert.match(consensusOnlyReport.recommendation.headline,/Apoio Principal/);
+  assert.equal(consensusOnlyReport.recommendation.action,"observar");
+  assert.match(consensusOnlyReport.recommendation.headline,/observar/i);
 });
 
 test("buildPhaseOperationalBoard accounts for all 120 specialists across 8 phases including live fixtures",()=>{
@@ -114,7 +116,7 @@ test("21-agent consensus detects >75% agreement even without odds and rejects sp
     availability:{homeRosterCount:20,awayRosterCount:19,homeInjuries:0,awayInjuries:3,injuryNames:["Sub A (Out)"]},
     seasonStats:{homeGoals:"45",homeConceded:"10",awayGoals:"12",awayConceded:"35"}
   };
-  const strongNoOdds=runMatchAgents({...base,odds:null},strongContext);
+  const strongNoOdds=runMatchAgents(withMarketConsensus({...base,odds:null}),strongContext);
   assert.equal(strongNoOdds.agentConsensus.totalAgents,21);
   assert.equal(strongNoOdds.agentConsensus.meetsThreshold75,true);
   assert.ok(strongNoOdds.agentConsensus.consensusPct>75);
@@ -133,3 +135,33 @@ test("21-agent consensus detects >75% agreement even without odds and rejects sp
 
 
 
+
+
+test("operational forecast uses the market-aware ensemble while preserving raw model probabilities",()=>{
+  const match=withMarketConsensus({
+    ...base,
+    modelRaw:{home:0.72,draw:0.18,away:0.10},
+    odds:{home:1.75,draw:3.9,away:4.8},
+    markets:[{name:"1",probability:0.72,group:"Resultado"},{name:"X2",probability:0.28,group:"Dupla hipótese"}],
+  });
+  const report=runMatchAgents(match);
+  assert.deepEqual(report.rawModelProbabilities,{home:0.72,draw:0.18,away:0.10});
+  assert.ok(match.consensus);
+  assert.ok(report.probabilities);
+  assert.ok(Math.abs(report.probabilities.home-match.consensus.home)<1e-9);
+  assert.notEqual(report.probabilities.home,report.rawModelProbabilities?.home);
+});
+
+test("form-only estimates cannot become bets even when raw edge and expected value look large",()=>{
+  const weak=withMarketConsensus({
+    ...base,
+    modelSource:"recent-form",
+    historicalMatches:0,
+    modelRaw:{home:0.95,draw:0.03,away:0.02},
+    odds:{home:2.0,draw:12,away:18},
+  });
+  const report=runMatchAgents(weak);
+  assert.notEqual(report.recommendation.action,"apostar");
+  assert.equal(report.recommendation.stakePct,0);
+  assert.equal(report.confidence,"baixa");
+});
