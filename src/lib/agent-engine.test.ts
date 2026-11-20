@@ -145,7 +145,10 @@ test("operational forecast uses the market-aware ensemble while preserving raw m
     markets:[{name:"1",probability:0.72,group:"Resultado"},{name:"X2",probability:0.28,group:"Dupla hipótese"}],
   });
   const report=runMatchAgents(match);
-  assert.deepEqual(report.rawModelProbabilities,{home:0.72,draw:0.18,away:0.10});
+  assert.ok(report.rawModelProbabilities);
+  assert.ok(Math.abs(report.rawModelProbabilities.home-0.72)<1e-12);
+  assert.ok(Math.abs(report.rawModelProbabilities.draw-0.18)<1e-12);
+  assert.ok(Math.abs(report.rawModelProbabilities.away-0.10)<1e-12);
   assert.ok(match.consensus);
   assert.ok(report.probabilities);
   assert.ok(Math.abs(report.probabilities.home-match.consensus.home)<1e-9);
