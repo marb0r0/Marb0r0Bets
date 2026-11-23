@@ -52,7 +52,7 @@ import {
 } from "../lib/high-accuracy";
 import type { ClosingLineItem } from "../lib/server-sync";
 import type { ForecastRecord, SlipPick } from "../types";
-import { notifyActionableTips } from "../lib/app-notifications";
+import { notifyActionableTips, notifyStrongConsensus } from "../lib/app-notifications";
 
 type Props = {
   matches: MatchView[];
@@ -228,6 +228,36 @@ export default function DecisionScanner({
 
   const consensusMap = derivedConsensus;
   const lineAlerts = derivedAlerts;
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const items: Array<{ match: string; selection: string; consensusPct: number; matchId: string }> = [];
+      for (const r of agentReports) {
+        const pct = consensusMap[r.matchId];
+        if (typeof pct !== "number" || pct < 0.75) continue;
+        const m = matches.find((x) => x.id === r.matchId);
+        const side = r.agentConsensus?.side;
+        const selection =
+          side === "home"
+            ? m?.home ?? "Casa"
+            : side === "away"
+              ? m?.away ?? "Fora"
+              : side === "draw"
+                ? "Empate"
+                : "Consenso";
+        items.push({
+          matchId: r.matchId,
+          match: m ? `${m.home} vs ${m.away}` : r.matchId,
+          selection: String(selection),
+          consensusPct: pct > 1 ? pct / 100 : pct,
+        });
+      }
+      if (items.length) notifyStrongConsensus(items, window.localStorage);
+    } catch {
+      /* optional */
+    }
+  }, [agentReports, consensusMap, sessionTick, matches]);
+
 
   const discipline = useMemo(
     () => (typeof window === "undefined" ? null : loadDiscipline(window.localStorage)),
