@@ -1,1 +1,1 @@
-TEMP
+@/home/workdir/artifacts/ds_restore_full.tsx
