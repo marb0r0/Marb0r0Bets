@@ -682,6 +682,48 @@ function MultiSportCard({
             </p>
           )}
           <small className="muted-label">{event.analysis.paceNote}</small>
+
+          {live && event.analysis.liveStudy && (
+            <div className="multisport-live-study">
+              <div className="clean-card-head">
+                <span className="muted-label">
+                  Estudo Live ({event.analysis.liveStudy.sportLabel}) · Ritmo{" "}
+                  {event.analysis.liveStudy.paceLabel}
+                </span>
+                <span className="muted-label mono-num">
+                  {event.analysis.liveStudy.projectedTotal !== null
+                    ? `Proj. total ${event.analysis.liveStudy.projectedTotal}`
+                    : "Modelo não validado"}
+                </span>
+              </div>
+              <p className="muted-inline">{event.analysis.liveStudy.stateSummary}</p>
+              {event.analysis.liveStudy.bestPick && (
+                <p className="text-positive mono-num" style={{ fontSize: 12 }}>
+                  ★ Melhor leitura: {event.analysis.liveStudy.bestPick.market} —{" "}
+                  {event.analysis.liveStudy.bestPick.selection} (
+                  {event.analysis.liveStudy.bestPick.leaningProb !== null
+                    ? pct(event.analysis.liveStudy.bestPick.leaningProb)
+                    : event.analysis.liveStudy.bestPick.basisLabel}
+                  {event.analysis.liveStudy.bestPick.fairOdds
+                    ? ` · justa @${event.analysis.liveStudy.bestPick.fairOdds.toFixed(2)}`
+                    : ""}
+                  ) · {event.analysis.liveStudy.bestPick.note}
+                </p>
+              )}
+              {event.analysis.liveStudy.topOpportunities.length > 1 && (
+                <p className="muted-inline mono-num" style={{ fontSize: 11.5 }}>
+                  Alternativas:{" "}
+                  {event.analysis.liveStudy.topOpportunities
+                    .slice(1, 3)
+                    .map(
+                      (o) =>
+                        `${o.market} (${o.leaningProb !== null ? pct(o.leaningProb) : o.basisLabel})`
+                    )
+                    .join(" · ")}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 

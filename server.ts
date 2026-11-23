@@ -185,7 +185,10 @@ type WorkspaceState = {
   betLedger: Array<Record<string, unknown>>;
   tipJournal: Array<Record<string, unknown>>;
   forecastRecords: Array<Record<string, unknown>>;
+  liveForecastRecords: Array<Record<string, unknown>>;
   multiSportForecastRecords: Array<Record<string, unknown>>;
+  agentAuditRecords: Array<Record<string, unknown>>;
+  agentLearningState: Record<string, unknown> | null;
   oddsSnapshots: Array<Record<string, unknown>>;
   bankroll: Record<string, unknown> | null;
   bankrollBets: Array<Record<string, unknown>>;
@@ -196,7 +199,10 @@ const defaultState = (): WorkspaceState => ({
   betLedger: [],
   tipJournal: [],
   forecastRecords: [],
+  liveForecastRecords: [],
   multiSportForecastRecords: [],
+  agentAuditRecords: [],
+  agentLearningState: null,
   oddsSnapshots: [],
   bankroll: null,
   bankrollBets: [],
@@ -409,7 +415,20 @@ async function startServer() {
       betLedger: mergeById(workspaceState.betLedger, body.betLedger, "id", 20000),
       tipJournal: mergeById(workspaceState.tipJournal, body.tipJournal, "id", 5000),
       forecastRecords: mergeById(workspaceState.forecastRecords, body.forecastRecords, "id", 2000),
+      liveForecastRecords: mergeById(workspaceState.liveForecastRecords ?? [], body.liveForecastRecords, "id", 3000),
       multiSportForecastRecords: mergeById(workspaceState.multiSportForecastRecords ?? [], body.multiSportForecastRecords, "id", 10000),
+      agentAuditRecords: mergeById(workspaceState.agentAuditRecords ?? [], body.agentAuditRecords, "id", 4000),
+      agentLearningState:
+        body.agentLearningState && typeof body.agentLearningState === "object"
+          ? (() => {
+              const incomingTime = Date.parse(String((body.agentLearningState as Record<string, unknown>).updatedAt ?? ""));
+              const currentTime = Date.parse(String(workspaceState.agentLearningState?.updatedAt ?? ""));
+              if (!workspaceState.agentLearningState || !Number.isFinite(currentTime) || incomingTime >= currentTime) {
+                return body.agentLearningState as Record<string, unknown>;
+              }
+              return workspaceState.agentLearningState;
+            })()
+          : workspaceState.agentLearningState,
       oddsSnapshots: mergeById(workspaceState.oddsSnapshots, body.oddsSnapshots, "matchId", 2000),
       bankroll:
         body.bankroll && typeof body.bankroll === "object"

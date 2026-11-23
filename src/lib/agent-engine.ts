@@ -5,6 +5,7 @@ import {
   isFullTimeMarketSettled,
   scoreMatrix,
   type LiveForecast,
+  type LiveTelemetrySnapshot,
   type MatchDetail,
   type MatchView,
 } from "./football.ts";
@@ -19,6 +20,11 @@ import {
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import { buildFamilyReliabilityMap } from "./agent-family-stats.ts";
+import {
+  applyLearnedCalibration,
+  loadAgentLearningState,
+  type AgentLearningState,
+} from "./agent-learning.ts";
 
 export type AgentFinding = {
   agent: string;
@@ -771,6 +777,7 @@ export type RunMatchAgentsOptions = {
   indexedHistory?: IndexedHistoricalContext;
   liveDetail?: MatchDetail | null;
   familyWeights?: Record<string, number>;
+  learningState?: AgentLearningState | null;
 };
 
 export function runMatchAgents(
@@ -779,6 +786,14 @@ export function runMatchAgents(
   calibration?: CalibrationSnapshot | null,
   options?: RunMatchAgentsOptions
 ): MatchAgentReport {
+  let resolvedLearning: AgentLearningState | null = options?.learningState ?? null;
+  if (!resolvedLearning && typeof window !== "undefined") {
+    try {
+      resolvedLearning = loadAgentLearningState(window.localStorage);
+    } catch {
+      resolvedLearning = null;
+    }
+  }
   const formHomeStats = analyzeForm(match.formHome);
   const formAwayStats = analyzeForm(match.formAway);
   const formHome = formHomeStats.games;
@@ -815,7 +830,7 @@ export function runMatchAgents(
     Math.abs(consensusTotal - 1) <= 0.02
   );
   // Operational forecasts use the existing model/market log-pool; raw model stays separate for audit.
-  const probabilities = rawModelProbabilities
+  const baseOperationalProbs = rawModelProbabilities
     ? consensusIsValid && match.consensus
       ? {
           home: match.consensus.home / consensusTotal,
@@ -824,6 +839,10 @@ export function runMatchAgents(
         }
       : rawModelProbabilities
     : null;
+  const learnedCalib = baseOperationalProbs
+    ? applyLearnedCalibration(baseOperationalProbs, match.league, resolvedLearning)
+    : { probabilities: null, appliedNotes: [] as string[] };
+  const probabilities = learnedCalib.probabilities;
   const outcomes = probabilities
     ? [
         {
@@ -1079,8 +1098,14 @@ export function runMatchAgents(
   const rawBestKelly =
     value && best?.odds ? quarterKelly(best.probability, best.odds) : 0;
   let adjustedKelly = rawBestKelly;
-  const protectiveAdjustments: string[] = [];
+  const protectiveAdjustments: string[] = [...learnedCalib.appliedNotes];
+  const targetBiasStat =
+    targetBestCode && resolvedLearning?.leagueMarketBias[`${match.league}|${targetBestCode}`];
   if (rawBestKelly > 0) {
+    if (targetBiasStat && targetBiasStat.status === "sobreconfiante") {
+      adjustedKelly *= 0.8;
+      protectiveAdjustments.push(`Stake ×0,80 por sobreconfiança histórica em ${match.league} (${targetBestCode})`);
+    }
     if (bestSteamAgainst) {
       adjustedKelly *= 0.5;
       protectiveAdjustments.push("Stake ×0,50 por steam contrário");
@@ -1726,7 +1751,9 @@ export function runMatchAgents(
   const allVotes: AgentConsensusVote[] = [...agentVotes, ...evoResult.evolutionAgents];
 
   let resolvedFamilyWeights = options?.familyWeights;
-  if (!resolvedFamilyWeights && typeof window !== "undefined") {
+  if (!resolvedFamilyWeights && resolvedLearning?.familyWeightsPre && Object.keys(resolvedLearning.familyWeightsPre).length > 0) {
+    resolvedFamilyWeights = resolvedLearning.familyWeightsPre;
+  } else if (!resolvedFamilyWeights && typeof window !== "undefined") {
     try {
       const famMap = buildFamilyReliabilityMap(window.localStorage);
       resolvedFamilyWeights = Object.fromEntries(
@@ -1736,7 +1763,12 @@ export function runMatchAgents(
       resolvedFamilyWeights = undefined;
     }
   }
-  const decorrelatedConsensus = decorrelateAgentVotes(allVotes, resolvedFamilyWeights);
+  const resolvedAgentWeights = resolvedLearning?.agentWeightsPre;
+  const decorrelatedConsensus = decorrelateAgentVotes(
+    allVotes,
+    resolvedFamilyWeights,
+    resolvedAgentWeights
+  );
 
   const breakdown = { "1": 0, X: 0, "2": 0, neutro: 0 };
   for (const v of allVotes) {
@@ -2067,6 +2099,7 @@ export function runAgentsForBoard(
     historicalResults?: HistoricalMatchResult[];
     liveDetails?: Record<string, MatchDetail>;
     familyWeights?: Record<string, number>;
+    learningState?: AgentLearningState | null;
   }
 ): MatchAgentReport[] {
   let hist = options?.historicalResults;
@@ -2077,8 +2110,20 @@ export function runAgentsForBoard(
       hist = [];
     }
   }
+  let learningState = options?.learningState ?? null;
+  if (!learningState && typeof window !== "undefined") {
+    try {
+      learningState = loadAgentLearningState(window.localStorage);
+    } catch {
+      learningState = null;
+    }
+  }
   const indexedHistory = hist && hist.length > 0 ? indexHistoricalRecordsByLeague(hist) : undefined;
-  let familyWeights = options?.familyWeights;
+  let familyWeights = options?.familyWeights ?? (
+    learningState && Object.keys(learningState.familyWeightsPre).length > 0
+      ? learningState.familyWeightsPre
+      : undefined
+  );
   if (!familyWeights && typeof window !== "undefined") {
     try {
       const famMap = buildFamilyReliabilityMap(window.localStorage);
@@ -2097,6 +2142,7 @@ export function runAgentsForBoard(
         indexedHistory,
         liveDetail: options?.liveDetails?.[m.id] ?? null,
         familyWeights,
+        learningState,
       })
     );
 }
@@ -2196,16 +2242,38 @@ export type LiveMatchAgentReport = {
   }>;
 };
 
+export type LiveAgentOptions = {
+  previousTelemetry?: LiveTelemetrySnapshot | null;
+  degradedLiveCategories?: string[];
+  learningState?: AgentLearningState | null;
+};
+
 export function runLiveMatchAgents(
   match: MatchView,
   detail?: MatchDetail | null,
   _context?: MatchAgentContext | null,
-  familyWeights?: Record<string, number>
+  familyWeights?: Record<string, number>,
+  options?: LiveAgentOptions
 ): LiveMatchAgentReport {
+  let resolvedLearning: AgentLearningState | null = options?.learningState ?? null;
+  if (!resolvedLearning && typeof window !== "undefined") {
+    try {
+      resolvedLearning = loadAgentLearningState(window.localStorage);
+    } catch {
+      resolvedLearning = null;
+    }
+  }
   const phaseId = detectLiveAgentPhase(match.detail);
-  const fc = calculateLiveForecast(match, detail?.statistics, detail?.timeline, detail?.lineups);
+  const fc = calculateLiveForecast(
+    match,
+    detail?.statistics,
+    detail?.timeline,
+    detail?.lineups,
+    options?.previousTelemetry
+  );
   const tel = fc?.telemetrySummary;
   const minute = fc?.minute ?? null;
+  const degradedLiveCategories = options?.degradedLiveCategories ?? [];
 
   const hasForm =
     analyzeForm(match.formHome).games >= 3 && analyzeForm(match.formAway).games >= 3;
@@ -2506,7 +2574,13 @@ export function runLiveMatchAgents(
     })(),
   ];
 
-  const consensus = decorrelateAgentVotes(votes, familyWeights);
+  const liveFamilyWeights =
+    familyWeights ??
+    (resolvedLearning && Object.keys(resolvedLearning.familyWeightsLive).length > 0
+      ? resolvedLearning.familyWeightsLive
+      : undefined);
+  const liveAgentWeights = resolvedLearning?.agentWeightsLive;
+  const consensus = decorrelateAgentVotes(votes, liveFamilyWeights, liveAgentWeights);
   const executedAgents = votes.filter((v) => v.status === "executed").length;
 
   const telemetryScore = !fc || !tel
@@ -2702,13 +2776,28 @@ export function runLiveMatchAgents(
             ? `${match.home} com vantagem confortável (${h}–${a}) · ${defLockHome || paceLabel === "Fechado" ? "gestão de ritmo" : "jogo aberto"}`
             : `${match.away} com vantagem confortável (${h}–${a}) · ${defLockAway || paceLabel === "Fechado" ? "gestão de ritmo" : "jogo aberto"}`;
 
+    const hRank = _context?.standings?.homeRank ?? null;
+    const aRank = _context?.standings?.awayRank ?? null;
+    const rankGapHome = hRank !== null && aRank !== null ? aRank - hRank : 0; // positive => home higher in table
+    const injDiffHome = _context?.availability
+      ? _context.availability.awayInjuries - _context.availability.homeInjuries
+      : 0; // positive => away has more injuries
+    const recentMom = fc.recentMomentum ?? null;
+
     const keyDrivers: string[] = [
       `Ritmo ${paceLabel.toLowerCase()} (×${paceRatio.toFixed(2)} vs prior pré-jogo)`,
+      ...(recentMom ? [recentMom.summary] : []),
       ...(tel?.liveXg ? [`xG ao vivo: ${tel.liveXg.home.toFixed(2)} – ${tel.liveXg.away.toFixed(2)}`] : []),
       ...(tel?.shotsOnTarget ? [`Remates enquadrados: ${tel.shotsOnTarget.home} – ${tel.shotsOnTarget.away}`] : []),
       ...(tel?.corners ? [`Cantos: ${tel.corners.home} – ${tel.corners.away}`] : []),
-      ...(fc.liveFactors?.filter((f) => !f.includes("VAR") && !f.includes("sincronização")) ?? []),
-    ].slice(0, 5);
+      ...(hRank && aRank && Math.abs(rankGapHome) >= 5
+        ? [`Tabela oficial: #${hRank} vs #${aRank}`]
+        : []),
+      ...(Math.abs(injDiffHome) >= 2 && _context?.availability
+        ? [`Baixas: ${_context.availability.homeInjuries} casa / ${_context.availability.awayInjuries} fora`]
+        : []),
+      ...(fc.liveFactors?.filter((f) => !f.includes("VAR") && !f.includes("sincronização") && !f.startsWith("Últimos ")) ?? []),
+    ].slice(0, 6);
 
     const voteHome = votes.filter((v) => v.status === "executed" && v.vote === "1").length;
     const voteDraw = votes.filter((v) => v.status === "executed" && v.vote === "X").length;
@@ -2733,7 +2822,12 @@ export function runLiveMatchAgents(
         evidenceBonus?: number;
       }
     ) => {
-      const p = cfg.probability;
+      const catBias = resolvedLearning?.liveCategoryBias?.[cfg.category];
+      const lmBias = resolvedLearning?.leagueMarketBias?.[`${match.league}|${cfg.market}`];
+      const combinedMult =
+        (catBias ? catBias.probMultiplier : 1) *
+        (lmBias && lmBias.status === "sobreconfiante" ? lmBias.probMultiplier : 1);
+      const p = cfg.probability * combinedMult;
       if (!Number.isFinite(p) || p < 0.42 || p > 0.89) return;
       const shift = p - cfg.baselineProbability;
       // Sweet spot around 0.56-0.78 balances strong hit likelihood with meaningful non-trivial pricing
@@ -2745,10 +2839,38 @@ export function runLiveMatchAgents(
       const specPts = cfg.specificity ?? 8;
       const evidencePts = Math.max(-6, Math.min(18, cfg.evidenceBonus ?? 0));
       const maturityPts = min >= 25 ? 8 : min >= 15 ? 4 : 0;
-      const totalRaw = convictionPts + shiftPts + specPts + evidencePts + maturityPts;
+      const isDegradedCat = degradedLiveCategories.includes(cfg.category);
+      const degradationPenalty = isDegradedCat ? 14 : 0;
+      const learnedCatAdj = catBias ? catBias.scoreAdjustment : 0;
+      const lateGoalFreezeAdj =
+        min >= 68 &&
+        recentMom?.paceShift === "travou" &&
+        (cfg.market.startsWith("Over") || cfg.market.startsWith("Mais "))
+          ? -5
+          : min >= 68 &&
+              recentMom?.paceShift === "travou" &&
+              (cfg.market.startsWith("Under") || cfg.market.startsWith("Menos ") || cfg.id === "rem-no-more")
+            ? 4
+            : 0;
+      const totalRaw =
+        convictionPts +
+        shiftPts +
+        specPts +
+        evidencePts +
+        maturityPts +
+        learnedCatAdj +
+        lateGoalFreezeAdj -
+        degradationPenalty;
       const studyScore = Math.max(20, Math.min(98, Math.round(totalRaw)));
       const confidenceLabel: LiveMarketOpportunity["confidenceLabel"] =
         studyScore >= 72 && p >= 0.56 ? "Forte" : studyScore >= 58 ? "Consistente" : "Moderado";
+
+      const learnedTag =
+        catBias?.status === "penalizado"
+          ? [`Categoria "${cfg.category}" penalizada por histórico de erros`]
+          : catBias?.status === "reforçado"
+            ? [`Categoria "${cfg.category}" reforçada por acerto live`]
+            : [];
 
       list.push({
         id: cfg.id,
@@ -2762,7 +2884,11 @@ export function runLiveMatchAgents(
         studyScore,
         confidenceLabel,
         thesis: cfg.thesis,
-        backingFactors: cfg.backingFactors,
+        backingFactors: [
+          ...cfg.backingFactors,
+          ...(isDegradedCat ? [`Categoria ${cfg.category} em cautela live`] : []),
+          ...learnedTag,
+        ].slice(0, 4),
         eqKey: cfg.eqKey,
         conflictKey: cfg.conflictKey,
       });
@@ -2791,12 +2917,21 @@ export function runLiveMatchAgents(
       evidenceBonus:
         (homeAdvantageLive >= 0.2 ? 6 : homeAdvantageLive <= -0.15 ? -5 : 0) +
         (redAway ? 6 : redHome ? -8 : 0) +
+        (recentMom?.dominantSide === "home" ? 4 : recentMom?.dominantSide === "away" ? -3 : 0) +
+        (rankGapHome >= 6 ? 2 : rankGapHome <= -6 ? -2 : 0) +
+        (injDiffHome >= 2 ? 2 : injDiffHome <= -2 ? -2 : 0) +
         (sideVotesLeader === "1" || voteHome >= 3 ? 5 : 0),
       thesis:
         goalDiff > 0
           ? `${match.home} lidera ${h}–${a} aos ${min}' e mantém superioridade nas projeções finais (${xgRatioText}).`
           : `${match.home} gera maior perigo restante (xG rest. ${fc.remainingXg.home.toFixed(2)} vs ${fc.remainingXg.away.toFixed(2)}) para assegurar os 3 pontos.`,
-      backingFactors: [xgRatioText, ...(redAway ? ["Superioridade numérica"] : []), ...(fc.momentumNote?.includes("casa") ? [fc.momentumNote] : [])].slice(0, 3),
+      backingFactors: [
+        xgRatioText,
+        ...(recentMom?.dominantSide === "home" ? [recentMom.summary] : []),
+        ...(hRank && aRank && rankGapHome >= 5 ? [`Tabela #${hRank} vs #${aRank}`] : []),
+        ...(redAway ? ["Superioridade numérica"] : []),
+        ...(fc.momentumNote?.includes("casa") && !recentMom ? [fc.momentumNote] : []),
+      ].slice(0, 3),
     });
 
     addCandidate(candidates, {
@@ -2812,12 +2947,21 @@ export function runLiveMatchAgents(
       evidenceBonus:
         (homeAdvantageLive <= -0.2 ? 6 : homeAdvantageLive >= 0.15 ? -5 : 0) +
         (redHome ? 6 : redAway ? -8 : 0) +
+        (recentMom?.dominantSide === "away" ? 4 : recentMom?.dominantSide === "home" ? -3 : 0) +
+        (rankGapHome <= -6 ? 2 : rankGapHome >= 6 ? -2 : 0) +
+        (injDiffHome <= -2 ? 2 : injDiffHome >= 2 ? -2 : 0) +
         (sideVotesLeader === "2" || voteAway >= 3 ? 5 : 0),
       thesis:
         goalDiff < 0
           ? `${match.away} vence ${h}–${a} aos ${min}' com controlo live (${xgRatioText}) e projeção sólida para fechar o triunfo.`
           : `${match.away} apresenta ritmo atacante superior nesta fase (${xgRatioText}) para virar ou resolver fora.`,
-      backingFactors: [xgRatioText, ...(redHome ? ["Superioridade numérica"] : []), ...(fc.momentumNote?.includes("fora") ? [fc.momentumNote] : [])].slice(0, 3),
+      backingFactors: [
+        xgRatioText,
+        ...(recentMom?.dominantSide === "away" ? [recentMom.summary] : []),
+        ...(hRank && aRank && rankGapHome <= -5 ? [`Tabela #${hRank} vs #${aRank}`] : []),
+        ...(redHome ? ["Superioridade numérica"] : []),
+        ...(fc.momentumNote?.includes("fora") && !recentMom ? [fc.momentumNote] : []),
+      ].slice(0, 3),
     });
 
     addCandidate(candidates, {
@@ -2902,6 +3046,7 @@ export function runLiveMatchAgents(
             specificity: goalsNeeded === 1 ? 12 : 11,
             evidenceBonus:
               (paceRatio >= 1.15 ? 7 : paceRatio <= 0.85 ? -6 : 1) +
+              (recentMom?.paceShift === "acelerou" ? 4 : recentMom?.paceShift === "travou" ? -4 : 0) +
               (goalsNeeded === 1 && liveTotalRem >= 0.85 ? 5 : 0) +
               (redHome || redAway ? 3 : 0),
             thesis: `Com ${h}–${a} aos ${min}', faltam ${goalsNeeded} golo(s) num jogo em ritmo ${paceLabel.toLowerCase()} (${liveTotalRem.toFixed(2)} xG restante).`,
@@ -2925,6 +3070,7 @@ export function runLiveMatchAgents(
           specificity: margin <= 1 ? 11 : 7,
           evidenceBonus:
             (paceRatio <= 0.88 ? 7 : paceRatio >= 1.18 ? -6 : 0) +
+            (recentMom?.paceShift === "travou" ? 4 : recentMom?.paceShift === "acelerou" ? -4 : 0) +
             (defLockHome || defLockAway ? 5 : 0),
           thesis: `Produção restante contida (${liveTotalRem.toFixed(2)} xG) favorece controlo até final abaixo de ${lineStr} golos.`,
           backingFactors: [`Ritmo ${paceLabel.toLowerCase()}`, `xG rest. ${liveTotalRem.toFixed(2)}`, xgRatioText],
@@ -3405,7 +3551,11 @@ export function buildPhaseOperationalBoard(
   contexts: Record<string, MatchAgentContext | null> = {},
   resolvedRecordsCount = 0,
   liveDetails: Record<string, MatchDetail> = {},
-  familyWeights?: Record<string, number>
+  familyWeights?: Record<string, number>,
+  liveOptions?: {
+    previousTelemetryByMatch?: Record<string, LiveTelemetrySnapshot | null>;
+    degradedLiveCategories?: string[];
+  }
 ): {
   phases: PhaseOperationalStatus[];
   liveBriefs: LiveMatchAgentBrief[];
@@ -3444,7 +3594,16 @@ export function buildPhaseOperationalBoard(
     const pId = detectLiveAgentPhase(m.detail);
     liveByPhase[pId] = (liveByPhase[pId] ?? 0) + 1;
     const det = liveDetails[m.id];
-    const liveReport = runLiveMatchAgents(m, det ?? null, contexts[m.id] ?? null, resolvedFamWeights);
+    const liveReport = runLiveMatchAgents(
+      m,
+      det ?? null,
+      contexts[m.id] ?? null,
+      resolvedFamWeights,
+      {
+        previousTelemetry: liveOptions?.previousTelemetryByMatch?.[m.id] ?? null,
+        degradedLiveCategories: liveOptions?.degradedLiveCategories,
+      }
+    );
     const fc = liveReport.forecast;
     if (fc) {
       liveBriefs.push({
@@ -3524,4 +3683,68 @@ export function buildPhaseOperationalBoard(
     totalSpecialists: AGENT_REGISTRY.length,
     activeSpecialists,
   };
+}
+
+export type RankedLiveOpportunityItem = {
+  match: MatchView;
+  report: LiveMatchAgentReport;
+  bestPick: LiveMarketOpportunity;
+  compositeRankScore: number;
+};
+
+/** Global cross-match ranking of top open live opportunities sorted by study quality & telemetry reliability. */
+export function rankTopLiveOpportunities(
+  matches: MatchView[],
+  liveDetails: Record<string, MatchDetail> = {},
+  contexts: Record<string, MatchAgentContext | null> = {},
+  options?: {
+    previousTelemetryByMatch?: Record<string, LiveTelemetrySnapshot | null>;
+    degradedLiveCategories?: string[];
+    minReliability?: number;
+    limit?: number;
+  }
+): RankedLiveOpportunityItem[] {
+  const minReliability = options?.minReliability ?? 52;
+  const limit = options?.limit ?? 5;
+  const items: RankedLiveOpportunityItem[] = [];
+
+  for (const m of matches) {
+    if (m.phase !== "in") continue;
+    const report = runLiveMatchAgents(
+      m,
+      liveDetails[m.id] ?? null,
+      contexts[m.id] ?? null,
+      undefined,
+      {
+        previousTelemetry: options?.previousTelemetryByMatch?.[m.id] ?? null,
+        degradedLiveCategories: options?.degradedLiveCategories,
+      }
+    );
+    const study = report.liveStudy;
+    if (!study || study.status === "bloqueado" || !study.bestPick) continue;
+    if (report.reliabilityScore < minReliability) continue;
+    if (report.supervisor.decision === "abster") continue;
+    const compositeRankScore = Number(
+      (
+        study.bestPick.studyScore * 0.65 +
+        report.reliabilityScore * 0.35 +
+        (study.status === "ativo" ? 5 : 0)
+      ).toFixed(1)
+    );
+    items.push({
+      match: m,
+      report,
+      bestPick: study.bestPick,
+      compositeRankScore,
+    });
+  }
+
+  return items
+    .sort(
+      (a, b) =>
+        b.compositeRankScore - a.compositeRankScore ||
+        b.bestPick.studyScore - a.bestPick.studyScore ||
+        b.report.reliabilityScore - a.report.reliabilityScore
+    )
+    .slice(0, limit);
 }

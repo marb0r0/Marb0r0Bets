@@ -1,16 +1,34 @@
 import { useMemo } from "react";
 import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, BrainCircuit, CheckCircle2, Crosshair, Database, Gauge, RefreshCw, ShieldCheck, Sparkles, Target, Ticket, Users } from "lucide-react";
-import { COMPETITIONS, type Board, type MatchDetail, type MatchView, type ValueRow } from "../lib/football";
+import {
+  COMPETITIONS,
+  type Board,
+  type LiveTelemetrySnapshot,
+  type MatchDetail,
+  type MatchView,
+  type ValueRow,
+} from "../lib/football";
 import { buildDecisionScan } from "../lib/decision-engine";
-import { runAgentsForBoard, runLiveMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
+import {
+  rankTopLiveOpportunities,
+  runAgentsForBoard,
+  runLiveMatchAgents,
+  type MatchAgentContext,
+} from "../lib/agent-engine";
 import {
   calculateForecastMetrics,
   getLeagueMarketCalibrationMetrics,
   getMarketDegradationAlerts,
   getMarketRecoveryStatuses,
 } from "../lib/calibration";
+import {
+  buildDailyAgentReports,
+  type AgentLearningState,
+  type DailyAgentPredictionRecord,
+} from "../lib/agent-learning";
 import { superviseForecast } from "../lib/supervisor";
 import { buildHighAccuracyCorePicks } from "../lib/high-accuracy";
+import LiveValueCalculator from "./LiveValueCalculator";
 import { MatchCard } from "./MatchCenter";
 import { pct, type ForecastRecord, type Page, type SlipPick } from "../types";
 
@@ -27,13 +45,18 @@ type Props = {
   onBootstrapHistory: () => void;
   agentContexts: Record<string, MatchAgentContext | null>;
   liveDetails?: Record<string, MatchDetail>;
+  livePrevTelemetry?: Record<string, LiveTelemetrySnapshot>;
+  degradedLiveCategories?: string[];
   forecastRecords: ForecastRecord[];
+  agentAuditRecords?: DailyAgentPredictionRecord[];
+  agentLearningState?: AgentLearningState;
   agentBatchBusy: boolean;
   onEnrichTopMatches: () => void;
   slip: SlipPick[];
   togglePick: (pick: SlipPick) => void;
   refresh: () => void;
   setPage: (page: Page) => void;
+  onOpenDailyReport?: () => void;
   onInspectMatch?: (matchId: string) => void;
 };
 
@@ -50,13 +73,18 @@ export default function OverviewPage({
   onBootstrapHistory,
   agentContexts,
   liveDetails,
+  livePrevTelemetry,
+  degradedLiveCategories,
   forecastRecords,
+  agentAuditRecords = [],
+  agentLearningState,
   agentBatchBusy,
   onEnrichTopMatches,
   slip,
   togglePick,
   refresh,
   setPage,
+  onOpenDailyReport,
   onInspectMatch,
 }: Props) {
   const liveMatches = matches.filter((m) => m.phase === "in");
@@ -73,6 +101,17 @@ export default function OverviewPage({
         generatedAt: board?.generatedAt,
       }),
     [matches, board?.feedStatus, board?.generatedAt]
+  );
+
+  const topLiveOpportunities = useMemo(
+    () =>
+      rankTopLiveOpportunities(matches, liveDetails ?? {}, agentContexts, {
+        previousTelemetryByMatch: livePrevTelemetry,
+        degradedLiveCategories,
+        minReliability: 52,
+        limit: 5,
+      }),
+    [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories]
   );
 
   const globalCalibration = useMemo(
@@ -220,6 +259,11 @@ export default function OverviewPage({
       })
     : "—";
 
+  const latestDailyReport = useMemo(() => {
+    const reports = buildDailyAgentReports(agentAuditRecords);
+    return reports.find((r) => r.settled > 0) ?? reports[0] ?? null;
+  }, [agentAuditRecords]);
+
   return (
     <div className="stack-lg">
       <section className="hero-banner">
@@ -318,6 +362,34 @@ export default function OverviewPage({
             {highAccuracyScan.eliteCount} Elite ≥80% · {consensus75Verdicts.length} consenso &gt;75% · {scan.candidates.length} +EV
           </small>
         </div>
+      </section>
+
+      <section className="daily-teaser-bar">
+        <div className="daily-teaser-info">
+          <BrainCircuit size={18} className="text-positive" />
+          <div>
+            <strong>
+              Histórico Diário &amp; Aprendizagem dos Agentes{" "}
+              {latestDailyReport ? `(${latestDailyReport.dateLabel})` : ""}
+            </strong>
+            <span className="mono-num">
+              {latestDailyReport
+                ? `${latestDailyReport.won} acertado(s) · ${latestDailyReport.lost} errado(s) · ${latestDailyReport.pending} em aberto${
+                    agentLearningState && agentLearningState.settledCount > 0
+                      ? ` · ${agentLearningState.settledCount} resolvidos no motor de aprendizagem (T=${agentLearningState.temperature.toFixed(2)})`
+                      : ""
+                  }`
+                : "Captura automática pré-jogo e live ativa; os acertos e erros ficam registados dia a dia."}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="secondary-btn"
+          onClick={() => (onOpenDailyReport ? onOpenDailyReport() : setPage("Modelos e auditoria"))}
+        >
+          Ver Relatório Diário <ArrowRight size={15} />
+        </button>
       </section>
 
       <section className="panel">
@@ -438,19 +510,86 @@ export default function OverviewPage({
           <div className="panel-head">
             <div>
               <span className="eyebrow">Acompanhamento em tempo real</span>
-              <h3>Em Direto — 11 Iniciais e Acontecimentos ({liveMatches.length})</h3>
+              <h3>Em Direto — Estudo Individual &amp; Melhores Oportunidades ({liveMatches.length})</h3>
               <p>
-                Estado tático das equipas em campo, substituições, cartões e projeção live recalculada com expulsões e ritmo de remates.
+                Ranking global dos jogos ao vivo com maior score de estudo multi-mercado, momentum recente e telemetria verificada, além da calculadora instantânea +EV e ¼-Kelly para validar odds da sua casa.
               </p>
             </div>
             <button type="button" className="link-btn" onClick={() => setPage("Jogos e mercados")}>
               Abrir centro live <ArrowRight size={15} />
             </button>
           </div>
+
+          {topLiveOpportunities.length > 0 && (
+            <div className="subpanel-box" style={{ marginBottom: 16 }}>
+              <div className="clean-card-head">
+                <div>
+                  <span className="eyebrow">Ranking Transversal Live</span>
+                  <h4>Top {topLiveOpportunities.length} Melhores Oportunidades Live Agora</h4>
+                </div>
+                <span className="muted-inline mono-num">
+                  Ordenado por Score Estudo × Fiabilidade Telemetria (≥ 52/100)
+                </span>
+              </div>
+              <div className="top-live-grid">
+                {topLiveOpportunities.map((item, idx) => (
+                  <article className="top-live-card" key={`top-live-${item.match.id}`}>
+                    <div className="top-live-head">
+                      <div>
+                        <span className="muted-label">
+                          <span className="top-live-rank">#{idx + 1}</span>
+                          {item.match.league} · {item.match.detail || `Min. ${item.report.minute ?? "Live"}`}
+                        </span>
+                        <strong>
+                          {item.match.home} {item.match.homeScore ?? 0} – {item.match.awayScore ?? 0} {item.match.away}
+                        </strong>
+                      </div>
+                      <span className="verdict-action-tag is-bet mono-num">
+                        {pct(item.bestPick.probability)}
+                        {item.bestPick.fairOdds ? ` · @${item.bestPick.fairOdds.toFixed(2)}` : ""}
+                      </span>
+                    </div>
+                    <strong className="text-positive" style={{ fontSize: 13 }}>
+                      {item.bestPick.market} — {item.bestPick.selection}
+                    </strong>
+                    <p className="card-body-text">{item.bestPick.thesis}</p>
+                    <div className="card-meta-line mono-num">
+                      <span>Rank: {item.compositeRankScore}</span>
+                      <span>Estudo: {item.bestPick.studyScore}/100</span>
+                      <span>Fiab.: {item.report.reliabilityScore}/100</span>
+                    </div>
+                    <div className="top-live-actions">
+                      <span className="muted-inline">{item.bestPick.category} · {item.report.liveStudy?.paceLabel}</span>
+                      {onInspectMatch && (
+                        <button
+                          type="button"
+                          className="secondary-btn xray-trigger-btn"
+                          onClick={() => onInspectMatch(item.match.id)}
+                        >
+                          <Crosshair size={13} />
+                          Raio-X &amp; +EV
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="verdict-cards-grid">
-            {liveMatches.slice(0, 6).map((m) => {
+            {liveMatches.slice(0, 8).map((m) => {
               const det = liveDetails?.[m.id];
-              const liveReport = runLiveMatchAgents(m, det ?? null, agentContexts[m.id] ?? null);
+              const liveReport = runLiveMatchAgents(
+                m,
+                det ?? null,
+                agentContexts[m.id] ?? null,
+                undefined,
+                {
+                  previousTelemetry: livePrevTelemetry?.[m.id] ?? null,
+                  degradedLiveCategories,
+                }
+              );
               const fc = liveReport.forecast;
               const study = liveReport.liveStudy;
               const bestPick = study?.bestPick ?? null;
@@ -512,6 +651,18 @@ export default function OverviewPage({
                     </div>
                   )}
 
+                  {study && study.topOpportunities.length > 0 && (
+                    <details className="clean-details">
+                      <summary>Calcular +EV &amp; ¼-Kelly com odd da casa</summary>
+                      <LiveValueCalculator
+                        match={m}
+                        study={study}
+                        reliabilityScore={liveReport.reliabilityScore}
+                        compact
+                      />
+                    </details>
+                  )}
+
                   <div className="live-lineup-pill">
                     <Users size={13} />
                     <span>
@@ -528,6 +679,12 @@ export default function OverviewPage({
                       {fc.varFreezeAlert
                         ? "Congelamento VAR ativo — leitura em espera."
                         : "Marcador vs timeline em reconciliação."}
+                    </div>
+                  )}
+
+                  {fc?.recentMomentum && (
+                    <div className="muted-inline">
+                      Momentum recente ({fc.recentMomentum.windowMinutes}&apos;): {fc.recentMomentum.summary}
                     </div>
                   )}
 

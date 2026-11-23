@@ -2979,3 +2979,257 @@ input[type="range"] {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Top Live Global Ranking */
+.top-live-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+}
+
+.top-live-card {
+  background: var(--surface-raised);
+  border: 1px solid rgba(184, 233, 148, 0.25);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.top-live-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.top-live-rank {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-right: 6px;
+}
+
+.top-live-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+/* Live Value (+EV) & 1/4-Kelly Calculator */
+.live-calc-box {
+  background: rgba(15, 23, 19, 0.72);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.live-calc-box.is-compact {
+  padding: 8px 10px;
+}
+
+.live-calc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.live-calc-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.live-calc-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.live-calc-controls select {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+
+.live-calc-market-label {
+  flex: 1 1 160px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.live-calc-odd-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.live-calc-odd-field input {
+  width: 84px;
+  padding: 5px 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+}
+
+.live-calc-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.live-calc-metrics b {
+  color: var(--text);
+}
+
+.live-calc-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  margin: 2px 0 0;
+}
+
+/* Multi-sport live study */
+.multisport-live-study {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Daily Historical Agent Report & Closed-Loop Learning */
+.text-negative {
+  color: var(--danger);
+}
+
+.inline-icon {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 4px;
+}
+
+.subpanel {
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.daily-teaser-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.daily-teaser-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.daily-teaser-info strong {
+  display: block;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.daily-teaser-info span {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.daily-split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.daily-error-card {
+  background: var(--bg);
+  border: 1px solid rgba(239, 152, 152, 0.24);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.daily-error-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.daily-error-score {
+  text-align: right;
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.daily-error-score small {
+  display: block;
+  font-size: 11px;
+}
+
+.daily-error-cause {
+  font-size: 12.5px;
+}
+
+@media (max-width: 960px) {
+  .daily-split-grid {
+    grid-template-columns: 1fr;
+  }
+  .daily-teaser-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .daily-error-head {
+    flex-direction: column;
+  }
+  .daily-error-score {
+    text-align: left;
+  }
+}
+
+

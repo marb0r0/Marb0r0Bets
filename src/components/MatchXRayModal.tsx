@@ -9,7 +9,14 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { calculateLiveForecast, loadMatchDetails, scoreMatrix, type MatchDetail, type MatchView } from "../lib/football";
+import {
+  calculateLiveForecast,
+  loadMatchDetails,
+  scoreMatrix,
+  type LiveTelemetrySnapshot,
+  type MatchDetail,
+  type MatchView,
+} from "../lib/football";
 import { runLiveMatchAgents, runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
 import { calibrateProbability, lineMovementAgent } from "../lib/agent-evolution";
 import { runMarketDebate } from "../lib/market-debate";
@@ -19,6 +26,7 @@ import { getExposureStatus, placeTipStake } from "../lib/bankroll";
 import { addTipEntry } from "../lib/tip-journal";
 import { computeClv } from "../lib/closing-line";
 import type { ClosingLineItem } from "../lib/server-sync";
+import LiveValueCalculator from "./LiveValueCalculator";
 import { pct, type ForecastRecord, type SlipPick } from "../types";
 import {
   calculateForecastMetrics,
@@ -31,6 +39,8 @@ type Props = {
   match: MatchView | null;
   context: MatchAgentContext | null;
   externalDetail: MatchDetail | null;
+  previousTelemetry?: LiveTelemetrySnapshot | null;
+  degradedLiveCategories?: string[];
   closingLine: ClosingLineItem | null;
   records: ForecastRecord[];
   slip: SlipPick[];
@@ -47,6 +57,8 @@ export default function MatchXRayModal({
   match: m,
   context,
   externalDetail,
+  previousTelemetry,
+  degradedLiveCategories,
   closingLine,
   records,
   slip,
@@ -148,16 +160,28 @@ export default function MatchXRayModal({
     [m, context, activeDetail, calibrationBundle.snapshot]
   );
   const liveReport = useMemo(
-    () => (m && m.phase === "in" ? runLiveMatchAgents(m, activeDetail, context) : null),
-    [m, activeDetail, context]
+    () =>
+      m && m.phase === "in"
+        ? runLiveMatchAgents(m, activeDetail, context, undefined, {
+            previousTelemetry: previousTelemetry ?? null,
+            degradedLiveCategories,
+          })
+        : null,
+    [m, activeDetail, context, previousTelemetry, degradedLiveCategories]
   );
   const liveForecast = useMemo(
     () =>
       liveReport?.forecast ??
       (m && m.phase === "in"
-        ? calculateLiveForecast(m, activeDetail?.statistics, activeDetail?.timeline, activeDetail?.lineups)
+        ? calculateLiveForecast(
+            m,
+            activeDetail?.statistics,
+            activeDetail?.timeline,
+            activeDetail?.lineups,
+            previousTelemetry ?? null
+          )
         : null),
-    [m, activeDetail, liveReport]
+    [m, activeDetail, liveReport, previousTelemetry]
   );
   const debate = useMemo(() => (m ? runMarketDebate(m, context) : null), [m, context]);
 
@@ -663,6 +687,14 @@ export default function MatchXRayModal({
                     <p className="text-warning">{liveReport.liveStudy.blockedReason ?? liveReport.liveStudy.studySummary}</p>
                   )}
                 </div>
+              )}
+
+              {liveReport.liveStudy && liveReport.liveStudy.topOpportunities.length > 0 && (
+                <LiveValueCalculator
+                  match={m}
+                  study={liveReport.liveStudy}
+                  reliabilityScore={liveReport.reliabilityScore}
+                />
               )}
 
               {liveReport.fairLiveMarkets.length > 0 && (

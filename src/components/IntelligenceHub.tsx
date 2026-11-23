@@ -21,7 +21,17 @@ import {
   getOutcomeCalibrationMetrics,
   getTemporalValidation,
 } from "../lib/calibration";
-import { COMPETITIONS, type MatchDetail, type MatchView, type ValueRow } from "../lib/football";
+import {
+  COMPETITIONS,
+  type LiveTelemetrySnapshot,
+  type MatchDetail,
+  type MatchView,
+  type ValueRow,
+} from "../lib/football";
+import {
+  summarizeLiveLedger,
+  type LiveForecastSnapshot,
+} from "../lib/live-ledger";
 import {
   exportHistoricalResults,
   importHistoricalResults,
@@ -39,18 +49,33 @@ import { loadTipJournal } from "../lib/tip-journal";
 import { INNOVATION_PILLARS, PROGNOSTIC_INNOVATIONS } from "../lib/innovations";
 import { runMarketDebate } from "../lib/market-debate";
 import { superviseForecast } from "../lib/supervisor";
+import {
+  buildDailyAgentReports,
+  exportDailyReportsCsv,
+  type AgentLearningState,
+  type DailyAgentPredictionRecord,
+  type DailyAgentReport,
+} from "../lib/agent-learning";
 import { pct, type ForecastRecord } from "../types";
 
-type HubTab = "decisions" | "calibration" | "history" | "catalog" | "innovations";
-type CalibSubTab = "overview" | "leagues" | "health";
+export type HubTab = "decisions" | "daily" | "calibration" | "history" | "catalog" | "innovations";
+type CalibSubTab = "overview" | "leagues" | "health" | "live";
 
 export default function IntelligenceHub({
   matches,
   opportunities,
   statusLabel,
   records,
+  liveForecastRecords = [],
+  agentAuditRecords = [],
+  agentLearningState,
+  activeTab,
+  onTabChange,
+  onRecalibrateLearning,
   contexts: externalContexts,
   liveDetails,
+  livePrevTelemetry,
+  degradedLiveCategories,
   loadingIds: externalLoadingIds,
   batchBusy: externalBatchBusy,
   onEnrichSingle,
@@ -60,23 +85,40 @@ export default function IntelligenceHub({
   opportunities: ValueRow[];
   statusLabel: string;
   records: ForecastRecord[];
+  liveForecastRecords?: LiveForecastSnapshot[];
+  agentAuditRecords?: DailyAgentPredictionRecord[];
+  agentLearningState?: AgentLearningState;
+  activeTab?: HubTab;
+  onTabChange?: (tab: HubTab) => void;
+  onRecalibrateLearning?: () => void;
   contexts?: Record<string, MatchAgentContext | null>;
   liveDetails?: Record<string, MatchDetail>;
+  livePrevTelemetry?: Record<string, LiveTelemetrySnapshot>;
+  degradedLiveCategories?: string[];
   loadingIds?: Record<string, boolean>;
   batchBusy?: boolean;
   onEnrichSingle?: (match: MatchView) => void;
   onEnrichBatch?: () => void;
 }) {
-  const [tab, setTab] = useState<HubTab>("decisions");
+  const [internalTab, setInternalTab] = useState<HubTab>("decisions");
+  const tab = activeTab ?? internalTab;
+  const setTab = (next: HubTab) => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
+  const settledAuditCount = useMemo(
+    () => agentAuditRecords.filter((r) => r.status === "won" || r.status === "lost").length,
+    [agentAuditRecords]
+  );
 
   return (
     <section className="panel">
       <div className="panel-head">
         <div>
-          <span className="eyebrow">Agentes · Calibração · Base Histórica</span>
+          <span className="eyebrow">Agentes · Relatório Diário · Calibração · Base Histórica</span>
           <h2>Modelos e auditoria</h2>
           <p>
-            Supervisão de prognósticos, fiabilidade multi-fator dos agentes, debate entre perfis de decisão, calibração Walk-Forward e base de resultados.
+            Supervisão multi-fator dos agentes, relatório histórico diário de acertos e erros, aprendizagem automática com ajuste de pesos e calibração Walk-Forward.
           </p>
         </div>
         <span className="status-text">{records.length} previsões registadas</span>
@@ -91,6 +133,15 @@ export default function IntelligenceHub({
           onClick={() => setTab("decisions")}
         >
           Decisão dos agentes
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "daily"}
+          className={tab === "daily" ? "seg-tab active" : "seg-tab"}
+          onClick={() => setTab("daily")}
+        >
+          Relatório diário ({settledAuditCount}/{agentAuditRecords.length})
         </button>
         <button
           type="button"
@@ -136,13 +187,24 @@ export default function IntelligenceHub({
           records={records}
           externalContexts={externalContexts}
           liveDetails={liveDetails}
+          livePrevTelemetry={livePrevTelemetry}
+          degradedLiveCategories={degradedLiveCategories}
           externalLoadingIds={externalLoadingIds}
           externalBatchBusy={externalBatchBusy}
           onEnrichSingle={onEnrichSingle}
           onEnrichBatch={onEnrichBatch}
         />
       )}
-      {tab === "calibration" && <CalibrationView records={records} />}
+      {tab === "daily" && (
+        <DailyAgentReportView
+          auditRecords={agentAuditRecords}
+          learningState={agentLearningState}
+          onRecalibrateLearning={onRecalibrateLearning}
+        />
+      )}
+      {tab === "calibration" && (
+        <CalibrationView records={records} liveForecastRecords={liveForecastRecords} />
+      )}
       {tab === "history" && <HistoricalDatabaseView />}
       {tab === "catalog" && (
         <AgentCatalogView
@@ -162,6 +224,8 @@ function AgentDecisionsView({
   records,
   externalContexts,
   liveDetails,
+  livePrevTelemetry,
+  degradedLiveCategories,
   externalLoadingIds,
   externalBatchBusy,
   onEnrichSingle,
@@ -171,6 +235,8 @@ function AgentDecisionsView({
   records: ForecastRecord[];
   externalContexts?: Record<string, MatchAgentContext | null>;
   liveDetails?: Record<string, MatchDetail>;
+  livePrevTelemetry?: Record<string, LiveTelemetrySnapshot>;
+  degradedLiveCategories?: string[];
   externalLoadingIds?: Record<string, boolean>;
   externalBatchBusy?: boolean;
   onEnrichSingle?: (match: MatchView) => void;
@@ -269,8 +335,19 @@ function AgentDecisionsView({
   );
   const scorecards = useMemo(() => calculateAgentScorecards(records), [records]);
   const phaseBoard = useMemo(
-    () => buildPhaseOperationalBoard(matches, contexts, globalCalibration.observations, liveDetails),
-    [matches, contexts, globalCalibration.observations, liveDetails]
+    () =>
+      buildPhaseOperationalBoard(
+        matches,
+        contexts,
+        globalCalibration.observations,
+        liveDetails,
+        undefined,
+        {
+          previousTelemetryByMatch: livePrevTelemetry,
+          degradedLiveCategories,
+        }
+      ),
+    [matches, contexts, globalCalibration.observations, liveDetails, livePrevTelemetry, degradedLiveCategories]
   );
 
   const enrichSingleMatch = async (match: MatchView) => {
@@ -1048,8 +1125,18 @@ function AgentDecisionsView({
   );
 }
 
-function CalibrationView({ records }: { records: ForecastRecord[] }) {
+function CalibrationView({
+  records,
+  liveForecastRecords,
+}: {
+  records: ForecastRecord[];
+  liveForecastRecords: LiveForecastSnapshot[];
+}) {
   const [subTab, setSubTab] = useState<CalibSubTab>("overview");
+  const liveSummary = useMemo(
+    () => summarizeLiveLedger(liveForecastRecords),
+    [liveForecastRecords]
+  );
   const metrics = calculateForecastMetrics(records);
   const bins = getForecastCalibrationBins(records, 5);
   const outcomeMetrics = getOutcomeCalibrationMetrics(records, 30);
@@ -1150,9 +1237,18 @@ function CalibrationView({ records }: { records: ForecastRecord[] }) {
         >
           Monitorização e versões ({degradationAlerts.filter((a) => a.degraded).length} alertas)
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === "live"}
+          className={subTab === "live" ? "seg-tab active" : "seg-tab"}
+          onClick={() => setSubTab("live")}
+        >
+          Auditoria Live ({liveSummary.total})
+        </button>
       </div>
 
-      {metrics.observations === 0 ? (
+      {subTab !== "live" && (metrics.observations === 0 ? (
         <div className="empty-box">
           <ChartNoAxesCombined size={26} />
           <h4>A aguardar previsões resolvidas</h4>
@@ -1724,12 +1820,208 @@ function CalibrationView({ records }: { records: ForecastRecord[] }) {
             </div>
           )}
         </>
+      ))}
+
+      {subTab === "live" && (
+        <div className="stack-lg">
+          <div className="kpi-grid">
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Snapshots Live capturados</span>
+              </div>
+              <strong>{liveSummary.total}</strong>
+              <small>
+                {liveSummary.pending} em curso · {liveSummary.settled} resolvidos · {liveSummary.voided} nulos
+              </small>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Taxa de Acerto Live</span>
+              </div>
+              <strong>{liveSummary.hitRate === null ? "—" : pct(liveSummary.hitRate)}</strong>
+              <small>
+                {liveSummary.hits}/{liveSummary.settled} acertos · Conf. média{" "}
+                {liveSummary.avgProb === null ? "—" : pct(liveSummary.avgProb)}
+              </small>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Brier Score Live</span>
+              </div>
+              <strong>{liveSummary.brier === null ? "—" : liveSummary.brier.toFixed(4)}</strong>
+              <small>
+                Gap calibração:{" "}
+                {liveSummary.calibrationGapPp === null
+                  ? "—"
+                  : `${liveSummary.calibrationGapPp >= 0 ? "+" : ""}${liveSummary.calibrationGapPp.toFixed(1)} p.p.`}
+              </small>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Log Loss Live</span>
+              </div>
+              <strong>{liveSummary.logLoss === null ? "—" : liveSummary.logLoss.toFixed(4)}</strong>
+              <small>
+                {liveSummary.degradedCategories.length > 0
+                  ? `Categorias penalizadas: ${liveSummary.degradedCategories.join(", ")}`
+                  : "Nenhuma categoria degradada ativa"}
+              </small>
+            </div>
+          </div>
+
+          {liveSummary.total === 0 ? (
+            <div className="empty-box">
+              Ainda não existem prognósticos ao vivo registados. Os snapshots são capturados automaticamente nas janelas 0-45&apos;, 45-70&apos; e 70-89&apos; sempre que há jogos em direto com estudo válido (fiabilidade ≥ 50/100) e liquidados quando os jogos terminam.
+            </div>
+          ) : (
+            <>
+              <div>
+                <div className="subpanel-head">
+                  <div>
+                    <h3>Calibração por janela de minuto live</h3>
+                    <p>Compara acerto real, probabilidade prevista média e Brier Score em cada fase da partida.</p>
+                  </div>
+                </div>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Janela</th>
+                        <th>Resolvidos</th>
+                        <th>Acertos</th>
+                        <th>Taxa Acerto</th>
+                        <th>Prob. Média</th>
+                        <th>Gap</th>
+                        <th>Brier</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {liveSummary.byWindow.map((w) => (
+                        <tr key={w.key}>
+                          <td><strong>{w.key}</strong></td>
+                          <td className="mono-num">{w.settled}</td>
+                          <td className="mono-num">{w.hits}</td>
+                          <td className="mono-num">{w.hitRate === null ? "—" : pct(w.hitRate)}</td>
+                          <td className="mono-num">{w.avgProb === null ? "—" : pct(w.avgProb)}</td>
+                          <td className="mono-num">
+                            {w.calibrationGapPp === null
+                              ? "—"
+                              : `${w.calibrationGapPp >= 0 ? "+" : ""}${w.calibrationGapPp.toFixed(1)} p.p.`}
+                          </td>
+                          <td className="mono-num">{w.brier === null ? "—" : w.brier.toFixed(4)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {liveSummary.byCategory.length > 0 && (
+                <div>
+                  <div className="subpanel-head">
+                    <div>
+                      <h3>Auditoria por categoria de mercado live</h3>
+                      <p>Categorias com Brier &gt; 0,27 ou desvio &lt; -12 p.p. em ≥12 registos sofrem penalização automática no ranking ao vivo.</p>
+                    </div>
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Categoria</th>
+                          <th>Resolvidos</th>
+                          <th>Acerto</th>
+                          <th>Prob. Média</th>
+                          <th>Brier</th>
+                          <th>Estado</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {liveSummary.byCategory.map((c) => (
+                          <tr key={c.key}>
+                            <td><strong>{c.key}</strong></td>
+                            <td className="mono-num">{c.settled}</td>
+                            <td className="mono-num">{c.hitRate === null ? "—" : pct(c.hitRate)}</td>
+                            <td className="mono-num">{c.avgProb === null ? "—" : pct(c.avgProb)}</td>
+                            <td className="mono-num">{c.brier === null ? "—" : c.brier.toFixed(4)}</td>
+                            <td className={c.degraded ? "text-warning" : "text-positive"}>
+                              {c.degraded ? "Penalizada (-14 pts)" : "Normal"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="subpanel-head">
+                  <div>
+                    <h3>Últimos snapshots live auditados</h3>
+                  </div>
+                </div>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Jogo</th>
+                        <th>Janela</th>
+                        <th>Mercado</th>
+                        <th>Prob.</th>
+                        <th>Placar cap. → Final</th>
+                        <th>Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {liveForecastRecords
+                        .slice(-20)
+                        .reverse()
+                        .map((rec) => (
+                          <tr key={rec.id}>
+                            <td>
+                              <strong>{rec.match}</strong>
+                              <small style={{ display: "block" }} className="muted-inline">{rec.league}</small>
+                            </td>
+                            <td className="mono-num">{rec.minuteWindow} ({rec.minute}&apos;)</td>
+                            <td>{rec.market} — {rec.selection}</td>
+                            <td className="mono-num">{pct(rec.probability)}</td>
+                            <td className="mono-num">
+                              {rec.scoreAtForecast.home}–{rec.scoreAtForecast.away} →{" "}
+                              {rec.finalScore ? `${rec.finalScore.home}–${rec.finalScore.away}` : "em jogo"}
+                            </td>
+                            <td
+                              className={
+                                rec.status === "settled"
+                                  ? rec.outcome === 1
+                                    ? "text-positive"
+                                    : "text-warning"
+                                  : undefined
+                              }
+                            >
+                              {rec.status === "pending"
+                                ? "Pendente"
+                                : rec.status === "void"
+                                  ? "Nulo"
+                                  : rec.outcome === 1
+                                    ? "Ganho"
+                                    : "Perdido"}
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
       )}
 
       <div className="notice-box">
         <ShieldCheck size={16} />
         <span>
-          Todas as métricas de calibração são descritivas e ficam guardadas localmente neste navegador; não ajustam pesos automaticamente.
+          Todas as métricas de calibração são descritivas e ficam guardadas localmente neste navegador (e sincronizadas com o servidor local). A auditoria live penaliza apenas categorias que degradem estatisticamente.
         </span>
       </div>
     </div>
@@ -2289,4 +2581,630 @@ function InnovationsRoadmapView() {
     </div>
   );
 }
+
+function DailyAgentReportView({
+  auditRecords,
+  learningState,
+  onRecalibrateLearning,
+}: {
+  auditRecords: DailyAgentPredictionRecord[];
+  learningState?: AgentLearningState;
+  onRecalibrateLearning?: () => void;
+}) {
+  const reports = useMemo(() => buildDailyAgentReports(auditRecords), [auditRecords]);
+  const [selectedDate, setSelectedDate] = useState<string>(() => reports[0]?.date ?? "all");
+  const [phaseFilter, setPhaseFilter] = useState<"all" | "pre" | "live">("all");
+  const [learningPhaseTab, setLearningPhaseTab] = useState<"all" | "pre" | "live">("all");
+
+  const activeDate =
+    selectedDate === "all" || reports.some((r) => r.date === selectedDate)
+      ? selectedDate
+      : reports[0]?.date ?? "all";
+
+  const scopedRecords = useMemo(() => {
+    const base =
+      activeDate === "all"
+        ? auditRecords
+        : auditRecords.filter((r) => r.date === activeDate);
+    if (phaseFilter === "all") return base;
+    return base.filter((r) => r.phase === phaseFilter);
+  }, [auditRecords, activeDate, phaseFilter]);
+
+  const activeReport: DailyAgentReport | null = useMemo(() => {
+    if (!scopedRecords.length) return null;
+    if (activeDate !== "all" && phaseFilter === "all") {
+      return reports.find((r) => r.date === activeDate) ?? null;
+    }
+    const synthetic = buildDailyAgentReports(
+      scopedRecords.map((r) => ({ ...r, date: activeDate === "all" ? "acumulado" : activeDate }))
+    );
+    return synthetic[0] ?? null;
+  }, [scopedRecords, activeDate, phaseFilter, reports]);
+
+  const agentStatsList = useMemo(() => {
+    const all = Object.values(learningState?.agentStats ?? {});
+    const filtered =
+      learningPhaseTab === "all"
+        ? all
+        : all.filter((s) => s.phase === learningPhaseTab);
+    return filtered.sort((a, b) => b.learnedWeight - a.learnedWeight || b.resolved - a.resolved);
+  }, [learningState, learningPhaseTab]);
+
+  const leagueBiasList = useMemo(
+    () =>
+      Object.values(learningState?.leagueMarketBias ?? {})
+        .filter((b) => b.resolved >= 5)
+        .sort((a, b) => a.calibrationGapPp - b.calibrationGapPp),
+    [learningState]
+  );
+
+  const liveCategoryList = useMemo(
+    () =>
+      Object.values(learningState?.liveCategoryBias ?? {}).sort(
+        (a, b) => b.resolved - a.resolved
+      ),
+    [learningState]
+  );
+
+  const currentIdx = reports.findIndex((r) => r.date === activeDate);
+
+  const handleExportCsv = () => {
+    const csv = exportDailyReportsCsv(reports);
+    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `marb0ro-relatorio-agentes-${activeDate}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const reinforcedCount = Object.values(learningState?.agentStats ?? {}).filter(
+    (a) => a.status === "reforçado"
+  ).length;
+  const penalizedCount = Object.values(learningState?.agentStats ?? {}).filter(
+    (a) => a.status === "penalizado"
+  ).length;
+
+  return (
+    <div className="stack-lg">
+      <div className="notice-box success">
+        <BrainCircuit size={16} />
+        <span>
+          <strong>Ciclo fechado de aprendizagem ativo:</strong>{" "}
+          {learningState && learningState.settledCount > 0
+            ? `${learningState.settledCount} prognósticos resolvidos (${learningState.preSettledCount} pré-jogo · ${learningState.liveSettledCount} live). ${reinforcedCount} agente(s) reforçado(s), ${penalizedCount} penalizado(s) por erros; temperatura ${learningState.temperatureActive ? `T=${learningState.temperature.toFixed(2)} ativa` : "T=1.00 (em calibração até 20 resolvidos)"}.`
+            : "Os prognósticos pré-jogo e live são registados automaticamente por data. Assim que cada jogo termina, os agentes acertados ganham peso e os que falharem são penalizados automaticamente."}
+        </span>
+      </div>
+
+      <div className="filter-bar">
+        <div className="filter-controls">
+          <button
+            type="button"
+            className="secondary-btn"
+            disabled={activeDate === "all" || currentIdx < 0 || currentIdx >= reports.length - 1}
+            onClick={() => {
+              if (currentIdx >= 0 && currentIdx < reports.length - 1) {
+                setSelectedDate(reports[currentIdx + 1].date);
+              }
+            }}
+          >
+            Dia anterior
+          </button>
+
+          <select
+            value={activeDate}
+            onChange={(e) => setSelectedDate(e.target.value)}
+            aria-label="Selecionar data do relatório histórico"
+          >
+            <option value="all">Histórico acumulado ({reports.length} dias)</option>
+            {reports.map((rep) => (
+              <option key={rep.date} value={rep.date}>
+                {rep.dateLabel} · {rep.won}V / {rep.lost}D ({rep.total} jogos)
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            className="secondary-btn"
+            disabled={activeDate === "all" || currentIdx <= 0}
+            onClick={() => {
+              if (currentIdx > 0) setSelectedDate(reports[currentIdx - 1].date);
+            }}
+          >
+            Dia seguinte
+          </button>
+
+          <div className="segmented-tabs" role="tablist" aria-label="Filtrar por fase do prognóstico">
+            {(["all", "pre", "live"] as const).map((ph) => (
+              <button
+                type="button"
+                key={ph}
+                role="tab"
+                aria-selected={phaseFilter === ph}
+                className={phaseFilter === ph ? "seg-tab active" : "seg-tab"}
+                onClick={() => setPhaseFilter(ph)}
+              >
+                {ph === "all" ? "Todos" : ph === "pre" ? "Pré-jogo" : "Live"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="toolbar-actions">
+          {onRecalibrateLearning && (
+            <button type="button" className="secondary-btn" onClick={onRecalibrateLearning}>
+              <RefreshCw size={14} /> Recalibrar pesos
+            </button>
+          )}
+          <button
+            type="button"
+            className="secondary-btn"
+            disabled={!reports.length}
+            onClick={handleExportCsv}
+          >
+            <Download size={14} /> Exportar CSV
+          </button>
+        </div>
+      </div>
+
+      {!auditRecords.length || !activeReport ? (
+        <div className="empty-box">
+          <ChartNoAxesCombined size={26} />
+          <h4>Ainda sem histórico diário registado</h4>
+          <p>
+            A aplicação captura automaticamente cada prognóstico pré-jogo e cada estudo live validado. À medida que os jogos terminam, o relatório diário separa acertos, erros e causas-raiz.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="kpi-grid">
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Prognósticos ({activeDate === "all" ? "acumulado" : activeReport.dateLabel})</span>
+              </div>
+              <strong className="mono-num">{activeReport.total}</strong>
+              <small>
+                {activeReport.settled} resolvidos · {activeReport.pending} em aberto
+              </small>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Acertados / Errados</span>
+              </div>
+              <strong className="mono-num">
+                <span className="text-positive">{activeReport.won}</span> /{" "}
+                <span className="text-negative">{activeReport.lost}</span>
+              </strong>
+              <small>
+                Acerto:{" "}
+                {activeReport.hitRate !== null ? pct(activeReport.hitRate) : "—"} · Pré{" "}
+                {activeReport.preWon}V/{activeReport.preLost}D · Live {activeReport.liveWon}V/
+                {activeReport.liveLost}D
+              </small>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Brier &amp; Calibração</span>
+              </div>
+              <strong className="mono-num">
+                {activeReport.brier !== null ? activeReport.brier.toFixed(4) : "—"}
+              </strong>
+              <small>
+                Gap{" "}
+                {activeReport.calibrationGapPp !== null
+                  ? `${activeReport.calibrationGapPp >= 0 ? "+" : ""}${activeReport.calibrationGapPp.toFixed(1)} p.p.`
+                  : "—"}
+              </small>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-head">
+                <span>Retorno Simulado (1u)</span>
+              </div>
+              <strong
+                className={
+                  activeReport.simulatedProfitUnits !== null
+                    ? activeReport.simulatedProfitUnits >= 0
+                      ? "mono-num text-positive"
+                      : "mono-num text-negative"
+                    : "mono-num"
+                }
+              >
+                {activeReport.simulatedProfitUnits !== null
+                  ? `${activeReport.simulatedProfitUnits >= 0 ? "+" : ""}${activeReport.simulatedProfitUnits.toFixed(2)}u`
+                  : "—"}
+              </strong>
+              <small>
+                {activeReport.topErrorCause
+                  ? `Principal erro: ${activeReport.topErrorCause}`
+                  : `${activeReport.pricedCount} jogos com odd avaliada`}
+              </small>
+            </div>
+          </div>
+
+          {activeReport.lessonsSummary.length > 0 && (
+            <div className="notice-box">
+              <Sparkles size={16} />
+              <div>
+                <strong>Aprendizagens registadas a partir dos erros:</strong>{" "}
+                {activeReport.lessonsSummary.join(" · ")}
+              </div>
+            </div>
+          )}
+
+          <div className="daily-split-grid">
+            <section className="subpanel">
+              <div className="subpanel-head">
+                <div>
+                  <h3 className="text-positive">
+                    <CheckCircle2 size={16} className="inline-icon" /> O que foi acertado (
+                    {activeReport.wonItems.length})
+                  </h3>
+                  <p>Prognósticos confirmados no marcador final que reforçaram os respetivos agentes.</p>
+                </div>
+              </div>
+
+              {activeReport.wonItems.length === 0 ? (
+                <div className="empty-box">Sem prognósticos acertados resolvidos neste filtro.</div>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Fase</th>
+                        <th>Jogo</th>
+                        <th>Mercado previsto</th>
+                        <th className="num-col">Prob.</th>
+                        <th className="num-col">Placar</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeReport.wonItems.map((item) => (
+                        <tr key={item.id}>
+                          <td>
+                            <strong>{item.phase === "pre" ? "Pré-jogo" : "Live"}</strong>
+                            <small>{item.minuteWindow ?? item.date}</small>
+                          </td>
+                          <td>
+                            <strong>{item.match}</strong>
+                            <small>{item.league}</small>
+                          </td>
+                          <td>
+                            <strong className="text-positive">{item.market}</strong>
+                            <small>{item.selection}</small>
+                          </td>
+                          <td className="mono-num num-col">
+                            <strong>{pct(item.probability)}</strong>
+                            {item.odds ? <small>@{item.odds.toFixed(2)}</small> : null}
+                          </td>
+                          <td className="mono-num num-col">
+                            <strong>
+                              {item.finalScore
+                                ? `${item.finalScore.home}–${item.finalScore.away}`
+                                : "—"}
+                            </strong>
+                            {item.phase === "live" && item.scoreAtForecast ? (
+                              <small>
+                                cap. {item.scoreAtForecast.home}–{item.scoreAtForecast.away}
+                              </small>
+                            ) : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            <section className="subpanel">
+              <div className="subpanel-head">
+                <div>
+                  <h3 className="text-negative">
+                    <XCircle size={16} className="inline-icon" /> O que foi errado (
+                    {activeReport.lostItems.length})
+                  </h3>
+                  <p>Falhas auditadas com causa-raiz e ajuste automático aplicado aos agentes.</p>
+                </div>
+              </div>
+
+              {activeReport.lostItems.length === 0 ? (
+                <div className="empty-box">Sem falhas registadas neste filtro.</div>
+              ) : (
+                <div className="cards-list">
+                  {activeReport.lostItems.map((item) => {
+                    const wrongAgents = item.votes
+                      .filter(
+                        (v) =>
+                          v.status === "executed" &&
+                          v.vote !== "neutro" &&
+                          item.actualOutcome &&
+                          v.vote !== item.actualOutcome
+                      )
+                      .slice(0, 4)
+                      .map((v) => v.agent);
+                    return (
+                      <article key={item.id} className="daily-error-card">
+                        <div className="daily-error-head">
+                          <div>
+                            <span className="muted-label">
+                              {item.phase === "pre"
+                                ? `Pré-jogo · ${item.league}`
+                                : `Live (${item.minuteWindow ?? `${item.minute}'`}) · ${item.league}`}
+                            </span>
+                            <strong>{item.match}</strong>
+                          </div>
+                          <div className="daily-error-score mono-num">
+                            <span>
+                              Previsto: <b>{item.market}</b> ({pct(item.probability)})
+                            </span>
+                            <small>
+                              Final:{" "}
+                              {item.finalScore
+                                ? `${item.finalScore.home}–${item.finalScore.away}`
+                                : "—"}
+                              {item.phase === "live" && item.scoreAtForecast
+                                ? ` (cap. ${item.scoreAtForecast.home}–${item.scoreAtForecast.away})`
+                                : ""}
+                            </small>
+                          </div>
+                        </div>
+                        <div className="daily-error-cause">
+                          <strong className="text-warning">
+                            Causa-raiz: {item.rootCauseLabel ?? "Leitura direcional contrariada"}
+                          </strong>
+                        </div>
+                        {item.lessonNote && <p className="card-body-text">{item.lessonNote}</p>}
+                        {wrongAgents.length > 0 && (
+                          <small className="muted-inline">
+                            Agentes desalinhados penalizados: {wrongAgents.join(", ")}
+                          </small>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {activeReport.pendingItems.length > 0 && (
+            <details className="clean-details">
+              <summary>
+                Prognósticos em aberto neste período ({activeReport.pendingItems.length})
+              </summary>
+              <div className="table-wrap" style={{ marginTop: 10 }}>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Fase</th>
+                      <th>Jogo</th>
+                      <th>Mercado previsto</th>
+                      <th className="num-col">Prob.</th>
+                      <th className="num-col">Fiabilidade</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeReport.pendingItems.slice(0, 25).map((item) => (
+                      <tr key={item.id}>
+                        <td>{item.phase === "pre" ? "Pré-jogo" : `Live ${item.minute ?? ""}'`}</td>
+                        <td>
+                          <strong>{item.match}</strong>
+                          <small>{item.league}</small>
+                        </td>
+                        <td>
+                          <strong>{item.market}</strong>
+                          <small>{item.selection}</small>
+                        </td>
+                        <td className="mono-num num-col">{pct(item.probability)}</td>
+                        <td className="mono-num num-col">{item.reliabilityScore}/100</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+
+          <section className="subpanel">
+            <div className="subpanel-head">
+              <div>
+                <h3>Aprendizagem dos agentes — pesos adaptativos</h3>
+                <p>
+                  Cada agente começa com peso 1,00×. Acertos recorrentes reforçam o voto até 1,40×; erros repetidos reduzem influência até 0,45×.
+                </p>
+              </div>
+              <div className="segmented-tabs" role="tablist" aria-label="Fase dos pesos">
+                {(["all", "pre", "live"] as const).map((ph) => (
+                  <button
+                    type="button"
+                    key={ph}
+                    role="tab"
+                    aria-selected={learningPhaseTab === ph}
+                    className={learningPhaseTab === ph ? "seg-tab active" : "seg-tab"}
+                    onClick={() => setLearningPhaseTab(ph)}
+                  >
+                    {ph === "all" ? "Todas" : ph === "pre" ? "Pré-jogo" : "Live"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {agentStatsList.length === 0 ? (
+              <div className="empty-box">
+                Os pesos por agente aparecem assim que houver jogos resolvidos no histórico diário.
+              </div>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Agente</th>
+                      <th>Fase</th>
+                      <th className="num-col">V / D</th>
+                      <th className="num-col">Acerto</th>
+                      <th className="num-col">Brier</th>
+                      <th className="num-col">Peso aprendido</th>
+                      <th>Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {agentStatsList.map((st) => (
+                      <tr key={st.key}>
+                        <td>
+                          <strong>{st.agent}</strong>
+                          <small>{st.family}</small>
+                        </td>
+                        <td>{st.phase === "pre" ? "Pré-jogo" : "Live"}</td>
+                        <td className="mono-num num-col">
+                          {st.wins}/{st.losses} ({st.resolved})
+                        </td>
+                        <td className="mono-num num-col">{pct(st.hitRate)}</td>
+                        <td className="mono-num num-col">{st.brier.toFixed(4)}</td>
+                        <td className="mono-num num-col">
+                          <strong
+                            className={
+                              st.learnedWeight >= 1.06
+                                ? "text-positive"
+                                : st.learnedWeight <= 0.94
+                                  ? "text-negative"
+                                  : ""
+                            }
+                          >
+                            {st.learnedWeight.toFixed(2)}×
+                          </strong>
+                        </td>
+                        <td>
+                          <span
+                            className={
+                              st.status === "reforçado"
+                                ? "text-positive"
+                                : st.status === "penalizado"
+                                  ? "text-negative"
+                                  : "muted-inline"
+                            }
+                          >
+                            {st.status === "reforçado"
+                              ? "Reforçado"
+                              : st.status === "penalizado"
+                                ? "Penalizado"
+                                : "Neutro"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {(leagueBiasList.length > 0 || liveCategoryList.length > 0) && (
+            <div className="daily-split-grid">
+              {leagueBiasList.length > 0 && (
+                <section className="subpanel">
+                  <div className="subpanel-head">
+                    <div>
+                      <h3>Correção por liga e mercado</h3>
+                      <p>Comprime probabilidades quando há sobreconfiança histórica.</p>
+                    </div>
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Liga · Mercado</th>
+                          <th className="num-col">Amostra</th>
+                          <th className="num-col">Acerto vs Prev.</th>
+                          <th className="num-col">Multiplicador</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {leagueBiasList.slice(0, 10).map((b) => (
+                          <tr key={b.key}>
+                            <td>
+                              <strong>
+                                {b.league} · {b.market}
+                              </strong>
+                            </td>
+                            <td className="mono-num num-col">{b.resolved}</td>
+                            <td className="mono-num num-col">
+                              {pct(b.actualHitRate)} vs {pct(b.expectedHitRate)}
+                            </td>
+                            <td className="mono-num num-col">
+                              <strong
+                                className={
+                                  b.status === "sobreconfiante" ? "text-warning" : "text-positive"
+                                }
+                              >
+                                ×{b.probMultiplier.toFixed(2)}
+                              </strong>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+
+              {liveCategoryList.length > 0 && (
+                <section className="subpanel">
+                  <div className="subpanel-head">
+                    <div>
+                      <h3>Aprendizagem por categoria Live</h3>
+                      <p>Ajusta automaticamente a pontuação e probabilidade de cada categoria.</p>
+                    </div>
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Categoria Live</th>
+                          <th className="num-col">V / Total</th>
+                          <th className="num-col">Brier</th>
+                          <th className="num-col">Ajuste score</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {liveCategoryList.map((c) => (
+                          <tr key={c.category}>
+                            <td>
+                              <strong>{c.category}</strong>
+                            </td>
+                            <td className="mono-num num-col">
+                              {c.wins}/{c.resolved} ({pct(c.actualHitRate)})
+                            </td>
+                            <td className="mono-num num-col">{c.brier.toFixed(3)}</td>
+                            <td className="mono-num num-col">
+                              <strong
+                                className={
+                                  c.scoreAdjustment < 0
+                                    ? "text-negative"
+                                    : c.scoreAdjustment > 0
+                                      ? "text-positive"
+                                      : ""
+                                }
+                              >
+                                {c.scoreAdjustment > 0 ? `+${c.scoreAdjustment}` : c.scoreAdjustment}{" "}
+                                pts
+                              </strong>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 

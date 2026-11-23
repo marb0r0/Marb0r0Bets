@@ -1,0 +1,171 @@
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Calculator } from "lucide-react";
+import type { LiveMatchStudy } from "../lib/agent-engine";
+import { loadBankroll } from "../lib/bankroll";
+import type { MatchView } from "../lib/football";
+import { pct } from "../types";
+
+const euro = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
+
+type Props = {
+  match: MatchView;
+  study: LiveMatchStudy;
+  reliabilityScore: number;
+  compact?: boolean;
+};
+
+export default function LiveValueCalculator({
+  match,
+  study,
+  reliabilityScore,
+  compact = false,
+}: Props) {
+  const options = study.topOpportunities;
+  const [selectedId, setSelectedId] = useState<string>(() => options[0]?.id ?? "");
+  const [oddInput, setOddInput] = useState<string>("");
+
+  useEffect(() => {
+    if (!options.length) {
+      setSelectedId("");
+      return;
+    }
+    if (!options.some((o) => o.id === selectedId)) {
+      setSelectedId(options[0].id);
+    }
+  }, [options, selectedId]);
+
+  const activeOpp = useMemo(
+    () => options.find((o) => o.id === selectedId) ?? study.bestPick ?? options[0] ?? null,
+    [options, selectedId, study.bestPick]
+  );
+
+  const bankrollAmount = useMemo(() => {
+    if (typeof window === "undefined") return 1000;
+    try {
+      return loadBankroll(window.localStorage).bankroll;
+    } catch {
+      return 1000;
+    }
+  }, [match.id, study.status]);
+
+  const parsedOdd = Number(oddInput.replace(",", "."));
+  const validOdd = Number.isFinite(parsedOdd) && parsedOdd > 1.01 && parsedOdd <= 100;
+
+  const metrics = useMemo(() => {
+    if (!activeOpp || !validOdd) return null;
+    const modelProb = activeOpp.probability;
+    const impliedProb = 1 / parsedOdd;
+    const edgePp = (modelProb - impliedProb) * 100;
+    const ev = modelProb * parsedOdd - 1;
+    const b = parsedOdd - 1;
+    const fullKelly = b > 0 ? Math.max(0, (modelProb * b - (1 - modelProb)) / b) : 0;
+    // Penalizes ¼-Kelly proportionally when live telemetry reliability is below 85/100
+    const reliabilityScale = Math.min(1, Math.max(0.25, reliabilityScore / 85));
+    const quarterKelly = Math.min(0.05, fullKelly * 0.25 * reliabilityScale);
+    const suggestedStake = Number((bankrollAmount * quarterKelly).toFixed(2));
+    const blocked = study.status === "bloqueado" || reliabilityScore < 50;
+    const hasValue = !blocked && ev > 0.015 && edgePp >= 1.5;
+
+    return {
+      modelProb,
+      impliedProb,
+      edgePp,
+      ev,
+      quarterKelly,
+      suggestedStake,
+      blocked,
+      hasValue,
+      fairOdds: activeOpp.fairOdds ?? Number((1 / Math.max(0.02, modelProb)).toFixed(2)),
+    };
+  }, [activeOpp, validOdd, parsedOdd, reliabilityScore, bankrollAmount, study.status]);
+
+  if (!activeOpp) return null;
+
+  return (
+    <div className={compact ? "live-calc-box is-compact" : "live-calc-box"}>
+      <div className="live-calc-head">
+        <span className="live-calc-title">
+          <Calculator size={13} />
+          Calculadora +EV &amp; ¼-Kelly Live
+        </span>
+        <span className="muted-inline mono-num">
+          Banca: {euro.format(bankrollAmount)} · Justa @{activeOpp.fairOdds?.toFixed(2) ?? "—"}
+        </span>
+      </div>
+
+      <div className="live-calc-controls">
+        {options.length > 1 ? (
+          <select
+            aria-label={`Mercado live para ${match.home} vs ${match.away}`}
+            value={activeOpp.id}
+            onChange={(e) => setSelectedId(e.target.value)}
+          >
+            {options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {o.market} ({pct(o.probability)} · @{o.fairOdds?.toFixed(2) ?? "—"})
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="live-calc-market-label mono-num">
+            {activeOpp.market} ({pct(activeOpp.probability)})
+          </span>
+        )}
+
+        <label className="live-calc-odd-field">
+          <span>Odd casa</span>
+          <input
+            type="number"
+            inputMode="decimal"
+            step="0.01"
+            min="1.02"
+            max="100"
+            placeholder={activeOpp.fairOdds ? (activeOpp.fairOdds * 1.05).toFixed(2) : "1.95"}
+            value={oddInput}
+            onChange={(e) => setOddInput(e.target.value)}
+            aria-label="Odd externa da casa de apostas"
+          />
+        </label>
+      </div>
+
+      {metrics ? (
+        <div className="live-calc-result">
+          <div className="live-calc-metrics mono-num">
+            <span>
+              Implícita: <b>{pct(metrics.impliedProb)}</b>
+            </span>
+            <span className={metrics.edgePp > 0 ? "text-positive" : "text-warning"}>
+              Edge: <b>{metrics.edgePp >= 0 ? "+" : ""}{metrics.edgePp.toFixed(1)} p.p.</b>
+            </span>
+            <span className={metrics.ev > 0 ? "text-positive" : "text-warning"}>
+              EV: <b>{metrics.ev >= 0 ? "+" : ""}{(metrics.ev * 100).toFixed(1)}%</b>
+            </span>
+            <span>
+              ¼-Kelly aj.: <b>{(metrics.quarterKelly * 100).toFixed(2)}%</b>
+            </span>
+            <span className={metrics.hasValue ? "text-positive" : undefined}>
+              Stake: <b>{metrics.hasValue ? euro.format(metrics.suggestedStake) : "0,00 €"}</b>
+            </span>
+          </div>
+          {metrics.blocked ? (
+            <p className="text-warning live-calc-warn">
+              <AlertTriangle size={12} /> Sem telemetria ou integridade suficiente ({reliabilityScore}/100) — entrada desaconselhada mesmo com odd alta.
+            </p>
+          ) : metrics.ev <= 0 ? (
+            <p className="text-warning live-calc-warn">
+              <AlertTriangle size={12} /> Sem valor esperado positivo (odd oferecida abaixo da justa @{metrics.fairOdds.toFixed(2)}).
+            </p>
+          ) : !metrics.hasValue ? (
+            <p className="muted-inline">
+              Margem curta (&lt;1,5% EV) para o risco live atual; requer odd superior para compensar latência.
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <p className="muted-inline">
+          Introduz a odd decimal atual da tua casa de apostas para validar +EV e stake ajustada à fiabilidade.
+        </p>
+      )}
+    </div>
+  );
+}

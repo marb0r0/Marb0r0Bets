@@ -869,7 +869,8 @@ export function computeOptimalTimingByLeague(
 
 export function decorrelateAgentVotes(
   votes: AgentConsensusVote[],
-  familyWeights?: Record<string, number>
+  familyWeights?: Record<string, number>,
+  agentWeights?: Record<string, number>
 ): {
   weightedConsensusPct: number;
   effectiveDecisiveWeight: number;
@@ -910,9 +911,14 @@ export function decorrelateAgentVotes(
     const clusterSize = familyCounts.get(fKey) ?? 1;
     const decorrelation = 1 / Math.sqrt(clusterSize);
     const brierRel = familyWeights?.[fKey] ?? 1.0;
+    const agentRel = v.id && agentWeights?.[v.id] !== undefined ? agentWeights[v.id] : 1.0;
     const rawConf = Number.isFinite(v.confidence) ? v.confidence : 0.6;
     const convictionScale = 0.72 + 0.38 * clamp(rawConf, 0.35, 1.0);
-    const w = decorrelation * clamp(brierRel, 0.45, 1.5) * convictionScale;
+    const w =
+      decorrelation *
+      clamp(brierRel, 0.45, 1.5) *
+      clamp(agentRel, 0.45, 1.5) *
+      convictionScale;
     sideScores[v.vote as "1" | "X" | "2"] += w;
     totalWeight += w;
   }

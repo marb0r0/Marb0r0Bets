@@ -22,6 +22,26 @@ export type MultiSportOdds = {
   overround: number | null;
 };
 
+export type MultiSportLiveOpportunity = {
+  market: string;
+  selection: string;
+  basisLabel: string;
+  leaningProb: number | null;
+  fairOdds: number | null;
+  score: number;
+  note: string;
+};
+
+export type MultiSportLiveStudy = {
+  sportLabel: string;
+  stateSummary: string;
+  paceLabel: "Acelerado" | "Equilibrado" | "Travado";
+  projectedTotal: number | null;
+  bestPick: MultiSportLiveOpportunity | null;
+  topOpportunities: MultiSportLiveOpportunity[];
+  validationStatus: "unvalidated";
+};
+
 export type MultiSportAnalysis = {
   reliabilityScore: number;
   favorite: string | null;
@@ -36,6 +56,7 @@ export type MultiSportAnalysis = {
   paceNote: string;
   basis: string;
   markovSets?: { setHome: number; setAway: number; expectedSets: number } | null;
+  liveStudy?: MultiSportLiveStudy | null;
   validationStatus: "unvalidated";
   recommendationStatus: "blocked_unvalidated" | "insufficient_data";
 };
@@ -469,6 +490,8 @@ export function evaluateMultiSportEvent(
     }
   }
 
+  const liveStudy = buildMultiSportLiveStudy(event, modelProbHome, markovSets);
+
   return {
     reliabilityScore,
     favorite,
@@ -483,8 +506,237 @@ export function evaluateMultiSportEvent(
     paceNote,
     basis,
     markovSets,
+    liveStudy,
     validationStatus: "unvalidated",
     recommendationStatus: modelProbHome !== null && hasOdds ? "blocked_unvalidated" : "insufficient_data",
+  };
+}
+
+function parseMultiSportElapsedFraction(event: MultiSportEvent): number | null {
+  const detail = event.detail ?? "";
+  const linesCount = event.linescores?.home.length ?? 0;
+
+  if (event.sport === "basketball") {
+    const isCollege = /ncaa/i.test(event.competition);
+    if (/\b(?:HT|Halftime|Intervalo)\b/i.test(detail)) return 0.5;
+    const qMatch = detail.match(/Q([1-4])\s+(\d{1,2}):(\d{2})/i);
+    if (qMatch) {
+      const q = Number(qMatch[1]);
+      const qLen = event.competition === "WNBA" ? 10 : 12;
+      const rem = Number(qMatch[2]) + Number(qMatch[3]) / 60;
+      const elapsedMin = Math.max(1, (q - 1) * qLen + Math.max(0, qLen - rem));
+      return Math.min(0.97, Math.max(0.08, elapsedMin / (qLen * 4)));
+    }
+    const halfMatch = detail.match(/(1st|2nd)\s+(\d{1,2}):(\d{2})/i);
+    if (halfMatch || isCollege) {
+      const h = halfMatch?.[1]?.toLowerCase() === "2nd" ? 2 : 1;
+      if (halfMatch) {
+        const rem = Number(halfMatch[2]) + Number(halfMatch[3]) / 60;
+        const elapsedMin = Math.max(1, (h - 1) * 20 + Math.max(0, 20 - rem));
+        return Math.min(0.97, Math.max(0.08, elapsedMin / 40));
+      }
+    }
+    if (linesCount > 0) {
+      const totalPeriods = isCollege ? 2 : 4;
+      return Math.min(0.95, Math.max(0.15, (linesCount - 0.35) / totalPeriods));
+    }
+    return null;
+  }
+
+  if (event.sport === "hockey" || event.sport === "american-football") {
+    const periodsTotal = event.sport === "hockey" ? 3 : 4;
+    const perMin = event.sport === "hockey" ? 20 : 15;
+    const pMatch = detail.match(/(?:Q|P)?([1-4])(?:st|nd|rd|th)?\s+(\d{1,2}):(\d{2})/i);
+    if (pMatch) {
+      const p = Number(pMatch[1]);
+      const rem = Number(pMatch[2]) + Number(pMatch[3]) / 60;
+      const elapsedMin = Math.max(1, (p - 1) * perMin + Math.max(0, perMin - rem));
+      return Math.min(0.97, Math.max(0.08, elapsedMin / (periodsTotal * perMin)));
+    }
+    if (linesCount > 0) {
+      return Math.min(0.95, Math.max(0.16, (linesCount - 0.35) / periodsTotal));
+    }
+    return null;
+  }
+
+  if (event.sport === "handball" || event.sport === "futsal") {
+    if (/\b(?:HT|Intervalo|Halftime)\b/i.test(detail)) return 0.5;
+    if (/2nd|2\.ª|2ª/i.test(detail)) return 0.7;
+    if (/1st|1\.ª|1ª/i.test(detail)) return 0.3;
+    return linesCount >= 2 ? 0.72 : linesCount === 1 ? 0.35 : 0.5;
+  }
+
+  if (event.sport === "baseball" && linesCount > 0) {
+    return Math.min(0.96, Math.max(0.11, (linesCount - 0.35) / 9));
+  }
+
+  return null;
+}
+
+function buildMultiSportLiveStudy(
+  event: MultiSportEvent,
+  baseProbHome: number | null,
+  markovSets: MultiSportAnalysis["markovSets"]
+): MultiSportLiveStudy | null {
+  if (event.phase !== "in") return null;
+
+  const hScoreNum = Number(event.homeScore);
+  const aScoreNum = Number(event.awayScore);
+  const sumArr = (arr: string[]) =>
+    arr.reduce((s, v) => s + (Number.isFinite(Number(v)) ? Number(v) : 0), 0);
+  const hNow = Number.isFinite(hScoreNum)
+    ? hScoreNum
+    : event.linescores
+      ? sumArr(event.linescores.home)
+      : 0;
+  const aNow = Number.isFinite(aScoreNum)
+    ? aScoreNum
+    : event.linescores
+      ? sumArr(event.linescores.away)
+      : 0;
+
+  const sportNames: Record<OtherSport, string> = {
+    basketball: "Basquetebol",
+    tennis: "Ténis",
+    hockey: "Hóquei no Gelo",
+    baseball: "Basebol",
+    "american-football": "Futebol Americano",
+    mma: "MMA",
+    handball: "Andebol",
+    futsal: "Futsal",
+    cs2: "CS2",
+  };
+
+  if (event.sport === "tennis") {
+    const hSets = (event.linescores?.home ?? []).map((x) => Number(x)).filter(Number.isFinite);
+    const aSets = (event.linescores?.away ?? []).map((x) => Number(x)).filter(Number.isFinite);
+    let homeSetsWon = 0;
+    let awaySetsWon = 0;
+    for (let i = 0; i < Math.min(hSets.length, aSets.length) - 1; i++) {
+      if (hSets[i] > aSets[i]) homeSetsWon++;
+      else if (aSets[i] > hSets[i]) awaySetsWon++;
+    }
+    const curIdx = Math.max(0, Math.min(hSets.length, aSets.length) - 1);
+    const curH = hSets[curIdx] ?? 0;
+    const curA = aSets[curIdx] ?? 0;
+    const setProbHome = markovSets?.setHome ?? baseProbHome ?? 0.5;
+    const pHomeMatch =
+      homeSetsWon === 1 && awaySetsWon === 0
+        ? Math.min(0.92, setProbHome + (1 - setProbHome) * setProbHome * 0.95)
+        : awaySetsWon === 1 && homeSetsWon === 0
+          ? Math.max(0.08, setProbHome * setProbHome)
+          : Math.min(0.9, Math.max(0.1, setProbHome + (curH - curA) * 0.045));
+    const winnerHome = pHomeMatch >= 0.5;
+    const winnerProb = Number((winnerHome ? pHomeMatch : 1 - pHomeMatch).toFixed(4));
+    const over25SetsProb =
+      homeSetsWon === 1 && awaySetsWon === 1
+        ? 0.99
+        : Number(
+            Math.max(
+              0.22,
+              Math.min(0.76, 1 - setProbHome * setProbHome - (1 - setProbHome) * (1 - setProbHome) + 0.08)
+            ).toFixed(4)
+          );
+    const ops: MultiSportLiveOpportunity[] = [
+      {
+        market: winnerHome ? `Vencedor: ${event.home}` : `Vencedor: ${event.away}`,
+        selection: winnerHome ? event.home : event.away,
+        basisLabel: "Markov + Sets",
+        leaningProb: winnerProb,
+        fairOdds: Number((1 / Math.max(0.05, winnerProb)).toFixed(2)),
+        score: Math.round(58 + Math.abs(pHomeMatch - 0.5) * 65),
+        note: `Sets ganhos ${homeSetsWon}–${awaySetsWon} · parcial atual ${curH}–${curA} (${event.detail}).`,
+      },
+    ];
+    if (homeSetsWon + awaySetsWon < 2) {
+      ops.push({
+        market: over25SetsProb >= 0.5 ? "Mais de 2,5 sets" : "Menos de 2,5 sets",
+        selection: over25SetsProb >= 0.5 ? "Encontro vai a 3.º set" : "Decisão em 2 sets diretos",
+        basisLabel: "Equilíbrio Markov",
+        leaningProb: over25SetsProb >= 0.5 ? over25SetsProb : Number((1 - over25SetsProb).toFixed(4)),
+        fairOdds: Number((1 / Math.max(0.05, over25SetsProb >= 0.5 ? over25SetsProb : 1 - over25SetsProb)).toFixed(2)),
+        score: Math.round(55 + Math.abs(over25SetsProb - 0.5) * 50),
+        note: `${markovSets ? `${markovSets.expectedSets.toFixed(2)} sets esperados` : "Parcial equilibrado"} com pressão no set ${curIdx + 1}.`,
+      });
+    }
+    return {
+      sportLabel: "Ténis",
+      stateSummary: `Sets ${homeSetsWon}–${awaySetsWon} · Set atual ${curH}–${curA}`,
+      paceLabel: Math.abs(curH - curA) <= 1 ? "Equilibrado" : "Acelerado",
+      projectedTotal: null,
+      bestPick: ops[0] ?? null,
+      topOpportunities: ops,
+      validationStatus: "unvalidated",
+    };
+  }
+
+  const elapsed = parseMultiSportElapsedFraction(event);
+  const totalNow = hNow + aNow;
+  const lineOu = event.odds?.overUnder ?? null;
+  let projectedTotal: number | null = null;
+  if (elapsed !== null && elapsed > 0.08 && totalNow >= 0) {
+    const rawProj = totalNow / elapsed;
+    projectedTotal =
+      lineOu !== null
+        ? Number((elapsed * rawProj + (1 - elapsed) * (rawProj * 0.55 + lineOu * 0.45)).toFixed(1))
+        : Number(rawProj.toFixed(1));
+  }
+
+  const paceRatio = projectedTotal !== null && lineOu ? projectedTotal / lineOu : 1;
+  const paceLabel: MultiSportLiveStudy["paceLabel"] =
+    paceRatio >= 1.05 ? "Acelerado" : paceRatio <= 0.95 ? "Travado" : "Equilibrado";
+
+  const ops: MultiSportLiveOpportunity[] = [];
+  if (projectedTotal !== null && lineOu !== null) {
+    const diff = projectedTotal - lineOu;
+    const isOver = diff >= 0;
+    const scale = event.sport === "basketball" ? 18 : event.sport === "hockey" || event.sport === "futsal" ? 1.8 : 7;
+    const prob = Number(Math.min(0.84, Math.max(0.51, 0.5 + (Math.abs(diff) / scale) * 0.34)).toFixed(4));
+    ops.push({
+      market: isOver ? `Over ${lineOu}` : `Under ${lineOu}`,
+      selection: isOver ? `Mais de ${lineOu} pontos/golos` : `Menos de ${lineOu} pontos/golos`,
+      basisLabel: "Ritmo em direto vs O/U",
+      leaningProb: prob,
+      fairOdds: Number((1 / prob).toFixed(2)),
+      score: Math.min(92, Math.round(54 + (Math.abs(diff) / scale) * 38 + (elapsed ?? 0.3) * 14)),
+      note: `Total atual ${totalNow} (${Math.round((elapsed ?? 0.5) * 100)}% decorrido) projeta ~${projectedTotal} vs linha ${lineOu}.`,
+    });
+  }
+
+  const margin = hNow - aNow;
+  const baseH = baseProbHome ?? event.odds?.fairHome ?? 0.5;
+  const marginScale =
+    event.sport === "basketball" ? 18 : event.sport === "american-football" ? 14 : event.sport === "handball" ? 6 : 2.8;
+  const liveWinHome = Math.min(
+    0.92,
+    Math.max(0.08, 0.5 + (baseH - 0.5) * (1 - (elapsed ?? 0.4) * 0.7) + (margin / marginScale) * (0.25 + (elapsed ?? 0.4) * 0.35))
+  );
+  const homeLeads = liveWinHome >= 0.5;
+  const mlProb = Number((homeLeads ? liveWinHome : 1 - liveWinHome).toFixed(4));
+  if (mlProb >= 0.52 && mlProb <= 0.88) {
+    ops.push({
+      market: homeLeads ? `Moneyline Casa (${event.home})` : `Moneyline Fora (${event.away})`,
+      selection: homeLeads ? `Vitória ${event.home}` : `Vitória ${event.away}`,
+      basisLabel: "Diferencial + Prior",
+      leaningProb: mlProb,
+      fairOdds: Number((1 / mlProb).toFixed(2)),
+      score: Math.min(90, Math.round(52 + (mlProb - 0.5) * 85)),
+      note: `Parcial ${hNow}–${aNow} (${event.detail}) sustenta tendência para ${homeLeads ? event.home : event.away}.`,
+    });
+  }
+
+  ops.sort((a, b) => b.score - a.score);
+  return {
+    sportLabel: sportNames[event.sport] ?? event.sport,
+    stateSummary:
+      projectedTotal !== null
+        ? `Placar ${hNow}–${aNow} · Ritmo projeta ${projectedTotal}${lineOu ? ` vs O/U ${lineOu}` : ""}`
+        : `Placar ${hNow}–${aNow} · ${event.detail}`,
+    paceLabel,
+    projectedTotal,
+    bestPick: ops[0] ?? null,
+    topOpportunities: ops,
+    validationStatus: "unvalidated",
   };
 }
 

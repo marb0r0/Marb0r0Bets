@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildPhaseOperationalBoard,
+  rankTopLiveOpportunities,
   runLiveMatchAgents,
   runMatchAgents,
 } from "./agent-engine.ts";
@@ -319,5 +320,66 @@ test("liveStudy tailors best multi-market pick per game and excludes settled Ove
   const cats=study01.topOpportunities.map((o)=>o.category);
   assert.ok(cats.length===new Set(cats).size||study01.topOpportunities.length>=3);
 });
+
+test("live recent-window momentum, context integration, degraded penalty, and global live ranking",()=>{
+  const liveDom:any={
+    ...base,id:"live-mom",phase:"in",detail:"62'",homeScore:0,awayScore:0,
+    homeXg:1.5,awayXg:1.0,kickoff:"2025-01-01T15:00:00Z",
+  };
+  const detailNow={
+    statistics:[
+      {name:"Expected Goals",home:"1.45",away:"0.30",category:"Golos esperados (xG)"},
+      {name:"Shots on Target",home:"6",away:"1",category:"Remates"},
+      {name:"Total Shots",home:"14",away:"4",category:"Remates"},
+      {name:"Corner Kicks",home:"7",away:"2",category:"Cantos"},
+    ],
+    timeline:[],
+    lineups:{home:null,away:null},
+    status:"available" as const,
+    updatedAt:"2025-01-01T16:02:00Z",
+  };
+  const prevSnap={
+    capturedAt:"2025-01-01T15:50:00Z",
+    minute:50,
+    liveXg:{home:0.55,away:0.25},
+    shotsOnTarget:{home:2,away:1},
+    totalShots:{home:6,away:3},
+    corners:{home:3,away:2},
+  };
+  const richCtx={
+    eventId:"live-mom",leagueId:"por.1",fetchedAt:"2025-01-01T14:00:00Z",
+    standings:{homeRank:1,homePoints:45,homePlayed:18,homeDiff:"+28",awayRank:14,awayPoints:15,awayPlayed:18,awayDiff:"-16"},
+    lastFive:null,lineMovement:null,
+    availability:{homeRosterCount:20,awayRosterCount:19,homeInjuries:0,awayInjuries:3,injuryNames:["Sub 1 (Out)"]},
+    seasonStats:null,
+  };
+
+  const boosted=runLiveMatchAgents(liveDom,detailNow,richCtx,undefined,{previousTelemetry:prevSnap});
+  assert.equal(boosted.forecast?.recentMomentum?.dominantSide,"home");
+  assert.equal(boosted.forecast?.recentMomentum?.paceShift,"acelerou");
+  assert.ok(boosted.liveStudy?.keyDrivers.some((d)=>d.includes("Tabela oficial")||d.includes("Baixas")));
+  assert.ok(boosted.liveStudy?.bestPick);
+
+  const bestCat=boosted.liveStudy!.bestPick!.category;
+  const penalized=runLiveMatchAgents(liveDom,detailNow,richCtx,undefined,{
+    previousTelemetry:prevSnap,
+    degradedLiveCategories:[bestCat],
+  });
+  const matchedBefore=boosted.liveStudy!.topOpportunities.find((o)=>o.category===bestCat);
+  const matchedAfter=penalized.liveStudy!.topOpportunities.find((o)=>o.category===bestCat);
+  if(matchedBefore&&matchedAfter){
+    assert.ok(matchedAfter.studyScore<matchedBefore.studyScore);
+  }
+
+  const ranked=rankTopLiveOpportunities([base,liveDom],{[liveDom.id]:detailNow},{[liveDom.id]:richCtx},{
+    previousTelemetryByMatch:{[liveDom.id]:prevSnap},
+    minReliability:50,
+    limit:5,
+  });
+  assert.equal(ranked.length,1);
+  assert.equal(ranked[0].match.id,"live-mom");
+  assert.ok(ranked[0].compositeRankScore>50);
+});
+
 
 

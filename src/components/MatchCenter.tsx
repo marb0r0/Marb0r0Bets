@@ -3,6 +3,7 @@ import { ChevronDown, Crosshair, Database, RefreshCw, Search, ShieldCheck, Users
 import {
   loadMatchDetails,
   type LineupPlayer,
+  type LiveTelemetrySnapshot,
   type MatchDetail,
   type MatchTimelineEvent,
   type MatchTimelineEventType,
@@ -10,12 +11,14 @@ import {
   type TeamLineup,
 } from "../lib/football";
 import {
+  rankTopLiveOpportunities,
   runAgentsForBoard,
   runLiveMatchAgents,
   runMatchAgents,
   type MatchAgentContext,
   type MatchAgentReport,
 } from "../lib/agent-engine";
+import LiveValueCalculator from "./LiveValueCalculator";
 import { findBestEligiblePick, pct, type SlipPick } from "../types";
 
 type MatchCenterProps = {
@@ -27,6 +30,8 @@ type MatchCenterProps = {
   refresh: () => void;
   agentContexts?: Record<string, MatchAgentContext | null>;
   liveDetails?: Record<string, MatchDetail>;
+  livePrevTelemetry?: Record<string, LiveTelemetrySnapshot>;
+  degradedLiveCategories?: string[];
   slip: SlipPick[];
   togglePick: (pick: SlipPick) => void;
   searchQuery: string;
@@ -64,6 +69,8 @@ export default function MatchCenter({
   refresh,
   agentContexts,
   liveDetails,
+  livePrevTelemetry,
+  degradedLiveCategories,
   slip,
   togglePick,
   searchQuery,
@@ -117,6 +124,19 @@ export default function MatchCenter({
     post: matches.filter((m) => m.phase === "post").length,
   };
 
+  const topLiveRanked = useMemo(
+    () =>
+      counts.in > 0
+        ? rankTopLiveOpportunities(matches, liveDetails ?? {}, agentContexts ?? {}, {
+            previousTelemetryByMatch: livePrevTelemetry,
+            degradedLiveCategories,
+            minReliability: 52,
+            limit: 3,
+          })
+        : [],
+    [counts.in, matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories]
+  );
+
   return (
     <section className="panel">
       <div className="panel-head">
@@ -124,7 +144,7 @@ export default function MatchCenter({
           <span className="eyebrow">Live · Calendário · Probabilidades</span>
           <h2>Jogos e mercados</h2>
           <p>
-            Filtra por estado, competição ou consenso &gt;75% dos agentes. Nos jogos em direto vê o 11 inicial, cartões, substituições e projeção Poisson atualizada.
+            Filtra por estado, competição ou consenso &gt;75% dos agentes. Nos jogos em direto vê o 11 inicial, cartões, substituições, ritmo recente e calculadora +EV live.
           </p>
         </div>
         <div className="toolbar-actions">
@@ -135,6 +155,28 @@ export default function MatchCenter({
           </button>
         </div>
       </div>
+
+      {topLiveRanked.length > 0 && (phase === "all" || phase === "in") && (
+        <div className="subpanel-box" style={{ marginBottom: 12 }}>
+          <div className="clean-card-head">
+            <span className="eyebrow">Destaques Live Agora</span>
+            <span className="muted-inline mono-num">Top {topLiveRanked.length} por Score Estudo &amp; Telemetria</span>
+          </div>
+          <div className="card-meta-line">
+            {topLiveRanked.map((item, idx) => (
+              <button
+                key={`mc-top-${item.match.id}`}
+                type="button"
+                className="ghost-btn mono-num"
+                onClick={() => onInspectMatch?.(item.match.id)}
+              >
+                #{idx + 1} {item.match.home} vs {item.match.away}:{" "}
+                <b>{item.bestPick.market}</b> ({pct(item.bestPick.probability)} · {item.bestPick.studyScore}/100)
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="filter-bar">
         <div className="segmented-tabs" role="tablist" aria-label="Estado dos jogos">
@@ -232,6 +274,8 @@ export default function MatchCenter({
               highlightedTeam={highlightedTeams[m.id]}
               context={agentContexts?.[m.id] ?? null}
               externalDetail={liveDetails?.[m.id] ?? null}
+              previousTelemetry={livePrevTelemetry?.[m.id] ?? null}
+              degradedLiveCategories={degradedLiveCategories}
               precomputedReport={preReportById.get(m.id) ?? null}
               onInspectMatch={onInspectMatch}
             />
@@ -344,6 +388,8 @@ export function MatchCard({
   highlightedTeam,
   context = null,
   externalDetail = null,
+  previousTelemetry = null,
+  degradedLiveCategories,
   precomputedReport = null,
   onInspectMatch,
 }: {
@@ -353,6 +399,8 @@ export function MatchCard({
   highlightedTeam?: string;
   context?: MatchAgentContext | null;
   externalDetail?: MatchDetail | null;
+  previousTelemetry?: LiveTelemetrySnapshot | null;
+  degradedLiveCategories?: string[];
   precomputedReport?: MatchAgentReport | null;
   onInspectMatch?: (matchId: string) => void;
 }) {
@@ -373,8 +421,14 @@ export function MatchCard({
 
   const topMarket = findBestEligiblePick(m);
   const liveReport = useMemo(
-    () => (m.phase === "in" ? runLiveMatchAgents(m, activeDetail, context) : null),
-    [m, activeDetail, context]
+    () =>
+      m.phase === "in"
+        ? runLiveMatchAgents(m, activeDetail, context, undefined, {
+            previousTelemetry: previousTelemetry ?? null,
+            degradedLiveCategories,
+          })
+        : null,
+    [m, activeDetail, context, previousTelemetry, degradedLiveCategories]
   );
   const liveForecast = liveReport?.forecast ?? null;
   const agentReport = useMemo(
@@ -800,6 +854,15 @@ export function MatchCard({
                   ) : (
                     <p className="text-warning">{liveReport.liveStudy.blockedReason ?? liveReport.liveStudy.studySummary}</p>
                   )}
+                </div>
+              )}
+              {liveReport.liveStudy && liveReport.liveStudy.topOpportunities.length > 0 && (
+                <div style={{ marginTop: 10, marginBottom: 10 }}>
+                  <LiveValueCalculator
+                    match={m}
+                    study={liveReport.liveStudy}
+                    reliabilityScore={liveReport.reliabilityScore}
+                  />
                 </div>
               )}
               <div className="reliability-pillars mono-num" style={{ marginBottom: 10 }}>

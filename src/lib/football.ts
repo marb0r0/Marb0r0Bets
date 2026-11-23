@@ -221,6 +221,28 @@ export function isFullTimeMarketSettled(
   }
 }
 
+export type LiveTelemetrySnapshot = {
+  capturedAt: string;
+  minute: number;
+  liveXg: { home: number; away: number } | null;
+  shotsOnTarget: { home: number; away: number } | null;
+  totalShots: { home: number; away: number } | null;
+  corners: { home: number; away: number } | null;
+};
+
+export type LiveRecentMomentum = {
+  windowMinutes: number;
+  deltaHomeShots: number;
+  deltaAwayShots: number;
+  deltaHomeCorners: number;
+  deltaAwayCorners: number;
+  deltaHomeXg: number | null;
+  deltaAwayXg: number | null;
+  dominantSide: "home" | "away" | "balanced";
+  paceShift: "acelerou" | "travou" | "estável";
+  summary: string;
+};
+
 export type LiveForecast = {
   minute:number; score:{home:number;away:number}; projectedFinal:{home:number;away:number};
   probabilities:{home:number;draw:number;away:number}; markets:MarketProbability[];
@@ -230,6 +252,7 @@ export type LiveForecast = {
   addedMinutesEstimate?:number;
   varFreezeAlert?:boolean;
   momentumNote?:string|null;
+  recentMomentum?:LiveRecentMomentum|null;
   nextGoal?:{home:number;drawNone:number;away:number;fairHomeOdds:number|null;fairAwayOdds:number|null}|null;
   scoreReconciled?:boolean;
   secondYellowRisk?:{home:number;away:number};
@@ -257,18 +280,32 @@ function liveStatPair(statistics:MatchDetail["statistics"]|undefined,pattern:Reg
   const home=parse(item.home),away=parse(item.away);
   return Number.isFinite(home)&&Number.isFinite(away)&&home>=0&&away>=0?{home,away}:null;
 }
+export function extractLiveTelemetrySnapshot(
+  detail: MatchDetail | null | undefined,
+  minute: number,
+  capturedAt = new Date().toISOString()
+): LiveTelemetrySnapshot | null {
+  if (!detail?.statistics?.length || !Number.isFinite(minute)) return null;
+  const liveXg = liveStatPair(detail.statistics, /expected goals|\bxg\b/i);
+  const shotsOnTarget = liveStatPair(detail.statistics, /shots on target|shots on goal|remates enquadrados/i);
+  const totalShots = liveStatPair(detail.statistics, /total shots|remates totais|\bshots\b/i);
+  const corners = liveStatPair(detail.statistics, /corner|canto/i);
+  if (!liveXg && !shotsOnTarget && !totalShots && !corners) return null;
+  return { capturedAt, minute, liveXg, shotsOnTarget, totalShots, corners };
+}
 function classifySubRole(position:string):"att"|"def"|"mid"{
   const pos=position.trim();
   if(/^(?:f|fw|st|cf|lw|rw|ss|w|att|av)/i.test(pos))return "att";
   if(/^(?:d|df|cb|lb|rb|wb|gk|gr|def)/i.test(pos))return "def";
   return "mid";
 }
-/** Uses Bayesian live xG/shots pace, 44%/56% half goal curve, red cards, tactical substitutions, 2nd-yellow risk, game state, stoppage time, VAR freeze & next-goal fair odds. */
+/** Uses Bayesian live xG/shots pace, 44%/56% half goal curve, recent-window delta, red cards, tactical substitutions, 2nd-yellow risk, game state, stoppage time, VAR freeze & next-goal fair odds. */
 export function calculateLiveForecast(
   match:MatchView,
   statistics?:MatchDetail["statistics"],
   timeline?:MatchDetail["timeline"],
-  lineups?:MatchDetail["lineups"]
+  lineups?:MatchDetail["lineups"],
+  previousTelemetry?:LiveTelemetrySnapshot|null
 ):LiveForecast|null {
   const currentHomeScore=match.homeScore,currentAwayScore=match.awayScore;
   if(match.phase!=="in"||currentHomeScore===null||currentAwayScore===null||!Number.isInteger(currentHomeScore)||!Number.isInteger(currentAwayScore)||currentHomeScore<0||currentAwayScore<0)return null;
@@ -420,10 +457,77 @@ export function calculateLiveForecast(
   const halfRef=minute<=45?0:1;
   const addedMinutesEstimate=Math.min(12,Math.max(1,Math.round(1+goalsCount*0.5+subsCount*0.35+varCount*1.5+redCount*1.0+(halfRef?1:0))));
 
-  // #26 Momentum detector (corners + shots on target/total)
+  // #26 Momentum detector (corners + shots on target/total + recent 10-15 min delta)
   const shotsAll=shotsOnTargetPair??totalShotsPair;
   let momentumNote:string|null=null;
-  if(corners||shotsAll){
+  let recentMomentum:LiveRecentMomentum|null=null;
+  if(previousTelemetry&&minute-previousTelemetry.minute>=5&&minute-previousTelemetry.minute<=25){
+    const winMin=minute-previousTelemetry.minute;
+    const prevShots=shotsOnTargetPair&&previousTelemetry.shotsOnTarget
+      ?previousTelemetry.shotsOnTarget
+      :totalShotsPair&&previousTelemetry.totalShots
+        ?previousTelemetry.totalShots
+        :null;
+    const curShots=shotsOnTargetPair&&previousTelemetry.shotsOnTarget
+      ?shotsOnTargetPair
+      :totalShotsPair&&previousTelemetry.totalShots
+        ?totalShotsPair
+        :null;
+    const dHS=curShots&&prevShots?Math.max(0,curShots.home-prevShots.home):0;
+    const dAS=curShots&&prevShots?Math.max(0,curShots.away-prevShots.away):0;
+    const dHC=corners&&previousTelemetry.corners?Math.max(0,corners.home-previousTelemetry.corners.home):0;
+    const dAC=corners&&previousTelemetry.corners?Math.max(0,corners.away-previousTelemetry.corners.away):0;
+    const dHXg=observed&&previousTelemetry.liveXg?Number(Math.max(0,observed.home-previousTelemetry.liveXg.home).toFixed(2)):null;
+    const dAXg=observed&&previousTelemetry.liveXg?Number(Math.max(0,observed.away-previousTelemetry.liveXg.away).toFixed(2)):null;
+
+    const hThreat=dHXg!==null?dHXg:dHS*(shotsOnTargetPair&&previousTelemetry.shotsOnTarget?0.3:0.11)+dHC*0.07;
+    const aThreat=dAXg!==null?dAXg:dAS*(shotsOnTargetPair&&previousTelemetry.shotsOnTarget?0.3:0.11)+dAC*0.07;
+    const scaled15=((hThreat+aThreat)/Math.max(1,winMin))*15;
+    const expected15=Math.max(0.25,(match.homeXg+match.awayXg)*(15/90));
+    const dominantSide:LiveRecentMomentum["dominantSide"]=
+      hThreat-aThreat>=0.24?"home":aThreat-hThreat>=0.24?"away":"balanced";
+    const paceShift:LiveRecentMomentum["paceShift"]=
+      scaled15>=expected15*1.32?"acelerou":scaled15<=expected15*0.58?"travou":"estável";
+
+    if(dominantSide==="home"){
+      homeMultiplier*=1.07;
+      awayMultiplier*=0.97;
+    }else if(dominantSide==="away"){
+      awayMultiplier*=1.07;
+      homeMultiplier*=0.97;
+    }
+    if(paceShift==="acelerou"){
+      homeMultiplier*=1.04;
+      awayMultiplier*=1.04;
+    }else if(paceShift==="travou"){
+      homeMultiplier*=0.94;
+      awayMultiplier*=0.94;
+    }
+
+    const dirLabel=dominantSide==="home"
+      ?`Domínio recente ${match.home}`
+      :dominantSide==="away"
+        ?`Domínio recente ${match.away}`
+        :"Equilíbrio recente";
+    const summary=`Últimos ${winMin}': ${dirLabel} (${dHXg!==null?`ΔxG ${dHXg.toFixed(2)}–${dAXg!.toFixed(2)}`:`rem. ${dHS}–${dAS}`}${corners?` · cantos ${dHC}–${dAC}`:""}) · ritmo ${paceShift}`;
+    recentMomentum={
+      windowMinutes:winMin,
+      deltaHomeShots:dHS,
+      deltaAwayShots:dAS,
+      deltaHomeCorners:dHC,
+      deltaAwayCorners:dAC,
+      deltaHomeXg:dHXg,
+      deltaAwayXg:dAXg,
+      dominantSide,
+      paceShift,
+      summary,
+    };
+    momentumNote=summary;
+    if(dominantSide!=="balanced"||paceShift!=="estável"){
+      liveFactors.push(summary);
+    }
+  }
+  if(!momentumNote&&(corners||shotsAll)){
     const hMom=(corners?.home??0)*0.6+(shotsAll?.home??0);
     const aMom=(corners?.away??0)*0.6+(shotsAll?.away??0);
     if(hMom-aMom>=3)momentumNote=`Pressão casa (${shotsAll?`remates ${shotsAll.home}-${shotsAll.away}`:""}${corners?` · cantos ${corners.home}-${corners.away}`:""})`.trim();
@@ -544,6 +648,7 @@ export function calculateLiveForecast(
     addedMinutesEstimate,
     varFreezeAlert,
     momentumNote,
+    recentMomentum,
     nextGoal,
     scoreReconciled,
     secondYellowRisk:{home:homeBookedActive,away:awayBookedActive},

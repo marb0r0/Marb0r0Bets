@@ -1,0 +1,295 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  applyLearnedCalibration,
+  buildDailyAgentReports,
+  captureLiveAgentPrediction,
+  exportDailyReportsCsv,
+  recomputeAgentLearningState,
+  settleAgentAuditLedger,
+  upsertPreMatchAgentPrediction,
+  type DailyAgentPredictionRecord,
+} from "./agent-learning.ts";
+import { runLiveMatchAgents, runMatchAgents } from "./agent-engine.ts";
+import { computeMarketConsensus, type MatchDetail, type MatchView } from "./football.ts";
+
+const makePreMatch = (id: string, kickoff: string, overrides: Partial<MatchView> = {}): MatchView => ({
+  id,
+  league: "Primeira Liga",
+  leagueId: "por.1",
+  home: "Benfica",
+  away: "Braga",
+  kickoff,
+  phase: "pre",
+  detail: "",
+  homeScore: null,
+  awayScore: null,
+  formHome: "WWWDW",
+  formAway: "WDDWL",
+  model: { home: 0.72, draw: 0.18, away: 0.1, over25: 0.58, btts: 0.48 },
+  modelRaw: { home: 0.72, draw: 0.18, away: 0.1 },
+  markets: [
+    { name: "1", probability: 0.72, group: "Resultado" },
+    { name: "X2", probability: 0.28, group: "Dupla hipótese" },
+  ],
+  homeXg: 1.9,
+  awayXg: 0.85,
+  odds: { home: 1.55, draw: 4.2, away: 6.2 },
+  book: "Book",
+  modelSource: "historical-strength",
+  historicalMatches: 32,
+  historicalHomeMatches: 16,
+  historicalAwayMatches: 16,
+  ...overrides,
+});
+
+test("captures pre-match & live predictions, settles outcomes, and classifies error root causes", () => {
+  let ledger: DailyAgentPredictionRecord[] = [];
+  const pre1 = makePreMatch("m1", "2026-11-22T18:00:00Z");
+  const pre2 = makePreMatch("m2", "2026-11-22T20:00:00Z");
+
+  const c1 = upsertPreMatchAgentPrediction(ledger, {
+    match: pre1,
+    market: "1",
+    selection: "Vitória Benfica",
+    probability: 0.7,
+    rawProbability: 0.72,
+    fairMarketProb: 0.55,
+    odds: 1.55,
+    action: "apostar",
+    reliabilityScore: 76,
+    votes: [
+      { id: "a-good", agent: "Agente Forte", family: "Elo", vote: "1", confidence: 0.74, status: "executed" },
+      { id: "a-bad", agent: "Agente Fraco", family: "Forma", vote: "2", confidence: 0.65, status: "executed" },
+    ],
+  });
+  assert.equal(c1.changed, true);
+  ledger = c1.records;
+
+  // Deduplication check
+  const dup = upsertPreMatchAgentPrediction(ledger, {
+    match: pre1,
+    market: "1",
+    selection: "Vitória Benfica",
+    probability: 0.7,
+    odds: 1.55,
+    action: "apostar",
+    reliabilityScore: 76,
+    votes: [],
+  });
+  assert.equal(dup.changed, false);
+
+  const c2 = upsertPreMatchAgentPrediction(ledger, {
+    match: pre2,
+    market: "1",
+    selection: "Vitória Benfica",
+    probability: 0.68,
+    rawProbability: 0.68,
+    fairMarketProb: 0.54,
+    odds: 1.7,
+    action: "apostar",
+    reliabilityScore: 72,
+    votes: [
+      { id: "a-good", agent: "Agente Forte", family: "Elo", vote: "2", confidence: 0.6, status: "executed" },
+      { id: "a-bad", agent: "Agente Fraco", family: "Forma", vote: "1", confidence: 0.78, status: "executed" },
+    ],
+  });
+  ledger = c2.records;
+
+  const liveMatch: MatchView = {
+    ...makePreMatch("m3", "2026-11-22T15:00:00Z"),
+    phase: "in",
+    detail: "62'",
+    homeScore: 1,
+    awayScore: 1,
+  };
+  const c3 = captureLiveAgentPrediction(ledger, {
+    match: liveMatch,
+    minute: 62,
+    scoreAtForecast: { home: 1, away: 1 },
+    market: "Over 2,5",
+    selection: "Mais de 2,5 golos no jogo",
+    category: "Total de golos",
+    probability: 0.64,
+    fairOdds: 1.56,
+    reliabilityScore: 70,
+    votes: [
+      { id: "live-xg-pace", agent: "Ritmo Ofensivo Live", family: "Ritmo live", vote: "1", confidence: 0.68, status: "executed" },
+    ],
+    contextFlags: { paceLabel: "Aberto", paceRatio: 1.2 },
+  });
+  assert.equal(c3.changed, true);
+  ledger = c3.records;
+
+  const finished: MatchView[] = [
+    { ...pre1, phase: "post", homeScore: 2, awayScore: 0 }, // m1 won ("1")
+    { ...pre2, phase: "post", homeScore: 0, awayScore: 1 }, // m2 lost (actual "2"), red card!
+    { ...liveMatch, phase: "post", homeScore: 1, awayScore: 1 }, // m3 lost Over 2,5
+  ];
+  const details: Record<string, MatchDetail> = {
+    m2: {
+      status: "available",
+      statistics: [],
+      timeline: [
+        { id: "rc-1", clock: "38'", minuteNum: 38, type: "red-card", side: "home", text: "Cartão vermelho" },
+      ],
+      lineups: { home: null, away: null },
+      updatedAt: "2026-11-22T22:00:00Z",
+    },
+  };
+
+  const settled = settleAgentAuditLedger(ledger, finished, details);
+  assert.equal(settled.settledCount, 3);
+
+  const r1 = settled.records.find((r) => r.id === "pre:m1")!;
+  const r2 = settled.records.find((r) => r.id === "pre:m2")!;
+  const r3 = settled.records.find((r) => r.id === "live:m3:45-70'")!;
+
+  assert.equal(r1.status, "won");
+  assert.equal(r2.status, "lost");
+  assert.equal(r2.rootCause, "disciplina_cartao");
+  assert.equal(r3.status, "lost");
+  assert.equal(r3.rootCause, "ritmo_live");
+
+  const daily = buildDailyAgentReports(settled.records);
+  assert.equal(daily.length, 1);
+  assert.equal(daily[0].date, "2026-11-22");
+  assert.equal(daily[0].won, 1);
+  assert.equal(daily[0].lost, 2);
+  assert.equal(daily[0].preWon, 1);
+  assert.equal(daily[0].preLost, 1);
+  assert.equal(daily[0].liveLost, 1);
+  assert.ok(daily[0].simulatedProfitUnits !== null);
+  const csv = exportDailyReportsCsv(daily);
+  assert.ok(csv.includes("Acertado") && csv.includes("Errado"));
+});
+
+test("recomputes learned agent weights, penalizes erratic agents, and feeds back into pre-match & live engines", () => {
+  const history: DailyAgentPredictionRecord[] = [];
+  for (let i = 0; i < 10; i++) {
+    history.push({
+      id: `pre:h-${i}`,
+      date: "2026-11-20",
+      phase: "pre",
+      matchId: `h-${i}`,
+      match: `Equipa A vs Equipa B ${i}`,
+      league: "Liga Teste",
+      leagueId: "test.1",
+      kickoff: "2026-11-20T18:00:00Z",
+      capturedAt: "2026-11-20T12:00:00Z",
+      market: "1",
+      selection: "Vitória Casa",
+      category: "Resultado 1X2",
+      probability: 0.72,
+      rawProbability: 0.72,
+      odds: 1.5,
+      action: "apostar",
+      reliabilityScore: 75,
+      votes: [
+        { id: "evo-elo", agent: "Modelo Elo", family: "Modelo de golos", vote: "2", confidence: 0.75, status: "executed" },
+        { id: "hist-strength", agent: "Força Histórica", family: "Modelo de golos", vote: "1", confidence: 0.85, status: "executed" },
+      ],
+      status: i < 2 ? "won" : "lost", // 2/10 hit rate at 72% prob => heavy overconfidence + hist-strength erred 8/10 while evo-elo hit 8/10
+      actualOutcome: i < 2 ? "1" : "2",
+      finalScore: i < 2 ? { home: 2, away: 1 } : { home: 0, away: 2 },
+      settledAt: "2026-11-20T20:00:00Z",
+    });
+  }
+
+  for (let i = 0; i < 6; i++) {
+    history.push({
+      id: `live:l-${i}:45-70'`,
+      date: "2026-11-21",
+      phase: "live",
+      matchId: `l-${i}`,
+      match: `Live A vs Live B ${i}`,
+      league: "Liga Teste",
+      leagueId: "test.1",
+      kickoff: "2026-11-21T15:00:00Z",
+      capturedAt: "2026-11-21T16:05:00Z",
+      minute: 60,
+      minuteWindow: "45-70'",
+      scoreAtForecast: { home: 1, away: 1 },
+      market: "Over 2,5",
+      selection: "Mais de 2,5 golos",
+      category: "Total de golos",
+      probability: 0.68,
+      fairOdds: 1.47,
+      action: "live_estudo",
+      reliabilityScore: 70,
+      votes: [
+        { id: "live-xg-pace", agent: "Ritmo Live", family: "Ritmo live", vote: "1", confidence: 0.7, status: "executed" },
+      ],
+      status: i === 0 ? "won" : "lost", // 1/6 hit rate on Total de golos
+      actualOutcome: i === 0 ? "1" : "X",
+      finalScore: i === 0 ? { home: 2, away: 1 } : { home: 1, away: 1 },
+      settledAt: "2026-11-21T17:00:00Z",
+    });
+  }
+
+  const state = recomputeAgentLearningState(history, []);
+  const eloStat = state.agentStats["pre:evo-elo"];
+  const histStat = state.agentStats["pre:hist-strength"];
+  assert.ok(eloStat.learnedWeight > 1.05, `expected elo boosted, got ${eloStat.learnedWeight}`);
+  assert.ok(histStat.learnedWeight < 0.85, `expected hist penalized, got ${histStat.learnedWeight}`);
+  assert.equal(histStat.status, "penalizado");
+  assert.equal(eloStat.status, "reforçado");
+
+  const lmBias = state.leagueMarketBias["Liga Teste|1"];
+  assert.equal(lmBias.status, "sobreconfiante");
+  assert.ok(lmBias.probMultiplier < 1.0);
+
+  const liveCatBias = state.liveCategoryBias["Total de golos"];
+  assert.equal(liveCatBias.status, "penalizado");
+  assert.ok(liveCatBias.scoreAdjustment <= -8);
+
+  // Verify applyLearnedCalibration compresses overconfident home probability
+  const cal = applyLearnedCalibration({ home: 0.72, draw: 0.18, away: 0.1 }, "Liga Teste", state);
+  assert.ok(cal.probabilities.home < 0.72);
+  assert.ok(cal.appliedNotes.length >= 1);
+
+  // Verify runMatchAgents keeps rawModelProbabilities pure while applying calibration to probabilities
+  const futureMatch = makePreMatch("f1", "2099-05-01T18:00:00Z", { league: "Liga Teste" });
+  const enrichedFuture = { ...futureMatch, consensus: computeMarketConsensus(futureMatch) };
+  const uncalibrated = runMatchAgents(enrichedFuture, null, null, { learningState: null });
+  const calibrated = runMatchAgents(enrichedFuture, null, null, { learningState: state });
+  assert.deepEqual(calibrated.rawModelProbabilities, uncalibrated.rawModelProbabilities);
+  assert.ok(calibrated.probabilities!.home < uncalibrated.probabilities!.home);
+
+  // Verify penalized live category loses priority or score in runLiveMatchAgents
+  const liveTest: MatchView = {
+    ...makePreMatch("l-next", "2099-05-01T18:00:00Z", { league: "Liga Teste" }),
+    phase: "in",
+    detail: "62'",
+    homeScore: 1,
+    awayScore: 0,
+  };
+  const liveDetailFixture: MatchDetail = {
+    status: "available",
+    statistics: [
+      { name: "Expected Goals", home: "1.55", away: "0.75", category: "Golos esperados (xG)" },
+      { name: "Shots on Target", home: "5", away: "2", category: "Remates" },
+      { name: "Total Shots", home: "11", away: "6", category: "Remates" },
+      { name: "Corner Kicks", home: "6", away: "3", category: "Cantos" },
+      { name: "Possession", home: "58%", away: "42%", category: "Posse de bola" },
+    ],
+    timeline: [],
+    lineups: { home: null, away: null },
+    updatedAt: "2099-05-01T19:05:00Z",
+  };
+  const liveBaseline = runLiveMatchAgents(liveTest, liveDetailFixture, null, undefined, {
+    learningState: null,
+  });
+  const liveAdapted = runLiveMatchAgents(liveTest, liveDetailFixture, null, undefined, {
+    learningState: state,
+  });
+
+  const baseTotalOpp = liveBaseline.liveStudy?.topOpportunities.find((o) => o.category === "Total de golos");
+  const adaptedTotalOpp = liveAdapted.liveStudy?.topOpportunities.find((o) => o.category === "Total de golos");
+  if (baseTotalOpp && adaptedTotalOpp) {
+    assert.ok(adaptedTotalOpp.studyScore < baseTotalOpp.studyScore);
+  } else {
+    // Either downgraded out of topOpportunities or consensus shifted via learned weights
+    assert.ok(liveAdapted.liveStudy !== null);
+  }
+});

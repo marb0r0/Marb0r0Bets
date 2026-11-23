@@ -21,10 +21,13 @@ import {
   applyHistoricalStrengthToMatch,
   buildValueRows,
   collectCompletedMatchesForLedger,
+  extractLiveTelemetrySnapshot,
   loadBoard,
   loadMatchDetails,
+  parseLiveMinute,
   refreshLiveMatches,
   type Board,
+  type LiveTelemetrySnapshot,
   type MatchDetail,
   type MatchView,
 } from "./lib/football";
@@ -37,14 +40,36 @@ import { loadHistoricalResults, mergeHistoricalResults } from "./lib/historical-
 import { bootstrapActiveLeaguesHistory } from "./lib/historical-sync";
 import {
   loadMatchAgentContext,
+  runAgentsForBoard,
+  runLiveMatchAgents,
   type MatchAgentContext,
 } from "./lib/agent-engine";
+import {
+  captureLiveAgentPrediction,
+  loadAgentAuditLedger,
+  loadAgentLearningState,
+  recomputeAgentLearningState,
+  saveAgentAuditLedger,
+  saveAgentLearningState,
+  settleAgentAuditLedger,
+  upsertPreMatchAgentPrediction,
+  type AgentLearningState,
+  type DailyAgentPredictionRecord,
+} from "./lib/agent-learning";
+import {
+  captureLiveSnapshot,
+  loadLiveLedger,
+  saveLiveLedger,
+  settleLiveSnapshots,
+  summarizeLiveLedger,
+  type LiveForecastSnapshot,
+} from "./lib/live-ledger";
 import { autoSettleTipsFromMatches } from "./lib/auto-settle";
 import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import BetPerformance from "./components/BetPerformance";
 import { BetSlipDrawer, BetSlipPanel } from "./components/BetSlipPanel";
 import DecisionScannerConnected from "./components/DecisionScannerConnected";
-import IntelligenceHub from "./components/IntelligenceHub";
+import IntelligenceHub, { type HubTab } from "./components/IntelligenceHub";
 import MatchCenter from "./components/MatchCenter";
 import MatchXRayModal from "./components/MatchXRayModal";
 import OverviewPage from "./components/OverviewPage";
@@ -119,6 +144,7 @@ function readForecasts(): ForecastRecord[] {
 
 export default function App() {
   const [page, setPage] = useState<Page>("Visão geral");
+  const [intelligenceTab, setIntelligenceTab] = useState<HubTab>("decisions");
   const [scannerTab, setScannerTab] = useState<"scanner" | "simulator">("scanner");
   const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -129,6 +155,21 @@ export default function App() {
   const [stake, setStake] = useState(10);
   const [forecastRecords, setForecastRecords] = useState<ForecastRecord[]>(() =>
     typeof window === "undefined" ? [] : readForecasts()
+  );
+  const [liveForecastRecords, setLiveForecastRecords] = useState<LiveForecastSnapshot[]>(() =>
+    typeof window === "undefined" ? [] : loadLiveLedger(window.localStorage)
+  );
+  const [agentAuditRecords, setAgentAuditRecords] = useState<DailyAgentPredictionRecord[]>(() =>
+    typeof window === "undefined" ? [] : loadAgentAuditLedger(window.localStorage)
+  );
+  const [agentLearningState, setAgentLearningState] = useState<AgentLearningState>(() =>
+    typeof window === "undefined"
+      ? recomputeAgentLearningState([], [])
+      : loadAgentLearningState(window.localStorage)
+  );
+  const degradedLiveCategories = useMemo(
+    () => summarizeLiveLedger(liveForecastRecords).degradedCategories,
+    [liveForecastRecords]
   );
 
   const requestSequence = useRef(0);
@@ -155,6 +196,8 @@ export default function App() {
   const [agentBatchBusy, setAgentBatchBusy] = useState(false);
   const [liveDetails, setLiveDetails] = useState<Record<string, MatchDetail>>({});
   const liveDetailsFetchedAtRef = useRef<Record<string, number>>({});
+  const liveTelemetryRingRef = useRef<Record<string, LiveTelemetrySnapshot[]>>({});
+  const [livePrevTelemetry, setLivePrevTelemetry] = useState<Record<string, LiveTelemetrySnapshot>>({});
   const [inspectedMatchId, setInspectedMatchId] = useState<string | null>(null);
   const [closingLines, setClosingLines] = useState<Record<string, ClosingLineItem>>({});
   const syncTimerRef = useRef<number | null>(null);
@@ -173,6 +216,19 @@ export default function App() {
     void hydrateFromServer(window.localStorage).then((res) => {
       if (!active || !res.synced) return;
       if (res.forecastRecords.length) setForecastRecords(res.forecastRecords);
+      if (res.liveForecastRecords.length) setLiveForecastRecords(res.liveForecastRecords);
+      if (res.agentAuditRecords.length) {
+        setAgentAuditRecords(res.agentAuditRecords);
+        const recomputed = recomputeAgentLearningState(
+          res.agentAuditRecords,
+          res.forecastRecords,
+          window.localStorage
+        );
+        saveAgentLearningState(window.localStorage, recomputed);
+        setAgentLearningState(recomputed);
+      } else if (res.agentLearningState.settledCount > 0) {
+        setAgentLearningState(res.agentLearningState);
+      }
       window.dispatchEvent(new CustomEvent("marb0ro:hydrated"));
     });
     void fetchClosingLinesMap().then((map) => {
@@ -336,9 +392,7 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const syncLiveDetails = async (force = false) => {
-      const liveList = liveMatchesRef.current
-        .filter((m) => m.phase === "in")
-        .slice(0, 8);
+      const liveList = liveMatchesRef.current.filter((m) => m.phase === "in");
       if (!liveList.length) return;
       const now = Date.now();
       const due = liveList.filter(
@@ -346,19 +400,55 @@ export default function App() {
       );
       if (!due.length) return;
       for (const m of due) liveDetailsFetchedAtRef.current[m.id] = now;
-      const fetched = await Promise.all(
-        due.map(async (m) => [m.id, await loadMatchDetails(m.leagueId, m.id, "in")] as const)
-      );
+
+      const fetched: Array<readonly [MatchView, MatchDetail]> = [];
+      for (let i = 0; i < due.length; i += 5) {
+        if (cancelled) return;
+        const chunk = due.slice(i, i + 5);
+        const batch = await Promise.all(
+          chunk.map(async (m) => [m, await loadMatchDetails(m.leagueId, m.id, "in")] as const)
+        );
+        fetched.push(...batch);
+      }
       if (cancelled) return;
+
+      const prevTelemetryUpdates: Record<string, LiveTelemetrySnapshot> = {};
       setLiveDetails((prev) => {
         const next = { ...prev };
-        for (const [id, det] of fetched) {
-          if (det.status !== "unavailable" || !next[id]) {
-            next[id] = det;
+        for (const [matchItem, det] of fetched) {
+          if (det.status !== "unavailable" || !next[matchItem.id]) {
+            next[matchItem.id] = det;
+          }
+          const min = parseLiveMinute(matchItem.detail);
+          if (min !== null && det.status !== "unavailable") {
+            const snap = extractLiveTelemetrySnapshot(det, min);
+            if (snap) {
+              const existingRing = liveTelemetryRingRef.current[matchItem.id] ?? [];
+              const mergedRing = [
+                ...existingRing.filter((s) => s.minute !== min),
+                snap,
+              ]
+                .sort((a, b) => a.minute - b.minute)
+                .slice(-14);
+              liveTelemetryRingRef.current[matchItem.id] = mergedRing;
+
+              const windowCandidates = mergedRing.filter(
+                (s) => min - s.minute >= 5 && min - s.minute <= 20
+              );
+              if (windowCandidates.length > 0) {
+                windowCandidates.sort(
+                  (a, b) => Math.abs(min - a.minute - 12) - Math.abs(min - b.minute - 12)
+                );
+                prevTelemetryUpdates[matchItem.id] = windowCandidates[0];
+              }
+            }
           }
         }
         return next;
       });
+      if (Object.keys(prevTelemetryUpdates).length > 0) {
+        setLivePrevTelemetry((prev) => ({ ...prev, ...prevTelemetryUpdates }));
+      }
     };
 
     void syncLiveDetails(false);
@@ -470,6 +560,7 @@ export default function App() {
       autoBootstrapDoneRef.current = true;
       void runHistoryBootstrap(false);
     }
+    const liveList = matches.filter((m) => m.phase === "in");
     const preCandidates = matches
       .filter((m) => m.phase === "pre")
       .sort(
@@ -477,12 +568,13 @@ export default function App() {
           (b.odds ? 2 : 0) +
           (b.modelSource === "historical-strength" ? 1 : 0) -
           ((a.odds ? 2 : 0) + (a.modelSource === "historical-strength" ? 1 : 0))
-      )
-      .slice(0, 14)
+      );
+    const contextCandidates = [...liveList, ...preCandidates]
+      .slice(0, 22)
       .filter((m) => !autoEnrichedKeysRef.current.has(m.id));
-    if (preCandidates.length > 0) {
-      for (const m of preCandidates) autoEnrichedKeysRef.current.add(m.id);
-      void loadContextsInBatches(preCandidates);
+    if (contextCandidates.length > 0) {
+      for (const m of contextCandidates) autoEnrichedKeysRef.current.add(m.id);
+      void loadContextsInBatches(contextCandidates);
     }
     void trackBoardClosingLines(matches)
       .then(() => fetchClosingLinesMap())
@@ -589,6 +681,200 @@ export default function App() {
       return current;
     });
   }, [matches]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !matches.length) return;
+    setLiveForecastRecords((current) => {
+      let next = current;
+      let changed = false;
+
+      for (const m of matches) {
+        if (m.phase !== "in") continue;
+        const det = liveDetails[m.id] ?? null;
+        const report = runLiveMatchAgents(m, det, agentContexts[m.id] ?? null, undefined, {
+          previousTelemetry: livePrevTelemetry[m.id] ?? null,
+          degradedLiveCategories,
+        });
+        const fc = report.forecast;
+        const study = report.liveStudy;
+        const bestPick = study?.bestPick ?? null;
+        if (!fc || !study || study.status === "bloqueado" || !bestPick) continue;
+
+        const captured = captureLiveSnapshot(next, {
+          matchId: m.id,
+          match: `${m.home} vs ${m.away}`,
+          league: m.league,
+          kickoff: m.kickoff,
+          minute: fc.minute,
+          scoreAtForecast: fc.score,
+          market: bestPick.market,
+          selection: bestPick.selection,
+          category: bestPick.category,
+          probability: bestPick.probability,
+          fairOdds: bestPick.fairOdds,
+          studyScore: bestPick.studyScore,
+          reliabilityScore: report.reliabilityScore,
+          paceLabel: study.paceLabel,
+        });
+        if (captured.added) {
+          next = captured.records;
+          changed = true;
+        }
+      }
+
+      const settled = settleLiveSnapshots(next, matches, liveDetails);
+      if (settled.settledCount > 0) {
+        next = settled.records;
+        changed = true;
+      }
+
+      if (changed) {
+        saveLiveLedger(window.localStorage, next);
+        scheduleServerPush();
+        return next;
+      }
+      return current;
+    });
+  }, [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories]);
+
+  // Closed-loop Agent Audit & Learning Engine:
+  // 1) Auto-captures pre-match & live agent predictions (with full agent votes snapshot)
+  // 2) Auto-settles finished matches and classifies error root causes
+  // 3) Recomputes learned per-agent/family weights, league-market biases, and temperature scaling
+  useEffect(() => {
+    if (typeof window === "undefined" || !matches.length) return;
+    setAgentAuditRecords((current) => {
+      let next = current;
+      let changed = false;
+
+      // Capture Pre-Match Agent Verdicts
+      const preReports = runAgentsForBoard(matches, agentContexts, undefined, {
+        liveDetails,
+        learningState: agentLearningState,
+      });
+      const matchById = new Map(matches.map((m) => [m.id, m]));
+      for (const rep of preReports) {
+        if (!rep.forecastAvailable || !rep.probabilities) continue;
+        const m = matchById.get(rep.matchId);
+        if (!m) continue;
+        const p = rep.probabilities;
+        const raw = rep.rawModelProbabilities;
+        const fallbackCode: "1" | "X" | "2" =
+          p.home >= p.draw && p.home >= p.away ? "1" : p.draw >= p.away ? "X" : "2";
+        const targetCode: "1" | "X" | "2" =
+          rep.recommendation.targetOutcome ?? rep.agentConsensus.topOutcome ?? fallbackCode;
+        const probKey = targetCode === "1" ? "home" : targetCode === "X" ? "draw" : "away";
+        const ctx = agentContexts[m.id];
+        const injDiff = ctx?.availability
+          ? ctx.availability.awayInjuries - ctx.availability.homeInjuries
+          : 0;
+        const captured = upsertPreMatchAgentPrediction(next, {
+          match: m,
+          market: targetCode,
+          selection:
+            targetCode === "1" ? `Vitória ${m.home}` : targetCode === "X" ? "Empate" : `Vitória ${m.away}`,
+          probability: rep.recommendation.modelProbability ?? p[probKey],
+          rawProbability: raw ? raw[probKey] : undefined,
+          fairMarketProb:
+            targetCode === "1"
+              ? rep.market.fairHome
+              : targetCode === "X"
+                ? rep.market.fairDraw
+                : rep.market.fairAway,
+          odds:
+            rep.recommendation.targetOdds ??
+            (m.odds ? m.odds[probKey] : null),
+          action: rep.recommendation.action,
+          reliabilityScore: rep.reliabilityScore,
+          votes: rep.agentConsensus.votes.map((v) => ({
+            id: v.id,
+            agent: v.agent,
+            family: v.family,
+            vote: v.vote,
+            confidence: v.confidence,
+            status: v.status,
+          })),
+          contextFlags: {
+            injuryDiff: injDiff,
+            shortSample: Boolean(rep.evolutionDiagnostics?.shortSample?.needsShrinkage),
+            marketGapWarning: Boolean(
+              rep.trustDiagnostics?.activeRisks.some((r) => r.includes("Divergência"))
+            ),
+            steamAgainst: Boolean(
+              rep.trustDiagnostics?.activeRisks.some((r) => r.includes("steam"))
+            ),
+          },
+        });
+        if (captured.changed) {
+          next = captured.records;
+          changed = true;
+        }
+      }
+
+      // Capture Live Agent Study Best Picks
+      for (const m of matches) {
+        if (m.phase !== "in") continue;
+        const det = liveDetails[m.id] ?? null;
+        const report = runLiveMatchAgents(m, det, agentContexts[m.id] ?? null, undefined, {
+          previousTelemetry: livePrevTelemetry[m.id] ?? null,
+          degradedLiveCategories,
+          learningState: agentLearningState,
+        });
+        const fc = report.forecast;
+        const study = report.liveStudy;
+        const bestPick = study?.bestPick ?? null;
+        if (!fc || !study || study.status === "bloqueado" || !bestPick) continue;
+
+        const capturedLive = captureLiveAgentPrediction(next, {
+          match: m,
+          minute: fc.minute,
+          scoreAtForecast: fc.score,
+          market: bestPick.market,
+          selection: bestPick.selection,
+          category: bestPick.category,
+          probability: bestPick.probability,
+          fairOdds: bestPick.fairOdds,
+          reliabilityScore: report.reliabilityScore,
+          votes: report.votes.map((v) => ({
+            id: v.id,
+            agent: v.agent,
+            family: v.family,
+            vote: v.vote,
+            confidence: v.confidence,
+            status: v.status,
+          })),
+          contextFlags: {
+            paceLabel: study.paceLabel,
+            paceRatio: study.paceRatio,
+            redCardAtCapture: Boolean(
+              fc.liveFactors?.some((f) => f.includes("Expulsão"))
+            ),
+          },
+        });
+        if (capturedLive.changed) {
+          next = capturedLive.records;
+          changed = true;
+        }
+      }
+
+      // Auto-Settle Finished Predictions & Classify Errors
+      const settled = settleAgentAuditLedger(next, matches, liveDetails);
+      if (settled.settledCount > 0) {
+        next = settled.records;
+        changed = true;
+      }
+
+      if (changed) {
+        saveAgentAuditLedger(window.localStorage, next);
+        const recomputed = recomputeAgentLearningState(next, forecastRecords, window.localStorage);
+        saveAgentLearningState(window.localStorage, recomputed);
+        setAgentLearningState(recomputed);
+        scheduleServerPush();
+        return next;
+      }
+      return current;
+    });
+  }, [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, forecastRecords]);
 
   const filteredMatches = useMemo(
     () =>
@@ -883,13 +1169,21 @@ export default function App() {
               onBootstrapHistory={() => void runHistoryBootstrap(true)}
               agentContexts={agentContexts}
               liveDetails={liveDetails}
+              livePrevTelemetry={livePrevTelemetry}
+              degradedLiveCategories={degradedLiveCategories}
               forecastRecords={forecastRecords}
+              agentAuditRecords={agentAuditRecords}
+              agentLearningState={agentLearningState}
               agentBatchBusy={agentBatchBusy}
               onEnrichTopMatches={() => void enrichTopMatches(true)}
               slip={slip}
               togglePick={togglePick}
               refresh={() => void refresh(true)}
               setPage={setPage}
+              onOpenDailyReport={() => {
+                setIntelligenceTab("daily");
+                setPage("Modelos e auditoria");
+              }}
               onInspectMatch={setInspectedMatchId}
             />
           )}
@@ -904,6 +1198,8 @@ export default function App() {
               refresh={() => void refresh(true)}
               agentContexts={agentContexts}
               liveDetails={liveDetails}
+              livePrevTelemetry={livePrevTelemetry}
+              degradedLiveCategories={degradedLiveCategories}
               slip={slip}
               togglePick={togglePick}
               searchQuery={query}
@@ -961,8 +1257,26 @@ export default function App() {
               opportunities={opportunities}
               statusLabel={feedLabel}
               records={forecastRecords}
+              liveForecastRecords={liveForecastRecords}
+              agentAuditRecords={agentAuditRecords}
+              agentLearningState={agentLearningState}
+              activeTab={intelligenceTab}
+              onTabChange={setIntelligenceTab}
+              onRecalibrateLearning={() => {
+                if (typeof window === "undefined") return;
+                const recomputed = recomputeAgentLearningState(
+                  agentAuditRecords,
+                  forecastRecords,
+                  window.localStorage
+                );
+                saveAgentLearningState(window.localStorage, recomputed);
+                setAgentLearningState(recomputed);
+                scheduleServerPush();
+              }}
               contexts={agentContexts}
               liveDetails={liveDetails}
+              livePrevTelemetry={livePrevTelemetry}
+              degradedLiveCategories={degradedLiveCategories}
               loadingIds={agentLoadingIds}
               batchBusy={agentBatchBusy}
               onEnrichSingle={(m) => void enrichSingleMatch(m)}
@@ -1029,6 +1343,8 @@ export default function App() {
         match={inspectedMatch}
         context={inspectedMatch ? (agentContexts[inspectedMatch.id] ?? null) : null}
         externalDetail={inspectedMatch ? (liveDetails[inspectedMatch.id] ?? null) : null}
+        previousTelemetry={inspectedMatch ? (livePrevTelemetry[inspectedMatch.id] ?? null) : null}
+        degradedLiveCategories={degradedLiveCategories}
         closingLine={inspectedMatch ? (closingLines[inspectedMatch.id] ?? null) : null}
         records={forecastRecords}
         slip={slip}

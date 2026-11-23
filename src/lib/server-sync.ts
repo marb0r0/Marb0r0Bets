@@ -15,6 +15,20 @@ import {
   MULTI_SPORT_FORECAST_LEDGER_KEY,
   type MultiSportForecastLedgerRecord,
 } from "./multi-sport-ledger.ts";
+import {
+  LIVE_FORECAST_LEDGER_KEY,
+  type LiveForecastSnapshot,
+} from "./live-ledger.ts";
+import {
+  AGENT_AUDIT_LEDGER_KEY,
+  AGENT_LEARNING_STATE_KEY,
+  loadAgentAuditLedger,
+  loadAgentLearningState,
+  saveAgentAuditLedger,
+  saveAgentLearningState,
+  type AgentLearningState,
+  type DailyAgentPredictionRecord,
+} from "./agent-learning.ts";
 
 export const FORECAST_LEDGER_KEY = "marb0ro-bets:forecast-ledger:v1";
 
@@ -34,7 +48,10 @@ type ServerWorkspaceState = {
   betLedger?: unknown[];
   tipJournal?: unknown[];
   forecastRecords?: ForecastRecord[];
+  liveForecastRecords?: LiveForecastSnapshot[];
   multiSportForecastRecords?: MultiSportForecastLedgerRecord[];
+  agentAuditRecords?: DailyAgentPredictionRecord[];
+  agentLearningState?: AgentLearningState | null;
   oddsSnapshots?: OddsSnapshot[];
   bankroll?: Record<string, unknown> | null;
   bankrollBets?: unknown[];
@@ -78,17 +95,30 @@ function mergeArrayById<T extends Record<string, unknown>>(
 
 export async function hydrateFromServer(storage: Storage): Promise<{
   forecastRecords: ForecastRecord[];
+  liveForecastRecords: LiveForecastSnapshot[];
   multiSportForecastRecords: MultiSportForecastLedgerRecord[];
+  agentAuditRecords: DailyAgentPredictionRecord[];
+  agentLearningState: AgentLearningState;
   synced: boolean;
 }> {
   let localForecasts: ForecastRecord[] = [];
+  let localLiveForecasts: LiveForecastSnapshot[] = [];
   let localMultiSportForecasts: MultiSportForecastLedgerRecord[] = [];
+  const localAgentAudits = loadAgentAuditLedger(storage);
+  const localLearningState = loadAgentLearningState(storage);
   try {
     const raw = storage.getItem(FORECAST_LEDGER_KEY);
     localForecasts = raw ? (JSON.parse(raw) as ForecastRecord[]) : [];
     if (!Array.isArray(localForecasts)) localForecasts = [];
   } catch {
     localForecasts = [];
+  }
+  try {
+    const raw = storage.getItem(LIVE_FORECAST_LEDGER_KEY);
+    localLiveForecasts = raw ? (JSON.parse(raw) as LiveForecastSnapshot[]) : [];
+    if (!Array.isArray(localLiveForecasts)) localLiveForecasts = [];
+  } catch {
+    localLiveForecasts = [];
   }
   try {
     const raw = storage.getItem(MULTI_SPORT_FORECAST_LEDGER_KEY);
@@ -100,7 +130,16 @@ export async function hydrateFromServer(storage: Storage): Promise<{
 
   try {
     const resp = await fetch("/api/state", { cache: "no-store" });
-    if (!resp.ok) return { forecastRecords: localForecasts, multiSportForecastRecords: localMultiSportForecasts, synced: false };
+    if (!resp.ok) {
+      return {
+        forecastRecords: localForecasts,
+        liveForecastRecords: localLiveForecasts,
+        multiSportForecastRecords: localMultiSportForecasts,
+        agentAuditRecords: localAgentAudits,
+        agentLearningState: localLearningState,
+        synced: false,
+      };
+    }
     const remote = (await resp.json()) as ServerWorkspaceState;
 
     const mergedBets = mergeArrayById(loadBetLedger(storage), remote.betLedger, "id");
@@ -151,6 +190,13 @@ export async function hydrateFromServer(storage: Storage): Promise<{
     ).slice(-2000) as ForecastRecord[];
     storage.setItem(FORECAST_LEDGER_KEY, JSON.stringify(mergedForecasts));
 
+    const mergedLiveForecasts = mergeArrayById(
+      localLiveForecasts as Array<LiveForecastSnapshot & Record<string, unknown>>,
+      remote.liveForecastRecords,
+      "id"
+    ).slice(-3000) as LiveForecastSnapshot[];
+    storage.setItem(LIVE_FORECAST_LEDGER_KEY, JSON.stringify(mergedLiveForecasts));
+
     const mergedMultiSportForecasts = mergeArrayById(
       localMultiSportForecasts as Array<MultiSportForecastLedgerRecord & Record<string, unknown>>,
       remote.multiSportForecastRecords,
@@ -158,21 +204,58 @@ export async function hydrateFromServer(storage: Storage): Promise<{
     ).slice(-10000) as MultiSportForecastLedgerRecord[];
     storage.setItem(MULTI_SPORT_FORECAST_LEDGER_KEY, JSON.stringify(mergedMultiSportForecasts));
 
-    return { forecastRecords: mergedForecasts, multiSportForecastRecords: mergedMultiSportForecasts, synced: true };
+    const mergedAgentAudits = mergeArrayById(
+      localAgentAudits as Array<DailyAgentPredictionRecord & Record<string, unknown>>,
+      remote.agentAuditRecords,
+      "id"
+    ).slice(-4000) as DailyAgentPredictionRecord[];
+    saveAgentAuditLedger(storage, mergedAgentAudits);
+
+    let mergedLearningState = localLearningState;
+    if (remote.agentLearningState && typeof remote.agentLearningState === "object") {
+      const remoteTime = Date.parse(String(remote.agentLearningState.updatedAt ?? ""));
+      const localTime = Date.parse(String(localLearningState.updatedAt ?? ""));
+      if (!Number.isFinite(localTime) || (Number.isFinite(remoteTime) && remoteTime > localTime)) {
+        mergedLearningState = remote.agentLearningState;
+        saveAgentLearningState(storage, mergedLearningState);
+      }
+    }
+
+    return {
+      forecastRecords: mergedForecasts,
+      liveForecastRecords: mergedLiveForecasts,
+      multiSportForecastRecords: mergedMultiSportForecasts,
+      agentAuditRecords: mergedAgentAudits,
+      agentLearningState: mergedLearningState,
+      synced: true,
+    };
   } catch {
-    return { forecastRecords: localForecasts, multiSportForecastRecords: localMultiSportForecasts, synced: false };
+    return {
+      forecastRecords: localForecasts,
+      liveForecastRecords: localLiveForecasts,
+      multiSportForecastRecords: localMultiSportForecasts,
+      agentAuditRecords: localAgentAudits,
+      agentLearningState: localLearningState,
+      synced: false,
+    };
   }
 }
 
 export async function pushStateToServer(storage: Storage): Promise<boolean> {
   try {
     let forecastRecords: ForecastRecord[] = [];
+    let liveForecastRecords: LiveForecastSnapshot[] = [];
     let multiSportForecastRecords: MultiSportForecastLedgerRecord[] = [];
     let oddsSnapshots: OddsSnapshot[] = [];
     try {
       forecastRecords = JSON.parse(storage.getItem(FORECAST_LEDGER_KEY) ?? "[]");
     } catch {
       forecastRecords = [];
+    }
+    try {
+      liveForecastRecords = JSON.parse(storage.getItem(LIVE_FORECAST_LEDGER_KEY) ?? "[]");
+    } catch {
+      liveForecastRecords = [];
     }
     try {
       multiSportForecastRecords = JSON.parse(storage.getItem(MULTI_SPORT_FORECAST_LEDGER_KEY) ?? "[]");
@@ -185,15 +268,24 @@ export async function pushStateToServer(storage: Storage): Promise<boolean> {
       oddsSnapshots = [];
     }
 
+    const agentAuditRecords = loadAgentAuditLedger(storage).slice(-4000);
+    const agentLearningState = storage.getItem(AGENT_LEARNING_STATE_KEY)
+      ? loadAgentLearningState(storage)
+      : null;
+
     const payload = {
       betLedger: loadBetLedger(storage),
       tipJournal: loadTipJournal(storage),
       bankroll: loadBankroll(storage),
       bankrollBets: loadBankrollBets(storage),
       forecastRecords: Array.isArray(forecastRecords) ? forecastRecords.slice(-2000) : [],
+      liveForecastRecords: Array.isArray(liveForecastRecords) ? liveForecastRecords.slice(-3000) : [],
       multiSportForecastRecords: Array.isArray(multiSportForecastRecords) ? multiSportForecastRecords.slice(-10000) : [],
+      agentAuditRecords,
+      agentLearningState,
       oddsSnapshots: Array.isArray(oddsSnapshots) ? oddsSnapshots.slice(-2000) : [],
     };
+    void AGENT_AUDIT_LEDGER_KEY;
 
     const resp = await fetch("/api/state", {
       method: "POST",
