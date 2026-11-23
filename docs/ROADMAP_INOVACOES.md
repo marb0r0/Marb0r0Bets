@@ -8,12 +8,15 @@
 - Jogos **em direto** integram o **11 inicial**, banco de suplentes, formação tática e timeline classificada (golos, cartões amarelos, vermelhos, substituições e VAR), ajustando o modelo Poisson live em função de expulsões e ritmo de remates enquadrados.
 - Zero fabricação de dados: odds, lesões, escalações e eventos provêm exclusivamente dos feeds reais consultados.
 
-## Melhorias implementadas (branch improvements/quality-gates-and-agent-weights)
+## Melhorias implementadas (sessão recente)
 
-1. **Pesos dinâmicos de agentes** — `reliabilityFromScore` mais conservador em amostras pequenas; `buildFamilyReliabilityMap` e `applyDynamicReliabilityToVotes` permitem alimentar o consenso com fiabilidade histórica por família.
-2. **Quality gate mais explícito** — cautions diferenciados por faixa de histórico (12 / 20 / 30 jogos) e razão positiva quando a amostra ≥ 30.
-3. **CLV e auditoria** — novo módulo `bet-ledger-clv.ts` com relatório de CLV por grau/mercado, janela recente e linhas de exportação (CSV/JSON) com PnL.
-4. **Testes unitários** — cobertura dedicada em `agent-quality.test.ts` e `bet-ledger-clv.test.ts`.
+1. **Pesos dinâmicos de agentes** — `reliabilityFromScore` conservador; `buildFamilyReliabilityMap` / consenso ponderado por família.
+2. **Quality gates** — cautions por faixa de histórico (12 / 20 / 30).
+3. **CLV** — `bet-ledger-clv.ts` + painel em Desempenho + export CSV.
+4. **Notificações locais** — `app-notifications.ts`, toggle no header, tips A+/A no scanner.
+5. **Closing odds local** — `captureClosingOdds` / `captureClosingFromMatches` / `computeMarketClv`; tick no scanner e módulo `live-side-effects`.
+6. **Live side-effects** — `runClosingCaptureTick` + `notifyGoalEvent` para alertas de golo (opcional).
+7. **Testes** — `agent-quality`, `bet-ledger-clv`, `app-notifications`, `closing-line`, `live-side-effects`.
 
 ## Catálogo Estruturado de 100 Inovações
 
