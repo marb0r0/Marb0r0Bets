@@ -12,7 +12,7 @@ import {
   type BetRecord,
   type BetStatus,
 } from "../lib/bet-ledger";
-import { buildClvReport, buildPerformanceExportRows, enrichBetsWithLocalClv } from "../lib/bet-ledger-clv";
+import { buildClvReport, buildPerformanceExportRows, enrichBetsWithLocalClv, persistLocalClvToLedger } from "../lib/bet-ledger-clv";
 import { settleBankrollBet } from "../lib/bankroll";
 import { updateTipOutcome } from "../lib/tip-journal";
 import BankrollPanel from "./BankrollPanel";
@@ -58,7 +58,10 @@ export default function BetPerformance() {
         setRecords(loadBetLedger(window.localStorage));
       }
     };
-    const refreshFromBus = () => setRecords(loadBetLedger(window.localStorage));
+    const refreshFromBus = () => {
+      try { persistLocalClvToLedger(window.localStorage); } catch { /* */ }
+      setRecords(loadBetLedger(window.localStorage));
+    };
     window.addEventListener("storage", sync);
     window.addEventListener("marb0ro:state-updated", refreshFromBus);
     window.addEventListener("marb0ro:hydrated", refreshFromBus);
