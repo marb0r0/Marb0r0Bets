@@ -1,0 +1,28 @@
+name: Fix Vercel tsc consensus
+on:
+  workflow_dispatch:
+  push:
+    branches: [hotfix/vercel-tsc-consensus]
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/fix-vercel-consensus-tsc.cjs
+      - name: Typecheck
+        run: |
+          npm ci
+          npx tsc --noEmit
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --staged --quiet; then echo No changes; else
+            git commit -m "fix: DecisionScanner — topOutcome em vez de side (tsc Vercel)"
+            git push
+          fi
