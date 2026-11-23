@@ -73,7 +73,7 @@ import IntelligenceHub, { type HubTab } from "./components/IntelligenceHub";
 import MatchCenter from "./components/MatchCenter";
 import MatchXRayModal from "./components/MatchXRayModal";
 import OverviewPage from "./components/OverviewPage";
-import { OfflineIndicator, PWAInstallButton } from "./components/PWAStatus";
+import { NotificationToggle, OfflineIndicator, PWAInstallButton } from "./components/PWAStatus";
 import SimulatorPanel from "./components/SimulatorPanel";
 import SportsHub from "./components/SportsHub";
 import TeamHub from "./components/TeamHub";
@@ -1067,6 +1067,7 @@ export default function App() {
               )}
             </div>
 
+            <NotificationToggle />
             <PWAInstallButton />
 
             <button
