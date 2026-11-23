@@ -12,6 +12,7 @@ import {
   type BetRecord,
   type BetStatus,
 } from "../lib/bet-ledger";
+import { buildClvReport, buildPerformanceExportRows } from "../lib/bet-ledger-clv";
 import { settleBankrollBet } from "../lib/bankroll";
 import { updateTipOutcome } from "../lib/tip-journal";
 import BankrollPanel from "./BankrollPanel";
@@ -69,6 +70,7 @@ export default function BetPerformance() {
   }, []);
 
   const metrics = useMemo(() => calculateBetMetrics(records), [records]);
+  const clvReport = useMemo(() => buildClvReport(records), [records]);
   const ordered = useMemo(
     () => [...records].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)),
     [records]
@@ -151,21 +153,60 @@ export default function BetPerformance() {
   const roi = metrics.roi === null ? "—" : (metrics.roi * 100).toFixed(1) + "%";
   const hitRate = metrics.hitRate === null ? "—" : (metrics.hitRate * 100).toFixed(1) + "%";
   const clv =
-    metrics.averageClv === null || metrics.averageClv === undefined
+    clvReport.averageClv === null
       ? "—"
-      : (metrics.averageClv * 100).toFixed(1) + "%";
+      : (clvReport.averageClv * 100).toFixed(1) + "%";
+  const positiveClv =
+    clvReport.positiveClvRate === null
+      ? "—"
+      : (clvReport.positiveClvRate * 100).toFixed(0) + "%";
 
   const exportRows = [
-    ["Encontro", "Competição", "Mercado", "Seleção", "Probabilidade", "Odd", "Stake EUR", "Estado", "Data do jogo", "Registada em", "Liquidada em"],
-    ...ordered.map((bet) => [
-      bet.match, bet.league, bet.market, bet.selection, bet.probability, bet.odds, bet.stake,
-      statusLabel[bet.status], bet.kickoff, bet.capturedAt, bet.settledAt ?? "",
+    [
+      "Encontro",
+      "Competição",
+      "Mercado",
+      "Seleção",
+      "Probabilidade",
+      "Odd",
+      "Closing",
+      "CLV",
+      "Stake EUR",
+      "PnL",
+      "Grau",
+      "Estado",
+      "Data do jogo",
+      "Registada em",
+      "Liquidada em",
+    ],
+    ...buildPerformanceExportRows(ordered).map((row) => [
+      row.match,
+      row.league,
+      row.market,
+      row.selection,
+      row.probability,
+      row.odds,
+      row.closingOdds ?? "",
+      row.clv ?? "",
+      row.stake,
+      row.pnl ?? "",
+      row.grade ?? "",
+      statusLabel[row.status as BetStatus] ?? row.status,
+      ordered.find((b) => b.id === row.id)?.kickoff ?? "",
+      row.capturedAt,
+      row.settledAt ?? "",
     ]),
   ];
   const exportUrl = "data:text/csv;charset=utf-8," + encodeURIComponent(toSafeCsv(exportRows));
   const backupUrl =
     "data:application/json;charset=utf-8," +
-    encodeURIComponent(JSON.stringify({ schema: BET_LEDGER_SCHEMA, exportedAt: new Date().toISOString(), records: ordered }, null, 2));
+    encodeURIComponent(
+      JSON.stringify(
+        { schema: BET_LEDGER_SCHEMA, exportedAt: new Date().toISOString(), records: ordered },
+        null,
+        2
+      )
+    );
 
   const restoreBackup = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -224,9 +265,113 @@ export default function BetPerformance() {
           <div className="kpi-card">
             <div className="kpi-head"><span>CLV médio</span><Clock3 size={17} /></div>
             <strong>{clv}</strong>
-            <small>Skill vs closing line</small>
+            <small>
+              {clvReport.totalWithClv > 0
+                ? `${clvReport.totalWithClv} com closing · +CLV ${positiveClv}`
+                : "Sem closing lines ainda"}
+            </small>
           </div>
         </div>
+
+        {clvReport.totalWithClv > 0 && (
+          <div className="form-card">
+            <div className="subpanel-head">
+              <div>
+                <h3>Closing Line Value (CLV)</h3>
+                <p className="muted">
+                  Mede se capturaste preço melhor que o fecho do mercado. Positivo = skill de timing.
+                </p>
+              </div>
+            </div>
+            <div className="kpi-grid" style={{ marginTop: 12 }}>
+              <div className="kpi-card">
+                <div className="kpi-head"><span>CLV médio</span></div>
+                <strong className={(clvReport.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}>
+                  {clv}
+                </strong>
+                <small>{clvReport.totalWithClv} registos</small>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-head"><span>Taxa +CLV</span></div>
+                <strong>{positiveClv}</strong>
+                <small>Apostas com preço melhor que o fecho</small>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-head"><span>Últimas 20</span></div>
+                <strong>
+                  {clvReport.recent20.averageClv === null
+                    ? "—"
+                    : (clvReport.recent20.averageClv * 100).toFixed(1) + "%"}
+                </strong>
+                <small>{clvReport.recent20.count} com CLV</small>
+              </div>
+            </div>
+
+            {clvReport.byGrade.length > 0 && (
+              <div style={{ marginTop: 16 }}>
+                <h4 style={{ marginBottom: 8 }}>Por grau tipster</h4>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Grau</th>
+                        <th className="num-col">N</th>
+                        <th className="num-col">CLV médio</th>
+                        <th className="num-col">% +CLV</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {clvReport.byGrade.map((row) => (
+                        <tr key={row.label}>
+                          <td><strong>{row.label}</strong></td>
+                          <td className="mono-num num-col">{row.count}</td>
+                          <td className={`mono-num num-col ${(row.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}`}>
+                            {row.averageClv === null ? "—" : (row.averageClv * 100).toFixed(1) + "%"}
+                          </td>
+                          <td className="mono-num num-col">
+                            {row.positiveRate === null ? "—" : (row.positiveRate * 100).toFixed(0) + "%"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {clvReport.byMarket.length > 0 && (
+              <div style={{ marginTop: 16 }}>
+                <h4 style={{ marginBottom: 8 }}>Por mercado</h4>
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Mercado</th>
+                        <th className="num-col">N</th>
+                        <th className="num-col">CLV médio</th>
+                        <th className="num-col">% +CLV</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {clvReport.byMarket.slice(0, 8).map((row) => (
+                        <tr key={row.label}>
+                          <td><strong>{row.label}</strong></td>
+                          <td className="mono-num num-col">{row.count}</td>
+                          <td className={`mono-num num-col ${(row.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}`}>
+                            {row.averageClv === null ? "—" : (row.averageClv * 100).toFixed(1) + "%"}
+                          </td>
+                          <td className="mono-num num-col">
+                            {row.positiveRate === null ? "—" : (row.positiveRate * 100).toFixed(0) + "%"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {equityCurve.length >= 2 && (
           <div className="chart-box">
@@ -285,7 +430,14 @@ export default function BetPerformance() {
               <table>
                 <thead>
                   <tr>
-                    <th>Encontro</th><th>Mercado</th><th className="num-col">Prob.</th><th className="num-col">Odd</th><th className="num-col">Stake</th><th>Estado</th><th className="num-col">Resultado</th>
+                    <th>Encontro</th>
+                    <th>Mercado</th>
+                    <th className="num-col">Prob.</th>
+                    <th className="num-col">Odd</th>
+                    <th className="num-col">CLV</th>
+                    <th className="num-col">Stake</th>
+                    <th>Estado</th>
+                    <th className="num-col">Resultado</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -298,6 +450,9 @@ export default function BetPerformance() {
                       <td>{bet.market}<small>{bet.selection}</small></td>
                       <td className="mono-num num-col">{(bet.probability * 100).toFixed(1)}%</td>
                       <td className="mono-num num-col">{bet.odds.toFixed(2)}</td>
+                      <td className={`mono-num num-col ${typeof bet.clv === "number" && bet.clv >= 0 ? "text-positive" : typeof bet.clv === "number" ? "text-danger" : ""}`}>
+                        {typeof bet.clv === "number" ? (bet.clv * 100).toFixed(1) + "%" : "—"}
+                      </td>
                       <td className="mono-num num-col">{money(bet.stake)}</td>
                       <td><span className={`bet-state bet-state-${bet.status}`}>{statusLabel[bet.status]}</span></td>
                       <td className="num-col">
