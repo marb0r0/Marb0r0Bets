@@ -1,0 +1,8 @@
+name: Wire full pack (disabled)
+on:
+  workflow_dispatch:
+jobs:
+  noop:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Already applied."
