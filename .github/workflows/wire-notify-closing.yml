@@ -1,27 +1,8 @@
-name: Wire notify and closing
+name: Wire notify and closing (disabled)
 on:
   workflow_dispatch:
-  push:
-    branches: [feature/notify-closing-live-wiring]
-
-permissions:
-  contents: write
-
 jobs:
-  wire:
+  noop:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Apply wiring patches
-        run: node scripts/wire-notify-closing.cjs
-      - name: Commit
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
-          if git diff --staged --quiet; then
-            echo "No changes"
-          else
-            git commit -m "feat: NotificationToggle no header + notify tips + closing capture no scanner"
-            git push
-          fi
+      - run: echo "One-shot desativado. Já aplicado em main."
