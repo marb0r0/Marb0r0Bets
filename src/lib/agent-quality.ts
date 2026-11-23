@@ -1,5 +1,10 @@
 /**
  * Qualidade de prognósticos dos agentes (+ refineEngineConsensusPct para scanner).
+ *
+ * Melhorias 2026-11:
+ * - reliabilityFromScore mais conservador em amostras pequenas
+ * - buildFamilyReliabilityMap para pesos dinâmicos por família
+ * - quality gate com thresholds históricos mais claros
  */
 
 export type OutcomeSide = "home" | "draw" | "away";
@@ -86,6 +91,7 @@ export function computeWeightedConsensus(
     const conf = clamp01(v.confidence ?? 0.7);
     const f = (v.family || "unknown").toLowerCase();
     const share = (familyCounts.get(f) ?? 1) / n;
+    // Penaliza concentração excessiva na mesma família (anti-herding)
     const antiHerd = share > 0.4 ? 0.55 + 0.45 * (0.4 / share) : 1;
     const w = rel * (0.35 + 0.65 * conf) * antiHerd;
     if (w <= 0) continue;
@@ -281,6 +287,8 @@ export function applyQualityGate(input: QualityGateInput): QualityGateResult {
   }
   let edge = input.edge;
   if (input.marketFairProb !== null) edge = adjusted - input.marketFairProb;
+
+  // Edge mínimo após shrinkage — mantém 4% para compatibilidade com testes existentes
   if (edge < 0.04) {
     return {
       pass: false,
@@ -289,17 +297,32 @@ export function applyQualityGate(input: QualityGateInput): QualityGateResult {
       cautions: [...cautions, "Edge residual < 4% após ajuste — sem valor suficiente."],
     };
   }
+
   if (input.consensusPct !== null && input.consensusPct < 0.55) {
     cautions.push("Consenso de agentes abaixo de 55% — elevar cautela.");
   }
-  if (input.historicalMatches < 12) cautions.push("Histórico local < 12 jogos — amostra frágil.");
+
+  // Thresholds históricos mais explícitos
+  if (input.historicalMatches < 12) {
+    cautions.push("Histórico local < 12 jogos — amostra frágil.");
+  } else if (input.historicalMatches < 20) {
+    cautions.push("Histórico local 12–19 jogos — confiança moderada-baixa.");
+  } else if (input.historicalMatches < 30) {
+    cautions.push("Histórico local 20–29 jogos — preferível ≥30 para tipster estrito.");
+  }
+
   if (input.supervisorDecision === "observar") {
     cautions.push("Supervisor em modo observar — stake reduzido ou só registo.");
   }
+
   reasons.push(`Edge ${(edge * 100).toFixed(1)}% com probabilidade calibrada.`);
   if (input.consensusPct !== null && input.consensusPct >= 0.72) {
     reasons.push(`Consenso agentes ${(input.consensusPct * 100).toFixed(0)}%.`);
   }
+  if (input.historicalMatches >= 30) {
+    reasons.push(`Amostra histórica sólida (${input.historicalMatches} jogos).`);
+  }
+
   return { pass: true, adjustedProbability: adjusted, reasons, cautions };
 }
 
@@ -315,20 +338,77 @@ export function buildConsensusMap(
   return map;
 }
 
+/**
+ * Converte score histórico de um agente/família em reliability [0,1].
+ * Mais conservador em amostras pequenas (<15) e penaliza Brier elevado.
+ */
 export function reliabilityFromScore(input: {
   observations: number;
   accuracy?: number | null;
   brier?: number | null;
 }): number {
-  if (!input.observations || input.observations < 5) return 0.4;
+  if (!input.observations || input.observations < 5) return 0.38;
+  if (input.observations < 10) return 0.42;
+
   let score = 0.5;
   if (typeof input.accuracy === "number" && Number.isFinite(input.accuracy)) {
-    score = 0.25 + clamp01((input.accuracy - 0.33) / 0.35) * 0.55;
+    // accuracy de ~0.33 (aleatório 1X2) → baixo; 0.55+ → bom
+    score = 0.22 + clamp01((input.accuracy - 0.33) / 0.32) * 0.58;
   }
   if (typeof input.brier === "number" && Number.isFinite(input.brier)) {
-    const brierScore = clamp01((0.28 - input.brier) / 0.15);
-    score = 0.5 * score + 0.5 * (0.3 + 0.5 * brierScore);
+    // Brier ~0.22–0.24 bom para 1X2; >0.30 fraco
+    const brierScore = clamp01((0.30 - input.brier) / 0.14);
+    score = 0.45 * score + 0.55 * (0.28 + 0.52 * brierScore);
   }
+
+  // Fator de amostra: só confia plenamente com ≥40 observações
   const nFactor = clamp01(input.observations / 40);
-  return clamp01(0.35 * (1 - nFactor) + score * nFactor);
+  const blended = 0.32 * (1 - nFactor) + score * nFactor;
+  return clamp01(Math.max(0.35, Math.min(0.82, blended)));
+}
+
+export type AgentScoreLike = {
+  observations: number;
+  accuracy?: number | null;
+  brier?: number | null;
+};
+
+/**
+ * Constrói mapa família → reliability a partir de scores agregados.
+ * Famílias sem score suficiente mantêm o default conservador.
+ */
+export function buildFamilyReliabilityMap(
+  scoresByFamily: Record<string, AgentScoreLike>,
+  {
+    minObservations = 8,
+  }: { minObservations?: number } = {}
+): Record<string, number> {
+  const map: Record<string, number> = {};
+  for (const [family, score] of Object.entries(scoresByFamily)) {
+    const key = family.toLowerCase().trim();
+    if (!key) continue;
+    if (!score || score.observations < minObservations) {
+      map[key] = defaultFamilyReliability(key);
+      continue;
+    }
+    map[key] = reliabilityFromScore(score);
+  }
+  return map;
+}
+
+/**
+ * Aplica reliability dinâmica aos votos do motor (quando existirem scores).
+ */
+export function applyDynamicReliabilityToVotes(
+  votes: Array<{
+    id?: string;
+    agent?: string;
+    family?: string;
+    vote: "1" | "X" | "2" | "neutro";
+    confidence?: number;
+  }>,
+  scoresByFamily: Record<string, AgentScoreLike>
+): AgentVote[] {
+  const familyMap = buildFamilyReliabilityMap(scoresByFamily);
+  return engineVotesToAgentVotes(votes, familyMap);
 }
