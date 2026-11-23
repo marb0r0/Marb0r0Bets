@@ -8,6 +8,13 @@
 - Jogos **em direto** integram o **11 inicial**, banco de suplentes, formação tática e timeline classificada (golos, cartões amarelos, vermelhos, substituições e VAR), ajustando o modelo Poisson live em função de expulsões e ritmo de remates enquadrados.
 - Zero fabricação de dados: odds, lesões, escalações e eventos provêm exclusivamente dos feeds reais consultados.
 
+## Melhorias implementadas (branch improvements/quality-gates-and-agent-weights)
+
+1. **Pesos dinâmicos de agentes** — `reliabilityFromScore` mais conservador em amostras pequenas; `buildFamilyReliabilityMap` e `applyDynamicReliabilityToVotes` permitem alimentar o consenso com fiabilidade histórica por família.
+2. **Quality gate mais explícito** — cautions diferenciados por faixa de histórico (12 / 20 / 30 jogos) e razão positiva quando a amostra ≥ 30.
+3. **CLV e auditoria** — novo módulo `bet-ledger-clv.ts` com relatório de CLV por grau/mercado, janela recente e linhas de exportação (CSV/JSON) com PnL.
+4. **Testes unitários** — cobertura dedicada em `agent-quality.test.ts` e `bet-ledger-clv.test.ts`.
+
 ## Catálogo Estruturado de 100 Inovações
 
 A lista completa das **100 ideias estruturadas** está implementada no módulo `src/lib/innovations.ts` (10 pilares × 10 inovações concretas, com estado honesto entre `Implementada` e `Em evolução`) e acessível diretamente na secção **Modelos e auditoria → 100 Ideias**:
