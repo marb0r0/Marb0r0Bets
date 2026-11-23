@@ -1,7 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildClvReport, buildPerformanceExportRows, summarizeLedger } from "./bet-ledger-clv.ts";
+import {
+  buildClvReport,
+  buildPerformanceExportRows,
+  enrichBetsWithLocalClv,
+  summarizeLedger,
+} from "./bet-ledger-clv.ts";
+import { captureClosingOdds } from "./closing-line.ts";
 import type { BetRecord } from "./bet-ledger.ts";
+
+class MemoryStorage {
+  private data = new Map<string, string>();
+  getItem(key: string) {
+    return this.data.has(key) ? this.data.get(key)! : null;
+  }
+  setItem(key: string, value: string) {
+    this.data.set(key, String(value));
+  }
+}
 
 const sample: BetRecord[] = [
   {
@@ -64,4 +80,35 @@ test("summarizeLedger returns metrics + clv + rows", () => {
   assert.equal(summary.metrics.lost, 1);
   assert.equal(summary.clv.totalWithClv, 2);
   assert.equal(summary.exportRows.length, 2);
+});
+
+test("enrichBetsWithLocalClv fills missing clv from local closing", () => {
+  const s = new MemoryStorage();
+  captureClosingOdds(s, "m3", { home: 2.0, draw: 3.3, away: 3.8 });
+  const pending: BetRecord = {
+    id: "3",
+    matchId: "m3",
+    match: "E vs F",
+    league: "Liga",
+    market: "1",
+    selection: "E",
+    capturedAt: "2026-01-03T10:00:00Z",
+    kickoff: "2026-01-03T18:00:00Z",
+    probability: 0.55,
+    odds: 2.2,
+    stake: 8,
+    status: "pending",
+    grade: "A",
+  };
+  const [enriched] = enrichBetsWithLocalClv(s, [pending]);
+  assert.equal(enriched.closingOdds, 2.0);
+  assert.ok(typeof enriched.clv === "number" && enriched.clv > 0);
+});
+
+test("enrichBetsWithLocalClv keeps existing clv", () => {
+  const s = new MemoryStorage();
+  captureClosingOdds(s, "m1", { home: 1.5, draw: 3.3, away: 3.8 });
+  const [enriched] = enrichBetsWithLocalClv(s, [sample[0]]);
+  assert.equal(enriched.clv, sample[0].clv);
+  assert.equal(enriched.closingOdds, sample[0].closingOdds);
 });
