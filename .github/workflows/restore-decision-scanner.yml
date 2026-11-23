@@ -1,29 +1,11 @@
-name: Restore DecisionScanner
+name: Restore DecisionScanner (disabled)
 on:
   workflow_dispatch:
-  push:
-    branches: [hotfix/scanner-restore-v3]
 
-permissions:
-  contents: write
-
+# One-shot de emergência — não corre em push.
+# Para reativar, adicionar branches em `on.push` com cuidado.
 jobs:
-  restore:
+  noop:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Restore DecisionScanner from good commit
-        run: |
-          git checkout 2dced63b49061da5c49094b51f25663b9cbc287b -- src/components/DecisionScanner.tsx
-          wc -l src/components/DecisionScanner.tsx
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add src/components/DecisionScanner.tsx
-          if git diff --staged --quiet; then
-            echo "No changes"
-          else
-            git commit -m "hotfix: restaurar DecisionScanner completo (via Actions)"
-            git push
-          fi
+      - run: echo "Workflow desativado por segurança. Usar workflow_dispatch apenas se necessário."

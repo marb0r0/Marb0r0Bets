@@ -65,6 +65,7 @@ import {
   type LiveForecastSnapshot,
 } from "./lib/live-ledger";
 import { autoSettleTipsFromMatches } from "./lib/auto-settle";
+import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects";
 import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import BetPerformance from "./components/BetPerformance";
 import { BetSlipDrawer, BetSlipPanel } from "./components/BetSlipPanel";
@@ -319,6 +320,11 @@ export default function App() {
   }, [matches]);
 
   useEffect(() => {
+    if (typeof window === "undefined" || !matches.length) return;
+    runClosingCaptureTick(window.localStorage, matches, { minutesBeforeKickoff: 20 });
+  }, [matches]);
+
+  useEffect(() => {
     let inFlight = false;
     const timer = window.setInterval(async () => {
       const current = liveMatchesRef.current.filter((match) => match.phase === "in");
@@ -354,6 +360,12 @@ export default function App() {
               score: `${fresh.homeScore} – ${fresh.awayScore}`,
             },
           ]);
+          notifyGoalEvent(window.localStorage, {
+            matchId: fresh.id,
+            match: `${fresh.home} vs ${fresh.away}`,
+            team,
+            score: `${fresh.homeScore} – ${fresh.awayScore}`,
+          });
           window.setTimeout(
             () => setGoalAlerts((items) => items.filter((item) => item.id !== id)),
             10000
