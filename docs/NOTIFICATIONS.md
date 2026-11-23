@@ -1,40 +1,32 @@
-# Notificações locais
+# Notificações locais e closing odds
 
-Módulo `src/lib/app-notifications.ts` + botão `NotificationToggle` em `PWAStatus`.
+## Notificações (browser)
 
-## Comportamento
-- Usa a API `Notification` do browser (sem servidor push).
-- Preferência em `localStorage` (`marb0ro-bets:notify-enabled:v1`).
-- Deduplicação 6h por chave (`tip:matchId:market` / `cons:matchId`).
+- **Sem push server** — Notification API do browser.
+- Preferência: `marb0ro-bets:notify-enabled:v1`.
+- Dedup 6h: `marb0ro-bets:notify-dedup:v1`.
+- UI: **Ativar alertas** no header (`NotificationToggle`).
 
-## Ativar na UI
-Coloca o botão onde já usas o PWA install:
+### Eventos
 
-```tsx
-import { NotificationToggle, PWAInstallButton } from "./components/PWAStatus";
+| Evento | Onde |
+|--------|------|
+| Tips A+/A no diário | `DecisionScanner` → `notifyActionableTips` |
+| Golo em live | `notifyGoalEvent` (`live-side-effects.ts`) — wiring no App |
+| Consenso forte | `notifyStrongConsensus` (disponível) |
 
-// no header / toolbar:
-<NotificationToggle />
-<PWAInstallButton />
+## Closing odds (local)
+
+- Entry: `captureEntryOdds` (primeira odd no scanner).
+- Closing: `captureClosingFromMatches` (≤20 min kickoff ou live).
+- Storage: `marb0ro-bets:closing-odds:v1`.
+- CLV: `computeMarketClv`.
+- Tick global: `runClosingCaptureTick`.
+
+## Testes
+
+```bash
+node --test src/lib/app-notifications.test.ts
+node --test src/lib/closing-line.test.ts
+node --test src/lib/live-side-effects.test.ts
 ```
-
-## Ligar ao scanner (opcional)
-Quando registas tips A+/A no diário:
-
-```tsx
-import { notifyActionableTips } from "../lib/app-notifications";
-
-notifyActionableTips(
-  tips.filter((t) => t.grade === "A+" || t.grade === "A").map((t) => ({
-    match: t.match,
-    selection: t.selection,
-    grade: t.grade,
-    odds: t.odds,
-    matchId: t.matchId,
-    market: t.market,
-  })),
-  window.localStorage
-);
-```
-
-O utilizador tem de conceder permissão no browser na primeira vez.
