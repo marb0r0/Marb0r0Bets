@@ -1,6 +1,13 @@
-import { useState } from "react";
-import { Download, Smartphone, WifiOff, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Bell, BellOff, Download, Smartphone, WifiOff, X } from "lucide-react";
 import { useOnlineStatus, usePWAInstall } from "../lib/usePWAInstall";
+import {
+  getNotifyPermission,
+  isNotifyEnabled,
+  requestNotifyPermission,
+  setNotifyEnabled,
+  type NotifyPermission,
+} from "../lib/app-notifications";
 
 export function PWAInstallButton() {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -74,6 +81,56 @@ export function PWAInstallButton() {
   }
 
   return null;
+}
+
+export function NotificationToggle() {
+  const [permission, setPermission] = useState<NotifyPermission>("default");
+  const [enabled, setEnabled] = useState(false);
+
+  useEffect(() => {
+    setPermission(getNotifyPermission());
+    setEnabled(isNotifyEnabled());
+  }, []);
+
+  if (permission === "unsupported") return null;
+
+  const activate = async () => {
+    const next = await requestNotifyPermission();
+    setPermission(next);
+    setEnabled(next === "granted" && isNotifyEnabled());
+  };
+
+  const toggle = () => {
+    if (permission !== "granted") {
+      void activate();
+      return;
+    }
+    const next = !enabled;
+    setNotifyEnabled(next);
+    setEnabled(next);
+  };
+
+  const label =
+    permission === "denied"
+      ? "Alertas bloqueados"
+      : enabled
+        ? "Alertas ativos"
+        : permission === "granted"
+          ? "Alertas off"
+          : "Ativar alertas";
+
+  return (
+    <button
+      type="button"
+      className={enabled ? "secondary-btn pwa-install-btn active" : "secondary-btn pwa-install-btn"}
+      onClick={toggle}
+      title="Notificações locais para tips A+/A e consensos fortes (sem push server)"
+      disabled={permission === "denied"}
+    >
+      {enabled ? <Bell size={14} /> : <BellOff size={14} />}
+      <span>{label}</span>
+    </button>
+  );
 }
 
 export function OfflineIndicator() {
