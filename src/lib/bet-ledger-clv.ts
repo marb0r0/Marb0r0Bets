@@ -5,6 +5,13 @@
 
 import type { BetRecord, BetMetrics } from "./bet-ledger.ts";
 import { calculateBetMetrics } from "./bet-ledger.ts";
+import {
+  computeClv,
+  loadClosingOdds,
+  oddsForMarket,
+  type MarketSide,
+  type SimpleStorage,
+} from "./closing-line.ts";
 
 export type ClvBucket = {
   label: string;
@@ -39,6 +46,16 @@ function bucket(label: string, clvs: number[]): ClvBucket {
     averageClv: avg(clvs),
     positiveRate: ratePositive(clvs),
   };
+}
+
+function toMarketSide(market: string): MarketSide | null {
+  const m = (market || "").trim();
+  if (m === "1" || m === "X" || m === "2") return m;
+  const low = m.toLowerCase();
+  if (low.includes("casa") || low === "home" || low === "h") return "1";
+  if (low.includes("empate") || low === "draw" || low === "d") return "X";
+  if (low.includes("fora") || low === "away" || low === "a") return "2";
+  return null;
 }
 
 /** Relatório de CLV por grau e mercado + janela recente. */
@@ -131,4 +148,31 @@ export function summarizeLedger(records: BetRecord[]): {
     clv: buildClvReport(records),
     exportRows: buildPerformanceExportRows(records),
   };
+}
+
+/**
+ * Preenche closingOdds/clv em registos que ainda não os têm,
+ * usando snapshots locais de closing (`closing-line.ts`).
+ * Não grava em storage — devolve cópia enriquecida.
+ */
+export function enrichBetsWithLocalClv(
+  storage: SimpleStorage | null | undefined,
+  records: BetRecord[]
+): BetRecord[] {
+  if (!storage || !records.length) return records;
+  return records.map((r) => {
+    if (typeof r.clv === "number" && Number.isFinite(r.clv) && r.closingOdds) return r;
+    const side = toMarketSide(r.market);
+    if (!side || !r.matchId) return r;
+    const closing = loadClosingOdds(storage, r.matchId);
+    if (!closing) return r;
+    const closeOdd = oddsForMarket(closing, side);
+    if (!Number.isFinite(closeOdd) || closeOdd <= 1) return r;
+    const clv = computeClv(r.odds, closeOdd);
+    return {
+      ...r,
+      closingOdds: r.closingOdds ?? closeOdd,
+      clv: typeof r.clv === "number" ? r.clv : clv,
+    };
+  });
 }
