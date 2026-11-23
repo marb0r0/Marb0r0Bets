@@ -235,12 +235,19 @@ export default function DecisionScanner({
       for (const r of agentReports) {
         const pct = consensusMap[r.matchId];
         if (typeof pct !== "number" || pct < 0.75) continue;
+        const m = matches.find((x) => x.id === r.matchId);
         const side = r.agentConsensus?.side;
         const selection =
-          side === "home" ? r.home ?? "Casa" : side === "away" ? r.away ?? "Fora" : side === "draw" ? "Empate" : "Consenso";
+          side === "home"
+            ? m?.home ?? "Casa"
+            : side === "away"
+              ? m?.away ?? "Fora"
+              : side === "draw"
+                ? "Empate"
+                : "Consenso";
         items.push({
           matchId: r.matchId,
-          match: r.match ?? `${r.home ?? "?"} vs ${r.away ?? "?"}`,
+          match: m ? `${m.home} vs ${m.away}` : r.matchId,
           selection: String(selection),
           consensusPct: pct > 1 ? pct / 100 : pct,
         });
@@ -249,7 +256,7 @@ export default function DecisionScanner({
     } catch {
       /* optional */
     }
-  }, [agentReports, consensusMap, sessionTick]);
+  }, [agentReports, consensusMap, sessionTick, matches]);
 
 
   const discipline = useMemo(
