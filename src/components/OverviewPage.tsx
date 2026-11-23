@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, BrainCircuit, CheckCircle2, Crosshair, Database, Gauge, RefreshCw, ShieldCheck, Sparkles, Target, Ticket, Users } from "lucide-react";
-import { calculateLiveForecast, COMPETITIONS, type Board, type MatchDetail, type MatchView, type ValueRow } from "../lib/football";
+import { COMPETITIONS, type Board, type MatchDetail, type MatchView, type ValueRow } from "../lib/football";
 import { buildDecisionScan } from "../lib/decision-engine";
-import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
+import { runAgentsForBoard, runLiveMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
 import {
   calculateForecastMetrics,
   getLeagueMarketCalibrationMetrics,
@@ -106,7 +106,7 @@ export default function OverviewPage({
   );
 
   const agentDecisions = useMemo(() => {
-    const reports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot);
+    const reports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot, { liveDetails });
     const matchById = new Map(matches.map((m) => [m.id, m]));
     return reports.map((report) => {
       const supervisor = superviseForecast({
@@ -450,7 +450,8 @@ export default function OverviewPage({
           <div className="verdict-cards-grid">
             {liveMatches.slice(0, 6).map((m) => {
               const det = liveDetails?.[m.id];
-              const fc = calculateLiveForecast(m, det?.statistics, det?.timeline);
+              const liveReport = runLiveMatchAgents(m, det ?? null, agentContexts[m.id] ?? null);
+              const fc = liveReport.forecast;
               const events = (det?.timeline ?? []).filter((e) => e.type !== "info").slice(-4).reverse();
               const hLineup = det?.lineups.home;
               const aLineup = det?.lineups.away;
@@ -459,7 +460,7 @@ export default function OverviewPage({
                   <div className="clean-card-head">
                     <div>
                       <span className="muted-label">
-                        {m.league} · {m.detail || "Em direto"}
+                        {m.league} · {m.detail || "Em direto"} · Sup. {liveReport.supervisor.decision.toUpperCase()} ({liveReport.reliabilityScore}/100)
                       </span>
                       <strong>
                         {m.home} {m.homeScore ?? 0} – {m.awayScore ?? 0} {m.away}
@@ -479,8 +480,19 @@ export default function OverviewPage({
                       {hLineup || aLineup
                         ? `${hLineup?.formation ?? `${hLineup?.starters.length ?? 0}j`} vs ${aLineup?.formation ?? `${aLineup?.starters.length ?? 0}j`}`
                         : "A sincronizar escalações…"}
+                      {fc?.remainingMarkets
+                        ? ` · +0,5 rest.: ${pct(fc.remainingMarkets.over05Remaining)}`
+                        : ""}
                     </span>
                   </div>
+
+                  {(fc?.varFreezeAlert || fc?.scoreReconciled === false) && (
+                    <div className="text-warning">
+                      {fc.varFreezeAlert
+                        ? "Congelamento VAR ativo — leitura em espera."
+                        : "Marcador vs timeline em reconciliação."}
+                    </div>
+                  )}
 
                   {fc?.liveFactors && fc.liveFactors.length > 0 && (
                     <div className="muted-inline">
@@ -908,7 +920,7 @@ export default function OverviewPage({
             {scan.candidates.length > 0 ? (
               <div className="signal-list">
                 {scan.candidates.slice(0, 5).map((item) => (
-                  <div className="signal-row" key={item.matchId}>
+                  <div className="signal-row" key={`${item.matchId}:${item.market}`}>
                     <div className="signal-main">
                       <strong>{item.match}</strong>
                       <span>

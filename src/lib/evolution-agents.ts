@@ -875,6 +875,8 @@ export function decorrelateAgentVotes(
   effectiveDecisiveWeight: number;
   topOutcome: "1" | "X" | "2" | null;
   weightedMeetsThreshold75: boolean;
+  decisiveFamiliesCount: number;
+  fractured: boolean;
   summary: string;
 } {
   const decisive = votes.filter(
@@ -886,6 +888,8 @@ export function decorrelateAgentVotes(
       effectiveDecisiveWeight: 0,
       topOutcome: null,
       weightedMeetsThreshold75: false,
+      decisiveFamiliesCount: 0,
+      fractured: true,
       summary: "Sem votos decisivos para ponderação decorrelacionada.",
     };
   }
@@ -896,6 +900,7 @@ export function decorrelateAgentVotes(
     const fKey = (v.family || "geral").toLowerCase();
     familyCounts.set(fKey, (familyCounts.get(fKey) ?? 0) + 1);
   }
+  const decisiveFamiliesCount = familyCounts.size;
 
   const sideScores = { "1": 0, X: 0, "2": 0 };
   let totalWeight = 0;
@@ -905,7 +910,9 @@ export function decorrelateAgentVotes(
     const clusterSize = familyCounts.get(fKey) ?? 1;
     const decorrelation = 1 / Math.sqrt(clusterSize);
     const brierRel = familyWeights?.[fKey] ?? 1.0;
-    const w = decorrelation * clamp(brierRel, 0.45, 1.5);
+    const rawConf = Number.isFinite(v.confidence) ? v.confidence : 0.6;
+    const convictionScale = 0.72 + 0.38 * clamp(rawConf, 0.35, 1.0);
+    const w = decorrelation * clamp(brierRel, 0.45, 1.5) * convictionScale;
     sideScores[v.vote as "1" | "X" | "2"] += w;
     totalWeight += w;
   }
@@ -919,15 +926,25 @@ export function decorrelateAgentVotes(
   ).sort((a, b) => b.score - a.score);
 
   const top = ranked[0];
+  const runnerUp = ranked[1];
   const pct = totalWeight > 0 ? Number(((top.score / totalWeight) * 100).toFixed(1)) : 0;
-  const weightedMeetsThreshold75 = decisive.length >= 4 && top.score >= 2.1 && pct > 75;
+  const runnerPct = totalWeight > 0 ? (runnerUp.score / totalWeight) * 100 : 0;
+  const fractured = pct - runnerPct < 15;
+  const weightedMeetsThreshold75 =
+    decisive.length >= 4 &&
+    decisiveFamiliesCount >= 2 &&
+    top.score >= 2.1 &&
+    pct > 75 &&
+    !fractured;
 
   return {
     weightedConsensusPct: pct,
     effectiveDecisiveWeight: Number(totalWeight.toFixed(2)),
     topOutcome: totalWeight > 0 ? top.code : null,
     weightedMeetsThreshold75,
-    summary: `Consenso decorrelacionado (Brier×família): ${pct.toFixed(1)}% em ${top.code} (peso efetivo ${totalWeight.toFixed(1)}).`,
+    decisiveFamiliesCount,
+    fractured,
+    summary: `Consenso decorrelacionado (${decisiveFamiliesCount} fam. · Brier×convicção): ${pct.toFixed(1)}% em ${top.code} (peso efetivo ${totalWeight.toFixed(1)}).`,
   };
 }
 

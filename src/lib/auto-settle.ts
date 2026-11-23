@@ -10,9 +10,10 @@ export interface SimpleStorage {
 
 function marketToOutcome(market: string): "home" | "draw" | "away" | null {
   const m = String(market).trim();
-  if (m === "1" || m === "home") return "home";
-  if (m === "X" || m === "x" || m === "draw") return "draw";
-  if (m === "2" || m === "away") return "away";
+  const lower = m.toLowerCase();
+  if (m === "1" || lower === "home") return "home";
+  if (m === "X" || lower === "x" || lower === "draw" || lower === "empate") return "draw";
+  if (m === "2" || lower === "away") return "away";
   return null;
 }
 

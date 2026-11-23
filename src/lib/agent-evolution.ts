@@ -254,7 +254,7 @@ export function filterCorrelatedCandidates<T extends {
   for (const c of sorted) {
     const day = c.kickoff.slice(0, 10);
     const hour = new Date(c.kickoff).getUTCHours();
-    const bucket = `${day}|${Math.floor(hour / 3)}`;
+    const bucket = `${day}|${Number.isFinite(hour) ? Math.floor(hour / 3) : "invalid"}`;
     const lc = leagueCount.get(c.league) ?? 0;
     const hc = hourBuckets.get(bucket) ?? 0;
     if (lc >= maxPerCluster) continue;

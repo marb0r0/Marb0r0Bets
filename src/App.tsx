@@ -577,13 +577,14 @@ export default function App() {
         }
       }
       if (changed) {
+        const trimmed = next.slice(-2000);
         try {
-          localStorage.setItem(FORECAST_KEY, JSON.stringify(next.slice(-2000)));
+          localStorage.setItem(FORECAST_KEY, JSON.stringify(trimmed));
         } catch {
           // storage may be unavailable
         }
         scheduleServerPush();
-        return next;
+        return trimmed;
       }
       return current;
     });

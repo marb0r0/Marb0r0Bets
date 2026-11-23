@@ -831,7 +831,7 @@ export default function DecisionScanner({
                     const inSlip = slip.some((s) => s.id === slipId);
                     const m = matchById.get(item.matchId);
                     return (
-                      <tr key={item.matchId} className={`row-grade-${item.grade.replace("+", "plus").toLowerCase()}`}>
+                      <tr key={slipId} className={`row-grade-${item.grade.replace("+", "plus").toLowerCase()}`}>
                         <td>
                           <GradeCode grade={item.grade} />
                           <small>{gradeLabel(item.grade).split("·")[1]?.trim()}</small>

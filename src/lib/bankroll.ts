@@ -250,6 +250,9 @@ export function placeTipStake(
   input: PlaceTipStakeInput,
   config: TipsterConfig = TIPSTER_STRICT
 ): PlaceTipStakeResult {
+  if (!Number.isFinite(input.odds) || input.odds <= 1) {
+    return { ok: false, message: "Odd inválida para registo." };
+  }
   const snap = loadBankroll(storage);
   const status = getExposureStatus(storage, config);
   if (!status.canBet) return { ok: false, message: status.message };

@@ -294,7 +294,7 @@ function AgentDecisionsView({
     }
     const candidates = matches
       .filter((m) => m.phase === "pre" && contexts[m.id] === undefined)
-      .slice(0, 6);
+      .slice(0, 14);
     if (!candidates.length) return;
     setLocalBatchBusy(true);
     try {
@@ -422,9 +422,9 @@ function AgentDecisionsView({
         <div>
           <div className="subpanel-head">
             <div>
-              <h3>Agentes ao vivo — Projeções Poisson em direto ({phaseBoard.liveBriefs.length})</h3>
+              <h3>Agentes ao vivo — Conselho &amp; Projeções Dinâmicas ({phaseBoard.liveBriefs.length})</h3>
               <p>
-                Atualização dinâmica das probabilidades finais com base no marcador atual e no minuto decorrido (sem odds live verificadas).
+                8 especialistas live (prior Dixon–Coles, ritmo xG/remates, pressão, marcador, disciplina, substituições, próximo golo e auditoria VAR/sync). Probabilidades justas do modelo (sem odds live de bookmaker).
               </p>
             </div>
           </div>
@@ -433,19 +433,41 @@ function AgentDecisionsView({
               const det = liveDetails?.[brief.matchId];
               const hStarters = det?.lineups.home?.starters.length ?? 0;
               const aStarters = det?.lineups.away?.starters.length ?? 0;
+              const lr = brief.liveReport;
+              const sup = lr.supervisor;
+              const rel = lr.reliabilityBreakdown;
+              const rem = brief.forecast.remainingMarkets;
+              const ng = brief.forecast.nextGoal;
               return (
                 <article className="clean-card is-live" key={`live-brief-${brief.matchId}`}>
                   <div className="clean-card-head">
                     <div>
                       <strong>{brief.match}</strong>
                       <span className="muted-inline">
-                        {brief.league} · {brief.detail} · Fase: {brief.phaseId}
+                        {brief.league} · {brief.detail} · Fase: {brief.phaseId} · Fiabilidade live{" "}
+                        <b className="mono-num">{lr.reliabilityScore}/100</b> ({rel.grade}) ·{" "}
+                        {lr.executedAgents}/{lr.totalAgents} agentes ·{" "}
+                        {brief.forecast.volatilityLevel ?? "Controlada"}
                       </span>
                     </div>
-                    <span className="verdict-label">LIVE · MIN {brief.forecast.minute}</span>
+                    <span
+                      className={`verdict-label ${sup.decision === "abster" ? "verdict-abster" : ""}`}
+                    >
+                      SUPERVISOR: {sup.decision.toUpperCase()} · MIN {brief.forecast.minute}
+                    </span>
                   </div>
+
+                  {sup.blockers.length > 0 && (
+                    <div className="notice-box error">
+                      <span>
+                        <b>Alerta de integridade live:</b> {sup.blockers.join(" · ")}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="verdict-inline-headline">{sup.headline}</div>
                   <p className="card-body-text">
-                    Marcador projetado final:{" "}
+                    {sup.reason} · Marcador projetado final:{" "}
                     <b className="mono-num">
                       {brief.forecast.projectedFinal.home.toFixed(2)} – {brief.forecast.projectedFinal.away.toFixed(2)}
                     </b>{" "}
@@ -453,10 +475,25 @@ function AgentDecisionsView({
                     <b className="mono-num">{pct(brief.forecast.probabilities.draw)}</b> · Fora{" "}
                     <b className="mono-num">{pct(brief.forecast.probabilities.away)}</b>
                     {brief.forecast.bestMarket
-                      ? ` · Mercado mais provável: ${brief.forecast.bestMarket.name} (${pct(brief.forecast.bestMarket.probability)})`
+                      ? ` · Tendência: ${brief.forecast.bestMarket.name} (${pct(brief.forecast.bestMarket.probability)})`
                       : ""}
                   </p>
-                  {(brief.forecast.liveFactors?.length || hStarters > 0 || aStarters > 0) && (
+
+                  <div className="reliability-pillars mono-num">
+                    <span>Telemetria {rel.telemetryScore}/30</span>
+                    <span>Prior {rel.priorScore}/20</span>
+                    <span>Maturidade {rel.maturityScore}/20</span>
+                    <span>Sync {rel.syncScore}/15</span>
+                    <span>Integridade {rel.integrityScore}/15</span>
+                    {rem && <span>+0,5 rest.: {pct(rem.over05Remaining)}</span>}
+                    {ng && (
+                      <span>
+                        Próx. golo: {pct(ng.home)} / Sem {pct(ng.drawNone)} / {pct(ng.away)}
+                      </span>
+                    )}
+                  </div>
+
+                  {(brief.forecast.liveFactors?.length || hStarters > 0 || aStarters > 0 || sup.cautions.length > 0) && (
                     <div className="card-meta-line">
                       {brief.forecast.liveFactors && brief.forecast.liveFactors.length > 0 && (
                         <span>Ajustes live: {brief.forecast.liveFactors.join(" · ")}</span>
@@ -466,8 +503,42 @@ function AgentDecisionsView({
                           11 Iniciais: {det?.lineups.home?.formation ?? `${hStarters}j`} vs {det?.lineups.away?.formation ?? `${aStarters}j`} ({det?.timeline.length ?? 0} lances)
                         </span>
                       )}
+                      {sup.cautions.length > 0 && (
+                        <span className="text-warning">Cautelas: {sup.cautions.join(" · ")}</span>
+                      )}
                     </div>
                   )}
+
+                  <details className="clean-details">
+                    <summary>
+                      Ver conselho dos {lr.totalAgents} agentes live e preços justos do modelo ({lr.consensus.weightedConsensusPct.toFixed(0)}%)
+                    </summary>
+                    <div className="details-stack">
+                      <p className="muted-inline">{lr.consensus.summary}</p>
+                      {lr.fairLiveMarkets.length > 0 && (
+                        <div className="details-block">
+                          <strong>Preços justos do modelo (sem odds externas de bookmaker)</strong>
+                          <p className="mono-num">
+                            {lr.fairLiveMarkets
+                              .map((fm) => `${fm.name}: ${pct(fm.probability)}${fm.fairOdds ? ` (@${fm.fairOdds.toFixed(2)})` : ""}`)
+                              .join(" · ")}
+                          </p>
+                        </div>
+                      )}
+                      <div className="agent-vote-list">
+                        {lr.votes.map((v) => (
+                          <div className="agent-vote-row" key={`${brief.matchId}-${v.id}`}>
+                            <span className="agent-vote-name">{v.agent}</span>
+                            <span className={`agent-vote-tag vote-${v.vote}`}>
+                              {v.status === "waiting" ? "ESPERA" : v.vote.toUpperCase()}
+                            </span>
+                            <span className="agent-vote-reason">{v.reason}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <small>{sup.recommendedAction}</small>
+                    </div>
+                  </details>
                 </article>
               );
             })}
@@ -501,7 +572,7 @@ function AgentDecisionsView({
             ) : (
               <Sparkles size={14} />
             )}
-            {batchBusy ? "A aprofundar dados ESPN…" : "Aprofundar Top 8 com ESPN Summary"}
+            {batchBusy ? "A aprofundar dados ESPN…" : "Aprofundar Top 14 com ESPN Summary"}
           </button>
           <button
             type="button"
@@ -750,6 +821,15 @@ function AgentDecisionsView({
                   <span>Odds {r.reliabilityBreakdown.marketScore}/20</span>
                   <span>Coerência {r.reliabilityBreakdown.coherenceScore}/20</span>
                   <span>Contexto {r.reliabilityBreakdown.contextScore}/20</span>
+                  {r.trustDiagnostics && (
+                    <span>
+                      Confiab. {r.trustDiagnostics.overallTrustScore}/100 ({r.trustDiagnostics.trustGrade})
+                    </span>
+                  )}
+                  {r.trustDiagnostics?.crossModelAgreementPct !== null &&
+                    r.trustDiagnostics?.crossModelAgreementPct !== undefined && (
+                      <span>Acordo modelos {r.trustDiagnostics.crossModelAgreementPct}%</span>
+                    )}
                   {r.entropyRatio !== null && (
                     <span>Entropia {(r.entropyRatio * 100).toFixed(0)}%</span>
                   )}
@@ -760,6 +840,21 @@ function AgentDecisionsView({
                     <span className="text-positive">¼-Kelly {pct(r.kellyFraction)}</span>
                   )}
                 </div>
+
+                {r.trustDiagnostics && (r.trustDiagnostics.activeRisks.length > 0 || r.trustDiagnostics.protectiveAdjustments.length > 0) && (
+                  <div className="card-meta-line">
+                    {r.trustDiagnostics.activeRisks.length > 0 && (
+                      <span className="text-warning">
+                        Riscos: {r.trustDiagnostics.activeRisks.join(" · ")}
+                      </span>
+                    )}
+                    {r.trustDiagnostics.protectiveAdjustments.length > 0 && (
+                      <span>
+                        Proteção: {r.trustDiagnostics.protectiveAdjustments.join(" · ")}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 <details className="clean-details">
                   <summary>Ver relatório de módulos, forma e coerência</summary>

@@ -218,23 +218,33 @@ function registerSlipSelection(
   const prob = stats.jointProb ?? Math.max(0.02, Math.min(0.95, 1 / stats.totalOdds));
 
   const comboOdds = Number(stats.totalOdds.toFixed(2));
+  if (!Number.isFinite(comboOdds) || comboOdds <= 1) {
+    return { ok: false, message: "Odd combinada inválida para registo." };
+  }
   const kickoffIso = stats.firstMatch?.kickoff ?? new Date().toISOString();
   const capturedIso = new Date().toISOString();
   const comboLeague = picks.every((p) => p.league === firstLeague) ? firstLeague : "Múltipla";
 
-  recordBet(window.localStorage, {
-    id: comboId,
-    matchId: picks[0].matchId,
-    match: comboMatch,
-    league: comboLeague,
-    market: `Combinada (${picks.length})`,
-    selection: comboSelection,
-    capturedAt: capturedIso,
-    kickoff: kickoffIso,
-    probability: prob,
-    odds: comboOdds,
-    stake,
-  });
+  try {
+    recordBet(window.localStorage, {
+      id: comboId,
+      matchId: picks[0].matchId,
+      match: comboMatch,
+      league: comboLeague,
+      market: `Combinada (${picks.length})`,
+      selection: comboSelection,
+      capturedAt: capturedIso,
+      kickoff: kickoffIso,
+      probability: prob,
+      odds: comboOdds,
+      stake,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : "Não foi possível registar a aposta no histórico.",
+    };
+  }
   registerStake(window.localStorage, stake);
   const existingBankrollBets = loadBankrollBets(window.localStorage);
   saveBankrollBets(window.localStorage, [

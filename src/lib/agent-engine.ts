@@ -146,6 +146,28 @@ export type CalibrationSnapshot = {
   brier: number | null;
   logLoss: number | null;
   degradedMarkets?: string[];
+  recoveringMarkets?: string[];
+  marketMetrics?: Array<{
+    market: string;
+    observations: number;
+    brier: number | null;
+    logLoss: number | null;
+    eligible: boolean;
+  }>;
+};
+
+export type AgentTrustDiagnostics = {
+  overallTrustScore: number;
+  trustGrade: "Baixa" | "Moderada" | "Elevada";
+  crossModelAgreementPct: number | null;
+  avgModelTvd: number | null;
+  decisiveFamiliesCount: number;
+  consensusFractured: boolean;
+  targetMarketDegraded: boolean;
+  calibrationHealth: "validada" | "degradada" | "provisória";
+  contextFreshness: "fresco" | "envelhecido" | "ausente";
+  activeRisks: string[];
+  protectiveAdjustments: string[];
 };
 
 export type MatchAgentReport = {
@@ -201,6 +223,7 @@ export type MatchAgentReport = {
   enriched: boolean;
   decorrelatedConsensus?: ReturnType<typeof decorrelateAgentVotes>;
   evolutionDiagnostics?: MatchEvolutionDiagnostics;
+  trustDiagnostics?: AgentTrustDiagnostics;
 };
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
@@ -949,12 +972,135 @@ export function runMatchAgents(
           context.availability.awayInjuries - context.availability.homeInjuries >= 3))
   );
 
+  // Merge evolution agents early so cross-model & fatigue diagnostics can inform risk & reliability
+  let resolvedHistory = options?.historicalResults;
+  if (!resolvedHistory && !options?.indexedHistory && typeof window !== "undefined") {
+    try {
+      resolvedHistory = loadHistoricalResults(window.localStorage);
+    } catch {
+      resolvedHistory = [];
+    }
+  }
+  const evoResult = runEvolutionAgentsForMatch(match, context, {
+    historicalResults: resolvedHistory,
+    indexedHistory: options?.indexedHistory,
+    liveDetail: options?.liveDetail,
+  });
+
+  // Cross-model TVD agreement among independent signals (Dixon-Coles vs Elo vs ZIP vs Shin/Market)
+  const tripleTvd = (
+    a: { home: number; draw: number; away: number },
+    b: { home: number; draw: number; away: number }
+  ) => 0.5 * (Math.abs(a.home - b.home) + Math.abs(a.draw - b.draw) + Math.abs(a.away - b.away));
+  const tvds: number[] = [];
+  if (rawModelProbabilities) {
+    if (evoResult.diagnostics.elo?.eligible) {
+      tvds.push(
+        tripleTvd(rawModelProbabilities, {
+          home: evoResult.diagnostics.elo.eloProbHome,
+          draw: evoResult.diagnostics.elo.eloProbDraw,
+          away: evoResult.diagnostics.elo.eloProbAway,
+        })
+      );
+    }
+    if (evoResult.diagnostics.zip) {
+      tvds.push(
+        tripleTvd(rawModelProbabilities, {
+          home: evoResult.diagnostics.zip.zipHome,
+          draw: evoResult.diagnostics.zip.zipDraw,
+          away: evoResult.diagnostics.zip.zipAway,
+        })
+      );
+    }
+    if (evoResult.diagnostics.shin) {
+      tvds.push(
+        tripleTvd(rawModelProbabilities, {
+          home: evoResult.diagnostics.shin.home,
+          draw: evoResult.diagnostics.shin.draw,
+          away: evoResult.diagnostics.shin.away,
+        })
+      );
+    } else if (fair) {
+      tvds.push(tripleTvd(rawModelProbabilities, fair));
+    }
+  }
+  const avgModelTvd = tvds.length
+    ? Number((tvds.reduce((s, x) => s + x, 0) / tvds.length).toFixed(4))
+    : null;
+  const crossModelAgreementPct =
+    avgModelTvd !== null
+      ? Number((Math.max(0, Math.min(1, 1 - avgModelTvd)) * 100).toFixed(1))
+      : null;
+
+  const isTargetCodeDegraded = (code: "1" | "X" | "2" | null) => {
+    if (!code || !calibration?.degradedMarkets?.length) return false;
+    const leagueLower = match.league.toLowerCase();
+    return calibration.degradedMarkets.some((entry) => {
+      const trimmed = entry.trim();
+      if (trimmed === code) return true;
+      return trimmed.includes(`(${code})`) && trimmed.toLowerCase().includes(leagueLower);
+    });
+  };
+  const targetBestCode: "1" | "X" | "2" | null = best
+    ? best.key === "home"
+      ? "1"
+      : best.key === "draw"
+        ? "X"
+        : "2"
+    : null;
+  const targetMarketDegraded = isTargetCodeDegraded(targetBestCode);
+
+  const restHomeUnder72 = Boolean(evoResult.diagnostics.restHome?.under72h);
+  const restAwayUnder72 = Boolean(evoResult.diagnostics.restAway?.under72h);
+  const bestFatigueAgainst = Boolean(
+    best &&
+      ((best.key === "home" && restHomeUnder72 && !restAwayUnder72) ||
+        (best.key === "away" && restAwayUnder72 && !restHomeUnder72))
+  );
+  const bestRegressionAgainst = Boolean(
+    best &&
+      evoResult.diagnostics.finishingRegression &&
+      ((best.key === "home" && evoResult.diagnostics.finishingRegression.regressionXgShiftHome <= -0.15) ||
+        (best.key === "away" && evoResult.diagnostics.finishingRegression.regressionXgShiftAway <= -0.15))
+  );
+  const shortTeamSample = Boolean(
+    hasHistoricalStrength && evoResult.diagnostics.shortSample?.needsShrinkage
+  );
+
   const rawBestKelly =
     value && best?.odds ? quarterKelly(best.probability, best.odds) : 0;
-  const bestKelly =
-    bestSteamAgainst || bestInjuryAgainst
-      ? Number((rawBestKelly * 0.5).toFixed(4))
-      : rawBestKelly;
+  let adjustedKelly = rawBestKelly;
+  const protectiveAdjustments: string[] = [];
+  if (rawBestKelly > 0) {
+    if (bestSteamAgainst) {
+      adjustedKelly *= 0.5;
+      protectiveAdjustments.push("Stake ×0,50 por steam contrário");
+    }
+    if (bestInjuryAgainst) {
+      adjustedKelly *= 0.5;
+      protectiveAdjustments.push("Stake ×0,50 por baixas médicas");
+    }
+    if (bestFatigueAgainst) {
+      adjustedKelly *= 0.78;
+      protectiveAdjustments.push("Stake ×0,78 por fadiga <72h");
+    }
+    if (bestRegressionAgainst) {
+      adjustedKelly *= 0.82;
+      protectiveAdjustments.push("Stake ×0,82 por regressão de finalização");
+    }
+    if (shortTeamSample) {
+      adjustedKelly *= 0.75;
+      protectiveAdjustments.push("Stake ×0,75 por amostra curta da equipa");
+    }
+    if (avgModelTvd !== null && avgModelTvd > 0.08) {
+      const dispScale = Math.max(0.65, 1 / (1 + (avgModelTvd - 0.08) * 3));
+      adjustedKelly *= dispScale;
+      protectiveAdjustments.push(`Stake ×${dispScale.toFixed(2)} por dispersão inter-modelos`);
+    }
+  }
+  const bestKelly = targetMarketDegraded
+    ? 0
+    : Number(Math.max(0, Math.min(0.05, adjustedKelly)).toFixed(4));
   const entropyRatio = probabilities ? shannonEntropyRatio(probabilities) : null;
   const overround = implied ? sum : null;
 
@@ -989,8 +1135,15 @@ export function runMatchAgents(
     (context?.availability ? 1 : 0) +
     (calibration && calibration.observations >= 20 ? 1 : 0);
   const contextScore = Math.min(20, contextSignalsCount * 4);
-  const reliabilityTotal =
-    sampleScore + formScore + marketScore + coherenceScore + contextScore;
+  const calibrationPenalty = targetMarketDegraded
+    ? 12
+    : calibration && calibration.observations >= 20 && ((calibration.brier ?? 0) > 0.22 || (calibration.logLoss ?? 0) > 0.68)
+      ? 6
+      : 0;
+  const reliabilityTotal = Math.max(
+    0,
+    sampleScore + formScore + marketScore + coherenceScore + contextScore - calibrationPenalty
+  );
   const reliabilityBreakdown: ReliabilityBreakdown = {
     sampleScore,
     formScore,
@@ -1158,6 +1311,9 @@ export function runMatchAgents(
   ];
 
   const cautionNotes: string[] = [];
+  if (targetMarketDegraded) {
+    cautionNotes.push("Mercado alvo em degradação recente na calibração — aposta suspensa preventivamente.");
+  }
   if (context?.availability && (context.availability.homeInjuries > 0 || context.availability.awayInjuries > 0)) {
     cautionNotes.push(
       `Baixas médicas registadas: ${context.availability.homeInjuries} na casa / ${context.availability.awayInjuries} no visitante${context.availability.injuryNames.length ? ` (${context.availability.injuryNames.slice(0, 3).join(", ")})` : ""}.`
@@ -1171,6 +1327,18 @@ export function runMatchAgents(
   }
   if (bestInjuryAgainst) {
     cautionNotes.push("Desequilíbrio relevante de baixas médicas contra o lado selecionado.");
+  }
+  if (bestFatigueAgainst) {
+    cautionNotes.push("Equipa selecionada com descanso inferior a 72h face ao adversário.");
+  }
+  if (bestRegressionAgainst) {
+    cautionNotes.push("Risco de regressão de finalização: ritmo recente de golos acima do xG estrutural.");
+  }
+  if (shortTeamSample) {
+    cautionNotes.push("Amostra individual curta (<10 jogos na divisão) — aplicado encolhimento bayesiano.");
+  }
+  if (evoResult.diagnostics.weather.totalGoalsMultiplier < 1) {
+    cautionNotes.push("Clima adverso detetado (chuva/vento forte) — maior variância de golos.");
   }
   if (!hasHistoricalStrength && forecastAvailable) {
     cautionNotes.push("Baseado apenas em forma recente (sem 8+ jogos históricos da liga sincronizados).");
@@ -1432,13 +1600,18 @@ export function runMatchAgents(
       const awayDrop = 1 / lm.closeAwayOdds - 1 / lm.openAwayOdds;
       const vote: "1" | "X" | "2" | "neutro" =
         homeDrop >= 0.02 ? "1" : awayDrop >= 0.02 ? "2" : "neutro";
+      const maxMove = Math.max(Math.abs(homeDrop), Math.abs(awayDrop));
+      const steamConfidence =
+        vote === "neutro"
+          ? 0.5
+          : Number(Math.max(0.52, Math.min(0.92, 0.52 + maxMove * 4)).toFixed(3));
       return {
         id: "line-steam",
         agent: "Movimento de Linha (Steam)",
         family: "Mercados e preços",
         status: "executed" as const,
         vote,
-        confidence: Math.max(Math.abs(homeDrop), Math.abs(awayDrop)) * 5,
+        confidence: steamConfidence,
         reason:
           vote === "neutro"
             ? "Linha estável sem pressão forte de dinheiro."
@@ -1541,20 +1714,6 @@ export function runMatchAgents(
     })(),
   ];
 
-  // Merge evolution agents (#3, #4, #9, #10, #13, #15, #19, #34, #37, #49, #71, #73, #74, #77, #79, #80)
-  let resolvedHistory = options?.historicalResults;
-  if (!resolvedHistory && !options?.indexedHistory && typeof window !== "undefined") {
-    try {
-      resolvedHistory = loadHistoricalResults(window.localStorage);
-    } catch {
-      resolvedHistory = [];
-    }
-  }
-  const evoResult = runEvolutionAgentsForMatch(match, context, {
-    historicalResults: resolvedHistory,
-    indexedHistory: options?.indexedHistory,
-    liveDetail: options?.liveDetail,
-  });
   const allVotes: AgentConsensusVote[] = [...agentVotes, ...evoResult.evolutionAgents];
 
   let resolvedFamilyWeights = options?.familyWeights;
@@ -1649,10 +1808,11 @@ export function runMatchAgents(
         caution,
       };
     } else {
+      const topKey = top ? (outcomes.find((o) => o.label === top.label)?.key ?? "home") : null;
       recommendation = {
         action: "observar",
         headline: top ? `Sem odds · Tendência: ${top.label}` : "Observar — sem odds",
-        targetOutcome: top ? outcomeCode(outcomes[0] && outcomes.find((o) => o.label === top.label)?.key || "home") : null,
+        targetOutcome: topKey ? outcomeCode(topKey) : null,
         targetPick: top?.label ?? null,
         targetSelection: top?.label ?? null,
         targetOdds: null,
@@ -1668,7 +1828,7 @@ export function runMatchAgents(
         caution,
       };
     }
-  } else if (value && best && best.odds && best.odds > 1.4 && !marketGapWarning && !bestSevereSteamAgainst) {
+  } else if (value && best && best.odds && best.odds > 1.4 && !marketGapWarning && !bestSevereSteamAgainst && !targetMarketDegraded) {
     const code = outcomeCode(best.key);
     const consProb = match.consensus
       ? best.key === "home"
@@ -1785,6 +1945,58 @@ export function runMatchAgents(
     };
   }
 
+  const contextAgeMin = context?.fetchedAt
+    ? Math.max(0, (Date.now() - Date.parse(context.fetchedAt)) / 60_000)
+    : null;
+  const contextFreshness: AgentTrustDiagnostics["contextFreshness"] = !context
+    ? "ausente"
+    : contextAgeMin !== null && Number.isFinite(contextAgeMin) && contextAgeMin > 30
+      ? "envelhecido"
+      : "fresco";
+  const calibrationHealth: AgentTrustDiagnostics["calibrationHealth"] = targetMarketDegraded
+    ? "degradada"
+    : calibration && calibration.observations >= 20
+      ? (calibration.brier ?? 0) > 0.22 || (calibration.logLoss ?? 0) > 0.68
+        ? "degradada"
+        : "validada"
+      : "provisória";
+  const activeRisks = [
+    ...(targetMarketDegraded ? ["Degradação ativa no mercado selecionado"] : []),
+    ...(marketGapWarning ? ["Divergência material ≥20 p.p. modelo vs mercado"] : []),
+    ...(bestSteamAgainst ? ["Movimento de linha (steam) contrário"] : []),
+    ...(bestInjuryAgainst ? ["Assimetria de lesões/baixas"] : []),
+    ...(bestFatigueAgainst ? ["Congestão de calendário <72h"] : []),
+    ...(bestRegressionAgainst ? ["Risco de regressão de finalização"] : []),
+    ...(shortTeamSample ? ["Amostra curta da equipa na divisão"] : []),
+    ...(decorrelatedConsensus.fractured && decisiveVotes >= 3 ? ["Consenso inter-agentes fragmentado"] : []),
+  ];
+  const overallTrustScore = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        reliabilityTotal * 0.65 +
+          (crossModelAgreementPct ?? (hasForm ? 62 : 40)) * 0.2 +
+          (calibrationHealth === "validada" ? 15 : calibrationHealth === "provisória" ? 8 : 0) -
+          (activeRisks.length * 4)
+      )
+    )
+  );
+  const trustDiagnostics: AgentTrustDiagnostics = {
+    overallTrustScore,
+    trustGrade:
+      overallTrustScore >= 72 ? "Elevada" : overallTrustScore >= 46 ? "Moderada" : "Baixa",
+    crossModelAgreementPct,
+    avgModelTvd,
+    decisiveFamiliesCount: decorrelatedConsensus.decisiveFamiliesCount,
+    consensusFractured: decorrelatedConsensus.fractured,
+    targetMarketDegraded,
+    calibrationHealth,
+    contextFreshness,
+    activeRisks,
+    protectiveAdjustments,
+  };
+
   return {
     matchId: match.id,
     match: `${match.home} vs ${match.away}`,
@@ -1822,7 +2034,7 @@ export function runMatchAgents(
       bestSelection: best?.label ?? null,
       expectedReturn: best?.ev ?? null,
     },
-    decision: value && !marketGapWarning
+    decision: value && !marketGapWarning && !targetMarketDegraded
       ? "valor potencial"
       : fair && forecastAvailable
         ? "observar"
@@ -1834,6 +2046,7 @@ export function runMatchAgents(
     enriched: Boolean(context),
     decorrelatedConsensus,
     evolutionDiagnostics: evoResult.diagnostics,
+    trustDiagnostics,
   };
 }
 
@@ -1890,6 +2103,505 @@ export type PhaseOperationalStatus = {
   summary: string;
 };
 
+export type LiveReliabilityBreakdown = {
+  telemetryScore: number;
+  priorScore: number;
+  maturityScore: number;
+  syncScore: number;
+  integrityScore: number;
+  total: number;
+  grade: "Baixa" | "Moderada" | "Elevada";
+};
+
+export type LiveSupervisorDecision = {
+  decision: "abster" | "observar" | "acompanhar";
+  headline: string;
+  reason: string;
+  blockers: string[];
+  cautions: string[];
+  recommendedAction: string;
+};
+
+export type LiveMatchAgentReport = {
+  matchId: string;
+  match: string;
+  league: string;
+  detail: string;
+  minute: number | null;
+  phaseId: AgentPhase;
+  forecast: LiveForecast | null;
+  modelSource: MatchView["modelSource"];
+  historicalMatches: number;
+  votes: AgentConsensusVote[];
+  executedAgents: number;
+  totalAgents: number;
+  consensus: ReturnType<typeof decorrelateAgentVotes>;
+  reliabilityBreakdown: LiveReliabilityBreakdown;
+  reliabilityScore: number;
+  supervisor: LiveSupervisorDecision;
+  fairLiveMarkets: Array<{
+    name: string;
+    probability: number;
+    fairOdds: number | null;
+    tag: string;
+  }>;
+};
+
+export function runLiveMatchAgents(
+  match: MatchView,
+  detail?: MatchDetail | null,
+  _context?: MatchAgentContext | null,
+  familyWeights?: Record<string, number>
+): LiveMatchAgentReport {
+  const phaseId = detectLiveAgentPhase(match.detail);
+  const fc = calculateLiveForecast(match, detail?.statistics, detail?.timeline, detail?.lineups);
+  const tel = fc?.telemetrySummary;
+  const minute = fc?.minute ?? null;
+
+  const hasForm =
+    analyzeForm(match.formHome).games >= 3 && analyzeForm(match.formAway).games >= 3;
+  const hasHist = match.modelSource === "historical-strength" && match.historicalMatches >= 8;
+
+  const pick1X2 = (h: number, d: number, a: number): "1" | "X" | "2" =>
+    h >= d && h >= a ? "1" : d >= a ? "X" : "2";
+
+  const votes: AgentConsensusVote[] = [
+    (() => {
+      if (!hasHist && !hasForm) {
+        return {
+          id: "live-prior",
+          agent: "Prior Pré-Jogo (Dixon–Coles)",
+          family: "Modelo de golos",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "Sem histórico nem forma mínima para sustentar o prior pré-jogo.",
+        };
+      }
+      const pCode = pick1X2(match.modelRaw.home, match.modelRaw.draw, match.modelRaw.away);
+      const xgDiff = match.homeXg - match.awayXg;
+      return {
+        id: "live-prior",
+        agent: "Prior Pré-Jogo (Dixon–Coles)",
+        family: "Modelo de golos",
+        status: "executed" as const,
+        vote: Math.abs(xgDiff) < 0.2 ? "X" : pCode,
+        confidence: hasHist ? 0.72 : 0.52,
+        reason: hasHist
+          ? `Base histórica (${match.historicalMatches}j): xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}.`
+          : `Base de forma recente: xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}.`,
+      };
+    })(),
+    (() => {
+      if (!fc || !tel || (!tel.hasLiveXg && !tel.hasShotsOnTarget && !tel.hasTotalShots)) {
+        return {
+          id: "live-xg-pace",
+          agent: "Ritmo Ofensivo Live (xG / Remates)",
+          family: "Ritmo live",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "A aguardar xG ao vivo ou remates publicados pela ESPN.",
+        };
+      }
+      const pair = tel.liveXg ?? tel.shotsOnTarget ?? tel.totalShots!;
+      const scale = tel.liveXg ? 1 : tel.shotsOnTarget ? 0.3 : 0.1;
+      const diff = (pair.home - pair.away) * scale;
+      const vote: "1" | "X" | "2" = diff >= 0.35 ? "1" : diff <= -0.35 ? "2" : "X";
+      const label = tel.liveXg
+        ? `xG ${pair.home.toFixed(2)}–${pair.away.toFixed(2)}`
+        : tel.shotsOnTarget
+          ? `Rem. enquadrados ${pair.home}–${pair.away}`
+          : `Remates ${pair.home}–${pair.away}`;
+      return {
+        id: "live-xg-pace",
+        agent: "Ritmo Ofensivo Live (xG / Remates)",
+        family: "Ritmo live",
+        status: "executed" as const,
+        vote,
+        confidence: Math.min(0.9, (tel.liveXg ? 0.62 : 0.54) + Math.min(0.26, Math.abs(diff) * 0.22)),
+        reason: `${label} ao min. ${fc.minute}'.`,
+      };
+    })(),
+    (() => {
+      if (!fc || !tel || (!tel.hasCorners && !tel.hasPossession)) {
+        return {
+          id: "live-pressure",
+          agent: "Pressão Territorial & Cantos",
+          family: "Ritmo live",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "Cantos e posse ainda indisponíveis.",
+        };
+      }
+      const cornerGap = tel.corners ? tel.corners.home - tel.corners.away : 0;
+      const possGap = tel.possession ? (tel.possession.home - tel.possession.away) / 10 : 0;
+      const pressureScore = cornerGap * 0.65 + possGap * 0.5;
+      const vote: "1" | "X" | "2" | "neutro" =
+        pressureScore >= 2.2 ? "1" : pressureScore <= -2.2 ? "2" : "neutro";
+      return {
+        id: "live-pressure",
+        agent: "Pressão Territorial & Cantos",
+        family: "Ritmo live",
+        status: "executed" as const,
+        vote,
+        confidence: vote === "neutro" ? 0.5 : Math.min(0.84, 0.55 + Math.abs(pressureScore) * 0.05),
+        reason: [
+          tel.corners ? `Cantos ${tel.corners.home}–${tel.corners.away}` : "",
+          tel.possession ? `Posse ${tel.possession.home}%–${tel.possession.away}%` : "",
+          fc.momentumNote ?? "",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      };
+    })(),
+    (() => {
+      if (!fc) {
+        return {
+          id: "live-gamestate",
+          agent: "Estado do Marcador & Prob. 1X2",
+          family: "Risco e decisão",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "Marcador ou relógio oficial indisponível.",
+        };
+      }
+      const pCode = pick1X2(fc.probabilities.home, fc.probabilities.draw, fc.probabilities.away);
+      const pTop = Math.max(fc.probabilities.home, fc.probabilities.draw, fc.probabilities.away);
+      return {
+        id: "live-gamestate",
+        agent: "Estado do Marcador & Prob. 1X2",
+        family: "Risco e decisão",
+        status: "executed" as const,
+        vote: pCode,
+        confidence: pTop,
+        reason: `${fc.score.home}–${fc.score.away} (${fc.minute}') · Poisson condicionado aponta ${pCode} (${pct(pTop)}).`,
+      };
+    })(),
+    (() => {
+      if (!fc) {
+        return {
+          id: "live-discipline",
+          agent: "Disciplina & Risco 2.º Amarelo",
+          family: "Jogadores e disponibilidade",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "A aguardar estado disciplinar.",
+        };
+      }
+      const redFactorHome = fc.liveFactors?.some((f) => f.includes("Expulsão casa"));
+      const redFactorAway = fc.liveFactors?.some((f) => f.includes("Expulsão fora"));
+      const riskH = fc.secondYellowRisk?.home ?? 0;
+      const riskA = fc.secondYellowRisk?.away ?? 0;
+      if (redFactorHome) {
+        return {
+          id: "live-discipline",
+          agent: "Disciplina & Risco 2.º Amarelo",
+          family: "Jogadores e disponibilidade",
+          status: "executed" as const,
+          vote: "2" as const,
+          confidence: 0.76,
+          reason: "Superioridade numérica do visitante por expulsão da casa.",
+        };
+      }
+      if (redFactorAway) {
+        return {
+          id: "live-discipline",
+          agent: "Disciplina & Risco 2.º Amarelo",
+          family: "Jogadores e disponibilidade",
+          status: "executed" as const,
+          vote: "1" as const,
+          confidence: 0.76,
+          reason: "Superioridade numérica da casa por expulsão do visitante.",
+        };
+      }
+      if (riskH >= 3 && riskA < 2) {
+        return {
+          id: "live-discipline",
+          agent: "Disciplina & Risco 2.º Amarelo",
+          family: "Jogadores e disponibilidade",
+          status: "executed" as const,
+          vote: "2" as const,
+          confidence: 0.6,
+          reason: `${riskH} titulares da casa amarelados em campo (risco 2.º amarelo).`,
+        };
+      }
+      if (riskA >= 3 && riskH < 2) {
+        return {
+          id: "live-discipline",
+          agent: "Disciplina & Risco 2.º Amarelo",
+          family: "Jogadores e disponibilidade",
+          status: "executed" as const,
+          vote: "1" as const,
+          confidence: 0.6,
+          reason: `${riskA} titulares do visitante amarelados em campo (risco 2.º amarelo).`,
+        };
+      }
+      return {
+        id: "live-discipline",
+        agent: "Disciplina & Risco 2.º Amarelo",
+        family: "Jogadores e disponibilidade",
+        status: tel?.hasLineups || tel?.hasTimeline ? ("executed" as const) : ("waiting" as const),
+        vote: "neutro" as const,
+        confidence: 0.5,
+        reason:
+          tel?.hasLineups || tel?.hasTimeline
+            ? `Sem expulsões; amarelados ativos ${riskH} casa / ${riskA} fora.`
+            : "Sem eventos disciplinares carregados.",
+      };
+    })(),
+    (() => {
+      if (!fc || !tel || (!tel.hasLineups && !tel.hasTimeline)) {
+        return {
+          id: "live-tactics-subs",
+          agent: "Substituições Táticas & Banco",
+          family: "Tática e alinhamentos",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "Onzes ou substituições ainda indisponíveis.",
+        };
+      }
+      const subPushHome = fc.liveFactors?.some((f) => f.includes("Subs ofensivas casa"));
+      const subPushAway = fc.liveFactors?.some((f) => f.includes("Subs ofensivas fora"));
+      const vote: "1" | "X" | "2" | "neutro" = subPushHome
+        ? "1"
+        : subPushAway
+          ? "2"
+          : "neutro";
+      return {
+        id: "live-tactics-subs",
+        agent: "Substituições Táticas & Banco",
+        family: "Tática e alinhamentos",
+        status: "executed" as const,
+        vote,
+        confidence: vote === "neutro" ? 0.5 : 0.62,
+        reason:
+          fc.liveFactors?.filter((f) => f.includes("Subs") || f.includes("fecha")).join(" · ") ||
+          `Banco e substituições monitorizadas ao min. ${fc.minute}'.`,
+      };
+    })(),
+    (() => {
+      if (!fc || !fc.nextGoal) {
+        return {
+          id: "live-next-goal",
+          agent: "Modelo de Próximo Golo (Hazard)",
+          family: "Modelo de golos",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "A aguardar intensidade restante.",
+        };
+      }
+      const ng = fc.nextGoal;
+      const leaderCode = pick1X2(fc.probabilities.home, fc.probabilities.draw, fc.probabilities.away);
+      const nextVote: "1" | "X" | "2" =
+        ng.drawNone >= 0.52
+          ? leaderCode
+          : ng.home >= ng.away + 0.08
+            ? "1"
+            : ng.away >= ng.home + 0.08
+              ? "2"
+              : "X";
+      return {
+        id: "live-next-goal",
+        agent: "Modelo de Próximo Golo (Hazard)",
+        family: "Modelo de golos",
+        status: "executed" as const,
+        vote: nextVote,
+        confidence: Math.max(0.55, Math.min(0.88, Math.max(ng.home, ng.away, ng.drawNone))),
+        reason: `Próx. golo: Casa ${pct(ng.home)} · Sem golo ${pct(ng.drawNone)} · Fora ${pct(ng.away)}.`,
+      };
+    })(),
+    (() => {
+      if (!fc) {
+        return {
+          id: "live-integrity-var",
+          agent: "Auditoria VAR & Telemetria Live",
+          family: "Aprendizagem e validação",
+          status: "executed" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "Bloqueado: relógio não numérico ou marcador em falta.",
+        };
+      }
+      if (fc.varFreezeAlert || fc.scoreReconciled === false || fc.minute >= 90) {
+        return {
+          id: "live-integrity-var",
+          agent: "Auditoria VAR & Telemetria Live",
+          family: "Aprendizagem e validação",
+          status: "executed" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: fc.varFreezeAlert
+            ? "Veto preventivo: revisão VAR recente ativa."
+            : fc.scoreReconciled === false
+              ? "Veto preventivo: marcador em dessincronização com a timeline."
+              : "Tempo regulamentar atingido (90'+).",
+        };
+      }
+      const pCode = pick1X2(fc.probabilities.home, fc.probabilities.draw, fc.probabilities.away);
+      const trust = fc.liveTrustScore ?? 50;
+      return {
+        id: "live-integrity-var",
+        agent: "Auditoria VAR & Telemetria Live",
+        family: "Aprendizagem e validação",
+        status: "executed" as const,
+        vote: trust >= 48 ? pCode : "neutro",
+        confidence: trust / 100,
+        reason: `Telemetria ${trust}/100 (${fc.liveTrustGrade ?? "Moderada"}) · ${fc.volatilityLevel ?? "Controlada"}.`,
+      };
+    })(),
+  ];
+
+  const consensus = decorrelateAgentVotes(votes, familyWeights);
+  const executedAgents = votes.filter((v) => v.status === "executed").length;
+
+  const telemetryScore = !fc || !tel
+    ? 0
+    : tel.hasLiveXg
+      ? 30
+      : tel.hasShotsOnTarget
+        ? 22
+        : tel.hasTotalShots || tel.hasCorners || tel.hasPossession
+          ? 14
+          : 6;
+  const priorScore = hasHist ? (match.historicalMatches >= 30 ? 20 : 14) : hasForm ? 7 : 0;
+  const maturityScore =
+    minute === null
+      ? 0
+      : minute >= 90
+        ? 10
+        : fc?.isHalfTime || (minute >= 25 && minute <= 85)
+          ? 20
+          : minute >= 15
+            ? 14
+            : 7;
+  const syncScore = (tel?.hasLineups ? 8 : 0) + (tel?.hasTimeline ? 7 : 0);
+  const integrityScore = !fc
+    ? 0
+    : (fc.scoreReconciled !== false ? 8 : 0) + (!fc.varFreezeAlert ? 7 : 0);
+  const reliabilityTotal = Math.max(
+    0,
+    Math.min(100, telemetryScore + priorScore + maturityScore + syncScore + integrityScore)
+  );
+  const reliabilityBreakdown: LiveReliabilityBreakdown = {
+    telemetryScore,
+    priorScore,
+    maturityScore,
+    syncScore,
+    integrityScore,
+    total: reliabilityTotal,
+    grade:
+      reliabilityTotal >= 72 ? "Elevada" : reliabilityTotal >= 48 ? "Moderada" : "Baixa",
+  };
+
+  const blockers: string[] = [];
+  const cautions: string[] = [];
+  if (!fc) blockers.push("Relógio oficial ou marcador inválido para projeção Poisson.");
+  if (fc?.varFreezeAlert) blockers.push("Congelamento VAR ativo nos últimos minutos.");
+  if (fc?.scoreReconciled === false) blockers.push("Marcador e timeline de golos em dessincronização.");
+  if (fc && fc.minute >= 90) blockers.push("Jogo em descontos finais / concluído.");
+
+  if (fc && fc.minute < 15) cautions.push("Amostra inicial (<15') sujeita a elevada variância.");
+  if (fc && !tel?.hasLiveXg && !tel?.hasShotsOnTarget) {
+    cautions.push("Sem xG nem remates enquadrados ao vivo; modelo depende do prior pré-jogo.");
+  }
+  if (!hasHist) cautions.push("Prior baseado apenas em forma recente (<8 jogos históricos).");
+  if (consensus.fractured) cautions.push("Consenso live dividido entre agentes.");
+  if (fc && (fc.secondYellowRisk?.home ?? 0) >= 3) cautions.push("Equipa da casa com ≥3 amarelados em campo.");
+  if (fc && (fc.secondYellowRisk?.away ?? 0) >= 3) cautions.push("Equipa visitante com ≥3 amarelados em campo.");
+
+  let supervisor: LiveSupervisorDecision;
+  if (blockers.length > 0) {
+    supervisor = {
+      decision: "abster",
+      headline: "Abster ao vivo — integridade / janela encerrada",
+      reason: blockers[0],
+      blockers,
+      cautions,
+      recommendedAction: "Não executar entrada enquanto existir revisão VAR, dessincronização ou fim de jogo.",
+    };
+  } else if (
+    reliabilityTotal < 55 ||
+    (!tel?.hasLiveXg && !tel?.hasShotsOnTarget) ||
+    consensus.fractured ||
+    !fc
+  ) {
+    supervisor = {
+      decision: "observar",
+      headline: "Observar ao vivo — aguardar confirmação",
+      reason:
+        !tel?.hasLiveXg && !tel?.hasShotsOnTarget
+          ? "Telemetria ofensiva ao vivo insuficiente; manter acompanhamento."
+          : consensus.fractured
+            ? "Agentes live sem maioria clara; aguardar consolidação do ritmo."
+            : `Fiabilidade live ${reliabilityTotal}/100 abaixo do limiar para acompanhamento ativo.`,
+      blockers,
+      cautions,
+      recommendedAction: "Comparar probabilidades justas com mercado externo antes de qualquer ação.",
+    };
+  } else {
+    supervisor = {
+      decision: "acompanhar",
+      headline: `Acompanhar ao vivo · Consenso ${consensus.topOutcome ?? "—"} (${consensus.weightedConsensusPct.toFixed(0)}%)`,
+      reason: `Fiabilidade ${reliabilityTotal}/100 com telemetria validada (${tel?.hasLiveXg ? "xG live" : "remates enquadrados"}) e sem alertas de integridade.`,
+      blockers,
+      cautions,
+      recommendedAction: "Referência justa do modelo ativa (sem odds live de bookmaker verificadas no feed).",
+    };
+  }
+
+  const fairLiveMarkets: LiveMatchAgentReport["fairLiveMarkets"] = fc
+    ? [
+        ...fc.markets
+          .filter((m) => ["1", "X", "2", "Over 2,5", "BTTS — Sim"].includes(m.name))
+          .map((m) => ({
+            name: m.name,
+            probability: m.probability,
+            fairOdds: m.probability > 0.02 ? Number((1 / m.probability).toFixed(2)) : null,
+            tag: "Resultado final (modelo)",
+          })),
+        ...(fc.remainingMarkets
+          ? [
+              {
+                name: "Mais 0,5 golos restantes",
+                probability: fc.remainingMarkets.over05Remaining,
+                fairOdds:
+                  fc.remainingMarkets.over05Remaining > 0.02
+                    ? Number((1 / fc.remainingMarkets.over05Remaining).toFixed(2))
+                    : null,
+                tag: "Restante do jogo (modelo)",
+              },
+            ]
+          : []),
+      ]
+    : [];
+
+  return {
+    matchId: match.id,
+    match: `${match.home} vs ${match.away}`,
+    league: match.league,
+    detail: match.detail || (fc ? `Min. ${fc.minute}` : "Ao vivo"),
+    minute,
+    phaseId,
+    forecast: fc,
+    modelSource: hasHist ? "historical-strength" : "recent-form",
+    historicalMatches: hasHist ? match.historicalMatches : 0,
+    votes,
+    executedAgents,
+    totalAgents: votes.length,
+    consensus,
+    reliabilityBreakdown,
+    reliabilityScore: reliabilityTotal,
+    supervisor,
+    fairLiveMarkets,
+  };
+}
+
 export type LiveMatchAgentBrief = {
   matchId: string;
   match: string;
@@ -1897,6 +2609,7 @@ export type LiveMatchAgentBrief = {
   detail: string;
   phaseId: AgentPhase;
   forecast: LiveForecast;
+  liveReport: LiveMatchAgentReport;
 };
 
 export function detectLiveAgentPhase(detail: string): AgentPhase {
@@ -1918,7 +2631,8 @@ export function buildPhaseOperationalBoard(
   matches: MatchView[],
   contexts: Record<string, MatchAgentContext | null> = {},
   resolvedRecordsCount = 0,
-  liveDetails: Record<string, MatchDetail> = {}
+  liveDetails: Record<string, MatchDetail> = {},
+  familyWeights?: Record<string, number>
 ): {
   phases: PhaseOperationalStatus[];
   liveBriefs: LiveMatchAgentBrief[];
@@ -1928,6 +2642,18 @@ export function buildPhaseOperationalBoard(
   const pre = matches.filter((m) => m.phase === "pre");
   const live = matches.filter((m) => m.phase === "in");
   const post = matches.filter((m) => m.phase === "post");
+
+  let resolvedFamWeights = familyWeights;
+  if (!resolvedFamWeights && typeof window !== "undefined") {
+    try {
+      const famMap = buildFamilyReliabilityMap(window.localStorage);
+      resolvedFamWeights = Object.fromEntries(
+        Object.entries(famMap).map(([k, v]) => [k, Number((0.6 + v * 0.8).toFixed(3))])
+      );
+    } catch {
+      resolvedFamWeights = undefined;
+    }
+  }
 
   const liveBriefs: LiveMatchAgentBrief[] = [];
   const liveByPhase: Record<AgentPhase, number> = {
@@ -1945,7 +2671,8 @@ export function buildPhaseOperationalBoard(
     const pId = detectLiveAgentPhase(m.detail);
     liveByPhase[pId] = (liveByPhase[pId] ?? 0) + 1;
     const det = liveDetails[m.id];
-    const fc = calculateLiveForecast(m, det?.statistics, det?.timeline, det?.lineups);
+    const liveReport = runLiveMatchAgents(m, det ?? null, contexts[m.id] ?? null, resolvedFamWeights);
+    const fc = liveReport.forecast;
     if (fc) {
       liveBriefs.push({
         matchId: m.id,
@@ -1954,6 +2681,7 @@ export function buildPhaseOperationalBoard(
         detail: m.detail || `Min. ${fc.minute}`,
         phaseId: pId,
         forecast: fc,
+        liveReport,
       });
     }
   }

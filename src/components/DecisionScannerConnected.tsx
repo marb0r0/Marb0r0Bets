@@ -65,8 +65,18 @@ export default function DecisionScannerConnected({
     };
   }, [records]);
 
+  const familyWeights = useMemo(
+    () =>
+      Object.fromEntries(
+        Object.entries(familyReliability).map(([k, v]) => [k, Number((0.6 + v * 0.8).toFixed(3))])
+      ),
+    [familyReliability]
+  );
+
   const consensusMap = useMemo(() => {
-    const reports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot);
+    const reports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot, {
+      familyWeights,
+    });
     const map: Record<string, number> = {};
     for (const r of reports) {
       const votes = r.agentConsensus?.votes ?? [];
@@ -83,7 +93,7 @@ export default function DecisionScannerConnected({
       }
     }
     return map;
-  }, [matches, agentContexts, calibrationSnapshot, familyReliability]);
+  }, [matches, agentContexts, calibrationSnapshot, familyReliability, familyWeights]);
 
   const lineAlerts = useMemo(() => {
     const inputs = matches

@@ -255,9 +255,10 @@ export function applyClosingLinesToLedgers(
   ): number | null => {
     if (!odds) return null;
     const m = marketOrSelection.trim();
-    if (m === "1" || m.startsWith("1 ") || m.toLowerCase() === "home") return odds.home;
-    if (m === "X" || m === "x" || m.startsWith("X ") || m.toLowerCase() === "draw") return odds.draw;
-    if (m === "2" || m.startsWith("2 ") || m.toLowerCase() === "away") return odds.away;
+    const lower = m.toLowerCase();
+    if (m === "1" || m.startsWith("1 ") || lower === "home" || lower === "casa") return odds.home;
+    if (m === "X" || m === "x" || m.startsWith("X ") || m.startsWith("x ") || lower === "draw" || lower === "empate") return odds.draw;
+    if (m === "2" || m.startsWith("2 ") || lower === "away" || lower === "fora") return odds.away;
     return null;
   };
 

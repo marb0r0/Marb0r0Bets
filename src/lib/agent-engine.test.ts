@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildPhaseOperationalBoard, runMatchAgents } from "./agent-engine.ts";
+import {
+  buildPhaseOperationalBoard,
+  runLiveMatchAgents,
+  runMatchAgents,
+} from "./agent-engine.ts";
 import { computeMarketConsensus } from "./football.ts";
 import { decorrelateAgentVotes } from "./evolution-agents.ts";
 import { superviseForecast } from "./supervisor.ts";
@@ -104,6 +108,7 @@ test("buildPhaseOperationalBoard accounts for all 120 specialists across 8 phase
   assert.equal(board.liveBriefs.length,1);
   assert.equal(board.liveBriefs[0].phaseId,"first-half");
   assert.ok(board.liveBriefs[0].forecast.liveFactors?.some((f)=>f.includes("Expulsão fora")));
+  assert.ok(board.liveBriefs[0].liveReport.votes.length===8);
   assert.ok(board.activeSpecialists>0&&board.activeSpecialists<=120);
 });
 
@@ -132,10 +137,6 @@ test("21-agent consensus detects >75% agreement even without odds and rejects sp
   assert.equal(splitConsensus.weightedMeetsThreshold75, false);
   assert.ok(splitConsensus.weightedConsensusPct <= 75);
 });
-
-
-
-
 
 test("operational forecast uses the market-aware ensemble while preserving raw model probabilities",()=>{
   const match=withMarketConsensus({
@@ -168,3 +169,88 @@ test("form-only estimates cannot become bets even when raw edge and expected val
   assert.equal(report.recommendation.stakePct,0);
   assert.equal(report.confidence,"baixa");
 });
+
+test("clamps line-steam confidence into [0,1], gates degraded league×market, and populates trustDiagnostics",()=>{
+  const valueMatch=withMarketConsensus({
+    ...base,
+    modelRaw:{home:0.72,draw:0.18,away:0.10},
+    odds:{home:1.75,draw:3.9,away:4.8},
+    markets:[{name:"1",probability:0.72,group:"Resultado"},{name:"X2",probability:0.28,group:"Dupla hipótese"}],
+  });
+  const bigSteamCtx={
+    eventId:"1",leagueId:"por.1",fetchedAt:"2099-01-01T12:00:00Z",
+    standings:null,lastFive:null,availability:null,seasonStats:null,
+    lineMovement:{
+      provider:"Book",openHomeOdds:4.0,closeHomeOdds:1.75,openDrawOdds:3.8,closeDrawOdds:3.9,
+      openAwayOdds:4.2,closeAwayOdds:4.8,overUnderLine:2.5,overOdds:1.9,underOdds:1.9,spreadLine:null
+    }
+  };
+  const normalReport=runMatchAgents(valueMatch,bigSteamCtx,{observations:40,brier:0.18,logLoss:0.53});
+  const steamVote=normalReport.agentConsensus.votes.find((v)=>v.id==="line-steam");
+  assert.ok(steamVote&&steamVote.confidence>=0&&steamVote.confidence<=1);
+  assert.ok(normalReport.trustDiagnostics);
+  assert.equal(normalReport.trustDiagnostics.calibrationHealth,"validada");
+  assert.equal(normalReport.trustDiagnostics.targetMarketDegraded,false);
+
+  const degradedReport=runMatchAgents(valueMatch,bigSteamCtx,{
+    observations:40,brier:0.26,logLoss:0.72,degradedMarkets:["Liga (1)"]
+  });
+  assert.equal(degradedReport.trustDiagnostics.targetMarketDegraded,true);
+  assert.equal(degradedReport.trustDiagnostics.calibrationHealth,"degradada");
+  assert.equal(degradedReport.kellyFraction,0);
+  assert.notEqual(degradedReport.recommendation.action,"apostar");
+});
+
+test("runLiveMatchAgents enforces VAR freeze / desync vetoes and allows mature live accompaniment",()=>{
+  const liveMatch:any={
+    ...base,id:"live-2",phase:"in",detail:"62'",homeScore:1,awayScore:0,kickoff:"2025-01-01T15:00:00Z",
+  };
+  const good=runLiveMatchAgents(liveMatch,{
+    statistics:[
+      {name:"Expected Goals",home:"1.7",away:"0.4",category:"Golos esperados (xG)"},
+      {name:"Shots on Target",home:"6",away:"1",category:"Remates"},
+      {name:"Corner Kicks",home:"7",away:"1",category:"Cantos"},
+      {name:"Possession",home:"62%",away:"38%",category:"Posse de bola"},
+    ],
+    timeline:[
+      {id:"g1",clock:"24'",minuteNum:24,text:"Goal! Casa scores",team:"Casa",side:"home",type:"goal"},
+    ],
+    lineups:{
+      home:{team:"Casa",formation:"4-3-3",starters:[{id:"p1",name:"J1",jersey:"9",position:"FW",starter:true,subbedIn:false,subbedOut:false,yellowCard:false,redCard:false,goals:1}],substitutes:[]},
+      away:{team:"Fora",formation:"4-4-2",starters:[{id:"p2",name:"J2",jersey:"10",position:"MF",starter:true,subbedIn:false,subbedOut:false,yellowCard:false,redCard:false,goals:0}],substitutes:[]},
+    },
+    status:"available",
+    updatedAt:"2025-01-01T16:05:00Z",
+  });
+  assert.equal(good.votes.length,8);
+  assert.equal(good.supervisor.decision,"acompanhar");
+  assert.ok(good.reliabilityScore>=72);
+  assert.ok(good.fairLiveMarkets.some((m)=>m.name==="Mais 0,5 golos restantes"));
+
+  const varFrozen=runLiveMatchAgents(liveMatch,{
+    statistics:[{name:"Expected Goals",home:"1.7",away:"0.4",category:"Golos esperados (xG)"}],
+    timeline:[
+      {id:"g1",clock:"24'",minuteNum:24,text:"Goal! Casa scores",team:"Casa",side:"home",type:"goal"},
+      {id:"v1",clock:"61'",minuteNum:61,text:"VAR Check",team:"Casa",side:"home",type:"var"},
+    ],
+    lineups:{home:null,away:null},
+    status:"available",
+    updatedAt:"2025-01-01T16:05:00Z",
+  });
+  assert.equal(varFrozen.supervisor.decision,"abster");
+  assert.ok(varFrozen.supervisor.blockers.some((b)=>b.includes("VAR")));
+
+  const desynced=runLiveMatchAgents(liveMatch,{
+    statistics:[{name:"Expected Goals",home:"1.7",away:"0.4",category:"Golos esperados (xG)"}],
+    timeline:[
+      {id:"g1",clock:"24'",minuteNum:24,text:"Goal 1",team:"Casa",side:"home",type:"goal"},
+      {id:"g2",clock:"55'",minuteNum:55,text:"Goal 2",team:"Fora",side:"away",type:"goal"},
+    ],
+    lineups:{home:null,away:null},
+    status:"available",
+    updatedAt:"2025-01-01T16:05:00Z",
+  });
+  assert.equal(desynced.supervisor.decision,"abster");
+  assert.ok(desynced.supervisor.blockers.some((b)=>b.includes("dessincronização")));
+});
+

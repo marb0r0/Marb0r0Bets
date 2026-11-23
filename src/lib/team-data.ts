@@ -242,7 +242,7 @@ export async function fetchPlayerStatistics(leagueId: string, athleteId: string)
 function numberFromDisplay(value: unknown): { value: number; unit: string } | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
   const raw = String(value).trim().replace(/,/g, ".");
-  const match = raw.match(/[-+]?[0-9]+(?:\\.[0-9]+)?/);
+  const match = raw.match(/[-+]?[0-9]+(?:\.[0-9]+)?/);
   if (!match) return null;
   const number = Number(match[0]);
   if (!Number.isFinite(number)) return null;

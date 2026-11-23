@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Crosshair, Database, RefreshCw, Search, ShieldCheck, Users } from "lucide-react";
 import {
-  calculateLiveForecast,
   loadMatchDetails,
   type LineupPlayer,
   type MatchDetail,
@@ -10,7 +9,13 @@ import {
   type MatchView,
   type TeamLineup,
 } from "../lib/football";
-import { runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
+import {
+  runAgentsForBoard,
+  runLiveMatchAgents,
+  runMatchAgents,
+  type MatchAgentContext,
+  type MatchAgentReport,
+} from "../lib/agent-engine";
 import { findBestEligiblePick, pct, type SlipPick } from "../types";
 
 type MatchCenterProps = {
@@ -76,15 +81,21 @@ export default function MatchCenter({
     [matches]
   );
 
+  const preReportById = useMemo(() => {
+    const map = new Map<string, MatchAgentReport>();
+    for (const r of runAgentsForBoard(matches, agentContexts, null, { liveDetails })) {
+      map.set(r.matchId, r);
+    }
+    return map;
+  }, [matches, agentContexts, liveDetails]);
+
   const consensus75Ids = useMemo(() => {
     const ids = new Set<string>();
-    for (const m of matches) {
-      if (m.phase !== "pre") continue;
-      const report = runMatchAgents(m, agentContexts?.[m.id] ?? null);
-      if (report.agentConsensus.meetsThreshold75) ids.add(m.id);
+    for (const [id, r] of preReportById.entries()) {
+      if (r.agentConsensus.meetsThreshold75) ids.add(id);
     }
     return ids;
-  }, [matches, agentContexts]);
+  }, [preReportById]);
 
   const visible = useMemo(
     () =>
@@ -221,6 +232,7 @@ export default function MatchCenter({
               highlightedTeam={highlightedTeams[m.id]}
               context={agentContexts?.[m.id] ?? null}
               externalDetail={liveDetails?.[m.id] ?? null}
+              precomputedReport={preReportById.get(m.id) ?? null}
               onInspectMatch={onInspectMatch}
             />
           ))}
@@ -332,6 +344,7 @@ export function MatchCard({
   highlightedTeam,
   context = null,
   externalDetail = null,
+  precomputedReport = null,
   onInspectMatch,
 }: {
   match: MatchView;
@@ -340,10 +353,11 @@ export function MatchCard({
   highlightedTeam?: string;
   context?: MatchAgentContext | null;
   externalDetail?: MatchDetail | null;
+  precomputedReport?: MatchAgentReport | null;
   onInspectMatch?: (matchId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [detailTab, setDetailTab] = useState<"markets" | "stats" | "timeline" | "lineups">(
+  const [detailTab, setDetailTab] = useState<"live-agents" | "markets" | "stats" | "timeline" | "lineups">(
     m.phase === "in" ? "lineups" : "markets"
   );
   const [detail, setDetail] = useState<MatchDetail | null>(null);
@@ -358,13 +372,16 @@ export function MatchCard({
   }, [detail, externalDetail]);
 
   const topMarket = findBestEligiblePick(m);
-  const liveForecast =
-    m.phase === "in"
-      ? calculateLiveForecast(m, activeDetail?.statistics, activeDetail?.timeline, activeDetail?.lineups)
-      : null;
+  const liveReport = useMemo(
+    () => (m.phase === "in" ? runLiveMatchAgents(m, activeDetail, context) : null),
+    [m, activeDetail, context]
+  );
+  const liveForecast = liveReport?.forecast ?? null;
   const agentReport = useMemo(
-    () => (m.phase === "pre" ? runMatchAgents(m, context) : null),
-    [m, context]
+    () =>
+      precomputedReport ??
+      (m.phase === "pre" ? runMatchAgents(m, context, null, { liveDetail: activeDetail }) : null),
+    [precomputedReport, m, context, activeDetail]
   );
 
   // Auto-load live match details on mount for Starting XI & live events even before expanding
@@ -471,6 +488,14 @@ export function MatchCard({
                 </span>
               </>
             )}
+            {agentReport?.trustDiagnostics && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="mono-num">
+                  Confiab. {agentReport.trustDiagnostics.overallTrustScore}/100
+                </span>
+              </>
+            )}
             {m.consensus && (
               <>
                 <span aria-hidden="true">·</span>
@@ -562,10 +587,10 @@ export function MatchCard({
       {/* Odds Strip + Eligible Pick */}
       <div className="match-footer-bar">
         <div className="eligible-summary">
-          {m.phase === "in" && liveForecast ? (
+          {m.phase === "in" && liveForecast && liveReport ? (
             <>
               <span className="eligible-kicker">
-                Projeção live · Min. {liveForecast.minute}
+                Agentes Live ({liveReport.supervisor.decision.toUpperCase()} · Fiab. {liveReport.reliabilityScore}/100) · Min. {liveForecast.minute}
                 {liveForecast.addedMinutesEstimate ? ` (+${liveForecast.addedMinutesEstimate}' est.)` : ""}
                 {liveForecast.liveFactors?.length ? ` · ${liveForecast.liveFactors.join(" · ")}` : ""}
               </span>
@@ -579,7 +604,7 @@ export function MatchCard({
                   : !liveForecast.scoreReconciled
                     ? "Marcador em reconciliação com timeline ESPN."
                     : liveForecast.nextGoal
-                      ? `Próx. golo justo: Casa @${liveForecast.nextGoal.fairHomeOdds ?? "—"} · Fora @${liveForecast.nextGoal.fairAwayOdds ?? "—"}${liveForecast.momentumNote ? ` · ${liveForecast.momentumNote}` : ""}`
+                      ? `+0,5 rest.: ${liveForecast.remainingMarkets ? pct(liveForecast.remainingMarkets.over05Remaining) : "—"} · Próx. golo justo: Casa @${liveForecast.nextGoal.fairHomeOdds ?? "—"} · Fora @${liveForecast.nextGoal.fairAwayOdds ?? "—"}${liveForecast.momentumNote ? ` · ${liveForecast.momentumNote}` : ""}`
                       : liveForecast.momentumNote ?? "Sem odds live verificadas; não tratar como recomendação."}
               </small>
             </>
@@ -688,6 +713,17 @@ export function MatchCard({
                 11 Iniciais {hasLineups ? `(${(activeDetail?.lineups.home?.starters.length ?? 0) + (activeDetail?.lineups.away?.starters.length ?? 0)})` : ""}
               </button>
             )}
+            {m.phase === "in" && liveReport && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={detailTab === "live-agents"}
+                className={detailTab === "live-agents" ? "drawer-tab active" : "drawer-tab"}
+                onClick={() => setDetailTab("live-agents")}
+              >
+                Agentes Live ({liveReport.executedAgents}/{liveReport.totalAgents})
+              </button>
+            )}
             <button
               type="button"
               role="tab"
@@ -716,6 +752,37 @@ export function MatchCard({
               Mercados calculados ({m.markets.length})
             </button>
           </div>
+
+          {detailTab === "live-agents" && liveReport && (
+            <div className="drawer-body">
+              <div className="notice-box" style={{ marginBottom: 10 }}>
+                <ShieldCheck size={15} />
+                <span>
+                  <strong>Supervisor Live ({liveReport.supervisor.decision.toUpperCase()}):</strong>{" "}
+                  {liveReport.supervisor.headline} — {liveReport.supervisor.reason}
+                </span>
+              </div>
+              <div className="reliability-pillars mono-num" style={{ marginBottom: 10 }}>
+                <span>Total {liveReport.reliabilityScore}/100 ({liveReport.reliabilityBreakdown.grade})</span>
+                <span>Telemetria {liveReport.reliabilityBreakdown.telemetryScore}/30</span>
+                <span>Prior {liveReport.reliabilityBreakdown.priorScore}/20</span>
+                <span>Maturação {liveReport.reliabilityBreakdown.maturityScore}/20</span>
+                <span>Sync {liveReport.reliabilityBreakdown.syncScore}/15</span>
+                <span>Integridade {liveReport.reliabilityBreakdown.integrityScore}/15</span>
+              </div>
+              <div className="agent-vote-list">
+                {liveReport.votes.map((v) => (
+                  <div className="agent-vote-row" key={v.id}>
+                    <span className="agent-vote-name">{v.agent}</span>
+                    <span className={`agent-vote-tag vote-${v.vote}`}>
+                      {v.status === "waiting" ? "ESPERA" : v.vote}
+                    </span>
+                    <span className="agent-vote-reason">{v.reason}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {detailTab === "lineups" && (
             <div className="drawer-body">

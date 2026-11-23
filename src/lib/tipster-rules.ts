@@ -48,8 +48,8 @@ export interface SimpleStorage {
   setItem(key: string, value: string): void;
 }
 
-const todayKey = () => {
-  const d = new Date();
+const todayKey = (now = Date.now()) => {
+  const d = new Date(now);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
@@ -179,7 +179,7 @@ function filterCorrelatedLocal<T extends { matchId: string; league: string; kick
   for (const c of sorted) {
     const day = c.kickoff.slice(0, 10);
     const hour = new Date(c.kickoff).getUTCHours();
-    const bucket = `${day}|${Math.floor(hour / 3)}`;
+    const bucket = `${day}|${Number.isFinite(hour) ? Math.floor(hour / 3) : "invalid"}`;
     const lc = leagueCount.get(c.league) ?? 0;
     const hc = hourBuckets.get(bucket) ?? 0;
     if (lc >= maxPerLeague) continue;
@@ -191,12 +191,12 @@ function filterCorrelatedLocal<T extends { matchId: string; league: string; kick
   return out;
 }
 
-export function transparencyScore(c: CandidateLike, consensusPct: number | null): number {
+export function transparencyScore(c: CandidateLike, consensusPct: number | null, now = Date.now()): number {
   let s = 0;
   s += Math.min(25, (c.historicalMatches ?? 0) >= 25 ? 25 : ((c.historicalMatches ?? 0) / 25) * 25);
   s += Math.min(25, Math.max(0, c.edge) / 0.12 * 25);
   s += consensusPct !== null ? Math.min(25, consensusPct * 25) : 8;
-  const h = hoursToKickoff(c.kickoff, Date.now());
+  const h = hoursToKickoff(c.kickoff, now);
   s += h !== null && h >= 3 ? 15 : h !== null && h >= 1 ? 8 : 0;
   if (c.grade === "A+") s += 10;
   else if (c.grade === "A") s += 6;
@@ -221,7 +221,7 @@ export function evaluateCandidateRules(
   const cautions: string[] = [];
   let stakeFactor = 1;
   let accept = true;
-  const day = todayKey();
+  const day = todayKey(now);
   const tipsToday = ctx.discipline.dailyTips[day] ?? 0;
   const paused = isPaused(ctx.discipline, now);
   const hours = hoursToKickoff(c.kickoff, now);
@@ -280,7 +280,7 @@ export function evaluateCandidateRules(
   if (sameLeague >= cfg.maxSameLeagueTips) { stakeFactor *= cfg.sameLeagueStakeFactor; cautions.push(`Mesma liga — stake ×${cfg.sameLeagueStakeFactor}.`); }
   if (c.grade === "A+" || c.grade === "A") reasons.push(`Grau ${c.grade}.`);
   if (consensus !== null && Number.isFinite(consensus) && consensus >= 0.72) reasons.push(`Consenso ${(consensus * 100).toFixed(0)}%.`);
-  const score = transparencyScore(c, consensus !== null && Number.isFinite(consensus) ? consensus : null);
+  const score = transparencyScore(c, consensus !== null && Number.isFinite(consensus) ? consensus : null, now);
   if (score >= 70) reasons.push(`Transparência ${score}/100.`);
   else cautions.push(`Transparência ${score}/100.`);
 

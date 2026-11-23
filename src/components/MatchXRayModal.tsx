@@ -9,8 +9,8 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { loadMatchDetails, scoreMatrix, type MatchDetail, type MatchView } from "../lib/football";
-import { runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
+import { calculateLiveForecast, loadMatchDetails, scoreMatrix, type MatchDetail, type MatchView } from "../lib/football";
+import { runLiveMatchAgents, runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
 import { calibrateProbability, lineMovementAgent } from "../lib/agent-evolution";
 import { runMarketDebate } from "../lib/market-debate";
 import { superviseForecast } from "../lib/supervisor";
@@ -20,7 +20,12 @@ import { addTipEntry } from "../lib/tip-journal";
 import { computeClv } from "../lib/closing-line";
 import type { ClosingLineItem } from "../lib/server-sync";
 import { pct, type ForecastRecord, type SlipPick } from "../types";
-import { getMarketCalibrationMetrics, getMarketDegradationAlerts } from "../lib/calibration";
+import {
+  calculateForecastMetrics,
+  getLeagueMarketCalibrationMetrics,
+  getMarketDegradationAlerts,
+  getMarketRecoveryStatuses,
+} from "../lib/calibration";
 
 type Props = {
   match: MatchView | null;
@@ -113,28 +118,63 @@ export default function MatchXRayModal({
     return out.sort((a, b) => b.p - a.p).slice(0, 6);
   }, [matrix]);
 
+  const calibrationBundle = useMemo(() => {
+    const global = calculateForecastMetrics(records);
+    const leagueMetrics = m ? getLeagueMarketCalibrationMetrics(records, 30).filter((x) => x.league === m.league) : [];
+    const degradation = getMarketDegradationAlerts(records, { windowSize: 30, minimumSample: 20 });
+    const recovery = getMarketRecoveryStatuses(records, { windowSize: 30, minimumSample: 20 });
+    const leagueDegraded = m
+      ? [
+          ...new Set([
+            ...degradation.filter((d) => d.league === m.league && d.degraded).map((d) => d.market),
+            ...recovery.filter((s) => s.league === m.league && s.status === "recovering").map((s) => s.market),
+          ]),
+        ]
+      : [];
+    return {
+      snapshot: {
+        observations: global.observations,
+        brier: global.brier,
+        logLoss: global.logLoss,
+        degradedMarkets: leagueDegraded,
+      },
+      leagueMetrics,
+      leagueDegraded,
+    };
+  }, [m, records]);
+
   const agentReport = useMemo(
-    () => (m ? runMatchAgents(m, context, null, { liveDetail: activeDetail }) : null),
-    [m, context, activeDetail]
+    () => (m ? runMatchAgents(m, context, calibrationBundle.snapshot, { liveDetail: activeDetail }) : null),
+    [m, context, activeDetail, calibrationBundle.snapshot]
+  );
+  const liveReport = useMemo(
+    () => (m && m.phase === "in" ? runLiveMatchAgents(m, activeDetail, context) : null),
+    [m, activeDetail, context]
+  );
+  const liveForecast = useMemo(
+    () =>
+      liveReport?.forecast ??
+      (m && m.phase === "in"
+        ? calculateLiveForecast(m, activeDetail?.statistics, activeDetail?.timeline, activeDetail?.lineups)
+        : null),
+    [m, activeDetail, liveReport]
   );
   const debate = useMemo(() => (m ? runMarketDebate(m, context) : null), [m, context]);
 
   const supervisor = useMemo(() => {
     if (!m || !agentReport) return null;
-    const marketMetrics = getMarketCalibrationMetrics(records, 30);
-    const degradation = getMarketDegradationAlerts(records, { windowSize: 30, minimumSample: 20 });
     return superviseForecast({
       match: `${m.home} vs ${m.away}`,
-      forecast: m.modelRaw,
+      forecast: agentReport.probabilities ?? m.modelRaw,
       marketFair: m.consensus?.fairMarket ?? null,
       dataQuality: [
         ...(m.modelSource === "recent-form" ? ["Amostra histórica curta — a usar forma recente."] : []),
         ...(!m.odds ? ["Sem odds 1X2 publicadas."] : []),
       ],
-      marketMetrics,
-      degradedMarkets: degradation.filter((d) => d.degraded).map((d) => `${d.league} (${d.market})`),
+      marketMetrics: calibrationBundle.leagueMetrics,
+      degradedMarkets: calibrationBundle.leagueDegraded,
     });
-  }, [m, agentReport, records]);
+  }, [m, agentReport, calibrationBundle]);
 
   useEffect(() => {
     if (!m) {
@@ -387,6 +427,34 @@ export default function MatchXRayModal({
                 })}
               </div>
 
+              {m.phase === "in" && liveReport && liveForecast && (
+                <div className="subpanel-box">
+                  <h4>
+                    Projeção Live Condicionada (Min. {liveForecast.minute}&apos;
+                    {liveForecast.addedMinutesEstimate ? ` +${liveForecast.addedMinutesEstimate}' est.` : ""}
+                    {liveForecast.isHalfTime ? " · Intervalo" : ""})
+                  </h4>
+                  <p className="muted-inline mono-num">
+                    <b>Probabilidades live 1X2:</b> Casa {pct(liveForecast.probabilities.home)} · Empate{" "}
+                    {pct(liveForecast.probabilities.draw)} · Fora {pct(liveForecast.probabilities.away)} · Placar projetado{" "}
+                    {liveForecast.projectedFinal.home.toFixed(2)} – {liveForecast.projectedFinal.away.toFixed(2)}
+                  </p>
+                  {liveForecast.nextGoal && liveForecast.remainingMarkets && (
+                    <p className="muted-inline mono-num">
+                      <b>Restante do jogo (referência justa do modelo):</b> +0,5 golos{" "}
+                      {pct(liveForecast.remainingMarkets.over05Remaining)} · Próx. golo Casa{" "}
+                      {pct(liveForecast.nextGoal.home)} (@{liveForecast.nextGoal.fairHomeOdds ?? "—"}) · Fora{" "}
+                      {pct(liveForecast.nextGoal.away)} (@{liveForecast.nextGoal.fairAwayOdds ?? "—"})
+                    </p>
+                  )}
+                  <p className="muted-inline">
+                    <b>Supervisor Live ({liveReport.supervisor.decision.toUpperCase()}):</b>{" "}
+                    {liveReport.supervisor.reason} · Fiabilidade Live {liveReport.reliabilityScore}/100 (
+                    {liveReport.reliabilityBreakdown.grade})
+                  </p>
+                </div>
+              )}
+
               <div className="kpi-grid">
                 <div className="kpi-card">
                   <div className="kpi-head">
@@ -524,7 +592,73 @@ export default function MatchXRayModal({
             </div>
           )}
 
-          {tab === "agents" && agentReport && (
+          {tab === "agents" && m.phase === "in" && liveReport && (
+            <div className="stack-lg">
+              <div className="notice-box tipster-notice">
+                <BrainCircuit size={16} />
+                <span>
+                  <strong>Conselho Live ({liveReport.consensus.weightedConsensusPct.toFixed(1)}%):</strong>{" "}
+                  {liveReport.supervisor.headline} · Fiabilidade Live {liveReport.reliabilityScore}/100 ({liveReport.reliabilityBreakdown.grade})
+                </span>
+              </div>
+
+              <div className="notice-box">
+                <ShieldCheck size={16} />
+                <span>
+                  <strong>Supervisor Live ({liveReport.supervisor.decision.toUpperCase()}):</strong>{" "}
+                  {liveReport.supervisor.reason} — {liveReport.supervisor.recommendedAction}
+                </span>
+              </div>
+
+              <div className="reliability-pillars mono-num">
+                <span>Telemetria {liveReport.reliabilityBreakdown.telemetryScore}/30</span>
+                <span>Prior {liveReport.reliabilityBreakdown.priorScore}/20</span>
+                <span>Maturação {liveReport.reliabilityBreakdown.maturityScore}/20</span>
+                <span>Onzes/Lances {liveReport.reliabilityBreakdown.syncScore}/15</span>
+                <span>Integridade {liveReport.reliabilityBreakdown.integrityScore}/15</span>
+              </div>
+
+              {liveReport.supervisor.cautions.length > 0 && (
+                <div className="subpanel-box">
+                  <h4>Alertas & Cautelas em Direto</h4>
+                  <p className="muted-inline">{liveReport.supervisor.cautions.join(" · ")}</p>
+                </div>
+              )}
+
+              {liveReport.fairLiveMarkets.length > 0 && (
+                <div className="subpanel-box">
+                  <h4>Referências Justas do Modelo ao Vivo (Sem Odds Bookmaker)</h4>
+                  <div className="details-stack">
+                    {liveReport.fairLiveMarkets.map((mkt) => (
+                      <p className="muted-inline mono-num" key={mkt.name}>
+                        <b>{mkt.name}:</b> {pct(mkt.probability)}{" "}
+                        {mkt.fairOdds ? `· Odd justa @${mkt.fairOdds.toFixed(2)}` : ""} · {mkt.tag}
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="agent-vote-list">
+                {liveReport.votes.map((v) => (
+                  <div className="agent-vote-row" key={v.id}>
+                    <span className="agent-vote-name">
+                      {v.agent}
+                      <small style={{ display: "block", fontWeight: 400, color: "var(--text-muted)" }}>
+                        {v.family}
+                      </small>
+                    </span>
+                    <span className={`agent-vote-tag vote-${v.vote}`}>
+                      {v.status === "waiting" ? "ESPERA" : v.vote}
+                    </span>
+                    <span className="agent-vote-reason">{v.reason}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === "agents" && m.phase !== "in" && agentReport && (
             <div className="stack-lg">
               <div className="notice-box tipster-notice">
                 <BrainCircuit size={16} />
@@ -533,6 +667,32 @@ export default function MatchXRayModal({
                   {agentReport.agentConsensus.summary} · Fiabilidade {agentReport.reliabilityScore}/100 ({agentReport.reliabilityBreakdown.grade})
                 </span>
               </div>
+
+              {agentReport.trustDiagnostics && (
+                <div className="subpanel-box">
+                  <h4>
+                    Confiabilidade Geral: {agentReport.trustDiagnostics.overallTrustScore}/100 ({agentReport.trustDiagnostics.trustGrade})
+                  </h4>
+                  <div className="reliability-pillars mono-num" style={{ marginTop: 6 }}>
+                    {agentReport.trustDiagnostics.crossModelAgreementPct !== null && (
+                      <span>Acordo Modelos {agentReport.trustDiagnostics.crossModelAgreementPct.toFixed(1)}%</span>
+                    )}
+                    <span>{agentReport.trustDiagnostics.decisiveFamiliesCount} famílias decisivas</span>
+                    <span>Calibração: {agentReport.trustDiagnostics.calibrationHealth}</span>
+                    <span>Contexto: {agentReport.trustDiagnostics.contextFreshness}</span>
+                  </div>
+                  {agentReport.trustDiagnostics.activeRisks.length > 0 && (
+                    <p className="text-warning" style={{ marginTop: 6 }}>
+                      Riscos ativos: {agentReport.trustDiagnostics.activeRisks.join(" · ")}
+                    </p>
+                  )}
+                  {agentReport.trustDiagnostics.protectiveAdjustments.length > 0 && (
+                    <p className="muted-inline" style={{ marginTop: 4 }}>
+                      Proteções aplicadas: {agentReport.trustDiagnostics.protectiveAdjustments.join(" · ")}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {supervisor && (
                 <div className="notice-box">
