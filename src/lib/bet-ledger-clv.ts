@@ -1,10 +1,9 @@
 /**
  * Helpers de Closing Line Value (CLV) e resumos de performance.
- * Separado para manter bet-ledger.ts focado em persistência.
  */
 
-import type { BetRecord, BetMetrics } from "./bet-ledger.ts";
-import { calculateBetMetrics } from "./bet-ledger.ts";
+import type { BetRecord, BetMetrics, BetStorage } from "./bet-ledger.ts";
+import { calculateBetMetrics, loadBetLedger, saveBetLedger } from "./bet-ledger.ts";
 import {
   computeClv,
   loadClosingOdds,
@@ -70,19 +69,14 @@ export function toMarketSide(market: string, selection?: string): MarketSide | n
     low.includes("vitoria fora")
   )
     return "2";
-
   const sel = (selection || "").toLowerCase();
-  if (!sel) return null;
   if (sel.includes("empate") || sel === "x" || sel === "draw") return "X";
-  // Heurística fraca: se a seleção parece o lado casa/fora no texto do jogo — deixar null
   return null;
 }
 
-/** Relatório de CLV por grau e mercado + janela recente. */
 export function buildClvReport(records: BetRecord[]): ClvReport {
   const withClv = records.filter((r) => typeof r.clv === "number" && Number.isFinite(r.clv));
   const allClvs = withClv.map((r) => r.clv as number);
-
   const byGradeMap = new Map<string, number[]>();
   const byMarketMap = new Map<string, number[]>();
   for (const r of withClv) {
@@ -93,12 +87,10 @@ export function buildClvReport(records: BetRecord[]): ClvReport {
     byGradeMap.get(g)!.push(r.clv as number);
     byMarketMap.get(m)!.push(r.clv as number);
   }
-
   const sortedByTime = [...withClv].sort(
     (a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)
   );
   const recentClvs = sortedByTime.slice(0, 20).map((r) => r.clv as number);
-
   return {
     totalWithClv: withClv.length,
     averageClv: avg(allClvs),
@@ -131,7 +123,6 @@ export type PerformanceExportRow = {
   pnl: number | null;
 };
 
-/** Linhas prontas para CSV / JSON de auditoria. */
 export function buildPerformanceExportRows(records: BetRecord[]): PerformanceExportRow[] {
   return records.map((r) => {
     let pnl: number | null = null;
@@ -170,11 +161,6 @@ export function summarizeLedger(records: BetRecord[]): {
   };
 }
 
-/**
- * Preenche closingOdds/clv em registos que ainda não os têm,
- * usando snapshots locais de closing (`closing-line.ts`).
- * Não grava em storage — devolve cópia enriquecida.
- */
 export function enrichBetsWithLocalClv(
   storage: SimpleStorage | null | undefined,
   records: BetRecord[]
@@ -195,4 +181,21 @@ export function enrichBetsWithLocalClv(
       clv: typeof r.clv === "number" ? r.clv : clv,
     };
   });
+}
+
+/** Persiste closing/clv no ledger a partir dos snapshots locais. */
+export function persistLocalClvToLedger(storage: BetStorage): number {
+  const records = loadBetLedger(storage);
+  const enriched = enrichBetsWithLocalClv(storage, records);
+  let changed = 0;
+  const next = records.map((r, i) => {
+    const e = enriched[i];
+    if (!e) return r;
+    if (e.clv === r.clv && e.closingOdds === r.closingOdds) return r;
+    if (e.clv == null && e.closingOdds == null) return r;
+    changed++;
+    return e;
+  });
+  if (changed > 0) saveBetLedger(storage, next);
+  return changed;
 }
