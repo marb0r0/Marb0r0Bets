@@ -1,0 +1,24 @@
+name: Wire full pack v2
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/full-improvements-pack-v2]
+
+permissions:
+  contents: write
+
+jobs:
+  wire:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/wire-full-pack-v2.cjs
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --staged --quiet; then echo No changes; else
+            git commit -m "feat: consensus notify + persist CLV no Desempenho"
+            git push
+          fi
