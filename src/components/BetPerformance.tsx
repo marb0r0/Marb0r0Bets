@@ -14,6 +14,7 @@ import {
 } from "../lib/bet-ledger";
 import { buildClvReport, buildPerformanceExportRows, enrichBetsWithLocalClv, persistLocalClvToLedger } from "../lib/bet-ledger-clv";
 import { settleBankrollBet } from "../lib/bankroll";
+import { buildBacktestReport } from "../lib/backtest";
 import { updateTipOutcome } from "../lib/tip-journal";
 import BankrollPanel from "./BankrollPanel";
 import TipJournalPanel from "./TipJournalPanel";
@@ -79,6 +80,7 @@ export default function BetPerformance() {
 
   const metrics = useMemo(() => calculateBetMetrics(enrichedRecords), [enrichedRecords]);
   const clvReport = useMemo(() => buildClvReport(enrichedRecords), [enrichedRecords]);
+  const backtest = useMemo(() => buildBacktestReport(enrichedRecords), [enrichedRecords]);
   const ordered = useMemo(
     () => [...enrichedRecords].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)),
     [enrichedRecords]
@@ -277,6 +279,15 @@ export default function BetPerformance() {
               {clvReport.totalWithClv > 0
                 ? `${clvReport.totalWithClv} com closing · +CLV ${positiveClv}`
                 : "Sem closing lines ainda"}
+            </small>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-head"><span>Holdout 30d</span><ChartNoAxesCombined size={17} /></div>
+            <strong className={(backtest.holdout.roi ?? 0) >= 0 ? "text-positive" : "text-danger"}>
+              {backtest.holdout.roi === null ? "—" : (backtest.holdout.roi * 100).toFixed(1) + "%"}
+            </strong>
+            <small>
+              {backtest.holdout.n} liquidadas · {backtest.holdout.won}W {backtest.holdout.lost}L
             </small>
           </div>
         </div>
