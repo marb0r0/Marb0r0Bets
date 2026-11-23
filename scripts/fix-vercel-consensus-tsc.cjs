@@ -4,96 +4,75 @@ const path = require("path");
 const file = path.join(__dirname, "..", "src", "components", "DecisionScanner.tsx");
 let src = fs.readFileSync(file, "utf8");
 
-if (src.includes("topOutcome") && src.includes("notifyStrongConsensus") && !src.includes("agentConsensus?.side")) {
+if (src.includes("agentConsensus?.topOutcome")) {
   console.log("already fixed");
   process.exit(0);
 }
 
-const badSide = "r.agentConsensus?.side";
-if (!src.includes(badSide) && !src.includes("agentConsensus?.side")) {
-  // maybe different pattern
-  console.log("side property not found; scanning for notify block");
-}
-
-// Replace the whole consensus notify effect with a type-safe version
-const startMarker = "  useEffect(() => {\n    if (typeof window === \"undefined\") return;\n    try {\n      const items: Array<{ match: string; selection: string; consensusPct: number; matchId: string }> = [];";
-const idx = src.indexOf(startMarker);
-if (idx < 0) {
-  console.error("notify effect start not found");
+if (!src.includes("agentConsensus?.side")) {
+  console.error("expected agentConsensus?.side not found");
   process.exit(1);
 }
-const endMarker = "  }, [agentReports, consensusMap, sessionTick, matches]);";
-let end = src.indexOf(endMarker, idx);
-if (end < 0) {
-  // try without matches
-  const alt = "  }, [agentReports, consensusMap, sessionTick]);";
-  end = src.indexOf(alt, idx);
-  if (end < 0) {
-    console.error("notify effect end not found");
+
+// Surgical replacements
+src = src.replace(
+  /const side = r\.agentConsensus\?\.side;\s*\n\s*const selection =\s*\n\s*side === "home"\s*\n\s*\? m\?\.home \?\? "Casa"\s*\n\s*: side === "away"\s*\n\s*\? m\?\.away \?\? "Fora"\s*\n\s*: side === "draw"\s*\n\s*\? "Empate"\s*\n\s*: "Consenso";/,
+  `const outcome = r.agentConsensus?.topOutcome;
+        const selection =
+          outcome === "1"
+            ? m?.home ?? "Casa"
+            : outcome === "2"
+              ? m?.away ?? "Fora"
+              : outcome === "X"
+                ? "Empate"
+                : r.agentConsensus?.topSelection ?? "Consenso";`
+);
+
+if (src.includes("agentConsensus?.side")) {
+  // fallback line-by-line style replace
+  src = src.replace(/r\.agentConsensus\?\.side/g, "r.agentConsensus?.topOutcome");
+  src = src.replace(/side === "home"/g, 'outcome === "1"');
+  src = src.replace(/side === "away"/g, 'outcome === "2"');
+  src = src.replace(/side === "draw"/g, 'outcome === "X"');
+  src = src.replace(/const side = r\.agentConsensus\?\.topOutcome;/, "const outcome = r.agentConsensus?.topOutcome;");
+}
+
+if (src.includes("agentConsensus?.side") || /\bside ===/.test(src) && src.includes("notifyStrongConsensus")) {
+  // last resort: replace the notify effect body completely via markers
+  const a = src.indexOf("const items: Array<{ match: string; selection: string; consensusPct: number; matchId: string }> = [];");
+  const b = src.indexOf("if (items.length) notifyStrongConsensus(items, window.localStorage);");
+  if (a < 0 || b < 0) {
+    console.error("markers missing after partial fix");
     process.exit(1);
   }
-  const good = `  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const items: Array<{ match: string; selection: string; consensusPct: number; matchId: string }> = [];
+  const body = `const items: Array<{ match: string; selection: string; consensusPct: number; matchId: string }> = [];
       for (const r of agentReports) {
         const pct = consensusMap[r.matchId];
         if (typeof pct !== "number" || pct < 0.75) continue;
+        const m = matches.find((x) => x.id === r.matchId);
         const outcome = r.agentConsensus?.topOutcome;
         const selection =
           outcome === "1"
-            ? "Casa"
+            ? m?.home ?? "Casa"
             : outcome === "2"
-              ? "Fora"
+              ? m?.away ?? "Fora"
               : outcome === "X"
                 ? "Empate"
                 : r.agentConsensus?.topSelection ?? "Consenso";
         items.push({
           matchId: r.matchId,
-          match: r.match || r.matchId,
+          match: m ? \`\${m.home} vs \${m.away}\` : r.match || r.matchId,
           selection: String(selection),
           consensusPct: pct > 1 ? pct / 100 : pct,
         });
       }
-      if (items.length) notifyStrongConsensus(items, window.localStorage);
-    } catch {
-      /* optional */
-    }
-  }, [agentReports, consensusMap, sessionTick]);
-`;
-  src = src.slice(0, idx) + good + src.slice(end + alt.length);
-} else {
-  const good = `  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const items: Array<{ match: string; selection: string; consensusPct: number; matchId: string }> = [];
-      for (const r of agentReports) {
-        const pct = consensusMap[r.matchId];
-        if (typeof pct !== "number" || pct < 0.75) continue;
-        const outcome = r.agentConsensus?.topOutcome;
-        const selection =
-          outcome === "1"
-            ? "Casa"
-            : outcome === "2"
-              ? "Fora"
-              : outcome === "X"
-                ? "Empate"
-                : r.agentConsensus?.topSelection ?? "Consenso";
-        items.push({
-          matchId: r.matchId,
-          match: r.match || r.matchId,
-          selection: String(selection),
-          consensusPct: pct > 1 ? pct / 100 : pct,
-        });
-      }
-      if (items.length) notifyStrongConsensus(items, window.localStorage);
-    } catch {
-      /* optional */
-    }
-  }, [agentReports, consensusMap, sessionTick]);
-`;
-  src = src.slice(0, idx) + good + src.slice(end + endMarker.length);
+      `;
+  src = src.slice(0, a) + body + src.slice(b);
 }
 
 fs.writeFileSync(file, src);
-console.log("fixed DecisionScanner consensus types");
+if (src.includes("agentConsensus?.side")) {
+  console.error("still has side");
+  process.exit(1);
+}
+console.log("fixed");
