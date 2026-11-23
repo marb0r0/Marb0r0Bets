@@ -15,7 +15,12 @@ export type OddsSnapshot = {
   source?: string;
 };
 
+export type ClosingOddsSnapshot = OddsSnapshot & {
+  kind: "closing";
+};
+
 export const ODDS_SNAPSHOT_KEY = "marb0ro-bets:odds-snapshots:v1";
+export const CLOSING_ODDS_KEY = "marb0ro-bets:closing-odds:v1";
 
 export interface SimpleStorage {
   getItem(key: string): string | null;
@@ -62,4 +67,101 @@ export function captureEntryOdds(
     away: odds.away,
     source,
   });
+}
+
+function loadClosingList(storage: SimpleStorage): OddsSnapshot[] {
+  try {
+    const raw = storage.getItem(CLOSING_ODDS_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+export function loadClosingOdds(storage: SimpleStorage, matchId: string): OddsSnapshot | null {
+  return loadClosingList(storage).find((x) => x.matchId === matchId) ?? null;
+}
+
+/**
+ * Guarda (ou atualiza) a odd de fecho para um jogo.
+ * Preferir chamar perto do kickoff / quando o jogo passa a live.
+ */
+export function captureClosingOdds(
+  storage: SimpleStorage,
+  matchId: string,
+  odds: { home: number; draw: number; away: number },
+  source = "pre-kickoff"
+): void {
+  if ([odds.home, odds.draw, odds.away].some((o) => !Number.isFinite(o) || o <= 1)) return;
+  try {
+    const list = loadClosingList(storage).filter((x) => x.matchId !== matchId);
+    list.push({
+      matchId,
+      capturedAt: new Date().toISOString(),
+      home: odds.home,
+      draw: odds.draw,
+      away: odds.away,
+      source,
+    });
+    storage.setItem(CLOSING_ODDS_KEY, JSON.stringify(list.slice(-2000)));
+  } catch {
+    /* storage */
+  }
+}
+
+export type MarketSide = "1" | "X" | "2";
+
+export function oddsForMarket(
+  odds: { home: number; draw: number; away: number },
+  market: MarketSide
+): number {
+  if (market === "1") return odds.home;
+  if (market === "X") return odds.draw;
+  return odds.away;
+}
+
+/** CLV para um mercado concreto usando entry snapshot local + closing snapshot local. */
+export function computeMarketClv(
+  storage: SimpleStorage,
+  matchId: string,
+  market: MarketSide
+): number | null {
+  const entry = loadOddsSnapshot(storage, matchId);
+  const closing = loadClosingOdds(storage, matchId);
+  if (!entry || !closing) return null;
+  return computeClv(oddsForMarket(entry, market), oddsForMarket(closing, market));
+}
+
+/**
+ * Para jogos prestes a começar ou já live: grava odd atual como closing
+ * (se ainda não existir). Não sobrescreve closing já capturado.
+ */
+export function captureClosingFromMatches(
+  storage: SimpleStorage,
+  matches: Array<{
+    id: string;
+    phase?: string;
+    kickoff?: string;
+    odds?: { home: number; draw: number; away: number } | null;
+  }>,
+  opts?: { minutesBeforeKickoff?: number }
+): number {
+  const windowMin = opts?.minutesBeforeKickoff ?? 15;
+  const now = Date.now();
+  let n = 0;
+  for (const m of matches) {
+    if (!m.odds) continue;
+    if (loadClosingOdds(storage, m.id)) continue;
+    const phase = m.phase ?? "pre";
+    let due = phase === "in" || phase === "post";
+    if (!due && m.kickoff) {
+      const ko = Date.parse(m.kickoff);
+      if (Number.isFinite(ko) && ko - now <= windowMin * 60_000) due = true;
+    }
+    if (!due) continue;
+    captureClosingOdds(storage, m.id, m.odds, phase === "pre" ? "pre-kickoff" : phase);
+    n++;
+  }
+  return n;
 }
