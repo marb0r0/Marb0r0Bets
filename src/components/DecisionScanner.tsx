@@ -40,7 +40,7 @@ import {
   registerActionableTip,
   type RuleDecision,
 } from "../lib/tipster-rules";
-import { captureEntryOdds } from "../lib/closing-line";
+import { captureClosingFromMatches, captureEntryOdds } from "../lib/closing-line";
 import { buildSessionKpis, formatSessionLine } from "../lib/tipster-session";
 import { refineEngineConsensusPct } from "../lib/agent-quality";
 import { getExposureStatus, placeTipStake } from "../lib/bankroll";
@@ -52,6 +52,7 @@ import {
 } from "../lib/high-accuracy";
 import type { ClosingLineItem } from "../lib/server-sync";
 import type { ForecastRecord, SlipPick } from "../types";
+import { notifyActionableTips } from "../lib/app-notifications";
 
 type Props = {
   matches: MatchView[];
@@ -115,6 +116,16 @@ export default function DecisionScanner({
       window.removeEventListener("marb0ro:hydrated", sync);
     };
   }, []);
+
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !matches.length) return;
+    try {
+      captureClosingFromMatches(window.localStorage, matches, { minutesBeforeKickoff: 20 });
+    } catch {
+      /* storage */
+    }
+  }, [matches, sessionTick]);
 
   // Keep empirical league×market calibration table synchronized whenever ledger updates
   useEffect(() => {
@@ -360,6 +371,22 @@ export default function DecisionScanner({
       }
     }
     if (added > 0) {
+      try {
+        const actionableTips = ruled
+          .filter((c) => (c.grade === "A+" || c.grade === "A") && c.adjustedStakePct > 0)
+          .map((c) => ({
+            match: c.match,
+            selection: c.selection,
+            grade: c.grade,
+            odds: c.odds,
+            matchId: c.matchId,
+            market: c.market,
+          }));
+        notifyActionableTips(actionableTips, window.localStorage);
+      } catch {
+        /* notifications optional */
+      }
+
       setJournalMsg(
         `${added} tip(s) registada(s) no diário` +
           (actionableAdded ? ` · ${actionableAdded} slot(s) A+/A` : "") +
