@@ -3,9 +3,6 @@ on:
   workflow_dispatch:
   push:
     branches: [feature/notify-closing-live-wiring]
-    paths:
-      - ".github/workflows/wire-notify-closing.yml"
-      - "scripts/wire-notify-closing.mjs"
 
 permissions:
   contents: write
