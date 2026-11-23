@@ -12,7 +12,7 @@ import {
   type BetRecord,
   type BetStatus,
 } from "../lib/bet-ledger";
-import { buildClvReport, buildPerformanceExportRows } from "../lib/bet-ledger-clv";
+import { buildClvReport, buildPerformanceExportRows, enrichBetsWithLocalClv } from "../lib/bet-ledger-clv";
 import { settleBankrollBet } from "../lib/bankroll";
 import { updateTipOutcome } from "../lib/tip-journal";
 import BankrollPanel from "./BankrollPanel";
@@ -69,11 +69,16 @@ export default function BetPerformance() {
     };
   }, []);
 
-  const metrics = useMemo(() => calculateBetMetrics(records), [records]);
-  const clvReport = useMemo(() => buildClvReport(records), [records]);
+  const enrichedRecords = useMemo(() => {
+    if (typeof window === "undefined") return records;
+    return enrichBetsWithLocalClv(window.localStorage, records);
+  }, [records]);
+
+  const metrics = useMemo(() => calculateBetMetrics(enrichedRecords), [enrichedRecords]);
+  const clvReport = useMemo(() => buildClvReport(enrichedRecords), [enrichedRecords]);
   const ordered = useMemo(
-    () => [...records].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)),
-    [records]
+    () => [...enrichedRecords].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)),
+    [enrichedRecords]
   );
 
   const equityCurve = useMemo(() => {
