@@ -236,15 +236,15 @@ export default function DecisionScanner({
         const pct = consensusMap[r.matchId];
         if (typeof pct !== "number" || pct < 0.75) continue;
         const m = matches.find((x) => x.id === r.matchId);
-        const side = r.agentConsensus?.side;
+        const outcome = r.agentConsensus?.topOutcome;
         const selection =
-          side === "home"
+          outcome === "1"
             ? m?.home ?? "Casa"
-            : side === "away"
+            : outcome === "2"
               ? m?.away ?? "Fora"
-              : side === "draw"
+              : outcome === "X"
                 ? "Empate"
-                : "Consenso";
+                : r.agentConsensus?.topSelection ?? "Consenso";
         items.push({
           matchId: r.matchId,
           match: m ? `${m.home} vs ${m.away}` : r.matchId,
