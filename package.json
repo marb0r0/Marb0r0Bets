@@ -9,7 +9,9 @@
     "start": "NODE_ENV=production tsx server.ts",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test"
+    "test": "node --experimental-strip-types --test",
+    "test:lib": "node --experimental-strip-types --test src/lib/*.test.ts",
+    "test:all": "node --experimental-strip-types --test 'src/**/*.test.ts'"
   },
   "dependencies": {
     "@types/express": "^5.0.6",
