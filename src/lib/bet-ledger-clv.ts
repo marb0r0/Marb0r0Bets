@@ -48,13 +48,33 @@ function bucket(label: string, clvs: number[]): ClvBucket {
   };
 }
 
-function toMarketSide(market: string): MarketSide | null {
+/** Normaliza market/selection tipster para 1 | X | 2. */
+export function toMarketSide(market: string, selection?: string): MarketSide | null {
   const m = (market || "").trim();
   if (m === "1" || m === "X" || m === "2") return m;
   const low = m.toLowerCase();
-  if (low.includes("casa") || low === "home" || low === "h") return "1";
-  if (low.includes("empate") || low === "draw" || low === "d") return "X";
-  if (low.includes("fora") || low === "away" || low === "a") return "2";
+  if (
+    low === "home" ||
+    low === "h" ||
+    low.includes("casa") ||
+    low.includes("vitória casa") ||
+    low.includes("vitoria casa")
+  )
+    return "1";
+  if (low === "draw" || low === "d" || low.includes("empate")) return "X";
+  if (
+    low === "away" ||
+    low === "a" ||
+    low.includes("fora") ||
+    low.includes("vitória fora") ||
+    low.includes("vitoria fora")
+  )
+    return "2";
+
+  const sel = (selection || "").toLowerCase();
+  if (!sel) return null;
+  if (sel.includes("empate") || sel === "x" || sel === "draw") return "X";
+  // Heurística fraca: se a seleção parece o lado casa/fora no texto do jogo — deixar null
   return null;
 }
 
@@ -162,7 +182,7 @@ export function enrichBetsWithLocalClv(
   if (!storage || !records.length) return records;
   return records.map((r) => {
     if (typeof r.clv === "number" && Number.isFinite(r.clv) && r.closingOdds) return r;
-    const side = toMarketSide(r.market);
+    const side = toMarketSide(r.market, r.selection);
     if (!side || !r.matchId) return r;
     const closing = loadClosingOdds(storage, r.matchId);
     if (!closing) return r;

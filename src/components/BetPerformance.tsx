@@ -82,7 +82,7 @@ export default function BetPerformance() {
   );
 
   const equityCurve = useMemo(() => {
-    const settled = records
+    const settled = enrichedRecords
       .filter((r) => r.status === "won" || r.status === "lost")
       .slice()
       .sort(
@@ -95,7 +95,7 @@ export default function BetPerformance() {
       cumulative += delta;
       return { index: `#${idx + 1}`, match: bet.match, acumulado: Number(cumulative.toFixed(2)) };
     });
-  }, [records]);
+  }, [enrichedRecords]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
