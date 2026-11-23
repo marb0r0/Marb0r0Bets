@@ -12,8 +12,9 @@ import {
   type BetRecord,
   type BetStatus,
 } from "../lib/bet-ledger";
-import { buildClvReport, buildPerformanceExportRows, enrichBetsWithLocalClv } from "../lib/bet-ledger-clv";
+import { buildClvReport, buildPerformanceExportRows, enrichBetsWithLocalClv, persistLocalClvToLedger } from "../lib/bet-ledger-clv";
 import { settleBankrollBet } from "../lib/bankroll";
+import { buildBacktestReport } from "../lib/backtest";
 import { updateTipOutcome } from "../lib/tip-journal";
 import BankrollPanel from "./BankrollPanel";
 import TipJournalPanel from "./TipJournalPanel";
@@ -58,7 +59,10 @@ export default function BetPerformance() {
         setRecords(loadBetLedger(window.localStorage));
       }
     };
-    const refreshFromBus = () => setRecords(loadBetLedger(window.localStorage));
+    const refreshFromBus = () => {
+      try { persistLocalClvToLedger(window.localStorage); } catch { /* */ }
+      setRecords(loadBetLedger(window.localStorage));
+    };
     window.addEventListener("storage", sync);
     window.addEventListener("marb0ro:state-updated", refreshFromBus);
     window.addEventListener("marb0ro:hydrated", refreshFromBus);
@@ -76,13 +80,14 @@ export default function BetPerformance() {
 
   const metrics = useMemo(() => calculateBetMetrics(enrichedRecords), [enrichedRecords]);
   const clvReport = useMemo(() => buildClvReport(enrichedRecords), [enrichedRecords]);
+  const backtest = useMemo(() => buildBacktestReport(enrichedRecords), [enrichedRecords]);
   const ordered = useMemo(
     () => [...enrichedRecords].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)),
     [enrichedRecords]
   );
 
   const equityCurve = useMemo(() => {
-    const settled = records
+    const settled = enrichedRecords
       .filter((r) => r.status === "won" || r.status === "lost")
       .slice()
       .sort(
@@ -95,7 +100,7 @@ export default function BetPerformance() {
       cumulative += delta;
       return { index: `#${idx + 1}`, match: bet.match, acumulado: Number(cumulative.toFixed(2)) };
     });
-  }, [records]);
+  }, [enrichedRecords]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
