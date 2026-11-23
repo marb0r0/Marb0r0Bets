@@ -588,26 +588,32 @@ export function MatchCard({
       <div className="match-footer-bar">
         <div className="eligible-summary">
           {m.phase === "in" && liveForecast && liveReport ? (
-            <>
-              <span className="eligible-kicker">
-                Agentes Live ({liveReport.supervisor.decision.toUpperCase()} · Fiab. {liveReport.reliabilityScore}/100) · Min. {liveForecast.minute}
-                {liveForecast.addedMinutesEstimate ? ` (+${liveForecast.addedMinutesEstimate}' est.)` : ""}
-                {liveForecast.liveFactors?.length ? ` · ${liveForecast.liveFactors.join(" · ")}` : ""}
-              </span>
-              <strong>
-                Final projetado {liveForecast.projectedFinal.home.toFixed(2)} – {liveForecast.projectedFinal.away.toFixed(2)} ·{" "}
-                {liveForecast.bestMarket ? `${liveForecast.bestMarket.name} (${pct(liveForecast.bestMarket.probability)})` : "—"}
-              </strong>
-              <small>
-                {liveForecast.varFreezeAlert
-                  ? "VAR ativo: sinal em pausa até confirmação do lance."
-                  : !liveForecast.scoreReconciled
-                    ? "Marcador em reconciliação com timeline ESPN."
-                    : liveForecast.nextGoal
-                      ? `+0,5 rest.: ${liveForecast.remainingMarkets ? pct(liveForecast.remainingMarkets.over05Remaining) : "—"} · Próx. golo justo: Casa @${liveForecast.nextGoal.fairHomeOdds ?? "—"} · Fora @${liveForecast.nextGoal.fairAwayOdds ?? "—"}${liveForecast.momentumNote ? ` · ${liveForecast.momentumNote}` : ""}`
-                      : liveForecast.momentumNote ?? "Sem odds live verificadas; não tratar como recomendação."}
-              </small>
-            </>
+            (() => {
+              const study = liveReport.liveStudy;
+              const bestPick = study?.bestPick ?? null;
+              return (
+                <>
+                  <span className="eligible-kicker">
+                    Estudo Live ({liveReport.supervisor.decision.toUpperCase()} · Fiab. {liveReport.reliabilityScore}/100{study ? ` · Ritmo ${study.paceLabel}` : ""}) · Min. {liveForecast.minute}
+                    {liveForecast.addedMinutesEstimate ? ` (+${liveForecast.addedMinutesEstimate}' est.)` : ""}
+                  </span>
+                  <strong>
+                    {bestPick
+                      ? `Melhor prognóstico (${bestPick.category}): ${bestPick.market} (${pct(bestPick.probability)}${bestPick.fairOdds ? ` · justa @${bestPick.fairOdds.toFixed(2)}` : ""}) — ${bestPick.selection}`
+                      : `Final projetado ${liveForecast.projectedFinal.home.toFixed(2)} – ${liveForecast.projectedFinal.away.toFixed(2)} · ${liveForecast.bestMarket ? `${liveForecast.bestMarket.name} (${pct(liveForecast.bestMarket.probability)})` : "Em observação"}`}
+                  </strong>
+                  <small>
+                    {liveForecast.varFreezeAlert
+                      ? "VAR ativo: sinal em pausa até confirmação do lance."
+                      : !liveForecast.scoreReconciled
+                        ? "Marcador em reconciliação com timeline ESPN."
+                        : bestPick
+                          ? `${bestPick.thesis}${study && study.topOpportunities.length > 1 ? ` · Outras: ${study.topOpportunities.slice(1, 3).map((o) => `${o.market} (${pct(o.probability)})`).join(" | ")}` : ""}`
+                          : liveForecast.momentumNote ?? "Probabilidades justas do modelo ao vivo; sem odds live externas."}
+                  </small>
+                </>
+              );
+            })()
           ) : agentReport && agentReport.agentConsensus.meetsThreshold75 ? (
             <>
               <span className="eligible-kicker">
@@ -762,6 +768,40 @@ export function MatchCard({
                   {liveReport.supervisor.headline} — {liveReport.supervisor.reason}
                 </span>
               </div>
+              {liveReport.liveStudy && (
+                <div className="subpanel-box">
+                  <h4>
+                    Estudo Multi-Mercado ao Vivo · Ritmo {liveReport.liveStudy.paceLabel} (×{liveReport.liveStudy.paceRatio.toFixed(2)})
+                  </h4>
+                  <p className="muted-inline">{liveReport.liveStudy.tacticalState}</p>
+                  {liveReport.liveStudy.topOpportunities.length > 0 ? (
+                    <div className="signal-list">
+                      {liveReport.liveStudy.topOpportunities.map((opp, idx) => (
+                        <div className="signal-row" key={opp.id}>
+                          <div className="signal-main">
+                            <strong className={idx === 0 ? "text-positive" : undefined}>
+                              {idx === 0 ? "★ " : ""}{opp.market} — {opp.selection}
+                            </strong>
+                            <span>
+                              {opp.category} · {opp.thesis}
+                            </span>
+                          </div>
+                          <div className="signal-nums">
+                            <b className={idx === 0 ? "text-positive" : undefined}>
+                              {pct(opp.probability)} {opp.fairOdds ? `(@${opp.fairOdds.toFixed(2)})` : ""}
+                            </b>
+                            <span>
+                              Score {opp.studyScore}/100 · Δ {opp.liveShiftPp >= 0 ? "+" : ""}{opp.liveShiftPp.toFixed(1)} p.p.
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-warning">{liveReport.liveStudy.blockedReason ?? liveReport.liveStudy.studySummary}</p>
+                  )}
+                </div>
+              )}
               <div className="reliability-pillars mono-num" style={{ marginBottom: 10 }}>
                 <span>Total {liveReport.reliabilityScore}/100 ({liveReport.reliabilityBreakdown.grade})</span>
                 <span>Telemetria {liveReport.reliabilityBreakdown.telemetryScore}/30</span>

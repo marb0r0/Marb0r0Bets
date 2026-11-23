@@ -239,6 +239,8 @@ test("runLiveMatchAgents enforces VAR freeze / desync vetoes and allows mature l
   });
   assert.equal(varFrozen.supervisor.decision,"abster");
   assert.ok(varFrozen.supervisor.blockers.some((b)=>b.includes("VAR")));
+  assert.equal(varFrozen.liveStudy?.status,"bloqueado");
+  assert.equal(varFrozen.liveStudy?.bestPick,null);
 
   const desynced=runLiveMatchAgents(liveMatch,{
     statistics:[{name:"Expected Goals",home:"1.7",away:"0.4",category:"Golos esperados (xG)"}],
@@ -252,5 +254,70 @@ test("runLiveMatchAgents enforces VAR freeze / desync vetoes and allows mature l
   });
   assert.equal(desynced.supervisor.decision,"abster");
   assert.ok(desynced.supervisor.blockers.some((b)=>b.includes("dessincronização")));
+  assert.equal(desynced.liveStudy?.status,"bloqueado");
+  assert.equal(desynced.liveStudy?.bestPick,null);
 });
+
+test("liveStudy tailors best multi-market pick per game and excludes settled Over 0,5 lines",()=>{
+  // 1) Open 1-1 high tempo game: Over 0,5 / Over 1,5 / BTTS Sim are already settled -> excluded
+  const open11:any={
+    ...base,id:"live-11",phase:"in",detail:"64'",homeScore:1,awayScore:1,
+    homeXg:1.4,awayXg:1.2,kickoff:"2025-01-01T15:00:00Z",
+  };
+  const study11=runLiveMatchAgents(open11,{
+    statistics:[
+      {name:"Expected Goals",home:"1.85",away:"1.65",category:"Golos esperados (xG)"},
+      {name:"Shots on Target",home:"6",away:"5",category:"Remates"},
+    ],
+    timeline:[],lineups:{home:null,away:null},status:"available",updatedAt:"2025-01-01T16:04:00Z",
+  }).liveStudy;
+  assert.ok(study11?.bestPick);
+  assert.equal(study11.paceLabel,"Frenético");
+  assert.ok(!["Over 0,5","Over 1,5","BTTS — Sim","Casa over 0,5","Fora over 0,5"].includes(study11.bestPick.market));
+  assert.ok(study11.topOpportunities.length>=2);
+
+  // 2) Closed 0-0 tactical match late at 68' with almost no danger -> Fechado pace, never Over 0,5
+  const closed00:any={
+    ...base,id:"live-00",phase:"in",detail:"68'",homeScore:0,awayScore:0,
+    homeXg:1.2,awayXg:1.0,kickoff:"2025-01-01T15:00:00Z",
+  };
+  const study00=runLiveMatchAgents(closed00,{
+    statistics:[
+      {name:"Expected Goals",home:"0.22",away:"0.18",category:"Golos esperados (xG)"},
+      {name:"Shots on Target",home:"1",away:"0",category:"Remates"},
+    ],
+    timeline:[],lineups:{home:null,away:null},status:"available",updatedAt:"2025-01-01T16:08:00Z",
+  }).liveStudy;
+  assert.ok(study00?.bestPick);
+  assert.equal(study00.paceLabel,"Fechado");
+  assert.notEqual(study00.bestPick.market,"Over 0,5");
+  assert.notEqual(study00.bestPick.market,"Mais 0,5 golos restantes");
+
+  // 3) Trailing home team dominating xG despite 0-1 scoreboard -> spots Casa reaction (not blind 2)
+  const trailingDom:any={
+    ...base,id:"live-01",phase:"in",detail:"58'",homeScore:0,awayScore:1,
+    homeXg:1.5,awayXg:1.1,kickoff:"2025-01-01T15:00:00Z",
+  };
+  const study01=runLiveMatchAgents(trailingDom,{
+    statistics:[
+      {name:"Expected Goals",home:"1.95",away:"0.35",category:"Golos esperados (xG)"},
+      {name:"Shots on Target",home:"7",away:"1",category:"Remates"},
+      {name:"Corner Kicks",home:"8",away:"1",category:"Cantos"},
+    ],
+    timeline:[],lineups:{home:null,away:null},status:"available",updatedAt:"2025-01-01T15:58:00Z",
+  }).liveStudy;
+  assert.ok(study01?.bestPick);
+  assert.notEqual(study01.bestPick.market,"Over 0,5");
+  assert.notEqual(study01.bestPick.market,"2");
+  // Should favor home recovery/goal/BTTS/rest-of-match market
+  assert.ok(
+    study01.topOpportunities.some((o)=>
+      ["Casa vence o resto do jogo","Casa over 0,5","BTTS — Sim","1X","Próximo golo: Casa"].includes(o.market)
+    )
+  );
+  // Distinct categories in topOpportunities
+  const cats=study01.topOpportunities.map((o)=>o.category);
+  assert.ok(cats.length===new Set(cats).size||study01.topOpportunities.length>=3);
+});
+
 

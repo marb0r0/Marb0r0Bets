@@ -439,12 +439,17 @@ export default function MatchXRayModal({
                     {pct(liveForecast.probabilities.draw)} · Fora {pct(liveForecast.probabilities.away)} · Placar projetado{" "}
                     {liveForecast.projectedFinal.home.toFixed(2)} – {liveForecast.projectedFinal.away.toFixed(2)}
                   </p>
-                  {liveForecast.nextGoal && liveForecast.remainingMarkets && (
-                    <p className="muted-inline mono-num">
-                      <b>Restante do jogo (referência justa do modelo):</b> +0,5 golos{" "}
-                      {pct(liveForecast.remainingMarkets.over05Remaining)} · Próx. golo Casa{" "}
-                      {pct(liveForecast.nextGoal.home)} (@{liveForecast.nextGoal.fairHomeOdds ?? "—"}) · Fora{" "}
-                      {pct(liveForecast.nextGoal.away)} (@{liveForecast.nextGoal.fairAwayOdds ?? "—"})
+                  {liveReport.liveStudy && (
+                    <p className="muted-inline">
+                      <b>Estudo Multi-Mercado ({liveReport.liveStudy.paceLabel} ×{liveReport.liveStudy.paceRatio.toFixed(2)}):</b>{" "}
+                      {liveReport.liveStudy.bestPick ? (
+                        <span className="text-positive">
+                          Melhor prognóstico: {liveReport.liveStudy.bestPick.market} — {liveReport.liveStudy.bestPick.selection} ({pct(liveReport.liveStudy.bestPick.probability)}
+                          {liveReport.liveStudy.bestPick.fairOdds ? ` · justa @${liveReport.liveStudy.bestPick.fairOdds.toFixed(2)}` : ""})
+                        </span>
+                      ) : (
+                        liveReport.liveStudy.blockedReason ?? liveReport.liveStudy.studySummary
+                      )}
                     </p>
                   )}
                   <p className="muted-inline">
@@ -622,6 +627,41 @@ export default function MatchXRayModal({
                 <div className="subpanel-box">
                   <h4>Alertas & Cautelas em Direto</h4>
                   <p className="muted-inline">{liveReport.supervisor.cautions.join(" · ")}</p>
+                </div>
+              )}
+
+              {liveReport.liveStudy && (
+                <div className="subpanel-box">
+                  <h4>
+                    Estudo Individual do Jogo — Melhor Prognóstico ({liveReport.liveStudy.paceLabel} ×{liveReport.liveStudy.paceRatio.toFixed(2)})
+                  </h4>
+                  <p className="muted-inline">{liveReport.liveStudy.tacticalState}</p>
+                  {liveReport.liveStudy.topOpportunities.length > 0 ? (
+                    <div className="signal-list">
+                      {liveReport.liveStudy.topOpportunities.map((opp, idx) => (
+                        <div className="signal-row" key={opp.id}>
+                          <div className="signal-main">
+                            <strong className={idx === 0 ? "text-positive" : undefined}>
+                              {idx === 0 ? "★ Melhor prognóstico: " : ""}{opp.market} — {opp.selection}
+                            </strong>
+                            <span>
+                              {opp.category} · {opp.thesis}
+                            </span>
+                          </div>
+                          <div className="signal-nums">
+                            <b className={idx === 0 ? "text-positive" : undefined}>
+                              {pct(opp.probability)} {opp.fairOdds ? `@${opp.fairOdds.toFixed(2)}` : ""}
+                            </b>
+                            <span>
+                              {opp.confidenceLabel} ({opp.studyScore}/100) · Δ {opp.liveShiftPp >= 0 ? "+" : ""}{opp.liveShiftPp.toFixed(1)} p.p.
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-warning">{liveReport.liveStudy.blockedReason ?? liveReport.liveStudy.studySummary}</p>
+                  )}
                 </div>
               )}
 

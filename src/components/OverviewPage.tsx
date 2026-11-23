@@ -452,6 +452,8 @@ export default function OverviewPage({
               const det = liveDetails?.[m.id];
               const liveReport = runLiveMatchAgents(m, det ?? null, agentContexts[m.id] ?? null);
               const fc = liveReport.forecast;
+              const study = liveReport.liveStudy;
+              const bestPick = study?.bestPick ?? null;
               const events = (det?.timeline ?? []).filter((e) => e.type !== "info").slice(-4).reverse();
               const hLineup = det?.lineups.home;
               const aLineup = det?.lineups.away;
@@ -473,6 +475,43 @@ export default function OverviewPage({
                     )}
                   </div>
 
+                  {study && (
+                    <div className="subpanel-box">
+                      {bestPick ? (
+                        <>
+                          <div className="clean-card-head">
+                            <div>
+                              <span className="muted-label">
+                                Estudo Live · {bestPick.category} · {study.paceLabel} (×{study.paceRatio.toFixed(2)})
+                              </span>
+                              <strong className="text-positive">
+                                Melhor prognóstico: {bestPick.market} — {bestPick.selection}
+                              </strong>
+                            </div>
+                            <span className="verdict-action-tag is-bet mono-num">
+                              {pct(bestPick.probability)}
+                              {bestPick.fairOdds ? ` · @${bestPick.fairOdds.toFixed(2)}` : ""}
+                            </span>
+                          </div>
+                          <p className="card-body-text">{bestPick.thesis}</p>
+                          <div className="card-meta-line mono-num">
+                            <span>Confiança: {bestPick.confidenceLabel} ({bestPick.studyScore}/100)</span>
+                            <span>Δ Live: {bestPick.liveShiftPp >= 0 ? "+" : ""}{bestPick.liveShiftPp.toFixed(1)} p.p.</span>
+                            {study.topOpportunities.length > 1 && (
+                              <span>
+                                Alt.: {study.topOpportunities.slice(1, 3).map((o) => `${o.market} (${pct(o.probability)})`).join(" · ")}
+                              </span>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <p className="muted-inline">
+                          {study.blockedReason ?? study.studySummary}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
                   <div className="live-lineup-pill">
                     <Users size={13} />
                     <span>
@@ -480,9 +519,7 @@ export default function OverviewPage({
                       {hLineup || aLineup
                         ? `${hLineup?.formation ?? `${hLineup?.starters.length ?? 0}j`} vs ${aLineup?.formation ?? `${aLineup?.starters.length ?? 0}j`}`
                         : "A sincronizar escalações…"}
-                      {fc?.remainingMarkets
-                        ? ` · +0,5 rest.: ${pct(fc.remainingMarkets.over05Remaining)}`
-                        : ""}
+                      {fc ? ` · Final proj. ${fc.projectedFinal.home.toFixed(2)}–${fc.projectedFinal.away.toFixed(2)}` : ""}
                     </span>
                   </div>
 

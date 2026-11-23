@@ -422,9 +422,9 @@ function AgentDecisionsView({
         <div>
           <div className="subpanel-head">
             <div>
-              <h3>Agentes ao vivo — Conselho &amp; Projeções Dinâmicas ({phaseBoard.liveBriefs.length})</h3>
+              <h3>Agentes ao vivo — Estudo Individual &amp; Projeções Multi-Mercado ({phaseBoard.liveBriefs.length})</h3>
               <p>
-                8 especialistas live (prior Dixon–Coles, ritmo xG/remates, pressão, marcador, disciplina, substituições, próximo golo e auditoria VAR/sync). Probabilidades justas do modelo (sem odds live de bookmaker).
+                Cada encontro é analisado individualmente em todos os mercados abertos (1X2, Dupla hipótese, Golos totais/restantes, BTTS, Golos equipa, Handicap, Resto do jogo e Próximo golo), excluindo linhas já decididas pelo placar.
               </p>
             </div>
           </div>
@@ -436,7 +436,8 @@ function AgentDecisionsView({
               const lr = brief.liveReport;
               const sup = lr.supervisor;
               const rel = lr.reliabilityBreakdown;
-              const rem = brief.forecast.remainingMarkets;
+              const study = lr.liveStudy;
+              const bestPick = study?.bestPick ?? null;
               const ng = brief.forecast.nextGoal;
               return (
                 <article className="clean-card is-live" key={`live-brief-${brief.matchId}`}>
@@ -465,19 +466,51 @@ function AgentDecisionsView({
                     </div>
                   )}
 
-                  <div className="verdict-inline-headline">{sup.headline}</div>
+                  <div className="verdict-inline-headline">
+                    {bestPick
+                      ? `Melhor prognóstico (${bestPick.category}): ${bestPick.market} — ${bestPick.selection} (${pct(bestPick.probability)}${bestPick.fairOdds ? ` · justa @${bestPick.fairOdds.toFixed(2)}` : ""})`
+                      : sup.headline}
+                  </div>
                   <p className="card-body-text">
-                    {sup.reason} · Marcador projetado final:{" "}
+                    {bestPick
+                      ? `${bestPick.thesis} · `
+                      : `${sup.reason} · `}
+                    Marcador projetado final:{" "}
                     <b className="mono-num">
                       {brief.forecast.projectedFinal.home.toFixed(2)} – {brief.forecast.projectedFinal.away.toFixed(2)}
                     </b>{" "}
                     · Casa <b className="mono-num">{pct(brief.forecast.probabilities.home)}</b> · Empate{" "}
                     <b className="mono-num">{pct(brief.forecast.probabilities.draw)}</b> · Fora{" "}
                     <b className="mono-num">{pct(brief.forecast.probabilities.away)}</b>
-                    {brief.forecast.bestMarket
-                      ? ` · Tendência: ${brief.forecast.bestMarket.name} (${pct(brief.forecast.bestMarket.probability)})`
-                      : ""}
                   </p>
+
+                  {study && study.topOpportunities.length > 0 && (
+                    <div className="subpanel-box">
+                      <h4>
+                        Oportunidades por mercado · {study.tacticalState}
+                      </h4>
+                      <div className="signal-list">
+                        {study.topOpportunities.map((opp, idx) => (
+                          <div className="signal-row" key={opp.id}>
+                            <div className="signal-main">
+                              <strong className={idx === 0 ? "text-positive" : undefined}>
+                                {idx === 0 ? "★ " : ""}{opp.market} ({opp.category})
+                              </strong>
+                              <span>{opp.selection} · {opp.thesis}</span>
+                            </div>
+                            <div className="signal-nums">
+                              <b className={idx === 0 ? "text-positive" : undefined}>
+                                {pct(opp.probability)} {opp.fairOdds ? `@${opp.fairOdds.toFixed(2)}` : ""}
+                              </b>
+                              <span>
+                                {opp.confidenceLabel} {opp.studyScore}/100 · Δ {opp.liveShiftPp >= 0 ? "+" : ""}{opp.liveShiftPp.toFixed(1)} p.p.
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="reliability-pillars mono-num">
                     <span>Telemetria {rel.telemetryScore}/30</span>
@@ -485,7 +518,7 @@ function AgentDecisionsView({
                     <span>Maturidade {rel.maturityScore}/20</span>
                     <span>Sync {rel.syncScore}/15</span>
                     <span>Integridade {rel.integrityScore}/15</span>
-                    {rem && <span>+0,5 rest.: {pct(rem.over05Remaining)}</span>}
+                    {study && <span>Ritmo {study.paceLabel} (×{study.paceRatio.toFixed(2)})</span>}
                     {ng && (
                       <span>
                         Próx. golo: {pct(ng.home)} / Sem {pct(ng.drawNone)} / {pct(ng.away)}

@@ -160,13 +160,72 @@ export type LiveTelemetrySummary = {
 export type LiveRemainingMarkets = {
   over05Remaining: number;
   over15Remaining: number;
+  over25Remaining: number;
+  under05Remaining: number;
+  under15Remaining: number;
+  under25Remaining: number;
   bttsRemaining: number;
+  homeGoalRemaining: number;
+  awayGoalRemaining: number;
+  homeRestWin: number;
+  drawRest: number;
+  awayRestWin: number;
 };
+
+export function isFullTimeMarketSettled(
+  marketName: string,
+  homeScore: number,
+  awayScore: number
+): boolean {
+  const total = homeScore + awayScore;
+  switch (marketName) {
+    case "Over 0,5":
+    case "Under 0,5":
+      return total >= 1;
+    case "Over 1,5":
+    case "Under 1,5":
+      return total >= 2;
+    case "Over 2,5":
+    case "Under 2,5":
+      return total >= 3;
+    case "Over 3,5":
+    case "Under 3,5":
+      return total >= 4;
+    case "Over 4,5":
+    case "Under 4,5":
+      return total >= 5;
+    case "BTTS — Sim":
+    case "BTTS — Não":
+      return homeScore >= 1 && awayScore >= 1;
+    case "Casa over 0,5":
+      return homeScore >= 1;
+    case "Casa over 1,5":
+      return homeScore >= 2;
+    case "Fora over 0,5":
+      return awayScore >= 1;
+    case "Fora over 1,5":
+      return awayScore >= 2;
+    case "Casa sem sofrer":
+    case "Casa vence sem sofrer":
+      return awayScore >= 1;
+    case "Fora sem sofrer":
+    case "Fora vence sem sofrer":
+      return homeScore >= 1;
+    case "0–1 golos":
+      return total >= 2;
+    case "2–3 golos":
+    case "4+ golos":
+      return total >= 4;
+    default:
+      return false;
+  }
+}
 
 export type LiveForecast = {
   minute:number; score:{home:number;away:number}; projectedFinal:{home:number;away:number};
   probabilities:{home:number;draw:number;away:number}; markets:MarketProbability[];
   bestMarket:MarketProbability|null; remainingXg:{home:number;away:number}; liveXgUsed:boolean;
+  baselineRemainingXg?:{home:number;away:number};
   liveFactors?:string[];
   addedMinutesEstimate?:number;
   varFreezeAlert?:boolean;
@@ -380,18 +439,59 @@ export function calculateLiveForecast(
   const scoreReconciled=tlGoals===0||tlGoals===(currentHomeScore+currentAwayScore);
   if(!scoreReconciled)liveFactors.push("Marcador vs timeline em sincronização");
 
-  const remainingHomeXg=Math.max(0,match.homeXg*remaining*homeMultiplier),remainingAwayXg=Math.max(0,match.awayXg*remaining*awayMultiplier);
+  const baselineRemainingHomeXg=Math.max(0,match.homeXg*remaining);
+  const baselineRemainingAwayXg=Math.max(0,match.awayXg*remaining);
+  const remainingHomeXg=Math.max(0,baselineRemainingHomeXg*homeMultiplier);
+  const remainingAwayXg=Math.max(0,baselineRemainingAwayXg*awayMultiplier);
   const future=scoreMatrix(remainingHomeXg,remainingAwayXg,-0.1,10);
+  const baselineFuture=scoreMatrix(baselineRemainingHomeXg,baselineRemainingAwayXg,-0.1,10);
   const finalMatrix=Array.from({length:currentHomeScore+11},()=>Array.from({length:currentAwayScore+11},()=>0));
-  let over05Remaining=0,over15Remaining=0,bttsRemaining=0;
+  const baselineFinalMatrix=Array.from({length:currentHomeScore+11},()=>Array.from({length:currentAwayScore+11},()=>0));
+  let over05Remaining=0,over15Remaining=0,over25Remaining=0,bttsRemaining=0;
+  let homeGoalRemaining=0,awayGoalRemaining=0,homeRestWin=0,drawRest=0,awayRestWin=0;
   future.forEach((row,homeGoals)=>row.forEach((probability,awayGoals)=>{
     finalMatrix[currentHomeScore+homeGoals][currentAwayScore+awayGoals]+=probability;
     if(homeGoals+awayGoals>=1)over05Remaining+=probability;
     if(homeGoals+awayGoals>=2)over15Remaining+=probability;
+    if(homeGoals+awayGoals>=3)over25Remaining+=probability;
     if(homeGoals>=1&&awayGoals>=1)bttsRemaining+=probability;
+    if(homeGoals>=1)homeGoalRemaining+=probability;
+    if(awayGoals>=1)awayGoalRemaining+=probability;
+    if(homeGoals>awayGoals)homeRestWin+=probability;
+    else if(homeGoals===awayGoals)drawRest+=probability;
+    else awayRestWin+=probability;
+  }));
+  baselineFuture.forEach((row,homeGoals)=>row.forEach((probability,awayGoals)=>{
+    baselineFinalMatrix[currentHomeScore+homeGoals][currentAwayScore+awayGoals]+=probability;
   }));
   const result=summarize(finalMatrix),markets=calculateMarketProbabilities(finalMatrix);
-  const bestMarket=markets.slice().sort((a,b)=>b.probability-a.probability)[0]??null;
+  const baselineMarkets=calculateMarketProbabilities(baselineFinalMatrix);
+  const baselineByName=new Map(baselineMarkets.map(m=>[m.name,m.probability]));
+
+  // Select genuinely open, informative bestMarket instead of trivial/already-won lines like "Over 0,5" or "Under 4,5"
+  const openCandidates=markets.filter(m=>{
+    if(isFullTimeMarketSettled(m.name,currentHomeScore,currentAwayScore))return false;
+    if(m.probability<=0.02||m.probability>=0.98)return false;
+    // Exclude trivial low-line/high-line safety nets unless game state truly makes them tight
+    if((m.name==="Over 0,5"||m.name==="Under 0,5")&&(minute<55||m.probability>0.84))return false;
+    if(m.name==="Under 4,5"&&currentHomeScore+currentAwayScore<=2)return false;
+    if(m.name==="Over 4,5"&&currentHomeScore+currentAwayScore<=2&&m.probability<0.45)return false;
+    return true;
+  });
+  const candidatePool=openCandidates.length>0?openCandidates:markets.filter(m=>!isFullTimeMarketSettled(m.name,currentHomeScore,currentAwayScore));
+  const bestMarket=candidatePool
+    .map(m=>{
+      const p=m.probability;
+      const baseP=baselineByName.get(m.name)??p;
+      const shift=p-baseP;
+      // Sweet spot around 55%-80% (fair odds 1.25-1.82): informative without trivial 95% padding or 20% longshots
+      const sweetSpotScore=p<0.40?p*35:p<=0.82?24+(p-0.40)*32:Math.max(10,37.4-(p-0.82)*90);
+      const isGenericLowLine=m.name==="Over 0,5"||m.name==="Under 4,5"||m.name==="Casa +1 (incl. empate)"||m.name==="Fora +1 (incl. empate)";
+      const specificityBonus=isGenericLowLine?-12:m.group==="Resultado"||m.group==="Total de golos"||m.group==="Ambas marcam"?4:1;
+      const score=sweetSpotScore+Math.max(-6,shift*60)+specificityBonus;
+      return {m,score};
+    })
+    .sort((a,b)=>b.score-a.score||b.m.probability-a.m.probability)[0]?.m??null;
 
   // #28 Instant next-goal fair odds via competing exponential Poisson hazards
   const totalRemXg=remainingHomeXg+remainingAwayXg;
@@ -428,6 +528,8 @@ export function calculateLiveForecast(
     :observed||shotsOnTargetPair?"Controlada"
     :"Moderada";
 
+  const clampProb=(v:number)=>Number(Math.max(0,Math.min(1,v)).toFixed(4));
+
   return {
     minute,
     score:{home:currentHomeScore,away:currentAwayScore},
@@ -436,6 +538,7 @@ export function calculateLiveForecast(
     markets,
     bestMarket,
     remainingXg:{home:remainingHomeXg,away:remainingAwayXg},
+    baselineRemainingXg:{home:baselineRemainingHomeXg,away:baselineRemainingAwayXg},
     liveXgUsed:Boolean(observed),
     liveFactors,
     addedMinutesEstimate,
@@ -447,9 +550,18 @@ export function calculateLiveForecast(
     isHalfTime,
     remainingCurveFraction:Number(remaining.toFixed(4)),
     remainingMarkets:{
-      over05Remaining:Number(Math.max(0,Math.min(1,over05Remaining)).toFixed(4)),
-      over15Remaining:Number(Math.max(0,Math.min(1,over15Remaining)).toFixed(4)),
-      bttsRemaining:Number(Math.max(0,Math.min(1,bttsRemaining)).toFixed(4)),
+      over05Remaining:clampProb(over05Remaining),
+      over15Remaining:clampProb(over15Remaining),
+      over25Remaining:clampProb(over25Remaining),
+      under05Remaining:clampProb(1-over05Remaining),
+      under15Remaining:clampProb(1-over15Remaining),
+      under25Remaining:clampProb(1-over25Remaining),
+      bttsRemaining:clampProb(bttsRemaining),
+      homeGoalRemaining:clampProb(homeGoalRemaining),
+      awayGoalRemaining:clampProb(awayGoalRemaining),
+      homeRestWin:clampProb(homeRestWin),
+      drawRest:clampProb(drawRest),
+      awayRestWin:clampProb(awayRestWin),
     },
     telemetrySummary:{
       hasLiveXg:Boolean(observed),

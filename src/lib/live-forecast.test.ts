@@ -40,8 +40,17 @@ test("live forecast conditions final probabilities on current score and clock",(
   assert.ok(result.projectedFinal.home>=1);
   assert.ok(result.projectedFinal.away>=0);
   assert.ok(result.bestMarket);
+  assert.notEqual(result.bestMarket.name,"Over 0,5");
+  assert.notEqual(result.bestMarket.name,"Under 4,5");
   assert.ok(result.remainingMarkets&&result.remainingMarkets.over05Remaining>0&&result.remainingMarkets.over05Remaining<=1);
+  assert.ok(result.remainingMarkets&&typeof result.remainingMarkets.homeRestWin==="number"&&typeof result.remainingMarkets.under15Remaining==="number");
   assert.ok(typeof result.liveTrustScore==="number"&&result.liveTrustScore>=0&&result.liveTrustScore<=100);
+
+  const levelMatch=calculateLiveForecast(match({detail:"65'",homeScore:1,awayScore:1}),[
+    {name:"Expected Goals",home:"1.6",away:"1.5",category:"Golos esperados (xG)"},
+  ]);
+  assert.ok(levelMatch?.bestMarket);
+  assert.ok(!["Over 0,5","Over 1,5","BTTS — Sim","Casa over 0,5","Fora over 0,5"].includes(levelMatch.bestMarket.name));
 });
 
 test("uses published live xG to adjust remaining goal intensity",()=>{

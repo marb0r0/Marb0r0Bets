@@ -1,4 +1,13 @@
-import { calculateLiveForecast, COMPETITIONS, type LiveForecast, type MatchDetail, type MatchView } from "./football.ts";
+import {
+  calculateLiveForecast,
+  calculateMarketProbabilities,
+  COMPETITIONS,
+  isFullTimeMarketSettled,
+  scoreMatrix,
+  type LiveForecast,
+  type MatchDetail,
+  type MatchView,
+} from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, type AgentPhase } from "./agents.ts";
 import {
   decorrelateAgentVotes,
@@ -2122,6 +2131,45 @@ export type LiveSupervisorDecision = {
   recommendedAction: string;
 };
 
+export type LiveMarketCategory =
+  | "Resultado"
+  | "Dupla hipótese"
+  | "Total de golos"
+  | "Golos restantes"
+  | "Ambas marcam"
+  | "Golos por equipa"
+  | "Baliza inviolada"
+  | "Handicap europeu"
+  | "Restante do jogo"
+  | "Próximo golo";
+
+export type LiveMarketOpportunity = {
+  id: string;
+  market: string;
+  selection: string;
+  category: LiveMarketCategory;
+  probability: number;
+  fairOdds: number | null;
+  baselineProbability: number;
+  liveShiftPp: number;
+  studyScore: number;
+  confidenceLabel: "Forte" | "Consistente" | "Moderado";
+  thesis: string;
+  backingFactors: string[];
+};
+
+export type LiveMatchStudy = {
+  status: "ativo" | "cautela" | "bloqueado";
+  blockedReason: string | null;
+  tacticalState: string;
+  paceLabel: "Frenético" | "Aberto" | "Equilibrado" | "Fechado";
+  paceRatio: number;
+  bestPick: LiveMarketOpportunity | null;
+  topOpportunities: LiveMarketOpportunity[];
+  studySummary: string;
+  keyDrivers: string[];
+};
+
 export type LiveMatchAgentReport = {
   matchId: string;
   match: string;
@@ -2139,6 +2187,7 @@ export type LiveMatchAgentReport = {
   reliabilityBreakdown: LiveReliabilityBreakdown;
   reliabilityScore: number;
   supervisor: LiveSupervisorDecision;
+  liveStudy: LiveMatchStudy | null;
   fairLiveMarkets: Array<{
     name: string;
     probability: number;
@@ -2555,15 +2604,729 @@ export function runLiveMatchAgents(
     };
   }
 
+  type CandidateInternal = LiveMarketOpportunity & {
+    eqKey: string;
+    conflictKey: string;
+  };
+
+  const evaluateLiveMatchStudy = (): LiveMatchStudy | null => {
+    if (!fc) return null;
+    const h = fc.score.home;
+    const a = fc.score.away;
+    const totalScore = h + a;
+    const goalDiff = h - a;
+    const min = fc.minute;
+
+    const blockersList = blockers.slice();
+    if (blockersList.length > 0) {
+      return {
+        status: "bloqueado",
+        blockedReason: blockersList[0],
+        tacticalState: fc.varFreezeAlert
+          ? "Revisão VAR em curso"
+          : fc.scoreReconciled === false
+            ? "Dessincronização marcador/timeline"
+            : "Reta final regulamentar (90'+)",
+        paceLabel: "Equilibrado",
+        paceRatio: 1,
+        bestPick: null,
+        topOpportunities: [],
+        studySummary: `Estudo live em pausa: ${blockersList[0]}`,
+        keyDrivers: blockersList,
+      };
+    }
+
+    const baseHomeRem = fc.baselineRemainingXg?.home ?? Math.max(0.01, match.homeXg * (fc.remainingCurveFraction ?? 0.5));
+    const baseAwayRem = fc.baselineRemainingXg?.away ?? Math.max(0.01, match.awayXg * (fc.remainingCurveFraction ?? 0.5));
+    const baseFuture = scoreMatrix(baseHomeRem, baseAwayRem, -0.1, 10);
+    const baseFinal = Array.from({ length: h + 11 }, () => Array.from({ length: a + 11 }, () => 0));
+    let baseOver05Rem = 0;
+    let baseOver15Rem = 0;
+    let baseHomeGoalRem = 0;
+    let baseAwayGoalRem = 0;
+    let baseHomeRestWin = 0;
+    let baseDrawRest = 0;
+    let baseAwayRestWin = 0;
+    baseFuture.forEach((row, hg) =>
+      row.forEach((p, ag) => {
+        baseFinal[h + hg][a + ag] += p;
+        if (hg + ag >= 1) baseOver05Rem += p;
+        if (hg + ag >= 2) baseOver15Rem += p;
+        if (hg >= 1) baseHomeGoalRem += p;
+        if (ag >= 1) baseAwayGoalRem += p;
+        if (hg > ag) baseHomeRestWin += p;
+        else if (hg === ag) baseDrawRest += p;
+        else baseAwayRestWin += p;
+      })
+    );
+    const baseMarkets = calculateMarketProbabilities(baseFinal);
+    const baseMap = new Map(baseMarkets.map((m) => [m.name, m.probability]));
+    const baseTotalRem = Math.max(0.05, baseHomeRem + baseAwayRem);
+    const liveTotalRem = fc.remainingXg.home + fc.remainingXg.away;
+    const paceRatio = Number((liveTotalRem / baseTotalRem).toFixed(2));
+    const paceLabel: LiveMatchStudy["paceLabel"] =
+      paceRatio >= 1.24 ? "Frenético" : paceRatio >= 1.07 ? "Aberto" : paceRatio <= 0.84 ? "Fechado" : "Equilibrado";
+
+    const homeAdvantageLive = fc.remainingXg.home - fc.remainingXg.away;
+    const redHome = Boolean(fc.liveFactors?.some((f) => f.includes("Expulsão casa")));
+    const redAway = Boolean(fc.liveFactors?.some((f) => f.includes("Expulsão fora")));
+    const defLockHome = Boolean(fc.liveFactors?.some((f) => f.includes("Casa fecha com subs")));
+    const defLockAway = Boolean(fc.liveFactors?.some((f) => f.includes("Fora fecha com subs")));
+    const shotsPair = tel?.shotsOnTarget ?? tel?.totalShots ?? null;
+    const xgRatioText = tel?.liveXg
+      ? `xG live ${tel.liveXg.home.toFixed(2)}–${tel.liveXg.away.toFixed(2)}`
+      : tel?.shotsOnTarget
+        ? `remates enquadrados ${tel.shotsOnTarget.home}–${tel.shotsOnTarget.away}`
+        : tel?.totalShots
+          ? `remates ${tel.totalShots.home}–${tel.totalShots.away}`
+          : "sem telemetria detalhada de remates";
+
+    const tacticalState =
+      goalDiff === 0
+        ? h === 0
+          ? paceLabel === "Fechado" && min >= 50
+            ? "Nulo tático fechado com baixa produção ofensiva"
+            : Math.abs(homeAdvantageLive) >= 0.25
+              ? `${homeAdvantageLive > 0 ? match.home : match.away} domina o 0–0 (${xgRatioText})`
+              : `Empate sem golos em ritmo ${paceLabel.toLowerCase()} (${xgRatioText})`
+          : `Empate com golos (${h}–${a}) e tendência ${paceLabel.toLowerCase()} (${xgRatioText})`
+        : Math.abs(goalDiff) === 1
+          ? goalDiff > 0
+            ? homeAdvantageLive >= 0.15
+              ? `${match.home} controla vantagem mínima (${h}–${a}) e cria mais (${xgRatioText})`
+              : `${match.away} em desvantagem mínima a pressionar pelo empate (${xgRatioText})`
+            : homeAdvantageLive <= -0.15
+              ? `${match.away} controla vantagem mínima (${h}–${a}) fora (${xgRatioText})`
+              : `${match.home} em desvantagem mínima a empurrar o jogo (${xgRatioText})`
+          : goalDiff >= 2
+            ? `${match.home} com vantagem confortável (${h}–${a}) · ${defLockHome || paceLabel === "Fechado" ? "gestão de ritmo" : "jogo aberto"}`
+            : `${match.away} com vantagem confortável (${h}–${a}) · ${defLockAway || paceLabel === "Fechado" ? "gestão de ritmo" : "jogo aberto"}`;
+
+    const keyDrivers: string[] = [
+      `Ritmo ${paceLabel.toLowerCase()} (×${paceRatio.toFixed(2)} vs prior pré-jogo)`,
+      ...(tel?.liveXg ? [`xG ao vivo: ${tel.liveXg.home.toFixed(2)} – ${tel.liveXg.away.toFixed(2)}`] : []),
+      ...(tel?.shotsOnTarget ? [`Remates enquadrados: ${tel.shotsOnTarget.home} – ${tel.shotsOnTarget.away}`] : []),
+      ...(tel?.corners ? [`Cantos: ${tel.corners.home} – ${tel.corners.away}`] : []),
+      ...(fc.liveFactors?.filter((f) => !f.includes("VAR") && !f.includes("sincronização")) ?? []),
+    ].slice(0, 5);
+
+    const voteHome = votes.filter((v) => v.status === "executed" && v.vote === "1").length;
+    const voteDraw = votes.filter((v) => v.status === "executed" && v.vote === "X").length;
+    const voteAway = votes.filter((v) => v.status === "executed" && v.vote === "2").length;
+    const sideVotesLeader =
+      consensus.topOutcome && consensus.weightedConsensusPct >= 55 ? consensus.topOutcome : null;
+
+    const addCandidate = (
+      list: CandidateInternal[],
+      cfg: {
+        id: string;
+        market: string;
+        selection: string;
+        category: LiveMarketCategory;
+        probability: number;
+        baselineProbability: number;
+        eqKey: string;
+        conflictKey: string;
+        specificity?: number;
+        thesis: string;
+        backingFactors: string[];
+        evidenceBonus?: number;
+      }
+    ) => {
+      const p = cfg.probability;
+      if (!Number.isFinite(p) || p < 0.42 || p > 0.89) return;
+      const shift = p - cfg.baselineProbability;
+      // Sweet spot around 0.56-0.78 balances strong hit likelihood with meaningful non-trivial pricing
+      const convictionPts =
+        p <= 0.78
+          ? 20 + ((p - 0.42) / 0.36) * 18
+          : Math.max(15, 38 - ((p - 0.78) / 0.11) * 14);
+      const shiftPts = Math.max(-7, Math.min(18, shift * 115));
+      const specPts = cfg.specificity ?? 8;
+      const evidencePts = Math.max(-6, Math.min(18, cfg.evidenceBonus ?? 0));
+      const maturityPts = min >= 25 ? 8 : min >= 15 ? 4 : 0;
+      const totalRaw = convictionPts + shiftPts + specPts + evidencePts + maturityPts;
+      const studyScore = Math.max(20, Math.min(98, Math.round(totalRaw)));
+      const confidenceLabel: LiveMarketOpportunity["confidenceLabel"] =
+        studyScore >= 72 && p >= 0.56 ? "Forte" : studyScore >= 58 ? "Consistente" : "Moderado";
+
+      list.push({
+        id: cfg.id,
+        market: cfg.market,
+        selection: cfg.selection,
+        category: cfg.category,
+        probability: Number(p.toFixed(4)),
+        fairOdds: p > 0.02 ? Number((1 / p).toFixed(2)) : null,
+        baselineProbability: Number(cfg.baselineProbability.toFixed(4)),
+        liveShiftPp: Number((shift * 100).toFixed(1)),
+        studyScore,
+        confidenceLabel,
+        thesis: cfg.thesis,
+        backingFactors: cfg.backingFactors,
+        eqKey: cfg.eqKey,
+        conflictKey: cfg.conflictKey,
+      });
+    };
+
+    const candidates: CandidateInternal[] = [];
+
+    // 1. Full-Time 1X2 & Double Chance
+    const side1Prob = fc.probabilities.home;
+    const sideXProb = fc.probabilities.draw;
+    const side2Prob = fc.probabilities.away;
+    const side1Base = baseMap.get("1") ?? side1Prob;
+    const sideXBase = baseMap.get("X") ?? sideXProb;
+    const side2Base = baseMap.get("2") ?? side2Prob;
+
+    addCandidate(candidates, {
+      id: "ft-1",
+      market: "1",
+      selection: `Vitória ${match.home}`,
+      category: "Resultado",
+      probability: side1Prob,
+      baselineProbability: side1Base,
+      eqKey: "res-1",
+      conflictKey: "side-outcome",
+      specificity: 12,
+      evidenceBonus:
+        (homeAdvantageLive >= 0.2 ? 6 : homeAdvantageLive <= -0.15 ? -5 : 0) +
+        (redAway ? 6 : redHome ? -8 : 0) +
+        (sideVotesLeader === "1" || voteHome >= 3 ? 5 : 0),
+      thesis:
+        goalDiff > 0
+          ? `${match.home} lidera ${h}–${a} aos ${min}' e mantém superioridade nas projeções finais (${xgRatioText}).`
+          : `${match.home} gera maior perigo restante (xG rest. ${fc.remainingXg.home.toFixed(2)} vs ${fc.remainingXg.away.toFixed(2)}) para assegurar os 3 pontos.`,
+      backingFactors: [xgRatioText, ...(redAway ? ["Superioridade numérica"] : []), ...(fc.momentumNote?.includes("casa") ? [fc.momentumNote] : [])].slice(0, 3),
+    });
+
+    addCandidate(candidates, {
+      id: "ft-2",
+      market: "2",
+      selection: `Vitória ${match.away}`,
+      category: "Resultado",
+      probability: side2Prob,
+      baselineProbability: side2Base,
+      eqKey: "res-2",
+      conflictKey: "side-outcome",
+      specificity: 12,
+      evidenceBonus:
+        (homeAdvantageLive <= -0.2 ? 6 : homeAdvantageLive >= 0.15 ? -5 : 0) +
+        (redHome ? 6 : redAway ? -8 : 0) +
+        (sideVotesLeader === "2" || voteAway >= 3 ? 5 : 0),
+      thesis:
+        goalDiff < 0
+          ? `${match.away} vence ${h}–${a} aos ${min}' com controlo live (${xgRatioText}) e projeção sólida para fechar o triunfo.`
+          : `${match.away} apresenta ritmo atacante superior nesta fase (${xgRatioText}) para virar ou resolver fora.`,
+      backingFactors: [xgRatioText, ...(redHome ? ["Superioridade numérica"] : []), ...(fc.momentumNote?.includes("fora") ? [fc.momentumNote] : [])].slice(0, 3),
+    });
+
+    addCandidate(candidates, {
+      id: "ft-x",
+      market: "X",
+      selection: "Empate",
+      category: "Resultado",
+      probability: sideXProb,
+      baselineProbability: sideXBase,
+      eqKey: "res-x",
+      conflictKey: "side-outcome",
+      specificity: 11,
+      evidenceBonus:
+        (goalDiff === 0 && paceLabel === "Fechado" ? 8 : goalDiff === 0 ? 4 : -2) +
+        (min >= 60 && goalDiff === 0 ? 4 : 0) +
+        (sideVotesLeader === "X" || voteDraw >= 3 ? 4 : 0),
+      thesis:
+        goalDiff === 0
+          ? `Igualdade ${h}–${a} aos ${min}' com ritmo ${paceLabel.toLowerCase()} e baixa probabilidade de rutura até ao apito final.`
+          : `Tendência de equilíbrio no período restante pode reconduzir o encontro ao empate.`,
+      backingFactors: [`Relógio ${min}'`, `Ritmo ${paceLabel.toLowerCase()}`, xgRatioText],
+    });
+
+    // Double Chance (only when NOT practically guaranteed by a 2-goal lead)
+    const dc1x = side1Prob + sideXProb;
+    const dcx2 = sideXProb + side2Prob;
+    if (goalDiff <= 0 && dc1x <= 0.87) {
+      addCandidate(candidates, {
+        id: "ft-1x",
+        market: "1X",
+        selection: `${match.home} ou Empate`,
+        category: "Dupla hipótese",
+        probability: dc1x,
+        baselineProbability: baseMap.get("1X") ?? dc1x,
+        eqKey: "dc-1x",
+        conflictKey: "side-outcome",
+        specificity: 8,
+        evidenceBonus: (homeAdvantageLive >= 0.08 ? 4 : 0) + (redAway ? 4 : 0),
+        thesis: `${match.home} sustenta segurança defensiva/ofensiva para não perder nos minutos restantes (${xgRatioText}).`,
+        backingFactors: [xgRatioText, `xG rest. ${fc.remainingXg.home.toFixed(2)}–${fc.remainingXg.away.toFixed(2)}`],
+      });
+    }
+    if (goalDiff >= 0 && dcx2 <= 0.87) {
+      addCandidate(candidates, {
+        id: "ft-x2",
+        market: "X2",
+        selection: `Empate ou ${match.away}`,
+        category: "Dupla hipótese",
+        probability: dcx2,
+        baselineProbability: baseMap.get("X2") ?? dcx2,
+        eqKey: "dc-x2",
+        conflictKey: "side-outcome",
+        specificity: 8,
+        evidenceBonus: (homeAdvantageLive <= -0.08 ? 4 : 0) + (redHome ? 4 : 0),
+        thesis: `${match.away} divide ou domina a iniciativa live (${xgRatioText}) e protege bem os dois cenários (X ou 2).`,
+        backingFactors: [xgRatioText, `xG rest. ${fc.remainingXg.home.toFixed(2)}–${fc.remainingXg.away.toFixed(2)}`],
+      });
+    }
+
+    // 2. Dynamic Open Total Goals Lines (NEVER settled lines, NEVER trivial Over 0,5 / Under 4,5)
+    for (const line of [1.5, 2.5, 3.5, 4.5]) {
+      const lineStr = line.toFixed(1).replace(".", ",");
+      const overName = `Over ${lineStr}`;
+      const underName = `Under ${lineStr}`;
+      const overMarket = fc.markets.find((m) => m.name === overName);
+      const underMarket = fc.markets.find((m) => m.name === underName);
+      const goalsNeeded = Math.floor(line) + 1 - totalScore;
+
+      if (overMarket && !isFullTimeMarketSettled(overName, h, a) && goalsNeeded >= 1 && goalsNeeded <= 3) {
+        const isTooEarly = line === 1.5 && totalScore === 0 && min < 30;
+        if (!isTooEarly) {
+          const baseP = baseMap.get(overName) ?? overMarket.probability;
+          addCandidate(candidates, {
+            id: `ft-over-${line}`,
+            market: overName,
+            selection: `Mais de ${lineStr} golos no jogo`,
+            category: "Total de golos",
+            probability: overMarket.probability,
+            baselineProbability: baseP,
+            eqKey: goalsNeeded === 1 ? "next-total-goal" : `total-${line}`,
+            conflictKey: `total-${line}`,
+            specificity: goalsNeeded === 1 ? 12 : 11,
+            evidenceBonus:
+              (paceRatio >= 1.15 ? 7 : paceRatio <= 0.85 ? -6 : 1) +
+              (goalsNeeded === 1 && liveTotalRem >= 0.85 ? 5 : 0) +
+              (redHome || redAway ? 3 : 0),
+            thesis: `Com ${h}–${a} aos ${min}', faltam ${goalsNeeded} golo(s) num jogo em ritmo ${paceLabel.toLowerCase()} (${liveTotalRem.toFixed(2)} xG restante).`,
+            backingFactors: [`Ritmo ×${paceRatio.toFixed(2)}`, `xG rest. total ${liveTotalRem.toFixed(2)}`, xgRatioText],
+          });
+        }
+      }
+
+      if (underMarket && !isFullTimeMarketSettled(underName, h, a) && !(line === 4.5 && totalScore <= 2)) {
+        const baseP = baseMap.get(underName) ?? underMarket.probability;
+        const margin = Math.floor(line) - totalScore;
+        addCandidate(candidates, {
+          id: `ft-under-${line}`,
+          market: underName,
+          selection: `Menos de ${lineStr} golos no jogo`,
+          category: "Total de golos",
+          probability: underMarket.probability,
+          baselineProbability: baseP,
+          eqKey: margin === 0 ? "no-more-goals" : margin === 1 ? "rem-under-15" : `total-${line}`,
+          conflictKey: `total-${line}`,
+          specificity: margin <= 1 ? 11 : 7,
+          evidenceBonus:
+            (paceRatio <= 0.88 ? 7 : paceRatio >= 1.18 ? -6 : 0) +
+            (defLockHome || defLockAway ? 5 : 0),
+          thesis: `Produção restante contida (${liveTotalRem.toFixed(2)} xG) favorece controlo até final abaixo de ${lineStr} golos.`,
+          backingFactors: [`Ritmo ${paceLabel.toLowerCase()}`, `xG rest. ${liveTotalRem.toFixed(2)}`, xgRatioText],
+        });
+      }
+    }
+
+    // 3. Rest-of-Match Goals & Tempo Markets (specifically tailored to live window!)
+    const rem = fc.remainingMarkets;
+    if (rem) {
+      if (min >= 45 || rem.over05Remaining <= 0.82) {
+        addCandidate(candidates, {
+          id: "rem-over05",
+          market: "Mais 0,5 golos restantes",
+          selection: "Pelo menos +1 golo até ao apito final",
+          category: "Golos restantes",
+          probability: rem.over05Remaining,
+          baselineProbability: baseOver05Rem,
+          eqKey: "next-total-goal",
+          conflictKey: "rem-goals",
+          // Slightly lower specificity early on so Over 0,5/Mais 0,5 doesn't win by default when 1X2 or Over 2,5 is clearer
+          specificity: min >= 55 ? 10 : 5,
+          evidenceBonus:
+            (paceRatio >= 1.16 ? 7 : paceRatio <= 0.86 ? -6 : 0) +
+            (Math.abs(goalDiff) === 1 && min >= 62 ? 4 : 0),
+          thesis: `Projeção de ${liveTotalRem.toFixed(2)} xG nos últimos ${Math.max(1, 90 - min)}' sustenta novo golo até ao fim.`,
+          backingFactors: [`Ritmo ×${paceRatio.toFixed(2)}`, xgRatioText, ...(fc.addedMinutesEstimate ? [`+${fc.addedMinutesEstimate}' descontos est.`] : [])],
+        });
+      }
+
+      if (rem.over15Remaining >= 0.46) {
+        addCandidate(candidates, {
+          id: "rem-over15",
+          market: "Mais 1,5 golos restantes",
+          selection: "+2 golos no tempo restante",
+          category: "Golos restantes",
+          probability: rem.over15Remaining,
+          baselineProbability: baseOver15Rem,
+          eqKey: `total-${totalScore + 1.5}`,
+          conflictKey: "rem-goals",
+          specificity: 10,
+          evidenceBonus: paceRatio >= 1.25 ? 8 : -2,
+          thesis: `Jogo partido (${paceLabel.toLowerCase()}, ${liveTotalRem.toFixed(2)} xG rest.) com margem clara para 2+ golos adicionais.`,
+          backingFactors: [`Ritmo ×${paceRatio.toFixed(2)}`, xgRatioText],
+        });
+      }
+
+      if (min >= 52 && rem.under15Remaining <= 0.87) {
+        addCandidate(candidates, {
+          id: "rem-under15",
+          market: "Menos 1,5 golos restantes",
+          selection: "Máximo 1 golo até ao fim",
+          category: "Golos restantes",
+          probability: rem.under15Remaining,
+          baselineProbability: 1 - baseOver15Rem,
+          eqKey: "rem-under-15",
+          conflictKey: "rem-goals",
+          specificity: 11,
+          evidenceBonus:
+            (paceRatio <= 0.9 ? 7 : paceRatio >= 1.2 ? -6 : 0) +
+            (defLockHome || defLockAway || Math.abs(goalDiff) >= 3 ? 5 : 0),
+          thesis: `Tempo restante curto (${90 - min}') e intensidade controlada (${liveTotalRem.toFixed(2)} xG) limitam o teto de golos restantes.`,
+          backingFactors: [`xG rest. ${liveTotalRem.toFixed(2)}`, `Ritmo ${paceLabel.toLowerCase()}`],
+        });
+      }
+
+      if (min >= 68 && rem.under05Remaining >= 0.45 && rem.under05Remaining <= 0.86) {
+        addCandidate(candidates, {
+          id: "rem-no-more",
+          market: "Sem mais golos até ao fim",
+          selection: `Mantém ${h}–${a} até ao apito final`,
+          category: "Golos restantes",
+          probability: rem.under05Remaining,
+          baselineProbability: 1 - baseOver05Rem,
+          eqKey: "no-more-goals",
+          conflictKey: "rem-goals",
+          specificity: 12,
+          evidenceBonus:
+            (paceLabel === "Fechado" ? 8 : paceRatio <= 0.9 ? 4 : -6) +
+            (defLockHome || defLockAway ? 5 : 0),
+          thesis: `Baixa ameaça ofensiva após os ${min}' (${liveTotalRem.toFixed(2)} xG rest.) aponta para bloqueio do marcador em ${h}–${a}.`,
+          backingFactors: [`Minuto ${min}'`, `xG rest. ${liveTotalRem.toFixed(2)}`, xgRatioText],
+        });
+      }
+
+      // Winner of Rest of Match (resets current score virtually to 0-0)
+      addCandidate(candidates, {
+        id: "rest-home",
+        market: "Casa vence o resto do jogo",
+        selection: `${match.home} faz melhor parcial daqui até ao fim`,
+        category: "Restante do jogo",
+        probability: rem.homeRestWin,
+        baselineProbability: baseHomeRestWin,
+        eqKey: "rest-1",
+        conflictKey: "rest-side",
+        specificity: 11,
+        evidenceBonus:
+          (homeAdvantageLive >= 0.25 ? 7 : 0) + (redAway ? 6 : 0) + (goalDiff < 0 && homeAdvantageLive > 0.15 ? 4 : 0),
+        thesis: `${match.home} tem nítida vantagem de criação no momento (${fc.remainingXg.home.toFixed(2)} vs ${fc.remainingXg.away.toFixed(2)} xG rest.), mesmo descontando o placar atual.`,
+        backingFactors: [xgRatioText, ...(redAway ? ["Expulsão adversária"] : [])],
+      });
+
+      addCandidate(candidates, {
+        id: "rest-away",
+        market: "Fora vence o resto do jogo",
+        selection: `${match.away} faz melhor parcial daqui até ao fim`,
+        category: "Restante do jogo",
+        probability: rem.awayRestWin,
+        baselineProbability: baseAwayRestWin,
+        eqKey: "rest-2",
+        conflictKey: "rest-side",
+        specificity: 11,
+        evidenceBonus:
+          (homeAdvantageLive <= -0.25 ? 7 : 0) + (redHome ? 6 : 0) + (goalDiff > 0 && homeAdvantageLive < -0.15 ? 4 : 0),
+        thesis: `${match.away} produz mais perigo nesta fase (${fc.remainingXg.away.toFixed(2)} vs ${fc.remainingXg.home.toFixed(2)} xG rest.) para vencer o parcial restante.`,
+        backingFactors: [xgRatioText, ...(redHome ? ["Expulsão da casa"] : [])],
+      });
+    }
+
+    // 4. BTTS (only when still unsettled!)
+    const bttsYes = fc.markets.find((m) => m.name === "BTTS — Sim");
+    const bttsNo = fc.markets.find((m) => m.name === "BTTS — Não");
+    if (bttsYes && !isFullTimeMarketSettled("BTTS — Sim", h, a)) {
+      addCandidate(candidates, {
+        id: "ft-btts-yes",
+        market: "BTTS — Sim",
+        selection: "Ambas as equipas marcam",
+        category: "Ambas marcam",
+        probability: bttsYes.probability,
+        baselineProbability: baseMap.get("BTTS — Sim") ?? bttsYes.probability,
+        eqKey: h > 0 ? "away-scores" : a > 0 ? "home-scores" : "btts-yes",
+        conflictKey: "btts",
+        specificity: 12,
+        evidenceBonus:
+          (fc.remainingXg.home >= 0.45 && fc.remainingXg.away >= 0.45 ? 6 : 0) +
+          (h === 1 && a === 0 && fc.remainingXg.away >= 0.55 ? 6 : 0) +
+          (a === 1 && h === 0 && fc.remainingXg.home >= 0.55 ? 6 : 0),
+        thesis:
+          h > 0 && a === 0
+            ? `${match.home} já marcou e ${match.away} mantém perigo vivo (${fc.remainingXg.away.toFixed(2)} xG rest.) para responder.`
+            : a > 0 && h === 0
+              ? `${match.away} já faturou e ${match.home} pressiona forte (${fc.remainingXg.home.toFixed(2)} xG rest.) pelo golo.`
+              : `Duas equipas com ameaça ofensiva ativa (${xgRatioText}) favorecem golos nos dois lados.`,
+        backingFactors: [xgRatioText, `xG rest. ${fc.remainingXg.home.toFixed(2)}–${fc.remainingXg.away.toFixed(2)}`],
+      });
+    }
+    if (bttsNo && !isFullTimeMarketSettled("BTTS — Não", h, a)) {
+      addCandidate(candidates, {
+        id: "ft-btts-no",
+        market: "BTTS — Não",
+        selection: "Pelo menos uma baliza a zeros",
+        category: "Ambas marcam",
+        probability: bttsNo.probability,
+        baselineProbability: baseMap.get("BTTS — Não") ?? bttsNo.probability,
+        eqKey: h > 0 && a === 0 ? "home-cs" : a > 0 && h === 0 ? "away-cs" : "btts-no",
+        conflictKey: "btts",
+        specificity: 10,
+        evidenceBonus:
+          (Math.min(fc.remainingXg.home, fc.remainingXg.away) <= 0.35 ? 6 : -3) +
+          (paceLabel === "Fechado" ? 4 : 0),
+        thesis: `Uma das equipas cria muito pouco (${Math.min(fc.remainingXg.home, fc.remainingXg.away).toFixed(2)} xG rest.), protegendo o Ambas Não Marcam.`,
+        backingFactors: [xgRatioText, `xG rest. ${fc.remainingXg.home.toFixed(2)}–${fc.remainingXg.away.toFixed(2)}`],
+      });
+    }
+
+    // 5. Team Goals & Clean Sheet (open only)
+    const teamMarkets = [
+      {
+        name: "Casa over 0,5",
+        selection: `${match.home} marca pelo menos 1 golo`,
+        category: "Golos por equipa" as const,
+        eqKey: "home-scores",
+        conflictKey: "away-clean",
+        baseP: baseMap.get("Casa over 0,5"),
+        ev: fc.remainingXg.home >= 0.75 ? 5 : 0,
+        thesis: `${match.home} com produção ofensiva clara (${fc.remainingXg.home.toFixed(2)} xG rest.) para chegar ao golo.`,
+      },
+      {
+        name: "Casa over 1,5",
+        selection: `${match.home} marca 2+ golos`,
+        category: "Golos por equipa" as const,
+        eqKey: "home-2plus",
+        conflictKey: "home-goals-high",
+        baseP: baseMap.get("Casa over 1,5"),
+        ev: (h === 1 && fc.remainingXg.home >= 0.65) || fc.remainingXg.home >= 1.2 ? 6 : 0,
+        thesis:
+          h === 1
+            ? `${match.home} já tem 1 golo e mantém bom caudal (${xgRatioText}) para marcar o segundo.`
+            : `Superioridade ofensiva da casa (${fc.remainingXg.home.toFixed(2)} xG rest.) aponta para 2+ golos.`,
+      },
+      {
+        name: "Fora over 0,5",
+        selection: `${match.away} marca pelo menos 1 golo`,
+        category: "Golos por equipa" as const,
+        eqKey: "away-scores",
+        conflictKey: "home-clean",
+        baseP: baseMap.get("Fora over 0,5"),
+        ev: fc.remainingXg.away >= 0.75 ? 5 : 0,
+        thesis: `${match.away} cria oportunidades suficientes (${fc.remainingXg.away.toFixed(2)} xG rest.) para faturar fora.`,
+      },
+      {
+        name: "Fora over 1,5",
+        selection: `${match.away} marca 2+ golos`,
+        category: "Golos por equipa" as const,
+        eqKey: "away-2plus",
+        conflictKey: "away-goals-high",
+        baseP: baseMap.get("Fora over 1,5"),
+        ev: (a === 1 && fc.remainingXg.away >= 0.65) || fc.remainingXg.away >= 1.2 ? 6 : 0,
+        thesis:
+          a === 1
+            ? `${match.away} já marcou e explora bem os espaços (${xgRatioText}) rumo ao segundo golo.`
+            : `Forte ritmo atacante do visitante (${fc.remainingXg.away.toFixed(2)} xG rest.).`,
+      },
+      {
+        name: "Casa sem sofrer",
+        selection: `${match.home} mantém baliza inviolada`,
+        category: "Baliza inviolada" as const,
+        eqKey: "home-cs",
+        conflictKey: "home-clean",
+        baseP: baseMap.get("Casa sem sofrer"),
+        ev: fc.remainingXg.away <= 0.35 || (shotsPair ? shotsPair.away <= 1 : false) ? 7 : -2,
+        thesis: `Ataque visitante muito travado (${fc.remainingXg.away.toFixed(2)} xG rest. · ${xgRatioText}) sustenta baliza a zeros da casa.`,
+      },
+      {
+        name: "Fora sem sofrer",
+        selection: `${match.away} mantém baliza inviolada`,
+        category: "Baliza inviolada" as const,
+        eqKey: "away-cs",
+        conflictKey: "away-clean",
+        baseP: baseMap.get("Fora sem sofrer"),
+        ev: fc.remainingXg.home <= 0.35 || (shotsPair ? shotsPair.home <= 1 : false) ? 7 : -2,
+        thesis: `Equipa da casa com pouca profundidade (${fc.remainingXg.home.toFixed(2)} xG rest. · ${xgRatioText}) favorece baliza inviolada visitante.`,
+      },
+    ];
+
+    for (const tm of teamMarkets) {
+      const mObj = fc.markets.find((m) => m.name === tm.name);
+      if (!mObj || isFullTimeMarketSettled(tm.name, h, a)) continue;
+      addCandidate(candidates, {
+        id: `tm-${tm.eqKey}`,
+        market: tm.name,
+        selection: tm.selection,
+        category: tm.category,
+        probability: mObj.probability,
+        baselineProbability: tm.baseP ?? mObj.probability,
+        eqKey: tm.eqKey,
+        conflictKey: tm.conflictKey,
+        specificity: 10,
+        evidenceBonus: tm.ev,
+        thesis: tm.thesis,
+        backingFactors: [xgRatioText, `xG rest. ${fc.remainingXg.home.toFixed(2)}–${fc.remainingXg.away.toFixed(2)}`],
+      });
+    }
+
+    // 6. European Handicap -1 when one side clearly dominates
+    for (const ehName of ["Casa -1", "Fora -1"] as const) {
+      const mObj = fc.markets.find((m) => m.name === ehName);
+      if (!mObj) continue;
+      const isHome = ehName === "Casa -1";
+      addCandidate(candidates, {
+        id: isHome ? "eh-home-m1" : "eh-away-m1",
+        market: ehName,
+        selection: isHome ? `${match.home} vence por 2+ golos` : `${match.away} vence por 2+ golos`,
+        category: "Handicap europeu",
+        probability: mObj.probability,
+        baselineProbability: baseMap.get(ehName) ?? mObj.probability,
+        eqKey: isHome ? "eh-h1" : "eh-a1",
+        conflictKey: "side-outcome",
+        specificity: 11,
+        evidenceBonus: isHome
+          ? (homeAdvantageLive >= 0.35 || redAway ? 7 : 0)
+          : (homeAdvantageLive <= -0.35 || redHome ? 7 : 0),
+        thesis: isHome
+          ? `${match.home} demonstra margem clara em campo (${xgRatioText}) para cumprir diferença ≥ 2 golos.`
+          : `${match.away} superioriza-se de forma expressiva (${xgRatioText}) para construir vantagem de 2+ golos.`,
+        backingFactors: [xgRatioText, ...(isHome && redAway ? ["Expulsão fora"] : !isHome && redHome ? ["Expulsão casa"] : [])],
+      });
+    }
+
+    // 7. Next Goal (Hazard) when one side shows clear next-goal dominance
+    if (fc.nextGoal) {
+      const basePNone = Math.exp(-baseTotalRem);
+      const basePAny = 1 - basePNone;
+      const baseNextHome = baseTotalRem > 1e-6 ? basePAny * (baseHomeRem / baseTotalRem) : 0;
+      const baseNextAway = baseTotalRem > 1e-6 ? basePAny * (baseAwayRem / baseTotalRem) : 0;
+      if (fc.nextGoal.home >= fc.nextGoal.away + 0.12 && fc.nextGoal.home >= 0.44) {
+        addCandidate(candidates, {
+          id: "ng-home",
+          market: `Próximo golo: ${match.home}`,
+          selection: `${match.home} marca o próximo golo do jogo`,
+          category: "Próximo golo",
+          probability: fc.nextGoal.home,
+          baselineProbability: baseNextHome,
+          eqKey: "next-goal-home",
+          conflictKey: "next-goal",
+          specificity: 11,
+          evidenceBonus: homeAdvantageLive >= 0.3 ? 6 : 2,
+          thesis: `Pressão de perigo favorecendo ${match.home} (${xgRatioText}) coloca o próximo golo mais provável na baliza visitante.`,
+          backingFactors: [`Fair @${fc.nextGoal.fairHomeOdds ?? "—"}`, xgRatioText],
+        });
+      }
+      if (fc.nextGoal.away >= fc.nextGoal.home + 0.12 && fc.nextGoal.away >= 0.44) {
+        addCandidate(candidates, {
+          id: "ng-away",
+          market: `Próximo golo: ${match.away}`,
+          selection: `${match.away} marca o próximo golo do jogo`,
+          category: "Próximo golo",
+          probability: fc.nextGoal.away,
+          baselineProbability: baseNextAway,
+          eqKey: "next-goal-away",
+          conflictKey: "next-goal",
+          specificity: 11,
+          evidenceBonus: homeAdvantageLive <= -0.3 ? 6 : 2,
+          thesis: `${match.away} apresenta taxa instantânea de golo mais alta (${xgRatioText}) para marcar o próximo lance.`,
+          backingFactors: [`Fair @${fc.nextGoal.fairAwayOdds ?? "—"}`, xgRatioText],
+        });
+      }
+    }
+
+    const sorted = candidates
+      .slice()
+      .sort((x, y) => y.studyScore - x.studyScore || y.liveShiftPp - x.liveShiftPp || y.probability - x.probability);
+
+    // Deduplicate equivalents & contradictory pairs for clean diverse topOpportunities
+    const picked: CandidateInternal[] = [];
+    const usedEq = new Set<string>();
+    const usedConflict = new Set<string>();
+    const usedCategories = new Set<LiveMarketCategory>();
+
+    for (const c of sorted) {
+      if (usedEq.has(c.eqKey) || usedConflict.has(c.conflictKey)) continue;
+      if (picked.length > 0 && usedCategories.has(c.category)) continue;
+      picked.push(c);
+      usedEq.add(c.eqKey);
+      usedConflict.add(c.conflictKey);
+      usedCategories.add(c.category);
+      if (picked.length >= 4) break;
+    }
+
+    // Backfill up to 3 if strict category diversity left room
+    if (picked.length < 3) {
+      for (const c of sorted) {
+        if (picked.some((p) => p.id === c.id)) continue;
+        if (usedEq.has(c.eqKey) || usedConflict.has(c.conflictKey)) continue;
+        picked.push(c);
+        usedEq.add(c.eqKey);
+        usedConflict.add(c.conflictKey);
+        if (picked.length >= 3) break;
+      }
+    }
+
+    const toPublic = ({ eqKey: _e, conflictKey: _c, ...rest }: CandidateInternal): LiveMarketOpportunity => rest;
+    const publicList = picked.map(toPublic);
+    const bestPick = publicList[0] ?? null;
+
+    const status: LiveMatchStudy["status"] =
+      supervisor.decision === "acompanhar" ? "ativo" : "cautela";
+
+    const studySummary = bestPick
+      ? `Estudo do jogo (${min}' · ${h}–${a}): ${tacticalState}. Melhor mercado identificado — ${bestPick.market} (${pct(bestPick.probability)}${bestPick.fairOdds ? `, odd justa @${bestPick.fairOdds.toFixed(2)}` : ""}).`
+      : `Estudo do jogo (${min}' · ${h}–${a}): ${tacticalState}. Sem mercado aberto com margem de convicção suficiente neste instante.`;
+
+    return {
+      status,
+      blockedReason: null,
+      tacticalState,
+      paceLabel,
+      paceRatio,
+      bestPick,
+      topOpportunities: publicList,
+      studySummary,
+      keyDrivers,
+    };
+  };
+
+  const liveStudy = evaluateLiveMatchStudy();
+
+  // Build non-settled, genuinely informative fair live markets reference table
   const fairLiveMarkets: LiveMatchAgentReport["fairLiveMarkets"] = fc
     ? [
         ...fc.markets
-          .filter((m) => ["1", "X", "2", "Over 2,5", "BTTS — Sim"].includes(m.name))
+          .filter((m) => ["1", "X", "2"].includes(m.name))
           .map((m) => ({
             name: m.name,
             probability: m.probability,
             fairOdds: m.probability > 0.02 ? Number((1 / m.probability).toFixed(2)) : null,
             tag: "Resultado final (modelo)",
+          })),
+        ...fc.markets
+          .filter(
+            (m) =>
+              ["Over 1,5", "Over 2,5", "Under 2,5", "Over 3,5", "BTTS — Sim", "BTTS — Não", "Casa -1", "Fora -1"].includes(m.name) &&
+              !isFullTimeMarketSettled(m.name, fc.score.home, fc.score.away) &&
+              m.probability > 0.05 &&
+              m.probability < 0.96
+          )
+          .slice(0, 4)
+          .map((m) => ({
+            name: m.name,
+            probability: m.probability,
+            fairOdds: m.probability > 0.02 ? Number((1 / m.probability).toFixed(2)) : null,
+            tag: "Mercado aberto (modelo)",
           })),
         ...(fc.remainingMarkets
           ? [
@@ -2573,6 +3336,15 @@ export function runLiveMatchAgents(
                 fairOdds:
                   fc.remainingMarkets.over05Remaining > 0.02
                     ? Number((1 / fc.remainingMarkets.over05Remaining).toFixed(2))
+                    : null,
+                tag: "Restante do jogo (modelo)",
+              },
+              {
+                name: "Menos 1,5 golos restantes",
+                probability: fc.remainingMarkets.under15Remaining,
+                fairOdds:
+                  fc.remainingMarkets.under15Remaining > 0.02
+                    ? Number((1 / fc.remainingMarkets.under15Remaining).toFixed(2))
                     : null,
                 tag: "Restante do jogo (modelo)",
               },
@@ -2598,6 +3370,7 @@ export function runLiveMatchAgents(
     reliabilityBreakdown,
     reliabilityScore: reliabilityTotal,
     supervisor,
+    liveStudy,
     fairLiveMarkets,
   };
 }
