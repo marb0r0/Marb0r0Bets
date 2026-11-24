@@ -104,20 +104,20 @@ export function buildHistoricalTeamTable(
     away.awayGoalsFor += match.awayGoals; away.awayGoalsAgainst += match.homeGoals;
     const homeCorners = match.homeCorners;
     const awayCorners = match.awayCorners;
-    if (validCountPair(homeCorners, awayCorners)) {
+    if (typeof homeCorners === "number" && typeof awayCorners === "number" && validCountPair(homeCorners, awayCorners)) {
       home.cornersFor += homeCorners; home.cornersAgainst += awayCorners;
       away.cornersFor += awayCorners; away.cornersAgainst += homeCorners;
       home.cornerMatches++; away.cornerMatches++;
     }
     const homeYellowCards = match.homeYellowCards;
     const awayYellowCards = match.awayYellowCards;
-    if (validCountPair(homeYellowCards, awayYellowCards)) {
+    if (typeof homeYellowCards === "number" && typeof awayYellowCards === "number" && validCountPair(homeYellowCards, awayYellowCards)) {
       home.yellowCards += homeYellowCards; away.yellowCards += awayYellowCards;
       home.yellowCardMatches++; away.yellowCardMatches++;
     }
     const homeRedCards = match.homeRedCards;
     const awayRedCards = match.awayRedCards;
-    if (validCountPair(homeRedCards, awayRedCards)) {
+    if (typeof homeRedCards === "number" && typeof awayRedCards === "number" && validCountPair(homeRedCards, awayRedCards)) {
       home.redCards += homeRedCards; away.redCards += awayRedCards;
       home.redCardMatches++; away.redCardMatches++;
     }
