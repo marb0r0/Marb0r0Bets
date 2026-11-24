@@ -1,7 +1,7 @@
 export type AgentPhase = "pregame" | "first-half" | "halftime" | "second-half" | "late-game" | "extra-time" | "post-match" | "cross-phase";
 export type AgentDefinition = { id:string; name:string; phase:AgentPhase; phaseName:string; supervisor:string; family:string; responsibility:string; level:"specialist"; status:"catalogued"; requires:string[]; method:string; };
 const PHASES = [{"id":"pregame","name":"Pré-jogo","supervisor":"Supervisor Pré-jogo","description":"Contexto, equipas, escalações, tática e preços antes do apito inicial."},{"id":"first-half","name":"Primeira parte","supervisor":"Supervisor 1.ª Parte","description":"Ritmo, pressão, oportunidades e mercados da primeira parte."},{"id":"halftime","name":"Intervalo","supervisor":"Supervisor Intervalo","description":"Reavaliação do plano, substituições e cenário para a segunda parte."},{"id":"second-half","name":"Segunda parte","supervisor":"Supervisor 2.ª Parte","description":"Alterações táticas, fadiga, urgência do resultado e produção ofensiva."},{"id":"late-game","name":"Fase final","supervisor":"Supervisor Fase Final","description":"Gestão de vantagem, risco de empate, descontos e cenários tardios."},{"id":"extra-time","name":"Prolongamento e penáltis","supervisor":"Supervisor Desempate","description":"Apenas em competições com prolongamento e desempate; requer dados próprios."},{"id":"post-match","name":"Pós-jogo","supervisor":"Supervisor Pós-jogo","description":"Reconciliação dos prognósticos, avaliação de erro e aprendizagem."},{"id":"cross-phase","name":"Coordenação transversal","supervisor":"Supervisor de Risco e Consenso","description":"Qualidade de dados, mercados, risco, validação e coordenação entre fases."}] as const;
-const ROLE_FAMILIES = [["Forma e contexto","Forma recente","Desempenho casa/fora","Força do calendário","Descanso e recuperação","Viagens e fuso horário","Motivação competitiva","Rotação provável","Continuidade do onze","Histórico treinador","Confrontos contextualizados","Estabilidade defensiva","Produção ofensiva","Disciplina e cartões","Contexto de classificação"],["Modelo de golos","xG da equipa da casa","xG da equipa visitante","Poisson independente","Correção Dixon-Coles","Distribuição de resultados","Golos na primeira parte","Golos na segunda parte","Over 0.5 e 1.5","Over 2.5 e 3.5","Under 1.5 e 2.5","Ambas marcam","Clean sheet","Equipa marca primeiro","Intervalos de golos"],["Tática e alinhamentos","Estrutura defensiva","Pressão alta","Bloco baixo","Transições ofensivas","Transições defensivas","Jogo pelos corredores","Bolas paradas ofensivas","Bolas paradas defensivas","Duelos aéreos","Progressão central","Amplitude e cruzamentos","Marcação individual","Adaptação ao adversário","Substituições táticas"],["Mercados e preços","Probabilidade implícita","Margem da casa","Odd justa","Valor esperado","Movimento de odds","Abertura vs fecho","Dispersão entre operadores","Liquidez e limites","Handicap asiático","Dupla possibilidade","Empate anula","Mercados de golos","Mercados de equipa","Deteção de preço anómalo"],["Jogadores e disponibilidade","Lesões confirmadas","Suspensões","Onze provável","Guarda-redes","Centrais","Laterais","Médios defensivos","Médios criativos","Extremos","Avançados","Substitutos impactantes","Minutos acumulados","Risco de fadiga","Batalhas individuais"],["Ritmo e estado live","Relógio e período","Posse contextualizada","Remates e enquadramento","xG live observado","Ataques perigosos","Pressão territorial","Cantos e livres","Cartões e expulsões","Substituições efetuadas","Momentum por janelas","Estado do marcador","Tempo útil e descontos","Ritmo após golo","Risco de quebra física"],["Risco e decisão","Qualidade da amostra","Dados em falta","Deteção de anomalias","Incerteza do modelo","Conflito entre modelos","Correlação entre sinais","Limite de exposição","Kelly fracionado simulado","Risco de cauda","Sensibilidade da odd","Critério de não aposta","Controlo de múltiplas","Limite por competição","Auditoria de decisão"],["Aprendizagem e validação","Registo pré-jogo","Registo por fase live","Brier Score 1X2","Log Loss 1X2","Calibração por bins","Calibração por liga","Calibração por mercado","Validação walk-forward","Deteção de drift","Comparação com baseline","Comparação com closing line","Ajuste de pesos","Teste de estabilidade","Relatório pós-jogo"]] as const;
+const ROLE_FAMILIES = [["Rating de força contextual","Forma recente","Desempenho casa/fora","Força do calendário","Descanso e recuperação","Viagens e fuso horário","Motivação competitiva","Rotação provável","Continuidade do onze","Histórico treinador","Confrontos contextualizados","Estabilidade defensiva","Produção ofensiva","Disciplina e cartões","Contexto de classificação"],["Modelo probabilístico de golos","xG da equipa da casa","xG da equipa visitante","Poisson independente","Correção Dixon-Coles","Distribuição de resultados","Golos na primeira parte","Golos na segunda parte","Over 0.5 e 1.5","Over 2.5 e 3.5","Under 1.5 e 2.5","Ambas marcam","Clean sheet","Equipa marca primeiro","Intervalos de golos"],["Estrutura tática base","Estrutura defensiva","Pressão alta","Bloco baixo","Transições ofensivas","Transições defensivas","Jogo pelos corredores","Bolas paradas ofensivas","Bolas paradas defensivas","Duelos aéreos","Progressão central","Amplitude e cruzamentos","Marcação individual","Adaptação ao adversário","Substituições táticas"],["Probabilidade de mercado sem margem","Probabilidade implícita","Margem da casa","Odd justa","Valor esperado","Movimento de odds","Abertura vs fecho","Dispersão entre operadores","Liquidez e limites","Handicap asiático","Dupla possibilidade","Empate anula","Mercados de golos","Mercados de equipa","Deteção de preço anómalo"],["Impacto do plantel disponível","Lesões confirmadas","Suspensões","Onze provável","Guarda-redes","Centrais","Laterais","Médios defensivos","Médios criativos","Extremos","Avançados","Substitutos impactantes","Minutos acumulados","Risco de fadiga","Batalhas individuais"],["Monitorização do estado do jogo","Relógio e período","Posse contextualizada","Remates e enquadramento","xG live observado","Ataques perigosos","Pressão territorial","Cantos e livres","Cartões e expulsões","Substituições efetuadas","Momentum por janelas","Estado do marcador","Tempo útil e descontos","Ritmo após golo","Risco de quebra física"],["Auditoria de risco da previsão","Qualidade da amostra","Dados em falta","Deteção de anomalias","Incerteza do modelo","Conflito entre modelos","Correlação entre sinais","Limite de exposição","Kelly fracionado simulado","Risco de cauda","Sensibilidade da odd","Critério de não aposta","Controlo de múltiplas","Limite por competição","Auditoria de decisão"],["Reconciliação e aprendizagem","Registo pré-jogo","Registo por fase live","Brier Score 1X2","Log Loss 1X2","Calibração por bins","Calibração por liga","Calibração por mercado","Validação walk-forward","Deteção de drift","Comparação com baseline","Comparação com closing line","Ajuste de pesos","Teste de estabilidade","Relatório pós-jogo"]] as const;
 const REQUIRED_BY_FAMILY:Record<string,string[]> = {
  "Forma e contexto":["fixtures","recent-form","team-context"],
  "Modelo de golos":["scores","expected-goals-or-proxies"],
@@ -70,4 +70,39 @@ export function updateAgentScore(previous:AgentScore,probabilities:[number,numbe
 }
 export function agentScoreSummary(score:AgentScore) {
  return {observations:score.observations,brier:score.observations?score.brierSum/score.observations:null,logLoss:score.observations?score.logLossSum/score.observations:null,accuracy:score.observations?score.correct/score.observations:null};
+}
+
+
+/**
+ * Structural audit of the catalogue. These 120 entries describe intended
+ * capabilities; they are not evidence that 120 independent runtime agents execute.
+ */
+export type AgentCatalogAudit = {
+  total: number;
+  phaseCount: number;
+  phasesWithExpectedCount: boolean;
+  duplicateIds: string[];
+  familyLabelsUsedAsAgentNames: string[];
+  statusCounts: Record<AgentDefinition["status"], number>;
+};
+
+export function auditAgentCatalog(): AgentCatalogAudit {
+  const ids = AGENT_REGISTRY.map((agent) => agent.id);
+  const duplicateIds = ids.filter((id, index) => ids.indexOf(id) !== index);
+  const familyLabelsUsedAsAgentNames = AGENT_REGISTRY
+    .filter((agent) => agent.name === agent.family)
+    .map((agent) => agent.id);
+  const statusCounts: Record<AgentDefinition["status"], number> = {
+    catalogued: AGENT_REGISTRY.filter((agent) => agent.status === "catalogued").length,
+  };
+  return {
+    total: AGENT_REGISTRY.length,
+    phaseCount: AGENT_PHASES.length,
+    phasesWithExpectedCount: AGENT_PHASES.every(
+      (phase) => AGENT_REGISTRY.filter((agent) => agent.phase === phase.id).length === 15,
+    ),
+    duplicateIds,
+    familyLabelsUsedAsAgentNames,
+    statusCounts,
+  };
 }
