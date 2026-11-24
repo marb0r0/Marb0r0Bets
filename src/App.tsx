@@ -232,10 +232,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || authState !== "authenticated") return;
     let active = true;
     void hydrateFromServer(window.localStorage).then((res) => {
-      if (!active || !res.synced) return;
+      if (!active) return;
       if (res.forecastRecords.length) setForecastRecords(res.forecastRecords);
       if (res.liveForecastRecords.length) setLiveForecastRecords(res.liveForecastRecords);
       if (res.agentAuditRecords.length) {
@@ -268,7 +268,7 @@ export default function App() {
       window.removeEventListener("marb0ro:state-updated", onBusUpdate);
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
-  }, []);
+  }, [authState]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -337,7 +337,7 @@ export default function App() {
   const matches = board?.matches ?? [];
   useEffect(() => {
     liveMatchesRef.current = matches;
-  }, [matches]);
+  }, [matches, authState]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !matches.length) return;
@@ -608,16 +608,18 @@ export default function App() {
       for (const m of contextCandidates) autoEnrichedKeysRef.current.add(m.id);
       void loadContextsInBatches(contextCandidates);
     }
-    void trackBoardClosingLines(matches)
-      .then(() => fetchClosingLinesMap())
-      .then((map) => {
-        if (!Object.keys(map).length) return;
-        setClosingLines(map);
-        const updated = applyClosingLinesToLedgers(window.localStorage, map);
-        if (updated > 0) {
-          window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-        }
-      });
+    if (authState === "authenticated") {
+      void trackBoardClosingLines(matches)
+        .then(() => fetchClosingLinesMap())
+        .then((map) => {
+          if (!Object.keys(map).length) return;
+          setClosingLines(map);
+          const updated = applyClosingLinesToLedgers(window.localStorage, map);
+          if (updated > 0) {
+            window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+          }
+        });
+    }
     const settledReport = autoSettleTipsFromMatches(window.localStorage, matches);
     if (settledReport.settled > 0) {
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
