@@ -34,7 +34,7 @@ export function calculateAgentScorecards(records:HistoricalMarketRecord[],minimu
    const profitUnits=pricedObservations?priced.reduce((sum,item)=>sum+(item.outcome?item.odds-1:-1),0):null;
    const averageOdds=pricedObservations?priced.reduce((sum,item)=>sum+item.odds,0)/pricedObservations:null;
    const roi=profitUnits!==null?profitUnits/pricedObservations:null;
-   result.push({market,stance:profile.stance,threshold:profile.threshold,observations,wins,hitRate,baselineRate,lift:hitRate!==null&&baselineRate!==null?hitRate-baselineRate:null,brier,logLoss,wilsonLower:lower,eligible:observations>=minimumSample,status:observations<minimumSample?"amostra insuficiente":lower!==null&&lower>=.5?"histórico validado":"em avaliação",pricedObservations,averageOdds,profitUnits,roi,roiEligible:pricedObservations>=minimumSample});
+   result.push({market,stance:profile.stance,threshold:profile.threshold,observations,wins,hitRate,baselineRate,lift:hitRate!==null&&baselineRate!==null?hitRate-baselineRate:null,brier,logLoss,wilsonLower:lower,eligible:observations>=minimumSample,status:observations<minimumSample?"amostra insuficiente":lower!==null&&baselineRate!==null&&lower>baselineRate?"histórico validado":"em avaliação",pricedObservations,averageOdds,profitUnits,roi,roiEligible:pricedObservations>=minimumSample});
   }
  }
  return result;
