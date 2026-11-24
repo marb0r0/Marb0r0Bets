@@ -292,8 +292,8 @@ export function buildHistoricalTelemetryForecast(
   fixture: { leagueId: string; home: string; away: string; kickoff: string },
   minMatches = 20
 ): HistoricalTelemetryForecast {
-  const empty = (reason: string, home = 0, away = 0): HistoricalTelemetryForecast => ({
-    eligible: false, reason, sample: { home, away },
+  const empty = (reason: string, sample = { cornersHome: 0, cornersAway: 0, cardsHome: 0, cardsAway: 0 }): HistoricalTelemetryForecast => ({
+    eligible: false, reason, sample,
     expectedCorners: null, expectedYellowCards: null,
     cornersOver: null, yellowCardsOver: null
   });
@@ -315,7 +315,7 @@ export function buildHistoricalTelemetryForecast(
   const cornersReady = home.cornerMatches >= minMatches && away.cornerMatches >= minMatches;
   const cardsReady = home.yellowCardMatches >= minMatches && away.yellowCardMatches >= minMatches;
   if (!cornersReady && !cardsReady) {
-    return empty("Amostra histórica insuficiente para cantos e cartões.", sample.home, sample.away);
+    return empty("Amostra histórica insuficiente para cantos e cartões.", sample);
   }
   const expectedCorners = cornersReady
     ? (home.cornersFor / home.cornerMatches + away.cornersAgainst / away.cornerMatches
