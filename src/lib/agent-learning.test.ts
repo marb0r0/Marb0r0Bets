@@ -378,7 +378,7 @@ test("captures and learns market-specialist forecasts only after objective marke
     ],
   });
   assert.equal(captured.changed, true);
-  assert.equal(captured.records[0].specialistForecasts?.length, 3);
+  assert.equal(captured.records[0].specialistForecasts?.length, 4);
 
   const finished = makePreMatch("specialist-ledger", "2026-11-24T18:00:00Z", {
     phase: "post",
