@@ -137,7 +137,7 @@ function normalizedStatName(value: unknown): string {
 
 function countValue(value: unknown): number | null {
   if (typeof value === "number") return Number.isInteger(value) && value >= 0 && value <= 100 ? value : null;
-  if (typeof value !== "string" || !/^\\d{1,3}$/.test(value.trim())) return null;
+  if (typeof value !== "string" || !/^\d{1,3}$/.test(value.trim())) return null;
   const parsed = Number(value.trim());
   return Number.isSafeInteger(parsed) && parsed <= 100 ? parsed : null;
 }
@@ -224,7 +224,7 @@ export async function syncEspnHistoricalMatchStatistics(
       if (checkedMatches >= maxMatches) break;
       const eventId = typeof event.id === "string" ? event.id : "";
       const base = completedResults({ events: [event] }, leagueId)[0];
-      if (!/^\\d+$/.test(eventId) || !base) continue;
+      if (!/^\d+$/.test(eventId) || !base) continue;
       checkedMatches++;
       try {
         const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/summary?event=${encodeURIComponent(eventId)}`;
