@@ -221,13 +221,16 @@ export async function hydrateFromServer(storage: Storage): Promise<{
       }
     }
 
+    // Persist the merged local + remote snapshot. This is essential on the first
+    // login to a fresh Neon database, otherwise browser-only history would remain local.
+    const synced = await pushStateToServer(storage);
     return {
       forecastRecords: mergedForecasts,
       liveForecastRecords: mergedLiveForecasts,
       multiSportForecastRecords: mergedMultiSportForecasts,
       agentAuditRecords: mergedAgentAudits,
       agentLearningState: mergedLearningState,
-      synced: true,
+      synced,
     };
   } catch {
     return {
