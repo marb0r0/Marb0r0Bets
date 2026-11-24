@@ -494,7 +494,7 @@ async function startServer() {
           leagueId,
           match,
           kickoff,
-          openOdds: validOdds,
+          openOdds: alreadyStarted ? null : validOdds,
           latestOdds: alreadyStarted ? null : validOdds,
           closingOdds: null,
           lockedAt: null,
@@ -502,8 +502,8 @@ async function startServer() {
         });
         updated++;
       } else if (!prev.lockedAt && validOdds) {
-        if (!prev.openOdds) prev.openOdds = validOdds;
         if (!alreadyStarted) {
+          if (!prev.openOdds) prev.openOdds = validOdds;
           prev.latestOdds = validOdds;
           prev.updatedAt = nowIso;
         } else if (prev.latestOdds) {
