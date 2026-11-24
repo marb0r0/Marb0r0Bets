@@ -29,7 +29,7 @@ export function createSessionToken() {
 }
 
 export function hasValidSession(req) {
-  if (!secret() || !process.env.APP_ACCESS_PASSWORD) return false;
+  if (!isAuthConfigured()) return false;
   const raw = String(req.headers?.cookie || "");
   const token = raw.split(";").map((part) => part.trim()).find((part) => part.startsWith(SESSION_COOKIE + "="))?.slice(SESSION_COOKIE.length + 1);
   if (!token) return false;
@@ -45,15 +45,19 @@ export function hasValidSession(req) {
 
 export function passwordMatches(candidate) {
   const configured = process.env.APP_ACCESS_PASSWORD || "";
-  if (!configured || !candidate) return false;
+  if (configured.length < 16 || !candidate) return false;
   const a = Buffer.from(configured);
   const b = Buffer.from(String(candidate));
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+export function isAuthConfigured() {
+  return Boolean((process.env.APP_ACCESS_PASSWORD || "").length >= 16 && (process.env.APP_SESSION_SECRET || "").length >= 32);
+}
+
 export function requireSameOrigin(req, res) {
   const origin = req.headers?.origin;
-  const host = req.headers?.["x-forwarded-host"] || req.headers?.host;
+  const host = req.headers?.host;
   if (!origin || !host) {
     res.status(403).json({ error: "origin_required" });
     return false;
@@ -72,7 +76,7 @@ export function requireSameOrigin(req, res) {
 }
 
 export function requireSession(req, res) {
-  if (!process.env.APP_ACCESS_PASSWORD || !secret()) {
+  if (!isAuthConfigured()) {
     res.status(503).json({ error: "auth_not_configured" });
     return false;
   }
