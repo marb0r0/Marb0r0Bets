@@ -289,7 +289,7 @@ export default function OverviewPage({
               type="button"
               className="secondary-btn"
               onClick={onBootstrapHistory}
-              disabled={historyBootstrapping || !matches.length}
+              disabled={historyBootstrapping || historyDetailSyncing || !matches.length}
             >
               <Database size={16} className={historyBootstrapping ? "spin" : ""} />
               {historyBootstrapping
