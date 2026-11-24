@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { requireSession } from "./_lib/auth.ts";
-import { ensureClosingLinesTable, getSql } from "./_lib/db.ts";
+import { requireSession } from "../server/auth.ts";
+import { ensureClosingLinesTable, getSql } from "../server/db.ts";
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
