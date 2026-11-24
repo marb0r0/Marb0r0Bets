@@ -582,6 +582,60 @@ const SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS = new Set([
   "Handicap europeu",
 ]);
 
+function parseSpecialistThreshold(market: string): { direction: "over" | "under"; line: number } | null {
+  const match = market.trim().match(/^(over|under|mais de|menos de)\s+(\d+(?:[.,]\d+)?)$/i);
+  if (!match) return null;
+  const line = Number(match[2].replace(",", "."));
+  if (!Number.isFinite(line) || line < 0 || line > 100) return null;
+  const label = match[1].toLowerCase();
+  return { direction: label === "over" || label === "mais de" ? "over" : "under", line };
+}
+
+function readFinalStatisticPair(
+  detail: MatchDetail | undefined,
+  acceptedNames: string[],
+): { home: number; away: number } | null {
+  if (!detail || detail.status !== "available") return null;
+  const accepted = new Set(acceptedNames.map((name) => name.toLowerCase().replace(/[^a-z0-9]/g, "")));
+  const statistic = detail.statistics.find((item) =>
+    accepted.has(item.name.toLowerCase().replace(/[^a-z0-9]/g, "")),
+  );
+  if (!statistic) return null;
+  const parseCount = (value: string) => /^\d+$/.test(value.trim()) ? Number(value.trim()) : null;
+  const home = parseCount(statistic.home);
+  const away = parseCount(statistic.away);
+  if (home === null || away === null || !Number.isSafeInteger(home) || !Number.isSafeInteger(away)) return null;
+  return { home, away };
+}
+
+/** Resolve only explicit full-time statistics; never infer cards or corners from unrelated events. */
+function resolveCornerOrCardSpecialistOutcome(
+  group: string,
+  market: string,
+  detail: MatchDetail | undefined,
+): boolean | null {
+  const normalizedGroup = group.trim().toLowerCase();
+  const threshold = parseSpecialistThreshold(market);
+  if (!threshold) return null;
+
+  let acceptedNames: string[] | null = null;
+  if (normalizedGroup === "cantos") {
+    acceptedNames = ["Corner Kicks", "Won Corners", "Corners"];
+  } else if (normalizedGroup === "cartões amarelos" || normalizedGroup === "cartoes amarelos") {
+    acceptedNames = ["Yellow Cards", "Yellow Card"];
+  } else if (normalizedGroup === "cartões vermelhos" || normalizedGroup === "cartoes vermelhos") {
+    acceptedNames = ["Red Cards", "Red Card"];
+  }
+  if (!acceptedNames) return null;
+
+  const pair = readFinalStatisticPair(detail, acceptedNames);
+  if (!pair) return null;
+  const total = pair.home + pair.away;
+  // A whole-number line can push; boolean outcomes cannot represent a push, so leave it unresolved.
+  if (total === threshold.line) return null;
+  return threshold.direction === "over" ? total > threshold.line : total < threshold.line;
+}
+
 function resolvePreMatchOutcome(market: string, fh: number, fa: number): boolean | null {
   const m = market.trim().toUpperCase();
   if (m === "1") return fh > fa;
@@ -661,14 +715,16 @@ export function settleAgentAuditLedger(
     settledCount++;
     const specialistForecasts = rec.specialistForecasts?.map((forecast) => ({
       ...forecast,
-      outcome: forecast.group.split(" / ").some((group) => SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS.has(group))
-        ? resolveLiveMarketOutcome(
-            forecast.market,
-            { home: fh, away: fa },
-            rec.phase === "live" ? rec.scoreAtForecast ?? { home: 0, away: 0 } : { home: 0, away: 0 },
-            { homeName: match.home, awayName: match.away }
-          )
-        : null,
+      outcome: ["Cantos", "Cartões amarelos", "Cartões vermelhos", "Cartoes amarelos", "Cartoes vermelhos"].includes(forecast.group.trim())
+        ? resolveCornerOrCardSpecialistOutcome(forecast.group, forecast.market, detail)
+        : forecast.group.split(" / ").some((group) => SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS.has(group))
+          ? resolveLiveMarketOutcome(
+              forecast.market,
+              { home: fh, away: fa },
+              rec.phase === "live" ? rec.scoreAtForecast ?? { home: 0, away: 0 } : { home: 0, away: 0 },
+              { homeName: match.home, awayName: match.away }
+            )
+          : null,
     }));
 
     if (resolved === null) {
