@@ -73,6 +73,59 @@ export function agentScoreSummary(score:AgentScore) {
 }
 
 
+
+/** Runtime implementations are separate from the 120-entry capability catalogue. */
+export type RuntimeAgentDefinition = {
+  id: string;
+  name: string;
+  phase: "pregame" | "live";
+  source: "src/lib/agent-engine.ts" | "src/lib/evolution-agents.ts";
+  execution: "conditional";
+};
+
+export const RUNTIME_AGENT_REGISTRY: RuntimeAgentDefinition[] = [
+  { id: "hist-strength", name: "Força Histórica Dixon–Coles", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "weighted-form", name: "Forma Ponderada (PPG)", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "xg-diff", name: "Diferencial xG (Ataque/Defesa)", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "fair-market", name: "Mercado Justo (Sem Margem)", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "log-pool", name: "Consenso Log-Pool (Modelo+Mercado)", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "ev-kelly", name: "Valor Esperado (+EV & Kelly)", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "standings", name: "Classificação Oficial (Tabela)", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "last-five-goals", name: "Golos Reais (Últimos 5)", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "line-steam", name: "Movimento de Linha (Steam)", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "availability", name: "Plantel e Baixas Médicas", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "coherence-entropy", name: "Coerência & Entropia 1X2", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "calibration-audit", name: "Auditoria & Calibração", phase: "pregame", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "evo-elo", name: "Elo Dinâmico (Margem & Casa)", phase: "pregame", source: "src/lib/evolution-agents.ts", execution: "conditional" },
+  { id: "evo-zip-weibull", name: "ZIP & Ritmo Weibull", phase: "pregame", source: "src/lib/evolution-agents.ts", execution: "conditional" },
+  { id: "evo-finishing-regression", name: "Regressão de Finalização", phase: "pregame", source: "src/lib/evolution-agents.ts", execution: "conditional" },
+  { id: "evo-rest-fatigue", name: "Fadiga <72h & Descanso", phase: "pregame", source: "src/lib/evolution-agents.ts", execution: "conditional" },
+  { id: "evo-shin", name: "Shin Sem Viés Favorito–Zebra", phase: "pregame", source: "src/lib/evolution-agents.ts", execution: "conditional" },
+  { id: "evo-weather", name: "Clima & Relvado", phase: "pregame", source: "src/lib/evolution-agents.ts", execution: "conditional" },
+  { id: "evo-motivation", name: "Motivação de Tabela", phase: "pregame", source: "src/lib/evolution-agents.ts", execution: "conditional" },
+  { id: "evo-context-special", name: "H2H 24m / Dérbi / 2.ª Mão", phase: "pregame", source: "src/lib/evolution-agents.ts", execution: "conditional" },
+  { id: "evo-lineup-bench", name: "Onze Oficial & Banco", phase: "pregame", source: "src/lib/evolution-agents.ts", execution: "conditional" },
+  { id: "live-prior", name: "Prior Pré-Jogo (Dixon–Coles)", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "live-xg-pace", name: "Ritmo Ofensivo Live (xG / Remates)", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "live-pressure", name: "Pressão Territorial & Cantos", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "live-gamestate", name: "Estado do Marcador & Prob. 1X2", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "live-discipline", name: "Disciplina & Risco 2.º Amarelo", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "live-tactics-subs", name: "Substituições Táticas & Banco", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "live-next-goal", name: "Modelo de Próximo Golo (Hazard)", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  { id: "live-integrity-var", name: "Auditoria VAR & Telemetria Live", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
+];
+
+export function auditRuntimeAgents() {
+  const ids = RUNTIME_AGENT_REGISTRY.map((agent) => agent.id);
+  return {
+    total: RUNTIME_AGENT_REGISTRY.length,
+    pregame: RUNTIME_AGENT_REGISTRY.filter((agent) => agent.phase === "pregame").length,
+    live: RUNTIME_AGENT_REGISTRY.filter((agent) => agent.phase === "live").length,
+    duplicateIds: ids.filter((id, index) => ids.indexOf(id) !== index),
+    conditionalExecution: RUNTIME_AGENT_REGISTRY.every((agent) => agent.execution === "conditional"),
+  };
+}
+
 /**
  * Structural audit of the catalogue. These 120 entries describe intended
  * capabilities; they are not evidence that 120 independent runtime agents execute.
