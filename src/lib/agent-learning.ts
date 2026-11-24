@@ -1079,7 +1079,13 @@ export function recomputeAgentLearningState(
     brierSum: number;
   };
   const specialistAcc = new Map<string, SpecialistAcc>();
-  for (const rec of settled) {
+  // Specialist forecasts have their own objective settlement. A primary 1X2
+  // pick can be void/unsupported while a goals, BTTS, corners or cards line
+  // still has a fully known outcome; do not discard that independent evidence.
+  const specialistSettled = auditRecords.filter(
+    (rec) => rec.status === "won" || rec.status === "lost" || rec.status === "void",
+  );
+  for (const rec of specialistSettled) {
     for (const forecast of rec.specialistForecasts ?? []) {
       if (!isValidSpecialistForecast(forecast) || typeof forecast.outcome !== "boolean") continue;
       const key = `${rec.phase}:${rec.league}:${forecast.specialist}:${forecast.market}`;
