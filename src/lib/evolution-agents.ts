@@ -372,8 +372,11 @@ export function computeDynamicLeagueElo(
   const winExpH = 1 / (1 + Math.pow(10, -eloDiff / 400));
   // Realistic empirical football draw ridge around balanced matches (~28%) decaying on large Elo gaps
   const drawProb = clamp(0.29 * Math.exp(-(eloDiff * eloDiff) / (2 * 220 * 220)), 0.12, 0.31);
-  const homeProb = clamp((1 - drawProb) * winExpH, 0.04, 0.9);
-  const awayProb = clamp(1 - drawProb - homeProb, 0.04, 0.9);
+  // Split the non-draw probability as complementary outcomes. Independent
+  // lower bounds can otherwise make the three probabilities sum above 1
+  // when one side is a very strong favourite.
+  const homeProb = (1 - drawProb) * winExpH;
+  const awayProb = (1 - drawProb) * (1 - winExpH);
 
   return {
     homeElo,
