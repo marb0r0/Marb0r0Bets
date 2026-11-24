@@ -290,12 +290,25 @@ export async function pushStateToServer(storage: Storage): Promise<boolean> {
     };
     void AGENT_AUDIT_LEDGER_KEY;
 
-    const resp = await fetch("/api/state", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    return resp.ok;
+    // Retry only transient failures. Authentication/validation errors (4xx)
+    // are returned immediately so the UI can report them without needless delay.
+    const retryableStatus = (status: number) =>
+      status === 408 || status === 425 || status === 429 || status >= 500;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const resp = await fetch("/api/state", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (resp.ok) return true;
+        if (!retryableStatus(resp.status) || attempt === 2) return false;
+      } catch {
+        if (attempt === 2) return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 300 : 900));
+    }
+    return false;
   } catch {
     return false;
   }
