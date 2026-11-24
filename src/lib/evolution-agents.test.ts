@@ -145,7 +145,7 @@ test("Shin fair probabilities normalize and reduce outsider implied share relati
   assert.ok(shin.away < multAway);
 });
 
-test("Asian handicap fair lines match 1X2 DNB and +-0.5 invariants (#37)", () => {
+test("Shin solver finds z above 0.25 for extreme but valid overround", () => {\n  const shin = shinFairProbabilities([1.01, 1.02, 1.03]);\n  const total = shin.home + shin.draw + shin.away;\n  assert.ok(shin.z > 0.25);\n  assert.ok(Math.abs(total - 1) < 1e-6);\n  assert.ok([shin.home, shin.draw, shin.away].every((p) => p > 0 && p < 1));\n});\n\ntest("Shin solver remains stable for near-even extremely short prices", () => {\n  const shin = shinFairProbabilities([1.001, 1.001, 1.001]);\n  assert.ok(shin.z > 0.9);\n  assert.ok(Math.abs(shin.home + shin.draw + shin.away - 1) < 1e-6);\n});\ntest("Asian handicap fair lines match 1X2 DNB and +-0.5 invariants (#37)", () => {
   const m = scoreMatrix(1.7, 1.0, -0.1, 8);
   const lines = asianHandicapFromMatrix(m);
   const dnbHome = lines.find((l) => l.line.includes("Casa 0.0"));
