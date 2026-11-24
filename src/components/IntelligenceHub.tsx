@@ -2668,6 +2668,14 @@ function DailyAgentReportView({
     return filtered.sort((a, b) => b.learnedWeight - a.learnedWeight || b.resolved - a.resolved);
   }, [learningState, learningPhaseTab]);
 
+  const specialistStatsList = useMemo(
+    () =>
+      Object.values(learningState?.marketSpecialistStats ?? {}).sort(
+        (a, b) => b.resolved - a.resolved || a.specialist.localeCompare(b.specialist)
+      ),
+    [learningState]
+  );
+
   const leagueBiasList = useMemo(
     () =>
       Object.values(learningState?.leagueMarketBias ?? {})
@@ -3138,6 +3146,49 @@ function DailyAgentReportView({
               </div>
             )}
           </section>
+
+          {specialistStatsList.length > 0 && (
+            <section className="subpanel">
+              <div className="subpanel-head">
+                <div>
+                  <h3>Aprendizagem dos especialistas por mercado</h3>
+                  <p>Probabilidades de cada especialista avaliadas contra o desfecho real do respetivo mercado. Amostras inferiores a 20 permanecem neutras.</p>
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Especialista · Mercado</th>
+                      <th>Fase</th>
+                      <th className="num-col">Amostra</th>
+                      <th className="num-col">Acerto</th>
+                      <th className="num-col">Brier</th>
+                      <th className="num-col">Peso</th>
+                      <th>Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {specialistStatsList.map((st) => (
+                      <tr key={st.key}>
+                        <td><strong>{st.specialist}</strong><small>{st.market}</small></td>
+                        <td>{st.phase === "pre" ? "Pré-jogo" : "Live"}</td>
+                        <td className="mono-num num-col">{st.resolved}</td>
+                        <td className="mono-num num-col">{pct(st.hitRate)}</td>
+                        <td className="mono-num num-col">{st.brier.toFixed(4)}</td>
+                        <td className="mono-num num-col">{st.learnedWeight.toFixed(2)}×</td>
+                        <td>
+                          <span className={st.status === "degradada" ? "text-negative" : st.status === "validada" ? "text-positive" : "muted-inline"}>
+                            {st.status === "degradada" ? "Degradada" : st.status === "validada" ? "Validada" : "Provisória"}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
 
           {(leagueBiasList.length > 0 || liveCategoryList.length > 0) && (
             <div className="daily-split-grid">
