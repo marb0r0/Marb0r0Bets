@@ -337,7 +337,7 @@ export default function App() {
   const matches = board?.matches ?? [];
   useEffect(() => {
     liveMatchesRef.current = matches;
-  }, [matches, authState]);
+  }, [matches]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !matches.length) return;
@@ -624,7 +624,7 @@ export default function App() {
     if (settledReport.settled > 0) {
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
     }
-  }, [matches]);
+  }, [matches, authState]);
 
   useEffect(() => {
     if (!matches.length) return;
