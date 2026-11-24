@@ -98,3 +98,31 @@ test("normalizes repeated spaces and tabs before deduplicating teams and fixture
   assert.equal(merged.results.length, 1);
   assert.equal(merged.duplicates, 1);
 });
+
+
+test("validates optional corner and card pairs without accepting partial or impossible counts", () => {
+  const complete = validateHistoricalResult({
+    ...rows[0], homeCorners: 8, awayCorners: 3,
+    homeYellowCards: 2, awayYellowCards: 4, homeRedCards: 0, awayRedCards: 1
+  });
+  assert.equal(complete?.homeCorners, 8);
+  assert.equal(complete?.awayYellowCards, 4);
+  assert.equal(validateHistoricalResult({ ...rows[0], homeCorners: 4 }), null);
+  assert.equal(validateHistoricalResult({ ...rows[0], homeRedCards: -1, awayRedCards: 0 }), null);
+  assert.equal(validateHistoricalResult({ ...rows[0], homeYellowCards: 101, awayYellowCards: 0 }), null);
+});
+
+test("enriches an existing fixture with newly available verified corner and card totals", () => {
+  const storage = memoryStorage();
+  mergeHistoricalResults(storage, [rows[0]]);
+  const report = mergeHistoricalResults(storage, [{
+    ...rows[0], homeCorners: 7, awayCorners: 5,
+    homeYellowCards: 1, awayYellowCards: 3, homeRedCards: 0, awayRedCards: 0
+  }]);
+  assert.deepEqual(report, { imported: 0, duplicates: 1, invalid: 0, total: 1 });
+  const [saved] = loadHistoricalResults(storage);
+  assert.equal(saved.homeGoals, 2);
+  assert.equal(saved.homeCorners, 7);
+  assert.equal(saved.awayCorners, 5);
+  assert.equal(saved.awayYellowCards, 3);
+});
