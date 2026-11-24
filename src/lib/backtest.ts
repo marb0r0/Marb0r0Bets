@@ -1,6 +1,6 @@
 /** Backtest offline simples a partir do bet-ledger. */
 
-import type { BetRecord } from "./bet-ledger.ts";
+import type { BetRecord } from "./bet-ledger";
 
 export type BacktestSlice = {
   key: string;
