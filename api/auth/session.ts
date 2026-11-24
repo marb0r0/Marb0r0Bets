@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { hasValidSession, isAuthConfigured } from "../_lib/auth.ts";
+import { hasValidSession, isAuthConfigured } from "../../server/auth.ts";
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
