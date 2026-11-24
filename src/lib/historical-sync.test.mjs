@@ -1,15 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { HISTORICAL_RESULTS_KEY, loadHistoricalResults } from "./historical-ledger.ts";
-import { bootstrapActiveLeaguesHistory, syncEspnHistoricalResults } from "./historical-sync.ts";
+import { bootstrapActiveLeaguesHistory, syncEspnHistoricalMatchStatistics, syncEspnHistoricalResults } from "./historical-sync.ts";
 
 function storage(){
  const data=new Map();
  return {getItem:(key)=>data.get(key)??null,setItem:(key,value)=>data.set(key,value)};
 }
 function response(events,ok=true){return {ok,json:async()=>({events})};}
-const completed=(date,home="Home FC",away="Away FC",h="2",a="1")=>({
- date,status:{type:{state:"post"}},competitions:[{competitors:[
+const completed=(date,home="Home FC",away="Away FC",h="2",a="1",id="1001")=>({
+ id,date,status:{type:{state:"post"}},competitions:[{competitors:[
   {homeAway:"home",score:h,team:{displayName:home}},
   {homeAway:"away",score:a,team:{displayName:away}}
  ]}]
@@ -102,4 +102,76 @@ test("bootstrapActiveLeaguesHistory populates active sparse leagues and respects
  });
  assert.equal(forced.skippedCooldown,false);
  assert.equal(forced.syncedLeagues.length,2);
+});
+
+
+test("syncs explicit final corners and cards from ESPN summaries into existing fixtures", async () => {
+ const db=storage();
+ const event=completed("2026-04-01T18:00:00Z","Home FC","Away FC","2","1","98765");
+ await syncEspnHistoricalResults(db,"por.1","2026-04-01","2026-04-01",async()=>response([event]));
+ const calls=[];
+ const report=await syncEspnHistoricalMatchStatistics(db,"por.1","2026-04-01","2026-04-01",{
+  fetcher:async(url)=>{
+   calls.push(url);
+   if(url.includes("/scoreboard?")) return response([event]);
+   return {ok:true,json:async()=>({boxscore:{teams:[
+    {homeAway:"home",statistics:[
+     {name:"wonCorners",displayValue:"8"},
+     {name:"yellowCards",displayValue:"2"},
+     {name:"redCards",displayValue:"0"}
+    ]},
+    {homeAway:"away",statistics:[
+     {name:"wonCorners",displayValue:"4"},
+     {name:"yellowCards",displayValue:"3"},
+     {name:"redCards",displayValue:"1"}
+    ]}
+   ]}})};
+  }
+ });
+ assert.equal(calls.length,2);
+ assert.equal(report.checkedMatches,1);
+ assert.equal(report.enrichedMatches,1);
+ const [saved]=loadHistoricalResults(db);
+ assert.equal(saved.homeCorners,8);
+ assert.equal(saved.awayCorners,4);
+ assert.equal(saved.homeYellowCards,2);
+ assert.equal(saved.awayYellowCards,3);
+ assert.equal(saved.homeRedCards,0);
+ assert.equal(saved.awayRedCards,1);
+});
+
+test("does not enrich historical fixtures from partial or non-numeric summary statistics", async () => {
+ const db=storage();
+ const event=completed("2026-04-02T18:00:00Z","Home FC","Away FC","1","0","98766");
+ await syncEspnHistoricalResults(db,"por.1","2026-04-02","2026-04-02",async()=>response([event]));
+ const report=await syncEspnHistoricalMatchStatistics(db,"por.1","2026-04-02","2026-04-02",{
+  fetcher:async(url)=>{
+   if(url.includes("/scoreboard?")) return response([event]);
+   return {ok:true,json:async()=>({boxscore:{teams:[
+    {homeAway:"home",statistics:[{name:"wonCorners",displayValue:"8"},{name:"yellowCards",displayValue:"2"}]},
+    {homeAway:"away",statistics:[{name:"wonCorners",displayValue:"4%"}]}
+   ]}})};
+  }
+ });
+ assert.equal(report.enrichedMatches,0);
+ const [saved]=loadHistoricalResults(db);
+ assert.equal(saved.homeCorners,undefined);
+ assert.equal(saved.homeYellowCards,undefined);
+});
+
+test("limits historical detail fetches and validates the requested cap", async () => {
+ const db=storage();
+ let summaries=0;
+ const events=Array.from({length:4},(_,i)=>completed(`2026-04-03T${10+i}:00:00Z`,`Home ${i}`,`Away ${i}`, "1","0",String(99000+i)));
+ const report=await syncEspnHistoricalMatchStatistics(db,"por.1","2026-04-03","2026-04-03",{
+  maxMatches:2,
+  fetcher:async(url)=>{
+   if(url.includes("/scoreboard?")) return response(events);
+   summaries++;
+   return {ok:true,json:async()=>({boxscore:{teams:[]}})};
+  }
+ });
+ assert.equal(report.checkedMatches,2);
+ assert.equal(summaries,2);
+ await assert.rejects(()=>syncEspnHistoricalMatchStatistics(db,"por.1","2026-04-03","2026-04-03",{maxMatches:101}),RangeError);
 });
