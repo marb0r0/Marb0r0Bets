@@ -27,6 +27,13 @@ export type HistoricalTeamStats = {
   failedToScore: number;
   goalsForPerMatch: number;
   goalsAgainstPerMatch: number;
+  cornersFor: number;
+  cornersAgainst: number;
+  cornerMatches: number;
+  yellowCards: number;
+  yellowCardMatches: number;
+  redCards: number;
+  redCardMatches: number;
   recentForm: Array<"W" | "D" | "L">;
   lastMatch: string;
 };
@@ -47,7 +54,16 @@ function isValid(row: HistoricalMatchResult): boolean {
     && key(row.home) !== key(row.away)
     && Number.isFinite(Date.parse(row.kickoff))
     && Number.isInteger(row.homeGoals) && row.homeGoals >= 0 && row.homeGoals <= 30
-    && Number.isInteger(row.awayGoals) && row.awayGoals >= 0 && row.awayGoals <= 30);
+    && Number.isInteger(row.awayGoals) && row.awayGoals >= 0 && row.awayGoals <= 30
+    && [["homeCorners", "awayCorners"], ["homeYellowCards", "awayYellowCards"], ["homeRedCards", "awayRedCards"]]
+      .every(([homeKey, awayKey]) => {
+        const homeValue = row[homeKey as keyof HistoricalMatchResult];
+        const awayValue = row[awayKey as keyof HistoricalMatchResult];
+        if (homeValue === undefined && awayValue === undefined) return true;
+        return Number.isInteger(homeValue) && Number.isInteger(awayValue)
+          && (homeValue as number) >= 0 && (homeValue as number) <= 100
+          && (awayValue as number) >= 0 && (awayValue as number) <= 100;
+      }));
 }
 
 /** Builds descriptive league tables from confirmed results only. */
@@ -71,7 +87,7 @@ export function buildHistoricalTeamTable(
         homePlayed: 0, awayPlayed: 0, homeWins: 0, homeDraws: 0, homeLosses: 0,
         awayWins: 0, awayDraws: 0, awayLosses: 0, homeGoalsFor: 0, homeGoalsAgainst: 0,
         awayGoalsFor: 0, awayGoalsAgainst: 0, cleanSheets: 0, failedToScore: 0,
-        form: [], latest: 0
+        cornersFor: 0, cornersAgainst: 0, cornerMatches: 0, yellowCards: 0, yellowCardMatches: 0, redCards: 0, redCardMatches: 0,\n        form: [], latest: 0
       };
       teams.set(id, stats);
     }
@@ -88,6 +104,20 @@ export function buildHistoricalTeamTable(
     away.goalsFor += match.awayGoals; away.goalsAgainst += match.homeGoals;
     home.homeGoalsFor += match.homeGoals; home.homeGoalsAgainst += match.awayGoals;
     away.awayGoalsFor += match.awayGoals; away.awayGoalsAgainst += match.homeGoals;
+    if (match.homeCorners !== undefined && match.awayCorners !== undefined) {
+      home.cornersFor += match.homeCorners; home.cornersAgainst += match.awayCorners;
+      away.cornersFor += match.awayCorners; away.cornersAgainst += match.homeCorners;
+      home.cornerMatches++; away.cornerMatches++;
+    }
+    if (match.homeYellowCards !== undefined && match.awayYellowCards !== undefined) {
+      home.yellowCards += match.homeYellowCards; away.yellowCards += match.awayYellowCards;
+      home.yellowCardMatches++; away.yellowCardMatches++;
+    }
+    if (match.homeRedCards !== undefined && match.awayRedCards !== undefined) {
+      home.redCards += match.homeRedCards; away.redCards += match.awayRedCards;
+      home.redCardMatches++; away.redCardMatches++;
+    }
+
     if (match.awayGoals === 0) home.cleanSheets++;
     if (match.homeGoals === 0) away.cleanSheets++;
     if (match.homeGoals === 0) home.failedToScore++;
@@ -128,6 +158,9 @@ export function buildHistoricalTeamTable(
     failedToScore: stats.failedToScore,
     goalsForPerMatch: Number((stats.goalsFor / stats.played).toFixed(2)),
     goalsAgainstPerMatch: Number((stats.goalsAgainst / stats.played).toFixed(2)),
+    cornersFor: stats.cornersFor, cornersAgainst: stats.cornersAgainst, cornerMatches: stats.cornerMatches,
+    yellowCards: stats.yellowCards, yellowCardMatches: stats.yellowCardMatches,
+    redCards: stats.redCards, redCardMatches: stats.redCardMatches,
     recentForm: stats.form.slice(-5),
     lastMatch: new Date(stats.latest).toISOString()
   })).sort((a, b) =>
