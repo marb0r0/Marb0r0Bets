@@ -15,6 +15,7 @@ import {
   dieboldMarianoTest,
   estimateZeroInflationProb,
   evaluateWeatherAgent,
+  evaluateStandingsMotivation,
   fitTemperatureScaling,
   minEdgeForOdds,
   normalizePlayerKey,
@@ -44,6 +45,38 @@ function memoryStorage(): SimpleStorage {
 function matrixSum(m: number[][]): number {
   return m.reduce((s, row) => s + row.reduce((rs, v) => rs + v, 0), 0);
 }
+
+test("Standings motivation abstains without league size and explicit team objectives", () => {
+  const result = evaluateStandingsMotivation({
+    homeRank: 3, homePoints: 55, homePlayed: 25, homeDiff: "+20",
+    awayRank: 14, awayPoints: 28, awayPlayed: 25, awayDiff: "-8",
+  });
+  assert.equal(result.status, "waiting");
+  assert.equal(result.vote, "neutro");
+  assert.equal(result.confidence, 0);
+  assert.match(result.note, /objetivos de classificação explícitos/);
+});
+
+test("Standings motivation uses team-specific objective ranks, not fixed league positions", () => {
+  const result = evaluateStandingsMotivation({
+    homeRank: 5, homePoints: 48, homePlayed: 30, homeDiff: "+12",
+    awayRank: 14, awayPoints: 30, awayPlayed: 30, awayDiff: "-5",
+    leagueSize: 18, homeObjectiveRank: 4, awayObjectiveRank: 16,
+  });
+  assert.equal(result.status, "executed");
+  assert.equal(result.vote, "1");
+  assert.ok(result.confidence <= 0.58);
+});
+
+test("Standings motivation stays neutral when both teams have comparable objective pressure", () => {
+  const result = evaluateStandingsMotivation({
+    homeRank: 4, homePoints: 50, homePlayed: 28, homeDiff: "+15",
+    awayRank: 15, awayPoints: 26, awayPlayed: 28, awayDiff: "-10",
+    leagueSize: 18, homeObjectiveRank: 4, awayObjectiveRank: 16,
+  });
+  assert.equal(result.status, "executed");
+  assert.equal(result.vote, "neutro");
+});
 
 test("ZIP matrix normalizes to 1 and raises 0-0 frequency over Dixon-Coles (#3)", () => {
   const dc = scoreMatrix(1.2, 0.95, -0.1, 10);
