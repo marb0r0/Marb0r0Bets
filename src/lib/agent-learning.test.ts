@@ -453,6 +453,54 @@ test("captures and learns market-specialist forecasts only after objective marke
 });
 
 
+
+test("settles corner and card specialists only from explicit final statistics", () => {
+  const pre = makePreMatch("corners-cards-settlement", "2026-11-24T18:00:00Z");
+  const captured = upsertPreMatchAgentPrediction([], {
+    match: pre,
+    market: "1",
+    selection: "Vitória Benfica",
+    probability: 0.7,
+    action: "observar",
+    reliabilityScore: 70,
+    votes: [],
+    specialistForecasts: [
+      { specialist: "Especialista de cantos", group: "Cantos", market: "Over 8,5", probability: 0.7 },
+      { specialist: "Especialista de cantos", group: "Cantos", market: "Under 8,5", probability: 0.3 },
+      { specialist: "Especialista de amarelos", group: "Cartões amarelos", market: "Over 4,5", probability: 0.6 },
+      { specialist: "Especialista de vermelhos", group: "Cartões vermelhos", market: "Over 0,5", probability: 0.1 },
+    ],
+  });
+  const finished = makePreMatch("corners-cards-settlement", "2026-11-24T18:00:00Z", {
+    phase: "post",
+    homeScore: 1,
+    awayScore: 0,
+  });
+  const finalDetail: MatchDetail = {
+    status: "available",
+    statistics: [
+      { name: "Corner Kicks", home: "6", away: "4", category: "Cantos" },
+      { name: "Yellow Cards", home: "2", away: "3", category: "Disciplina" },
+      { name: "Red Cards", home: "0", away: "0", category: "Disciplina" },
+    ],
+    timeline: [],
+    lineups: { home: null, away: null },
+    updatedAt: "2026-11-24T20:00:00Z",
+  };
+  const settled = settleAgentAuditLedger(captured.records, [finished], {
+    [finished.id]: finalDetail,
+  });
+  assert.deepEqual(
+    settled.records[0].specialistForecasts?.map((forecast) => forecast.outcome),
+    [true, false, true, false],
+  );
+
+  const unavailable = settleAgentAuditLedger(captured.records, [finished], {
+    [finished.id]: { ...finalDetail, status: "partial", statistics: [] },
+  });
+  assert.ok(unavailable.records[0].specialistForecasts?.every((forecast) => forecast.outcome === null));
+});
+
 test("ignores malformed persisted specialist forecasts without poisoning learning metrics", () => {
   const record: DailyAgentPredictionRecord = {
     id: "pre:malformed-specialists",
