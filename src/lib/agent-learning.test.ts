@@ -358,3 +358,47 @@ test("does not attribute agent skill from unrelated non-1X2 market settlements",
   assert.equal(state.agentStats["live:goal-agent"], undefined);
   assert.equal(state.agentWeightsLive["goal-agent"], undefined);
 });
+
+
+test("captures and learns market-specialist forecasts only after objective market settlement", () => {
+  const pre = makePreMatch("specialist-ledger", "2026-11-24T18:00:00Z");
+  const captured = upsertPreMatchAgentPrediction([], {
+    match: pre,
+    market: "1",
+    selection: "Vitória Benfica",
+    probability: 0.7,
+    action: "observar",
+    reliabilityScore: 75,
+    votes: [],
+    specialistForecasts: [
+      { specialist: "Especialista de totais de golos", group: "Total de golos", market: "Over 2,5", probability: 0.68 },
+      { specialist: "Especialista BTTS", group: "Ambas marcam", market: "BTTS — Sim", probability: 0.62 },
+      { specialist: "Especialista de totais de golos", group: "Total de golos", market: "Under 2,5", probability: 0.32 },
+    ],
+  });
+  assert.equal(captured.changed, true);
+  assert.equal(captured.records[0].specialistForecasts?.length, 3);
+
+  const finished = makePreMatch("specialist-ledger", "2026-11-24T18:00:00Z", {
+    phase: "post",
+    homeScore: 2,
+    awayScore: 1,
+  });
+  const settled = settleAgentAuditLedger(captured.records, [finished]);
+  assert.equal(settled.settledCount, 1);
+  assert.deepEqual(
+    settled.records[0].specialistForecasts?.map((x) => x.outcome),
+    [true, true, false],
+  );
+
+  const state = recomputeAgentLearningState(settled.records, []);
+  const over = state.marketSpecialistStats["pre:Especialista de totais de golos:Over 2,5"];
+  const btts = state.marketSpecialistStats["pre:Especialista BTTS:BTTS — Sim"];
+  const under = state.marketSpecialistStats["pre:Especialista de totais de golos:Under 2,5"];
+  assert.equal(over.resolved, 1);
+  assert.equal(over.wins, 1);
+  assert.equal(over.status, "provisória");
+  assert.equal(btts.wins, 1);
+  assert.equal(under.wins, 0);
+  assert.equal(under.brier, 0.1024);
+});
