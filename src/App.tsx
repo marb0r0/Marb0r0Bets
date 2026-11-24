@@ -204,6 +204,7 @@ export default function App() {
   const [inspectedMatchId, setInspectedMatchId] = useState<string | null>(null);
   const [closingLines, setClosingLines] = useState<Record<string, ClosingLineItem>>({});
   const syncTimerRef = useRef<number | null>(null);
+  const [syncStatus, setSyncStatus] = useState<"syncing" | "synced" | "error">("syncing");
 
   useEffect(() => {
     let active = true;
@@ -226,8 +227,11 @@ export default function App() {
   const scheduleServerPush = () => {
     if (typeof window === "undefined") return;
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    setSyncStatus("syncing");
     syncTimerRef.current = window.setTimeout(() => {
-      void pushStateToServer(window.localStorage);
+      void pushStateToServer(window.localStorage).then((synced) => {
+        setSyncStatus(synced ? "synced" : "error");
+      });
     }, 1200);
   };
 
@@ -236,6 +240,7 @@ export default function App() {
     let active = true;
     void hydrateFromServer(window.localStorage).then((res) => {
       if (!active) return;
+      setSyncStatus(res.synced ? "synced" : "error");
       if (res.forecastRecords.length) setForecastRecords(res.forecastRecords);
       if (res.liveForecastRecords.length) setLiveForecastRecords(res.liveForecastRecords);
       if (res.agentAuditRecords.length) {
@@ -1105,6 +1110,26 @@ export default function App() {
               )}
             </div>
 
+            <span
+              role="status"
+              aria-live="polite"
+              title={syncStatus === "synced" ? "Dados sincronizados com o servidor" : syncStatus === "syncing" ? "A sincronizar dados com o servidor" : "Não foi possível sincronizar. Verifica a ligação e tenta novamente."}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                padding: "6px 9px",
+                borderRadius: 999,
+                fontSize: 12,
+                fontWeight: 600,
+                whiteSpace: "nowrap",
+                color: syncStatus === "synced" ? "#15803d" : syncStatus === "error" ? "#b91c1c" : "var(--text-muted)",
+                background: syncStatus === "synced" ? "rgba(22,163,74,.10)" : syncStatus === "error" ? "rgba(220,38,38,.10)" : "var(--surface-secondary)",
+              }}
+            >
+              <Database size={14} />
+              {syncStatus === "synced" ? "Dados guardados" : syncStatus === "syncing" ? "A sincronizar…" : "Erro de sincronização"}
+            </span>
             <NotificationToggle />
             <PWAInstallButton />
             <button type="button" className="icon-square-btn" onClick={() => void signOut()} title="Terminar sessão" aria-label="Terminar sessão">
