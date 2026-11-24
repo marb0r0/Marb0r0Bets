@@ -166,7 +166,7 @@ export function enrichBetsWithLocalClv(
   records: BetRecord[]
 ): BetRecord[] {
   if (!storage || !records.length) return records;
-  return records.map((r) => {
+  return records.map((r): BetRecord => {
     if (typeof r.clv === "number" && Number.isFinite(r.clv) && r.closingOdds) return r;
     const side = toMarketSide(r.market, r.selection);
     if (!side || !r.matchId) return r;
@@ -175,6 +175,8 @@ export function enrichBetsWithLocalClv(
     const closeOdd = oddsForMarket(closing, side);
     if (!Number.isFinite(closeOdd) || closeOdd <= 1) return r;
     const clv = computeClv(r.odds, closeOdd);
+    // computeClv devolve number | null — BetRecord.clv é number | undefined
+    if (clv === null || !Number.isFinite(clv)) return r;
     return {
       ...r,
       closingOdds: r.closingOdds ?? closeOdd,
