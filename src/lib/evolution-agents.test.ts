@@ -112,6 +112,29 @@ test("Dynamic Elo processes strictly chronological matches < kickoff and bounds 
   assert.ok(Math.abs(elo.eloProbHome + elo.eloProbDraw + elo.eloProbAway - 1) < 1e-3);
 });
 
+test("Dynamic Elo keeps 1X2 probabilities normalized for extreme rating gaps", () => {
+  const history: HistoricalMatchResult[] = Array.from({ length: 36 }, (_, i) => ({
+    leagueId: "test.league",
+    home: "Dominant",
+    away: "Underdog",
+    homeGoals: 4,
+    awayGoals: 0,
+    kickoff: new Date(Date.UTC(2026, 0, 1 + i)).toISOString(),
+  }));
+  const elo = computeDynamicLeagueElo(
+    history,
+    "test.league",
+    "Dominant",
+    "Underdog",
+    "2026-03-01T18:00:00Z",
+  );
+  const total = elo.eloProbHome + elo.eloProbDraw + elo.eloProbAway;
+  assert.ok(Math.abs(total - 1) < 1e-4);
+  assert.ok([elo.eloProbHome, elo.eloProbDraw, elo.eloProbAway].every(
+    (probability) => probability >= 0 && probability <= 1,
+  ));
+  assert.ok(elo.eloProbAway < 0.04);
+});
 test("Shin fair probabilities normalize and reduce outsider implied share relative to multiplicative (#34)", () => {
   const odds: [number, number, number] = [1.35, 5.2, 9.5];
   const shin = shinFairProbabilities(odds);
