@@ -74,12 +74,35 @@ export function getLeagueForecastMetrics(records:Array<ForecastLedgerRecord & {l
     return{league,observations:metrics.observations,brier:metrics.brier,logLoss:metrics.logLoss,accuracy,eligible:metrics.observations>=minimumSample};
   }).sort((a,b)=>b.observations-a.observations);
 }
+/**
+ * Split cronológico que mantém todos os registos do mesmo kickoff no mesmo
+ * lado. Evita que previsões duplicadas do mesmo evento contaminem o holdout.
+ */
+function splitByKickoff<T extends {kickoff:string}>(records:T[],trainFraction:number):{train:T[];test:T[]} {
+  const ordered=[...records].sort((a,b)=>Date.parse(a.kickoff)-Date.parse(b.kickoff));
+  const groups:T[][]=[];
+  for(const record of ordered) {
+    const last=groups[groups.length-1];
+    if(last&&Date.parse(last[0].kickoff)===Date.parse(record.kickoff))last.push(record);
+    else groups.push([record]);
+  }
+  if(groups.length<2)return{train:ordered,test:[]};
+  const target=Math.max(1,Math.min(ordered.length-1,Math.floor(ordered.length*trainFraction)));
+  let cumulative=0,splitGroup=1;
+  for(let index=0;index<groups.length-1;index++) {
+    cumulative+=groups[index].length;
+    if(cumulative>=target){splitGroup=index+1;break;}
+    splitGroup=index+1;
+  }
+  return{train:groups.slice(0,splitGroup).flat(),test:groups.slice(splitGroup).flat()};
+}
+
 export function getTemporalValidation(records:Array<ForecastLedgerRecord & {kickoff:string}>,trainFraction=0.7):{train:ForecastMetrics;test:ForecastMetrics;trainCount:number;testCount:number}{
   if(!(trainFraction>0&&trainFraction<1))throw new RangeError("Proporção temporal inválida.");
   // Only verified, valid forecasts enter the chronological split.
-  const ordered=resolvedRecords(records).filter(record=>Number.isFinite(Date.parse(record.kickoff))).sort((a,b)=>Date.parse(a.kickoff)-Date.parse(b.kickoff));
-  const split=Math.floor(ordered.length*trainFraction);
-  return{train:calculateForecastMetrics(ordered.slice(0,split)),test:calculateForecastMetrics(ordered.slice(split)),trainCount:split,testCount:ordered.length-split};
+  const ordered=resolvedRecords(records).filter(record=>Number.isFinite(Date.parse(record.kickoff)));
+  const {train,test}=splitByKickoff(ordered,trainFraction);
+  return{train:calculateForecastMetrics(train),test:calculateForecastMetrics(test),trainCount:train.length,testCount:test.length};
 }
 
 export type BinaryMarketRecord = {probability:number;outcome?:boolean;odds?:number};
@@ -250,9 +273,8 @@ export function getModelVersionValidation(
     groups.set(record.modelVersion,group);
   }
   return [...groups.entries()].map(([modelVersion,items])=>{
-    const ordered=resolvedRecords(items).sort((a,b)=>Date.parse(a.kickoff)-Date.parse(b.kickoff));
-    const split=Math.floor(ordered.length*trainFraction);
-    const train=ordered.slice(0,split),test=ordered.slice(split);
+    const ordered=resolvedRecords(items);
+    const {train,test}=splitByKickoff(ordered,trainFraction);
     const trainMetrics=calculateForecastMetrics(train),testMetrics=calculateForecastMetrics(test);
     const testAccuracy=test.length?test.filter(record=>{
       const prediction=([[ "home",record.home ],[ "draw",record.draw ],[ "away",record.away ]] as [ForecastOutcome,number][]).sort((a,b)=>b[1]-a[1])[0][0];
