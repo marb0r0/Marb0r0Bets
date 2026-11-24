@@ -401,7 +401,7 @@ test("market specialists expose historical calibration maturity and coordinator 
   assert.ok(resultSpecialist);
   assert.equal(resultSpecialist.calibration,"degradada");
   assert.equal(resultSpecialist.calibrationObservations,24);
-  assert.ok(resultSpecialist.note.includes("reduzir confiança"));
+  assert.ok(resultSpecialist.note.includes("histórico próprio fraco"));
   assert.ok(["consenso","divergência","insuficiente"].includes(report.coordinator.status));
   assert.ok(["prosseguir","observar","abster"].includes(report.coordinator.action));
   assert.ok(report.coordinator.reasons.length>0);
