@@ -695,27 +695,25 @@ export function shinFairProbabilities(odds: [number, number, number]): {
     };
   }
 
-  const shinSum = (z: number) => {
-    let s = 0;
-    for (const qi of q) {
-      const disc = z * z + 4 * (1 - z) * ((qi * qi) / beta);
-      s += (Math.sqrt(Math.max(0, disc)) - z) / Math.max(1e-9, 2 * (1 - z));
-    }
-    return s;
+  // Rationalized Shin expression avoids catastrophic cancellation as z approaches 1.
+  const shinProbability = (qi: number, z: number) => {
+    const component = (qi * qi) / beta;
+    const disc = z * z + 4 * (1 - z) * component;
+    return (2 * component) / (Math.sqrt(Math.max(0, disc)) + z);
   };
+  const shinSum = (z: number) => q.reduce((sum, qi) => sum + shinProbability(qi, z), 0);
 
+  // A fixed 0.25 ceiling fails for unusually high overrounds (e.g. odds near 1.0).
+  // Search the full meaningful interval; the stable expression remains well-behaved near 1.
   let lo = 0;
-  let hi = 0.25;
-  for (let i = 0; i < 40; i++) {
+  let hi = 1 - 1e-12;
+  for (let i = 0; i < 60; i++) {
     const mid = (lo + hi) / 2;
     if (shinSum(mid) > 1) lo = mid;
     else hi = mid;
   }
   const z = (lo + hi) / 2;
-  const probs = q.map((qi) => {
-    const disc = z * z + 4 * (1 - z) * ((qi * qi) / beta);
-    return (Math.sqrt(Math.max(0, disc)) - z) / Math.max(1e-9, 2 * (1 - z));
-  });
+  const probs = q.map((qi) => shinProbability(qi, z));
   const sum = probs[0] + probs[1] + probs[2] || 1;
   const multFav = Math.max(q[0], q[1], q[2]) / beta;
   const shinFav = Math.max(probs[0], probs[1], probs[2]) / sum;
