@@ -37,7 +37,18 @@ export type MarketSpecialistFinding = {
   group: string;
   markets: { name: string; probability: number }[];
   status: "executed" | "blocked";
+  calibration: "validada" | "degradada" | "provisória";
+  calibrationObservations: number;
   note: string;
+};
+
+export type AgentCoordinatorDiagnostics = {
+  status: "consenso" | "divergência" | "insuficiente";
+  action: "prosseguir" | "observar" | "abster";
+  agreementPct: number;
+  decisiveFamilies: number;
+  fractured: boolean;
+  reasons: string[];
 };
 
 export type FormMomentum = {
@@ -220,6 +231,7 @@ export type MatchAgentReport = {
   recommendation: MatchBetRecommendation;
   findings: AgentFinding[];
   marketSpecialists: MarketSpecialistFinding[];
+  coordinator: AgentCoordinatorDiagnostics;
   marketAudit: {
     status: "coherent" | "warning" | "unavailable";
     checks: number;
@@ -447,7 +459,8 @@ function auditMarkets(
 
 function specialistFindings(
   match: MatchView,
-  forecastAvailable: boolean
+  forecastAvailable: boolean,
+  learning: AgentLearningState | null
 ): MarketSpecialistFinding[] {
   const availableMarkets = match.markets ?? [];
   return SPECIALIST_GROUPS.map((group) => {
@@ -461,17 +474,35 @@ function specialistFindings(
       )
       .map((x) => ({ name: x.name, probability: x.probability }));
     const status = forecastAvailable && markets.length > 0 ? "executed" : "blocked";
+    const marketStats = markets
+      .map((market) => learning?.leagueMarketBias[`${match.league}|${market.name}`])
+      .filter((stat): stat is NonNullable<AgentLearningState["leagueMarketBias"][string]> => Boolean(stat));
+    const calibrationObservations = marketStats.reduce((sum, stat) => sum + stat.resolved, 0);
+    const hasMatureCalibration = calibrationObservations >= 20;
+    const calibration: MarketSpecialistFinding["calibration"] =
+      hasMatureCalibration && marketStats.some((stat) => stat.status === "sobreconfiante")
+        ? "degradada"
+        : hasMatureCalibration
+          ? "validada"
+          : "provisória";
+    const calibrationNote = calibration === "degradada"
+      ? ` Atenção: calibração histórica fraca em ${calibrationObservations} resultados; reduzir confiança.`
+      : calibration === "validada"
+        ? ` Calibração histórica disponível (${calibrationObservations} resultados).`
+        : ` Calibração ainda provisória (${calibrationObservations}/20 observações agregadas).`;
     return {
       specialist: group.specialist,
       group: group.groups.join(" / "),
       markets,
       status,
+      calibration,
+      calibrationObservations,
       note:
-        status === "executed"
+        (status === "executed"
           ? "Probabilidades calculadas pelo modelo comum Poisson/Dixon–Coles e validadas quanto a coerência estrutural."
           : !forecastAvailable
             ? "Bloqueado: amostra histórica/forma insuficiente para validar o prognóstico."
-            : "Mercados não fornecidos pelo motor para este jogo.",
+            : "Mercados não fornecidos pelo motor para este jogo.") + calibrationNote,
     };
   });
 }
@@ -1193,7 +1224,7 @@ export function runMatchAgents(
           : "Baixa",
   };
 
-  const marketSpecialists = specialistFindings(match, forecastAvailable);
+  const marketSpecialists = specialistFindings(match, forecastAvailable, resolvedLearning);
   const over25Market =
     match.markets?.find((m) => m.name === "Over 2,5")?.probability ?? null;
   const bttsMarket =
@@ -2038,6 +2069,29 @@ export function runMatchAgents(
     protectiveAdjustments,
   };
 
+  const coordinatorReasons = [
+    ...(decorrelatedConsensus.fractured ? ["Consenso fragmentado entre famílias independentes."] : []),
+    ...(decorrelatedConsensus.decisiveFamiliesCount < 2 ? ["Menos de duas famílias independentes emitiram voto decisivo."] : []),
+    ...(decorrelatedConsensus.weightedConsensusPct < 60 ? ["Acordo ponderado inferior a 60%."] : []),
+    ...(targetMarketDegraded ? ["O mercado selecionado apresenta calibração degradada."] : []),
+    ...(marketGapWarning ? ["Divergência material entre modelo e mercado."] : []),
+  ];
+  const coordinator: AgentCoordinatorDiagnostics = {
+    status: executedAgents === 0 || decorrelatedConsensus.decisiveFamiliesCount < 2
+      ? "insuficiente"
+      : decorrelatedConsensus.fractured || decorrelatedConsensus.weightedConsensusPct < 60
+        ? "divergência"
+        : "consenso",
+    action: blockingFlags.length > 0 ? "abster"
+      : targetMarketDegraded || marketGapWarning || decorrelatedConsensus.fractured
+        ? "observar"
+        : "prosseguir",
+    agreementPct: decorrelatedConsensus.weightedConsensusPct,
+    decisiveFamilies: decorrelatedConsensus.decisiveFamiliesCount,
+    fractured: decorrelatedConsensus.fractured,
+    reasons: coordinatorReasons.length ? coordinatorReasons : ["Famílias independentes sem conflito material detetado; aplicar os restantes controlos de valor e risco."],
+  };
+
   return {
     matchId: match.id,
     match: `${match.home} vs ${match.away}`,
@@ -2066,6 +2120,7 @@ export function runMatchAgents(
     recommendation,
     findings,
     marketSpecialists,
+    coordinator,
     marketAudit,
     market: {
       fairHome: fair?.home ?? null,
