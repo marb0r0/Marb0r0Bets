@@ -290,9 +290,9 @@ function extractEspnOdds(comp: Record<string, unknown>): { home: number; draw: n
     if (!o || typeof o !== "object") continue;
     const ml = (o as Record<string, unknown>).moneyline as Record<string, Record<string, Record<string, string>>> | undefined;
     if (!ml) continue;
-    const h = parseAmericanToDecimal(ml.home?.close?.odds ?? ml.home?.open?.odds);
-    const d = parseAmericanToDecimal(ml.draw?.close?.odds ?? ml.draw?.open?.odds);
-    const a = parseAmericanToDecimal(ml.away?.close?.odds ?? ml.away?.open?.odds);
+    const h = parseAmericanToDecimal(ml.home?.close?.odds);
+    const d = parseAmericanToDecimal(ml.draw?.close?.odds);
+    const a = parseAmericanToDecimal(ml.away?.close?.odds);
     if (h && d && a && h > 1 && d > 1 && a > 1) return { home: h, draw: d, away: a };
   }
   return null;
@@ -341,7 +341,7 @@ async function pollClosingLinesOnce() {
           changed = true;
         }
         if (phaseState === "in" || phaseState === "post" || Date.parse(item.kickoff) <= now) {
-          const finalPreOdds = freshOdds && phaseState === "pre" ? freshOdds : item.latestOdds ?? item.openOdds;
+          const finalPreOdds = freshOdds && phaseState === "pre" ? freshOdds : item.latestOdds;
           if (finalPreOdds) {
             item.closingOdds = finalPreOdds;
             item.lockedAt = new Date().toISOString();
@@ -495,9 +495,9 @@ async function startServer() {
           match,
           kickoff,
           openOdds: validOdds,
-          latestOdds: validOdds,
-          closingOdds: alreadyStarted ? validOdds : null,
-          lockedAt: alreadyStarted && validOdds ? nowIso : null,
+          latestOdds: alreadyStarted ? null : validOdds,
+          closingOdds: null,
+          lockedAt: null,
           updatedAt: nowIso,
         });
         updated++;
@@ -506,12 +506,13 @@ async function startServer() {
         if (!alreadyStarted) {
           prev.latestOdds = validOdds;
           prev.updatedAt = nowIso;
-        } else {
-          prev.closingOdds = prev.latestOdds ?? validOdds;
+        } else if (prev.latestOdds) {
+          // Only a price observed before kickoff can be treated as a closing line.
+          prev.closingOdds = prev.latestOdds;
           prev.lockedAt = nowIso;
           prev.updatedAt = nowIso;
+          updated++;
         }
-        updated++;
       }
     }
 
