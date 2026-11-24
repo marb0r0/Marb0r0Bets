@@ -32,8 +32,8 @@ test("mutating requests must come from the same host origin", () => {
   let status = 0;
   let payload: unknown;
   const response = { status(code: number) { status = code; return this; }, json(value: unknown) { payload = value; return this; } };
-  assert.equal(requireSameOrigin({ headers: { origin: "https://bets.example.com", "x-forwarded-host": "bets.example.com" } }, response), true);
-  assert.equal(requireSameOrigin({ headers: { origin: "https://attacker.example", "x-forwarded-host": "bets.example.com" } }, response), false);
+  assert.equal(requireSameOrigin({ headers: { origin: "https://bets.example.com", host: "bets.example.com" } }, response), true);
+  assert.equal(requireSameOrigin({ headers: { origin: "https://attacker.example", host: "bets.example.com" } }, response), false);
   assert.equal(status, 403);
   assert.deepEqual(payload, { error: "origin_mismatch" });
 });
