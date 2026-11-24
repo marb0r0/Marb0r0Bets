@@ -110,10 +110,11 @@ test("aggregates corner and card history only across matches with complete stati
       homeCorners:8, awayCorners:3, homeYellowCards:2, awayYellowCards:1, homeRedCards:0, awayRedCards:0 },
     { leagueId:"L", kickoff:"2026-01-02T12:00:00Z", home:"Beta", away:"Alpha", homeGoals:0, awayGoals:2,
       homeCorners:4, awayCorners:7, homeYellowCards:3, awayYellowCards:2, homeRedCards:1, awayRedCards:0 },
-    { leagueId:"L", kickoff:"2026-01-03T12:00:00Z", home:"Alpha", away:"Gamma", homeGoals:0, awayGoals:0 }
+    { leagueId:"L", kickoff:"2026-01-03T12:00:00Z", home:"Alpha", away:"Gamma", homeGoals:0, awayGoals:0, homeCorners:5 }
   ];
   const alpha = buildHistoricalTeamTable(records, "L").find(team => team.team === "Alpha");
   assert.ok(alpha);
+  assert.equal(alpha.played, 3);
   assert.equal(alpha.cornersFor, 15);
   assert.equal(alpha.cornersAgainst, 7);
   assert.equal(alpha.cornerMatches, 2);
