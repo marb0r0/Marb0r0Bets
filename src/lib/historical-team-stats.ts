@@ -87,7 +87,8 @@ export function buildHistoricalTeamTable(
         homePlayed: 0, awayPlayed: 0, homeWins: 0, homeDraws: 0, homeLosses: 0,
         awayWins: 0, awayDraws: 0, awayLosses: 0, homeGoalsFor: 0, homeGoalsAgainst: 0,
         awayGoalsFor: 0, awayGoalsAgainst: 0, cleanSheets: 0, failedToScore: 0,
-        cornersFor: 0, cornersAgainst: 0, cornerMatches: 0, yellowCards: 0, yellowCardMatches: 0, redCards: 0, redCardMatches: 0,\n        form: [], latest: 0
+        cornersFor: 0, cornersAgainst: 0, cornerMatches: 0, yellowCards: 0, yellowCardMatches: 0, redCards: 0, redCardMatches: 0,
+        form: [], latest: 0
       };
       teams.set(id, stats);
     }
