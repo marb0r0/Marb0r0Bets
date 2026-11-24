@@ -413,7 +413,7 @@ async function startServer() {
 
   app.post("/api/auth/login", (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
-    if (!process.env.APP_ACCESS_PASSWORD || !process.env.APP_SESSION_SECRET) {
+    if (!isAuthConfigured()) {
       return res.status(503).json({ error: "auth_not_configured" });
     }
     if (!requireSameOrigin(req, res)) return;
