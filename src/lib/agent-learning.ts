@@ -647,6 +647,28 @@ function resolvePreMatchOutcome(market: string, fh: number, fa: number): boolean
   return null;
 }
 
+function resolvePreMatchSpecialistOutcome(
+  group: string,
+  market: string,
+  fh: number,
+  fa: number,
+): boolean | null {
+  const normalizedGroup = group.trim().toLowerCase();
+  const label = market.trim().toLowerCase();
+  if (normalizedGroup === "total de golos" || normalizedGroup === "intervalo de golos" || normalizedGroup === "golos por equipa") {
+    const threshold = parseSpecialistThreshold(market);
+    if (!threshold) return null;
+    const total = fh + fa;
+    if (total === threshold.line) return null;
+    return threshold.direction === "over" ? total > threshold.line : total < threshold.line;
+  }
+  if (normalizedGroup === "ambas marcam") {
+    if (/^(btts\s*[—-]\s*sim|ambas marcam\s*[—-]\s*sim)$/.test(label)) return fh > 0 && fa > 0;
+    if (/^(btts\s*[—-]\s*não|btts\s*[—-]\s*nao|ambas marcam\s*[—-]\s*não|ambas marcam\s*[—-]\s*nao)$/.test(label)) return fh === 0 || fa === 0;
+  }
+  return null;
+}
+
 function inferNextGoalSideAfterMinute(
   detail: MatchDetail | undefined,
   minuteAtForecast: number
@@ -718,12 +740,15 @@ export function settleAgentAuditLedger(
       outcome: ["Cantos", "Cartões amarelos", "Cartões vermelhos", "Cartoes amarelos", "Cartoes vermelhos"].includes(forecast.group.trim())
         ? resolveCornerOrCardSpecialistOutcome(forecast.group, forecast.market, detail)
         : forecast.group.split(" / ").some((group) => SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS.has(group))
-          ? resolveLiveMarketOutcome(
-              forecast.market,
-              { home: fh, away: fa },
-              rec.phase === "live" ? rec.scoreAtForecast ?? { home: 0, away: 0 } : { home: 0, away: 0 },
-              { homeName: match.home, awayName: match.away }
-            )
+          ? rec.phase === "pre"
+            ? resolvePreMatchSpecialistOutcome(forecast.group.split(" / ")[0], forecast.market, fh, fa)
+              ?? resolvePreMatchOutcome(forecast.market, fh, fa)
+            : resolveLiveMarketOutcome(
+                forecast.market,
+                { home: fh, away: fa },
+                rec.scoreAtForecast ?? { home: 0, away: 0 },
+                { homeName: match.home, awayName: match.away }
+              )
           : null,
     }));
 

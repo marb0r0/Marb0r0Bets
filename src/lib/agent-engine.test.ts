@@ -388,11 +388,14 @@ test("live recent-window momentum, context integration, degraded penalty, and gl
 
 test("market specialists expose historical calibration maturity and coordinator explains disagreement",()=>{
   const learning=emptyAgentLearningState();
-  learning.leagueMarketBias["Liga|1"]={
-    key:"Liga|1",league:"Liga",market:"1",resolved:24,wins:10,
-    actualHitRate:0.4167,expectedHitRate:0.68,calibrationGapPp:-26.3,
-    brier:0.29,probMultiplier:0.9,status:"sobreconfiante"
-  };
+  for (const market of ["1", "X2"]) {
+    const key = `pre:Liga:Especialista 1X2 e dupla hipótese:${market}`;
+    learning.marketSpecialistStats[key] = {
+      key, specialist:"Especialista 1X2 e dupla hipótese", league:"Liga", market, phase:"pre",
+      resolved:24, wins:10, hitRate:10/24, avgProbability:0.68, brier:0.29,
+      learnedWeight:0.9, status:"degradada"
+    };
+  }
   const report=runMatchAgents(withMarketConsensus(base),null,null,{learningState:learning});
   const resultSpecialist=report.marketSpecialists.find(x=>x.specialist==="Especialista 1X2 e dupla hipótese");
   assert.ok(resultSpecialist);
@@ -406,11 +409,14 @@ test("market specialists expose historical calibration maturity and coordinator 
 
 test("market specialist calibration remains provisional below 20 settled observations",()=>{
   const learning=emptyAgentLearningState();
-  learning.leagueMarketBias["Liga|1"]={
-    key:"Liga|1",league:"Liga",market:"1",resolved:19,wins:12,
-    actualHitRate:0.6316,expectedHitRate:0.6,calibrationGapPp:3.2,
-    brier:0.21,probMultiplier:1,status:"normal"
-  };
+  for (const market of ["1", "X2"]) {
+    const key = `pre:Liga:Especialista 1X2 e dupla hipótese:${market}`;
+    learning.marketSpecialistStats[key] = {
+      key, specialist:"Especialista 1X2 e dupla hipótese", league:"Liga", market, phase:"pre",
+      resolved:19, wins:12, hitRate:12/19, avgProbability:0.6, brier:0.21,
+      learnedWeight:1, status:"provisória"
+    };
+  }
   const report=runMatchAgents(withMarketConsensus(base),null,null,{learningState:learning});
   const specialist=report.marketSpecialists.find(x=>x.specialist==="Especialista 1X2 e dupla hipótese");
   assert.equal(specialist?.calibration,"provisória");
