@@ -374,6 +374,7 @@ test("captures and learns market-specialist forecasts only after objective marke
       { specialist: "Especialista de totais de golos", group: "Total de golos", market: "Over 2,5", probability: 0.68 },
       { specialist: "Especialista BTTS", group: "Ambas marcam", market: "BTTS — Sim", probability: 0.62 },
       { specialist: "Especialista de totais de golos", group: "Total de golos", market: "Under 2,5", probability: 0.32 },
+      { specialist: "Especialista de cantos", group: "Cantos", market: "Over 8,5", probability: 0.7 },
     ],
   });
   assert.equal(captured.changed, true);
@@ -388,7 +389,7 @@ test("captures and learns market-specialist forecasts only after objective marke
   assert.equal(settled.settledCount, 1);
   assert.deepEqual(
     settled.records[0].specialistForecasts?.map((x) => x.outcome),
-    [true, true, false],
+    [true, true, false, null],
   );
 
   const state = recomputeAgentLearningState(settled.records, []);
@@ -401,4 +402,5 @@ test("captures and learns market-specialist forecasts only after objective marke
   assert.equal(btts.wins, 1);
   assert.equal(under.wins, 0);
   assert.equal(under.brier, 0.1024);
+  assert.equal(state.marketSpecialistStats["pre:Liga Teste:Especialista de cantos:Over 8,5"], undefined);
 });
