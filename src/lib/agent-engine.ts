@@ -51,6 +51,22 @@ export type AgentCoordinatorDiagnostics = {
   reasons: string[];
 };
 
+export type ValueBetCandidate = {
+  outcome: "1" | "X" | "2";
+  selection: string;
+  modelProbability: number;
+  marketProbability: number;
+  odds: number;
+  modelFairOdds: number;
+  minimumOddsForTwoPctEv: number;
+  edge: number;
+  expectedValue: number;
+  quarterKellyPct: number;
+  mathematicallyQualified: boolean;
+  actionable: boolean;
+  reasons: string[];
+};
+
 export type FormMomentum = {
   games: number;
   wins: number;
@@ -232,6 +248,7 @@ export type MatchAgentReport = {
   findings: AgentFinding[];
   marketSpecialists: MarketSpecialistFinding[];
   coordinator: AgentCoordinatorDiagnostics;
+  valueBets: ValueBetCandidate[];
   marketAudit: {
     status: "coherent" | "warning" | "unavailable";
     checks: number;
@@ -993,6 +1010,47 @@ export function runMatchAgents(
           }))
           .sort((a, b) => b.edge - a.edge)
       : [];
+  const valueBets: ValueBetCandidate[] = evaluated.flatMap((candidate) => {
+    if (!candidate.odds || !validOdds(candidate.odds) || candidate.ev === null) return [];
+    const marketProbability = fair![candidate.key];
+    const modelFairOdds = 1 / candidate.probability;
+    const minimumOddsForTwoPctEv = 1.02 / candidate.probability;
+    const b = candidate.odds - 1;
+    const fullKelly = (candidate.probability * candidate.odds - 1) / b;
+    const quarterKellyPct = Number(Math.max(0, Math.min(0.05, fullKelly * 0.25)).toFixed(4));
+    const mathematicallyQualified = candidate.edge >= 0.03 && candidate.ev >= 0.02;
+    const candidateCode = candidate.key === "home" ? "1" : candidate.key === "draw" ? "X" : "2";
+    const candidateDegraded = Boolean(calibration?.degradedMarkets?.some((entry) => {
+      const trimmed = entry.trim();
+      return trimmed === candidateCode ||
+        (trimmed.includes(`(${candidateCode})`) && trimmed.toLowerCase().includes(match.league.toLowerCase()));
+    }));
+    const actionable = mathematicallyQualified && confidenceEvidence && !marketGapWarning &&
+      !candidateDegraded && blockingFlags.length === 0;
+    const reasons = [
+      `Edge de ${(candidate.edge * 100).toFixed(1)} p.p. face à probabilidade de mercado sem margem.`,
+      `EV ${(candidate.ev * 100).toFixed(1)}% à odd ${candidate.odds.toFixed(2)}; odd mínima para EV +2%: ${minimumOddsForTwoPctEv.toFixed(2)}.`,
+      ...(!confidenceEvidence ? ["Qualidade/amostra ainda não permite transformar o valor matemático em entrada acionável."] : []),
+      ...(marketGapWarning ? ["Divergência excessiva entre modelo e mercado: entrada bloqueada."] : []),
+      ...(candidateDegraded ? ["Calibração do mercado degradada: entrada bloqueada."] : []),
+      ...(blockingFlags.length ? ["Existem bloqueios de qualidade de dados."] : []),
+    ];
+    return [{
+      outcome: candidate.key === "home" ? "1" : candidate.key === "draw" ? "X" : "2",
+      selection: candidate.label,
+      modelProbability: candidate.probability,
+      marketProbability,
+      odds: candidate.odds,
+      modelFairOdds,
+      minimumOddsForTwoPctEv,
+      edge: candidate.edge,
+      expectedValue: candidate.ev,
+      quarterKellyPct,
+      mathematicallyQualified,
+      actionable,
+      reasons,
+    }];
+  }).sort((a, b) => b.expectedValue - a.expectedValue);
   const best = evaluated[0];
   const value = Boolean(
     best &&
@@ -2121,6 +2179,7 @@ export function runMatchAgents(
     findings,
     marketSpecialists,
     coordinator,
+    valueBets,
     marketAudit,
     market: {
       fairHome: fair?.home ?? null,

@@ -737,6 +737,44 @@ function AgentDecisionsView({
               </div>
               <div className="verdict-inline-headline">{r.recommendation.headline}</div>
               <p className="card-body-text">{result.reason}</p>
+              {r.valueBets.length > 0 && (
+                <details className="clean-details">
+                  <summary>Análise de valor 1X2 ({r.valueBets.filter((candidate) => candidate.mathematicallyQualified).length} seleções com edge/EV positivos)</summary>
+                  <div className="details-stack">
+                    {r.valueBets.map((candidate) => (
+                      <div className="signal-row" key={candidate.outcome}>
+                        <div className="signal-main">
+                          <strong>{candidate.selection}</strong>
+                          <span>
+                            Odd atual {candidate.odds.toFixed(2)} · prob. modelo {pct(candidate.modelProbability)} · mercado sem margem {pct(candidate.marketProbability)}
+                          </span>
+                          <small className="muted-inline">
+                            Odd justa modelo {candidate.modelFairOdds.toFixed(2)} · mínima para EV +2% {candidate.minimumOddsForTwoPctEv.toFixed(2)}
+                          </small>
+                          <small className="muted-inline">{candidate.reasons.join(" ")}</small>
+                        </div>
+                        <div className="signal-nums">
+                          <b className={candidate.mathematicallyQualified ? "text-positive" : undefined}>
+                            EV {candidate.expectedValue >= 0 ? "+" : ""}{(candidate.expectedValue * 100).toFixed(1)}%
+                          </b>
+                          <span>Edge {(candidate.edge * 100).toFixed(1)} p.p.</span>
+                          <span>¼-Kelly {(candidate.quarterKellyPct * 100).toFixed(1)}%</span>
+                          <span className={candidate.actionable ? "text-positive" : "text-warning"}>
+                            {candidate.actionable ? "Acionável" : candidate.mathematicallyQualified ? "Aguardar validação" : "Sem valor"}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+              <div className="card-meta-line">
+                <span>Coordenador: {r.coordinator.status}</span>
+                <span aria-hidden="true">·</span>
+                <span>{r.coordinator.decisiveFamilies} famílias decisivas</span>
+                <span aria-hidden="true">·</span>
+                <span>Acordo {r.coordinator.agreementPct.toFixed(1)}%</span>
+              </div>
               {r.recommendation.reasons.length > 0 && (
                 <ul className="verdict-reasons compact">
                   {r.recommendation.reasons.map((reason, idx) => (
