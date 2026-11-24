@@ -44,17 +44,19 @@ test("captureClosingOdds overwrites and computeMarketClv works", () => {
   assert.equal(closing?.home, 2.0);
 });
 
-test("captureClosingFromMatches only near kickoff or live", () => {
+test("captureClosingFromMatches only captures verified pre-match prices near kickoff", () => {
   const s = new MemoryStorage();
   const soon = new Date(Date.now() + 5 * 60_000).toISOString();
   const later = new Date(Date.now() + 3 * 60 * 60_000).toISOString();
   const n = captureClosingFromMatches(s, [
     { id: "a", phase: "pre", kickoff: soon, odds: { home: 1.8, draw: 3.4, away: 4.5 } },
     { id: "b", phase: "pre", kickoff: later, odds: { home: 1.9, draw: 3.3, away: 4.2 } },
-    { id: "c", phase: "in", odds: { home: 2.0, draw: 3.2, away: 3.8 } },
+    { id: "c", phase: "in", kickoff: new Date(Date.now() - 5 * 60_000).toISOString(), odds: { home: 2.0, draw: 3.2, away: 3.8 } },
+    { id: "d", phase: "post", kickoff: new Date(Date.now() - 2 * 60 * 60_000).toISOString(), odds: { home: 2.1, draw: 3.1, away: 3.7 } },
   ]);
-  assert.equal(n, 2);
+  assert.equal(n, 1);
   assert.ok(loadClosingOdds(s, "a"));
   assert.equal(loadClosingOdds(s, "b"), null);
-  assert.ok(loadClosingOdds(s, "c"));
+  assert.equal(loadClosingOdds(s, "c"), null);
+  assert.equal(loadClosingOdds(s, "d"), null);
 });
