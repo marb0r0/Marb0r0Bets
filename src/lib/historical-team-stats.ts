@@ -262,7 +262,7 @@ export function buildHistoricalTeamEvolution(
 export type HistoricalTelemetryForecast = {
   eligible: boolean;
   reason: string | null;
-  sample: { home: number; away: number };
+  sample: { cornersHome: number; cornersAway: number; cardsHome: number; cardsAway: number };
   expectedCorners: number | null;
   expectedYellowCards: number | null;
   cornersOver: Record<string, number> | null;
@@ -308,7 +308,10 @@ export function buildHistoricalTelemetryForecast(
   const home = table.find(row => key(row.team) === key(fixture.home));
   const away = table.find(row => key(row.team) === key(fixture.away));
   if (!home || !away) return empty("Histórico das equipas indisponível.");
-  const sample = { home: Math.min(home.played, away.played), away: Math.min(home.played, away.played) };
+  const sample = {
+    cornersHome: home.cornerMatches, cornersAway: away.cornerMatches,
+    cardsHome: home.yellowCardMatches, cardsAway: away.yellowCardMatches
+  };
   const cornersReady = home.cornerMatches >= minMatches && away.cornerMatches >= minMatches;
   const cardsReady = home.yellowCardMatches >= minMatches && away.yellowCardMatches >= minMatches;
   if (!cornersReady && !cardsReady) {
