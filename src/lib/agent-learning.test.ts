@@ -392,9 +392,9 @@ test("captures and learns market-specialist forecasts only after objective marke
   );
 
   const state = recomputeAgentLearningState(settled.records, []);
-  const over = state.marketSpecialistStats["pre:Especialista de totais de golos:Over 2,5"];
-  const btts = state.marketSpecialistStats["pre:Especialista BTTS:BTTS — Sim"];
-  const under = state.marketSpecialistStats["pre:Especialista de totais de golos:Under 2,5"];
+  const over = state.marketSpecialistStats["pre:Liga Teste:Especialista de totais de golos:Over 2,5"];
+  const btts = state.marketSpecialistStats["pre:Liga Teste:Especialista BTTS:BTTS — Sim"];
+  const under = state.marketSpecialistStats["pre:Liga Teste:Especialista de totais de golos:Under 2,5"];
   assert.equal(over.resolved, 1);
   assert.equal(over.wins, 1);
   assert.equal(over.status, "provisória");
