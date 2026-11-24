@@ -295,8 +295,8 @@ export default function BetPerformance() {
             <strong className="text-danger">{money(metrics.maxDrawdown)}</strong>
             <small>
               {metrics.sampleSufficient
-                ? `${metrics.settled} liquidadas · amostra mínima atingida`
-                : `${metrics.settled}/30 liquidadas · amostra ainda curta`}
+                ? `${metrics.won + metrics.lost} liquidadas válidas · amostra mínima atingida`
+                : `${metrics.won + metrics.lost}/30 liquidadas válidas · amostra ainda curta`}
             </small>
           </div>
         </div>
