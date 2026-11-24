@@ -299,15 +299,20 @@ export async function pushStateToServer(storage: Storage): Promise<boolean> {
 }
 
 export async function trackBoardClosingLines(matches: MatchView[]): Promise<void> {
+  const now = Date.now();
   const candidates = matches
-    .filter((m) => m.phase === "pre" && m.odds)
+    .filter((m) =>
+      (m.phase === "pre" && Boolean(m.odds)) ||
+      ((m.phase === "in" || m.phase === "post") && Number.isFinite(Date.parse(m.kickoff)) && Date.parse(m.kickoff) <= now)
+    )
     .slice(0, 60)
     .map((m) => ({
       matchId: m.id,
       leagueId: m.leagueId,
       match: `${m.home} vs ${m.away}`,
       kickoff: m.kickoff,
-      odds: m.odds,
+      phase: m.phase,
+      odds: m.phase === "pre" ? m.odds : null,
     }));
   if (!candidates.length) return;
   try {
