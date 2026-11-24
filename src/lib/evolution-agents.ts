@@ -603,17 +603,19 @@ export function computeBenchDepthScore(
   edgeSide: "1" | "2" | "neutro";
   note: string;
 } {
-  const hSubs = lineups?.home?.substitutes ?? [];
-  const aSubs = lineups?.away?.substitutes ?? [];
-  if (!hSubs.length && !aSubs.length) {
+  const homeBenchPublished = Array.isArray(lineups?.home?.substitutes);
+  const awayBenchPublished = Array.isArray(lineups?.away?.substitutes);
+  if (!homeBenchPublished || !awayBenchPublished) {
     return {
       status: "waiting",
       homeDepth: 0,
       awayDepth: 0,
       edgeSide: "neutro",
-      note: "Banco de suplentes ainda não publicado pela ESPN.",
+      note: "A comparação do banco aguarda listas de suplentes publicadas para ambas as equipas.",
     };
   }
+  const hSubs = lineups.home!.substitutes;
+  const aSubs = lineups.away!.substitutes;
   const scoreBench = (subs: typeof hSubs) => {
     if (!subs.length) return 0;
     const attackers = subs.filter((p) => /^(F|FW|ST|CF|LW|RW|AM|MF|M)/i.test(p.position)).length;
@@ -1746,12 +1748,12 @@ export function runEvolutionAgentsForMatch(
         },
     {
       id: "evo-zip-weibull",
-      agent: "ZIP & Ritmo Weibull",
+      agent: "ZIP (Weibull em diagnóstico)",
       family: "Modelo de golos",
       status: "executed",
       vote: pickMax(zip.zipHome, zip.zipDraw, zip.zipAway),
       confidence: Math.max(zip.zipHome, zip.zipDraw, zip.zipAway),
-      reason: `ZIP p0=${(p0 * 100).toFixed(1)}% (0-0 Δ${zip.zeroZeroDeltaPp >= 0 ? "+" : ""}${(zip.zeroZeroDeltaPp * 100).toFixed(1)} p.p.) · Weibull c=${weibullShape.toFixed(2)}.`,
+      reason: `Voto calculado apenas pelo ZIP p0=${(p0 * 100).toFixed(1)}% (0-0 Δ${zip.zeroZeroDeltaPp >= 0 ? "+" : ""}${(zip.zeroZeroDeltaPp * 100).toFixed(1)} p.p.). Weibull c=${weibullShape.toFixed(2)} e empate=${(weibullSum.draw * 100).toFixed(1)}% ficam em diagnóstico e não influenciam este voto.`,
     },
     finishingRegression.homeStatus !== "sem_dados"
       ? {
