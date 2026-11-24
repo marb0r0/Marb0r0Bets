@@ -416,3 +416,24 @@ test("market specialist calibration remains provisional below 20 settled observa
   assert.equal(specialist?.calibration,"provisória");
   assert.equal(specialist?.calibrationObservations,19);
 });
+
+
+test("value bet analysis exposes fair price, minimum entry odds, edge and EV for every priced 1X2 outcome",()=>{
+  const report=runMatchAgents(withMarketConsensus(base),null,null);
+  assert.equal(report.valueBets.length,3);
+  for(const candidate of report.valueBets){
+    assert.ok(candidate.modelProbability>0 && candidate.modelProbability<1);
+    assert.ok(candidate.marketProbability>0 && candidate.marketProbability<1);
+    assert.ok(Math.abs(candidate.modelFairOdds-(1/candidate.modelProbability))<1e-9);
+    assert.ok(Math.abs(candidate.minimumOddsForTwoPctEv-(1.02/candidate.modelProbability))<1e-9);
+    assert.ok(Math.abs(candidate.expectedValue-(candidate.modelProbability*candidate.odds-1))<1e-9);
+    assert.equal(candidate.mathematicallyQualified,candidate.edge>=0.03 && candidate.expectedValue>=0.02);
+    assert.ok(candidate.quarterKellyPct>=0 && candidate.quarterKellyPct<=0.05);
+    assert.ok(candidate.reasons.length>0);
+  }
+});
+
+test("value bet analysis does not invent market prices when 1X2 odds are missing",()=>{
+  const report=runMatchAgents(withMarketConsensus({...base,odds:null}),null,null);
+  assert.deepEqual(report.valueBets,[]);
+});
