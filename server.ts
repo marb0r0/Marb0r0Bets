@@ -6,7 +6,7 @@ import type { NextFunction, Request, Response } from "express";
 import cs2Handler from "./api/cs2.ts";
 import multiSportHandler from "./api/multi-sport.ts";
 import multiSportLiveHandler from "./api/multi-sport-live.ts";
-import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, SESSION_COOKIE, sessionCookieOptions } from "./api/_lib/auth.ts";
+import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, SESSION_COOKIE, sessionCookieOptions } from "./server/auth.ts";
 
 function readArg(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
