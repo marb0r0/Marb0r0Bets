@@ -19,6 +19,7 @@ import { updateTipOutcome } from "../lib/tip-journal";
 import BankrollPanel from "./BankrollPanel";
 import TipJournalPanel from "./TipJournalPanel";
 import AgentBrierPanel from "./AgentBrierPanel";
+import LeagueMarketScorecards from "./LeagueMarketScorecards";
 
 const euro = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
 const dateTimeLocal = () => {
@@ -243,6 +244,7 @@ export default function BetPerformance() {
       <BankrollPanel />
       <TipJournalPanel />
       <AgentBrierPanel />
+      <LeagueMarketScorecards records={enrichedRecords} />
 
       <section className="panel stack-lg">
         <div className="panel-head">
