@@ -10,6 +10,8 @@ import { computeMarketConsensus } from "./football.ts";
 import { decorrelateAgentVotes } from "./evolution-agents.ts";
 import { superviseForecast } from "./supervisor.ts";
 import { emptyAgentLearningState } from "./agent-learning.ts";
+import { buildHistoricalTelemetryForecast } from "./historical-team-stats.ts";
+import type { HistoricalMatchResult } from "./team-strength.ts";
 const base={id:"1",league:"Liga",leagueId:"por.1",home:"Casa",away:"Fora",kickoff:"2099-01-01T18:00:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,formHome:"WWWDW",formAway:"WDDWL",model:{home:.8,draw:.1,away:.1,over25:.6,btts:.4},modelRaw:{home:.8,draw:.1,away:.1},markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.2,group:"Dupla hipótese"}],homeXg:2,awayXg:.5,odds:{home:1.5,draw:5,away:7},book:"Book",modelSource:"historical-strength",historicalMatches:30,historicalHomeMatches:15,historicalAwayMatches:15};
 const withMarketConsensus=(match:any)=>({...match,consensus:computeMarketConsensus(match)});
 test("form-only forecasts never receive moderate confidence",()=>{const report=runMatchAgents(withMarketConsensus({...base,modelSource:"recent-form",historicalMatches:0}));assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"baixa");assert.ok(report.dataQuality.some(reason=>reason.includes("Confiança limitada")));});
@@ -442,4 +444,50 @@ test("value bet analysis exposes fair price, minimum entry odds, edge and EV for
 test("value bet analysis does not invent market prices when 1X2 odds are missing",()=>{
   const report=runMatchAgents(withMarketConsensus({...base,odds:null}),null,null);
   assert.deepEqual(report.valueBets,[]);
+});
+
+
+function telemetryHistory(matchesPerTeam = 20): HistoricalMatchResult[] {
+  const rows: HistoricalMatchResult[] = [];
+  for (let i = 0; i < matchesPerTeam; i++) {
+    const kickoff = new Date(Date.UTC(2025, 0, i + 1)).toISOString();
+    rows.push({
+      leagueId: "por.1", kickoff, home: "Casa", away: `Adversário Casa ${i}`,
+      homeGoals: 1, awayGoals: 0, homeCorners: 5, awayCorners: 4,
+      homeYellowCards: 2, awayYellowCards: 1, homeRedCards: 0, awayRedCards: 0
+    });
+    rows.push({
+      leagueId: "por.1", kickoff, home: `Adversário Fora ${i}`, away: "Fora",
+      homeGoals: 0, awayGoals: 1, homeCorners: 5, awayCorners: 4,
+      homeYellowCards: 1, awayYellowCards: 1, homeRedCards: 0, awayRedCards: 0
+    });
+  }
+  return rows;
+}
+
+test("historical telemetry forecasts require 20 prior observations per team and category", () => {
+  const fixture = { leagueId: "por.1", home: "Casa", away: "Fora", kickoff: "2026-01-01T18:00:00Z" };
+  const forecast = buildHistoricalTelemetryForecast(telemetryHistory(), fixture);
+  assert.equal(forecast.eligible, true);
+  assert.equal(forecast.reason, null);
+  assert.equal(forecast.sample.cornersHome, 20);
+  assert.equal(forecast.sample.cornersAway, 20);
+  assert.equal(forecast.sample.cardsHome, 20);
+  assert.equal(forecast.sample.cardsAway, 20);
+  assert.equal(forecast.expectedCorners, 9);
+  assert.equal(forecast.expectedYellowCards, 3);
+  assert.ok((forecast.cornersOver?.["8.5"] ?? 0) > (forecast.cornersOver?.["10.5"] ?? 0));
+  assert.ok((forecast.yellowCardsOver?.["2.5"] ?? 0) > (forecast.yellowCardsOver?.["4.5"] ?? 0));
+});
+
+test("historical telemetry forecasts exclude same-time/future records and block immature samples", () => {
+  const fixture = { leagueId: "por.1", home: "Casa", away: "Fora", kickoff: "2026-01-01T18:00:00Z" };
+  const immature = buildHistoricalTelemetryForecast(telemetryHistory(19), fixture);
+  assert.equal(immature.eligible, false);
+  assert.equal(immature.expectedCorners, null);
+  assert.equal(immature.expectedYellowCards, null);
+  const withFuture = [...telemetryHistory(19), ...telemetryHistory(1).map(row => ({ ...row, kickoff: fixture.kickoff }))];
+  const excluded = buildHistoricalTelemetryForecast(withFuture, fixture);
+  assert.equal(excluded.eligible, false);
+  assert.equal(excluded.sample.cornersHome, 19);
 });
