@@ -37,7 +37,7 @@ import {
   resolveMarketOutcomes,
 } from "./lib/calibration";
 import { loadHistoricalResults, mergeHistoricalResults } from "./lib/historical-ledger";
-import { bootstrapActiveLeaguesHistory } from "./lib/historical-sync";
+import { bootstrapActiveLeaguesHistory, syncEspnHistoricalMatchStatistics } from "./lib/historical-sync";
 import {
   loadMatchAgentContext,
   runAgentsForBoard,
@@ -194,6 +194,8 @@ export default function App() {
     typeof window === "undefined" ? 0 : loadHistoricalResults(window.localStorage).length
   );
   const [historyBootstrapping, setHistoryBootstrapping] = useState(false);
+  const [historyDetailSyncing, setHistoryDetailSyncing] = useState(false);
+  const [historyDetailStatus, setHistoryDetailStatus] = useState("");
   const [agentContexts, setAgentContexts] = useState<Record<string, MatchAgentContext | null>>({});
   const [agentLoadingIds, setAgentLoadingIds] = useState<Record<string, boolean>>({});
   const [agentBatchBusy, setAgentBatchBusy] = useState(false);
@@ -534,6 +536,48 @@ export default function App() {
     } finally {
       bootstrapInFlightRef.current = false;
       setHistoryBootstrapping(false);
+    }
+  };
+
+  const runHistoricalStatisticsSync = async () => {
+    if (typeof window === "undefined" || historyDetailSyncing || !matches.length) return;
+    setHistoryDetailSyncing(true);
+    setHistoryDetailStatus("");
+    try {
+      const leagueCounts = new Map<string, number>();
+      for (const match of matches) {
+        if (match.leagueId) leagueCounts.set(match.leagueId, (leagueCounts.get(match.leagueId) ?? 0) + 1);
+      }
+      const leagues = [...leagueCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 2)
+        .map(([leagueId]) => leagueId);
+      const endDate = new Date().toISOString().slice(0, 10);
+      const startDate = new Date(Date.now() - 13 * 86_400_000).toISOString().slice(0, 10);
+      let checked = 0;
+      let enriched = 0;
+      for (const leagueId of leagues) {
+        const report = await syncEspnHistoricalMatchStatistics(
+          window.localStorage,
+          leagueId,
+          startDate,
+          endDate,
+          { maxMatches: 20 }
+        );
+        checked += report.checkedMatches;
+        enriched += report.enrichedMatches;
+      }
+      setHistoryCount(loadHistoricalResults(window.localStorage).length);
+      applyLocalHistoryToCurrentBoard();
+      setHistoryDetailStatus(
+        enriched > 0
+          ? `${enriched} jogo(s) enriquecido(s) com cantos/cartões; ${checked} verificado(s).`
+          : `Foram verificados ${checked} jogo(s); a ESPN não forneceu novos pares completos de cantos/cartões.`
+      );
+    } catch {
+      setHistoryDetailStatus("Não foi possível sincronizar as estatísticas detalhadas.");
+    } finally {
+      setHistoryDetailSyncing(false);
     }
   };
 
@@ -1242,6 +1286,9 @@ export default function App() {
               historyCount={historyCount}
               historyBootstrapping={historyBootstrapping}
               onBootstrapHistory={() => void runHistoryBootstrap(true)}
+              historyDetailSyncing={historyDetailSyncing}
+              historyDetailStatus={historyDetailStatus}
+              onSyncHistoricalStats={() => void runHistoricalStatisticsSync()}
               agentContexts={agentContexts}
               liveDetails={liveDetails}
               livePrevTelemetry={livePrevTelemetry}
