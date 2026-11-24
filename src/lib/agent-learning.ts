@@ -913,31 +913,15 @@ export function recomputeAgentLearningState(
     };
   }
 
-  // Temperature calibration across resolved pre-match forecasts (from forecastRecords + pre audit records)
+  // Temperature calibration requires complete 1X2 distributions with known outcomes.
+  // A single selected-outcome probability cannot reconstruct the other two probabilities
+  // without inventing information, so audit picks are deliberately excluded here.
   const tempSampleRecords: Array<{
     home: number;
     draw: number;
     away: number;
     result?: "home" | "draw" | "away";
   }> = [...forecastRecords];
-
-  if (tempSampleRecords.filter((r) => r.result).length < 20) {
-    // Also leverage settled 1X2 pre-match audit records when ForecastRecord sample is small
-    for (const r of settled) {
-      if (r.phase !== "pre" || !r.actualOutcome) continue;
-      if (r.market !== "1" && r.market !== "X" && r.market !== "2") continue;
-      const p = clamp(r.rawProbability ?? r.probability, 0.05, 0.92);
-      const rest = (1 - p) / 2;
-      const resCode =
-        r.actualOutcome === "1" ? "home" : r.actualOutcome === "X" ? "draw" : "away";
-      tempSampleRecords.push({
-        home: r.market === "1" ? p : rest,
-        draw: r.market === "X" ? p : rest,
-        away: r.market === "2" ? p : rest,
-        result: resCode,
-      });
-    }
-  }
 
   const ts = fitTemperatureScaling(tempSampleRecords);
   const temperatureActive = ts.eligible && ts.sample >= 20 && ts.improvement >= 0.002;

@@ -293,3 +293,34 @@ test("recomputes learned agent weights, penalizes erratic agents, and feeds back
     assert.ok(liveAdapted.liveStudy !== null);
   }
 });
+
+
+test("does not fit 1X2 temperature from single-outcome audit probabilities", () => {
+  const oneOutcomeAudit: DailyAgentPredictionRecord[] = Array.from({ length: 24 }, (_, i) => ({
+    id: `pre:temperature-${i}`,
+    date: "2026-11-20",
+    phase: "pre",
+    matchId: `temperature-${i}`,
+    match: `Home ${i} vs Away ${i}`,
+    league: "Liga Teste",
+    leagueId: "test.1",
+    kickoff: "2026-11-20T18:00:00Z",
+    capturedAt: "2026-11-20T12:00:00Z",
+    market: "1",
+    selection: "Vitória casa",
+    category: "Resultado 1X2",
+    probability: 0.72,
+    rawProbability: 0.72,
+    action: "apostar",
+    reliabilityScore: 70,
+    votes: [],
+    status: i % 3 === 0 ? "won" : "lost",
+    actualOutcome: i % 3 === 0 ? "1" : "2",
+    settledAt: "2026-11-20T20:00:00Z",
+  }));
+
+  const state = recomputeAgentLearningState(oneOutcomeAudit, []);
+  assert.equal(state.settledCount, 24);
+  assert.equal(state.temperatureActive, false);
+  assert.equal(state.temperature, 1);
+});
