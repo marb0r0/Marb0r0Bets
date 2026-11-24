@@ -38,6 +38,7 @@ export type AgentMarketForecastSnapshot = {
 export type MarketSpecialistPerformanceStat = {
   key: string;
   specialist: string;
+  league: string;
   market: string;
   phase: "pre" | "live";
   resolved: number;
@@ -945,6 +946,7 @@ export function recomputeAgentLearningState(
 
   type SpecialistAcc = {
     specialist: string;
+    league: string;
     market: string;
     phase: "pre" | "live";
     resolved: number;
@@ -956,9 +958,10 @@ export function recomputeAgentLearningState(
   for (const rec of settled) {
     for (const forecast of rec.specialistForecasts ?? []) {
       if (typeof forecast.outcome !== "boolean") continue;
-      const key = `${rec.phase}:${forecast.specialist}:${forecast.market}`;
+      const key = `${rec.phase}:${rec.league}:${forecast.specialist}:${forecast.market}`;
       const acc = specialistAcc.get(key) ?? {
         specialist: forecast.specialist,
+        league: rec.league,
         market: forecast.market,
         phase: rec.phase,
         resolved: 0,
@@ -989,6 +992,7 @@ export function recomputeAgentLearningState(
     marketSpecialistStats[key] = {
       key,
       specialist: acc.specialist,
+      league: acc.league,
       market: acc.market,
       phase: acc.phase,
       resolved: acc.resolved,
