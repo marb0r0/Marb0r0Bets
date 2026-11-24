@@ -1,7 +1,7 @@
 /** Side-effects leves para o ciclo live / board refresh. */
 
-import { captureClosingFromMatches } from "./closing-line";
-import { sendLocalNotification } from "./app-notifications";
+import { captureClosingFromMatches } from "./closing-line.ts";
+import { sendLocalNotification } from "./app-notifications.ts";
 
 export type LiveMatchLike = {
   id: string;
