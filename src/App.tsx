@@ -833,6 +833,14 @@ export default function App() {
             confidence: v.confidence,
             status: v.status,
           })),
+          specialistForecasts: rep.marketSpecialists
+            .filter((specialist) => specialist.status === "executed")
+            .flatMap((specialist) => specialist.markets.map((market) => ({
+              specialist: specialist.specialist,
+              group: specialist.group,
+              market: market.name,
+              probability: market.probability,
+            }))),
           contextFlags: {
             injuryDiff: injDiff,
             shortSample: Boolean(rep.evolutionDiagnostics?.shortSample?.needsShrinkage),

@@ -26,6 +26,30 @@ export type AgentErrorCause =
   | "amostra_curta"
   | "erro_direcional";
 
+export type AgentMarketForecastSnapshot = {
+  specialist: string;
+  group: string;
+  market: string;
+  probability: number;
+  /** null means the final feed could not resolve this market objectively. */
+  outcome?: boolean | null;
+};
+
+export type MarketSpecialistPerformanceStat = {
+  key: string;
+  specialist: string;
+  league: string;
+  market: string;
+  phase: "pre" | "live";
+  resolved: number;
+  wins: number;
+  hitRate: number;
+  avgProbability: number;
+  brier: number;
+  learnedWeight: number;
+  status: "provisória" | "validada" | "degradada";
+};
+
 export type DailyAgentPredictionRecord = {
   id: string;
   date: string; // YYYY-MM-DD (Europe/Lisbon)
@@ -49,6 +73,7 @@ export type DailyAgentPredictionRecord = {
   action: "apostar" | "apoio_principal" | "observar" | "nao_apostar" | "live_estudo";
   reliabilityScore: number;
   votes: AgentVoteSnapshot[];
+  specialistForecasts?: AgentMarketForecastSnapshot[];
   contextFlags?: {
     injuryDiff?: number;
     marketGapWarning?: boolean;
@@ -127,6 +152,7 @@ export type AgentLearningState = {
   familyWeightsLive: Record<string, number>;
   leagueMarketBias: Record<string, LeagueMarketBiasStat>;
   liveCategoryBias: Record<string, LiveCategoryBiasStat>;
+  marketSpecialistStats: Record<string, MarketSpecialistPerformanceStat>;
 };
 
 export type DailyAgentReport = {
@@ -213,6 +239,7 @@ export function emptyAgentLearningState(): AgentLearningState {
     familyWeightsLive: {},
     leagueMarketBias: {},
     liveCategoryBias: {},
+    marketSpecialistStats: {},
   };
 }
 
@@ -266,6 +293,7 @@ export function loadAgentLearningState(storage: Storage): AgentLearningState {
       familyWeightsLive: parsed.familyWeightsLive ?? {},
       leagueMarketBias: parsed.leagueMarketBias ?? {},
       liveCategoryBias: parsed.liveCategoryBias ?? {},
+      marketSpecialistStats: parsed.marketSpecialistStats ?? {},
     };
   } catch {
     return emptyAgentLearningState();
@@ -294,6 +322,7 @@ export type PreMatchAgentCaptureInput = {
   action: "apostar" | "apoio_principal" | "observar" | "nao_apostar";
   reliabilityScore: number;
   votes: AgentVoteSnapshot[];
+  specialistForecasts?: AgentMarketForecastSnapshot[];
   contextFlags?: DailyAgentPredictionRecord["contextFlags"];
   capturedAt?: string;
 };
@@ -334,6 +363,9 @@ export function upsertPreMatchAgentPrediction(
     action: input.action,
     reliabilityScore: Math.round(input.reliabilityScore),
     votes: input.votes,
+    specialistForecasts: (input.specialistForecasts ?? []).filter(
+      (item) => Number.isFinite(item.probability) && item.probability >= 0 && item.probability <= 1
+    ),
     contextFlags: input.contextFlags,
     status: "pending",
   };
@@ -352,6 +384,7 @@ export function upsertPreMatchAgentPrediction(
     entry.reliabilityScore > prev.reliabilityScore + 2 ||
     entry.votes.filter((v) => v.status === "executed").length >
       prev.votes.filter((v) => v.status === "executed").length ||
+    (entry.specialistForecasts?.length ?? 0) > (prev.specialistForecasts?.length ?? 0) ||
     (entry.action === "apostar" && prev.action !== "apostar");
 
   if (!upgraded) return { records: current, changed: false };
@@ -508,6 +541,18 @@ export function classifyPredictionError(
   };
 }
 
+const SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS = new Set([
+  "Resultado",
+  "Dupla hipótese",
+  "Total de golos",
+  "Intervalo de golos",
+  "Ambas marcam",
+  "Golos por equipa",
+  "Baliza inviolada",
+  "Vence a zero",
+  "Handicap europeu",
+]);
+
 function resolvePreMatchOutcome(market: string, fh: number, fa: number): boolean | null {
   const m = market.trim().toUpperCase();
   if (m === "1") return fh > fa;
@@ -585,9 +630,22 @@ export function settleAgentAuditLedger(
     }
 
     settledCount++;
+    const specialistForecasts = rec.specialistForecasts?.map((forecast) => ({
+      ...forecast,
+      outcome: forecast.group.split(" / ").some((group) => SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS.has(group))
+        ? resolveLiveMarketOutcome(
+            forecast.market,
+            { home: fh, away: fa },
+            rec.phase === "live" ? rec.scoreAtForecast ?? { home: 0, away: 0 } : { home: 0, away: 0 },
+            { homeName: match.home, awayName: match.away }
+          )
+        : null,
+    }));
+
     if (resolved === null) {
       return {
         ...rec,
+        specialistForecasts,
         status: "void" as const,
         actualOutcome,
         finalScore: { home: fh, away: fa },
@@ -598,6 +656,7 @@ export function settleAgentAuditLedger(
     if (resolved) {
       return {
         ...rec,
+        specialistForecasts,
         status: "won" as const,
         actualOutcome,
         finalScore: { home: fh, away: fa },
@@ -612,6 +671,7 @@ export function settleAgentAuditLedger(
     const diag = classifyPredictionError(rec, match, detail);
     return {
       ...rec,
+      specialistForecasts,
       status: "lost" as const,
       actualOutcome,
       finalScore: { home: fh, away: fa },
@@ -898,6 +958,67 @@ export function recomputeAgentLearningState(
     };
   }
 
+  type SpecialistAcc = {
+    specialist: string;
+    league: string;
+    market: string;
+    phase: "pre" | "live";
+    resolved: number;
+    wins: number;
+    probabilitySum: number;
+    brierSum: number;
+  };
+  const specialistAcc = new Map<string, SpecialistAcc>();
+  for (const rec of settled) {
+    for (const forecast of rec.specialistForecasts ?? []) {
+      if (typeof forecast.outcome !== "boolean") continue;
+      const key = `${rec.phase}:${rec.league}:${forecast.specialist}:${forecast.market}`;
+      const acc = specialistAcc.get(key) ?? {
+        specialist: forecast.specialist,
+        league: rec.league,
+        market: forecast.market,
+        phase: rec.phase,
+        resolved: 0,
+        wins: 0,
+        probabilitySum: 0,
+        brierSum: 0,
+      };
+      const actual = forecast.outcome ? 1 : 0;
+      acc.resolved += 1;
+      acc.wins += actual;
+      acc.probabilitySum += forecast.probability;
+      acc.brierSum += (forecast.probability - actual) ** 2;
+      specialistAcc.set(key, acc);
+    }
+  }
+  const marketSpecialistStats: Record<string, MarketSpecialistPerformanceStat> = {};
+  for (const [key, acc] of specialistAcc) {
+    const hitRate = acc.wins / acc.resolved;
+    const avgProbability = acc.probabilitySum / acc.resolved;
+    const brier = acc.brierSum / acc.resolved;
+    const shrink = Math.min(1, acc.resolved / 20);
+    const learnedWeight = Number(clamp(1 + ((0.22 - brier) * 0.65) * shrink, 0.85, 1.15).toFixed(3));
+    const status: MarketSpecialistPerformanceStat["status"] = acc.resolved < 20
+      ? "provisória"
+      : brier >= 0.28 || hitRate < avgProbability - 0.1
+        ? "degradada"
+        : "validada";
+    marketSpecialistStats[key] = {
+      key,
+      specialist: acc.specialist,
+      league: acc.league,
+      market: acc.market,
+      phase: acc.phase,
+      resolved: acc.resolved,
+      wins: acc.wins,
+      hitRate: Number(hitRate.toFixed(4)),
+      avgProbability: Number(avgProbability.toFixed(4)),
+      brier: Number(brier.toFixed(4)),
+      learnedWeight: status === "provisória" ? 1 : learnedWeight,
+      status,
+    };
+  }
+
   // Temperature calibration requires complete 1X2 distributions with known outcomes.
   // A single selected-outcome probability cannot reconstruct the other two probabilities
   // without inventing information, so audit picks are deliberately excluded here.
@@ -930,6 +1051,7 @@ export function recomputeAgentLearningState(
     familyWeightsLive,
     leagueMarketBias,
     liveCategoryBias,
+    marketSpecialistStats,
   };
 }
 
