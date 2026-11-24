@@ -257,3 +257,82 @@ export function buildHistoricalTeamEvolution(
   }
   return evolution;
 }
+
+
+export type HistoricalTelemetryForecast = {
+  eligible: boolean;
+  reason: string | null;
+  sample: { home: number; away: number };
+  expectedCorners: number | null;
+  expectedYellowCards: number | null;
+  cornersOver: Record<string, number> | null;
+  yellowCardsOver: Record<string, number> | null;
+};
+
+function poissonOverProbability(expected: number, line: number): number {
+  if (!Number.isFinite(expected) || expected < 0 || !Number.isFinite(line) || line < 0) return 0;
+  const threshold = Math.floor(line) + 1;
+  let probability = Math.exp(-expected);
+  let cumulative = probability;
+  for (let count = 1; count < threshold; count++) {
+    probability *= expected / count;
+    cumulative += probability;
+  }
+  return Number(Math.max(0, Math.min(1, 1 - cumulative)).toFixed(4));
+}
+
+/**
+ * Diagnostic-only pre-match corners/yellow-card forecast.
+ * Uses strictly prior same-league results and requires a mature sample for
+ * both teams in each telemetry category. It deliberately does not produce
+ * odds, value, staking, or betting recommendations.
+ */
+export function buildHistoricalTelemetryForecast(
+  records: HistoricalMatchResult[],
+  fixture: { leagueId: string; home: string; away: string; kickoff: string },
+  minMatches = 20
+): HistoricalTelemetryForecast {
+  const empty = (reason: string, home = 0, away = 0): HistoricalTelemetryForecast => ({
+    eligible: false, reason, sample: { home, away },
+    expectedCorners: null, expectedYellowCards: null,
+    cornersOver: null, yellowCardsOver: null
+  });
+  if (!fixture || !fixture.leagueId?.trim() || !fixture.home?.trim() || !fixture.away?.trim()
+    || key(fixture.home) === key(fixture.away) || !Number.isFinite(Date.parse(fixture.kickoff))
+    || !Number.isInteger(minMatches) || minMatches < 1) {
+    return empty("Jogo ou amostra mínima inválidos.");
+  }
+  const prior = records.filter(isValid)
+    .filter(row => row.leagueId === fixture.leagueId && Date.parse(row.kickoff) < Date.parse(fixture.kickoff));
+  const table = buildHistoricalTeamTable(prior, fixture.leagueId);
+  const home = table.find(row => key(row.team) === key(fixture.home));
+  const away = table.find(row => key(row.team) === key(fixture.away));
+  if (!home || !away) return empty("Histórico das equipas indisponível.");
+  const sample = { home: Math.min(home.played, away.played), away: Math.min(home.played, away.played) };
+  const cornersReady = home.cornerMatches >= minMatches && away.cornerMatches >= minMatches;
+  const cardsReady = home.yellowCardMatches >= minMatches && away.yellowCardMatches >= minMatches;
+  if (!cornersReady && !cardsReady) {
+    return empty("Amostra histórica insuficiente para cantos e cartões.", sample.home, sample.away);
+  }
+  const expectedCorners = cornersReady
+    ? (home.cornersFor / home.cornerMatches + away.cornersAgainst / away.cornerMatches
+      + away.cornersFor / away.cornerMatches + home.cornersAgainst / home.cornerMatches) / 2
+    : null;
+  const expectedYellowCards = cardsReady
+    ? home.yellowCards / home.yellowCardMatches + away.yellowCards / away.yellowCardMatches
+    : null;
+  const cornersOver = expectedCorners === null ? null : Object.fromEntries(
+    [7.5, 8.5, 9.5, 10.5].map(line => [String(line), poissonOverProbability(expectedCorners, line)])
+  );
+  const yellowCardsOver = expectedYellowCards === null ? null : Object.fromEntries(
+    [2.5, 3.5, 4.5].map(line => [String(line), poissonOverProbability(expectedYellowCards, line)])
+  );
+  return {
+    eligible: cornersReady || cardsReady,
+    reason: cornersReady && cardsReady ? null : "Previsão parcial: falta maturidade numa das categorias.",
+    sample,
+    expectedCorners: expectedCorners === null ? null : Number(expectedCorners.toFixed(2)),
+    expectedYellowCards: expectedYellowCards === null ? null : Number(expectedYellowCards.toFixed(2)),
+    cornersOver, yellowCardsOver
+  };
+}
