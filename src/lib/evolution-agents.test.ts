@@ -288,6 +288,25 @@ test("Rest <72h (#71), H2H 24m (#80), Two-Leg Aggregate (#77), Weather (#49) & P
   assert.equal(dedup.length, 2);
 });
 
+test("H2H history ignores invalid scores and future records and rejects invalid fixture dates", () => {
+  const records: HistoricalMatchResult[] = [
+    { leagueId: "league", home: "Arsenal", away: "FC Porto", homeGoals: 1, awayGoals: 0, kickoff: "2026-10-10T18:00:00Z" },
+    { leagueId: "league", home: "Arsenal", away: "FC Porto", homeGoals: Number.NaN, awayGoals: 2, kickoff: "2026-10-11T18:00:00Z" },
+    { leagueId: "league", home: "Arsenal", away: "FC Porto", homeGoals: 31, awayGoals: 0, kickoff: "2026-10-12T18:00:00Z" },
+    { leagueId: "league", home: "Arsenal", away: "FC Porto", homeGoals: 0, awayGoals: 3, kickoff: "2026-12-10T18:00:00Z" },
+    { leagueId: "league", home: "Arsenal", away: "Arsenal", homeGoals: 0, awayGoals: 0, kickoff: "2026-10-13T18:00:00Z" },
+  ];
+  const h2h = computeH2HHistory(records, "Arsenal", "FC Porto", "2026-11-10T18:00:00Z");
+  assert.equal(h2h.total, 1);
+  assert.equal(h2h.homeWins, 1);
+  assert.equal(h2h.avgGoals, 1);
+
+  const invalidDate = computeH2HHistory(records, "Arsenal", "FC Porto", "not-a-date");
+  assert.equal(invalidDate.total, 0);
+  assert.equal(invalidDate.avgGoals, null);
+  assert.match(invalidDate.note, /data de referência inválida/);
+});
+
 test("Exact Markov tennis model increases match win prob monotonically with serve edge (#87)", () => {
   const even = tennisMarkovMatchWin(0.62, 0.62, 3);
   assert.ok(Math.abs(even.matchHome - 0.5) < 0.03);
