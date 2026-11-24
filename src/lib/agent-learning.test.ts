@@ -423,10 +423,14 @@ test("captures and learns market-specialist forecasts only after objective marke
       { specialist: "Especialista BTTS", group: "Ambas marcam", market: "BTTS — Sim", probability: 0.62 },
       { specialist: "Especialista de totais de golos", group: "Total de golos", market: "Under 2,5", probability: 0.32 },
       { specialist: "Especialista de cantos", group: "Cantos", market: "Over 8,5", probability: 0.7 },
+      { specialist: "Especialista de golos por equipa", group: "Golos por equipa", market: "Casa over 0,5", probability: 0.9 },
+      { specialist: "Especialista de golos por equipa", group: "Golos por equipa", market: "Casa over 1,5", probability: 0.75 },
+      { specialist: "Especialista de golos por equipa", group: "Golos por equipa", market: "Fora over 0,5", probability: 0.65 },
+      { specialist: "Especialista de golos por equipa", group: "Golos por equipa", market: "Fora over 1,5", probability: 0.25 },
     ],
   });
   assert.equal(captured.changed, true);
-  assert.equal(captured.records[0].specialistForecasts?.length, 4);
+  assert.equal(captured.records[0].specialistForecasts?.length, 8);
 
   const finished = makePreMatch("specialist-ledger", "2026-11-24T18:00:00Z", {
     phase: "post",
@@ -437,7 +441,7 @@ test("captures and learns market-specialist forecasts only after objective marke
   assert.equal(settled.settledCount, 1);
   assert.deepEqual(
     settled.records[0].specialistForecasts?.map((x) => x.outcome),
-    [true, true, false, null],
+    [true, true, false, null, true, true, true, false],
   );
 
   // The main 1X2 selection may be void, but objectively settled specialist

@@ -655,7 +655,16 @@ function resolvePreMatchSpecialistOutcome(
 ): boolean | null {
   const normalizedGroup = group.trim().toLowerCase();
   const label = market.trim().toLowerCase();
-  if (normalizedGroup === "total de golos" || normalizedGroup === "intervalo de golos" || normalizedGroup === "golos por equipa") {
+  if (normalizedGroup === "golos por equipa") {
+    const teamMarket = market.trim().match(/^(casa|fora)\s+(over|under)\s+(\d+(?:[.,]\d+)?)$/i);
+    if (!teamMarket) return null;
+    const line = Number(teamMarket[3].replace(",", "."));
+    if (!Number.isFinite(line) || line < 0 || line > 100) return null;
+    const goals = teamMarket[1].toLowerCase() === "casa" ? fh : fa;
+    if (goals === line) return null;
+    return teamMarket[2].toLowerCase() === "over" ? goals > line : goals < line;
+  }
+  if (normalizedGroup === "total de golos" || normalizedGroup === "intervalo de golos") {
     const threshold = parseSpecialistThreshold(market);
     if (!threshold) return null;
     const total = fh + fa;
