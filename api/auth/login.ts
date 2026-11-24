@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { createSessionToken, isAuthConfigured, passwordMatches, requireSameOrigin, SESSION_COOKIE, sessionCookieOptions } from "../_lib/auth.ts";
+import { createSessionToken, isAuthConfigured, passwordMatches, requireSameOrigin, SESSION_COOKIE, sessionCookieOptions } from "../../server/auth.ts";
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
