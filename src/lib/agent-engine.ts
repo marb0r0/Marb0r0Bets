@@ -1019,14 +1019,20 @@ export function runMatchAgents(
     const fullKelly = (candidate.probability * candidate.odds - 1) / b;
     const quarterKellyPct = Number(Math.max(0, Math.min(0.05, fullKelly * 0.25)).toFixed(4));
     const mathematicallyQualified = candidate.edge >= 0.03 && candidate.ev >= 0.02;
+    const candidateCode = candidate.key === "home" ? "1" : candidate.key === "draw" ? "X" : "2";
+    const candidateDegraded = Boolean(calibration?.degradedMarkets?.some((entry) => {
+      const trimmed = entry.trim();
+      return trimmed === candidateCode ||
+        (trimmed.includes(`(${candidateCode})`) && trimmed.toLowerCase().includes(match.league.toLowerCase()));
+    }));
     const actionable = mathematicallyQualified && confidenceEvidence && !marketGapWarning &&
-      !targetMarketDegraded && blockingFlags.length === 0;
+      !candidateDegraded && blockingFlags.length === 0;
     const reasons = [
       `Edge de ${(candidate.edge * 100).toFixed(1)} p.p. face à probabilidade de mercado sem margem.`,
       `EV ${(candidate.ev * 100).toFixed(1)}% à odd ${candidate.odds.toFixed(2)}; odd mínima para EV +2%: ${minimumOddsForTwoPctEv.toFixed(2)}.`,
       ...(!confidenceEvidence ? ["Qualidade/amostra ainda não permite transformar o valor matemático em entrada acionável."] : []),
       ...(marketGapWarning ? ["Divergência excessiva entre modelo e mercado: entrada bloqueada."] : []),
-      ...(targetMarketDegraded ? ["Calibração do mercado degradada: entrada bloqueada."] : []),
+      ...(candidateDegraded ? ["Calibração do mercado degradada: entrada bloqueada."] : []),
       ...(blockingFlags.length ? ["Existem bloqueios de qualidade de dados."] : []),
     ];
     return [{
