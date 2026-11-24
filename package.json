@@ -20,7 +20,8 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "recharts": "^3.10.1",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.15",
+    "@neondatabase/serverless": "^1.0.2"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
