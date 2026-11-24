@@ -47,7 +47,7 @@ export default function AccessGate({ status, onAuthenticated }: Props) {
           <>
             <div className="access-icon"><LockKeyhole size={22} /></div>
             <h1>Configuração necessária</h1>
-            <p className="access-muted">O acesso protegido ainda não está configurado no servidor. Define as variáveis de ambiente indicadas na documentação e volta a publicar a aplicação.</p>
+            <p className="access-muted">A autenticação ou a base de dados ainda não está configurada no servidor. Define as variáveis de ambiente indicadas na documentação e volta a publicar a aplicação.</p>
           </>
         ) : (
           <>
