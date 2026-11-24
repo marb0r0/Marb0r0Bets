@@ -5,6 +5,12 @@ export type HistoricalMatchResult = {
   away: string;
   homeGoals: number;
   awayGoals: number;
+  homeCorners?: number;
+  awayCorners?: number;
+  homeYellowCards?: number;
+  awayYellowCards?: number;
+  homeRedCards?: number;
+  awayRedCards?: number;
 };
 
 export type TeamStrengthFixture = {
