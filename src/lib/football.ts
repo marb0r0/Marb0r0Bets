@@ -147,6 +147,9 @@ export type LiveTelemetrySummary = {
   hasShotsOnTarget: boolean;
   hasTotalShots: boolean;
   hasCorners: boolean;
+  hasYellowCards: boolean;
+  hasRedCards: boolean;
+  hasFouls: boolean;
   hasPossession: boolean;
   hasLineups: boolean;
   hasTimeline: boolean;
@@ -154,6 +157,9 @@ export type LiveTelemetrySummary = {
   shotsOnTarget: { home: number; away: number } | null;
   totalShots: { home: number; away: number } | null;
   corners: { home: number; away: number } | null;
+  yellowCards: { home: number; away: number } | null;
+  redCards: { home: number; away: number } | null;
+  fouls: { home: number; away: number } | null;
   possession: { home: number; away: number } | null;
 };
 
@@ -228,6 +234,10 @@ export type LiveTelemetrySnapshot = {
   shotsOnTarget: { home: number; away: number } | null;
   totalShots: { home: number; away: number } | null;
   corners: { home: number; away: number } | null;
+  /** Optional for backwards compatibility with snapshots persisted before card telemetry. */
+  yellowCards?: { home: number; away: number } | null;
+  redCards?: { home: number; away: number } | null;
+  fouls?: { home: number; away: number } | null;
 };
 
 export type LiveRecentMomentum = {
@@ -290,8 +300,11 @@ export function extractLiveTelemetrySnapshot(
   const shotsOnTarget = liveStatPair(detail.statistics, /shots on target|shots on goal|remates enquadrados/i);
   const totalShots = liveStatPair(detail.statistics, /total shots|remates totais|\bshots\b/i);
   const corners = liveStatPair(detail.statistics, /corner|canto/i);
-  if (!liveXg && !shotsOnTarget && !totalShots && !corners) return null;
-  return { capturedAt, minute, liveXg, shotsOnTarget, totalShots, corners };
+  const yellowCards = liveStatPair(detail.statistics, /yellow cards?|cart[ãa]o(?:s)? amarelo/i);
+  const redCards = liveStatPair(detail.statistics, /red cards?|cart[ãa]o(?:s)? vermelho|expuls/i);
+  const fouls = liveStatPair(detail.statistics, /fouls?|faltas/i);
+  if (!liveXg && !shotsOnTarget && !totalShots && !corners && !yellowCards && !redCards && !fouls) return null;
+  return { capturedAt, minute, liveXg, shotsOnTarget, totalShots, corners, yellowCards, redCards, fouls };
 }
 function classifySubRole(position:string):"att"|"def"|"mid"{
   const pos=position.trim();
@@ -673,6 +686,9 @@ export function calculateLiveForecast(
       hasShotsOnTarget:Boolean(shotsOnTargetPair),
       hasTotalShots:Boolean(totalShotsPair),
       hasCorners:Boolean(corners),
+      hasYellowCards:Boolean(liveStatPair(statistics,/yellow cards?|cart[ãa]o(?:s)? amarelo/i)),
+      hasRedCards:Boolean(redStats),
+      hasFouls:Boolean(liveStatPair(statistics,/fouls?|faltas/i)),
       hasPossession:Boolean(possession),
       hasLineups,
       hasTimeline,
@@ -680,6 +696,9 @@ export function calculateLiveForecast(
       shotsOnTarget:shotsOnTargetPair,
       totalShots:totalShotsPair,
       corners,
+      yellowCards:liveStatPair(statistics,/yellow cards?|cart[ãa]o(?:s)? amarelo/i),
+      redCards:redStats,
+      fouls:liveStatPair(statistics,/fouls?|faltas/i),
       possession,
     },
     liveTrustScore,
