@@ -39,6 +39,7 @@ export type MarketSpecialistFinding = {
   status: "executed" | "blocked";
   calibration: "validada" | "degradada" | "provisória";
   calibrationObservations: number;
+  learnedWeight: number;
   note: string;
 };
 
@@ -491,22 +492,32 @@ function specialistFindings(
       )
       .map((x) => ({ name: x.name, probability: x.probability }));
     const status = forecastAvailable && markets.length > 0 ? "executed" : "blocked";
+    // Use this specialist's own settled forecasts for each exact market.
+    // The smallest market sample is the limiting sample; summing lines would
+    // count the same match several times and overstate calibration maturity.
     const marketStats = markets
-      .map((market) => learning?.leagueMarketBias[`${match.league}|${market.name}`])
-      .filter((stat): stat is NonNullable<AgentLearningState["leagueMarketBias"][string]> => Boolean(stat));
-    const calibrationObservations = marketStats.reduce((sum, stat) => sum + stat.resolved, 0);
+      .map((market) => learning?.marketSpecialistStats[
+        `pre:${match.league}:${group.specialist}:${market.name}`
+      ])
+      .filter((stat): stat is NonNullable<AgentLearningState["marketSpecialistStats"][string]> => Boolean(stat));
+    const calibrationObservations = marketStats.length === markets.length && marketStats.length > 0
+      ? Math.min(...marketStats.map((stat) => stat.resolved))
+      : 0;
     const hasMatureCalibration = calibrationObservations >= 20;
     const calibration: MarketSpecialistFinding["calibration"] =
-      hasMatureCalibration && marketStats.some((stat) => stat.status === "sobreconfiante")
+      hasMatureCalibration && marketStats.some((stat) => stat.status === "degradada")
         ? "degradada"
         : hasMatureCalibration
           ? "validada"
           : "provisória";
+    const learnedWeight = hasMatureCalibration
+      ? Number((marketStats.reduce((sum, stat) => sum + stat.learnedWeight, 0) / marketStats.length).toFixed(3))
+      : 1;
     const calibrationNote = calibration === "degradada"
-      ? ` Atenção: calibração histórica fraca em ${calibrationObservations} resultados; reduzir confiança.`
+      ? ` Atenção: histórico próprio fraco em ${calibrationObservations} previsões por mercado; peso diagnóstico ${learnedWeight.toFixed(3)}.`
       : calibration === "validada"
-        ? ` Calibração histórica disponível (${calibrationObservations} resultados).`
-        : ` Calibração ainda provisória (${calibrationObservations}/20 observações agregadas).`;
+        ? ` Histórico próprio validado (${calibrationObservations} previsões por mercado; peso diagnóstico ${learnedWeight.toFixed(3)}).`
+        : ` Calibração própria provisória (${calibrationObservations}/20 previsões por mercado); peso neutro.`;
     return {
       specialist: group.specialist,
       group: group.groups.join(" / "),
@@ -514,6 +525,7 @@ function specialistFindings(
       status,
       calibration,
       calibrationObservations,
+      learnedWeight,
       note:
         (status === "executed"
           ? "Probabilidades calculadas pelo modelo comum Poisson/Dixon–Coles e validadas quanto a coerência estrutural."

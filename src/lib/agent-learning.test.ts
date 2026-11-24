@@ -360,6 +360,53 @@ test("does not attribute agent skill from unrelated non-1X2 market settlements",
 });
 
 
+test("uses each specialist's own market sample for calibration instead of league-wide market bias", () => {
+  const history: DailyAgentPredictionRecord[] = Array.from({ length: 20 }, (_, i) => ({
+    id: `pre:specialist-calibration-${i}`,
+    date: "2026-11-20",
+    phase: "pre",
+    matchId: `specialist-calibration-${i}`,
+    match: `Casa ${i} vs Fora ${i}`,
+    league: "Liga Teste",
+    leagueId: "test.1",
+    kickoff: "2026-11-20T18:00:00Z",
+    capturedAt: "2026-11-20T12:00:00Z",
+    market: "1",
+    selection: "Vitória casa",
+    category: "Resultado 1X2",
+    probability: 0.8,
+    action: "observar",
+    reliabilityScore: 70,
+    votes: [],
+    status: i < 4 ? "won" : "lost",
+    specialistForecasts: [{
+      specialist: "Especialista 1X2 e dupla hipótese",
+      group: "Resultado / Dupla hipótese",
+      market: "1",
+      probability: 0.8,
+      outcome: i < 4,
+    }],
+  }));
+  const state = recomputeAgentLearningState(history, []);
+  const match = makePreMatch("specialist-calibration-next", "2099-05-01T18:00:00Z", {
+    league: "Liga Teste",
+    historicalMatches: 32,
+  });
+  const report = runMatchAgents(
+    { ...match, consensus: computeMarketConsensus(match) },
+    null,
+    null,
+    { learningState: state },
+  );
+  const specialist = report.marketSpecialists.find(
+    (item) => item.specialist === "Especialista 1X2 e dupla hipótese",
+  )!;
+  assert.equal(specialist.calibrationObservations, 20);
+  assert.equal(specialist.calibration, "degradada");
+  assert.ok(specialist.learnedWeight < 1);
+  assert.match(specialist.note, /histórico próprio fraco/);
+});
+
 test("captures and learns market-specialist forecasts only after objective market settlement", () => {
   const pre = makePreMatch("specialist-ledger", "2026-11-24T18:00:00Z");
   const captured = upsertPreMatchAgentPrediction([], {
