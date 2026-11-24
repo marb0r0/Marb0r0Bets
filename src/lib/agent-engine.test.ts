@@ -9,6 +9,7 @@ import {
 import { computeMarketConsensus } from "./football.ts";
 import { decorrelateAgentVotes } from "./evolution-agents.ts";
 import { superviseForecast } from "./supervisor.ts";
+import { emptyAgentLearningState } from "./agent-learning.ts";
 const base={id:"1",league:"Liga",leagueId:"por.1",home:"Casa",away:"Fora",kickoff:"2099-01-01T18:00:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,formHome:"WWWDW",formAway:"WDDWL",model:{home:.8,draw:.1,away:.1,over25:.6,btts:.4},modelRaw:{home:.8,draw:.1,away:.1},markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.2,group:"Dupla hipótese"}],homeXg:2,awayXg:.5,odds:{home:1.5,draw:5,away:7},book:"Book",modelSource:"historical-strength",historicalMatches:30,historicalHomeMatches:15,historicalAwayMatches:15};
 const withMarketConsensus=(match:any)=>({...match,consensus:computeMarketConsensus(match)});
 test("form-only forecasts never receive moderate confidence",()=>{const report=runMatchAgents(withMarketConsensus({...base,modelSource:"recent-form",historicalMatches:0}));assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"baixa");assert.ok(report.dataQuality.some(reason=>reason.includes("Confiança limitada")));});
@@ -383,3 +384,35 @@ test("live recent-window momentum, context integration, degraded penalty, and gl
 
 
 
+
+
+test("market specialists expose historical calibration maturity and coordinator explains disagreement",()=>{
+  const learning=emptyAgentLearningState();
+  learning.leagueMarketBias["Liga|1"]={
+    key:"Liga|1",league:"Liga",market:"1",resolved:24,wins:10,
+    actualHitRate:0.4167,expectedHitRate:0.68,calibrationGapPp:-26.3,
+    brier:0.29,probMultiplier:0.9,status:"sobreconfiante"
+  };
+  const report=runMatchAgents(withMarketConsensus(base),null,null,{learningState:learning});
+  const resultSpecialist=report.marketSpecialists.find(x=>x.specialist==="Especialista 1X2 e dupla hipótese");
+  assert.ok(resultSpecialist);
+  assert.equal(resultSpecialist.calibration,"degradada");
+  assert.equal(resultSpecialist.calibrationObservations,24);
+  assert.ok(resultSpecialist.note.includes("reduzir confiança"));
+  assert.ok(["consenso","divergência","insuficiente"].includes(report.coordinator.status));
+  assert.ok(["prosseguir","observar","abster"].includes(report.coordinator.action));
+  assert.ok(report.coordinator.reasons.length>0);
+});
+
+test("market specialist calibration remains provisional below 20 settled observations",()=>{
+  const learning=emptyAgentLearningState();
+  learning.leagueMarketBias["Liga|1"]={
+    key:"Liga|1",league:"Liga",market:"1",resolved:19,wins:12,
+    actualHitRate:0.6316,expectedHitRate:0.6,calibrationGapPp:3.2,
+    brier:0.21,probMultiplier:1,status:"normal"
+  };
+  const report=runMatchAgents(withMarketConsensus(base),null,null,{learningState:learning});
+  const specialist=report.marketSpecialists.find(x=>x.specialist==="Especialista 1X2 e dupla hipótese");
+  assert.equal(specialist?.calibration,"provisória");
+  assert.equal(specialist?.calibrationObservations,19);
+});
