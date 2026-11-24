@@ -675,6 +675,29 @@ function resolvePreMatchSpecialistOutcome(
     if (/^(btts\s*[—-]\s*sim|ambas marcam\s*[—-]\s*sim)$/.test(label)) return fh > 0 && fa > 0;
     if (/^(btts\s*[—-]\s*não|btts\s*[—-]\s*nao|ambas marcam\s*[—-]\s*não|ambas marcam\s*[—-]\s*nao)$/.test(label)) return fh === 0 || fa === 0;
   }
+  if (normalizedGroup === "baliza inviolada" || normalizedGroup === "vence a zero") {
+    const cleanSheet = label.match(/^(casa|fora|home|away)\s*(?:[—-]\s*)?(?:baliza inviolada\s*)?(sim|não|nao|yes|no)$/i);
+    const winToNil = label.match(/^(casa|fora|home|away)\s*(?:vence a zero\s*)?(?:[—-]\s*)?(sim|não|nao|yes|no)$/i);
+    const match = normalizedGroup === "baliza inviolada" ? cleanSheet : winToNil;
+    if (!match) return null;
+    const isHome = /^(casa|home)$/i.test(match[1]);
+    const yes = /^(sim|yes)$/i.test(match[2]);
+    const achieved = normalizedGroup === "baliza inviolada"
+      ? (isHome ? fa === 0 : fh === 0)
+      : (isHome ? fh > fa && fa === 0 : fa > fh && fh === 0);
+    return yes ? achieved : !achieved;
+  }
+  if (normalizedGroup === "handicap europeu") {
+    const handicap = label.match(/^(1|x|2|casa|empate|fora)\s*\(\s*([+-]?\d+(?:[.,]\d+)?)\s*\)$/i);
+    if (!handicap) return null;
+    const line = Number(handicap[2].replace(",", "."));
+    if (!Number.isFinite(line) || Math.abs(line) > 20) return null;
+    const adjustedHome = fh + line;
+    const result = adjustedHome > fa ? "1" : adjustedHome === fa ? "x" : "2";
+    const selection = /^(1|casa)$/i.test(handicap[1]) ? "1"
+      : /^(x|empate)$/i.test(handicap[1]) ? "x" : "2";
+    return result === selection;
+  }
   return null;
 }
 
