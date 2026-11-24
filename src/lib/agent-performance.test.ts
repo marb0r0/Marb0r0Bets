@@ -10,3 +10,13 @@ test("handles zero and one probabilities without infinite log loss",()=>{const r
 
 test("calculates flat-stake ROI only from selected picks with captured odds",()=>{const records=Array.from({length:30},(_,i)=>({markets:{"1":{probability:.8,outcome:i<20,odds:i===29?undefined:2}}}));const rows=calculateAgentScorecards(records);const aggressive=rows.find(x=>x.stance==="agressivo")!;assert.equal(aggressive.observations,30);assert.equal(aggressive.pricedObservations,29);assert.equal(aggressive.roiEligible,true);assert.ok(aggressive.roi!==null);assert.equal(aggressive.averageOdds,2);assert.ok(Math.abs(aggressive.roi!-(11/29))<1e-10);});
 test("does not invent ROI when historical odds are absent",()=>{const rows=calculateAgentScorecards(Array.from({length:30},()=>({markets:{"1":{probability:.9,outcome:true}}})));assert.ok(rows.every(x=>x.pricedObservations===0&&x.roi===null&&!x.roiEligible));});
+
+test("historical validation requires the Wilson lower bound to beat the market baseline",()=>{
+ const records=[
+  ...Array.from({length:20},(_,i)=>({markets:{"Over 2.5":{probability:.8,outcome:i<12}}})),
+  ...Array.from({length:20},()=>({markets:{"Over 2.5":{probability:.4,outcome:true}}}))
+ ];
+ const aggressive=calculateAgentScorecards(records).find(x=>x.stance==="agressivo")!;
+ assert.equal(aggressive.baselineRate,.8);
+ assert.equal(aggressive.status,"em avaliação");
+});
