@@ -626,14 +626,6 @@ export function settleAgentAuditLedger(
   return settledCount > 0 ? { records: next, settledCount } : { records: current, settledCount: 0 };
 }
 
-function marketMatchesSide(market: string): "1" | "X" | "2" | null {
-  const m = market.trim();
-  if (m === "1" || m === "X" || m === "2") return m;
-  if (m === "Casa -1") return "1";
-  if (m === "Fora -1") return "2";
-  return null;
-}
-
 export function recomputeAgentLearningState(
   auditRecords: DailyAgentPredictionRecord[],
   forecastRecords: ForecastRecord[] = [],
@@ -686,7 +678,6 @@ export function recomputeAgentLearningState(
   for (const rec of settled) {
     const pickWon = rec.status === "won";
     const pickOutcome: 0 | 1 = pickWon ? 1 : 0;
-    const targetSide = rec.phase === "pre" ? rec.market : marketMatchesSide(rec.market);
 
     // 1. League × Market tracking
     const lmKey = `${rec.league}|${rec.market}`;
@@ -722,20 +713,14 @@ export function recomputeAgentLearningState(
     }
 
     // 3. Individual agent & family attribution
+    // Agent votes currently encode only 1X2 directions. Do not infer their skill
+    // from unrelated markets (O/U, BTTS, double chance, handicaps, etc.): a winning
+    // market pick is not evidence that an agent's 1X2 vote was correct.
+    if (rec.market !== "1" && rec.market !== "X" && rec.market !== "2") continue;
+    if (!rec.actualOutcome) continue;
     for (const v of rec.votes) {
       if (v.status !== "executed" || v.vote === "neutro") continue;
-      let agentHit: number | null = null;
-      if (rec.actualOutcome && (rec.phase === "pre" || targetSide !== null)) {
-        // Objective ground-truth attribution against final 1X2 outcome
-        agentHit = v.vote === rec.actualOutcome ? 1 : 0;
-      } else {
-        // Non-1X2 live markets (e.g. Over/BTTS/NextGoal): reward consensus-side alignment when pick won,
-        // or mild penalty if aligned with losing pick without red card anomaly
-        const alignedWithPick = targetSide ? v.vote === targetSide : true;
-        if (pickWon && alignedWithPick) agentHit = 1;
-        else if (!pickWon && alignedWithPick && rec.rootCause !== "disciplina_cartao") agentHit = 0;
-      }
-      if (agentHit === null) continue;
+      const agentHit: 0 | 1 = v.vote === rec.actualOutcome ? 1 : 0;
 
       const conf = clamp(Number.isFinite(v.confidence) ? v.confidence : 0.6, 0.35, 0.96);
       const brier = (conf - agentHit) ** 2;
