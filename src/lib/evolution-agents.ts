@@ -1338,36 +1338,52 @@ export function dieboldMarianoTest(
 /* ── #73 Standings Motivation, #74 Derby/Rivalry, #77 Two-Leg, #79 Shrinkage, #80 24m H2H */
 
 export function evaluateStandingsMotivation(
-  standings: MatchAgentContext["standings"] | null | undefined
+  standings: (NonNullable<MatchAgentContext["standings"]> & {
+    leagueSize?: number | null;
+    homeObjectiveRank?: number | null;
+    awayObjectiveRank?: number | null;
+  }) | null | undefined
 ): {
   status: "executed" | "waiting";
   vote: "1" | "X" | "2" | "neutro";
   confidence: number;
   note: string;
 } {
+  const waiting = (note: string) => ({
+    status: "waiting" as const,
+    vote: "neutro" as const,
+    confidence: 0,
+    note,
+  });
   if (!standings || standings.homeRank === null || standings.awayRank === null) {
-    return {
-      status: "waiting",
-      vote: "neutro",
-      confidence: 0,
-      note: "Aguardar tabela classificativa para avaliar pressão de objetivos.",
-    };
+    return waiting("Aguardar tabela classificativa para avaliar pressão de objetivos.");
   }
-  const late = (standings.homePlayed ?? 0) >= 24 || (standings.awayPlayed ?? 0) >= 24;
-  const homeZone = standings.homeRank <= 6 || standings.homeRank >= 15;
-  const awayZone = standings.awayRank <= 6 || standings.awayRank >= 15;
-  let vote: "1" | "X" | "2" | "neutro" = "neutro";
-  if (homeZone && !awayZone) vote = "1";
-  else if (awayZone && !homeZone) vote = "2";
-  else if (homeZone && awayZone) vote = "neutro";
+
+  // Absolute ranks (e.g. top 6 / bottom 6) are not portable across leagues.
+  // Require explicit league size and each team's target position before voting.
+  const { leagueSize, homeObjectiveRank, awayObjectiveRank } = standings;
+  if (!Number.isInteger(leagueSize) || (leagueSize ?? 0) < 2
+    || !Number.isInteger(homeObjectiveRank) || !Number.isInteger(awayObjectiveRank)
+    || (homeObjectiveRank ?? 0) < 1 || (homeObjectiveRank ?? 0) > (leagueSize ?? 0)
+    || (awayObjectiveRank ?? 0) < 1 || (awayObjectiveRank ?? 0) > (leagueSize ?? 0)
+    || standings.homeRank < 1 || standings.homeRank > (leagueSize ?? 0)
+    || standings.awayRank < 1 || standings.awayRank > (leagueSize ?? 0)) {
+    return waiting("Pressão competitiva não inferida: faltam dimensão da liga e objetivos de classificação explícitos.");
+  }
+
+  const homeZone = Math.abs(standings.homeRank - homeObjectiveRank!) <= 2;
+  const awayZone = Math.abs(standings.awayRank - awayObjectiveRank!) <= 2;
+  const vote: "1" | "X" | "2" | "neutro" =
+    homeZone && !awayZone ? "1" : awayZone && !homeZone ? "2" : "neutro";
+  const played = Math.min(standings.homePlayed ?? 0, standings.awayPlayed ?? 0);
+  const matchesPerTeam = (leagueSize! - 1) * 2;
+  const late = played >= matchesPerTeam * 0.75;
 
   return {
     status: "executed",
     vote,
-    confidence: late && vote !== "neutro" ? 0.62 : 0.5,
-    note: late
-      ? `Reta final (${standings.homePlayed ?? "?"}j): #${standings.homeRank} vs #${standings.awayRank} — pressão competitiva ${homeZone ? "casa alta" : "casa moderada"} / ${awayZone ? "fora alta" : "fora moderada"}.`
-      : `Fase intermédia da época (#${standings.homeRank} vs #${standings.awayRank}).`,
+    confidence: vote === "neutro" ? 0.5 : late ? 0.58 : 0.54,
+    note: `Objetivos explícitos (#${homeObjectiveRank} casa / #${awayObjectiveRank} fora), classificação #${standings.homeRank} vs #${standings.awayRank}; ${late ? "fase final" : "fase regular"}.`,
   };
 }
 
