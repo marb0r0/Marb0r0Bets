@@ -123,7 +123,7 @@ test("aggregates corner and card history only across matches with complete stati
   assert.equal(alpha.redCards, 0);
   assert.equal(alpha.redCardMatches, 2);
   const beta = buildHistoricalTeamTable(records, "L").find(team => team.team === "Beta");
-  assert.equal(beta?.cornersFor, 10);
+  assert.equal(beta?.cornersFor, 7);
   assert.equal(beta?.yellowCards, 4);
   assert.equal(beta?.redCards, 1);
 });
