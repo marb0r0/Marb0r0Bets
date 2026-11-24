@@ -4,7 +4,9 @@ import {
   AGENT_COUNT,
   AGENT_PHASES,
   AGENT_REGISTRY,
+  RUNTIME_AGENT_REGISTRY,
   auditAgentCatalog,
+  auditRuntimeAgents,
   agentsForPhase,
 } from "./agents.ts";
 
@@ -30,4 +32,14 @@ test("catalogued capabilities are not misrepresented as independently implemente
   const audit = auditAgentCatalog();
   assert.deepEqual(audit.statusCounts, { catalogued: 120 });
   assert.ok(AGENT_REGISTRY.every((agent) => agent.status === "catalogued"));
+});
+
+test("runtime inventory separates 21 pre-match votes from eight live votes", () => {
+  const audit = auditRuntimeAgents();
+  assert.equal(audit.total, 29);
+  assert.equal(audit.pregame, 21);
+  assert.equal(audit.live, 8);
+  assert.deepEqual(audit.duplicateIds, []);
+  assert.equal(audit.conditionalExecution, true);
+  assert.equal(new Set(RUNTIME_AGENT_REGISTRY.map((agent) => agent.id)).size, 29);
 });
