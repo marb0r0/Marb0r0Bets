@@ -656,7 +656,7 @@ function resolvePreMatchSpecialistOutcome(
   const normalizedGroup = group.trim().toLowerCase();
   const label = market.trim().toLowerCase();
   if (normalizedGroup === "golos por equipa") {
-    const teamMarket = market.trim().match(/^(casa|fora)\\s+(over|under)\\s+(\\d+(?:[.,]\\d+)?)$/i);
+    const teamMarket = market.trim().match(/^(casa|fora)\s+(over|under)\s+(\d+(?:[.,]\d+)?)$/i);
     if (!teamMarket) return null;
     const line = Number(teamMarket[3].replace(",", "."));
     if (!Number.isFinite(line) || line < 0 || line > 100) return null;
