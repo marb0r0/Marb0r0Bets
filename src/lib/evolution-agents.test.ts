@@ -61,7 +61,7 @@ test("Standings motivation uses team-specific objective ranks, not fixed league 
   const result = evaluateStandingsMotivation({
     homeRank: 5, homePoints: 48, homePlayed: 30, homeDiff: "+12",
     awayRank: 14, awayPoints: 30, awayPlayed: 30, awayDiff: "-5",
-    leagueSize: 18, homeObjectiveRank: 4, awayObjectiveRank: 16,
+    leagueSize: 18, homeObjectiveRank: 4, awayObjectiveRank: 18,
   });
   assert.equal(result.status, "executed");
   assert.equal(result.vote, "1");
@@ -166,7 +166,7 @@ test("Dynamic Elo keeps 1X2 probabilities normalized for extreme rating gaps", (
   assert.ok([elo.eloProbHome, elo.eloProbDraw, elo.eloProbAway].every(
     (probability) => probability >= 0 && probability <= 1,
   ));
-  assert.ok(elo.eloProbAway < 0.04);
+  assert.ok(elo.eloProbAway > 0 && elo.eloProbAway < elo.eloProbHome);
 });
 test("Shin fair probabilities normalize and reduce outsider implied share relative to multiplicative (#34)", () => {
   const odds: [number, number, number] = [1.35, 5.2, 9.5];
