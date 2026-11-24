@@ -1019,7 +1019,8 @@ export function runMatchAgents(
     const fullKelly = (candidate.probability * candidate.odds - 1) / b;
     const quarterKellyPct = Number(Math.max(0, Math.min(0.05, fullKelly * 0.25)).toFixed(4));
     const mathematicallyQualified = candidate.edge >= 0.03 && candidate.ev >= 0.02;
-    const candidateCode = candidate.key === "home" ? "1" : candidate.key === "draw" ? "X" : "2";
+    const outcome: ValueBetCandidate["outcome"] = candidate.key === "home" ? "1" : candidate.key === "draw" ? "X" : "2";
+    const candidateCode = outcome;
     const candidateDegraded = Boolean(calibration?.degradedMarkets?.some((entry) => {
       const trimmed = entry.trim();
       return trimmed === candidateCode ||
@@ -1036,7 +1037,7 @@ export function runMatchAgents(
       ...(blockingFlags.length ? ["Existem bloqueios de qualidade de dados."] : []),
     ];
     return [{
-      outcome: candidate.key === "home" ? "1" : candidate.key === "draw" ? "X" : "2",
+      outcome,
       selection: candidate.label,
       modelProbability: candidate.probability,
       marketProbability,
