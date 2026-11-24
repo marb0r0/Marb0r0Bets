@@ -5,6 +5,7 @@ import {
   bayesianKellyStake,
   compareZipVsDixonColes,
   computeDynamicLeagueElo,
+  computeBenchDepthScore,
   computeH2HHistory,
   computeOptimalTimingByLeague,
   computeRestAndCongestion,
@@ -51,6 +52,38 @@ test("ZIP matrix normalizes to 1 and raises 0-0 frequency over Dixon-Coles (#3)"
   const cmp = compareZipVsDixonColes(dc, zip);
   assert.ok(cmp.zeroZeroDeltaPp > 0);
   assert.ok(Math.abs(cmp.zipHome + cmp.zipDraw + cmp.zipAway - 1) < 1e-4);
+});
+
+test("Bench depth waits for both published substitute lists (#19)", () => {
+  const oneSideOnly: MatchDetail["lineups"] = {
+    home: { team: "Casa", formation: null, starters: [], substitutes: [] },
+    away: null,
+  };
+  const partial = computeBenchDepthScore(oneSideOnly);
+  assert.equal(partial.status, "waiting");
+  assert.equal(partial.edgeSide, "neutro");
+
+  const bothPublished: MatchDetail["lineups"] = {
+    home: { team: "Casa", formation: null, starters: [], substitutes: [] },
+    away: { team: "Fora", formation: null, starters: [], substitutes: [] },
+  };
+  const emptyButPublished = computeBenchDepthScore(bothPublished);
+  assert.equal(emptyButPublished.status, "executed");
+  assert.equal(emptyButPublished.homeDepth, 0);
+  assert.equal(emptyButPublished.awayDepth, 0);
+  assert.equal(emptyButPublished.edgeSide, "neutro");
+
+  const populated: MatchDetail["lineups"] = {
+    home: { team: "Casa", formation: null, starters: [], substitutes: [
+      { id: "s1", name: "Avançado", jersey: "9", position: "F", starter: false, yellowCard: false, redCard: false, subbedIn: false, subbedOut: false, goals: 0 },
+    ] },
+    away: { team: "Fora", formation: null, starters: [], substitutes: [] },
+  };
+  const scored = computeBenchDepthScore(populated);
+  assert.equal(scored.status, "executed");
+  assert.equal(scored.homeDepth, 13);
+  assert.equal(scored.awayDepth, 0);
+  assert.equal(scored.edgeSide, "1");
 });
 
 test("Weibull count matrix normalizes cleanly across shapes (#4)", () => {
@@ -319,4 +352,8 @@ test("runMatchAgents integrates all 21 council agents cleanly without circular i
   assert.ok(estimateZeroInflationProb([], "por.1", match.kickoff) >= 0);
   const direct = runEvolutionAgentsForMatch(match, null, { historicalResults: [] });
   assert.equal(direct.evolutionAgents.length, 9);
+  const zipVote = direct.evolutionAgents.find((agent) => agent.id === "evo-zip-weibull");
+  assert.ok(zipVote);
+  assert.equal(zipVote.agent, "ZIP (Weibull em diagnóstico)");
+  assert.match(zipVote.reason, /Weibull.*não influenciam este voto/);
 });
