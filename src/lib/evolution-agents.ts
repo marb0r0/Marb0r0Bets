@@ -603,9 +603,12 @@ export function computeBenchDepthScore(
   edgeSide: "1" | "2" | "neutro";
   note: string;
 } {
-  const homeBenchPublished = Array.isArray(lineups?.home?.substitutes);
-  const awayBenchPublished = Array.isArray(lineups?.away?.substitutes);
-  if (!homeBenchPublished || !awayBenchPublished) {
+  if (
+    !lineups?.home ||
+    !lineups.away ||
+    !Array.isArray(lineups.home.substitutes) ||
+    !Array.isArray(lineups.away.substitutes)
+  ) {
     return {
       status: "waiting",
       homeDepth: 0,
@@ -614,8 +617,8 @@ export function computeBenchDepthScore(
       note: "A comparação do banco aguarda listas de suplentes publicadas para ambas as equipas.",
     };
   }
-  const hSubs = lineups.home!.substitutes;
-  const aSubs = lineups.away!.substitutes;
+  const hSubs = lineups.home.substitutes;
+  const aSubs = lineups.away.substitutes;
   const scoreBench = (subs: typeof hSubs) => {
     if (!subs.length) return 0;
     const attackers = subs.filter((p) => /^(F|FW|ST|CF|LW|RW|AM|MF|M)/i.test(p.position)).length;
