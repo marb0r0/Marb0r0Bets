@@ -68,6 +68,7 @@ import { autoSettleTipsFromMatches } from "./lib/auto-settle";
 import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects";
 import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import BetPerformance from "./components/BetPerformance";
+import AccessGate from "./components/AccessGate";
 import { BetSlipDrawer, BetSlipPanel } from "./components/BetSlipPanel";
 import DecisionScannerConnected from "./components/DecisionScannerConnected";
 import IntelligenceHub, { type HubTab } from "./components/IntelligenceHub";
@@ -145,6 +146,7 @@ function readForecasts(): ForecastRecord[] {
 
 export default function App() {
   const [page, setPage] = useState<Page>("Visão geral");
+  const [authState, setAuthState] = useState<"checking" | "locked" | "unconfigured" | "authenticated">("checking");
   const [intelligenceTab, setIntelligenceTab] = useState<HubTab>("decisions");
   const [scannerTab, setScannerTab] = useState<"scanner" | "simulator">("scanner");
   const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
@@ -202,6 +204,24 @@ export default function App() {
   const [inspectedMatchId, setInspectedMatchId] = useState<string | null>(null);
   const [closingLines, setClosingLines] = useState<Record<string, ClosingLineItem>>({});
   const syncTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/auth/session", { cache: "no-store" }).then(async (response) => {
+      const data = await response.json().catch(() => ({}));
+      if (!active) return;
+      setAuthState(response.ok && data.authenticated ? "authenticated" : response.status === 503 ? "unconfigured" : "locked");
+    }).catch(() => { if (active) setAuthState("unconfigured"); });
+    return () => { active = false; };
+  }, []);
+
+  const signOut = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      setAuthState("locked");
+    }
+  };
 
   const scheduleServerPush = () => {
     if (typeof window === "undefined") return;
@@ -938,6 +958,10 @@ export default function App() {
     ? matches.find((m) => m.id === inspectedMatchId) ?? null
     : null;
 
+  if (authState !== "authenticated") {
+    return <AccessGate status={authState} onAuthenticated={() => setAuthState("authenticated")} />;
+  }
+
   return (
     <div className="app-shell">
       <OfflineIndicator />
@@ -1081,6 +1105,9 @@ export default function App() {
 
             <NotificationToggle />
             <PWAInstallButton />
+            <button type="button" className="icon-square-btn" onClick={() => void signOut()} title="Terminar sessão" aria-label="Terminar sessão">
+              <X size={16} />
+            </button>
 
             <button
               type="button"
