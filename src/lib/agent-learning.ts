@@ -183,6 +183,22 @@ export type DailyAgentReport = {
   pendingItems: DailyAgentPredictionRecord[];
 };
 
+function isValidSpecialistForecast(item: AgentMarketForecastSnapshot): boolean {
+  return Boolean(
+    item &&
+      typeof item.specialist === "string" &&
+      item.specialist.trim().length > 0 &&
+      typeof item.group === "string" &&
+      item.group.trim().length > 0 &&
+      typeof item.market === "string" &&
+      item.market.trim().length > 0 &&
+      typeof item.probability === "number" &&
+      Number.isFinite(item.probability) &&
+      item.probability >= 0 &&
+      item.probability <= 1
+  );
+}
+
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
 export function toLisbonDateKey(isoOrDate: string | Date): string {
@@ -378,9 +394,7 @@ export function upsertPreMatchAgentPrediction(
     action: input.action,
     reliabilityScore: Math.round(input.reliabilityScore),
     votes: input.votes,
-    specialistForecasts: (input.specialistForecasts ?? []).filter(
-      (item) => Number.isFinite(item.probability) && item.probability >= 0 && item.probability <= 1
-    ),
+    specialistForecasts: (input.specialistForecasts ?? []).filter(isValidSpecialistForecast),
     contextFlags: input.contextFlags,
     status: "pending",
   };
@@ -986,7 +1000,7 @@ export function recomputeAgentLearningState(
   const specialistAcc = new Map<string, SpecialistAcc>();
   for (const rec of settled) {
     for (const forecast of rec.specialistForecasts ?? []) {
-      if (typeof forecast.outcome !== "boolean") continue;
+      if (!isValidSpecialistForecast(forecast) || typeof forecast.outcome !== "boolean") continue;
       const key = `${rec.phase}:${rec.league}:${forecast.specialist}:${forecast.market}`;
       const acc = specialistAcc.get(key) ?? {
         specialist: forecast.specialist,
