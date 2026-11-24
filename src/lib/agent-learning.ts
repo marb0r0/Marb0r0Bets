@@ -583,7 +583,7 @@ const SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS = new Set([
 ]);
 
 function parseSpecialistThreshold(market: string): { direction: "over" | "under"; line: number } | null {
-  const match = market.trim().match(/^(over|under|mais de|menos de)\\s+(\\d+(?:[.,]\\d+)?)$/i);
+  const match = market.trim().match(/^(over|under|mais de|menos de)\s+(\d+(?:[.,]\d+)?)$/i);
   if (!match) return null;
   const line = Number(match[2].replace(",", "."));
   if (!Number.isFinite(line) || line < 0 || line > 100) return null;
@@ -601,7 +601,7 @@ function readFinalStatisticPair(
     accepted.has(item.name.toLowerCase().replace(/[^a-z0-9]/g, "")),
   );
   if (!statistic) return null;
-  const parseCount = (value: string) => /^\\d+$/.test(value.trim()) ? Number(value.trim()) : null;
+  const parseCount = (value: string) => /^\d+$/.test(value.trim()) ? Number(value.trim()) : null;
   const home = parseCount(statistic.home);
   const away = parseCount(statistic.away);
   if (home === null || away === null || !Number.isSafeInteger(home) || !Number.isSafeInteger(away)) return null;
