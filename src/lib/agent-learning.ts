@@ -687,6 +687,19 @@ function resolvePreMatchSpecialistOutcome(
       : (isHome ? fh > fa && fa === 0 : fa > fh && fh === 0);
     return yes ? achieved : !achieved;
   }
+  if (normalizedGroup === "handicap asiático" || normalizedGroup === "asian handicap") {
+    const handicap = label.match(/^(casa|fora|home|away)\s*\(\s*([+-]?\d+(?:[.,]\d+)?)\s*\)$/i);
+    if (!handicap) return null;
+    const line = Number(handicap[2].replace(",", "."));
+    if (!Number.isFinite(line) || Math.abs(line) > 20) return null;
+    // Quarter-goal lines split the stake and need half-win/half-loss settlement,
+    // which this boolean outcome model cannot represent safely.
+    if (Math.abs(line * 4 - Math.round(line * 4)) > 1e-9 || Math.abs(line * 2 - Math.round(line * 2)) > 1e-9) return null;
+    const adjustedHome = fh + ( /^(casa|home)$/i.test(handicap[1]) ? line : -line );
+    if (adjustedHome === fa) return null; // Asian push: stake returned, not a win or loss.
+    const isHome = /^(casa|home)$/i.test(handicap[1]);
+    return isHome ? adjustedHome > fa : adjustedHome < fa;
+  }
   if (normalizedGroup === "handicap europeu") {
     const handicap = label.match(/^(1|x|2|casa|empate|fora)\s*\(\s*([+-]?\d+(?:[.,]\d+)?)\s*\)$/i);
     if (!handicap) return null;
