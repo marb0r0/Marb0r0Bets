@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  BrainCircuit,
   ChevronDown,
   Database,
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
   Trophy,
 } from "lucide-react";
 import {
+  evaluateMultiSportEvent,
   loadMultiSportBoard,
   loadMultiSportEventSummary,
   loadMultiSportStandings,
@@ -61,12 +64,20 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
   const [ledgerSummary, setLedgerSummary] = useState<MultiSportLedgerSummary[]>([]);
   const [ledgerSync, setLedgerSync] = useState<"idle" | "saved" | "local">("idle");
 
-  // Standings state
+  // Standings & enrichment state
   const [standingsLeagueIdx, setStandingsLeagueIdx] = useState(0);
   const [standings, setStandings] = useState<MultiSportStandings | null>(null);
   const [standingsLoading, setStandingsLoading] = useState(false);
+  const [leagueStandingsMap, setLeagueStandingsMap] = useState<
+    Record<string, MultiSportStandings>
+  >({});
+  const [summariesMap, setSummariesMap] = useState<
+    Record<string, MultiSportEventSummary>
+  >({});
 
   const requestSeqRef = useRef(0);
+  const enrichedStandingsKeyRef = useRef<Set<string>>(new Set());
+  const autoEnrichedEventIdsRef = useRef<Set<string>>(new Set());
 
   const refresh = async (force = false) => {
     const seq = ++requestSeqRef.current;
@@ -88,16 +99,116 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
     void refresh();
   }, [dateOffset]);
 
+  // Preload official league standings for active sports on the board so expected margins & spreads run automatically
   useEffect(() => {
-    if (!board || typeof window === "undefined") return;
+    const evList = board?.events ?? [];
+    if (!evList.length) return;
+    const needed = MULTI_SPORT_STANDINGS_LEAGUES.filter((cfg) => {
+      const key = `${cfg.espnSport}:${cfg.slug}`;
+      if (enrichedStandingsKeyRef.current.has(key)) return false;
+      return evList.some(
+        (e) => e.espnSport === cfg.espnSport && e.espnSlug === cfg.slug
+      );
+    });
+    if (!needed.length) return;
+    let active = true;
+    for (const cfg of needed) {
+      enrichedStandingsKeyRef.current.add(`${cfg.espnSport}:${cfg.slug}`);
+    }
+    void Promise.all(
+      needed.map(async (cfg) => {
+        const res = await loadMultiSportStandings(cfg.sport, cfg.espnSport, cfg.slug);
+        return [`${cfg.espnSport}:${cfg.slug}`, res] as const;
+      })
+    ).then((pairs) => {
+      if (!active) return;
+      setLeagueStandingsMap((prev) => {
+        const next = { ...prev };
+        for (const [k, v] of pairs) {
+          if (v.status === "available") next[k] = v;
+        }
+        return next;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [board]);
+
+  // Proactively enrich live events + top featured pre-match events with ESPN Summary (injuries, predictor, line movement)
+  useEffect(() => {
+    const evList = board?.events ?? [];
+    if (!evList.length) return;
+    const targets = evList
+      .filter(
+        (e) =>
+          (e.phase === "in" || e.phase === "pre") &&
+          e.espnSport &&
+          e.espnSlug &&
+          /^\d+$/.test(e.id) &&
+          !autoEnrichedEventIdsRef.current.has(e.id)
+      )
+      .sort(
+        (a, b) =>
+          (a.phase === "in" ? 0 : 1) - (b.phase === "in" ? 0 : 1) ||
+          (b.odds ? 1 : 0) - (a.odds ? 1 : 0)
+      )
+      .slice(0, 8);
+    if (!targets.length) return;
+    let active = true;
+    for (const t of targets) autoEnrichedEventIdsRef.current.add(t.id);
+    void Promise.all(
+      targets.map(async (t) => {
+        const res = await loadMultiSportEventSummary(
+          t.espnSport!,
+          t.espnSlug!,
+          t.id
+        );
+        return [t.id, res] as const;
+      })
+    ).then((pairs) => {
+      if (!active) return;
+      setSummariesMap((prev) => {
+        const next = { ...prev };
+        for (const [id, s] of pairs) next[id] = s;
+        return next;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [board]);
+
+  // Re-evaluate events whenever standings or summary enrichment arrives
+  const enrichedEvents = useMemo(() => {
+    const base = board?.events ?? [];
+    return base.map((ev) => {
+      const stKey = ev.espnSport && ev.espnSlug ? `${ev.espnSport}:${ev.espnSlug}` : "";
+      const st = stKey ? leagueStandingsMap[stKey] ?? null : null;
+      const sum = summariesMap[ev.id] ?? null;
+      if (!st && !sum) return ev;
+      return {
+        ...ev,
+        analysis: evaluateMultiSportEvent(ev, { standings: st, summary: sum }),
+      };
+    });
+  }, [board, leagueStandingsMap, summariesMap]);
+
+  useEffect(() => {
+    if (!enrichedEvents.length || typeof window === "undefined") return;
     let records = loadMultiSportForecastLedger(window.localStorage);
     let changed = false;
     const now = new Date().toISOString();
 
-    for (const event of board.events) {
-      if (event.phase === "pre" && event.analysis && event.analysis.modelProbHome !== null &&
-          event.analysis.modelProbAway !== null &&
-          event.analysis.basis.startsWith("Baseline exploratório Log5")) {
+    for (const event of enrichedEvents) {
+      if (
+        event.phase === "pre" &&
+        event.analysis &&
+        event.analysis.modelProbHome !== null &&
+        event.analysis.modelProbAway !== null &&
+        (event.analysis.basis.startsWith("Baseline exploratório Log5") ||
+          event.analysis.basis.startsWith("Modelo exploratório Log5"))
+      ) {
         const modelVersion = "log5-wl-exploratory-v1";
         const snapshot = createMultiSportForecastSnapshot({
           id: `${event.sport}:${event.competition}:${event.id}:${event.start}:${modelVersion}`,
@@ -109,7 +220,10 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
         });
         if (snapshot) {
           const next = appendMultiSportForecast(records, snapshot);
-          if (next !== records) { records = next; changed = true; }
+          if (next !== records) {
+            records = next;
+            changed = true;
+          }
         }
       }
 
@@ -118,9 +232,16 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
         const awayScore = Number(event.awayScore);
         if (Number.isFinite(homeScore) && Number.isFinite(awayScore) && homeScore !== awayScore) {
           const idPrefix = `${event.sport}:${event.competition}:${event.id}:${event.start}:`;
-          const record = records.find(item => item.id.startsWith(idPrefix) && item.status === "pending");
+          const record = records.find(
+            (item) => item.id.startsWith(idPrefix) && item.status === "pending"
+          );
           if (record) {
-            records = settleMultiSportForecast(records, record.id, homeScore > awayScore ? "home" : "away", now);
+            records = settleMultiSportForecast(
+              records,
+              record.id,
+              homeScore > awayScore ? "home" : "away",
+              now
+            );
             changed = true;
           }
         }
@@ -130,14 +251,16 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
     if (changed) {
       saveMultiSportForecastLedger(window.localStorage, records);
       setLedgerSync("local");
-      void pushStateToServer(window.localStorage).then(ok => setLedgerSync(ok ? "saved" : "local"));
+      void pushStateToServer(window.localStorage).then((ok) =>
+        setLedgerSync(ok ? "saved" : "local")
+      );
     }
     setLedgerSummary(summarizeMultiSportLedger(records));
-  }, [board]);
+  }, [enrichedEvents]);
 
   const hasLive = useMemo(
-    () => (board?.events ?? []).some((e) => e.phase === "in"),
-    [board]
+    () => enrichedEvents.some((e) => e.phase === "in"),
+    [enrichedEvents]
   );
 
   useEffect(() => {
@@ -164,12 +287,11 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
     };
   }, [tab, standingsLeagueIdx]);
 
-  const allEvents = board?.events ?? [];
   const query = search.trim().toLowerCase();
 
   const events = useMemo(
     () =>
-      allEvents.filter((event) => {
+      enrichedEvents.filter((event) => {
         if (sportFilter !== "all" && event.sport !== sportFilter) return false;
         if (phaseFilter !== "all" && event.phase !== phaseFilter) return false;
         if (onlyAnalyzed && !event.odds && !event.analysis?.modelProbHome)
@@ -184,14 +306,38 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
         }
         return true;
       }),
-    [allEvents, sportFilter, phaseFilter, onlyAnalyzed, query]
+    [enrichedEvents, sportFilter, phaseFilter, onlyAnalyzed, query]
   );
 
-  const liveCount = allEvents.filter((e) => e.phase === "in").length;
-  const analyzedCount = allEvents.filter(
+  const topSpotlights = useMemo(() => {
+    return enrichedEvents
+      .map((ev) => {
+        const livePick = ev.phase === "in" ? ev.analysis?.liveStudy?.bestPick : null;
+        const prePick = ev.phase === "pre" ? ev.analysis?.preMatchStudy?.bestPick : null;
+        const score = livePick ? livePick.score + 6 : prePick ? prePick.studyScore : 0;
+        const pick = livePick ?? prePick;
+        if (!pick || score < 58) return null;
+        return {
+          ev,
+          isLive: Boolean(livePick),
+          market: pick.market,
+          selection: pick.selection,
+          prob: livePick ? livePick.leaningProb : prePick!.probability,
+          fairOdds: pick.fairOdds,
+          score,
+          note: livePick ? livePick.note : prePick!.thesis,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => Boolean(x))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4);
+  }, [enrichedEvents]);
+
+  const liveCount = enrichedEvents.filter((e) => e.phase === "in").length;
+  const analyzedCount = enrichedEvents.filter(
     (e) => e.analysis && (e.analysis.modelProbHome !== null || e.odds)
   ).length;
-  const activeSportsCount = new Set(allEvents.map((e) => e.sport)).size;
+  const activeSportsCount = new Set(enrichedEvents.map((e) => e.sport)).size;
 
   const labelDate = (value: string) => {
     const date = new Date(value);
@@ -223,7 +369,7 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
           </span>
           <h2>Outras modalidades</h2>
           <p>
-            Cobertura multidesportiva alargada com registos W-L oficiais, parciais por período/set, líderes estatísticos, classificações e análise de odds reais publicadas.
+            Conselho de 6 agentes multidesportivos com classificações oficiais, diferenciais de pontos/golos, projeções de handicap e totais Mais/Menos.
           </p>
         </div>
         <div className="toolbar-actions">
@@ -253,7 +399,7 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
           <div className="kpi-head">
             <span>Eventos nesta data</span>
           </div>
-          <strong>{allEvents.length}</strong>
+          <strong>{enrichedEvents.length}</strong>
           <small>Fontes ESPN + APIs opcionais</small>
         </div>
         <div className="kpi-card">
@@ -265,10 +411,10 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Com odds / rating Log5</span>
+            <span>Com leitura multidesportiva</span>
           </div>
           <strong>{analyzedCount}</strong>
-          <small>Baseado em W-L real ou cotações</small>
+          <small>Baseado em classificação, W-L ou odds</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
@@ -279,24 +425,66 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
         </div>
       </div>
 
+      {topSpotlights.length > 0 && (
+        <div className="details-block" style={{ marginBottom: 18 }}>
+          <div className="card-head-row" style={{ marginBottom: 8 }}>
+            <strong>
+              <Sparkles size={14} style={{ verticalAlign: "middle" }} /> Mestres Multidesportivos · Destaques (em validação)
+            </strong>
+            <span className="muted-label">Exploração pré-jogo e ao vivo</span>
+          </div>
+          <div className="highlights-grid">
+            {topSpotlights.map((item) => (
+              <div className="clean-card" key={`ms-spot-${item.ev.id}`}>
+                <div className="clean-card-head">
+                  <span className="muted-inline">
+                    {item.ev.competition} · {item.isLive ? "Ao vivo" : labelDate(item.ev.start)}
+                  </span>
+                  <span className="mono-num text-positive">
+                    Índice {Math.min(99, item.score)}
+                  </span>
+                </div>
+                <strong>
+                  {item.ev.home} vs {item.ev.away}
+                </strong>
+                <p className="card-body-text mono-num" style={{ marginTop: 4 }}>
+                  {item.market} — {item.selection}
+                  {item.prob !== null ? ` (${pct(item.prob)})` : ""}
+                  {item.fairOdds ? ` · justa @${item.fairOdds.toFixed(2)}` : ""}
+                </p>
+                <small className="muted-inline">{item.note}</small>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="details-block" style={{ marginBottom: 18 }}>
         <div className="card-head-row">
-          <strong><Database size={14} style={{ verticalAlign: "middle" }} /> Histórico automático de previsões</strong>
+          <strong>
+            <Database size={14} style={{ verticalAlign: "middle" }} /> Histórico automático de previsões
+          </strong>
           <span className="muted-label">
-            {ledgerSync === "saved" ? "Sincronizado" : ledgerSync === "local" ? "Guardado localmente · sincronização pendente" : "Registo ativo"}
+            {ledgerSync === "saved"
+              ? "Sincronizado"
+              : ledgerSync === "local"
+                ? "Guardado localmente · sincronização pendente"
+                : "Registo ativo"}
           </span>
         </div>
         <p className="muted-inline">
-          As estimativas Log5 exploratórias são guardadas antes do início e liquidadas após o resultado. Ainda não são recomendações de aposta.
+          As estimativas exploratórias são guardadas antes do início e liquidadas após o resultado final para validar Brier/Log Loss antes de qualquer recomendação de aposta.
         </p>
         {ledgerSummary.length === 0 ? (
           <p className="muted-inline">Ainda não existem previsões pré-evento elegíveis para registo.</p>
         ) : (
           <div className="espn-stats-grid">
-            {ledgerSummary.map(item => (
+            {ledgerSummary.map((item) => (
               <div className="espn-stat-row" key={item.sport}>
                 <b>{item.sport}</b>
-                <span>{item.forecasts} registos · {item.settled} liquidados · {item.pending} pendentes</span>
+                <span>
+                  {item.forecasts} registos · {item.settled} liquidados · {item.pending} pendentes
+                </span>
                 <b>{item.brier === null ? "Brier —" : `Brier ${item.brier.toFixed(3)}`}</b>
               </div>
             ))}
@@ -340,8 +528,8 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
             {SPORT_LABELS.map((item) => {
               const count =
                 item.id === "all"
-                  ? allEvents.length
-                  : allEvents.filter((e) => e.sport === item.id).length;
+                  ? enrichedEvents.length
+                  : enrichedEvents.filter((e) => e.sport === item.id).length;
               return (
                 <button
                   type="button"
@@ -386,7 +574,7 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
                 className={onlyAnalyzed ? "toggle-btn active" : "toggle-btn"}
                 onClick={() => setOnlyAnalyzed((v) => !v)}
               >
-                Só com odds / Log5
+                Só com leitura / odds
               </button>
               <div className="inline-search">
                 <Search size={15} />
@@ -416,6 +604,10 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
                 <MultiSportCard
                   key={event.id}
                   event={event}
+                  summary={summariesMap[event.id] ?? null}
+                  onSummaryLoaded={(s) =>
+                    setSummariesMap((prev) => ({ ...prev, [event.id]: s }))
+                  }
                   labelDate={labelDate}
                 />
               ))}
@@ -514,7 +706,7 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
         <div className="coverage-section">
           <h3>Cobertura e transparência das fontes multidesportivas</h3>
           <p className="card-body-text">
-            Todas as ligas ESPN fornecem registos W-L oficiais, parciais por período, líderes estatísticos e cotações reais quando disponibilizadas pelas operadoras ligadas ao feed. Nenhum número ou odd é inventado.
+            Todas as ligas ESPN fornecem registos W-L oficiais, médias de pontuação, parciais por período, líderes estatísticos e cotações reais quando disponibilizadas. Nenhum número ou odd é inventado.
           </p>
           <div className="coverage-grid">
             {MULTI_SPORT_FEED_COVERAGE.map((item) => (
@@ -541,17 +733,23 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
 
 function MultiSportCard({
   event,
+  summary,
+  onSummaryLoaded,
   labelDate,
 }: {
   event: MultiSportEvent;
+  summary: MultiSportEventSummary | null;
+  onSummaryLoaded: (summary: MultiSportEventSummary) => void;
   labelDate: (value: string) => string;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [summary, setSummary] = useState<MultiSportEventSummary | null>(null);
+  const [councilOpen, setCouncilOpen] = useState(false);
   const [summaryLoading, setSummaryLoading] = useState(false);
 
   const live = event.phase === "in";
   const finished = event.phase === "post";
+  const councilVotes = event.analysis?.agentCouncil ?? [];
+  const executedCouncil = councilVotes.filter((v) => v.status === "executed");
 
   const handleToggleDetails = async () => {
     const next = !expanded;
@@ -570,7 +768,7 @@ function MultiSportCard({
           event.espnSlug,
           event.id
         );
-        setSummary(res);
+        onSummaryLoaded(res);
       } finally {
         setSummaryLoading(false);
       }
@@ -635,14 +833,14 @@ function MultiSportCard({
         <div className="card-meta-line">
           {event.odds.homeOdds && event.odds.awayOdds ? (
             <span className="mono-num">
-              Odds ({event.odds.provider ?? "Book"}): Casa{" "}
+              Odds ({event.odds.provider ?? "Operador"}): Casa{" "}
               <b>{event.odds.homeOdds.toFixed(2)}</b> · Fora{" "}
               <b>{event.odds.awayOdds.toFixed(2)}</b>
             </span>
           ) : null}
-          {event.odds.details && <span>Linha: {event.odds.details}</span>}
+          {event.odds.details && <span>Handicap: {event.odds.details}</span>}
           {event.odds.overUnder !== null && (
-            <span className="mono-num">Total O/U {event.odds.overUnder}</span>
+            <span className="mono-num">Total Mais/Menos {event.odds.overUnder}</span>
           )}
         </div>
       )}
@@ -651,13 +849,13 @@ function MultiSportCard({
         <div className="multisport-analysis-box">
           <div className="clean-card-head">
             <span className="muted-label">
-              Qualidade dos dados {event.analysis.reliabilityScore}/100 · Modelo não validado · {event.analysis.basis}
+              Qualidade {event.analysis.reliabilityScore}/100 · Modelo em validação · {event.analysis.basis}
             </span>
           </div>
           {event.analysis.modelProbHome !== null &&
             event.analysis.modelProbAway !== null && (
               <p className="card-body-text mono-num">
-                Baseline Log5 exploratório (não calibrado): Casa <b>{pct(event.analysis.modelProbHome)}</b> · Fora{" "}
+                Modelo exploratório (em calibração): Casa <b>{pct(event.analysis.modelProbHome)}</b> · Fora{" "}
                 <b>{pct(event.analysis.modelProbAway)}</b>
                 {event.odds?.fairHome && event.odds?.fairAway
                   ? ` (Justa mercado: ${pct(event.odds.fairHome)} / ${pct(event.odds.fairAway)})`
@@ -666,8 +864,8 @@ function MultiSportCard({
             )}
           {event.analysis.bestPlay && event.analysis.bestEdge !== null && (
             <p className="text-positive mono-num" style={{ fontSize: 12 }}>
-              Valor detetado: {event.analysis.bestPlay} · Edge{" "}
-              +{pct(event.analysis.bestEdge)} · EV{" "}
+              Valor detetado: {event.analysis.bestPlay} · Margem{" "}
+              +{pct(event.analysis.bestEdge)} · Valor Esperado (EV){" "}
               {event.analysis.expectedValue !== null
                 ? `+${pct(event.analysis.expectedValue)}`
                 : "—"}{" "}
@@ -683,17 +881,55 @@ function MultiSportCard({
           )}
           <small className="muted-label">{event.analysis.paceNote}</small>
 
+          {!live && event.analysis.preMatchStudy && event.analysis.preMatchStudy.bestPick && (
+            <div className="multisport-live-study">
+              <div className="clean-card-head">
+                <span className="muted-label">
+                  Estudo Pré-Jogo ({event.analysis.preMatchStudy.sportLabel})
+                </span>
+                <span className="muted-label mono-num">
+                  {event.analysis.preMatchStudy.projectedTotal !== null
+                    ? `Total est. ${event.analysis.preMatchStudy.projectedTotal}`
+                    : "Em validação"}
+                </span>
+              </div>
+              <p className="text-positive mono-num" style={{ fontSize: 12 }}>
+                ★ Principal leitura: {event.analysis.preMatchStudy.bestPick.market} —{" "}
+                {event.analysis.preMatchStudy.bestPick.selection}
+                {event.analysis.preMatchStudy.bestPick.probability !== null
+                  ? ` (${pct(event.analysis.preMatchStudy.bestPick.probability)})`
+                  : ""}
+                {event.analysis.preMatchStudy.bestPick.fairOdds
+                  ? ` · justa @${event.analysis.preMatchStudy.bestPick.fairOdds.toFixed(2)}`
+                  : ""}
+              </p>
+              <p className="muted-inline">{event.analysis.preMatchStudy.bestPick.thesis}</p>
+              {event.analysis.preMatchStudy.topOpportunities.length > 1 && (
+                <p className="muted-inline mono-num" style={{ fontSize: 11.5 }}>
+                  Outros mercados:{" "}
+                  {event.analysis.preMatchStudy.topOpportunities
+                    .slice(1)
+                    .map(
+                      (o) =>
+                        `${o.market}${o.probability !== null ? ` (${pct(o.probability)})` : ""}`
+                    )
+                    .join(" · ")}
+                </p>
+              )}
+            </div>
+          )}
+
           {live && event.analysis.liveStudy && (
             <div className="multisport-live-study">
               <div className="clean-card-head">
                 <span className="muted-label">
-                  Estudo Live ({event.analysis.liveStudy.sportLabel}) · Ritmo{" "}
+                  Estudo ao Vivo ({event.analysis.liveStudy.sportLabel}) · Ritmo{" "}
                   {event.analysis.liveStudy.paceLabel}
                 </span>
                 <span className="muted-label mono-num">
                   {event.analysis.liveStudy.projectedTotal !== null
                     ? `Proj. total ${event.analysis.liveStudy.projectedTotal}`
-                    : "Modelo não validado"}
+                    : "Modelo em validação"}
                 </span>
               </div>
               <p className="muted-inline">{event.analysis.liveStudy.stateSummary}</p>
@@ -724,6 +960,36 @@ function MultiSportCard({
               )}
             </div>
           )}
+
+          {councilVotes.length > 0 && (
+            <div style={{ marginTop: 6 }}>
+              <button
+                type="button"
+                className="ghost-btn"
+                onClick={() => setCouncilOpen((v) => !v)}
+              >
+                <BrainCircuit size={14} />
+                Conselho {executedCouncil.length}/{councilVotes.length} agentes
+                {event.analysis.consensusHomePct !== null && event.analysis.consensusHomePct !== undefined
+                  ? ` · ${event.analysis.consensusHomePct >= 50 ? `${event.home} ${event.analysis.consensusHomePct.toFixed(0)}%` : `${event.away} ${(100 - event.analysis.consensusHomePct).toFixed(0)}%`}`
+                  : ""}
+              </button>
+              {councilOpen && (
+                <div className="details-block" style={{ marginTop: 6 }}>
+                  {councilVotes.map((v) => (
+                    <div key={v.id} style={{ fontSize: 12, marginBottom: 4 }}>
+                      <b>{v.agent}</b>{" "}
+                      <span className="muted-inline">
+                        ({v.status === "waiting" ? "em espera" : v.vote === "home" ? event.home : v.vote === "away" ? event.away : "Neutro"}
+                        {v.status === "executed" && v.confidence > 0 ? ` · ${pct(v.confidence)}` : ""})
+                      </span>
+                      : {v.reason}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -745,7 +1011,7 @@ function MultiSportCard({
             onClick={() => void handleToggleDetails()}
           >
             <ChevronDown size={14} className={expanded ? "rotated" : ""} />
-            {expanded ? "Ocultar raio-X ESPN" : "Raio-X completo (Boxscore, Lesões & Linha)"}
+            {expanded ? "Ocultar raio-X ESPN" : "Raio-X completo (Estatísticas, Lesões & Linhas)"}
           </button>
 
           {expanded && (
@@ -761,7 +1027,7 @@ function MultiSportCard({
                   {summary.predictor && (
                     <div className="details-block">
                       <strong>
-                        ESPN Matchup Predictor: Casa{" "}
+                        Previsão de Confronto ESPN: Casa{" "}
                         {summary.predictor.homePct.toFixed(1)}% · Fora{" "}
                         {summary.predictor.awayPct.toFixed(1)}%
                       </strong>
@@ -780,7 +1046,7 @@ function MultiSportCard({
                       {summary.lineMovement.spreadOpen ||
                       summary.lineMovement.spreadClose ? (
                         <span>
-                          Spread: {summary.lineMovement.spreadOpen ?? "—"} →{" "}
+                          Handicap: {summary.lineMovement.spreadOpen ?? "—"} →{" "}
                           {summary.lineMovement.spreadClose ?? "—"}
                         </span>
                       ) : null}
@@ -794,7 +1060,7 @@ function MultiSportCard({
                       {summary.lineMovement.mlHomeOpen ||
                       summary.lineMovement.mlHomeClose ? (
                         <span>
-                          ML Casa (US): {summary.lineMovement.mlHomeOpen ?? "—"} →{" "}
+                          Vencedor Casa (US): {summary.lineMovement.mlHomeOpen ?? "—"} →{" "}
                           {summary.lineMovement.mlHomeClose ?? "—"}
                         </span>
                       ) : null}

@@ -18,6 +18,7 @@ import {
   type MatchAgentContext,
   type MatchAgentReport,
 } from "../lib/agent-engine";
+import type { AgentLearningState } from "../lib/agent-learning";
 import LiveValueCalculator from "./LiveValueCalculator";
 import { findBestEligiblePick, pct, type SlipPick } from "../types";
 
@@ -32,6 +33,7 @@ type MatchCenterProps = {
   liveDetails?: Record<string, MatchDetail>;
   livePrevTelemetry?: Record<string, LiveTelemetrySnapshot>;
   degradedLiveCategories?: string[];
+  agentLearningState?: AgentLearningState | null;
   slip: SlipPick[];
   togglePick: (pick: SlipPick) => void;
   searchQuery: string;
@@ -71,6 +73,7 @@ export default function MatchCenter({
   liveDetails,
   livePrevTelemetry,
   degradedLiveCategories,
+  agentLearningState,
   slip,
   togglePick,
   searchQuery,
@@ -90,11 +93,14 @@ export default function MatchCenter({
 
   const preReportById = useMemo(() => {
     const map = new Map<string, MatchAgentReport>();
-    for (const r of runAgentsForBoard(matches, agentContexts, null, { liveDetails })) {
+    for (const r of runAgentsForBoard(matches, agentContexts, null, {
+      liveDetails,
+      learningState: agentLearningState,
+    })) {
       map.set(r.matchId, r);
     }
     return map;
-  }, [matches, agentContexts, liveDetails]);
+  }, [matches, agentContexts, liveDetails, agentLearningState]);
 
   const consensus75Ids = useMemo(() => {
     const ids = new Set<string>();
@@ -130,11 +136,12 @@ export default function MatchCenter({
         ? rankTopLiveOpportunities(matches, liveDetails ?? {}, agentContexts ?? {}, {
             previousTelemetryByMatch: livePrevTelemetry,
             degradedLiveCategories,
+            learningState: agentLearningState,
             minReliability: 52,
             limit: 3,
           })
         : [],
-    [counts.in, matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories]
+    [counts.in, matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, agentLearningState]
   );
 
   return (
@@ -276,6 +283,7 @@ export default function MatchCenter({
               externalDetail={liveDetails?.[m.id] ?? null}
               previousTelemetry={livePrevTelemetry?.[m.id] ?? null}
               degradedLiveCategories={degradedLiveCategories}
+              learningState={agentLearningState}
               precomputedReport={preReportById.get(m.id) ?? null}
               onInspectMatch={onInspectMatch}
             />
@@ -390,6 +398,7 @@ export function MatchCard({
   externalDetail = null,
   previousTelemetry = null,
   degradedLiveCategories,
+  learningState = null,
   precomputedReport = null,
   onInspectMatch,
 }: {
@@ -401,6 +410,7 @@ export function MatchCard({
   externalDetail?: MatchDetail | null;
   previousTelemetry?: LiveTelemetrySnapshot | null;
   degradedLiveCategories?: string[];
+  learningState?: AgentLearningState | null;
   precomputedReport?: MatchAgentReport | null;
   onInspectMatch?: (matchId: string) => void;
 }) {
@@ -426,16 +436,19 @@ export function MatchCard({
         ? runLiveMatchAgents(m, activeDetail, context, undefined, {
             previousTelemetry: previousTelemetry ?? null,
             degradedLiveCategories,
+            learningState,
           })
         : null,
-    [m, activeDetail, context, previousTelemetry, degradedLiveCategories]
+    [m, activeDetail, context, previousTelemetry, degradedLiveCategories, learningState]
   );
   const liveForecast = liveReport?.forecast ?? null;
   const agentReport = useMemo(
     () =>
       precomputedReport ??
-      (m.phase === "pre" ? runMatchAgents(m, context, null, { liveDetail: activeDetail }) : null),
-    [precomputedReport, m, context, activeDetail]
+      (m.phase === "pre"
+        ? runMatchAgents(m, context, null, { liveDetail: activeDetail, learningState })
+        : null),
+    [precomputedReport, m, context, activeDetail, learningState]
   );
 
   // Auto-load live match details on mount for Starting XI & live events even before expanding
@@ -684,6 +697,26 @@ export function MatchCard({
               <strong>{agentReport.recommendation.headline}</strong>
               <small>{agentReport.recommendation.reasons[0]}</small>
             </>
+          ) : agentReport?.preMatchStudy?.bestPick ? (
+            (() => {
+              const prePick = agentReport.preMatchStudy.bestPick;
+              const alt = agentReport.preMatchStudy.topOpportunities.slice(1, 3);
+              return (
+                <>
+                  <span className="eligible-kicker">
+                    Estudo Multi-Mercado ({prePick.category}) · Score {prePick.studyScore}/100 · Fiab. {agentReport.reliabilityScore}/100
+                  </span>
+                  <strong>
+                    {prePick.market} — {prePick.selection} · {pct(prePick.probability)}
+                    {prePick.bookOdds ? ` @ ${prePick.bookOdds.toFixed(2)}` : prePick.fairOdds ? ` (justa @${prePick.fairOdds.toFixed(2)})` : ""}
+                  </strong>
+                  <small>
+                    {prePick.thesis}
+                    {alt.length > 0 ? ` · Alt.: ${alt.map((o) => `${o.market} (${pct(o.probability)})`).join(" | ")}` : ""}
+                  </small>
+                </>
+              );
+            })()
           ) : topMarket ? (
             <>
               <span className="eligible-kicker">
@@ -749,7 +782,7 @@ export function MatchCard({
               type="button"
               className="secondary-btn xray-trigger-btn"
               onClick={() => onInspectMatch(m.id)}
-              title="Abrir Raio-X completo do jogo (Matriz, 12 Agentes, CLV, Onzes)"
+              title="Abrir Raio-X completo do jogo (Matriz, Agentes, CLV, Onzes)"
             >
               <Crosshair size={14} />
               Raio-X
@@ -906,6 +939,41 @@ export function MatchCard({
 
           {detailTab === "markets" && (
             <div className="drawer-body">
+              {m.phase === "pre" && agentReport?.preMatchStudy && agentReport.preMatchStudy.topOpportunities.length > 0 && (
+                <div className="subpanel-box">
+                  <h4>
+                    Estudo Multi-Mercado Pré-Jogo · {agentReport.preMatchStudy.tacticalProfile}
+                  </h4>
+                  <p className="muted-inline">
+                    {agentReport.preMatchStudy.studySummary} · xG ajustado{" "}
+                    <b className="mono-num">
+                      {agentReport.preMatchStudy.adjustedXg.home.toFixed(2)} – {agentReport.preMatchStudy.adjustedXg.away.toFixed(2)}
+                    </b>
+                  </p>
+                  <div className="signal-list">
+                    {agentReport.preMatchStudy.topOpportunities.map((opp, idx) => (
+                      <div className="signal-row" key={opp.id}>
+                        <div className="signal-main">
+                          <strong className={idx === 0 ? "text-positive" : undefined}>
+                            {idx === 0 ? "★ " : ""}{opp.market} — {opp.selection}
+                          </strong>
+                          <span>{opp.category} · {opp.thesis}</span>
+                        </div>
+                        <div className="signal-nums">
+                          <b className={idx === 0 ? "text-positive" : undefined}>
+                            {pct(opp.probability)}
+                            {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (justa @${opp.fairOdds.toFixed(2)})` : ""}
+                          </b>
+                          <span>
+                            Score {opp.studyScore}/100 ({opp.confidenceLabel})
+                            {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               <p className="drawer-note">
                 {m.modelSource === "historical-strength"
                   ? `Estimativa baseada em ${m.historicalMatches} resultados anteriores da mesma competição, com força ofensiva/defensiva e fator casa/fora.`

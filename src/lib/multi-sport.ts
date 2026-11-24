@@ -22,6 +22,48 @@ export type MultiSportOdds = {
   overround: number | null;
 };
 
+export type MultiSportAgentVote = {
+  id: string;
+  agent: string;
+  family: string;
+  status: "executed" | "waiting";
+  vote: "home" | "away" | "neutro";
+  confidence: number;
+  reason: string;
+};
+
+export type MultiSportMarketCategory =
+  | "Vencedor"
+  | "Handicap"
+  | "Totais"
+  | "Parciais / Sets";
+
+export type MultiSportMarketOpportunity = {
+  id: string;
+  market: string;
+  selection: string;
+  category: MultiSportMarketCategory;
+  probability: number | null;
+  fairOdds: number | null;
+  referenceLine: string | null;
+  studyScore: number;
+  confidenceLabel: "Forte" | "Consistente" | "Moderado";
+  thesis: string;
+  basisLabel: string;
+};
+
+export type MultiSportMatchStudy = {
+  sportLabel: string;
+  projectedTotal: number | null;
+  expectedMarginHome: number | null;
+  spreadAnalysis: string | null;
+  totalsAnalysis: string | null;
+  tacticalSummary: string;
+  bestPick: MultiSportMarketOpportunity | null;
+  topOpportunities: MultiSportMarketOpportunity[];
+  validationStatus: "unvalidated";
+};
+
 export type MultiSportLiveOpportunity = {
   market: string;
   selection: string;
@@ -56,6 +98,9 @@ export type MultiSportAnalysis = {
   paceNote: string;
   basis: string;
   markovSets?: { setHome: number; setAway: number; expectedSets: number } | null;
+  agentCouncil?: MultiSportAgentVote[];
+  consensusHomePct?: number | null;
+  preMatchStudy?: MultiSportMatchStudy | null;
   liveStudy?: MultiSportLiveStudy | null;
   validationStatus: "unvalidated";
   recommendationStatus: "blocked_unvalidated" | "insufficient_data";
@@ -149,6 +194,11 @@ export type MultiSportEventSummary = {
   predictor: { homePct: number; awayPct: number } | null;
   seasonSeriesSummary: string | null;
   status: "available" | "partial" | "unavailable";
+};
+
+export type MultiSportEnrichment = {
+  summary?: MultiSportEventSummary | null;
+  standings?: MultiSportStandings | null;
 };
 
 type EspnCompetitionConfig = {
@@ -264,6 +314,28 @@ const summaryCache = new Map<
   string,
   { expires: number; value: MultiSportEventSummary }
 >();
+const missingKeyNegativeCache = new Map<string, number>();
+
+const SPORT_LABELS_PT: Record<OtherSport, string> = {
+  basketball: "Basquetebol",
+  tennis: "Ténis",
+  hockey: "Hóquei no Gelo",
+  baseball: "Basebol",
+  "american-football": "Futebol Americano",
+  mma: "MMA",
+  handball: "Andebol",
+  futsal: "Futsal",
+  cs2: "CS2",
+};
+
+function normName(raw: string): string {
+  return raw
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
 
 function dateKey(offset: number) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -336,7 +408,9 @@ function americanOddsToDecimal(raw: unknown): number | null {
   return n > 0 ? 1 + n / 100 : 1 + 100 / Math.abs(n);
 }
 
-function parseOdds(comp: NonNullable<RawEvent["competitions"]>[number] | undefined): MultiSportOdds | null {
+function parseOdds(
+  comp: NonNullable<RawEvent["competitions"]>[number] | undefined
+): MultiSportOdds | null {
   const raw = comp?.odds?.[0];
   if (!raw) return null;
   const homeOdds =
@@ -375,19 +449,226 @@ function parseOdds(comp: NonNullable<RawEvent["competitions"]>[number] | undefin
   };
 }
 
-export function evaluateMultiSportEvent(
-  event: MultiSportEvent
-): MultiSportAnalysis | null {
-  const hGames = event.homeGamesPlayed ?? 0;
-  const aGames = event.awayGamesPlayed ?? 0;
-  const hPct = event.homeWinPct ?? null;
-  const aPct = event.awayWinPct ?? null;
-  const hasRecords = hPct !== null && aPct !== null && hGames >= 8 && aGames >= 8;
-  const hasOdds = [event.odds?.fairHome, event.odds?.fairAway, event.odds?.homeOdds, event.odds?.awayOdds]
-    .every((value) => typeof value === "number" && Number.isFinite(value) && value > 0) &&
-    (event.odds?.homeOdds ?? 0) > 1 && (event.odds?.awayOdds ?? 0) > 1;
+function findTeamStanding(
+  standings: MultiSportStandings | null | undefined,
+  teamName: string
+): MultiSportStandingEntry | null {
+  if (!standings || standings.groups.length === 0) return null;
+  const target = normName(teamName);
+  if (!target) return null;
+  let partial: MultiSportStandingEntry | null = null;
+  for (const g of standings.groups) {
+    for (const row of g.entries) {
+      const rNorm = normName(row.team);
+      if (rNorm === target) return row;
+      if (
+        !partial &&
+        (rNorm.includes(target) || target.includes(rNorm))
+      ) {
+        partial = row;
+      }
+    }
+  }
+  return partial;
+}
 
-  if (!hasRecords && !hasOdds && !event.linescores) return null;
+function parseNum(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const n = Number(String(raw).replace(",", ".").replace(/[^0-9.\-]/g, ""));
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseSpreadDetail(
+  details: string | null | undefined,
+  event: MultiSportEvent,
+  standings?: MultiSportStandings | null
+): { teamSide: "home" | "away"; line: number } | null {
+  if (!details) return null;
+  const m = details.trim().match(/^(.+?)\s+([+\-]?\d+(?:\.\d+)?)$/);
+  if (!m) return null;
+  const label = normName(m[1]);
+  const line = Number(m[2]);
+  if (!Number.isFinite(line)) return null;
+  const hNorm = normName(event.home);
+  const aNorm = normName(event.away);
+  const hEntry = findTeamStanding(standings, event.home);
+  const aEntry = findTeamStanding(standings, event.away);
+  const hAbbr = hEntry?.abbreviation ? normName(hEntry.abbreviation) : "";
+  const aAbbr = aEntry?.abbreviation ? normName(aEntry.abbreviation) : "";
+  if (
+    (hAbbr && label === hAbbr) ||
+    hNorm.includes(label) ||
+    label.includes(hNorm)
+  ) {
+    return { teamSide: "home", line };
+  }
+  if (
+    (aAbbr && label === aAbbr) ||
+    aNorm.includes(label) ||
+    label.includes(aNorm)
+  ) {
+    return { teamSide: "away", line };
+  }
+  // If favourite implied by odds and details is e.g. "SAC -4.5"
+  if (event.odds?.fairHome && event.odds?.fairAway) {
+    return {
+      teamSide:
+        line < 0
+          ? event.odds.fairHome >= event.odds.fairAway
+            ? "home"
+            : "away"
+          : event.odds.fairHome >= event.odds.fairAway
+            ? "away"
+            : "home",
+      line,
+    };
+  }
+  return null;
+}
+
+function logisticProb(z: number): number {
+  const safe = Math.max(-8, Math.min(8, z));
+  return 1 / (1 + Math.exp(-safe));
+}
+
+function translateInjuryStatus(raw: string): string {
+  const s = raw.trim().toLowerCase();
+  if (s === "out") return "De fora";
+  if (s === "questionable") return "Questionável";
+  if (s === "doubtful") return "Em dúvida";
+  if (s === "day-to-day" || s === "day to day") return "Dia a dia";
+  if (s === "probable") return "Provável";
+  if (s === "suspended") return "Suspenso";
+  if (s === "injured reserve" || s === "ir") return "Lista de lesionados";
+  return raw;
+}
+
+function translateMultiSportStatName(raw: string): string {
+  const key = raw.trim().toLowerCase();
+  const map: Record<string, string> = {
+    "field goal %": "Eficácia de lançamento %",
+    "fg%": "Eficácia de lançamento %",
+    "3-point %": "Triplos %",
+    "three point %": "Triplos %",
+    "3p%": "Triplos %",
+    "free throw %": "Lances livres %",
+    "ft%": "Lances livres %",
+    rebounds: "Ressaltos",
+    "total rebounds": "Ressaltos totais",
+    "offensive rebounds": "Ressaltos ofensivos",
+    "defensive rebounds": "Ressaltos defensivos",
+    assists: "Assistências",
+    turnovers: "Perdas de bola",
+    steals: "Roubos de bola",
+    blocks: "Desarmes / Tampões",
+    "points in paint": "Pontos na área pintada",
+    "fast break points": "Pontos em transição",
+    "shots on goal": "Remates à baliza",
+    shots: "Remates",
+    "power play goals": "Golos em Power Play",
+    "power play": "Power Play",
+    "penalty minutes": "Minutos de penalização",
+    "faceoffs won": "Faceoffs ganhos",
+    "faceoff %": "% Faceoffs",
+    hits: "Batidas / Impactos",
+    "blocked shots": "Remates bloqueados",
+    takeaways: "Recuperações",
+    giveaways: "Perdas de posse",
+    "total yards": "Jardas totais",
+    "passing yards": "Jardas de passe",
+    "rushing yards": "Jardas de corrida",
+    "first downs": "Primeiros downs",
+    "3rd down efficiency": "Eficácia 3.º down",
+    "red zone": "Red Zone",
+    errors: "Erros",
+    "home runs": "Home Runs",
+  };
+  return map[key] ?? raw;
+}
+
+export function evaluateMultiSportEvent(
+  event: MultiSportEvent,
+  enrichment?: MultiSportEnrichment
+): MultiSportAnalysis | null {
+  const parsedHomeRec = event.homeGamesPlayed != null && event.homeWinPct != null ? null : parseWinLossRecord(event.homeRecord);
+  const parsedAwayRec = event.awayGamesPlayed != null && event.awayWinPct != null ? null : parseWinLossRecord(event.awayRecord);
+  const hGames = event.homeGamesPlayed ?? parsedHomeRec?.games ?? 0;
+  const aGames = event.awayGamesPlayed ?? parsedAwayRec?.games ?? 0;
+  const hPct = event.homeWinPct ?? parsedHomeRec?.winPct ?? null;
+  const aPct = event.awayWinPct ?? parsedAwayRec?.winPct ?? null;
+  const hasRecords = hPct !== null && aPct !== null && hGames >= 8 && aGames >= 8;
+  const homeOddsRaw = event.odds?.homeOdds ?? null;
+  const awayOddsRaw = event.odds?.awayOdds ?? null;
+  const derivedImplied =
+    homeOddsRaw !== null &&
+    awayOddsRaw !== null &&
+    Number.isFinite(homeOddsRaw) &&
+    Number.isFinite(awayOddsRaw) &&
+    homeOddsRaw > 1 &&
+    awayOddsRaw > 1
+      ? (() => {
+          const ih = 1 / homeOddsRaw;
+          const ia = 1 / awayOddsRaw;
+          const sum = ih + ia;
+          return { home: ih / sum, away: ia / sum };
+        })()
+      : null;
+  const fairHomeVal = event.odds?.fairHome ?? derivedImplied?.home ?? null;
+  const fairAwayVal = event.odds?.fairAway ?? derivedImplied?.away ?? null;
+  const hasOdds =
+    fairHomeVal !== null &&
+    fairAwayVal !== null &&
+    homeOddsRaw !== null &&
+    awayOddsRaw !== null &&
+    Number.isFinite(fairHomeVal) &&
+    Number.isFinite(fairAwayVal) &&
+    fairHomeVal > 0 &&
+    fairAwayVal > 0 &&
+    homeOddsRaw > 1 &&
+    awayOddsRaw > 1;
+
+  const hSt = findTeamStanding(enrichment?.standings, event.home);
+  const aSt = findTeamStanding(enrichment?.standings, event.away);
+  const summary = enrichment?.summary ?? null;
+
+  if (!hasRecords && !hasOdds && !event.linescores && !hSt && !aSt) return null;
+
+  // Expected scoring and differential from standings when available
+  const hFor = parseNum(hSt?.avgFor);
+  const hAgainst = parseNum(hSt?.avgAgainst);
+  const aFor = parseNum(aSt?.avgFor);
+  const aAgainst = parseNum(aSt?.avgAgainst);
+  const hasScoringAverages =
+    hFor !== null &&
+    hAgainst !== null &&
+    aFor !== null &&
+    aAgainst !== null &&
+    hFor > 0 &&
+    aFor > 0;
+
+  const homeCourtBonusPts =
+    event.sport === "basketball"
+      ? 2.4
+      : event.sport === "american-football"
+        ? 2.1
+        : event.sport === "hockey"
+          ? 0.22
+          : event.sport === "baseball"
+            ? 0.28
+            : event.sport === "handball"
+              ? 1.4
+              : event.sport === "futsal"
+                ? 0.4
+                : 0;
+
+  let projectedTotal: number | null = null;
+  let expectedMarginHome: number | null = null;
+  if (hasScoringAverages) {
+    const expHome = (hFor! + aAgainst!) / 2 + homeCourtBonusPts * 0.5;
+    const expAway = (aFor! + hAgainst!) / 2 - homeCourtBonusPts * 0.5;
+    projectedTotal = Number((expHome + expAway).toFixed(1));
+    expectedMarginHome = Number((expHome - expAway).toFixed(2));
+  }
 
   // Log5 baseline win probability with conservative home-court/ice factor (+3.5% in team sports)
   let modelProbHome: number | null = null;
@@ -399,39 +680,53 @@ export function evaluateMultiSportEvent(
     const pB = Math.min(0.9, Math.max(0.1, aPct!));
     const denom = pA + pB - 2 * pA * pB;
     const log5 = denom > 0 ? (pA - pA * pB) / denom : 0.5;
-    // Shrink gently toward 50% when sample is still short (<20 games)
-    const sampleWeight = Math.min(hGames, aGames) / (Math.min(hGames, aGames) + 10);
-    modelProbHome = 0.5 + (log5 - 0.5) * sampleWeight;
-    modelProbAway = 1 - modelProbHome;
+    const sampleWeight =
+      Math.min(hGames, aGames) / (Math.min(hGames, aGames) + 10);
+    let blendedHome = 0.5 + (log5 - 0.5) * sampleWeight;
+
+    if (expectedMarginHome !== null) {
+      const winScale =
+        event.sport === "basketball"
+          ? 7.2
+          : event.sport === "american-football"
+            ? 8.0
+            : event.sport === "hockey"
+              ? 1.25
+              : event.sport === "baseball"
+                ? 1.65
+                : 3.5;
+      const diffProbHome = logisticProb(expectedMarginHome / winScale);
+      blendedHome = 0.62 * blendedHome + 0.38 * diffProbHome;
+    }
+
+    if (summary?.predictor) {
+      const predH = summary.predictor.homePct / 100;
+      if (Number.isFinite(predH) && predH > 0 && predH < 1) {
+        blendedHome = 0.8 * blendedHome + 0.2 * predH;
+      }
+    }
+
+    modelProbHome = Number(Math.max(0.06, Math.min(0.94, blendedHome)).toFixed(4));
+    modelProbAway = Number((1 - modelProbHome).toFixed(4));
   }
 
   let edgeHome: number | null = null;
   let edgeAway: number | null = null;
-  let bestPlay: string | null = null;
-  let bestEdge: number | null = null;
-  let expectedValue: number | null = null;
-  let kellyFraction = 0;
+  const bestPlay: string | null = null;
+  const bestEdge: number | null = null;
+  const expectedValue: number | null = null;
+  const kellyFraction = 0;
 
-  // Edges may be inspected internally, but no value recommendation is released
-  // until this sport/model has passed chronological out-of-sample calibration.
   if (
     event.phase === "pre" &&
     modelProbHome !== null &&
     modelProbAway !== null &&
     hasOdds &&
-    event.odds?.fairHome !== null && event.odds?.fairHome !== undefined &&
-    event.odds?.fairAway !== null && event.odds?.fairAway !== undefined &&
-    event.odds?.homeOdds !== null && event.odds?.homeOdds !== undefined &&
-    event.odds?.awayOdds !== null && event.odds?.awayOdds !== undefined
+    fairHomeVal !== null &&
+    fairAwayVal !== null
   ) {
-    edgeHome = modelProbHome - event.odds.fairHome;
-    edgeAway = modelProbAway - event.odds.fairAway;
-    const evHome = modelProbHome * event.odds.homeOdds - 1;
-    const evAway = modelProbAway * event.odds.awayOdds - 1;
-    // Keep raw comparisons for diagnostics only. A positive EV from an
-    // unvalidated baseline is not evidence of a real edge and must not become a pick.
-    void evHome;
-    void evAway;
+    edgeHome = modelProbHome - fairHomeVal;
+    edgeAway = modelProbAway - fairAwayVal;
   }
 
   const favorite =
@@ -439,8 +734,8 @@ export function evaluateMultiSportEvent(
       ? modelProbHome >= modelProbAway
         ? event.home
         : event.away
-      : event.odds?.fairHome && event.odds?.fairAway
-        ? event.odds.fairHome >= event.odds.fairAway
+      : fairHomeVal !== null && fairAwayVal !== null
+        ? fairHomeVal >= fairAwayVal
           ? event.home
           : event.away
         : null;
@@ -453,29 +748,35 @@ export function evaluateMultiSportEvent(
       sumScores(event.linescores.home) + sumScores(event.linescores.away);
     paceNote =
       event.odds?.overUnder !== null && event.odds?.overUnder !== undefined
-        ? `${event.linescores.home.length} período(s) · acumulado ${totalNow} vs linha O/U ${event.odds.overUnder}.`
+        ? `${event.linescores.home.length} período(s) · acumulado ${totalNow} vs linha Mais/Menos ${event.odds.overUnder}.`
         : `${event.linescores.home.length} período(s) registados · total parcial ${totalNow}.`;
+  } else if (projectedTotal !== null && event.odds?.overUnder !== null && event.odds?.overUnder !== undefined) {
+    paceNote = `Projeção estatística ~${projectedTotal} vs linha total ${event.odds.overUnder}${event.odds.details ? ` · ${event.odds.details}` : ""}.`;
   } else if (event.odds?.overUnder !== null && event.odds?.overUnder !== undefined) {
     paceNote = `Linha total publicada: ${event.odds.overUnder}${event.odds.details ? ` · ${event.odds.details}` : ""}.`;
   }
 
   const reliabilityScore = Math.min(
     100,
-    (hasRecords ? Math.min(45, Math.min(hGames, aGames) * 2 + 15) : 10) +
-      (hasOdds ? 35 : 0) +
-      (event.leaders?.length ? 10 : 0) +
-      (event.linescores ? 10 : 0)
+    (hasRecords ? Math.min(40, Math.min(hGames, aGames) * 2 + 12) : 8) +
+      (hasOdds ? 30 : 0) +
+      (hasScoringAverages ? 12 : 0) +
+      (summary?.status === "available" ? 8 : 0) +
+      (event.leaders?.length ? 5 : 0) +
+      (event.linescores ? 5 : 0)
   );
 
   const basis = hasRecords
-    ? `Baseline exploratório Log5 com registos W-L oficiais (${hGames}j vs ${aGames}j)${hasOdds ? "; comparável com odds sem margem" : ""}. Ainda sem calibração histórica fora da amostra.`
+    ? hasScoringAverages
+      ? `Modelo exploratório Log5 + diferencial pontos/golos (${hGames}j vs ${aGames}j)${hasOdds ? "; comparado com mercado sem margem" : ""}. Ainda em calibração fora da amostra.`
+      : `Baseline exploratório Log5 com registos W-L oficiais (${hGames}j vs ${aGames}j)${hasOdds ? "; comparável com odds sem margem" : ""}. Ainda sem calibração histórica fora da amostra.`
     : hasOdds
-      ? "Odds de mercado sem margem disponíveis; não existe modelo independente validado para este evento."
+      ? "Odds de mercado sem margem disponíveis; sem registo W-L mínimo suficiente para modelo independente."
       : "Estatísticas descritivas de parciais/marcador; sem probabilidade validada.";
 
   let markovSets: MultiSportAnalysis["markovSets"] = null;
   if (event.sport === "tennis") {
-    const baseProb = modelProbHome ?? event.odds?.fairHome ?? null;
+    const baseProb = modelProbHome ?? fairHomeVal ?? null;
     if (baseProb !== null) {
       const delta = (baseProb - 0.5) * 0.18;
       const mk = tennisMarkovMatchWin(0.62 + delta, 0.62 - delta, 3);
@@ -490,7 +791,373 @@ export function evaluateMultiSportEvent(
     }
   }
 
-  const liveStudy = buildMultiSportLiveStudy(event, modelProbHome, markovSets);
+  const liveStudy = buildMultiSportLiveStudy(
+    event,
+    modelProbHome,
+    markovSets,
+    projectedTotal,
+    summary
+  );
+
+  // Build 6-Agent Multi-Sport Council
+  const spreadParsed = parseSpreadDetail(
+    event.odds?.details,
+    event,
+    enrichment?.standings
+  );
+  const spreadMarginEdgeHome = (() => {
+    if (!spreadParsed || expectedMarginHome === null) return null;
+    // If home is -5.5, home needs margin > 5.5 -> expectedMarginHome + (-5.5)
+    // If away is -5.5, home effectively gets +5.5 -> expectedMarginHome + 5.5
+    const homeLine =
+      spreadParsed.teamSide === "home" ? spreadParsed.line : -spreadParsed.line;
+    return Number((expectedMarginHome + homeLine).toFixed(2));
+  })();
+
+  const spreadSigma =
+    event.sport === "basketball"
+      ? 11.5
+      : event.sport === "american-football"
+        ? 13.5
+        : event.sport === "hockey"
+          ? 1.95
+          : event.sport === "baseball"
+            ? 2.2
+            : 5.5;
+  const spreadCoverHomeProb =
+    spreadMarginEdgeHome !== null
+      ? Number(logisticProb(spreadMarginEdgeHome / (spreadSigma * 0.55)).toFixed(4))
+      : null;
+
+  const ouLine = event.odds?.overUnder ?? null;
+  const totalSigma =
+    event.sport === "basketball"
+      ? 14.5
+      : event.sport === "american-football"
+        ? 10.5
+        : event.sport === "hockey" || event.sport === "futsal"
+          ? 1.55
+          : event.sport === "baseball"
+            ? 2.6
+            : 6.5;
+  const overProbModel =
+    projectedTotal !== null && ouLine !== null
+      ? Number(logisticProb((projectedTotal - ouLine) / (totalSigma * 0.58)).toFixed(4))
+      : null;
+
+  const pctFmt = (v: number) => `${(v * 100).toFixed(1)}%`;
+
+  const agentCouncil: MultiSportAgentVote[] = [
+    modelProbHome !== null
+      ? {
+          id: "ms-strength",
+          agent: "Rating Estrutural (Log5 & Diferencial)",
+          family: "Força estrutural",
+          status: "executed",
+          vote:
+            modelProbHome >= 0.54
+              ? "home"
+              : modelProbHome <= 0.46
+                ? "away"
+                : "neutro",
+          confidence: Math.max(modelProbHome, 1 - modelProbHome),
+          reason:
+            expectedMarginHome !== null
+              ? `Log5 + diferencial aponta ${modelProbHome >= 0.5 ? event.home : event.away} (${pctFmt(Math.max(modelProbHome, 1 - modelProbHome))}, margem esp. ${expectedMarginHome >= 0 ? "+" : ""}${expectedMarginHome.toFixed(1)}).`
+              : `Log5 (${hGames}j vs ${aGames}j) aponta ${pctFmt(modelProbHome)} Casa / ${pctFmt(1 - modelProbHome)} Fora.`,
+        }
+      : {
+          id: "ms-strength",
+          agent: "Rating Estrutural (Log5 & Diferencial)",
+          family: "Força estrutural",
+          status: "waiting",
+          vote: "neutro",
+          confidence: 0,
+          reason: "Requer ≥8 jogos W-L para ambas as equipas/atletas.",
+        },
+    hSt || aSt || event.homeRank || event.awayRank
+      ? (() => {
+          const rGap =
+            (hSt?.rank ?? event.homeRank) && (aSt?.rank ?? event.awayRank)
+              ? (aSt?.rank ?? event.awayRank)! - (hSt?.rank ?? event.homeRank)!
+              : 0;
+          const dH = parseNum(hSt?.differential);
+          const dA = parseNum(aSt?.differential);
+          const diffGap = dH !== null && dA !== null ? dH - dA : 0;
+          const vote: MultiSportAgentVote["vote"] =
+            rGap >= 3 || diffGap >= 2.5
+              ? "home"
+              : rGap <= -3 || diffGap <= -2.5
+                ? "away"
+                : "neutro";
+          return {
+            id: "ms-standings-form",
+            agent: "Classificação, Série & Diferencial",
+            family: "Forma e contexto",
+            status: "executed" as const,
+            vote,
+            confidence: vote === "neutro" ? 0.5 : Math.min(0.84, 0.55 + Math.abs(rGap) * 0.018),
+            reason: `Casa #${hSt?.rank ?? event.homeRank ?? "?"}${hSt?.streak ? ` (${hSt.streak})` : ""}${hSt?.differential ? ` dif ${hSt.differential}` : ""} vs Fora #${aSt?.rank ?? event.awayRank ?? "?"}${aSt?.streak ? ` (${aSt.streak})` : ""}${aSt?.differential ? ` dif ${aSt.differential}` : ""}.`,
+          };
+        })()
+      : {
+          id: "ms-standings-form",
+          agent: "Classificação, Série & Diferencial",
+          family: "Forma e contexto",
+          status: "waiting",
+          vote: "neutro",
+          confidence: 0,
+          reason: "Tabela oficial / ranking ainda não carregado para esta liga.",
+        },
+    hasOdds && fairHomeVal !== null && fairAwayVal !== null
+      ? {
+          id: "ms-market-spread",
+          agent: "Mercado Justo & Handicap",
+          family: "Mercados e preços",
+          status: "executed",
+          vote:
+            fairHomeVal >= 0.54
+              ? "home"
+              : fairAwayVal >= 0.54
+                ? "away"
+                : "neutro",
+          confidence: Math.max(fairHomeVal, fairAwayVal),
+          reason:
+            spreadParsed && spreadCoverHomeProb !== null
+              ? `Justa ${pctFmt(fairHomeVal)}/${pctFmt(fairAwayVal)} · Handicap (${event.odds?.details}) cobertura Casa ${pctFmt(spreadCoverHomeProb)}.`
+              : `Mercado sem margem: Casa ${pctFmt(fairHomeVal)} vs Fora ${pctFmt(fairAwayVal)}${event.odds?.details ? ` (${event.odds.details})` : ""}.`,
+        }
+      : {
+          id: "ms-market-spread",
+          agent: "Mercado Justo & Handicap",
+          family: "Mercados e preços",
+          status: "waiting",
+          vote: "neutro",
+          confidence: 0,
+          reason: "Sem odds de vencedor completas publicadas.",
+        },
+    overProbModel !== null || markovSets
+      ? {
+          id: "ms-totals-pace",
+          agent: "Ritmo & Projeção Total",
+          family: "Modelo de totais",
+          status: "executed",
+          vote: "neutro",
+          confidence:
+            overProbModel !== null
+              ? Math.max(overProbModel, 1 - overProbModel)
+              : 0.6,
+          reason:
+            overProbModel !== null
+              ? `Total esperado ~${projectedTotal} vs linha ${ouLine}: ${overProbModel >= 0.5 ? `Mais (${pctFmt(overProbModel)})` : `Menos (${pctFmt(1 - overProbModel)})`}.`
+              : `Markov Ténis: ~${markovSets!.expectedSets.toFixed(2)} sets esperados.`,
+        }
+      : {
+          id: "ms-totals-pace",
+          agent: "Ritmo & Projeção Total",
+          family: "Modelo de totais",
+          status: "waiting",
+          vote: "neutro",
+          confidence: 0,
+          reason: "Requer linha Mais/Menos e médias de pontos/golos da liga.",
+        },
+    summary && (summary.predictor || summary.injuries.length > 0 || summary.lineMovement)
+      ? (() => {
+          const predH = summary.predictor ? summary.predictor.homePct / 100 : null;
+          const hInj = summary.injuries.find((g) => normName(g.team) === normName(event.home))?.items.length ?? 0;
+          const aInj = summary.injuries.find((g) => normName(g.team) === normName(event.away))?.items.length ?? 0;
+          const vote: MultiSportAgentVote["vote"] =
+            predH !== null && predH >= 0.56
+              ? "home"
+              : predH !== null && predH <= 0.44
+                ? "away"
+                : aInj - hInj >= 3
+                  ? "home"
+                  : hInj - aInj >= 3
+                    ? "away"
+                    : "neutro";
+          return {
+            id: "ms-line-injuries",
+            agent: "Predictor ESPN, Linha & Baixas",
+            family: "Contexto avançado",
+            status: "executed" as const,
+            vote,
+            confidence: predH !== null ? Math.max(predH, 1 - predH) : 0.56,
+            reason: [
+              summary.predictor
+                ? `Predictor ${summary.predictor.homePct.toFixed(0)}%–${summary.predictor.awayPct.toFixed(0)}%`
+                : "",
+              summary.injuries.length > 0 ? `Baixas ${hInj}–${aInj}` : "",
+              summary.seasonSeriesSummary ? `Série: ${summary.seasonSeriesSummary}` : "",
+            ]
+              .filter(Boolean)
+              .join(" · "),
+          };
+        })()
+      : {
+          id: "ms-line-injuries",
+          agent: "Predictor ESPN, Linha & Baixas",
+          family: "Contexto avançado",
+          status: "waiting",
+          vote: "neutro",
+          confidence: 0,
+          reason: "Abrir Raio-X ESPN para consultar baixas clínicas e movimento de linhas.",
+        },
+    event.phase === "in" && liveStudy
+      ? {
+          id: "ms-live-clutch",
+          agent: "Leitura Tática & Parciais",
+          family: "Ritmo live",
+          status: "executed",
+          vote:
+            liveStudy.bestPick?.selection === event.home ||
+            liveStudy.bestPick?.selection === `Vitória ${event.home}`
+              ? "home"
+              : liveStudy.bestPick?.selection === event.away ||
+                  liveStudy.bestPick?.selection === `Vitória ${event.away}`
+                ? "away"
+                : "neutro",
+          confidence: liveStudy.bestPick?.leaningProb ?? 0.55,
+          reason: liveStudy.stateSummary,
+        }
+      : {
+          id: "ms-live-clutch",
+          agent: "Leitura Tática & Parciais",
+          family: "Ritmo live",
+          status: "waiting",
+          vote: "neutro",
+          confidence: 0,
+          reason: "Ativa automaticamente quando o encontro entrar em direto.",
+        },
+  ];
+
+  const decisive = agentCouncil.filter((a) => a.status === "executed" && a.vote !== "neutro");
+  const homeWeight = decisive
+    .filter((a) => a.vote === "home")
+    .reduce((s, a) => s + a.confidence, 0);
+  const awayWeight = decisive
+    .filter((a) => a.vote === "away")
+    .reduce((s, a) => s + a.confidence, 0);
+  const totalWeight = homeWeight + awayWeight;
+  const consensusHomePct =
+    totalWeight > 0 ? Number(((homeWeight / totalWeight) * 100).toFixed(1)) : null;
+
+  // Build pre-match multi-market exploratory study
+  let preMatchStudy: MultiSportMatchStudy | null = null;
+  if (event.phase === "pre") {
+    const ops: MultiSportMarketOpportunity[] = [];
+    if (modelProbHome !== null && modelProbAway !== null) {
+      const homeFav = modelProbHome >= modelProbAway;
+      const p = homeFav ? modelProbHome : modelProbAway;
+      const sideTeam = homeFav ? event.home : event.away;
+      const bookOdds = homeFav ? event.odds?.homeOdds : event.odds?.awayOdds;
+      ops.push({
+        id: "ms-ml",
+        market: homeFav ? `Vencedor Casa (${event.home})` : `Vencedor Fora (${event.away})`,
+        selection: `Vitória ${sideTeam}`,
+        category: "Vencedor",
+        probability: p,
+        fairOdds: Number((1 / p).toFixed(2)),
+        referenceLine: bookOdds ? `Book @${bookOdds.toFixed(2)}` : null,
+        studyScore: Math.min(92, Math.round(52 + (p - 0.5) * 80 + (consensusHomePct !== null ? 6 : 0))),
+        confidenceLabel: p >= 0.64 ? "Forte" : p >= 0.56 ? "Consistente" : "Moderado",
+        thesis:
+          expectedMarginHome !== null
+            ? `Modelo combinado estima ${pctFmt(p)} com margem esperada ${expectedMarginHome >= 0 ? "+" : ""}${expectedMarginHome.toFixed(1)} pts/golos.`
+            : `Registo oficial (${event.homeRecord ?? "—"} vs ${event.awayRecord ?? "—"}) sustenta ${pctFmt(p)} no modelo exploratório.`,
+        basisLabel: hasScoringAverages ? "Log5 + Diferencial" : "Log5 W-L",
+      });
+    }
+    if (spreadParsed && spreadCoverHomeProb !== null && event.odds?.details) {
+      const coverHome = spreadCoverHomeProb >= 0.5;
+      const p = coverHome ? spreadCoverHomeProb : Number((1 - spreadCoverHomeProb).toFixed(4));
+      const marginAbs = Math.abs(spreadMarginEdgeHome ?? 0);
+      ops.push({
+        id: "ms-spread",
+        market: `Handicap ${coverHome ? event.home : event.away}`,
+        selection: coverHome
+          ? `${event.home} cobre ${spreadParsed.teamSide === "home" ? spreadParsed.line : `+${Math.abs(spreadParsed.line)}`}`
+          : `${event.away} cobre ${spreadParsed.teamSide === "away" ? spreadParsed.line : `+${Math.abs(spreadParsed.line)}`}`,
+        category: "Handicap",
+        probability: p,
+        fairOdds: Number((1 / Math.max(0.05, p)).toFixed(2)),
+        referenceLine: event.odds.details,
+        studyScore: Math.min(90, Math.round(50 + marginAbs * (event.sport === "basketball" ? 4.5 : 14))),
+        confidenceLabel: p >= 0.6 ? "Forte" : p >= 0.55 ? "Consistente" : "Moderado",
+        thesis: `Margem esperada (${expectedMarginHome !== null ? `${expectedMarginHome >= 0 ? "+" : ""}${expectedMarginHome.toFixed(1)}` : "—"}) comparada com handicap publicado (${event.odds.details}).`,
+        basisLabel: "Diferencial vs Spread",
+      });
+    }
+    if (overProbModel !== null && projectedTotal !== null && ouLine !== null) {
+      const isOver = overProbModel >= 0.5;
+      const p = isOver ? overProbModel : Number((1 - overProbModel).toFixed(4));
+      ops.push({
+        id: "ms-ou",
+        market: isOver ? `Mais de ${ouLine}` : `Menos de ${ouLine}`,
+        selection: isOver ? `Mais de ${ouLine} pontos/golos` : `Menos de ${ouLine} pontos/golos`,
+        category: "Totais",
+        probability: p,
+        fairOdds: Number((1 / Math.max(0.05, p)).toFixed(2)),
+        referenceLine: `Linha O/U ${ouLine}`,
+        studyScore: Math.min(90, Math.round(50 + (p - 0.5) * 85)),
+        confidenceLabel: p >= 0.6 ? "Forte" : p >= 0.55 ? "Consistente" : "Moderado",
+        thesis: `Médias de ataque/defesa projetam ~${projectedTotal} pontos/golos totais frente à linha ${ouLine}.`,
+        basisLabel: "Projeção Ofensiva/Defensiva",
+      });
+    }
+    if (event.sport === "tennis" && markovSets) {
+      const overSetsProb = Number(
+        Math.max(
+          0.22,
+          Math.min(
+            0.76,
+            1 - markovSets.setHome * markovSets.setHome - markovSets.setAway * markovSets.setAway + 0.06
+          )
+        ).toFixed(4)
+      );
+      const isOverSets = overSetsProb >= 0.52;
+      const p = isOverSets ? overSetsProb : Number((1 - overSetsProb).toFixed(4));
+      ops.push({
+        id: "ms-tennis-sets",
+        market: isOverSets ? "Mais de 2,5 sets" : "Menos de 2,5 sets",
+        selection: isOverSets ? "Encontro disputado em 3 sets" : "Decisão em 2 sets diretos",
+        category: "Parciais / Sets",
+        probability: p,
+        fairOdds: Number((1 / p).toFixed(2)),
+        referenceLine: `${markovSets.expectedSets.toFixed(2)} sets esp.`,
+        studyScore: Math.min(86, Math.round(52 + (p - 0.5) * 70)),
+        confidenceLabel: p >= 0.6 ? "Forte" : "Consistente",
+        thesis: `Cadeia Markov estima ~${markovSets.expectedSets.toFixed(2)} sets esperados com probabilidade de set ${(markovSets.setHome * 100).toFixed(1)}% / ${(markovSets.setAway * 100).toFixed(1)}%.`,
+        basisLabel: "Markov BO3",
+      });
+    }
+
+    ops.sort((a, b) => b.studyScore - a.studyScore);
+    const spreadAnalysis =
+      spreadParsed && spreadCoverHomeProb !== null
+        ? `Spread ${event.odds?.details}: prob. cobertura Casa ${(spreadCoverHomeProb * 100).toFixed(1)}% (margem esp. ${expectedMarginHome !== null && expectedMarginHome >= 0 ? "+" : ""}${expectedMarginHome?.toFixed(1) ?? "—"}).`
+        : null;
+    const totalsAnalysis =
+      projectedTotal !== null && ouLine !== null && overProbModel !== null
+        ? `Projeção ${projectedTotal} vs linha ${ouLine} (${overProbModel >= 0.5 ? `Mais ${(overProbModel * 100).toFixed(1)}%` : `Menos ${((1 - overProbModel) * 100).toFixed(1)}%`}).`
+        : null;
+
+    if (ops.length > 0 || spreadAnalysis || totalsAnalysis) {
+      preMatchStudy = {
+        sportLabel: SPORT_LABELS_PT[event.sport] ?? event.sport,
+        projectedTotal,
+        expectedMarginHome,
+        spreadAnalysis,
+        totalsAnalysis,
+        tacticalSummary:
+          ops[0]?.thesis ??
+          "Análise exploratória com base em classificação oficial e mercado publicado.",
+        bestPick: ops[0] ?? null,
+        topOpportunities: ops.slice(0, 3),
+        validationStatus: "unvalidated",
+      };
+    }
+  }
 
   return {
     reliabilityScore,
@@ -506,9 +1173,15 @@ export function evaluateMultiSportEvent(
     paceNote,
     basis,
     markovSets,
+    agentCouncil,
+    consensusHomePct,
+    preMatchStudy,
     liveStudy,
     validationStatus: "unvalidated",
-    recommendationStatus: modelProbHome !== null && hasOdds ? "blocked_unvalidated" : "insufficient_data",
+    recommendationStatus:
+      modelProbHome !== null && hasOdds
+        ? "blocked_unvalidated"
+        : "insufficient_data",
   };
 }
 
@@ -546,15 +1219,23 @@ function parseMultiSportElapsedFraction(event: MultiSportEvent): number | null {
   if (event.sport === "hockey" || event.sport === "american-football") {
     const periodsTotal = event.sport === "hockey" ? 3 : 4;
     const perMin = event.sport === "hockey" ? 20 : 15;
-    const pMatch = detail.match(/(?:Q|P)?([1-4])(?:st|nd|rd|th)?\s+(\d{1,2}):(\d{2})/i);
+    const pMatch = detail.match(
+      /(?:Q|P)?([1-4])(?:st|nd|rd|th)?\s+(\d{1,2}):(\d{2})/i
+    );
     if (pMatch) {
       const p = Number(pMatch[1]);
       const rem = Number(pMatch[2]) + Number(pMatch[3]) / 60;
       const elapsedMin = Math.max(1, (p - 1) * perMin + Math.max(0, perMin - rem));
-      return Math.min(0.97, Math.max(0.08, elapsedMin / (periodsTotal * perMin)));
+      return Math.min(
+        0.97,
+        Math.max(0.08, elapsedMin / (periodsTotal * perMin))
+      );
     }
     if (linesCount > 0) {
-      return Math.min(0.95, Math.max(0.16, (linesCount - 0.35) / periodsTotal));
+      return Math.min(
+        0.95,
+        Math.max(0.16, (linesCount - 0.35) / periodsTotal)
+      );
     }
     return null;
   }
@@ -576,7 +1257,9 @@ function parseMultiSportElapsedFraction(event: MultiSportEvent): number | null {
 function buildMultiSportLiveStudy(
   event: MultiSportEvent,
   baseProbHome: number | null,
-  markovSets: MultiSportAnalysis["markovSets"]
+  markovSets: MultiSportAnalysis["markovSets"],
+  priorTotalFromStandings: number | null = null,
+  summary: MultiSportEventSummary | null = null
 ): MultiSportLiveStudy | null {
   if (event.phase !== "in") return null;
 
@@ -595,21 +1278,13 @@ function buildMultiSportLiveStudy(
       ? sumArr(event.linescores.away)
       : 0;
 
-  const sportNames: Record<OtherSport, string> = {
-    basketball: "Basquetebol",
-    tennis: "Ténis",
-    hockey: "Hóquei no Gelo",
-    baseball: "Basebol",
-    "american-football": "Futebol Americano",
-    mma: "MMA",
-    handball: "Andebol",
-    futsal: "Futsal",
-    cs2: "CS2",
-  };
-
   if (event.sport === "tennis") {
-    const hSets = (event.linescores?.home ?? []).map((x) => Number(x)).filter(Number.isFinite);
-    const aSets = (event.linescores?.away ?? []).map((x) => Number(x)).filter(Number.isFinite);
+    const hSets = (event.linescores?.home ?? [])
+      .map((x) => Number(x))
+      .filter(Number.isFinite);
+    const aSets = (event.linescores?.away ?? [])
+      .map((x) => Number(x))
+      .filter(Number.isFinite);
     let homeSetsWon = 0;
     let awaySetsWon = 0;
     for (let i = 0; i < Math.min(hSets.length, aSets.length) - 1; i++) {
@@ -627,14 +1302,22 @@ function buildMultiSportLiveStudy(
           ? Math.max(0.08, setProbHome * setProbHome)
           : Math.min(0.9, Math.max(0.1, setProbHome + (curH - curA) * 0.045));
     const winnerHome = pHomeMatch >= 0.5;
-    const winnerProb = Number((winnerHome ? pHomeMatch : 1 - pHomeMatch).toFixed(4));
+    const winnerProb = Number(
+      (winnerHome ? pHomeMatch : 1 - pHomeMatch).toFixed(4)
+    );
     const over25SetsProb =
       homeSetsWon === 1 && awaySetsWon === 1
         ? 0.99
         : Number(
             Math.max(
               0.22,
-              Math.min(0.76, 1 - setProbHome * setProbHome - (1 - setProbHome) * (1 - setProbHome) + 0.08)
+              Math.min(
+                0.76,
+                1 -
+                  setProbHome * setProbHome -
+                  (1 - setProbHome) * (1 - setProbHome) +
+                  0.08
+              )
             ).toFixed(4)
           );
     const ops: MultiSportLiveOpportunity[] = [
@@ -651,10 +1334,21 @@ function buildMultiSportLiveStudy(
     if (homeSetsWon + awaySetsWon < 2) {
       ops.push({
         market: over25SetsProb >= 0.5 ? "Mais de 2,5 sets" : "Menos de 2,5 sets",
-        selection: over25SetsProb >= 0.5 ? "Encontro vai a 3.º set" : "Decisão em 2 sets diretos",
+        selection:
+          over25SetsProb >= 0.5
+            ? "Encontro vai a 3.º set"
+            : "Decisão em 2 sets diretos",
         basisLabel: "Equilíbrio Markov",
-        leaningProb: over25SetsProb >= 0.5 ? over25SetsProb : Number((1 - over25SetsProb).toFixed(4)),
-        fairOdds: Number((1 / Math.max(0.05, over25SetsProb >= 0.5 ? over25SetsProb : 1 - over25SetsProb)).toFixed(2)),
+        leaningProb:
+          over25SetsProb >= 0.5
+            ? over25SetsProb
+            : Number((1 - over25SetsProb).toFixed(4)),
+        fairOdds: Number(
+          (
+            1 /
+            Math.max(0.05, over25SetsProb >= 0.5 ? over25SetsProb : 1 - over25SetsProb)
+          ).toFixed(2)
+        ),
         score: Math.round(55 + Math.abs(over25SetsProb - 0.5) * 50),
         note: `${markovSets ? `${markovSets.expectedSets.toFixed(2)} sets esperados` : "Parcial equilibrado"} com pressão no set ${curIdx + 1}.`,
       });
@@ -672,13 +1366,15 @@ function buildMultiSportLiveStudy(
 
   const elapsed = parseMultiSportElapsedFraction(event);
   const totalNow = hNow + aNow;
-  const lineOu = event.odds?.overUnder ?? null;
+  const lineOu = event.odds?.overUnder ?? priorTotalFromStandings ?? null;
   let projectedTotal: number | null = null;
   if (elapsed !== null && elapsed > 0.08 && totalNow >= 0) {
     const rawProj = totalNow / elapsed;
     projectedTotal =
       lineOu !== null
-        ? Number((elapsed * rawProj + (1 - elapsed) * (rawProj * 0.55 + lineOu * 0.45)).toFixed(1))
+        ? Number(
+            (elapsed * rawProj + (1 - elapsed) * (rawProj * 0.55 + lineOu * 0.45)).toFixed(1)
+          )
         : Number(rawProj.toFixed(1));
   }
 
@@ -690,34 +1386,57 @@ function buildMultiSportLiveStudy(
   if (projectedTotal !== null && lineOu !== null) {
     const diff = projectedTotal - lineOu;
     const isOver = diff >= 0;
-    const scale = event.sport === "basketball" ? 18 : event.sport === "hockey" || event.sport === "futsal" ? 1.8 : 7;
-    const prob = Number(Math.min(0.84, Math.max(0.51, 0.5 + (Math.abs(diff) / scale) * 0.34)).toFixed(4));
+    const scale =
+      event.sport === "basketball"
+        ? 18
+        : event.sport === "hockey" || event.sport === "futsal"
+          ? 1.8
+          : 7;
+    const prob = Number(
+      Math.min(0.84, Math.max(0.51, 0.5 + (Math.abs(diff) / scale) * 0.34)).toFixed(4)
+    );
     ops.push({
-      market: isOver ? `Over ${lineOu}` : `Under ${lineOu}`,
-      selection: isOver ? `Mais de ${lineOu} pontos/golos` : `Menos de ${lineOu} pontos/golos`,
-      basisLabel: "Ritmo em direto vs O/U",
+      market: isOver ? `Mais de ${lineOu}` : `Menos de ${lineOu}`,
+      selection: isOver
+        ? `Mais de ${lineOu} pontos/golos`
+        : `Menos de ${lineOu} pontos/golos`,
+      basisLabel: event.odds?.overUnder ? "Ritmo em direto vs Mais/Menos" : "Ritmo vs médias liga",
       leaningProb: prob,
       fairOdds: Number((1 / prob).toFixed(2)),
-      score: Math.min(92, Math.round(54 + (Math.abs(diff) / scale) * 38 + (elapsed ?? 0.3) * 14)),
-      note: `Total atual ${totalNow} (${Math.round((elapsed ?? 0.5) * 100)}% decorrido) projeta ~${projectedTotal} vs linha ${lineOu}.`,
+      score: Math.min(
+        92,
+        Math.round(54 + (Math.abs(diff) / scale) * 38 + (elapsed ?? 0.3) * 14)
+      ),
+      note: `Total atual ${totalNow} (${Math.round((elapsed ?? 0.5) * 100)}% decorrido) projeta ~${projectedTotal} vs referência ${lineOu}.`,
     });
   }
 
   const margin = hNow - aNow;
   const baseH = baseProbHome ?? event.odds?.fairHome ?? 0.5;
   const marginScale =
-    event.sport === "basketball" ? 18 : event.sport === "american-football" ? 14 : event.sport === "handball" ? 6 : 2.8;
+    event.sport === "basketball"
+      ? 18
+      : event.sport === "american-football"
+        ? 14
+        : event.sport === "handball"
+          ? 6
+          : 2.8;
   const liveWinHome = Math.min(
     0.92,
-    Math.max(0.08, 0.5 + (baseH - 0.5) * (1 - (elapsed ?? 0.4) * 0.7) + (margin / marginScale) * (0.25 + (elapsed ?? 0.4) * 0.35))
+    Math.max(
+      0.08,
+      0.5 +
+        (baseH - 0.5) * (1 - (elapsed ?? 0.4) * 0.7) +
+        (margin / marginScale) * (0.25 + (elapsed ?? 0.4) * 0.35)
+    )
   );
   const homeLeads = liveWinHome >= 0.5;
   const mlProb = Number((homeLeads ? liveWinHome : 1 - liveWinHome).toFixed(4));
   if (mlProb >= 0.52 && mlProb <= 0.88) {
     ops.push({
-      market: homeLeads ? `Moneyline Casa (${event.home})` : `Moneyline Fora (${event.away})`,
+      market: homeLeads ? `Vencedor Casa (${event.home})` : `Vencedor Fora (${event.away})`,
       selection: homeLeads ? `Vitória ${event.home}` : `Vitória ${event.away}`,
-      basisLabel: "Diferencial + Prior",
+      basisLabel: summary?.teamStats.length ? "Diferencial + Boxscore + Prior" : "Diferencial + Prior",
       leaningProb: mlProb,
       fairOdds: Number((1 / mlProb).toFixed(2)),
       score: Math.min(90, Math.round(52 + (mlProb - 0.5) * 85)),
@@ -727,11 +1446,11 @@ function buildMultiSportLiveStudy(
 
   ops.sort((a, b) => b.score - a.score);
   return {
-    sportLabel: sportNames[event.sport] ?? event.sport,
+    sportLabel: SPORT_LABELS_PT[event.sport] ?? event.sport,
     stateSummary:
       projectedTotal !== null
-        ? `Placar ${hNow}–${aNow} · Ritmo projeta ${projectedTotal}${lineOu ? ` vs O/U ${lineOu}` : ""}`
-        : `Placar ${hNow}–${aNow} · ${event.detail}`,
+        ? `Marcador ${hNow}–${aNow} · Ritmo projeta ${projectedTotal}${lineOu ? ` vs linha ${lineOu}` : ""}`
+        : `Marcador ${hNow}–${aNow} · ${event.detail}`,
     paceLabel,
     projectedTotal,
     bestPick: ops[0] ?? null,
@@ -778,7 +1497,6 @@ function mapEvent(
       ? { home: hLines, away: aLines }
       : null;
 
-  const homeId = home?.team?.id ? String(home.team.id) : null;
   const awayId = away?.team?.id ? String(away.team.id) : null;
   const leaders: MultiSportLeader[] = [];
   for (const cat of comp?.leaders ?? []) {
@@ -870,7 +1588,7 @@ export function normalizeSportsApiFixtures(
     const home = row.home?.name ?? row.home?.title;
     const away = row.away?.name ?? row.away?.title;
     if (!home || !away) continue;
-    events.push({
+    const ev: MultiSportEvent = {
       id: "sportsapi-" + String(row.id ?? sport + "-" + row.startTime),
       sport,
       competition:
@@ -897,7 +1615,9 @@ export function normalizeSportsApiFixtures(
         row.awayScore?.current === null || row.awayScore?.current === undefined
           ? null
           : String(row.awayScore.current),
-    });
+    };
+    ev.analysis = evaluateMultiSportEvent(ev);
+    events.push(ev);
   }
   return events;
 }
@@ -951,7 +1671,7 @@ async function fetchCompetition(
         config.slug +
         "/scoreboard?dates=" +
         date.replace(/-/g, ""),
-      { headers: { accept: "application/json" }, signal: AbortSignal.timeout(9000) }
+      { headers: { accept: "application/json" }, signal: AbortSignal.timeout(7500) }
     );
     if (!response.ok) return { events: [], ok: false, name: config.name };
     const payload = (await response.json()) as Payload;
@@ -971,12 +1691,25 @@ async function fetchProvider(
   url: string,
   name: string
 ): Promise<ProviderResult> {
+  const cacheKey = url.split("?")[0];
+  const negExp = missingKeyNegativeCache.get(cacheKey);
+  if (negExp && negExp > Date.now()) {
+    return { events: [], ok: false, name };
+  }
   try {
     const response = await fetch(url, {
       headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(6500),
     });
-    if (!response.ok) return { events: [], ok: false, name };
+    if (!response.ok) {
+      if (response.status === 503) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        if (body?.error === "missing_free_key") {
+          missingKeyNegativeCache.set(cacheKey, Date.now() + 5 * 60_000);
+        }
+      }
+      return { events: [], ok: false, name };
+    }
     const payload = (await response.json()) as { events?: MultiSportEvent[] };
     return {
       events: Array.isArray(payload.events) ? payload.events : [],
@@ -1074,7 +1807,7 @@ export async function loadMultiSportStandings(
   try {
     const response = await fetch(
       `https://site.api.espn.com/apis/v2/sports/${espnSport}/${slug}/standings`,
-      { headers: { accept: "application/json" }, signal: AbortSignal.timeout(9000) }
+      { headers: { accept: "application/json" }, signal: AbortSignal.timeout(7500) }
     );
     if (!response.ok) return fallback;
     const raw = (await response.json()) as Record<string, any>;
@@ -1168,7 +1901,7 @@ export async function loadMultiSportEventSummary(
     const url = `https://site.api.espn.com/apis/site/v2/sports/${espnSport}/${slug}/summary?event=${encodeURIComponent(eventId)}`;
     const response = await fetch(url, {
       headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(9000),
+      signal: AbortSignal.timeout(7500),
     });
     if (!response.ok) return empty;
     const raw = (await response.json()) as Record<string, any>;
@@ -1189,7 +1922,7 @@ export async function loadMultiSportEventSummary(
           const val = s.displayValue ?? s.value;
           if (k && val !== undefined && val !== null) {
             m.set(k, {
-              label: String(s.label ?? s.displayName ?? k),
+              label: translateMultiSportStatName(String(s.label ?? s.displayName ?? k)),
               value: String(val),
             });
           }
@@ -1217,7 +1950,7 @@ export async function loadMultiSportEventSummary(
         team: String(team.team?.displayName ?? "Equipa"),
         items: (team.injuries ?? []).slice(0, 6).map((i: any) => ({
           player: String(i.athlete?.displayName ?? "Jogador"),
-          status: String(i.status ?? "Dúvida"),
+          status: translateInjuryStatus(String(i.status ?? "Em dúvida")),
         })),
       }))
       .filter((g) => g.items.length > 0);
@@ -1276,7 +2009,7 @@ export const MULTI_SPORT_FEED_COVERAGE = [
   { sport: "Ténis", competitions: ["ATP", "WTA"], status: "Ligado" },
   {
     sport: "Hóquei no Gelo",
-    competitions: ["NHL · Classificações, boxscore e odds"],
+    competitions: ["NHL · Classificações, estatísticas e odds"],
     status: "Ligado",
   },
   {
@@ -1286,7 +2019,7 @@ export const MULTI_SPORT_FEED_COVERAGE = [
   },
   {
     sport: "Futebol Americano",
-    competitions: ["NFL", "NCAA Football · Matchup predictor e odds"],
+    competitions: ["NFL", "NCAA Football · Previsão de confronto e odds"],
     status: "Ligado",
   },
   {

@@ -387,10 +387,16 @@ export type HighAccuracyScanResult = {
 const CORE_MARKETS = [
   "1X",
   "X2",
+  "Casa +1 (incl. empate)",
+  "Fora +1 (incl. empate)",
   "Over 1,5",
+  "Over 2,5",
   "Under 3,5",
+  "BTTS — Sim",
   "Casa over 0,5",
   "Fora over 0,5",
+  "Casa sem sofrer",
+  "Fora sem sofrer",
   "1",
   "2",
 ] as const;
@@ -596,7 +602,15 @@ export function buildHighAccuracyCorePicks(
             ? `${match.home} marca ≥1 golo`
             : mktName === "Fora over 0,5"
               ? `${match.away} marca ≥1 golo`
-              : mktName;
+              : mktName === "Casa sem sofrer"
+                ? `${match.home} não sofre golos`
+                : mktName === "Fora sem sofrer"
+                  ? `${match.away} não sofre golos`
+                  : mktName === "Casa +1 (incl. empate)"
+                    ? `${match.home} +1 (incl. empate)`
+                    : mktName === "Fora +1 (incl. empate)"
+                      ? `${match.away} +1 (incl. empate)`
+                      : mktName;
       }
 
       if (prob === null || !Number.isFinite(prob) || prob < minProbability) continue;

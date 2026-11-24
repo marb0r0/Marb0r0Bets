@@ -29,6 +29,7 @@ import {
   runAgentsForBoard,
   type MatchAgentContext,
 } from "../lib/agent-engine";
+import type { AgentLearningState } from "../lib/agent-learning";
 import {
   filterCorrelatedCandidates,
   updateCalibrationFromJournal,
@@ -61,6 +62,7 @@ type Props = {
   consensusMap?: Record<string, number>;
   lineAlerts?: LineAlert[];
   agentContexts?: Record<string, MatchAgentContext | null>;
+  agentLearningState?: AgentLearningState | null;
   closingLines?: Record<string, ClosingLineItem>;
   slip?: SlipPick[];
   togglePick?: (pick: SlipPick) => void;
@@ -91,6 +93,7 @@ export default function DecisionScanner({
   consensusMap: consensusMapProp,
   lineAlerts: lineAlertsProp,
   agentContexts: agentContextsProp,
+  agentLearningState,
   closingLines,
   slip = [],
   togglePick,
@@ -181,8 +184,11 @@ export default function DecisionScanner({
   }, [sessionTick]);
 
   const agentReports = useMemo(
-    () => runAgentsForBoard(matches, contexts),
-    [matches, contexts]
+    () =>
+      runAgentsForBoard(matches, contexts, undefined, {
+        learningState: agentLearningState,
+      }),
+    [matches, contexts, agentLearningState]
   );
 
   const derivedConsensus = useMemo(() => {
@@ -701,7 +707,7 @@ export default function DecisionScanner({
             <div>
               <h3>Seleções de Alta Precisão (Core ≥ 74%)</h3>
               <p>
-                Mercados de elevada probabilidade de acerto (1X, X2, Over 1,5, Under 3,5, golos da equipa) apenas em jogos com histórico Dixon–Coles ≥20j, acordo com o mercado e exclusão automática de mercados degradados.
+                Mercados de elevada probabilidade de acerto (1X, X2, Handicap +1, Over 1,5 / 2,5, Under 3,5, Ambas Marcam, golos por equipa e baliza inviolada) apenas em jogos com histórico Dixon–Coles ≥20j, acordo com o mercado e exclusão automática de mercados degradados.
               </p>
             </div>
             <span className="status-text mono-num">

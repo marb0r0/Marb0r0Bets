@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildPhaseOperationalBoard,
   rankTopLiveOpportunities,
+  rankTopPreMatchMultiMarketOpportunities,
   runLiveMatchAgents,
   runMatchAgents,
 } from "./agent-engine.ts";
@@ -112,11 +113,11 @@ test("buildPhaseOperationalBoard accounts for all 120 specialists across 8 phase
   assert.equal(board.liveBriefs.length,1);
   assert.equal(board.liveBriefs[0].phaseId,"first-half");
   assert.ok(board.liveBriefs[0].forecast.liveFactors?.some((f)=>f.includes("Expulsão fora")));
-  assert.ok(board.liveBriefs[0].liveReport.votes.length===8);
+  assert.ok(board.liveBriefs[0].liveReport.votes.length===12);
   assert.ok(board.activeSpecialists>0&&board.activeSpecialists<=120);
 });
 
-test("21-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
+test("25-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
   const strongContext={
     eventId:"1",leagueId:"por.1",fetchedAt:"2099-01-01T12:00:00Z",
     standings:{homeRank:1,homePoints:52,homePlayed:20,homeDiff:"+32",awayRank:15,awayPoints:14,awayPlayed:20,awayDiff:"-21"},
@@ -126,7 +127,7 @@ test("21-agent consensus detects >75% agreement even without odds and rejects sp
     seasonStats:{homeGoals:"45",homeConceded:"10",awayGoals:"12",awayConceded:"35"}
   };
   const strongNoOdds=runMatchAgents(withMarketConsensus({...base,odds:null}),strongContext);
-  assert.equal(strongNoOdds.agentConsensus.totalAgents,21);
+  assert.equal(strongNoOdds.agentConsensus.totalAgents,25);
   assert.equal(strongNoOdds.agentConsensus.meetsThreshold75,true);
   assert.ok(strongNoOdds.agentConsensus.consensusPct>75);
   assert.equal(strongNoOdds.agentConsensus.topOutcome,"1");
@@ -226,7 +227,7 @@ test("runLiveMatchAgents enforces VAR freeze / desync vetoes and allows mature l
     status:"available",
     updatedAt:"2025-01-01T16:05:00Z",
   });
-  assert.equal(good.votes.length,8);
+  assert.equal(good.votes.length,12);
   assert.equal(good.supervisor.decision,"acompanhar");
   assert.ok(good.reliabilityScore>=72);
   assert.ok(good.fairLiveMarkets.some((m)=>m.name==="Mais 0,5 golos restantes"));
@@ -491,3 +492,218 @@ test("historical telemetry forecasts exclude same-time/future records and block 
   assert.equal(excluded.eligible, false);
   assert.equal(excluded.sample.cornersHome, 19);
 });
+
+test("pre-match evo-lineup-bench activates when context.lineups has 11 starters and stays waiting otherwise", () => {
+  const mkPlayers = (prefix: string, count: number, position: string) =>
+    Array.from({ length: count }, (_, idx) => ({
+      id: `${prefix}-${idx}`,
+      name: `${prefix} Jogador ${idx + 1}`,
+      jersey: String(idx + 1),
+      position,
+      starter: idx < 11,
+      subbedIn: false,
+      subbedOut: false,
+      yellowCard: false,
+      redCard: false,
+      goals: 0,
+    }));
+
+  const withoutLineups = runMatchAgents(withMarketConsensus(base), null);
+  const waitingBench = withoutLineups.agentConsensus.votes.find((v) => v.id === "evo-lineup-bench");
+  assert.equal(waitingBench?.status, "waiting");
+
+  const withLineupsCtx = {
+    eventId: "1",
+    leagueId: "por.1",
+    fetchedAt: "2099-01-01T17:15:00Z",
+    standings: null,
+    lastFive: null,
+    lineMovement: null,
+    availability: { homeRosterCount: 20, awayRosterCount: 18, homeInjuries: 0, awayInjuries: 2, injuryNames: [] },
+    seasonStats: null,
+    lineups: {
+      home: {
+        team: "Casa",
+        formation: "4-3-3",
+        starters: mkPlayers("H", 11, "MF"),
+        substitutes: [...mkPlayers("HB", 6, "FW"), ...mkPlayers("HGK", 1, "GK")],
+      },
+      away: {
+        team: "Fora",
+        formation: "4-4-2",
+        starters: mkPlayers("A", 11, "DF"),
+        substitutes: [...mkPlayers("AB", 2, "MF"), ...mkPlayers("AGK", 1, "GK")],
+      },
+    },
+  };
+  const withLineups = runMatchAgents(withMarketConsensus(base), withLineupsCtx);
+  const execBench = withLineups.agentConsensus.votes.find((v) => v.id === "evo-lineup-bench");
+  assert.equal(execBench?.status, "executed");
+  assert.equal(execBench?.vote, "1");
+});
+
+test("detects Draw line-steam movement, PPG-blended standings gap, and explicit motivation cutoffs", () => {
+  const ctx = {
+    eventId: "1",
+    leagueId: "por.1",
+    fetchedAt: "2099-01-01T12:00:00Z",
+    standings: {
+      homeRank: 9,
+      homePoints: 27,
+      homePlayed: 12,
+      homeDiff: "+12",
+      awayRank: 6,
+      awayPoints: 26,
+      awayPlayed: 22,
+      awayDiff: "+1",
+      leagueSize: 18,
+      homeObjectiveRank: 10,
+      awayObjectiveRank: 4,
+      roundsRemaining: 6,
+    },
+    lastFive: null,
+    lineMovement: {
+      provider: "DraftKings",
+      openHomeOdds: 2.35,
+      closeHomeOdds: 2.38,
+      openDrawOdds: 3.60,
+      closeDrawOdds: 3.10,
+      openAwayOdds: 3.05,
+      closeAwayOdds: 3.15,
+      overUnderLine: 2.5,
+      overOdds: 1.95,
+      underOdds: 1.85,
+      spreadLine: "0",
+    },
+    availability: null,
+    seasonStats: null,
+  };
+  const balancedMatch = withMarketConsensus({
+    ...base,
+    modelRaw: { home: 0.37, draw: 0.31, away: 0.32 },
+    odds: { home: 2.38, draw: 3.10, away: 3.15 },
+  });
+  const report = runMatchAgents(balancedMatch, ctx);
+
+  const steamVote = report.agentConsensus.votes.find((v) => v.id === "line-steam");
+  assert.equal(steamVote?.status, "executed");
+  assert.equal(steamVote?.vote, "X");
+
+  // Home has 2.25 PPG in 12 games vs Away 1.18 PPG in 22 games -> overcomes raw #9 vs #6 rank
+  const standingsVote = report.agentConsensus.votes.find((v) => v.id === "standings");
+  assert.equal(standingsVote?.status, "executed");
+  assert.equal(standingsVote?.vote, "1");
+
+  const motivationVote = report.agentConsensus.votes.find((v) => v.id === "evo-motivation");
+  assert.equal(motivationVote?.status, "executed");
+});
+
+test("buildPhaseOperationalBoard and rankTopLiveOpportunities propagate agentLearningState to live consensus", () => {
+  const liveMatch: any = {
+    ...base,
+    id: "live-learn-1",
+    phase: "in",
+    detail: "62'",
+    homeScore: 0,
+    awayScore: 0,
+    kickoff: "2025-01-01T15:00:00Z",
+    modelRaw: { home: 0.33, draw: 0.34, away: 0.33 },
+    homeXg: 1.15,
+    awayXg: 1.12,
+  };
+  const detail = {
+    statistics: [
+      { name: "Expected Goals", home: "1.6", away: "0.3", category: "Golos esperados (xG)" },
+      { name: "Shots on Target", home: "6", away: "1", category: "Remates" },
+      { name: "Corner Kicks", home: "6", away: "1", category: "Cantos" },
+    ],
+    timeline: [],
+    lineups: { home: null, away: null },
+    status: "available" as const,
+    updatedAt: "2025-01-01T16:02:00Z",
+  };
+  const baselineBoard = buildPhaseOperationalBoard([liveMatch], {}, 24, { [liveMatch.id]: detail });
+
+  const learning = emptyAgentLearningState();
+  learning.settledCount = 24;
+  learning.agentWeightsLive["live-xg-pace"] = 1.65;
+  learning.familyWeightsLive["Ritmo live"] = 1.45;
+
+  const board = buildPhaseOperationalBoard([liveMatch], {}, 24, { [liveMatch.id]: detail }, undefined, {
+    learningState: learning,
+  });
+  assert.equal(board.liveBriefs.length, 1);
+  assert.ok(
+    board.liveBriefs[0].liveReport.consensus.weightedConsensusPct !==
+      baselineBoard.liveBriefs[0].liveReport.consensus.weightedConsensusPct
+  );
+
+  const ranked = rankTopLiveOpportunities([liveMatch], { [liveMatch.id]: detail }, {}, {
+    learningState: learning,
+    minReliability: 50,
+    limit: 5,
+  });
+  assert.equal(ranked.length, 1);
+  assert.equal(
+    ranked[0].report.consensus.weightedConsensusPct,
+    board.liveBriefs[0].liveReport.consensus.weightedConsensusPct
+  );
+});
+
+test("preMatchStudy evaluates all open markets including ESPN Over/Under +EV and ranks across fixtures", () => {
+  const richMatch = withMarketConsensus({
+    ...base,
+    id: "pre-study-1",
+    homeXg: 2.1,
+    awayXg: 1.0,
+    modelRaw: { home: 0.65, draw: 0.21, away: 0.14 },
+    odds: { home: 1.68, draw: 4.1, away: 5.2 },
+    markets: [
+      { name: "1", probability: 0.65, group: "Resultado" },
+      { name: "X2", probability: 0.35, group: "Dupla hipótese" },
+    ],
+  });
+  const ctx = {
+    eventId: "pre-study-1",
+    leagueId: "por.1",
+    fetchedAt: "2099-01-01T12:00:00Z",
+    standings: { homeRank: 1, homePoints: 48, homePlayed: 18, homeDiff: "+26", awayRank: 11, awayPoints: 20, awayPlayed: 18, awayDiff: "-6" },
+    lastFive: { homeGames: 5, homeGoalsFor: 12, homeGoalsAgainst: 4, awayGames: 5, awayGoalsFor: 5, awayGoalsAgainst: 9 },
+    lineMovement: {
+      provider: "DraftKings",
+      openHomeOdds: 1.75,
+      closeHomeOdds: 1.68,
+      openDrawOdds: 4.0,
+      closeDrawOdds: 4.1,
+      openAwayOdds: 4.8,
+      closeAwayOdds: 5.2,
+      overUnderLine: 2.5,
+      overOdds: 2.15,
+      underOdds: 1.72,
+      spreadLine: "-1",
+    },
+    availability: null,
+    seasonStats: null,
+  };
+  const report = runMatchAgents(richMatch, ctx);
+  assert.equal(report.agentConsensus.totalAgents, 25);
+  assert.ok(report.agentConsensus.votes.some((v) => v.id === "goals-totals-master"));
+  assert.ok(report.agentConsensus.votes.some((v) => v.id === "btts-clean-sheet"));
+  assert.ok(report.agentConsensus.votes.some((v) => v.id === "handicap-dnb-specialist"));
+  assert.ok(report.agentConsensus.votes.some((v) => v.id === "market-efficiency-clv"));
+  assert.ok(report.preMatchStudy);
+  assert.ok(report.preMatchStudy.bestPick);
+  assert.ok(report.preMatchStudy.topOpportunities.length >= 3);
+  assert.ok(report.preMatchStudy.ouEvaluation);
+  assert.equal(report.preMatchStudy.ouEvaluation.line, 2.5);
+  assert.ok(report.preMatchStudy.ouEvaluation.overEv > 0.05);
+
+  const ranked = rankTopPreMatchMultiMarketOpportunities([report], [richMatch], {
+    minReliability: 50,
+    limit: 4,
+  });
+  assert.equal(ranked.length, 1);
+  assert.equal(ranked[0].report.matchId, "pre-study-1");
+  assert.ok(ranked[0].compositeRankScore >= 50);
+});
+

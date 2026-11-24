@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {loadMultiSportBoard,loadMultiSportEventSummary,loadMultiSportStandings,normalizeCs2Upcoming,normalizeSportsApiFixtures,parseWinLossRecord} from "./multi-sport.ts";
+import {evaluateMultiSportEvent,loadMultiSportBoard,loadMultiSportEventSummary,loadMultiSportStandings,normalizeCs2Upcoming,normalizeSportsApiFixtures,parseWinLossRecord} from "./multi-sport.ts";
 
 test("normalizes free SportsAPI handball and futsal fixtures",()=>{
  const events=normalizeSportsApiFixtures([
@@ -127,5 +127,47 @@ test("builds sport-specific multi-market liveStudy for live NBA, ATP tennis, and
   assert.ok(nhl.analysis.liveStudy.bestPick);
  }finally{globalThis.fetch=original;}
 });
+
+test("enriches evaluateMultiSportEvent with standings, summary, 6-agent council, and preMatchStudy while preserving unvalidated gates",()=>{
+ const analysis=evaluateMultiSportEvent(
+  {
+   id:"nba-enr",sport:"basketball",sportLabel:"Basquetebol",league:"NBA",leagueId:"nba",
+   kickoff:"2026-11-24T00:00:00Z",phase:"pre",detail:"Agendado",
+   home:"Boston Celtics",away:"Miami Heat",homeScore:null,awayScore:null,
+   homeRecord:"15-3",awayRecord:"8-9",homeLinescores:[],awayLinescores:[],
+   odds:{provider:"DraftKings",homeOdds:1.45,awayOdds:2.85,overUnder:224.5,details:"BOS -5.5"},
+   source:"espn"
+  },
+  {
+   standings:{
+    status:"available",sport:"basketball",league:"nba",groups:[{
+     name:"Eastern",
+     entries:[
+      {team:"Boston Celtics",abbreviation:"BOS",rank:1,wins:15,losses:3,winPct:0.833,avgFor:"119.5",avgAgainst:"107.0",differential:"+12.5",streak:"W5"},
+      {team:"Miami Heat",abbreviation:"MIA",rank:8,wins:8,losses:9,winPct:0.471,avgFor:"108.0",avgAgainst:"111.0",differential:"-3.0",streak:"L2"}
+     ]
+    }]
+   },
+   summary:{
+    status:"available",sport:"basketball",league:"nba",eventId:"nba-enr",
+    teamStats:[{name:"Field Goal %",home:"49%",away:"45%"}],
+    injuries:[{team:"Miami Heat",items:[{player:"Starter A",position:"G",status:"Out",detail:"Knee"}]}],
+    predictor:{homePct:72.0,awayPct:28.0},
+    lineMovement:{provider:"DraftKings",overUnderOpen:222.5,overUnderClose:224.5,spreadOpen:"-4.5",spreadClose:"-5.5"}
+   }
+  }
+ );
+ assert.ok(analysis);
+ assert.equal(analysis.validationStatus,"unvalidated");
+ assert.equal(analysis.recommendationStatus,"blocked_unvalidated");
+ assert.equal(analysis.bestPlay,null);
+ assert.equal(analysis.kellyFraction,0);
+ assert.equal(analysis.agentCouncil?.length,6);
+ assert.ok(analysis.preMatchStudy);
+ assert.ok(analysis.preMatchStudy.projectedTotal!==null&&analysis.preMatchStudy.projectedTotal>215);
+ assert.ok(analysis.preMatchStudy.topOpportunities.length>=1);
+ assert.ok(analysis.agentCouncil?.some(a=>a.id==="ms-line-injuries"&&a.status==="executed"&&a.reason.includes("Baixas 0–1")));
+});
+
 
 

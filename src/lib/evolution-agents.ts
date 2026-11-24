@@ -124,6 +124,77 @@ export function indexHistoricalRecordsByLeague(
 
 /* ── #3 Zero-Inflated Poisson (ZIP) ──────────────────────────────────────── */
 
+type IndexedLeagueMatch = {
+  r: HistoricalMatchResult;
+  ms: number;
+  hKey: string;
+  aKey: string;
+};
+
+type CachedLeagueData = {
+  items: IndexedLeagueMatch[];
+  zipByEndIdx: Map<number, number>;
+  eloByEndIdx: Map<number, {
+    ratings: Map<string, number>;
+    homePerf: Map<string, { games: number; residualSum: number }>;
+    awayPerf: Map<string, { games: number; residualSum: number }>;
+  }>;
+};
+
+const leagueTimelineCache = new WeakMap<
+  HistoricalMatchResult[],
+  { length: number; byLeague: Map<string, CachedLeagueData> }
+>();
+
+function getLeagueTimeline(
+  records: HistoricalMatchResult[],
+  leagueId: string
+): CachedLeagueData {
+  let root = leagueTimelineCache.get(records);
+  if (!root || root.length !== records.length) {
+    root = { length: records.length, byLeague: new Map() };
+    leagueTimelineCache.set(records, root);
+  }
+  let entry = root.byLeague.get(leagueId);
+  if (!entry) {
+    const items: IndexedLeagueMatch[] = [];
+    for (const r of records) {
+      if (r.leagueId !== leagueId) continue;
+      const ms = Date.parse(r.kickoff);
+      items.push({
+        r,
+        ms,
+        hKey: normalizeEntityName(r.home),
+        aKey: normalizeEntityName(r.away),
+      });
+    }
+    items.sort(
+      (a, b) =>
+        (Number.isFinite(a.ms) ? a.ms : Number.MAX_SAFE_INTEGER) -
+        (Number.isFinite(b.ms) ? b.ms : Number.MAX_SAFE_INTEGER)
+    );
+    entry = { items, zipByEndIdx: new Map(), eloByEndIdx: new Map() };
+    root.byLeague.set(leagueId, entry);
+  }
+  return entry;
+}
+
+function countBeforeCutoff(items: IndexedLeagueMatch[], cutoff: number): number {
+  let lo = 0;
+  let hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const t = items[mid].ms;
+    if (Number.isFinite(t) && t < cutoff) lo = mid + 1;
+    else hi = mid;
+  }
+  // If any NaN timestamps sorted awkwardly, fall back cleanly
+  if (lo > 0 && !Number.isFinite(items[lo - 1].ms)) {
+    return items.filter((it) => it.ms < cutoff).length;
+  }
+  return lo;
+}
+
 export function estimateZeroInflationProb(
   records: HistoricalMatchResult[],
   leagueId: string,
@@ -131,15 +202,17 @@ export function estimateZeroInflationProb(
 ): number {
   const koMs = Date.parse(kickoff);
   const cutoff = Number.isFinite(koMs) ? koMs : Date.now();
-  const sample = records.filter(
-    (r) => r.leagueId === leagueId && Date.parse(r.kickoff) < cutoff
-  );
-  if (sample.length < 12) return 0.04;
+  const timeline = getLeagueTimeline(records, leagueId);
+  const endIdx = countBeforeCutoff(timeline.items, cutoff);
+  if (endIdx < 12) return 0.04;
+  const cached = timeline.zipByEndIdx.get(endIdx);
+  if (cached !== undefined) return cached;
 
   let teamHalves = 0;
   let zeroCount = 0;
   let goalsSum = 0;
-  for (const r of sample) {
+  for (let i = 0; i < endIdx; i++) {
+    const r = timeline.items[i].r;
     teamHalves += 2;
     if (r.homeGoals === 0) zeroCount++;
     if (r.awayGoals === 0) zeroCount++;
@@ -149,7 +222,9 @@ export function estimateZeroInflationProb(
   const meanTeamGoals = Math.max(0.2, goalsSum / teamHalves);
   const poisZero = Math.exp(-meanTeamGoals);
   const excessZero = Math.max(0, (obsZeroRate - poisZero) / Math.max(0.15, 1 - poisZero));
-  return Number(clamp(excessZero, 0, 0.22).toFixed(4));
+  const value = Number(clamp(excessZero, 0, 0.22).toFixed(4));
+  timeline.zipByEndIdx.set(endIdx, value);
+  return value;
 }
 
 export function zeroInflatedScoreMatrix(
@@ -318,46 +393,50 @@ export function computeDynamicLeagueElo(
 ): DynamicEloResult {
   const koMs = Date.parse(kickoff);
   const cutoff = Number.isFinite(koMs) ? koMs : Date.now();
-  const leagueMatches = records
-    .filter((r) => r.leagueId === leagueId && Date.parse(r.kickoff) < cutoff)
-    .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
-
-  const ratings = new Map<string, number>();
-  const homePerf = new Map<string, { games: number; residualSum: number }>();
-  const awayPerf = new Map<string, { games: number; residualSum: number }>();
-
-  const getRating = (team: string) => ratings.get(team) ?? 1500;
+  const timeline = getLeagueTimeline(records, leagueId);
+  const endIdx = countBeforeCutoff(timeline.items, cutoff);
   const K = 24;
   const baseHfa = 55;
 
-  for (const r of leagueMatches) {
-    const hKey = normalizeEntityName(r.home);
-    const aKey = normalizeEntityName(r.away);
-    if (!hKey || !aKey || hKey === aKey) continue;
+  let eloState = timeline.eloByEndIdx.get(endIdx);
+  if (!eloState) {
+    const ratings = new Map<string, number>();
+    const homePerf = new Map<string, { games: number; residualSum: number }>();
+    const awayPerf = new Map<string, { games: number; residualSum: number }>();
+    const getRating = (team: string) => ratings.get(team) ?? 1500;
 
-    const rH = getRating(hKey);
-    const rA = getRating(aKey);
-    const expectedH = 1 / (1 + Math.pow(10, (rA - (rH + baseHfa)) / 400));
-    const actualH = r.homeGoals > r.awayGoals ? 1 : r.homeGoals === r.awayGoals ? 0.5 : 0;
+    for (let i = 0; i < endIdx; i++) {
+      const { r, hKey, aKey } = timeline.items[i];
+      if (!hKey || !aKey || hKey === aKey) continue;
 
-    const gd = Math.abs(r.homeGoals - r.awayGoals);
-    const movMult = Math.log(gd + 1) * (2.2 / ((rH - rA) * (actualH >= 0.5 ? 1 : -1) * 0.001 + 2.2));
-    const delta = K * Math.max(0.75, Math.min(2.4, movMult)) * (actualH - expectedH);
+      const rH = getRating(hKey);
+      const rA = getRating(aKey);
+      const expectedH = 1 / (1 + Math.pow(10, (rA - (rH + baseHfa)) / 400));
+      const actualH = r.homeGoals > r.awayGoals ? 1 : r.homeGoals === r.awayGoals ? 0.5 : 0;
 
-    ratings.set(hKey, rH + delta);
-    ratings.set(aKey, rA - delta);
+      const gd = Math.abs(r.homeGoals - r.awayGoals);
+      const movMult = Math.log(gd + 1) * (2.2 / ((rH - rA) * (actualH >= 0.5 ? 1 : -1) * 0.001 + 2.2));
+      const delta = K * Math.max(0.75, Math.min(2.4, movMult)) * (actualH - expectedH);
 
-    const hPrev = homePerf.get(hKey) ?? { games: 0, residualSum: 0 };
-    hPrev.games += 1;
-    hPrev.residualSum += actualH - expectedH;
-    homePerf.set(hKey, hPrev);
+      ratings.set(hKey, rH + delta);
+      ratings.set(aKey, rA - delta);
 
-    const aPrev = awayPerf.get(aKey) ?? { games: 0, residualSum: 0 };
-    aPrev.games += 1;
-    aPrev.residualSum += (1 - actualH) - (1 - expectedH);
-    awayPerf.set(aKey, aPrev);
+      const hPrev = homePerf.get(hKey) ?? { games: 0, residualSum: 0 };
+      hPrev.games += 1;
+      hPrev.residualSum += actualH - expectedH;
+      homePerf.set(hKey, hPrev);
+
+      const aPrev = awayPerf.get(aKey) ?? { games: 0, residualSum: 0 };
+      aPrev.games += 1;
+      aPrev.residualSum += (1 - actualH) - (1 - expectedH);
+      awayPerf.set(aKey, aPrev);
+    }
+    eloState = { ratings, homePerf, awayPerf };
+    timeline.eloByEndIdx.set(endIdx, eloState);
   }
 
+  const { ratings, homePerf } = eloState;
+  const getRating = (team: string) => ratings.get(team) ?? 1500;
   const targetH = normalizeEntityName(home);
   const targetA = normalizeEntityName(away);
   const homeElo = Math.round(getRating(targetH));
@@ -386,8 +465,8 @@ export function computeDynamicLeagueElo(
     eloProbHome: Number(homeProb.toFixed(4)),
     eloProbDraw: Number(drawProb.toFixed(4)),
     eloProbAway: Number(awayProb.toFixed(4)),
-    matchesTracked: leagueMatches.length,
-    eligible: ratings.has(targetH) && ratings.has(targetA) && leagueMatches.length >= 6,
+    matchesTracked: endIdx,
+    eligible: ratings.has(targetH) && ratings.has(targetA) && endIdx >= 6,
   };
 }
 
@@ -1742,8 +1821,20 @@ export function runEvolutionAgentsForMatch(
     match.homeXg,
     match.awayXg
   );
-  const lineupRecalc = recalculatePreMatchFromLineup(match, options.liveDetail, context);
-  const benchDepth = computeBenchDepthScore(options.liveDetail?.lineups);
+  const effectiveLineups = options.liveDetail?.lineups ?? context?.lineups ?? null;
+  const effectiveDetail: MatchDetail | null =
+    options.liveDetail ??
+    (effectiveLineups
+      ? {
+          statistics: [],
+          timeline: [],
+          lineups: effectiveLineups,
+          status: "available",
+          updatedAt: context?.fetchedAt ?? new Date().toISOString(),
+        }
+      : null);
+  const lineupRecalc = recalculatePreMatchFromLineup(match, effectiveDetail, context);
+  const benchDepth = computeBenchDepthScore(effectiveLineups);
   const restHome = computeRestAndCongestion(homeTeamRecords, match.home, match.kickoff);
   const restAway = computeRestAndCongestion(awayTeamRecords, match.away, match.kickoff);
 
@@ -1763,6 +1854,47 @@ export function runEvolutionAgentsForMatch(
 
   const pickMax = (h: number, d: number, a: number): "1" | "X" | "2" =>
     h >= d && h >= a ? "1" : d >= a ? "X" : "2";
+
+  const regressionShiftDiff =
+    finishingRegression.regressionXgShiftHome - finishingRegression.regressionXgShiftAway;
+  const regressionVote: "1" | "X" | "2" | "neutro" =
+    regressionShiftDiff >= 0.1
+      ? "1"
+      : regressionShiftDiff <= -0.1
+        ? "2"
+        : "neutro";
+
+  const contextSpecialVote: "1" | "X" | "2" | "neutro" =
+    twoLeg.isSecondLeg &&
+    twoLeg.homeAggregateLead !== null &&
+    twoLeg.homeAggregateLead <= -1 &&
+    !derby.isDerby
+      ? "1"
+      : twoLeg.isSecondLeg &&
+          twoLeg.homeAggregateLead !== null &&
+          twoLeg.homeAggregateLead >= 2
+        ? "neutro"
+        : derby.isDerby
+          ? "X"
+          : h2h.total >= 2 && h2h.homeWins > h2h.awayWins
+            ? "1"
+            : h2h.total >= 2 && h2h.awayWins > h2h.homeWins
+              ? "2"
+              : "neutro";
+
+  const lineupXgSwing =
+    lineupRecalc.status === "executed"
+      ? (lineupRecalc.adjustedHomeXg - match.homeXg) -
+        (lineupRecalc.adjustedAwayXg - match.awayXg)
+      : 0;
+  const lineupBenchVote: "1" | "X" | "2" | "neutro" =
+    benchDepth.edgeSide !== "neutro"
+      ? benchDepth.edgeSide
+      : lineupRecalc.status === "executed" && Math.abs(lineupXgSwing) >= 0.12
+        ? lineupXgSwing > 0
+          ? "1"
+          : "2"
+        : "neutro";
 
   const evolutionAgents: AgentConsensusVote[] = [
     elo.eligible
@@ -1799,17 +1931,11 @@ export function runEvolutionAgentsForMatch(
           agent: "Regressão de Finalização",
           family: "Forma e contexto",
           status: "executed",
-          vote:
-            finishingRegression.regressionXgShiftHome -
-              finishingRegression.regressionXgShiftAway >=
-            0.1
-              ? "1"
-              : finishingRegression.regressionXgShiftAway -
-                    finishingRegression.regressionXgShiftHome >=
-                  0.1
-                ? "2"
-                : "neutro",
-          confidence: 0.58,
+          vote: regressionVote,
+          confidence:
+            regressionVote === "neutro"
+              ? 0.5
+              : Number(clamp(0.54 + Math.min(0.16, Math.abs(regressionShiftDiff) * 0.25), 0.54, 0.7).toFixed(3)),
           reason: finishingRegression.note,
         }
       : {
@@ -1889,14 +2015,13 @@ export function runEvolutionAgentsForMatch(
           agent: "H2H 24m / Dérbi / 2.ª Mão",
           family: "Forma e contexto",
           status: "executed",
-          vote: derby.isDerby
-            ? "X"
-            : h2h.total >= 2 && h2h.homeWins > h2h.awayWins
-              ? "1"
-              : h2h.total >= 2 && h2h.awayWins > h2h.homeWins
-                ? "2"
-                : "neutro",
-          confidence: derby.isDerby ? 0.6 : 0.55,
+          vote: contextSpecialVote,
+          confidence:
+            contextSpecialVote === "neutro"
+              ? 0.5
+              : derby.isDerby
+                ? 0.6
+                : Number(clamp(0.55 + Math.abs(h2h.homeWins - h2h.awayWins) * 0.03, 0.55, 0.66).toFixed(3)),
           reason: [h2h.note, derby.isDerby ? derby.note : "", twoLeg.isSecondLeg ? twoLeg.note : ""]
             .filter(Boolean)
             .join(" "),
@@ -1916,8 +2041,13 @@ export function runEvolutionAgentsForMatch(
           agent: "Onze Oficial & Banco",
           family: "Jogadores e disponibilidade",
           status: "executed",
-          vote: benchDepth.edgeSide === "neutro" ? "neutro" : benchDepth.edgeSide,
-          confidence: benchDepth.edgeSide === "neutro" ? 0.5 : 0.6,
+          vote: lineupBenchVote,
+          confidence:
+            lineupBenchVote === "neutro"
+              ? 0.5
+              : benchDepth.edgeSide !== "neutro"
+                ? 0.62
+                : 0.58,
           reason: `${lineupRecalc.note} ${benchDepth.note}`.trim(),
         }
       : {

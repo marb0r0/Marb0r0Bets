@@ -185,6 +185,7 @@ export default function IntelligenceHub({
         <AgentDecisionsView
           matches={matches}
           records={records}
+          agentLearningState={agentLearningState}
           externalContexts={externalContexts}
           liveDetails={liveDetails}
           livePrevTelemetry={livePrevTelemetry}
@@ -222,6 +223,7 @@ export default function IntelligenceHub({
 function AgentDecisionsView({
   matches,
   records,
+  agentLearningState,
   externalContexts,
   liveDetails,
   livePrevTelemetry,
@@ -233,6 +235,7 @@ function AgentDecisionsView({
 }: {
   matches: MatchView[];
   records: ForecastRecord[];
+  agentLearningState?: AgentLearningState;
   externalContexts?: Record<string, MatchAgentContext | null>;
   liveDetails?: Record<string, MatchDetail>;
   livePrevTelemetry?: Record<string, LiveTelemetrySnapshot>;
@@ -275,8 +278,12 @@ function AgentDecisionsView({
   );
 
   const reports = useMemo(
-    () => runAgentsForBoard(matches, contexts, calibrationSnapshot, { liveDetails }),
-    [matches, contexts, calibrationSnapshot, liveDetails]
+    () =>
+      runAgentsForBoard(matches, contexts, calibrationSnapshot, {
+        liveDetails,
+        learningState: agentLearningState,
+      }),
+    [matches, contexts, calibrationSnapshot, liveDetails, agentLearningState]
   );
   const leagueMarketMetrics = useMemo(
     () => getLeagueMarketCalibrationMetrics(records, 30),
@@ -345,9 +352,10 @@ function AgentDecisionsView({
         {
           previousTelemetryByMatch: livePrevTelemetry,
           degradedLiveCategories,
+          learningState: agentLearningState,
         }
       ),
-    [matches, contexts, globalCalibration.observations, liveDetails, livePrevTelemetry, degradedLiveCategories]
+    [matches, contexts, globalCalibration.observations, liveDetails, livePrevTelemetry, degradedLiveCategories, agentLearningState]
   );
 
   const enrichSingleMatch = async (match: MatchView) => {
@@ -501,7 +509,7 @@ function AgentDecisionsView({
             <div>
               <h3>Agentes ao vivo — Estudo Individual &amp; Projeções Multi-Mercado ({phaseBoard.liveBriefs.length})</h3>
               <p>
-                Cada encontro é analisado individualmente em todos os mercados abertos (1X2, Dupla hipótese, Golos totais/restantes, BTTS, Golos equipa, Handicap, Resto do jogo e Próximo golo), excluindo linhas já decididas pelo placar.
+                Cada encontro é analisado individualmente em todos os mercados abertos (1X2, Dupla hipótese, Golos totais/restantes, BTTS, Golos equipa, Handicap, Resto do jogo e Próximo golo), excluindo linhas já decididas pelo marcador.
               </p>
             </div>
           </div>
@@ -955,6 +963,41 @@ function AgentDecisionsView({
                         · Acordo {pct(rawMatch.consensus.marketAgreement)}
                         {rawMatch.consensus.highConfluence ? " · Alta confluência" : ""}
                       </p>
+                    )}
+                    {r.preMatchStudy && r.preMatchStudy.topOpportunities.length > 0 && (
+                      <div className="subpanel-box">
+                        <h4>
+                          Estudo Multi-Mercado Pré-Jogo ({r.agentConsensus.totalAgents} agentes) · {r.preMatchStudy.tacticalProfile}
+                        </h4>
+                        <p className="muted-inline">
+                          {r.preMatchStudy.studySummary} · xG aj.{" "}
+                          <b className="mono-num">
+                            {r.preMatchStudy.adjustedXg.home.toFixed(2)} – {r.preMatchStudy.adjustedXg.away.toFixed(2)}
+                          </b>
+                        </p>
+                        <div className="signal-list">
+                          {r.preMatchStudy.topOpportunities.slice(0, 4).map((opp, idx) => (
+                            <div className="signal-row" key={`ih-pre-${r.matchId}-${opp.id}`}>
+                              <div className="signal-main">
+                                <strong className={idx === 0 ? "text-positive" : undefined}>
+                                  {idx === 0 ? "★ " : ""}{opp.market} ({opp.category}) — {opp.selection}
+                                </strong>
+                                <span>{opp.thesis}</span>
+                              </div>
+                              <div className="signal-nums">
+                                <b className={idx === 0 ? "text-positive" : undefined}>
+                                  {pct(opp.probability)}
+                                  {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (@${opp.fairOdds.toFixed(2)})` : ""}
+                                </b>
+                                <span>
+                                  {opp.confidenceLabel} {opp.studyScore}/100
+                                  {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
+                                </span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </div>
                 ) : (
@@ -2007,7 +2050,7 @@ function CalibrationView({
                         <th>Janela</th>
                         <th>Mercado</th>
                         <th>Prob.</th>
-                        <th>Placar cap. → Final</th>
+                        <th>Marcador cap. → Final</th>
                         <th>Estado</th>
                       </tr>
                     </thead>
@@ -2903,7 +2946,7 @@ function DailyAgentReportView({
                         <th>Jogo</th>
                         <th>Mercado previsto</th>
                         <th className="num-col">Prob.</th>
-                        <th className="num-col">Placar</th>
+                        <th className="num-col">Marcador</th>
                       </tr>
                     </thead>
                     <tbody>

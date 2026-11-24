@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Board, MatchView } from "../lib/football";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
+import type { AgentLearningState } from "../lib/agent-learning";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
 import { refineEngineConsensusPct } from "../lib/agent-quality";
 import {
@@ -17,6 +18,7 @@ type Props = {
   records: ForecastRecord[];
   board: Board | null;
   agentContexts: Record<string, MatchAgentContext | null>;
+  agentLearningState?: AgentLearningState | null;
   closingLines?: Record<string, ClosingLineItem>;
   slip?: SlipPick[];
   togglePick?: (pick: SlipPick) => void;
@@ -29,6 +31,7 @@ export default function DecisionScannerConnected({
   records,
   board,
   agentContexts,
+  agentLearningState,
   closingLines,
   slip,
   togglePick,
@@ -76,6 +79,7 @@ export default function DecisionScannerConnected({
   const consensusMap = useMemo(() => {
     const reports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot, {
       familyWeights,
+      learningState: agentLearningState,
     });
     const map: Record<string, number> = {};
     for (const r of reports) {
@@ -93,7 +97,7 @@ export default function DecisionScannerConnected({
       }
     }
     return map;
-  }, [matches, agentContexts, calibrationSnapshot, familyReliability, familyWeights]);
+  }, [matches, agentContexts, calibrationSnapshot, familyReliability, familyWeights, agentLearningState]);
 
   const lineAlerts = useMemo(() => {
     const inputs = matches
@@ -123,6 +127,7 @@ export default function DecisionScannerConnected({
       consensusMap={consensusMap}
       lineAlerts={lineAlerts}
       agentContexts={agentContexts}
+      agentLearningState={agentLearningState}
       closingLines={closingLines}
       slip={slip}
       togglePick={togglePick}

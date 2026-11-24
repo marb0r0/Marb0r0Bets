@@ -166,7 +166,7 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
 
               {chartData.length > 0 && (
                 <div className="chart-box">
-                  <span className="muted-label">Placares exatos mais frequentes (%)</span>
+                  <span className="muted-label">Marcadores exatos mais frequentes (%)</span>
                   <div style={{ width: "100%", height: 190 }}>
                     <ResponsiveContainer>
                       <BarChart data={chartData} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>

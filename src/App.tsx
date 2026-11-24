@@ -8,6 +8,7 @@ import {
   Crosshair,
   Database,
   LayoutDashboard,
+  LogOut,
   Menu,
   RefreshCw,
   Search,
@@ -147,10 +148,12 @@ function readForecasts(): ForecastRecord[] {
 export default function App() {
   const [page, setPage] = useState<Page>("Visão geral");
   const [authState, setAuthState] = useState<"checking" | "locked" | "unconfigured" | "authenticated">("checking");
+  const [authEnabled, setAuthEnabled] = useState(true);
   const [intelligenceTab, setIntelligenceTab] = useState<HubTab>("decisions");
   const [scannerTab, setScannerTab] = useState<"scanner" | "simulator">("scanner");
   const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [dateOffset, setDateOffset] = useState(0);
@@ -180,7 +183,9 @@ export default function App() {
   const bootstrapInFlightRef = useRef(false);
   const autoBootstrapDoneRef = useRef(false);
   const autoEnrichedKeysRef = useRef<Set<string>>(new Set());
+  const imminentLineupRefreshRef = useRef<Record<string, number>>({});
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [logoError, setLogoError] = useState(false);
   const [goalAlerts, setGoalAlerts] = useState<
     Array<{ id: string; match: string; team: string; score: string }>
@@ -197,6 +202,10 @@ export default function App() {
   const [historyDetailSyncing, setHistoryDetailSyncing] = useState(false);
   const [historyDetailStatus, setHistoryDetailStatus] = useState("");
   const [agentContexts, setAgentContexts] = useState<Record<string, MatchAgentContext | null>>({});
+  const agentContextsRef = useRef<Record<string, MatchAgentContext | null>>({});
+  useEffect(() => {
+    agentContextsRef.current = agentContexts;
+  }, [agentContexts]);
   const [agentLoadingIds, setAgentLoadingIds] = useState<Record<string, boolean>>({});
   const [agentBatchBusy, setAgentBatchBusy] = useState(false);
   const [liveDetails, setLiveDetails] = useState<Record<string, MatchDetail>>({});
@@ -213,6 +222,7 @@ export default function App() {
     void fetch("/api/auth/session", { cache: "no-store" }).then(async (response) => {
       const data = await response.json().catch(() => ({}));
       if (!active) return;
+      setAuthEnabled(data.authEnabled !== false);
       setAuthState(response.ok && data.authenticated ? "authenticated" : response.status === 503 ? "unconfigured" : "locked");
     }).catch(() => { if (active) setAuthState("unconfigured"); });
     return () => { active = false; };
@@ -441,9 +451,9 @@ export default function App() {
       for (const m of due) liveDetailsFetchedAtRef.current[m.id] = now;
 
       const fetched: Array<readonly [MatchView, MatchDetail]> = [];
-      for (let i = 0; i < due.length; i += 5) {
+      for (let i = 0; i < due.length; i += 8) {
         if (cancelled) return;
-        const chunk = due.slice(i, i + 5);
+        const chunk = due.slice(i, i + 8);
         const batch = await Promise.all(
           chunk.map(async (m) => [m, await loadMatchDetails(m.leagueId, m.id, "in")] as const)
         );
@@ -592,8 +602,8 @@ export default function App() {
   };
 
   const loadContextsInBatches = async (list: MatchView[]) => {
-    for (let i = 0; i < list.length; i += 5) {
-      const chunk = list.slice(i, i + 5);
+    for (let i = 0; i < list.length; i += 8) {
+      const chunk = list.slice(i, i + 8);
       const results = await Promise.all(
         chunk.map(async (m) => [m.id, await loadMatchAgentContext(m.leagueId, m.id)] as const)
       );
@@ -650,11 +660,24 @@ export default function App() {
           (b.modelSource === "historical-strength" ? 1 : 0) -
           ((a.odds ? 2 : 0) + (a.modelSource === "historical-strength" ? 1 : 0))
       );
+    const nowMs = Date.now();
     const contextCandidates = [...liveList, ...preCandidates]
       .slice(0, 22)
-      .filter((m) => !autoEnrichedKeysRef.current.has(m.id));
+      .filter((m) => {
+        if (!autoEnrichedKeysRef.current.has(m.id)) return true;
+        if (m.phase !== "pre") return false;
+        const kickMs = Date.parse(m.kickoff);
+        const isImminent = Number.isFinite(kickMs) && kickMs - nowMs <= 75 * 60_000 && kickMs - nowMs >= -15 * 60_000;
+        if (!isImminent) return false;
+        const hasLineups = Boolean(agentContextsRef.current[m.id]?.lineups);
+        if (hasLineups) return false;
+        return nowMs - (imminentLineupRefreshRef.current[m.id] ?? 0) >= 65_000;
+      });
     if (contextCandidates.length > 0) {
-      for (const m of contextCandidates) autoEnrichedKeysRef.current.add(m.id);
+      for (const m of contextCandidates) {
+        autoEnrichedKeysRef.current.add(m.id);
+        imminentLineupRefreshRef.current[m.id] = nowMs;
+      }
       void loadContextsInBatches(contextCandidates);
     }
     if (authState === "authenticated") {
@@ -777,6 +800,7 @@ export default function App() {
         const report = runLiveMatchAgents(m, det, agentContexts[m.id] ?? null, undefined, {
           previousTelemetry: livePrevTelemetry[m.id] ?? null,
           degradedLiveCategories,
+          learningState: agentLearningState,
         });
         const fc = report.forecast;
         const study = report.liveStudy;
@@ -818,7 +842,7 @@ export default function App() {
       }
       return current;
     });
-  }, [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories]);
+  }, [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, agentLearningState]);
 
   // Closed-loop Agent Audit & Learning Engine:
   // 1) Auto-captures pre-match & live agent predictions (with full agent votes snapshot)
@@ -1082,6 +1106,23 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
+          <div className="sidebar-mobile-tools">
+            <NotificationToggle />
+            <PWAInstallButton />
+            {authEnabled && (
+              <button
+                type="button"
+                className="secondary-btn pwa-install-btn"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  void signOut();
+                }}
+              >
+                <LogOut size={14} />
+                <span>Terminar sessão</span>
+              </button>
+            )}
+          </div>
           <div className="feed-card">
             <div className="feed-card-row">
               <span
@@ -1125,8 +1166,8 @@ export default function App() {
               <Menu size={20} />
             </button>
             <div className="breadcrumb">
-              <span>Marb0r0Bets</span>
-              <span aria-hidden="true">/</span>
+              <span className="breadcrumb-brand">Marb0r0Bets</span>
+              <span className="breadcrumb-sep" aria-hidden="true">/</span>
               <strong>{page}</strong>
             </div>
           </div>
@@ -1162,31 +1203,65 @@ export default function App() {
               )}
             </div>
 
+            <button
+              type="button"
+              className={
+                mobileSearchOpen || query.trim()
+                  ? "icon-square-btn mobile-search-trigger is-active"
+                  : "icon-square-btn mobile-search-trigger"
+              }
+              onClick={() => {
+                setMobileSearchOpen((v) => {
+                  const next = !v;
+                  if (next) {
+                    window.setTimeout(() => mobileSearchInputRef.current?.focus(), 30);
+                  }
+                  return next;
+                });
+              }}
+              aria-label={mobileSearchOpen ? "Fechar pesquisa" : "Pesquisar jogos"}
+              aria-expanded={mobileSearchOpen}
+            >
+              {mobileSearchOpen ? <X size={17} /> : <Search size={17} />}
+            </button>
+
             <span
               role="status"
               aria-live="polite"
-              title={syncStatus === "synced" ? "Dados sincronizados com o servidor" : syncStatus === "syncing" ? "A sincronizar dados com o servidor" : "Não foi possível sincronizar. Verifica a ligação e tenta novamente."}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                padding: "6px 9px",
-                borderRadius: 999,
-                fontSize: 12,
-                fontWeight: 600,
-                whiteSpace: "nowrap",
-                color: syncStatus === "synced" ? "#15803d" : syncStatus === "error" ? "#b91c1c" : "var(--text-muted)",
-                background: syncStatus === "synced" ? "rgba(22,163,74,.10)" : syncStatus === "error" ? "rgba(220,38,38,.10)" : "var(--surface-secondary)",
-              }}
+              className={`sync-status-pill is-${syncStatus}`}
+              title={
+                syncStatus === "synced"
+                  ? "Dados sincronizados com o servidor"
+                  : syncStatus === "syncing"
+                    ? "A sincronizar dados com o servidor"
+                    : "Não foi possível sincronizar. Verifica a ligação e tenta novamente."
+              }
             >
               <Database size={14} />
-              {syncStatus === "synced" ? "Dados guardados" : syncStatus === "syncing" ? "A sincronizar…" : "Erro de sincronização"}
+              <span className="sync-status-label">
+                {syncStatus === "synced"
+                  ? "Dados guardados"
+                  : syncStatus === "syncing"
+                    ? "A sincronizar…"
+                    : "Erro sync"}
+              </span>
             </span>
-            <NotificationToggle />
-            <PWAInstallButton />
-            <button type="button" className="icon-square-btn" onClick={() => void signOut()} title="Terminar sessão" aria-label="Terminar sessão">
-              <X size={16} />
-            </button>
+
+            <div className="desktop-topbar-tools">
+              <NotificationToggle />
+              <PWAInstallButton />
+              {authEnabled && (
+                <button
+                  type="button"
+                  className="icon-square-btn"
+                  onClick={() => void signOut()}
+                  title="Terminar sessão"
+                  aria-label="Terminar sessão"
+                >
+                  <LogOut size={16} />
+                </button>
+              )}
+            </div>
 
             <button
               type="button"
@@ -1195,10 +1270,11 @@ export default function App() {
               aria-label="Abrir boletim"
             >
               <Ticket size={16} />
-              <span>Boletim</span>
+              <span className="slip-trigger-label">Boletim</span>
               {slip.length > 0 && (
                 <strong className="mono-num">
-                  {slip.length} · {combinedSlipOdds.toFixed(2)}
+                  {slip.length}
+                  <span className="slip-odds-inline"> · {combinedSlipOdds.toFixed(2)}</span>
                 </strong>
               )}
             </button>
@@ -1214,6 +1290,48 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {mobileSearchOpen && (
+          <div className="mobile-search-bar" role="search">
+            <Search size={16} />
+            <input
+              ref={mobileSearchInputRef}
+              type="search"
+              aria-label="Pesquisar jogos e competições"
+              placeholder="Pesquisar equipa, jogo ou liga…"
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                if (e.target.value.trim() && page !== "Jogos e mercados") {
+                  setPage("Jogos e mercados");
+                }
+              }}
+            />
+            {query && (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label="Limpar pesquisa"
+                onClick={() => {
+                  setQuery("");
+                  mobileSearchInputRef.current?.focus();
+                }}
+              >
+                <X size={16} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={() => {
+                setPage("Jogos e mercados");
+                setMobileSearchOpen(false);
+              }}
+            >
+              Ver
+            </button>
+          </div>
+        )}
 
         <div className="content-container">
           {goalAlerts.length > 0 && (
@@ -1322,6 +1440,7 @@ export default function App() {
               liveDetails={liveDetails}
               livePrevTelemetry={livePrevTelemetry}
               degradedLiveCategories={degradedLiveCategories}
+              agentLearningState={agentLearningState}
               slip={slip}
               togglePick={togglePick}
               searchQuery={query}
@@ -1358,6 +1477,7 @@ export default function App() {
                   records={forecastRecords}
                   board={board}
                   agentContexts={agentContexts}
+                  agentLearningState={agentLearningState}
                   closingLines={closingLines}
                   slip={slip}
                   togglePick={togglePick}
@@ -1467,6 +1587,7 @@ export default function App() {
         externalDetail={inspectedMatch ? (liveDetails[inspectedMatch.id] ?? null) : null}
         previousTelemetry={inspectedMatch ? (livePrevTelemetry[inspectedMatch.id] ?? null) : null}
         degradedLiveCategories={degradedLiveCategories}
+        agentLearningState={agentLearningState}
         closingLine={inspectedMatch ? (closingLines[inspectedMatch.id] ?? null) : null}
         records={forecastRecords}
         slip={slip}
@@ -1474,6 +1595,52 @@ export default function App() {
         onClose={() => setInspectedMatchId(null)}
         onStateMutated={scheduleServerPush}
       />
+
+      <nav className="mobile-bottom-nav" aria-label="Navegação rápida">
+        {(
+          [
+            { label: "Início", page: "Visão geral" as Page, icon: LayoutDashboard },
+            { label: "Jogos", page: "Jogos e mercados" as Page, icon: Crosshair },
+            { label: "Scanner", page: "Scanner e simulador" as Page, icon: Target },
+            { label: "Agentes", page: "Modelos e auditoria" as Page, icon: BrainCircuit },
+          ] as const
+        ).map((item) => {
+          const Icon = item.icon;
+          const active = page === item.page && !mobileNavOpen;
+          return (
+            <button
+              type="button"
+              key={item.page}
+              className={active ? "mobile-nav-btn active" : "mobile-nav-btn"}
+              aria-current={active ? "page" : undefined}
+              onClick={() => {
+                setPage(item.page);
+                setMobileNavOpen(false);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              <Icon size={19} />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          className={
+            mobileNavOpen ||
+            page === "Equipas e ligas" ||
+            page === "Outras modalidades" ||
+            page === "As minhas apostas"
+              ? "mobile-nav-btn active"
+              : "mobile-nav-btn"
+          }
+          onClick={() => setMobileNavOpen((v) => !v)}
+          aria-expanded={mobileNavOpen}
+        >
+          <Menu size={19} />
+          <span>Mais</span>
+        </button>
+      </nav>
     </div>
   );
 }

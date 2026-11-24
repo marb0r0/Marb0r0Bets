@@ -402,7 +402,7 @@ test("Weekly Stop-Loss (#55), Closed-Balance Unit Rebalance (#60) and CLV timing
   assert.ok(timing.buckets[0].avgClv > 0);
 });
 
-test("runMatchAgents integrates all 21 council agents cleanly without circular imports", () => {
+test("runMatchAgents integrates all 25 council agents cleanly without circular imports", () => {
   const match: MatchView = {
     id: "pre-1",
     leagueId: "por.1",
@@ -434,7 +434,7 @@ test("runMatchAgents integrates all 21 council agents cleanly without circular i
     ],
   };
   const report = runMatchAgents(match, null, null, { historicalResults: [] });
-  assert.equal(report.agentConsensus.totalAgents, 21);
+  assert.equal(report.agentConsensus.totalAgents, 25);
   assert.ok(report.decorrelatedConsensus);
   assert.ok(report.evolutionDiagnostics);
   assert.ok(estimateZeroInflationProb([], "por.1", match.kickoff) >= 0);

@@ -296,12 +296,12 @@ export function extractLiveTelemetrySnapshot(
   capturedAt = new Date().toISOString()
 ): LiveTelemetrySnapshot | null {
   if (!detail?.statistics?.length || !Number.isFinite(minute)) return null;
-  const liveXg = liveStatPair(detail.statistics, /expected goals|\bxg\b/i);
+  const liveXg = liveStatPair(detail.statistics, /expected goals|golos esperados|\bxg\b/i);
   const shotsOnTarget = liveStatPair(detail.statistics, /shots on target|shots on goal|remates enquadrados/i);
   const totalShots = liveStatPair(detail.statistics, /total shots|remates totais|\bshots\b/i);
   const corners = liveStatPair(detail.statistics, /corner|canto/i);
-  const yellowCards = liveStatPair(detail.statistics, /yellow cards?|cart[ãa]o(?:s)? amarelo/i);
-  const redCards = liveStatPair(detail.statistics, /red cards?|cart[ãa]o(?:s)? vermelho|expuls/i);
+  const yellowCards = liveStatPair(detail.statistics, /yellow cards?|cart[ãõo]+e?s? amarelo/i);
+  const redCards = liveStatPair(detail.statistics, /red cards?|cart[ãõo]+e?s? vermelho|expuls/i);
   const fouls = liveStatPair(detail.statistics, /fouls?|faltas/i);
   if (!liveXg && !shotsOnTarget && !totalShots && !corners && !yellowCards && !redCards && !fouls) return null;
   return { capturedAt, minute, liveXg, shotsOnTarget, totalShots, corners, yellowCards, redCards, fouls };
@@ -330,7 +330,7 @@ export function calculateLiveForecast(
     :Math.max(0,0.56*((90-minute)/45));
   const elapsed=Math.max(0,1-remaining);
 
-  const observed=minute>=15?liveStatPair(statistics,/expected goals|\bxg\b/i):null;
+  const observed=minute>=15?liveStatPair(statistics,/expected goals|golos esperados|\bxg\b/i):null;
   const shotsOnTargetPair=liveStatPair(statistics,/shots on target|shots on goal|remates enquadrados/i);
   const totalShotsPair=liveStatPair(statistics,/total shots|remates totais|\bshots\b/i);
   const corners=liveStatPair(statistics,/corner|canto/i);
@@ -339,7 +339,7 @@ export function calculateLiveForecast(
   const shotsOnTarget=!observed&&minute>=18?shotsOnTargetPair:null;
   const fallbackShots=!observed&&!shotsOnTarget&&minute>=22?totalShotsPair:null;
 
-  const redStats=liveStatPair(statistics,/red card|cart[ãa]o vermelho|expuls/i);
+  const redStats=liveStatPair(statistics,/red card|cart[ãõo]+e?s? vermelho|expuls/i);
   const redHomeEvents=timeline?timeline.filter(e=>e.type==="red-card"&&e.side==="home").length:0;
   const redAwayEvents=timeline?timeline.filter(e=>e.type==="red-card"&&e.side==="away").length:0;
   const activePlayers=(side:TeamLineup|null|undefined)=>
@@ -686,7 +686,7 @@ export function calculateLiveForecast(
       hasShotsOnTarget:Boolean(shotsOnTargetPair),
       hasTotalShots:Boolean(totalShotsPair),
       hasCorners:Boolean(corners),
-      hasYellowCards:Boolean(liveStatPair(statistics,/yellow cards?|cart[ãa]o(?:s)? amarelo/i)),
+      hasYellowCards:Boolean(liveStatPair(statistics,/yellow cards?|cart[ãõo]+e?s? amarelo/i)),
       hasRedCards:Boolean(redStats),
       hasFouls:Boolean(liveStatPair(statistics,/fouls?|faltas/i)),
       hasPossession:Boolean(possession),
@@ -696,7 +696,7 @@ export function calculateLiveForecast(
       shotsOnTarget:shotsOnTargetPair,
       totalShots:totalShotsPair,
       corners,
-      yellowCards:liveStatPair(statistics,/yellow cards?|cart[ãa]o(?:s)? amarelo/i),
+      yellowCards:liveStatPair(statistics,/yellow cards?|cart[ãõo]+e?s? amarelo/i),
       redCards:redStats,
       fouls:liveStatPair(statistics,/fouls?|faltas/i),
       possession,
@@ -900,7 +900,7 @@ function dateKey(offset:number){const parts=new Intl.DateTimeFormat("en-CA",{tim
 async function fetchOne(competition:Competition,date:string,history:HistoricalMatchResult[]):Promise<{matches:MatchView[];ok:boolean}>{
   try{
     const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${competition.id}/scoreboard?dates=${date}`;
-    const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(9000)});
+    const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(7000)});
     if(!response.ok)return {matches:[],ok:false};
     const payload=await response.json() as EspnScoreboard;
     return {matches:(payload.events??[]).map(e=>mapEvent(e,competition,history)).filter((m):m is MatchView=>Boolean(m)),ok:true};
@@ -929,7 +929,7 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
   const request=(async()=>{
     let next=0;const results=new Array<Awaited<ReturnType<typeof fetchOne>>>(COMPETITIONS.length);
     const worker=async()=>{while(next<COMPETITIONS.length){const i=next++;results[i]=await fetchOne(COMPETITIONS[i],date,history);}};
-    await Promise.all(Array.from({length:5},worker));
+    await Promise.all(Array.from({length:14},worker));
     const matches=results.flatMap(x=>x.matches).sort((a,b)=>{
       const rank=(p:Phase)=>p==="in"?0:p==="pre"?1:2;return rank(a.phase)-rank(b.phase)||a.kickoff.localeCompare(b.kickoff);
     });
@@ -1071,15 +1071,39 @@ function parseRosterBlock(block:Record<string,unknown>):TeamLineup|null{
   const substitutes=players.filter(p=>!p.starter);
   return {team:team||"Equipa",formation,starters,substitutes};
 }
+export function translateFootballStatName(raw:string):string{
+  const key=raw.trim().toLowerCase().replace(/[^a-z0-9]/g,"");
+  if(key.includes("expectedgoals")||key==="xg")return "Golos esperados (xG)";
+  if(key.includes("possession"))return "Posse de bola";
+  if(key==="shotsontarget"||key==="shotsongoal")return "Remates enquadrados";
+  if(key==="shotsofftarget")return "Remates fora";
+  if(key==="blockedshots")return "Remates bloqueados";
+  if(key==="totalshots"||key==="shots")return "Remates totais";
+  if(key.includes("corner"))return "Cantos";
+  if(key.includes("yellowcard"))return "Cartões amarelos";
+  if(key.includes("redcard"))return "Cartões vermelhos";
+  if(key.includes("foul"))return "Faltas";
+  if(key.includes("offside"))return "Foras de jogo";
+  if(key.includes("save"))return "Defesas";
+  if(key==="accuratepasses")return "Passes certos";
+  if(key==="totalpasses")return "Passes totais";
+  if(key.includes("passaccuracy")||key.includes("passingaccuracy"))return "Eficácia de passe";
+  if(key.includes("tackle"))return "Desarmes";
+  if(key.includes("interception"))return "Interceções";
+  if(key.includes("clearance"))return "Alívios";
+  if(key.includes("cross"))return "Cruzamentos";
+  if(key.includes("longball"))return "Bolas longas";
+  return raw;
+}
 export function statisticCategory(name:string):string{
   const key=name.toLowerCase().replace(/[^a-z0-9]/g,"");
-  if(/expectedgoals|(^|\b)xg(\b|$)/i.test(name)||key.includes("expectedgoals"))return "Golos esperados (xG)";
-  if(key.includes("possession"))return "Posse de bola";
-  if(key.includes("shot")||key.includes("attempt"))return "Remates";
-  if(key.includes("corner"))return "Cantos";
-  if(key.includes("yellowcard")||key.includes("redcard")||key.includes("foul")||key.includes("discipline"))return "Disciplina";
-  if(key.includes("save")||key.includes("tackle")||key.includes("clearance")||key.includes("block"))return "Defesa";
-  if(key.includes("offside"))return "Fora de jogo";
+  if(/expectedgoals|golos esperados|(^|\b)xg(\b|$)/i.test(name)||key.includes("expectedgoals"))return "Golos esperados (xG)";
+  if(key.includes("possession")||key.includes("posse"))return "Posse de bola";
+  if(key.includes("shot")||key.includes("attempt")||key.includes("remate"))return "Remates";
+  if(key.includes("corner")||key.includes("canto"))return "Cantos";
+  if(key.includes("yellowcard")||key.includes("redcard")||key.includes("foul")||key.includes("discipline")||key.includes("cartao")||key.includes("falta"))return "Disciplina";
+  if(key.includes("save")||key.includes("tackle")||key.includes("clearance")||key.includes("block")||key.includes("defesa")||key.includes("desarme")||key.includes("alivio"))return "Defesa";
+  if(key.includes("offside")||key.includes("foradejogo"))return "Fora de jogo";
   return "Outras estatísticas";
 }
 export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phase):Promise<MatchDetail>{
@@ -1091,7 +1115,7 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
   const request=(async()=>{
     try{
       const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueId}/summary?event=${encodeURIComponent(eventId)}`;
-      const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(9000)});
+      const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(7500)});
       if(!response.ok)throw new Error("ESPN summary unavailable");
       const payload=record(await response.json()),box=record(payload?.boxscore),teams=array(box?.teams).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
       const headerComp=record(array(record(payload?.header)?.competitions)[0]);
@@ -1118,7 +1142,7 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
         const home=teams.find(t=>t.homeAway==="home")??teams[0]!,away=teams.find(t=>t.homeAway==="away")??teams[1]!;
         const stats=(team:Record<string,unknown>)=>{const result=new Map<string,Record<string,unknown>>();for(const raw of array(team.statistics)){const item=record(raw);if(item)result.set(String(item.name??item.abbreviation??""),item);}return result;};
         const hs=stats(home),as=stats(away);
-        for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null)statistics.push({name:String(value.displayName??name),home:h,away:a,category:statisticCategory(String(value.name??name))});}
+        for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null){const rawLabel=String(value.displayName??name);statistics.push({name:translateFootballStatName(rawLabel),home:h,away:a,category:statisticCategory(String(value.name??rawLabel))});}}
       }
 
       const rosters=array(payload?.rosters).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));

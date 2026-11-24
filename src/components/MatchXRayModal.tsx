@@ -18,6 +18,7 @@ import {
   type MatchView,
 } from "../lib/football";
 import { runLiveMatchAgents, runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
+import type { AgentLearningState } from "../lib/agent-learning";
 import { calibrateProbability, lineMovementAgent } from "../lib/agent-evolution";
 import { runMarketDebate } from "../lib/market-debate";
 import { superviseForecast } from "../lib/supervisor";
@@ -41,6 +42,7 @@ type Props = {
   externalDetail: MatchDetail | null;
   previousTelemetry?: LiveTelemetrySnapshot | null;
   degradedLiveCategories?: string[];
+  agentLearningState?: AgentLearningState | null;
   closingLine: ClosingLineItem | null;
   records: ForecastRecord[];
   slip: SlipPick[];
@@ -59,6 +61,7 @@ export default function MatchXRayModal({
   externalDetail,
   previousTelemetry,
   degradedLiveCategories,
+  agentLearningState,
   closingLine,
   records,
   slip,
@@ -156,8 +159,14 @@ export default function MatchXRayModal({
   }, [m, records]);
 
   const agentReport = useMemo(
-    () => (m ? runMatchAgents(m, context, calibrationBundle.snapshot, { liveDetail: activeDetail }) : null),
-    [m, context, activeDetail, calibrationBundle.snapshot]
+    () =>
+      m
+        ? runMatchAgents(m, context, calibrationBundle.snapshot, {
+            liveDetail: activeDetail,
+            learningState: agentLearningState,
+          })
+        : null,
+    [m, context, activeDetail, calibrationBundle.snapshot, agentLearningState]
   );
   const liveReport = useMemo(
     () =>
@@ -165,9 +174,10 @@ export default function MatchXRayModal({
         ? runLiveMatchAgents(m, activeDetail, context, undefined, {
             previousTelemetry: previousTelemetry ?? null,
             degradedLiveCategories,
+            learningState: agentLearningState,
           })
         : null,
-    [m, activeDetail, context, previousTelemetry, degradedLiveCategories]
+    [m, activeDetail, context, previousTelemetry, degradedLiveCategories, agentLearningState]
   );
   const liveForecast = useMemo(
     () =>
@@ -394,7 +404,10 @@ export default function MatchXRayModal({
             className={tab === "agents" ? "seg-tab active" : "seg-tab"}
             onClick={() => setTab("agents")}
           >
-            {agentReport ? agentReport.agentConsensus.totalAgents : 21} Agentes & Debate
+            {m.phase === "in"
+              ? liveReport?.totalAgents ?? 12
+              : agentReport?.agentConsensus.totalAgents ?? 25}{" "}
+            Agentes & Debate
           </button>
           <button
             type="button"
@@ -460,7 +473,7 @@ export default function MatchXRayModal({
                   </h4>
                   <p className="muted-inline mono-num">
                     <b>Probabilidades live 1X2:</b> Casa {pct(liveForecast.probabilities.home)} · Empate{" "}
-                    {pct(liveForecast.probabilities.draw)} · Fora {pct(liveForecast.probabilities.away)} · Placar projetado{" "}
+                    {pct(liveForecast.probabilities.draw)} · Fora {pct(liveForecast.probabilities.away)} · Marcador projetado{" "}
                     {liveForecast.projectedFinal.home.toFixed(2)} – {liveForecast.projectedFinal.away.toFixed(2)}
                   </p>
                   {liveReport.liveStudy && (
@@ -559,7 +572,7 @@ export default function MatchXRayModal({
                   <div>
                     <div className="subpanel-head">
                       <div>
-                        <h3>Matriz de Placar Exato (Dixon–Coles)</h3>
+                        <h3>Matriz de Marcador Exato (Dixon–Coles)</h3>
                         <p>Casa (linhas) × Fora (colunas) · 0 a 4 golos.</p>
                       </div>
                     </div>
@@ -597,7 +610,7 @@ export default function MatchXRayModal({
                   <div>
                     <div className="subpanel-head">
                       <div>
-                        <h3>Placares mais prováveis</h3>
+                        <h3>Marcadores mais prováveis</h3>
                         <p>Derivados da matriz conjunta.</p>
                       </div>
                     </div>
@@ -779,6 +792,44 @@ export default function MatchXRayModal({
                 <div className="notice-box">
                   <Activity size={16} />
                   <span>{agentReport.decorrelatedConsensus.summary}</span>
+                </div>
+              )}
+
+              {agentReport.preMatchStudy && agentReport.preMatchStudy.topOpportunities.length > 0 && (
+                <div className="subpanel-box">
+                  <h4>
+                    Estudo Multi-Mercado Pré-Jogo · {agentReport.preMatchStudy.tacticalProfile}
+                  </h4>
+                  <p className="muted-inline">
+                    {agentReport.preMatchStudy.studySummary} · xG ajustado{" "}
+                    <b className="mono-num">
+                      {agentReport.preMatchStudy.adjustedXg.home.toFixed(2)} – {agentReport.preMatchStudy.adjustedXg.away.toFixed(2)}
+                    </b>
+                  </p>
+                  <div className="signal-list">
+                    {agentReport.preMatchStudy.topOpportunities.map((opp, idx) => (
+                      <div className="signal-row" key={`xray-pre-${opp.id}`}>
+                        <div className="signal-main">
+                          <strong className={idx === 0 ? "text-positive" : undefined}>
+                            {idx === 0 ? "★ Melhor prognóstico: " : ""}{opp.market} — {opp.selection}
+                          </strong>
+                          <span>
+                            {opp.category} · {opp.thesis}
+                          </span>
+                        </div>
+                        <div className="signal-nums">
+                          <b className={idx === 0 ? "text-positive" : undefined}>
+                            {pct(opp.probability)}
+                            {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (@${opp.fairOdds.toFixed(2)})` : ""}
+                          </b>
+                          <span>
+                            {opp.confidenceLabel} ({opp.studyScore}/100)
+                            {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 

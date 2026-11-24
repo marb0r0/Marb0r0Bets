@@ -4,10 +4,12 @@ import {
   COMPETITIONS,
   isFullTimeMarketSettled,
   scoreMatrix,
+  type LineupPlayer,
   type LiveForecast,
   type LiveTelemetrySnapshot,
   type MatchDetail,
   type MatchView,
+  type TeamLineup,
 } from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, type AgentPhase } from "./agents.ts";
 import {
@@ -145,6 +147,7 @@ export type MatchAgentContext = {
     leagueSize?: number | null;
     homeObjectiveRank?: number | null;
     awayObjectiveRank?: number | null;
+    roundsRemaining?: number | null;
   } | null;
   lastFive: {
     homeGames: number;
@@ -173,6 +176,10 @@ export type MatchAgentContext = {
     homeInjuries: number;
     awayInjuries: number;
     injuryNames: string[];
+  } | null;
+  lineups?: {
+    home: TeamLineup | null;
+    away: TeamLineup | null;
   } | null;
   seasonStats: {
     homeGoals: string | null;
@@ -215,6 +222,55 @@ export type AgentTrustDiagnostics = {
   contextFreshness: "fresco" | "envelhecido" | "ausente";
   activeRisks: string[];
   protectiveAdjustments: string[];
+};
+
+export type PreMatchMarketCategory =
+  | "Resultado"
+  | "Dupla hipótese"
+  | "Handicap asiático"
+  | "Handicap europeu"
+  | "Total de golos"
+  | "Ambas marcam"
+  | "Golos por equipa"
+  | "Baliza inviolada";
+
+export type PreMatchMarketOpportunity = {
+  id: string;
+  market: string;
+  selection: string;
+  category: PreMatchMarketCategory;
+  probability: number;
+  fairOdds: number | null;
+  bookOdds: number | null;
+  marketImpliedProbability: number | null;
+  edge: number | null;
+  expectedValue: number | null;
+  kellyPct: number;
+  studyScore: number;
+  confidenceLabel: "Elite" | "Forte" | "Consistente" | "Moderado";
+  thesis: string;
+  backingFactors: string[];
+  cautionFlags: string[];
+};
+
+export type PreMatchMultiMarketStudy = {
+  status: "ativo" | "cautela" | "bloqueado";
+  blockedReason: string | null;
+  adjustedXg: { home: number; away: number; total: number };
+  tacticalProfile: string;
+  bestPick: PreMatchMarketOpportunity | null;
+  topOpportunities: PreMatchMarketOpportunity[];
+  studySummary: string;
+  keyDrivers: string[];
+  ouEvaluation: {
+    line: number;
+    overProb: number;
+    underProb: number;
+    overOdds: number;
+    underOdds: number;
+    overEv: number;
+    underEv: number;
+  } | null;
 };
 
 export type MatchAgentReport = {
@@ -273,6 +329,7 @@ export type MatchAgentReport = {
   decorrelatedConsensus?: ReturnType<typeof decorrelateAgentVotes>;
   evolutionDiagnostics?: MatchEvolutionDiagnostics;
   trustDiagnostics?: AgentTrustDiagnostics;
+  preMatchStudy?: PreMatchMultiMarketStudy | null;
 };
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
@@ -482,9 +539,15 @@ function auditMarkets(
 function specialistFindings(
   match: MatchView,
   forecastAvailable: boolean,
-  learning: AgentLearningState | null
+  learning: AgentLearningState | null,
+  context?: MatchAgentContext | null
 ): MarketSpecialistFinding[] {
   const availableMarkets = match.markets ?? [];
+  const lm = context?.lineMovement;
+  const totalsMarketNote =
+    lm && lm.overUnderLine !== null && lm.overOdds && lm.underOdds
+      ? ` Linha mercado ${lm.overUnderLine} (O ${lm.overOdds.toFixed(2)} / U ${lm.underOdds.toFixed(2)}).`
+      : "";
   return SPECIALIST_GROUPS.map((group) => {
     const markets = availableMarkets
       .filter(
@@ -522,6 +585,8 @@ function specialistFindings(
       : calibration === "validada"
         ? ` Histórico próprio validado (${calibrationObservations} previsões por mercado; peso diagnóstico ${learnedWeight.toFixed(3)}).`
         : ` Calibração própria provisória (${calibrationObservations}/20 previsões por mercado); peso neutro.`;
+    const extraLineNote =
+      group.specialist === "Especialista de totais de golos" ? totalsMarketNote : "";
     return {
       specialist: group.specialist,
       group: group.groups.join(" / "),
@@ -535,7 +600,9 @@ function specialistFindings(
           ? "Probabilidades calculadas pelo modelo comum Poisson/Dixon–Coles e validadas quanto a coerência estrutural."
           : !forecastAvailable
             ? "Bloqueado: amostra histórica/forma insuficiente para validar o prognóstico."
-            : "Mercados não fornecidos pelo motor para este jogo.") + calibrationNote,
+            : "Mercados não fornecidos pelo motor para este jogo.") +
+        extraLineNote +
+        calibrationNote,
     };
   });
 }
@@ -603,18 +670,34 @@ export async function loadMatchAgentContext(
       return null;
     };
 
-    // 1. Standings
+    // 1. Standings (check all groups to support multi-group competitions)
     let standings: MatchAgentContext["standings"] = null;
-    const entries: any[] =
-      raw.standings?.groups?.[0]?.standings?.entries ?? [];
-    if (entries.length) {
-      let hEntry: any = null;
-      let aEntry: any = null;
-      for (const e of entries) {
+    const standingGroups: any[] = Array.isArray(raw.standings?.groups)
+      ? raw.standings.groups
+      : [];
+    let matchedEntries: any[] = [];
+    let hEntry: any = null;
+    let aEntry: any = null;
+    for (const grp of standingGroups) {
+      const grpEntries: any[] = grp?.standings?.entries ?? [];
+      if (!grpEntries.length) continue;
+      let grpHome: any = null;
+      let grpAway: any = null;
+      for (const e of grpEntries) {
         const s = matchSide(e.team);
-        if (s === "home") hEntry = e;
-        else if (s === "away") aEntry = e;
+        if (s === "home") grpHome = e;
+        else if (s === "away") grpAway = e;
       }
+      if (grpHome || grpAway) {
+        if ((grpHome && grpAway) || (!hEntry && !aEntry)) {
+          matchedEntries = grpEntries;
+          hEntry = grpHome ?? hEntry;
+          aEntry = grpAway ?? aEntry;
+          if (grpHome && grpAway) break;
+        }
+      }
+    }
+    if (hEntry || aEntry) {
       const statVal = (entry: any, name: string): string | null => {
         const st = (entry?.stats ?? []).find(
           (x: any) => x.name === name || x.shortDisplayName === name
@@ -631,18 +714,60 @@ export async function loadMatchAgentContext(
         const n = Number(v);
         return Number.isFinite(n) ? n : null;
       };
-      if (hEntry || aEntry) {
-        standings = {
-          homeRank: statNum(hEntry, "rank"),
-          homePoints: statNum(hEntry, "points"),
-          homePlayed: statNum(hEntry, "gamesPlayed"),
-          homeDiff: statVal(hEntry, "pointDifferential"),
-          awayRank: statNum(aEntry, "rank"),
-          awayPoints: statNum(aEntry, "points"),
-          awayPlayed: statNum(aEntry, "gamesPlayed"),
-          awayDiff: statVal(aEntry, "pointDifferential"),
-        };
+      const homeRank = statNum(hEntry, "rank");
+      const awayRank = statNum(aEntry, "rank");
+      const homePlayed = statNum(hEntry, "gamesPlayed");
+      const awayPlayed = statNum(aEntry, "gamesPlayed");
+      const leagueSize = matchedEntries.length >= 2 ? matchedEntries.length : null;
+      const roundsRemaining =
+        leagueSize !== null && (homePlayed !== null || awayPlayed !== null)
+          ? Math.max(0, (leagueSize - 1) * 2 - Math.max(homePlayed ?? 0, awayPlayed ?? 0))
+          : null;
+
+      // Extract real ESPN zone cutoffs ONLY when entries carry explicit note descriptors
+      let topZoneCutoff: number | null = null;
+      let relegationZoneCutoff: number | null = null;
+      for (const entry of matchedEntries) {
+        const desc = String(entry?.note?.description ?? "").trim();
+        if (!desc) continue;
+        const r = statNum(entry, "rank");
+        if (r === null) continue;
+        if (/relegat|desprom|descens|playout/i.test(desc)) {
+          relegationZoneCutoff =
+            relegationZoneCutoff === null ? r : Math.min(relegationZoneCutoff, r);
+        } else if (/champion|europa|conference|promot|playoff|qualif|subida|t[ií]tulo/i.test(desc)) {
+          topZoneCutoff = topZoneCutoff === null ? r : Math.max(topZoneCutoff, r);
+        }
       }
+      const inferObjectiveRank = (teamRank: number | null): number | null => {
+        if (teamRank === null || (topZoneCutoff === null && relegationZoneCutoff === null)) {
+          return null;
+        }
+        if (topZoneCutoff !== null && relegationZoneCutoff !== null) {
+          return Math.abs(teamRank - topZoneCutoff) <= Math.abs(relegationZoneCutoff - teamRank)
+            ? topZoneCutoff
+            : relegationZoneCutoff;
+        }
+        return topZoneCutoff ?? relegationZoneCutoff;
+      };
+      const homeObjectiveRank = inferObjectiveRank(homeRank);
+      const awayObjectiveRank = inferObjectiveRank(awayRank);
+
+      standings = {
+        homeRank,
+        homePoints: statNum(hEntry, "points"),
+        homePlayed,
+        homeDiff: statVal(hEntry, "pointDifferential"),
+        awayRank,
+        awayPoints: statNum(aEntry, "points"),
+        awayPlayed,
+        awayDiff: statVal(aEntry, "pointDifferential"),
+        ...(leagueSize !== null ? { leagueSize } : {}),
+        ...(homeObjectiveRank !== null && awayObjectiveRank !== null
+          ? { homeObjectiveRank, awayObjectiveRank }
+          : {}),
+        ...(roundsRemaining !== null ? { roundsRemaining } : {}),
+      };
     }
 
     // 2. Last five games real goals
@@ -724,13 +849,21 @@ export async function loadMatchAgentContext(
       };
     }
 
-    // 4. Rosters & injuries
+    // 4. Rosters, official matchday lineups & injuries
     const rosters: any[] = Array.isArray(raw.rosters) ? raw.rosters : [];
     const injuriesArr: any[] = Array.isArray(raw.injuries) ? raw.injuries : [];
-    const homeRoster = rosters.find((r) => matchSide(r.team) === "home");
-    const awayRoster = rosters.find((r) => matchSide(r.team) === "away");
-    const homeInj = injuriesArr.find((r) => matchSide(r.team) === "home");
-    const awayInj = injuriesArr.find((r) => matchSide(r.team) === "away");
+    const homeRoster =
+      rosters.find((r) => r.homeAway === "home") ??
+      rosters.find((r) => matchSide(r.team) === "home");
+    const awayRoster =
+      rosters.find((r) => r.homeAway === "away") ??
+      rosters.find((r) => matchSide(r.team) === "away");
+    const homeInj =
+      injuriesArr.find((r) => r.homeAway === "home") ??
+      injuriesArr.find((r) => matchSide(r.team) === "home");
+    const awayInj =
+      injuriesArr.find((r) => r.homeAway === "away") ??
+      injuriesArr.find((r) => matchSide(r.team) === "away");
     const injuryNames = injuriesArr
       .flatMap((team) =>
         (team.injuries ?? []).map((i: any) =>
@@ -738,6 +871,50 @@ export async function loadMatchAgentContext(
         )
       )
       .slice(0, 6);
+
+    const parseContextRoster = (block: any): TeamLineup | null => {
+      if (!block || !Array.isArray(block.roster) || !block.roster.length) return null;
+      const players: LineupPlayer[] = block.roster
+        .map((p: any, idx: number): LineupPlayer | null => {
+          const name = String(
+            p?.athlete?.displayName ?? p?.athlete?.shortName ?? p?.displayName ?? ""
+          ).trim();
+          if (!name) return null;
+          return {
+            id: String(p?.athlete?.id ?? idx),
+            name,
+            jersey: p?.jersey != null ? String(p.jersey) : "",
+            position: String(p?.position?.abbreviation ?? p?.position?.displayName ?? ""),
+            starter: Boolean(p?.starter),
+            subbedIn: Boolean(p?.subbedIn),
+            subbedOut: Boolean(p?.subbedOut),
+            yellowCard: Boolean(p?.yellowCard),
+            redCard: Boolean(p?.redCard),
+            goals: 0,
+          };
+        })
+        .filter((x: LineupPlayer | null): x is LineupPlayer => Boolean(x));
+      if (!players.length) return null;
+      const starters = players.filter((p) => p.starter);
+      const substitutes = players.filter((p) => !p.starter);
+      return {
+        team: String(block.team?.displayName ?? block.team?.name ?? ""),
+        formation:
+          typeof block.formation === "string" && block.formation.trim()
+            ? block.formation.trim()
+            : null,
+        starters,
+        substitutes,
+      };
+    };
+    const parsedHomeLineup = parseContextRoster(homeRoster);
+    const parsedAwayLineup = parseContextRoster(awayRoster);
+    const hasOfficialLineups =
+      (parsedHomeLineup?.starters.length ?? 0) >= 11 ||
+      (parsedAwayLineup?.starters.length ?? 0) >= 11;
+    const lineups: MatchAgentContext["lineups"] = hasOfficialLineups
+      ? { home: parsedHomeLineup, away: parsedAwayLineup }
+      : null;
 
     const availability: MatchAgentContext["availability"] =
       rosters.length || injuriesArr.length
@@ -826,10 +1003,12 @@ export async function loadMatchAgentContext(
       lastFive,
       lineMovement,
       availability,
+      lineups,
       seasonStats,
       weather,
     };
-    contextCache.set(key, { expires: Date.now() + 180_000, value: result });
+    const cacheTtlMs = hasOfficialLineups ? 180_000 : 60_000;
+    contextCache.set(key, { expires: Date.now() + cacheTtlMs, value: result });
     return result;
   } catch {
     return null;
@@ -1200,6 +1379,22 @@ export function runMatchAgents(
   const shortTeamSample = Boolean(
     hasHistoricalStrength && evoResult.diagnostics.shortSample?.needsShrinkage
   );
+  const lineupAdverseAgainst = Boolean(
+    best &&
+      evoResult.diagnostics.lineupRecalc.status === "executed" &&
+      ((best.key === "home" &&
+        evoResult.diagnostics.lineupRecalc.adjustedHomeXg - match.homeXg <= -0.12) ||
+        (best.key === "away" &&
+          evoResult.diagnostics.lineupRecalc.adjustedAwayXg - match.awayXg <= -0.12))
+  );
+  const twoLegHoldRisk = Boolean(
+    best &&
+      best.key !== "draw" &&
+      evoResult.diagnostics.twoLeg.isSecondLeg &&
+      evoResult.diagnostics.twoLeg.homeAggregateLead !== null &&
+      ((best.key === "home" && evoResult.diagnostics.twoLeg.homeAggregateLead >= 2) ||
+        (best.key === "away" && evoResult.diagnostics.twoLeg.homeAggregateLead <= -2))
+  );
 
   const rawBestKelly =
     value && best?.odds ? quarterKelly(best.probability, best.odds) : 0;
@@ -1220,6 +1415,10 @@ export function runMatchAgents(
       adjustedKelly *= 0.5;
       protectiveAdjustments.push("Stake ×0,50 por baixas médicas");
     }
+    if (lineupAdverseAgainst) {
+      adjustedKelly *= 0.85;
+      protectiveAdjustments.push("Stake ×0,85 por recálculo de xG no 11 inicial contra a seleção");
+    }
     if (bestFatigueAgainst) {
       adjustedKelly *= 0.78;
       protectiveAdjustments.push("Stake ×0,78 por fadiga <72h");
@@ -1227,6 +1426,10 @@ export function runMatchAgents(
     if (bestRegressionAgainst) {
       adjustedKelly *= 0.82;
       protectiveAdjustments.push("Stake ×0,82 por regressão de finalização");
+    }
+    if (twoLegHoldRisk) {
+      adjustedKelly *= 0.85;
+      protectiveAdjustments.push("Stake ×0,85 por gestão de eliminatória confortável na 2.ª mão");
     }
     if (shortTeamSample) {
       adjustedKelly *= 0.75;
@@ -1299,7 +1502,7 @@ export function runMatchAgents(
           : "Baixa",
   };
 
-  const marketSpecialists = specialistFindings(match, forecastAvailable, resolvedLearning);
+  const marketSpecialists = specialistFindings(match, forecastAvailable, resolvedLearning, context);
   const over25Market =
     match.markets?.find((m) => m.name === "Over 2,5")?.probability ?? null;
   const bttsMarket =
@@ -1362,19 +1565,27 @@ export function runMatchAgents(
           "Clique em 'Aprofundar análise ESPN' para carregar classificação oficial, últimos 5 marcadores e balanço ofensivo/defensivo.",
       };
 
-  const availabilityFinding: AgentFinding = context?.availability
+  const lineupStatusReady = evoResult.diagnostics.lineupRecalc.status === "executed";
+  const availabilityFinding: AgentFinding = context?.availability || lineupStatusReady
     ? {
         agent: "Jogadores e disponibilidade",
         status:
-          context.availability.homeRosterCount > 0 ||
-          context.availability.injuryNames.length > 0
+          lineupStatusReady ||
+          (context?.availability?.homeRosterCount ?? 0) > 0 ||
+          (context?.availability?.injuryNames.length ?? 0) > 0
             ? "executed"
             : "waiting",
-        summary:
-          context.availability.homeRosterCount > 0 ||
-          context.availability.injuryNames.length > 0
+        summary: [
+          lineupStatusReady ? evoResult.diagnostics.lineupRecalc.note : "",
+          context?.availability &&
+          (context.availability.homeRosterCount > 0 || context.availability.injuryNames.length > 0)
             ? `Plantéis confirmados: ${context.availability.homeRosterCount} casa / ${context.availability.awayRosterCount} fora. Baixas/dúvidas: ${context.availability.homeInjuries} casa, ${context.availability.awayInjuries} fora${context.availability.injuryNames.length ? ` (${context.availability.injuryNames.join(", ")})` : ""}.`
-            : "Resumo ESPN consultado; onzes oficiais e lista médica ainda não publicados antes do jogo.",
+            : !lineupStatusReady
+              ? "Resumo ESPN consultado; onzes oficiais e lista médica ainda não publicados antes do jogo."
+              : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
       }
     : {
         agent: "Jogadores e disponibilidade",
@@ -1683,17 +1894,33 @@ export function runMatchAgents(
           reason: "Tabela ESPN Summary ainda não carregada.",
         };
       }
-      // Adjust away rank slightly (+2) for home advantage when scoring standings advantage
       const rankGap = st.awayRank - st.homeRank + 2;
-      const vote: "1" | "X" | "2" = rankGap >= 4 ? "1" : rankGap <= -4 ? "2" : "X";
+      const hasPpg =
+        st.homePoints !== null &&
+        st.awayPoints !== null &&
+        st.homePlayed !== null &&
+        st.awayPlayed !== null &&
+        st.homePlayed > 0 &&
+        st.awayPlayed > 0;
+      const homePpg = hasPpg ? st.homePoints! / st.homePlayed! : null;
+      const awayPpg = hasPpg ? st.awayPoints! / st.awayPlayed! : null;
+      const ppgGap = homePpg !== null && awayPpg !== null ? homePpg - awayPpg : null;
+      // Blend raw rank edge with PPG edge (neutralizing uneven games played)
+      const compositeGap =
+        ppgGap !== null ? rankGap * 0.6 + (ppgGap * 12 + 1.5) * 0.4 : rankGap;
+      const vote: "1" | "X" | "2" =
+        compositeGap >= 3.6 ? "1" : compositeGap <= -3.6 ? "2" : "X";
       return {
         id: "standings",
         agent: "Classificação Oficial (Tabela)",
         family: "Tática e alinhamentos",
         status: "executed" as const,
         vote,
-        confidence: Math.min(0.88, 0.45 + Math.abs(rankGap) * 0.025),
-        reason: `#${st.homeRank} (${st.homePoints ?? "?"} pts) vs #${st.awayRank} (${st.awayPoints ?? "?"} pts).`,
+        confidence: Math.min(0.88, 0.46 + Math.abs(compositeGap) * 0.025),
+        reason:
+          homePpg !== null && awayPpg !== null
+            ? `#${st.homeRank} (${homePpg.toFixed(2)} pts/j) vs #${st.awayRank} (${awayPpg.toFixed(2)} pts/j).`
+            : `#${st.homeRank} (${st.homePoints ?? "?"} pts) vs #${st.awayRank} (${st.awayPoints ?? "?"} pts).`,
       };
     })(),
     (() => {
@@ -1711,15 +1938,33 @@ export function runMatchAgents(
       }
       const hGd = (l5.homeGoalsFor - l5.homeGoalsAgainst) / l5.homeGames;
       const aGd = (l5.awayGoalsFor - l5.awayGoalsAgainst) / l5.awayGames;
-      const net = hGd - aGd + 0.2;
-      const vote: "1" | "X" | "2" = net >= 0.35 ? "1" : net <= -0.35 ? "2" : "X";
+      const sStats = context?.seasonStats;
+      const sHomeNet =
+        sStats?.homeGoals && sStats?.homeConceded
+          ? (Number(sStats.homeGoals) - Number(sStats.homeConceded)) /
+            Math.max(1, context?.standings?.homePlayed ?? 15)
+          : null;
+      const sAwayNet =
+        sStats?.awayGoals && sStats?.awayConceded
+          ? (Number(sStats.awayGoals) - Number(sStats.awayConceded)) /
+            Math.max(1, context?.standings?.awayPlayed ?? 15)
+          : null;
+      const seasonDiff =
+        sHomeNet !== null && sAwayNet !== null && Number.isFinite(sHomeNet - sAwayNet)
+          ? sHomeNet - sAwayNet
+          : null;
+      const net =
+        seasonDiff !== null
+          ? (hGd - aGd) * 0.72 + seasonDiff * 0.28 + 0.15
+          : hGd - aGd + 0.15;
+      const vote: "1" | "X" | "2" = net >= 0.32 ? "1" : net <= -0.32 ? "2" : "X";
       return {
         id: "last-five-goals",
         agent: "Golos Reais (Últimos 5)",
         family: "Forma e contexto",
         status: "executed" as const,
         vote,
-        confidence: Math.min(0.85, 0.45 + Math.abs(net) * 0.15),
+        confidence: Math.min(0.85, 0.46 + Math.abs(net) * 0.16),
         reason: `Saldo últimos 5j: Casa ${l5.homeGoalsFor}:${l5.homeGoalsAgainst} vs Fora ${l5.awayGoalsFor}:${l5.awayGoalsAgainst}.`,
       };
     })(),
@@ -1738,9 +1983,19 @@ export function runMatchAgents(
       }
       const homeDrop = 1 / lm.closeHomeOdds - 1 / lm.openHomeOdds;
       const awayDrop = 1 / lm.closeAwayOdds - 1 / lm.openAwayOdds;
+      const drawDrop =
+        lm.openDrawOdds && lm.closeDrawOdds && lm.openDrawOdds > 1 && lm.closeDrawOdds > 1
+          ? 1 / lm.closeDrawOdds - 1 / lm.openDrawOdds
+          : 0;
       const vote: "1" | "X" | "2" | "neutro" =
-        homeDrop >= 0.02 ? "1" : awayDrop >= 0.02 ? "2" : "neutro";
-      const maxMove = Math.max(Math.abs(homeDrop), Math.abs(awayDrop));
+        homeDrop >= 0.02
+          ? "1"
+          : awayDrop >= 0.02
+            ? "2"
+            : drawDrop >= 0.02
+              ? "X"
+              : "neutro";
+      const maxMove = Math.max(Math.abs(homeDrop), Math.abs(awayDrop), Math.abs(drawDrop));
       const steamConfidence =
         vote === "neutro"
           ? 0.5
@@ -1755,7 +2010,7 @@ export function runMatchAgents(
         reason:
           vote === "neutro"
             ? "Linha estável sem pressão forte de dinheiro."
-            : `Dinheiro entrou em ${vote === "1" ? "Casa" : "Fora"} (abertura→fecho).`,
+            : `Dinheiro entrou em ${vote === "1" ? "Casa" : vote === "X" ? "Empate" : "Fora"} (abertura→fecho).`,
       };
     })(),
     (() => {
@@ -1850,6 +2105,151 @@ export function runMatchAgents(
         vote: topModelCode,
         confidence: reliabilityTotal / 100,
         reason: `Fiabilidade ${reliabilityTotal}/100 validada sem divergência material.`,
+      };
+    })(),
+    (() => {
+      if (!forecastAvailable) {
+        return {
+          id: "goals-totals-master",
+          agent: "Mestre de Totais & Ritmo de Golos",
+          family: "Modelo de golos",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "Sem matriz pré-jogo válida para avaliar totais.",
+        };
+      }
+      const adjH =
+        (evoResult.diagnostics.lineupRecalc.status === "executed"
+          ? evoResult.diagnostics.lineupRecalc.adjustedHomeXg
+          : match.homeXg) +
+        (evoResult.diagnostics.finishingRegression?.regressionXgShiftHome ?? 0) * 0.3;
+      const adjA =
+        (evoResult.diagnostics.lineupRecalc.status === "executed"
+          ? evoResult.diagnostics.lineupRecalc.adjustedAwayXg
+          : match.awayXg) +
+        (evoResult.diagnostics.finishingRegression?.regressionXgShiftAway ?? 0) * 0.3;
+      const wMult = evoResult.diagnostics.weather.totalGoalsMultiplier;
+      const adjTotal = Math.max(0.4, (adjH + adjA) * wMult);
+      const adjDiff = (adjH - adjA) * wMult;
+      const o25 = over25Market ?? 0.5;
+      const lm = context?.lineMovement;
+      const vote: "1" | "X" | "2" | "neutro" =
+        adjTotal <= 2.12 && Math.abs(adjDiff) < 0.25
+          ? "X"
+          : adjDiff >= 0.42 && adjTotal >= 2.25
+            ? "1"
+            : adjDiff <= -0.42 && adjTotal >= 2.25
+              ? "2"
+              : "neutro";
+      return {
+        id: "goals-totals-master",
+        agent: "Mestre de Totais & Ritmo de Golos",
+        family: "Modelo de golos",
+        status: "executed" as const,
+        vote,
+        confidence: Number(Math.max(o25, 1 - o25, 0.52).toFixed(3)),
+        reason: `Total ajustado ${adjTotal.toFixed(2)}g (Over 2,5 ${pct(o25)}${lm?.overUnderLine != null ? ` · linha O/U ${lm.overUnderLine}` : ""}).`,
+      };
+    })(),
+    (() => {
+      if (!forecastAvailable) {
+        return {
+          id: "btts-clean-sheet",
+          agent: "Especialista BTTS & Baliza Inviolada",
+          family: "Modelo de golos",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "Sem xG pré-jogo para calcular BTTS e baliza a zeros.",
+        };
+      }
+      const homeCs = match.markets?.find((m) => m.name === "Casa sem sofrer")?.probability ?? 0;
+      const awayCs = match.markets?.find((m) => m.name === "Fora sem sofrer")?.probability ?? 0;
+      const bttsP = bttsMarket ?? 0.5;
+      const vote: "1" | "X" | "2" | "neutro" =
+        homeCs >= 0.45 && homeCs - awayCs >= 0.16
+          ? "1"
+          : awayCs >= 0.45 && awayCs - homeCs >= 0.16
+            ? "2"
+            : bttsP <= 0.4 && Math.abs(homeCs - awayCs) < 0.08
+              ? "X"
+              : "neutro";
+      return {
+        id: "btts-clean-sheet",
+        agent: "Especialista BTTS & Baliza Inviolada",
+        family: "Modelo de golos",
+        status: "executed" as const,
+        vote,
+        confidence: Number(Math.max(bttsP, 1 - bttsP, homeCs, awayCs, 0.5).toFixed(3)),
+        reason: `BTTS Sim ${pct(bttsP)} · Baliza inviolada Casa ${pct(homeCs)} / Fora ${pct(awayCs)}.`,
+      };
+    })(),
+    (() => {
+      const ahs = evoResult.diagnostics.asianHandicaps;
+      const dnbHome = ahs.find((a) => a.line === "Casa 0.0 (DNB)");
+      const dnbAway = ahs.find((a) => a.line === "Fora 0.0 (DNB)");
+      if (!forecastAvailable || !dnbHome || !dnbAway) {
+        return {
+          id: "handicap-dnb-specialist",
+          agent: "Especialista Handicap Asiático & DNB",
+          family: "Mercados e preços",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "Sem matriz para projetar linhas asiáticas DNB e handicaps.",
+        };
+      }
+      const vote: "1" | "X" | "2" | "neutro" =
+        dnbHome.effectiveProb >= 0.62
+          ? "1"
+          : dnbAway.effectiveProb >= 0.62
+            ? "2"
+            : Math.abs(dnbHome.effectiveProb - dnbAway.effectiveProb) <= 0.07
+              ? "X"
+              : "neutro";
+      const spreadNote = context?.lineMovement?.spreadLine
+        ? ` · Spread ESPN ${context.lineMovement.spreadLine}`
+        : "";
+      return {
+        id: "handicap-dnb-specialist",
+        agent: "Especialista Handicap Asiático & DNB",
+        family: "Mercados e preços",
+        status: "executed" as const,
+        vote,
+        confidence: Number(Math.max(dnbHome.effectiveProb, dnbAway.effectiveProb, 0.52).toFixed(3)),
+        reason: `Casa 0.0 DNB ${pct(dnbHome.effectiveProb)} vs Fora 0.0 DNB ${pct(dnbAway.effectiveProb)}${spreadNote}.`,
+      };
+    })(),
+    (() => {
+      const lm = context?.lineMovement;
+      const hasOu = Boolean(lm && lm.overUnderLine !== null && lm.overOdds && lm.underOdds && lm.overOdds > 1 && lm.underOdds > 1);
+      if (!fair && !hasOu) {
+        return {
+          id: "market-efficiency-clv",
+          agent: "Eficiência de Mercado, O/U & CLV",
+          family: "Mercados e preços",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "Aguardar odds 1X2 ou linha Over/Under da ESPN.",
+        };
+      }
+      const bestSide = evaluated[0];
+      const vote: "1" | "X" | "2" | "neutro" =
+        bestSide && bestSide.edge >= 0.025 && (bestSide.ev ?? 0) >= 0.02 && !marketGapWarning
+          ? outcomeCode(bestSide.key)
+          : "neutro";
+      return {
+        id: "market-efficiency-clv",
+        agent: "Eficiência de Mercado, O/U & CLV",
+        family: "Mercados e preços",
+        status: "executed" as const,
+        vote,
+        confidence: bestSide ? Number(Math.min(0.88, Math.max(0.5, bestSide.probability)).toFixed(3)) : 0.5,
+        reason: fair
+          ? `Margem bookmaker ${((sum - 1) * 100).toFixed(1)}%${hasOu ? ` · O/U ${lm!.overUnderLine} (${lm!.overOdds!.toFixed(2)}/${lm!.underOdds!.toFixed(2)})` : ""}${bestSide ? ` · melhor margem ${pct(bestSide.edge)}` : ""}.`
+          : `Linha O/U ${lm!.overUnderLine} (${lm!.overOdds!.toFixed(2)} / ${lm!.underOdds!.toFixed(2)}).`,
       };
     })(),
   ];
@@ -2112,8 +2512,11 @@ export function runMatchAgents(
     ...(marketGapWarning ? ["Divergência material ≥20 p.p. modelo vs mercado"] : []),
     ...(bestSteamAgainst ? ["Movimento de linha (steam) contrário"] : []),
     ...(bestInjuryAgainst ? ["Assimetria de lesões/baixas"] : []),
+    ...(lineupAdverseAgainst ? ["Recálculo do 11 inicial desfavorável à seleção"] : []),
     ...(bestFatigueAgainst ? ["Congestão de calendário <72h"] : []),
     ...(bestRegressionAgainst ? ["Risco de regressão de finalização"] : []),
+    ...(twoLegHoldRisk ? ["2.ª mão com vantagem agregada confortável"] : []),
+    ...(evoResult.diagnostics.weather.totalGoalsMultiplier < 1 ? ["Clima adverso (chuva/vento)"] : []),
     ...(shortTeamSample ? ["Amostra curta da equipa na divisão"] : []),
     ...(decorrelatedConsensus.fractured && decisiveVotes >= 3 ? ["Consenso inter-agentes fragmentado"] : []),
   ];
@@ -2167,6 +2570,655 @@ export function runMatchAgents(
     reasons: coordinatorReasons.length ? coordinatorReasons : ["Famílias independentes sem conflito material detetado; aplicar os restantes controlos de valor e risco."],
   };
 
+  const evaluatePreMatchStudy = (): PreMatchMultiMarketStudy | null => {
+    if (!forecastAvailable || !probabilities) return null;
+    if (blockingFlags.length > 0) {
+      return {
+        status: "bloqueado",
+        blockedReason: blockingFlags[0],
+        adjustedXg: {
+          home: Number(match.homeXg.toFixed(2)),
+          away: Number(match.awayXg.toFixed(2)),
+          total: Number((match.homeXg + match.awayXg).toFixed(2)),
+        },
+        tacticalProfile: "Bloqueado por qualidade de dados insuficiente",
+        bestPick: null,
+        topOpportunities: [],
+        studySummary: `Estudo pré-jogo bloqueado: ${blockingFlags[0]}`,
+        keyDrivers: blockingFlags,
+        ouEvaluation: null,
+      };
+    }
+
+    const baseH =
+      evoResult.diagnostics.lineupRecalc.status === "executed"
+        ? evoResult.diagnostics.lineupRecalc.adjustedHomeXg
+        : match.homeXg;
+    const baseA =
+      evoResult.diagnostics.lineupRecalc.status === "executed"
+        ? evoResult.diagnostics.lineupRecalc.adjustedAwayXg
+        : match.awayXg;
+    const regH = (evoResult.diagnostics.finishingRegression?.regressionXgShiftHome ?? 0) * 0.3;
+    const regA = (evoResult.diagnostics.finishingRegression?.regressionXgShiftAway ?? 0) * 0.3;
+    const wMult = evoResult.diagnostics.weather.totalGoalsMultiplier;
+    const adjH = Math.max(0.18, Math.min(6, (baseH + regH) * wMult));
+    const adjA = Math.max(0.15, Math.min(6, (baseA + regA) * wMult));
+    const adjTotal = adjH + adjA;
+    const adjMatrix = scoreMatrix(adjH, adjA, -0.1, 10);
+    const adjMarkets = calculateMarketProbabilities(adjMatrix);
+    const adjMap = new Map(adjMarkets.map((m) => [m.name, m.probability]));
+
+    const matrixOuLine = (line: number): { over: number; under: number } => {
+      const frac = Number((line - Math.floor(line)).toFixed(2));
+      const evalWhole = (k: number) => {
+        let pOver = 0;
+        let pUnder = 0;
+        for (let h = 0; h < adjMatrix.length; h++) {
+          for (let a = 0; a < adjMatrix[h].length; a++) {
+            const p = adjMatrix[h][a];
+            if (h + a > k) pOver += p;
+            else if (h + a < k) pUnder += p;
+          }
+        }
+        const nonPush = pOver + pUnder;
+        return nonPush > 0.05 ? { over: pOver / nonPush, under: pUnder / nonPush } : { over: 0.5, under: 0.5 };
+      };
+      const evalHalf = (halfFloor: number) => {
+        let pOver = 0;
+        for (let h = 0; h < adjMatrix.length; h++) {
+          for (let a = 0; a < adjMatrix[h].length; a++) {
+            if (h + a > halfFloor) pOver += adjMatrix[h][a];
+          }
+        }
+        return { over: pOver, under: 1 - pOver };
+      };
+      if (Math.abs(frac - 0.5) < 0.05) return evalHalf(Math.floor(line));
+      if (frac < 0.05) return evalWhole(Math.round(line));
+      if (Math.abs(frac - 0.25) < 0.05) {
+        const w = evalWhole(Math.floor(line));
+        const h = evalHalf(Math.floor(line));
+        return { over: (w.over + h.over) * 0.5, under: (w.under + h.under) * 0.5 };
+      }
+      // .75 quarter line
+      const h = evalHalf(Math.floor(line));
+      const w = evalWhole(Math.ceil(line));
+      return { over: (h.over + w.over) * 0.5, under: (h.under + w.under) * 0.5 };
+    };
+
+    const lm = context?.lineMovement;
+    let ouEvaluation: PreMatchMultiMarketStudy["ouEvaluation"] = null;
+    if (lm && lm.overUnderLine !== null && lm.overOdds && lm.underOdds && lm.overOdds > 1 && lm.underOdds > 1) {
+      const probsOu = matrixOuLine(lm.overUnderLine);
+      const ouInv = 1 / lm.overOdds + 1 / lm.underOdds;
+      if (ouInv >= 0.98 && ouInv <= 1.2) {
+        ouEvaluation = {
+          line: lm.overUnderLine,
+          overProb: Number(probsOu.over.toFixed(4)),
+          underProb: Number(probsOu.under.toFixed(4)),
+          overOdds: lm.overOdds,
+          underOdds: lm.underOdds,
+          overEv: Number((probsOu.over * lm.overOdds - 1).toFixed(4)),
+          underEv: Number((probsOu.under * lm.underOdds - 1).toFixed(4)),
+        };
+      }
+    }
+
+    type PreCand = PreMatchMarketOpportunity & { eqKey: string; conflictKey: string };
+    const candidates: PreCand[] = [];
+    const steamAgainstSide = (side: "home" | "draw" | "away") => {
+      if (!lm) return false;
+      const open = side === "home" ? lm.openHomeOdds : side === "draw" ? lm.openDrawOdds : lm.openAwayOdds;
+      const close = side === "home" ? lm.closeHomeOdds : side === "draw" ? lm.closeDrawOdds : lm.closeAwayOdds;
+      if (!open || !close || open <= 1 || close <= 1) return false;
+      return (open - close) / open <= -0.05;
+    };
+    const steamSupportSide = (side: "home" | "draw" | "away") => {
+      if (!lm) return false;
+      const open = side === "home" ? lm.openHomeOdds : side === "draw" ? lm.openDrawOdds : lm.openAwayOdds;
+      const close = side === "home" ? lm.closeHomeOdds : side === "draw" ? lm.closeDrawOdds : lm.closeAwayOdds;
+      if (!open || !close || open <= 1 || close <= 1) return false;
+      return (open - close) / open >= 0.04;
+    };
+
+    const pushCand = (cfg: {
+      id: string;
+      market: string;
+      selection: string;
+      category: PreMatchMarketCategory;
+      probability: number;
+      bookOdds: number | null;
+      marketImpliedProbability: number | null;
+      eqKey: string;
+      conflictKey: string;
+      specificity?: number;
+      evidenceBonus?: number;
+      thesis: string;
+      backingFactors: string[];
+      cautionFlags?: string[];
+    }) => {
+      const lmBias = resolvedLearning?.leagueMarketBias?.[`${match.league}|${cfg.market}`];
+      const calBiasMult = lmBias && lmBias.status === "sobreconfiante" ? lmBias.probMultiplier : 1;
+      const prob = Math.max(0.01, Math.min(0.95, cfg.probability * calBiasMult));
+      if (!Number.isFinite(prob) || prob < 0.44 || prob > 0.89) return;
+      const edge =
+        cfg.marketImpliedProbability !== null ? prob - cfg.marketImpliedProbability : null;
+      const expectedValue = cfg.bookOdds !== null ? prob * cfg.bookOdds - 1 : null;
+      const degraded = Boolean(
+        calibration?.degradedMarkets?.some(
+          (d) =>
+            d.trim() === cfg.market ||
+            (d.includes(`(${cfg.market})`) && d.toLowerCase().includes(match.league.toLowerCase()))
+        )
+      );
+      if (degraded) return;
+      const kellyPct =
+        !marketGapWarning && cfg.bookOdds && expectedValue !== null && expectedValue >= 0.02 && (edge ?? 0) >= 0.025
+          ? Number((quarterKelly(prob, cfg.bookOdds) * 100).toFixed(1))
+          : 0;
+
+      const convPts =
+        prob <= 0.78
+          ? 24 + ((prob - 0.44) / 0.34) * 18
+          : Math.max(18, 42 - ((prob - 0.78) / 0.11) * 14);
+      const evPts =
+        expectedValue !== null && expectedValue > 0 && (edge ?? 0) >= 0.02
+          ? Math.min(18, expectedValue * 110)
+          : expectedValue !== null && expectedValue < -0.04
+            ? -8
+            : 0;
+      const samplePts = hasHistoricalStrength
+        ? match.historicalMatches >= 60
+          ? 14
+          : match.historicalMatches >= 30
+            ? 11
+            : 7
+        : -6;
+      const consensusSideAlign =
+        (cfg.eqKey.includes("home") && meetsThreshold75 && topOutcomeConsensus === "1") ||
+        (cfg.eqKey.includes("away") && meetsThreshold75 && topOutcomeConsensus === "2") ||
+        (cfg.eqKey.includes("draw") && meetsThreshold75 && topOutcomeConsensus === "X")
+          ? 8
+          : 0;
+      const trustPts = reliabilityTotal >= 72 ? 8 : reliabilityTotal >= 50 ? 4 : -4;
+      const trapPenalty =
+        (shortTeamSample ? 7 : 0) +
+        (marketGapWarning ? 14 : 0) +
+        (lmBias?.status === "sobreconfiante" ? 8 : 0) +
+        ((cfg.cautionFlags?.length ?? 0) * 4);
+
+      const studyScore = Math.max(
+        20,
+        Math.min(
+          98,
+          Math.round(
+            convPts +
+              evPts +
+              samplePts +
+              (cfg.specificity ?? 8) +
+              (cfg.evidenceBonus ?? 0) +
+              consensusSideAlign +
+              trustPts -
+              trapPenalty
+          )
+        )
+      );
+      const confidenceLabel: PreMatchMarketOpportunity["confidenceLabel"] =
+        studyScore >= 78 && (prob >= 0.62 || (expectedValue ?? 0) >= 0.05)
+          ? "Elite"
+          : studyScore >= 68
+            ? "Forte"
+            : studyScore >= 56
+              ? "Consistente"
+              : "Moderado";
+
+      candidates.push({
+        id: cfg.id,
+        market: cfg.market,
+        selection: cfg.selection,
+        category: cfg.category,
+        probability: Number(prob.toFixed(4)),
+        fairOdds: Number((1 / prob).toFixed(2)),
+        bookOdds: cfg.bookOdds,
+        marketImpliedProbability:
+          cfg.marketImpliedProbability !== null ? Number(cfg.marketImpliedProbability.toFixed(4)) : null,
+        edge: edge !== null ? Number(edge.toFixed(4)) : null,
+        expectedValue: expectedValue !== null ? Number(expectedValue.toFixed(4)) : null,
+        kellyPct,
+        studyScore,
+        confidenceLabel,
+        thesis: cfg.thesis,
+        backingFactors: cfg.backingFactors.slice(0, 4),
+        cautionFlags: [
+          ...(cfg.cautionFlags ?? []),
+          ...(lmBias?.status === "sobreconfiante" ? [`Calibração histórica em cautela (${cfg.market})`] : []),
+        ].slice(0, 3),
+        eqKey: cfg.eqKey,
+        conflictKey: cfg.conflictKey,
+      });
+    };
+
+    // 1. 1X2 & Double Chance (using operational ensemble when odds exist, plus model/Shin EV)
+    const p1 = probabilities.home;
+    const pX = probabilities.draw;
+    const p2 = probabilities.away;
+    const fair1X = fair ? fair.home + fair.draw : null;
+    const fairX2 = fair ? fair.draw + fair.away : null;
+    const fair12 = fair ? fair.home + fair.away : null;
+
+    pushCand({
+      id: "pre-1",
+      market: "1",
+      selection: `Vitória ${match.home}`,
+      category: "Resultado",
+      probability: p1,
+      bookOdds: match.odds?.home ?? null,
+      marketImpliedProbability: evoResult.diagnostics.shin?.home ?? fair?.home ?? null,
+      eqKey: "side-home-win",
+      conflictKey: "side-outcome",
+      specificity: 12,
+      evidenceBonus:
+        (steamSupportSide("home") ? 5 : steamAgainstSide("home") ? -6 : 0) +
+        (restAwayUnder72 && !restHomeUnder72 ? 4 : restHomeUnder72 && !restAwayUnder72 ? -5 : 0) +
+        (lineupAdverseAgainst && best?.key === "home" ? -5 : 0),
+      thesis: `${match.home} projeta ${adjH.toFixed(2)} xG vs ${adjA.toFixed(2)} com força em casa e consenso alinhado.`,
+      backingFactors: [
+        `xG ajustado ${adjH.toFixed(2)}–${adjA.toFixed(2)}`,
+        ...(hasHistoricalStrength ? [`Histórico ${match.historicalMatches}j`] : []),
+        ...(steamSupportSide("home") ? ["Steam favorável casa"] : []),
+      ],
+      cautionFlags: [
+        ...(steamAgainstSide("home") ? ["Steam contra vitória da casa"] : []),
+        ...(restHomeUnder72 && !restAwayUnder72 ? ["Fadiga <72h na casa"] : []),
+      ],
+    });
+
+    pushCand({
+      id: "pre-2",
+      market: "2",
+      selection: `Vitória ${match.away}`,
+      category: "Resultado",
+      probability: p2,
+      bookOdds: match.odds?.away ?? null,
+      marketImpliedProbability: evoResult.diagnostics.shin?.away ?? fair?.away ?? null,
+      eqKey: "side-away-win",
+      conflictKey: "side-outcome",
+      specificity: 12,
+      evidenceBonus:
+        (steamSupportSide("away") ? 5 : steamAgainstSide("away") ? -6 : 0) +
+        (restHomeUnder72 && !restAwayUnder72 ? 4 : restAwayUnder72 && !restHomeUnder72 ? -5 : 0) +
+        (lineupAdverseAgainst && best?.key === "away" ? -5 : 0),
+      thesis: `${match.away} apresenta superioridade fora (${adjA.toFixed(2)} xG vs ${adjH.toFixed(2)}) para assegurar os 3 pontos.`,
+      backingFactors: [
+        `xG ajustado ${adjH.toFixed(2)}–${adjA.toFixed(2)}`,
+        ...(hasHistoricalStrength ? [`Histórico ${match.historicalMatches}j`] : []),
+        ...(steamSupportSide("away") ? ["Steam favorável fora"] : []),
+      ],
+      cautionFlags: [
+        ...(steamAgainstSide("away") ? ["Steam contra vitória visitante"] : []),
+        ...(restAwayUnder72 && !restHomeUnder72 ? ["Fadiga <72h fora"] : []),
+      ],
+    });
+
+    pushCand({
+      id: "pre-1x",
+      market: "1X",
+      selection: `${match.home} ou Empate`,
+      category: "Dupla hipótese",
+      probability: p1 + pX,
+      bookOdds: null,
+      marketImpliedProbability: fair1X,
+      eqKey: "side-home-dc",
+      conflictKey: "side-outcome",
+      specificity: 9,
+      evidenceBonus: (evoResult.diagnostics.derby.isDerby && p1 >= p2 ? 4 : 0) + (steamAgainstSide("home") ? -4 : 0),
+      thesis: `${match.home} protege vitória e empate (${pct(p1 + pX)}) face a um visitante com produção ofensiva limitada (${adjA.toFixed(2)} xG).`,
+      backingFactors: [`Probabilidade combinada ${pct(p1 + pX)}`, `xG ${adjH.toFixed(2)}–${adjA.toFixed(2)}`],
+      cautionFlags: steamAgainstSide("home") ? ["Queda de confiança na linha casa"] : [],
+    });
+
+    pushCand({
+      id: "pre-x2",
+      market: "X2",
+      selection: `Empate ou ${match.away}`,
+      category: "Dupla hipótese",
+      probability: pX + p2,
+      bookOdds: null,
+      marketImpliedProbability: fairX2,
+      eqKey: "side-away-dc",
+      conflictKey: "side-outcome",
+      specificity: 9,
+      evidenceBonus: (evoResult.diagnostics.derby.isDerby && p2 >= p1 ? 4 : 0) + (steamAgainstSide("away") ? -4 : 0),
+      thesis: `${match.away} evita a derrota com boa margem (${pct(pX + p2)}), cobrindo equilíbrio e triunfo visitante.`,
+      backingFactors: [`Probabilidade combinada ${pct(pX + p2)}`, `xG ${adjH.toFixed(2)}–${adjA.toFixed(2)}`],
+      cautionFlags: steamAgainstSide("away") ? ["Queda de confiança na linha fora"] : [],
+    });
+
+    pushCand({
+      id: "pre-12",
+      market: "12",
+      selection: `${match.home} ou ${match.away} (Sem empate)`,
+      category: "Dupla hipótese",
+      probability: p1 + p2,
+      bookOdds: null,
+      marketImpliedProbability: fair12,
+      eqKey: "side-12",
+      conflictKey: "side-outcome",
+      specificity: 7,
+      evidenceBonus: adjTotal >= 2.8 ? 3 : -4,
+      thesis: `Tendência aberta (${adjTotal.toFixed(2)} xG) reduz probabilidade de igualdade até final.`,
+      backingFactors: [`Probabilidade 12: ${pct(p1 + p2)}`],
+    });
+
+    // 2. Asian Handicaps (DNB 0.0)
+    const dnbHome = evoResult.diagnostics.asianHandicaps.find((a) => a.line === "Casa 0.0 (DNB)");
+    const dnbAway = evoResult.diagnostics.asianHandicaps.find((a) => a.line === "Fora 0.0 (DNB)");
+    if (dnbHome) {
+      pushCand({
+        id: "pre-dnb-home",
+        market: "Casa 0.0 (DNB)",
+        selection: `${match.home} (Empate devolve)`,
+        category: "Handicap asiático",
+        probability: dnbHome.effectiveProb,
+        bookOdds: null,
+        marketImpliedProbability: fair && (fair.home + fair.away) > 0 ? fair.home / (fair.home + fair.away) : null,
+        eqKey: "dnb-home",
+        conflictKey: "side-outcome",
+        specificity: 11,
+        evidenceBonus: (steamSupportSide("home") ? 4 : 0) + (evoResult.diagnostics.elo?.eligible && evoResult.diagnostics.elo.eloDiff >= 70 ? 4 : 0),
+        thesis: `Excluindo o empate, ${match.home} detém ${pct(dnbHome.effectiveProb)} de superioridade estrutural no encontro.`,
+        backingFactors: [`DNB Casa ${pct(dnbHome.effectiveProb)}`, `xG ${adjH.toFixed(2)}–${adjA.toFixed(2)}`],
+      });
+    }
+    if (dnbAway) {
+      pushCand({
+        id: "pre-dnb-away",
+        market: "Fora 0.0 (DNB)",
+        selection: `${match.away} (Empate devolve)`,
+        category: "Handicap asiático",
+        probability: dnbAway.effectiveProb,
+        bookOdds: null,
+        marketImpliedProbability: fair && (fair.home + fair.away) > 0 ? fair.away / (fair.home + fair.away) : null,
+        eqKey: "dnb-away",
+        conflictKey: "side-outcome",
+        specificity: 11,
+        evidenceBonus: (steamSupportSide("away") ? 4 : 0) + (evoResult.diagnostics.elo?.eligible && evoResult.diagnostics.elo.eloDiff <= -70 ? 4 : 0),
+        thesis: `No cenário DNB (empate anulado), ${match.away} lidera com ${pct(dnbAway.effectiveProb)} de probabilidade.`,
+        backingFactors: [`DNB Fora ${pct(dnbAway.effectiveProb)}`, `xG ${adjH.toFixed(2)}–${adjA.toFixed(2)}`],
+      });
+    }
+
+    // 3. Totals (1.5, 2.5, 3.5 + ESPN Over/Under Line +EV when available)
+    if (ouEvaluation) {
+      const ouLabel = String(ouEvaluation.line).replace(".", ",");
+      const invTotal = 1 / ouEvaluation.overOdds + 1 / ouEvaluation.underOdds;
+      const fairOver = (1 / ouEvaluation.overOdds) / invTotal;
+      const fairUnder = (1 / ouEvaluation.underOdds) / invTotal;
+      pushCand({
+        id: "pre-espn-over",
+        market: `Over ${ouLabel} (ESPN)`,
+        selection: `Mais de ${ouLabel} golos @ ${ouEvaluation.overOdds.toFixed(2)}`,
+        category: "Total de golos",
+        probability: ouEvaluation.overProb,
+        bookOdds: ouEvaluation.overOdds,
+        marketImpliedProbability: fairOver,
+        eqKey: `total-${ouLabel}-over`,
+        conflictKey: `total-${ouLabel}`,
+        specificity: 13,
+        evidenceBonus: (ouEvaluation.overEv >= 0.03 ? 8 : 0) + (wMult < 0.94 ? -6 : 0),
+        thesis: `Projeção de ${adjTotal.toFixed(2)} golos vs linha ESPN ${ouLabel} gera ${ouEvaluation.overEv >= 0 ? `EV +${(ouEvaluation.overEv * 100).toFixed(1)}%` : `prob. ${pct(ouEvaluation.overProb)}`}.`,
+        backingFactors: [`Total ajustado ${adjTotal.toFixed(2)}g`, `Fair @${(1 / ouEvaluation.overProb).toFixed(2)} vs Book @${ouEvaluation.overOdds.toFixed(2)}`],
+        cautionFlags: wMult < 0.94 ? ["Clima adverso reduz ritmo de golos"] : [],
+      });
+      pushCand({
+        id: "pre-espn-under",
+        market: `Under ${ouLabel} (ESPN)`,
+        selection: `Menos de ${ouLabel} golos @ ${ouEvaluation.underOdds.toFixed(2)}`,
+        category: "Total de golos",
+        probability: ouEvaluation.underProb,
+        bookOdds: ouEvaluation.underOdds,
+        marketImpliedProbability: fairUnder,
+        eqKey: `total-${ouLabel}-under`,
+        conflictKey: `total-${ouLabel}`,
+        specificity: 13,
+        evidenceBonus: (ouEvaluation.underEv >= 0.03 ? 8 : 0) + (wMult < 0.95 ? 4 : 0),
+        thesis: `Produção contida (${adjTotal.toFixed(2)} xG) abaixo da linha ESPN ${ouLabel} oferece ${ouEvaluation.underEv >= 0 ? `EV +${(ouEvaluation.underEv * 100).toFixed(1)}%` : `prob. ${pct(ouEvaluation.underProb)}`}.`,
+        backingFactors: [`Total ajustado ${adjTotal.toFixed(2)}g`, `Fair @${(1 / ouEvaluation.underProb).toFixed(2)} vs Book @${ouEvaluation.underOdds.toFixed(2)}`],
+      });
+    }
+
+    for (const tCfg of [
+      { name: "Over 1,5", sel: "Mais de 1,5 golos", conflict: "total-1.5", spec: 8 },
+      { name: "Over 2,5", sel: "Mais de 2,5 golos", conflict: "total-2.5", spec: 11 },
+      { name: "Under 2,5", sel: "Menos de 2,5 golos", conflict: "total-2.5", spec: 11 },
+      { name: "Under 3,5", sel: "Menos de 3,5 golos", conflict: "total-3.5", spec: 8 },
+    ]) {
+      const p = adjMap.get(tCfg.name);
+      if (p === undefined) continue;
+      const isOver = tCfg.name.startsWith("Over");
+      pushCand({
+        id: `pre-${tCfg.conflict}-${isOver ? "o" : "u"}`,
+        market: tCfg.name,
+        selection: tCfg.sel,
+        category: "Total de golos",
+        probability: p,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: `total-${tCfg.name}`,
+        conflictKey: tCfg.conflict,
+        specificity: tCfg.spec,
+        evidenceBonus: isOver
+          ? adjTotal >= 2.85 && wMult >= 0.97 ? 4 : wMult < 0.93 ? -5 : 0
+          : adjTotal <= 2.15 || wMult < 0.94 ? 4 : 0,
+        thesis: isOver
+          ? `Cadência ofensiva (${adjTotal.toFixed(2)} xG total ajustado) sustenta ${tCfg.name}.`
+          : `Estrutura defensiva e teto de golos (${adjTotal.toFixed(2)} xG) apoiam ${tCfg.name}.`,
+        backingFactors: [`xG total ajustado ${adjTotal.toFixed(2)}`, `Modelo ${pct(p)}`],
+        cautionFlags: isOver && wMult < 0.93 ? ["Chuva/vento pode travar finalizações"] : [],
+      });
+    }
+
+    // 4. BTTS & Clean Sheet & Team Goals
+    const pBttsYes = adjMap.get("BTTS — Sim");
+    const pBttsNo = adjMap.get("BTTS — Não");
+    if (pBttsYes !== undefined) {
+      pushCand({
+        id: "pre-btts-yes",
+        market: "BTTS — Sim",
+        selection: "Ambas as equipas marcam",
+        category: "Ambas marcam",
+        probability: pBttsYes,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "btts-yes",
+        conflictKey: "btts",
+        specificity: 11,
+        evidenceBonus: adjH >= 1.15 && adjA >= 1.05 ? 5 : 0,
+        thesis: `Ambas com produção relevante (${adjH.toFixed(2)} vs ${adjA.toFixed(2)} xG) favorecem golos nas duas balizas.`,
+        backingFactors: [`xG ${adjH.toFixed(2)}–${adjA.toFixed(2)}`, `Prob. BTTS ${pct(pBttsYes)}`],
+      });
+    }
+    if (pBttsNo !== undefined) {
+      pushCand({
+        id: "pre-btts-no",
+        market: "BTTS — Não",
+        selection: "Pelo menos uma baliza a zeros",
+        category: "Ambas marcam",
+        probability: pBttsNo,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "btts-no",
+        conflictKey: "btts",
+        specificity: 10,
+        evidenceBonus: Math.min(adjH, adjA) <= 0.78 ? 5 : -2,
+        thesis: `Assimetria ofensiva/defensiva reduz probabilidade de golo simultâneo das duas equipas.`,
+        backingFactors: [`Menor xG ${Math.min(adjH, adjA).toFixed(2)}`, `Prob. BTTS Não ${pct(pBttsNo)}`],
+      });
+    }
+
+    const pHomeOver05 = adjMap.get("Casa over 0,5");
+    const pHomeOver15 = adjMap.get("Casa over 1,5");
+    const pAwayOver05 = adjMap.get("Fora over 0,5");
+    const pHomeCs = adjMap.get("Casa sem sofrer");
+    const pAwayCs = adjMap.get("Fora sem sofrer");
+
+    if (pHomeOver05 !== undefined && adjH >= 1.1) {
+      pushCand({
+        id: "pre-home-o05",
+        market: "Casa over 0,5",
+        selection: `${match.home} marca ≥1 golo`,
+        category: "Golos por equipa",
+        probability: pHomeOver05,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "home-scores",
+        conflictKey: "away-cs",
+        specificity: 8,
+        thesis: `${match.home} gera ${adjH.toFixed(2)} xG esperados, alta probabilidade de faturar em casa.`,
+        backingFactors: [`xG casa ${adjH.toFixed(2)}`, `Prob. ${pct(pHomeOver05)}`],
+      });
+    }
+    if (pHomeOver15 !== undefined && adjH >= 1.45) {
+      pushCand({
+        id: "pre-home-o15",
+        market: "Casa over 1,5",
+        selection: `${match.home} marca 2+ golos`,
+        category: "Golos por equipa",
+        probability: pHomeOver15,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "home-2plus",
+        conflictKey: "home-goals-cap",
+        specificity: 10,
+        thesis: `Caudal ofensivo da casa (${adjH.toFixed(2)} xG) projeta 2 ou mais golos.`,
+        backingFactors: [`xG casa ${adjH.toFixed(2)}`, `Prob. ${pct(pHomeOver15)}`],
+      });
+    }
+    if (pAwayOver05 !== undefined && adjA >= 1.05) {
+      pushCand({
+        id: "pre-away-o05",
+        market: "Fora over 0,5",
+        selection: `${match.away} marca ≥1 golo`,
+        category: "Golos por equipa",
+        probability: pAwayOver05,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "away-scores",
+        conflictKey: "home-cs",
+        specificity: 8,
+        thesis: `${match.away} com produção (${adjA.toFixed(2)} xG) sólida para marcar fora de casa.`,
+        backingFactors: [`xG fora ${adjA.toFixed(2)}`, `Prob. ${pct(pAwayOver05)}`],
+      });
+    }
+    if (pHomeCs !== undefined && pHomeCs >= 0.44) {
+      pushCand({
+        id: "pre-home-cs",
+        market: "Casa sem sofrer",
+        selection: `${match.home} mantém baliza inviolada`,
+        category: "Baliza inviolada",
+        probability: pHomeCs,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "home-cs",
+        conflictKey: "home-cs",
+        specificity: 10,
+        evidenceBonus: adjA <= 0.72 ? 5 : 0,
+        thesis: `Visitante com baixa ameaça (${adjA.toFixed(2)} xG) favorece baliza a zeros de ${match.home}.`,
+        backingFactors: [`xG sofrido est. ${adjA.toFixed(2)}`, `Prob. ${pct(pHomeCs)}`],
+      });
+    }
+    if (pAwayCs !== undefined && pAwayCs >= 0.44) {
+      pushCand({
+        id: "pre-away-cs",
+        market: "Fora sem sofrer",
+        selection: `${match.away} mantém baliza inviolada`,
+        category: "Baliza inviolada",
+        probability: pAwayCs,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "away-cs",
+        conflictKey: "away-cs",
+        specificity: 10,
+        evidenceBonus: adjH <= 0.72 ? 5 : 0,
+        thesis: `Ataque caseiro travado (${adjH.toFixed(2)} xG) sustenta baliza inviolada de ${match.away}.`,
+        backingFactors: [`xG casa est. ${adjH.toFixed(2)}`, `Prob. ${pct(pAwayCs)}`],
+      });
+    }
+
+    const sorted = candidates
+      .slice()
+      .sort((a, b) => b.studyScore - a.studyScore || (b.expectedValue ?? -1) - (a.expectedValue ?? -1) || b.probability - a.probability);
+
+    const picked: PreCand[] = [];
+    const usedEq = new Set<string>();
+    const usedConflict = new Set<string>();
+    const usedCats = new Set<PreMatchMarketCategory>();
+
+    for (const c of sorted) {
+      if (usedEq.has(c.eqKey) || usedConflict.has(c.conflictKey)) continue;
+      if (picked.length > 0 && usedCats.has(c.category)) continue;
+      picked.push(c);
+      usedEq.add(c.eqKey);
+      usedConflict.add(c.conflictKey);
+      usedCats.add(c.category);
+      if (picked.length >= 4) break;
+    }
+    if (picked.length < 4) {
+      for (const c of sorted) {
+        if (picked.some((p) => p.id === c.id)) continue;
+        if (usedEq.has(c.eqKey) || usedConflict.has(c.conflictKey)) continue;
+        picked.push(c);
+        usedEq.add(c.eqKey);
+        usedConflict.add(c.conflictKey);
+        if (picked.length >= 4) break;
+      }
+    }
+
+    const topOpportunities: PreMatchMarketOpportunity[] = picked.map(({ eqKey: _e, conflictKey: _c, ...rest }) => rest);
+    const bestPick = topOpportunities[0] ?? null;
+
+    const tacticalProfile =
+      adjTotal >= 2.95
+        ? `Perfil aberto e ofensivo (${adjTotal.toFixed(2)} xG)`
+        : adjTotal <= 2.1
+          ? `Perfil fechado e tático (${adjTotal.toFixed(2)} xG)`
+          : Math.abs(adjH - adjA) >= 0.65
+            ? `Desequilíbrio claro a favor de ${adjH > adjA ? match.home : match.away}`
+            : `Equilíbrio competitivo (${adjH.toFixed(2)} vs ${adjA.toFixed(2)} xG)`;
+
+    const keyDrivers: string[] = [
+      `xG ajustado ${adjH.toFixed(2)} – ${adjA.toFixed(2)} (total ${adjTotal.toFixed(2)})`,
+      ...(ouEvaluation ? [`Linha ESPN ${ouEvaluation.line}: O ${ouEvaluation.overOdds.toFixed(2)} / U ${ouEvaluation.underOdds.toFixed(2)}`] : []),
+      ...(evoResult.diagnostics.lineupRecalc.status === "executed" ? ["Onzes iniciais integrados"] : []),
+      ...(evoResult.diagnostics.elo?.eligible ? [`Elo ${evoResult.diagnostics.elo.homeElo} vs ${evoResult.diagnostics.elo.awayElo}`] : []),
+      ...(evoResult.diagnostics.weather.totalGoalsMultiplier < 1 ? ["Clima adverso ajustado"] : []),
+    ].slice(0, 5);
+
+    const status: PreMatchMultiMarketStudy["status"] =
+      marketGapWarning || reliabilityTotal < 52 || activeRisks.length >= 3
+        ? "cautela"
+        : "ativo";
+
+    return {
+      status,
+      blockedReason: null,
+      adjustedXg: {
+        home: Number(adjH.toFixed(2)),
+        away: Number(adjA.toFixed(2)),
+        total: Number(adjTotal.toFixed(2)),
+      },
+      tacticalProfile,
+      bestPick,
+      topOpportunities,
+      studySummary: bestPick
+        ? `${tacticalProfile}. Principal oportunidade: ${bestPick.market} (${pct(bestPick.probability)}${bestPick.expectedValue !== null ? `, EV ${bestPick.expectedValue >= 0 ? "+" : ""}${(bestPick.expectedValue * 100).toFixed(1)}%` : ""}).`
+        : `${tacticalProfile}. Sem mercado pré-jogo com margem suficiente acima dos filtros.`,
+      keyDrivers,
+      ouEvaluation,
+    };
+  };
+
+  const preMatchStudy = evaluatePreMatchStudy();
+
   return {
     matchId: match.id,
     match: `${match.home} vs ${match.away}`,
@@ -2219,6 +3271,7 @@ export function runMatchAgents(
     decorrelatedConsensus,
     evolutionDiagnostics: evoResult.diagnostics,
     trustDiagnostics,
+    preMatchStudy,
   };
 }
 
@@ -2428,16 +3481,25 @@ export function runLiveMatchAgents(
       }
       const pCode = pick1X2(match.modelRaw.home, match.modelRaw.draw, match.modelRaw.away);
       const xgDiff = match.homeXg - match.awayXg;
+      const st = _context?.standings;
+      const priorVote: "1" | "X" | "2" = Math.abs(xgDiff) < 0.2 ? "X" : pCode;
+      const rankAdvantageHome =
+        st?.homeRank != null && st?.awayRank != null ? st.awayRank - st.homeRank : 0;
+      const alignedWithTable =
+        (priorVote === "1" && rankAdvantageHome >= 4) ||
+        (priorVote === "2" && rankAdvantageHome <= -4);
+      const tableStr =
+        st?.homeRank != null && st?.awayRank != null ? ` · Tabela #${st.homeRank} vs #${st.awayRank}` : "";
       return {
         id: "live-prior",
         agent: "Prior Pré-Jogo (Dixon–Coles)",
         family: "Modelo de golos",
         status: "executed" as const,
-        vote: Math.abs(xgDiff) < 0.2 ? "X" : pCode,
-        confidence: hasHist ? 0.72 : 0.52,
+        vote: priorVote,
+        confidence: Math.min(0.84, (hasHist ? 0.72 : 0.52) + (alignedWithTable ? 0.04 : 0)),
         reason: hasHist
-          ? `Base histórica (${match.historicalMatches}j): xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}.`
-          : `Base de forma recente: xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}.`,
+          ? `Base histórica (${match.historicalMatches}j): xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}${tableStr}.`
+          : `Base de forma recente: xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}${tableStr}.`,
       };
     })(),
     (() => {
@@ -2485,7 +3547,13 @@ export function runLiveMatchAgents(
       }
       const cornerGap = tel.corners ? tel.corners.home - tel.corners.away : 0;
       const possGap = tel.possession ? (tel.possession.home - tel.possession.away) / 10 : 0;
-      const pressureScore = cornerGap * 0.65 + possGap * 0.5;
+      const recentMomShift =
+        fc.recentMomentum?.dominantSide === "home"
+          ? 0.9
+          : fc.recentMomentum?.dominantSide === "away"
+            ? -0.9
+            : 0;
+      const pressureScore = cornerGap * 0.65 + possGap * 0.5 + recentMomShift;
       const vote: "1" | "X" | "2" | "neutro" =
         pressureScore >= 2.2 ? "1" : pressureScore <= -2.2 ? "2" : "neutro";
       return {
@@ -2498,7 +3566,7 @@ export function runLiveMatchAgents(
         reason: [
           tel.corners ? `Cantos ${tel.corners.home}–${tel.corners.away}` : "",
           tel.possession ? `Posse ${tel.possession.home}%–${tel.possession.away}%` : "",
-          fc.momentumNote ?? "",
+          fc.recentMomentum ? fc.recentMomentum.summary : fc.momentumNote ?? "",
         ]
           .filter(Boolean)
           .join(" · "),
@@ -2701,6 +3769,127 @@ export function runLiveMatchAgents(
         vote: trust >= 48 ? pCode : "neutro",
         confidence: trust / 100,
         reason: `Telemetria ${trust}/100 (${fc.liveTrustGrade ?? "Moderada"}) · ${fc.volatilityLevel ?? "Controlada"}.`,
+      };
+    })(),
+    (() => {
+      if (!fc || !tel || (!tel.hasLiveXg && !tel.hasShotsOnTarget && !tel.hasTotalShots)) {
+        return {
+          id: "live-shots-efficiency",
+          agent: "Eficiência de Remates & Perigo Real",
+          family: "Ritmo live",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "A aguardar remates ou xG ao vivo para avaliar eficiência.",
+        };
+      }
+      const hShots = Math.max(1, tel.totalShots?.home ?? tel.shotsOnTarget?.home ?? 1);
+      const aShots = Math.max(1, tel.totalShots?.away ?? tel.shotsOnTarget?.away ?? 1);
+      const hQual = tel.liveXg ? tel.liveXg.home / hShots : (tel.shotsOnTarget?.home ?? 0) / hShots;
+      const aQual = tel.liveXg ? tel.liveXg.away / aShots : (tel.shotsOnTarget?.away ?? 0) / aShots;
+      const effDiff = (tel.shotsOnTarget ? (tel.shotsOnTarget.home - tel.shotsOnTarget.away) * 0.14 : 0) + (hQual - aQual);
+      const vote: "1" | "X" | "2" | "neutro" =
+        effDiff >= 0.25 ? "1" : effDiff <= -0.25 ? "2" : "neutro";
+      return {
+        id: "live-shots-efficiency",
+        agent: "Eficiência de Remates & Perigo Real",
+        family: "Ritmo live",
+        status: "executed" as const,
+        vote,
+        confidence: vote === "neutro" ? 0.5 : Number(Math.min(0.84, 0.54 + Math.abs(effDiff) * 0.22).toFixed(3)),
+        reason: tel.liveXg
+          ? `Perigo/remate: Casa ${(tel.liveXg.home / hShots).toFixed(2)} xG/rem vs Fora ${(tel.liveXg.away / aShots).toFixed(2)}.`
+          : `Enquadramento ${tel.shotsOnTarget?.home ?? 0}/${hShots} vs ${tel.shotsOnTarget?.away ?? 0}/${aShots}.`,
+      };
+    })(),
+    (() => {
+      if (!fc) {
+        return {
+          id: "live-goals-window",
+          agent: "Especialista de Totais & Janela de Golos",
+          family: "Modelo de golos",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "A aguardar projeção restante ao vivo.",
+        };
+      }
+      const remTotal = fc.remainingXg.home + fc.remainingXg.away;
+      const goalGap = fc.remainingXg.home - fc.remainingXg.away;
+      const over05Rem = fc.remainingMarkets?.over05Remaining ?? 0.5;
+      const vote: "1" | "X" | "2" | "neutro" =
+        over05Rem <= 0.42 && fc.score.home === fc.score.away
+          ? "X"
+          : goalGap >= 0.35 && remTotal >= 1.05
+            ? "1"
+            : goalGap <= -0.35 && remTotal >= 1.05
+              ? "2"
+              : "neutro";
+      return {
+        id: "live-goals-window",
+        agent: "Especialista de Totais & Janela de Golos",
+        family: "Modelo de golos",
+        status: "executed" as const,
+        vote,
+        confidence: Number(Math.max(over05Rem, 1 - over05Rem, 0.52).toFixed(3)),
+        reason: `Janela restante: ${remTotal.toFixed(2)} xG · +0,5 golos rest. ${pct(over05Rem)}${fc.addedMinutesEstimate ? ` (+${fc.addedMinutesEstimate}' est.)` : ""}.`,
+      };
+    })(),
+    (() => {
+      if (!fc || !tel || (!tel.hasCorners && !tel.hasFouls)) {
+        return {
+          id: "live-setpiece-corners",
+          agent: "Bolas Paradas & Pressão de Cantos",
+          family: "Tática e alinhamentos",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "Cantos e faltas ainda indisponíveis.",
+        };
+      }
+      const cH = tel.corners?.home ?? 0;
+      const cA = tel.corners?.away ?? 0;
+      const cDiff = cH - cA;
+      const vote: "1" | "X" | "2" | "neutro" = cDiff >= 3 ? "1" : cDiff <= -3 ? "2" : "neutro";
+      return {
+        id: "live-setpiece-corners",
+        agent: "Bolas Paradas & Pressão de Cantos",
+        family: "Tática e alinhamentos",
+        status: "executed" as const,
+        vote,
+        confidence: vote === "neutro" ? 0.5 : Number(Math.min(0.82, 0.54 + Math.abs(cDiff) * 0.04).toFixed(3)),
+        reason: `Cantos ${cH}–${cA}${tel.fouls ? ` · faltas ${tel.fouls.home}–${tel.fouls.away}` : ""}.`,
+      };
+    })(),
+    (() => {
+      if (!fc) {
+        return {
+          id: "live-btts-cleansheet",
+          agent: "Especialista Live BTTS & Baliza a Zeros",
+          family: "Modelo de golos",
+          status: "waiting" as const,
+          vote: "neutro" as const,
+          confidence: 0,
+          reason: "A aguardar matriz ao vivo para BTTS e baliza a zeros.",
+        };
+      }
+      const hCs = fc.markets.find((m) => m.name === "Casa sem sofrer")?.probability ?? 0;
+      const aCs = fc.markets.find((m) => m.name === "Fora sem sofrer")?.probability ?? 0;
+      const bttsP = fc.markets.find((m) => m.name === "BTTS — Sim")?.probability ?? 0;
+      const vote: "1" | "X" | "2" | "neutro" =
+        fc.score.home >= fc.score.away && hCs >= 0.6 && fc.remainingXg.away <= 0.42
+          ? "1"
+          : fc.score.away >= fc.score.home && aCs >= 0.6 && fc.remainingXg.home <= 0.42
+            ? "2"
+            : "neutro";
+      return {
+        id: "live-btts-cleansheet",
+        agent: "Especialista Live BTTS & Baliza a Zeros",
+        family: "Modelo de golos",
+        status: "executed" as const,
+        vote,
+        confidence: Number(Math.max(bttsP, hCs, aCs, 0.52).toFixed(3)),
+        reason: `BTTS live ${pct(bttsP)} · Baliza zeros Casa ${pct(hCs)} / Fora ${pct(aCs)}.`,
       };
     })(),
   ];
@@ -3435,6 +4624,26 @@ export function runLiveMatchAgents(
         ev: fc.remainingXg.home <= 0.35 || (shotsPair ? shotsPair.home <= 1 : false) ? 7 : -2,
         thesis: `Equipa da casa com pouca profundidade (${fc.remainingXg.home.toFixed(2)} xG rest. · ${xgRatioText}) favorece baliza inviolada visitante.`,
       },
+      {
+        name: "Casa vence sem sofrer",
+        selection: `${match.home} vence sem sofrer golos`,
+        category: "Baliza inviolada" as const,
+        eqKey: "home-win-cs",
+        conflictKey: "side-outcome",
+        baseP: baseMap.get("Casa vence sem sofrer"),
+        ev: (a === 0 && fc.remainingXg.away <= 0.38 && fc.remainingXg.home >= 0.45) ? 7 : 0,
+        thesis: `${match.home} controla sem conceder (${fc.remainingXg.away.toFixed(2)} xG sofrido rest.) para vencer a zero.`,
+      },
+      {
+        name: "Fora vence sem sofrer",
+        selection: `${match.away} vence sem sofrer golos`,
+        category: "Baliza inviolada" as const,
+        eqKey: "away-win-cs",
+        conflictKey: "side-outcome",
+        baseP: baseMap.get("Fora vence sem sofrer"),
+        ev: (h === 0 && fc.remainingXg.home <= 0.38 && fc.remainingXg.away >= 0.45) ? 7 : 0,
+        thesis: `${match.away} domina sem sofrer ameaça clara (${fc.remainingXg.home.toFixed(2)} xG rest.) rumo ao triunfo sem golos sofridos.`,
+      },
     ];
 
     for (const tm of teamMarkets) {
@@ -3686,6 +4895,7 @@ export function buildPhaseOperationalBoard(
   liveOptions?: {
     previousTelemetryByMatch?: Record<string, LiveTelemetrySnapshot | null>;
     degradedLiveCategories?: string[];
+    learningState?: AgentLearningState | null;
   }
 ): {
   phases: PhaseOperationalStatus[];
@@ -3697,7 +4907,19 @@ export function buildPhaseOperationalBoard(
   const live = matches.filter((m) => m.phase === "in");
   const post = matches.filter((m) => m.phase === "post");
 
-  let resolvedFamWeights = familyWeights;
+  let resolvedLearning = liveOptions?.learningState ?? null;
+  if (!resolvedLearning && typeof window !== "undefined") {
+    try {
+      resolvedLearning = loadAgentLearningState(window.localStorage);
+    } catch {
+      resolvedLearning = null;
+    }
+  }
+  let resolvedFamWeights =
+    familyWeights ??
+    (resolvedLearning?.familyWeightsLive && Object.keys(resolvedLearning.familyWeightsLive).length > 0
+      ? resolvedLearning.familyWeightsLive
+      : undefined);
   if (!resolvedFamWeights && typeof window !== "undefined") {
     try {
       const famMap = buildFamilyReliabilityMap(window.localStorage);
@@ -3733,6 +4955,7 @@ export function buildPhaseOperationalBoard(
       {
         previousTelemetry: liveOptions?.previousTelemetryByMatch?.[m.id] ?? null,
         degradedLiveCategories: liveOptions?.degradedLiveCategories,
+        learningState: resolvedLearning,
       }
     );
     const fc = liveReport.forecast;
@@ -3831,6 +5054,8 @@ export function rankTopLiveOpportunities(
   options?: {
     previousTelemetryByMatch?: Record<string, LiveTelemetrySnapshot | null>;
     degradedLiveCategories?: string[];
+    familyWeights?: Record<string, number>;
+    learningState?: AgentLearningState | null;
     minReliability?: number;
     limit?: number;
   }
@@ -3845,10 +5070,11 @@ export function rankTopLiveOpportunities(
       m,
       liveDetails[m.id] ?? null,
       contexts[m.id] ?? null,
-      undefined,
+      options?.familyWeights,
       {
         previousTelemetry: options?.previousTelemetryByMatch?.[m.id] ?? null,
         degradedLiveCategories: options?.degradedLiveCategories,
+        learningState: options?.learningState,
       }
     );
     const study = report.liveStudy;
@@ -3865,6 +5091,65 @@ export function rankTopLiveOpportunities(
     items.push({
       match: m,
       report,
+      bestPick: study.bestPick,
+      compositeRankScore,
+    });
+  }
+
+  return items
+    .sort(
+      (a, b) =>
+        b.compositeRankScore - a.compositeRankScore ||
+        b.bestPick.studyScore - a.bestPick.studyScore ||
+        b.report.reliabilityScore - a.report.reliabilityScore
+    )
+    .slice(0, limit);
+}
+
+export type RankedPreMatchOpportunityItem = {
+  report: MatchAgentReport;
+  match?: MatchView;
+  study: PreMatchMultiMarketStudy;
+  bestPick: PreMatchMarketOpportunity;
+  compositeRankScore: number;
+};
+
+/** Global cross-match ranking of top pre-match multi-market opportunities across all open categories. */
+export function rankTopPreMatchMultiMarketOpportunities(
+  reports: MatchAgentReport[],
+  matches: MatchView[] = [],
+  options?: {
+    minReliability?: number;
+    limit?: number;
+  }
+): RankedPreMatchOpportunityItem[] {
+  const minReliability = options?.minReliability ?? 52;
+  const limit = options?.limit ?? 8;
+  const matchById = new Map(matches.map((m) => [m.id, m]));
+  const items: RankedPreMatchOpportunityItem[] = [];
+
+  for (const report of reports) {
+    const study = report.preMatchStudy;
+    if (!study || study.status === "bloqueado" || !study.bestPick) continue;
+    if (report.reliabilityScore < minReliability) continue;
+    if (report.coordinator.action === "abster") continue;
+    const evBoost =
+      study.bestPick.expectedValue !== null && study.bestPick.expectedValue >= 0.02
+        ? Math.min(10, study.bestPick.expectedValue * 100)
+        : 0;
+    const compositeRankScore = Number(
+      (
+        study.bestPick.studyScore * 0.65 +
+        report.reliabilityScore * 0.25 +
+        evBoost +
+        (report.modelSource === "historical-strength" ? 4 : -8) +
+        (study.status === "ativo" ? 3 : -4)
+      ).toFixed(1)
+    );
+    items.push({
+      report,
+      match: matchById.get(report.matchId),
+      study,
       bestPick: study.bestPick,
       compositeRankScore,
     });
