@@ -392,8 +392,9 @@ test("uses each specialist's own market sample for calibration instead of league
     league: "Liga Teste",
     historicalMatches: 32,
   });
+  const singleMarketMatch = { ...match, markets: [{ name: "1", probability: 0.8, group: "Resultado" }] };
   const report = runMatchAgents(
-    { ...match, consensus: computeMarketConsensus(match) },
+    { ...singleMarketMatch, consensus: computeMarketConsensus(singleMarketMatch) },
     null,
     null,
     { learningState: state },
