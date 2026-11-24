@@ -509,6 +509,48 @@ test("settles corner and card specialists only from explicit final statistics", 
   assert.ok(unavailable.records[0].specialistForecasts?.every((forecast) => forecast.outcome === null));
 });
 
+test("settles clean-sheet, win-to-nil and European handicap specialists from full-time scores", () => {
+  const pre = makePreMatch("clean-sheet-handicap-settlement", "2026-11-24T18:00:00Z");
+  const captured = upsertPreMatchAgentPrediction([], {
+    match: pre,
+    market: "1",
+    selection: "Vitória casa",
+    probability: 0.7,
+    action: "observar",
+    reliabilityScore: 70,
+    votes: [],
+    specialistForecasts: [
+      { specialist: "Especialista baliza inviolada", group: "Baliza inviolada", market: "Casa — Sim", probability: 0.8 },
+      { specialist: "Especialista baliza inviolada", group: "Baliza inviolada", market: "Fora — Não", probability: 0.7 },
+      { specialist: "Especialista vence a zero", group: "Vence a zero", market: "Casa — Sim", probability: 0.6 },
+      { specialist: "Especialista vence a zero", group: "Vence a zero", market: "Fora — Não", probability: 0.9 },
+      { specialist: "Especialista handicap europeu", group: "Handicap europeu", market: "Casa (-1)", probability: 0.55 },
+      { specialist: "Especialista handicap europeu", group: "Handicap europeu", market: "Empate (-1)", probability: 0.25 },
+      { specialist: "Especialista handicap europeu", group: "Handicap europeu", market: "Fora (-1)", probability: 0.2 },
+    ],
+  });
+  const finished = makePreMatch("clean-sheet-handicap-settlement", "2026-11-24T18:00:00Z", {
+    phase: "post",
+    homeScore: 2,
+    awayScore: 0,
+  });
+  const settled = settleAgentAuditLedger(captured.records, [finished]);
+  assert.deepEqual(
+    settled.records[0].specialistForecasts?.map((forecast) => forecast.outcome),
+    [true, true, true, true, true, false, false],
+  );
+
+  const unknown = upsertPreMatchAgentPrediction([], {
+    match: pre, market: "1", selection: "Vitória casa", probability: 0.7,
+    action: "observar", reliabilityScore: 70, votes: [],
+    specialistForecasts: [
+      { specialist: "Especialista handicap europeu", group: "Handicap europeu", market: "Casa -1", probability: 0.5 },
+    ],
+  });
+  const unknownSettled = settleAgentAuditLedger(unknown.records, [finished]);
+  assert.equal(unknownSettled.records[0].specialistForecasts?.[0].outcome, null);
+});
+
 test("ignores malformed persisted specialist forecasts without poisoning learning metrics", () => {
   const record: DailyAgentPredictionRecord = {
     id: "pre:malformed-specialists",
