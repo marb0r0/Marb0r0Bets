@@ -1409,10 +1409,23 @@ export function computeH2HHistory(
   kickoff: string,
   months = 24
 ): H2HSummary {
+  const empty = (note: string): H2HSummary => ({
+    total: 0, homeWins: 0, draws: 0, awayWins: 0, avgGoals: null, note,
+  });
+  const koMs = Date.parse(kickoff);
+  if (!Number.isFinite(koMs)) {
+    return empty("H2H indisponível: data de referência inválida; histórico não utilizado para evitar fuga temporal.");
+  }
+  if (!Number.isFinite(months) || months <= 0 || !Array.isArray(records)
+    || typeof home !== "string" || !home.trim()
+    || typeof away !== "string" || !away.trim()
+    || normalizeEntityName(home) === normalizeEntityName(away)) {
+    return empty("H2H indisponível: equipas, janela temporal ou histórico inválidos.");
+  }
+
   const hKey = normalizeEntityName(home);
   const aKey = normalizeEntityName(away);
-  const koMs = Date.parse(kickoff);
-  const cutoff = Number.isFinite(koMs) ? koMs : Date.now();
+  const cutoff = koMs;
   const minMs = cutoff - months * 30 * 86_400_000;
 
   let total = 0;
@@ -1422,11 +1435,16 @@ export function computeH2HHistory(
   let goalSum = 0;
 
   for (const r of records) {
+    if (!r || typeof r.home !== "string" || !r.home.trim()
+      || typeof r.away !== "string" || !r.away.trim()
+      || r.homeGoals === null || r.awayGoals === null
+      || !Number.isInteger(r.homeGoals) || !Number.isInteger(r.awayGoals)
+      || r.homeGoals < 0 || r.awayGoals < 0 || r.homeGoals > 30 || r.awayGoals > 30) continue;
     const tMs = Date.parse(r.kickoff);
     if (!Number.isFinite(tMs) || tMs >= cutoff || tMs < minMs) continue;
     const rh = normalizeEntityName(r.home);
     const ra = normalizeEntityName(r.away);
-    if (!((rh === hKey && ra === aKey) || (rh === aKey && ra === hKey))) continue;
+    if (rh === ra || !((rh === hKey && ra === aKey) || (rh === aKey && ra === hKey))) continue;
     total++;
     goalSum += r.homeGoals + r.awayGoals;
     const targetHomeGoals = rh === hKey ? r.homeGoals : r.awayGoals;
@@ -1445,7 +1463,7 @@ export function computeH2HHistory(
     note:
       total > 0
         ? `H2H últimos ${months}m (${total}j): ${homeWins}V ${home} · ${draws}E · ${awayWins}V ${away} (média ${(goalSum / total).toFixed(2)} g/j).`
-        : `Sem confrontos diretos registados nos últimos ${months} meses.`,
+        : `Sem confrontos diretos válidos nos últimos ${months} meses.`,
   };
 }
 
