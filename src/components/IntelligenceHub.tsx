@@ -3159,7 +3159,7 @@ function DailyAgentReportView({
                 <table>
                   <thead>
                     <tr>
-                      <th>Especialista · Mercado</th>
+                      <th>Liga · Especialista · Mercado</th>
                       <th>Fase</th>
                       <th className="num-col">Amostra</th>
                       <th className="num-col">Acerto</th>
@@ -3171,7 +3171,7 @@ function DailyAgentReportView({
                   <tbody>
                     {specialistStatsList.map((st) => (
                       <tr key={st.key}>
-                        <td><strong>{st.specialist}</strong><small>{st.market}</small></td>
+                        <td><strong>{st.league} · {st.specialist}</strong><small>{st.market}</small></td>
                         <td>{st.phase === "pre" ? "Pré-jogo" : "Live"}</td>
                         <td className="mono-num num-col">{st.resolved}</td>
                         <td className="mono-num num-col">{pct(st.hitRate)}</td>
