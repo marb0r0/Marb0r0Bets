@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { clearSessionCookie, requireSameOrigin, SESSION_COOKIE } from "../_lib/auth.ts";
+import { clearSessionCookie, requireSameOrigin, SESSION_COOKIE } from "../../server/auth.ts";
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
