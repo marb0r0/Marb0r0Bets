@@ -58,7 +58,7 @@ A aplicação protege a área de trabalho e as APIs de histórico com uma sessã
    - `APP_SESSION_SECRET` — segredo aleatório com pelo menos 32 bytes, diferente da palavra-passe.
 3. Define as três variáveis em Production e Preview e volta a publicar a aplicação.
 
-As tabelas `marborobets_workspace` e `marborobets_closing_lines` são criadas automaticamente na primeira utilização. A palavra-passe e o segredo ficam apenas no servidor; a sessão usa cookie HttpOnly, Secure em produção e SameSite=Strict. As operações de escrita também verificam a origem do pedido.
+As tabelas `marborobets_workspace` e `marborobets_closing_lines` são criadas automaticamente na primeira utilização. Esta implementação usa um único espaço privado (uma palavra-passe partilhada), não contas separadas nem isolamento multiutilizador. A palavra-passe e o segredo ficam apenas no servidor; a sessão usa cookie HttpOnly, Secure em produção e SameSite=Strict. As operações de escrita também verificam a origem do pedido.
 
 Sem estas variáveis, as APIs privadas falham de forma fechada e a aplicação apresenta a mensagem de configuração em falta. Não coloques credenciais em variáveis `VITE_*`, no frontend ou em commits. Em execução local, copia estas variáveis para `.env` (não o publiques); o servidor local mantém o armazenamento em `.data`.
 
