@@ -307,7 +307,6 @@ export default function OverviewPage({
             </button>
           </div>
           {historyDetailStatus && <p className="muted-label" role="status">{historyDetailStatus}</p>}
-          </div>
         </div>
 
         <div className="hero-summary">
