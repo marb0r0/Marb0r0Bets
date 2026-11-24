@@ -43,6 +43,9 @@ type Props = {
   historyCount: number;
   historyBootstrapping: boolean;
   onBootstrapHistory: () => void;
+  historyDetailSyncing: boolean;
+  historyDetailStatus: string;
+  onSyncHistoricalStats: () => void;
   agentContexts: Record<string, MatchAgentContext | null>;
   liveDetails?: Record<string, MatchDetail>;
   livePrevTelemetry?: Record<string, LiveTelemetrySnapshot>;
@@ -71,6 +74,9 @@ export default function OverviewPage({
   historyCount,
   historyBootstrapping,
   onBootstrapHistory,
+  historyDetailSyncing,
+  historyDetailStatus,
+  onSyncHistoricalStats,
   agentContexts,
   liveDetails,
   livePrevTelemetry,
@@ -290,6 +296,17 @@ export default function OverviewPage({
                 ? "A sincronizar histórico…"
                 : "Sincronizar histórico das ligas"}
             </button>
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={onSyncHistoricalStats}
+              disabled={historyDetailSyncing || historyBootstrapping || !matches.length}
+            >
+              <Database size={16} className={historyDetailSyncing ? "spin" : ""} />
+              {historyDetailSyncing ? "A recolher cantos/cartões…" : "Sincronizar cantos e cartões"}
+            </button>
+          </div>
+          {historyDetailStatus && <p className="muted-label" role="status">{historyDetailStatus}</p>}
           </div>
         </div>
 
