@@ -75,7 +75,7 @@ test("Bench depth waits for both published substitute lists (#19)", () => {
 
   const populated: MatchDetail["lineups"] = {
     home: { team: "Casa", formation: null, starters: [], substitutes: [
-      { id: "s1", name: "Avançado", position: "F", starter: false, yellowCard: false, redCard: false, subbedIn: false, subbedOut: false, goals: 0 },
+      { id: "s1", name: "Avançado", jersey: "9", position: "F", starter: false, yellowCard: false, redCard: false, subbedIn: false, subbedOut: false, goals: 0 },
     ] },
     away: { team: "Fora", formation: null, starters: [], substitutes: [] },
   };
