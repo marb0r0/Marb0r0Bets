@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { neon } from "@neondatabase/serverless";
+export { mergeById } from "./workspace.ts";
 
 export function getSql() {
   const url = process.env.DATABASE_URL;
@@ -23,25 +24,3 @@ export async function ensureClosingLinesTable(sql) {
   )`;
 }
 
-export function mergeById(current, incoming, key, limit) {
-  const map = new Map();
-  for (const item of Array.isArray(current) ? current : []) {
-    if (item && typeof item === "object" && typeof item[key] === "string") map.set(item[key], item);
-  }
-  for (const item of Array.isArray(incoming) ? incoming : []) {
-    if (item && typeof item === "object" && typeof item[key] === "string") {
-      const previous = map.get(item[key]);
-      if (!previous) map.set(item[key], item);
-      else {
-        const previousSettled =
-          (previous.status && previous.status !== "pending" && previous.status !== "open") ||
-          (previous.outcome && previous.outcome !== "pending") || Boolean(previous.result);
-        const incomingSettled =
-          (item.status && item.status !== "pending" && item.status !== "open") ||
-          (item.outcome && item.outcome !== "pending") || Boolean(item.result);
-        map.set(item[key], incomingSettled || !previousSettled ? { ...previous, ...item } : { ...item, ...previous });
-      }
-    }
-  }
-  return Array.from(map.values()).slice(-limit);
-}
