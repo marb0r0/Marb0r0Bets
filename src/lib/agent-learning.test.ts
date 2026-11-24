@@ -406,6 +406,51 @@ test("captures and learns market-specialist forecasts only after objective marke
 });
 
 
+test("ignores malformed persisted specialist forecasts without poisoning learning metrics", () => {
+  const record: DailyAgentPredictionRecord = {
+    id: "pre:malformed-specialists",
+    date: "2026-11-24",
+    phase: "pre",
+    matchId: "malformed-specialists",
+    match: "Benfica vs Braga",
+    league: "Liga Teste",
+    leagueId: "test.1",
+    kickoff: "2026-11-24T18:00:00Z",
+    capturedAt: "2026-11-24T12:00:00Z",
+    market: "1",
+    selection: "Vitória Benfica",
+    category: "Resultado 1X2",
+    probability: 0.7,
+    action: "observar",
+    reliabilityScore: 70,
+    votes: [],
+    status: "won",
+    specialistForecasts: [
+      { specialist: "Especialista válido", group: "Total de golos", market: "Over 2,5", probability: 0.7, outcome: true },
+      { specialist: "Especialista inválido", group: "Total de golos", market: "Over 2,5", probability: Number.NaN, outcome: true },
+      { specialist: "Especialista inválido", group: "Total de golos", market: "Under 2,5", probability: 1.2, outcome: false },
+      { specialist: " ", group: "Total de golos", market: "Over 1,5", probability: 0.6, outcome: true },
+    ],
+  };
+
+  const state = recomputeAgentLearningState([record], []);
+  const valid = state.marketSpecialistStats[
+    "pre:Liga Teste:Especialista válido:Over 2,5"
+  ];
+  assert.equal(valid.resolved, 1);
+  assert.equal(valid.brier, 0.09);
+  assert.equal(
+    Object.keys(state.marketSpecialistStats).some((key) => key.includes("Especialista inválido")),
+    false,
+  );
+  assert.ok(Object.values(state.marketSpecialistStats).every((stat) =>
+    Number.isFinite(stat.hitRate) &&
+    Number.isFinite(stat.avgProbability) &&
+    Number.isFinite(stat.brier) &&
+    Number.isFinite(stat.learnedWeight)
+  ));
+});
+
 test("refreshes pending specialist forecasts when probabilities change without changing count", () => {
   const match = makePreMatch("specialist-refresh", "2026-11-24T18:00:00Z");
   const initial = upsertPreMatchAgentPrediction([], {
