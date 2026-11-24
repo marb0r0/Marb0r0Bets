@@ -134,8 +134,8 @@ export function computeMarketClv(
 }
 
 /**
- * Para jogos prestes a começar ou já live: grava odd atual como closing
- * (se ainda não existir). Não sobrescreve closing já capturado.
+ * Captura a última odd pré-jogo observada dentro da janela de kickoff.
+ * Odds de jogos live/terminados nunca são tratadas como closing odds.
  */
 export function captureClosingFromMatches(
   storage: SimpleStorage,
@@ -153,14 +153,11 @@ export function captureClosingFromMatches(
   for (const m of matches) {
     if (!m.odds) continue;
     if (loadClosingOdds(storage, m.id)) continue;
-    const phase = m.phase ?? "pre";
-    let due = phase === "in" || phase === "post";
-    if (!due && m.kickoff) {
-      const ko = Date.parse(m.kickoff);
-      if (Number.isFinite(ko) && ko - now <= windowMin * 60_000) due = true;
-    }
-    if (!due) continue;
-    captureClosingOdds(storage, m.id, m.odds, phase === "pre" ? "pre-kickoff" : phase);
+    // A live/finished price is not a pre-match closing line.
+    if ((m.phase ?? "pre") !== "pre" || !m.kickoff) continue;
+    const ko = Date.parse(m.kickoff);
+    if (!Number.isFinite(ko) || ko < now || ko - now > windowMin * 60_000) continue;
+    captureClosingOdds(storage, m.id, m.odds, "pre-kickoff");
     n++;
   }
   return n;
