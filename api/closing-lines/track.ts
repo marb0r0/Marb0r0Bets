@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { requireSession, requireSameOrigin } from "../_lib/auth.ts";
-import { ensureClosingLinesTable, getSql } from "../_lib/db.ts";
+import { requireSession, requireSameOrigin } from "../../server/auth.ts";
+import { ensureClosingLinesTable, getSql } from "../../server/db.ts";
 
 const validOdds = (odds) => odds && ["home", "draw", "away"].every((key) => Number.isFinite(odds[key]) && odds[key] > 1 && odds[key] <= 1000);
 
