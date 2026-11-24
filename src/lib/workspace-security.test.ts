@@ -7,7 +7,7 @@ import {
   isAuthConfigured,
   passwordMatches,
   requireSameOrigin,
-} from "../../api/_lib/auth.ts";
+} from "../../server/auth.ts";
 
 test("signed workspace sessions validate only with the configured server secret", () => {
   process.env.APP_ACCESS_PASSWORD = "a-strong-test-password";
