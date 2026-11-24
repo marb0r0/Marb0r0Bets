@@ -47,6 +47,12 @@ function key(value: string): string {
   return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en");
 }
 
+function validCountPair(home: number | undefined, away: number | undefined): boolean {
+  return Number.isInteger(home) && Number.isInteger(away)
+    && home !== undefined && away !== undefined
+    && home >= 0 && home <= 100 && away >= 0 && away <= 100;
+}
+
 function isValid(row: HistoricalMatchResult): boolean {
   return Boolean(row && typeof row.leagueId === "string" && row.leagueId.trim()
     && typeof row.home === "string" && row.home.trim()
@@ -54,16 +60,7 @@ function isValid(row: HistoricalMatchResult): boolean {
     && key(row.home) !== key(row.away)
     && Number.isFinite(Date.parse(row.kickoff))
     && Number.isInteger(row.homeGoals) && row.homeGoals >= 0 && row.homeGoals <= 30
-    && Number.isInteger(row.awayGoals) && row.awayGoals >= 0 && row.awayGoals <= 30
-    && [["homeCorners", "awayCorners"], ["homeYellowCards", "awayYellowCards"], ["homeRedCards", "awayRedCards"]]
-      .every(([homeKey, awayKey]) => {
-        const homeValue = row[homeKey as keyof HistoricalMatchResult];
-        const awayValue = row[awayKey as keyof HistoricalMatchResult];
-        if (homeValue === undefined && awayValue === undefined) return true;
-        return Number.isInteger(homeValue) && Number.isInteger(awayValue)
-          && (homeValue as number) >= 0 && (homeValue as number) <= 100
-          && (awayValue as number) >= 0 && (awayValue as number) <= 100;
-      }));
+    && Number.isInteger(row.awayGoals) && row.awayGoals >= 0 && row.awayGoals <= 30);
 }
 
 /** Builds descriptive league tables from confirmed results only. */
@@ -105,16 +102,16 @@ export function buildHistoricalTeamTable(
     away.goalsFor += match.awayGoals; away.goalsAgainst += match.homeGoals;
     home.homeGoalsFor += match.homeGoals; home.homeGoalsAgainst += match.awayGoals;
     away.awayGoalsFor += match.awayGoals; away.awayGoalsAgainst += match.homeGoals;
-    if (match.homeCorners !== undefined && match.awayCorners !== undefined) {
+    if (validCountPair(match.homeCorners, match.awayCorners)) {
       home.cornersFor += match.homeCorners; home.cornersAgainst += match.awayCorners;
       away.cornersFor += match.awayCorners; away.cornersAgainst += match.homeCorners;
       home.cornerMatches++; away.cornerMatches++;
     }
-    if (match.homeYellowCards !== undefined && match.awayYellowCards !== undefined) {
+    if (validCountPair(match.homeYellowCards, match.awayYellowCards)) {
       home.yellowCards += match.homeYellowCards; away.yellowCards += match.awayYellowCards;
       home.yellowCardMatches++; away.yellowCardMatches++;
     }
-    if (match.homeRedCards !== undefined && match.awayRedCards !== undefined) {
+    if (validCountPair(match.homeRedCards, match.awayRedCards)) {
       home.redCards += match.homeRedCards; away.redCards += match.awayRedCards;
       home.redCardMatches++; away.redCardMatches++;
     }
