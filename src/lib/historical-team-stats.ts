@@ -102,17 +102,23 @@ export function buildHistoricalTeamTable(
     away.goalsFor += match.awayGoals; away.goalsAgainst += match.homeGoals;
     home.homeGoalsFor += match.homeGoals; home.homeGoalsAgainst += match.awayGoals;
     away.awayGoalsFor += match.awayGoals; away.awayGoalsAgainst += match.homeGoals;
-    if (validCountPair(match.homeCorners, match.awayCorners)) {
-      home.cornersFor += match.homeCorners; home.cornersAgainst += match.awayCorners;
-      away.cornersFor += match.awayCorners; away.cornersAgainst += match.homeCorners;
+    const homeCorners = match.homeCorners;
+    const awayCorners = match.awayCorners;
+    if (validCountPair(homeCorners, awayCorners)) {
+      home.cornersFor += homeCorners; home.cornersAgainst += awayCorners;
+      away.cornersFor += awayCorners; away.cornersAgainst += homeCorners;
       home.cornerMatches++; away.cornerMatches++;
     }
-    if (validCountPair(match.homeYellowCards, match.awayYellowCards)) {
-      home.yellowCards += match.homeYellowCards; away.yellowCards += match.awayYellowCards;
+    const homeYellowCards = match.homeYellowCards;
+    const awayYellowCards = match.awayYellowCards;
+    if (validCountPair(homeYellowCards, awayYellowCards)) {
+      home.yellowCards += homeYellowCards; away.yellowCards += awayYellowCards;
       home.yellowCardMatches++; away.yellowCardMatches++;
     }
-    if (validCountPair(match.homeRedCards, match.awayRedCards)) {
-      home.redCards += match.homeRedCards; away.redCards += match.awayRedCards;
+    const homeRedCards = match.homeRedCards;
+    const awayRedCards = match.awayRedCards;
+    if (validCountPair(homeRedCards, awayRedCards)) {
+      home.redCards += homeRedCards; away.redCards += awayRedCards;
       home.redCardMatches++; away.redCardMatches++;
     }
 
