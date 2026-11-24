@@ -1,7 +1,7 @@
 /** Fiabilidade histórica por família de agente (feedback → pesos do consenso v2) */
 
-import { reliabilityFromScore } from "./agent-quality";
-import { loadTipJournal } from "./tip-journal";
+import { reliabilityFromScore } from "./agent-quality.ts";
+import { loadTipJournal } from "./tip-journal.ts";
 
 export const AGENT_FAMILY_STATS_KEY = "marb0ro-bets:agent-family-stats:v1";
 

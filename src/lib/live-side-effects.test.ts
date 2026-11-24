@@ -13,12 +13,13 @@ class MemoryStorage {
   }
 }
 
-test("runClosingCaptureTick captures live matches", () => {
+test("runClosingCaptureTick captures only pre-match odds near kickoff", () => {
   const s = new MemoryStorage() as unknown as Storage;
   const n = runClosingCaptureTick(s, [
     {
       id: "m1",
       phase: "in",
+      kickoff: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
       odds: { home: 1.9, draw: 3.4, away: 4.0 },
     },
     {
@@ -27,10 +28,17 @@ test("runClosingCaptureTick captures live matches", () => {
       kickoff: new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString(),
       odds: { home: 2.1, draw: 3.2, away: 3.5 },
     },
+    {
+      id: "m3",
+      phase: "pre",
+      kickoff: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      odds: { home: 2.0, draw: 3.3, away: 3.7 },
+    },
   ]);
   assert.equal(n, 1);
-  assert.ok(loadClosingOdds(s, "m1"));
+  assert.equal(loadClosingOdds(s, "m1"), null);
   assert.equal(loadClosingOdds(s, "m2"), null);
+  assert.ok(loadClosingOdds(s, "m3"));
 });
 
 test("runClosingCaptureTick no-op without storage", () => {
