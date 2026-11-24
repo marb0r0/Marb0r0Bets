@@ -327,6 +327,21 @@ export type PreMatchAgentCaptureInput = {
   capturedAt?: string;
 };
 
+function specialistForecastsChanged(
+  previous: AgentMarketForecastSnapshot[] = [],
+  next: AgentMarketForecastSnapshot[] = []
+): boolean {
+  if (previous.length !== next.length) return true;
+  const keyOf = (item: AgentMarketForecastSnapshot) =>
+    `${item.specialist}|${item.group}|${item.market}`;
+  const previousByKey = new Map(previous.map((item) => [keyOf(item), item]));
+  if (previousByKey.size !== next.length) return true;
+  return next.some((item) => {
+    const prior = previousByKey.get(keyOf(item));
+    return !prior || Math.abs(prior.probability - item.probability) >= 0.005;
+  });
+}
+
 export function upsertPreMatchAgentPrediction(
   current: DailyAgentPredictionRecord[],
   input: PreMatchAgentCaptureInput
@@ -384,7 +399,7 @@ export function upsertPreMatchAgentPrediction(
     entry.reliabilityScore > prev.reliabilityScore + 2 ||
     entry.votes.filter((v) => v.status === "executed").length >
       prev.votes.filter((v) => v.status === "executed").length ||
-    (entry.specialistForecasts?.length ?? 0) > (prev.specialistForecasts?.length ?? 0) ||
+    specialistForecastsChanged(prev.specialistForecasts, entry.specialistForecasts) ||
     (entry.action === "apostar" && prev.action !== "apostar");
 
   if (!upgraded) return { records: current, changed: false };

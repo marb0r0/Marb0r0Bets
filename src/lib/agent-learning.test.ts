@@ -404,3 +404,38 @@ test("captures and learns market-specialist forecasts only after objective marke
   assert.equal(under.brier, 0.1024);
   assert.equal(state.marketSpecialistStats["pre:Liga Teste:Especialista de cantos:Over 8,5"], undefined);
 });
+
+
+test("refreshes pending specialist forecasts when probabilities change without changing count", () => {
+  const match = makePreMatch("specialist-refresh", "2026-11-24T18:00:00Z");
+  const initial = upsertPreMatchAgentPrediction([], {
+    match,
+    market: "1",
+    selection: "Vitória Benfica",
+    probability: 0.7,
+    action: "observar",
+    reliabilityScore: 70,
+    votes: [],
+    specialistForecasts: [
+      { specialist: "Especialista BTTS", group: "Ambas marcam", market: "BTTS — Sim", probability: 0.61 },
+      { specialist: "Especialista de totais de golos", group: "Total de golos", market: "Over 2,5", probability: 0.66 },
+    ],
+  });
+  const refreshed = upsertPreMatchAgentPrediction(initial.records, {
+    match,
+    market: "1",
+    selection: "Vitória Benfica",
+    probability: 0.7,
+    action: "observar",
+    reliabilityScore: 70,
+    votes: [],
+    specialistForecasts: [
+      { specialist: "Especialista BTTS", group: "Ambas marcam", market: "BTTS — Sim", probability: 0.68 },
+      { specialist: "Especialista de totais de golos", group: "Total de golos", market: "Over 2,5", probability: 0.66 },
+    ],
+  });
+
+  assert.equal(refreshed.changed, true);
+  assert.equal(refreshed.records[0].specialistForecasts?.length, 2);
+  assert.equal(refreshed.records[0].specialistForecasts?.[0].probability, 0.68);
+});
