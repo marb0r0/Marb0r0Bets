@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mergeById } from "../../server/db.ts";
+import { mergeById } from "../../server/workspace.ts";
 
 test("workspace merge never reopens a settled bet from a stale browser snapshot", () => {
   const current = [{ id: "bet-1", status: "won", result: "won", stake: 10 }];
