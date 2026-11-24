@@ -324,3 +324,37 @@ test("does not fit 1X2 temperature from single-outcome audit probabilities", () 
   assert.equal(state.temperatureActive, false);
   assert.equal(state.temperature, 1);
 });
+
+
+test("does not attribute agent skill from unrelated non-1X2 market settlements", () => {
+  const records: DailyAgentPredictionRecord[] = Array.from({ length: 12 }, (_, i) => ({
+    id: `live:non-1x2-${i}`,
+    date: "2026-11-23",
+    phase: "live",
+    matchId: `non-1x2-${i}`,
+    match: `Casa ${i} vs Fora ${i}`,
+    league: "Liga Teste",
+    leagueId: "test.1",
+    kickoff: "2026-11-23T18:00:00Z",
+    capturedAt: "2026-11-23T19:00:00Z",
+    minute: 60,
+    minuteWindow: "45-70'",
+    scoreAtForecast: { home: 1, away: 1 },
+    market: "Over 2,5",
+    selection: "Mais de 2,5 golos",
+    category: "Total de golos",
+    probability: 0.7,
+    action: "live_estudo",
+    reliabilityScore: 70,
+    votes: [{ id: "goal-agent", agent: "Agente de Golos", family: "Golos", vote: "1", confidence: 0.9, status: "executed" }],
+    status: i < 6 ? "won" : "lost",
+    actualOutcome: i < 6 ? "1" : "2",
+    finalScore: i < 6 ? { home: 2, away: 1 } : { home: 1, away: 1 },
+    settledAt: "2026-11-23T20:00:00Z",
+  }));
+
+  const state = recomputeAgentLearningState(records, []);
+  assert.equal(state.settledCount, 12);
+  assert.equal(state.agentStats["live:goal-agent"], undefined);
+  assert.equal(state.agentWeightsLive["goal-agent"], undefined);
+});
