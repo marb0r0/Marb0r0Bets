@@ -55,3 +55,16 @@ test("imports backup JSON text and preserves settled outcomes",async()=>{
  const result=importBetLedger(s,JSON.stringify({schema:"marb0ro-bet-ledger/v1",exportedAt:"2026-01-04T00:00:00Z",records:[record]}));
  assert.equal(result.imported,1);assert.equal(loadBetLedger(s)[0].status,"won");
 });
+
+test("calculates maximum drawdown from the chronological equity peak",()=>{
+ const s=memory();
+ recordBet(s,{...base("first-win"),stake:10,odds:2});
+ recordBet(s,{...base("second-loss"),stake:10,odds:2});
+ recordBet(s,{...base("third-loss"),stake:20,odds:2});
+ settleBet(s,"first-win","won","2026-01-03T10:00:00Z");
+ settleBet(s,"second-loss","lost","2026-01-04T10:00:00Z");
+ settleBet(s,"third-loss","lost","2026-01-05T10:00:00Z");
+ const metrics=calculateBetMetrics(loadBetLedger(s));
+ assert.equal(metrics.profit,-20);
+ assert.equal(metrics.maxDrawdown,30);
+});

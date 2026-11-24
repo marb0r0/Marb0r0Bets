@@ -290,6 +290,15 @@ export default function BetPerformance() {
               {backtest.holdout.n} liquidadas · {backtest.holdout.won}W {backtest.holdout.lost}L
             </small>
           </div>
+          <div className="kpi-card">
+            <div className="kpi-head"><span>Drawdown máximo</span><Activity size={17} /></div>
+            <strong className="text-danger">{money(metrics.maxDrawdown)}</strong>
+            <small>
+              {metrics.sampleSufficient
+                ? `${metrics.won + metrics.lost} liquidadas válidas · amostra mínima atingida`
+                : `${metrics.won + metrics.lost}/30 liquidadas válidas · amostra ainda curta`}
+            </small>
+          </div>
         </div>
 
         {clvReport.totalWithClv > 0 && (
