@@ -1,4 +1,4 @@
-import { mergeHistoricalResults, type HistoricalImportReport, type KeyValueStorage } from "./historical-ledger.ts";
+import { historicalResultId, loadHistoricalResults, mergeHistoricalResults, type HistoricalImportReport, type KeyValueStorage } from "./historical-ledger.ts";
 
 type ScoreboardCompetitor = {
   homeAway?: string;
@@ -6,6 +6,7 @@ type ScoreboardCompetitor = {
   team?: { displayName?: string };
 };
 type ScoreboardEvent = {
+  id?: string;
   date?: string;
   status?: { type?: { state?: string } };
   competitions?: Array<{
@@ -113,6 +114,151 @@ export async function syncEspnHistoricalResults(
   }
   const imported = mergeHistoricalResults(storage, results);
   return { ...imported, requestedDays: days.length, successfulDays, failedDays, source: SOURCE };
+}
+
+
+export type HistoricalDetailSyncReport = {
+  requestedDays: number;
+  successfulDays: number;
+  failedDays: string[];
+  checkedMatches: number;
+  enrichedMatches: number;
+  failedEvents: string[];
+  total: number;
+  source: string;
+};
+
+type SummaryTeam = { homeAway?: string; statistics?: Array<Record<string, unknown>> };
+type SummaryPayload = { boxscore?: { teams?: SummaryTeam[] } };
+
+function normalizedStatName(value: unknown): string {
+  return typeof value === "string" ? value.toLowerCase().replace(/[^a-z0-9]/g, "") : "";
+}
+
+function countValue(value: unknown): number | null {
+  if (typeof value === "number") return Number.isInteger(value) && value >= 0 && value <= 100 ? value : null;
+  if (typeof value !== "string" || !/^\\d{1,3}$/.test(value.trim())) return null;
+  const parsed = Number(value.trim());
+  return Number.isSafeInteger(parsed) && parsed <= 100 ? parsed : null;
+}
+
+function findTeamStatistic(team: SummaryTeam | undefined, acceptedNames: string[]): number | null {
+  if (!team) return null;
+  const accepted = new Set(acceptedNames);
+  for (const raw of team.statistics ?? []) {
+    const name = normalizedStatName(raw.name ?? raw.abbreviation ?? raw.displayName);
+    if (!accepted.has(name)) continue;
+    const value = raw.displayValue ?? raw.value;
+    const parsed = countValue(value);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+
+function extractHistoricalDisciplineAndCorners(payload: SummaryPayload): Pick<
+  import("./team-strength.ts").HistoricalMatchResult,
+  "homeCorners" | "awayCorners" | "homeYellowCards" | "awayYellowCards" | "homeRedCards" | "awayRedCards"
+> {
+  const teams = payload.boxscore?.teams ?? [];
+  const home = teams.find(team => team.homeAway === "home") ?? teams[0];
+  const away = teams.find(team => team.homeAway === "away") ?? teams[1];
+  const result: Record<string, number> = {};
+  const pairs = [
+    { keys: ["homeCorners", "awayCorners"], names: ["cornerkicks", "woncorners", "corners"] },
+    { keys: ["homeYellowCards", "awayYellowCards"], names: ["yellowcards", "yellowcard"] },
+    { keys: ["homeRedCards", "awayRedCards"], names: ["redcards", "redcard"] },
+  ] as const;
+  for (const pair of pairs) {
+    const homeValue = findTeamStatistic(home, [...pair.names]);
+    const awayValue = findTeamStatistic(away, [...pair.names]);
+    if (homeValue === null || awayValue === null) continue;
+    result[pair.keys[0]] = homeValue;
+    result[pair.keys[1]] = awayValue;
+  }
+  return result;
+}
+
+/**
+ * Enriches already-completed ESPN fixtures with explicit final team statistics.
+ * Summary requests are sequential and capped to protect the public feed.
+ */
+export async function syncEspnHistoricalMatchStatistics(
+  storage: KeyValueStorage,
+  leagueId: string,
+  startDate: string,
+  endDate: string,
+  options: { fetcher?: FetchLike; maxMatches?: number } = {}
+): Promise<HistoricalDetailSyncReport> {
+  if (typeof leagueId !== "string" || !leagueId.trim() || leagueId.length > 120) {
+    throw new TypeError("Identificador de competição inválido.");
+  }
+  const days = dayRange(startDate, endDate);
+  const maxMatches = options.maxMatches ?? 40;
+  if (!Number.isInteger(maxMatches) || maxMatches < 1 || maxMatches > 100) {
+    throw new RangeError("O limite de jogos detalhados tem de estar entre 1 e 100.");
+  }
+  const fetcher = options.fetcher ?? fetch;
+  const failedDays: string[] = [];
+  const failedEvents: string[] = [];
+  let successfulDays = 0;
+  let checkedMatches = 0;
+  let enrichedMatches = 0;
+
+  for (const day of days) {
+    let payload: ScoreboardPayload;
+    try {
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${day.replace(/-/g, "")}`;
+      const response = await fetcher(url, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(10000)
+      });
+      if (!response.ok) { failedDays.push(day); continue; }
+      payload = await response.json() as ScoreboardPayload;
+      successfulDays++;
+    } catch {
+      failedDays.push(day);
+      continue;
+    }
+
+    for (const event of payload.events ?? []) {
+      if (checkedMatches >= maxMatches) break;
+      const eventId = typeof event.id === "string" ? event.id : "";
+      const base = completedResults({ events: [event] }, leagueId)[0];
+      if (!/^\\d+$/.test(eventId) || !base) continue;
+      checkedMatches++;
+      try {
+        const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/summary?event=${encodeURIComponent(eventId)}`;
+        const response = await fetcher(url, {
+          headers: { accept: "application/json" },
+          signal: AbortSignal.timeout(10000)
+        });
+        if (!response.ok) { failedEvents.push(eventId); continue; }
+        const summary = await response.json() as SummaryPayload;
+        const stats = extractHistoricalDisciplineAndCorners(summary);
+        if (Object.keys(stats).length === 0) continue;
+        const row = { ...base, ...stats, source: "ESPN public scoreboard + summary" };
+        const before = loadHistoricalResults(storage).find(item => historicalResultId(item) === historicalResultId(row));
+        mergeHistoricalResults(storage, [row]);
+        const after = loadHistoricalResults(storage).find(item => historicalResultId(item) === historicalResultId(row));
+        if (after && (["homeCorners", "awayCorners", "homeYellowCards", "awayYellowCards", "homeRedCards", "awayRedCards"] as const)
+          .some(key => before?.[key] === undefined && after[key] !== undefined)) enrichedMatches++;
+      } catch {
+        failedEvents.push(eventId);
+      }
+    }
+    if (checkedMatches >= maxMatches) break;
+  }
+
+  return {
+    requestedDays: days.length,
+    successfulDays,
+    failedDays,
+    checkedMatches,
+    enrichedMatches,
+    failedEvents,
+    total: loadHistoricalResults(storage).length,
+    source: "ESPN public scoreboard + summary"
+  };
 }
 
 function readCooldownMap(storage: KeyValueStorage): Record<string, number> {
