@@ -2,15 +2,15 @@
  * Helpers de Closing Line Value (CLV) e resumos de performance.
  */
 
-import type { BetRecord, BetMetrics, BetStorage } from "./bet-ledger.ts";
-import { calculateBetMetrics, loadBetLedger, saveBetLedger } from "./bet-ledger.ts";
+import type { BetRecord, BetMetrics, BetStorage } from "./bet-ledger";
+import { calculateBetMetrics, loadBetLedger, saveBetLedger } from "./bet-ledger";
 import {
   computeClv,
   loadClosingOdds,
   oddsForMarket,
   type MarketSide,
   type SimpleStorage,
-} from "./closing-line.ts";
+} from "./closing-line";
 
 export type ClvBucket = {
   label: string;
