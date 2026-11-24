@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { requireSession, requireSameOrigin } from "./_lib/auth.ts";
-import { ensureWorkspaceTable, getSql, mergeById } from "./_lib/db.ts";
+import { requireSession, requireSameOrigin } from "../server/auth.ts";
+import { ensureWorkspaceTable, getSql, mergeById } from "../server/db.ts";
 
 const limits = {
   betLedger: 20000, tipJournal: 5000, forecastRecords: 2000,
