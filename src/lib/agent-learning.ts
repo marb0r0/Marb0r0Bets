@@ -541,6 +541,18 @@ export function classifyPredictionError(
   };
 }
 
+const SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS = new Set([
+  "Resultado",
+  "Dupla hipótese",
+  "Total de golos",
+  "Intervalo de golos",
+  "Ambas marcam",
+  "Golos por equipa",
+  "Baliza inviolada",
+  "Vence a zero",
+  "Handicap europeu",
+]);
+
 function resolvePreMatchOutcome(market: string, fh: number, fa: number): boolean | null {
   const m = market.trim().toUpperCase();
   if (m === "1") return fh > fa;
@@ -620,12 +632,14 @@ export function settleAgentAuditLedger(
     settledCount++;
     const specialistForecasts = rec.specialistForecasts?.map((forecast) => ({
       ...forecast,
-      outcome: resolveLiveMarketOutcome(
-        forecast.market,
-        { home: fh, away: fa },
-        rec.phase === "live" ? rec.scoreAtForecast ?? { home: 0, away: 0 } : { home: 0, away: 0 },
-        { homeName: match.home, awayName: match.away }
-      ),
+      outcome: forecast.group.split(" / ").some((group) => SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS.has(group))
+        ? resolveLiveMarketOutcome(
+            forecast.market,
+            { home: fh, away: fa },
+            rec.phase === "live" ? rec.scoreAtForecast ?? { home: 0, away: 0 } : { home: 0, away: 0 },
+            { homeName: match.home, awayName: match.away }
+          )
+        : null,
     }));
 
     if (resolved === null) {
