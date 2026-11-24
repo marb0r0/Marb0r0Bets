@@ -440,7 +440,10 @@ test("captures and learns market-specialist forecasts only after objective marke
     [true, true, false, null],
   );
 
-  const state = recomputeAgentLearningState(settled.records, []);
+  // The main 1X2 selection may be void, but objectively settled specialist
+  // forecasts must still contribute to their own market calibration.
+  const specialistOnly = settled.records.map((record) => ({ ...record, status: "void" as const }));
+  const state = recomputeAgentLearningState(specialistOnly, []);
   const over = state.marketSpecialistStats["pre:Liga Teste:Especialista de totais de golos:Over 2,5"];
   const btts = state.marketSpecialistStats["pre:Liga Teste:Especialista BTTS:BTTS — Sim"];
   const under = state.marketSpecialistStats["pre:Liga Teste:Especialista de totais de golos:Under 2,5"];
