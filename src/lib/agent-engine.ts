@@ -141,6 +141,10 @@ export type MatchAgentContext = {
     awayPoints: number | null;
     awayPlayed: number | null;
     awayDiff: string | null;
+    /** Optional league and team objective metadata; without it the motivation agent abstains. */
+    leagueSize?: number | null;
+    homeObjectiveRank?: number | null;
+    awayObjectiveRank?: number | null;
   } | null;
   lastFive: {
     homeGames: number;
