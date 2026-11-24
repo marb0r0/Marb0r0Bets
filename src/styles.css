@@ -3233,3 +3233,31 @@ input[type="range"] {
 }
 
 
+
+
+.access-gate {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(ellipse at 50% 0%, rgba(117, 169, 104, .12), transparent 55%), var(--bg);
+}
+.access-card {
+  width: min(100%, 420px);
+  padding: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 24px 80px rgba(0,0,0,.3);
+}
+.access-brand { display:flex; align-items:center; gap:10px; color:var(--accent); font-family:var(--font-display); font-weight:800; letter-spacing:.08em; }
+.access-brand strong { color:var(--text); }
+.access-icon { width:46px; height:46px; display:grid; place-items:center; margin:30px 0 14px; border-radius:13px; background:var(--surface-raised); color:var(--accent); }
+.access-card h1 { font-size:25px; margin-bottom:8px; }
+.access-muted { color:var(--text-muted); font-size:13px; line-height:1.65; }
+.access-form { display:grid; gap:10px; margin-top:22px; }
+.access-form label { color:var(--text-muted); font-size:12px; font-weight:700; }
+.access-form input { width:100%; min-height:44px; padding:10px 12px; border:1px solid var(--line-strong); border-radius:9px; background:var(--bg); color:var(--text); }
+.access-form .primary-btn { justify-content:center; margin-top:6px; }
+.access-form .primary-btn:disabled { opacity:.55; cursor:not-allowed; }
+.access-error { color:var(--danger); font-size:12px; }

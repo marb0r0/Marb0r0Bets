@@ -6,6 +6,7 @@ import type { NextFunction, Request, Response } from "express";
 import cs2Handler from "./api/cs2.ts";
 import multiSportHandler from "./api/multi-sport.ts";
 import multiSportLiveHandler from "./api/multi-sport-live.ts";
+import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, SESSION_COOKIE, sessionCookieOptions } from "./server/auth.ts";
 
 function readArg(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -402,14 +403,42 @@ async function startServer() {
     void runWithServerCache("multi-sport-live", 30 * 60 * 1000, multiSportLiveHandler, req, res);
   });
 
+  app.get("/api/auth/session", (_req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!isAuthConfigured()) {
+      return res.status(503).json({ authenticated: false, error: "auth_not_configured" });
+    }
+    return res.status(200).json({ authenticated: hasValidSession(_req) });
+  });
+
+  app.post("/api/auth/login", (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!isAuthConfigured()) {
+      return res.status(503).json({ error: "auth_not_configured" });
+    }
+    if (!requireSameOrigin(req, res)) return;
+    if (!passwordMatches(req.body?.password)) return res.status(401).json({ error: "invalid_credentials" });
+    res.setHeader("Set-Cookie", SESSION_COOKIE + "=" + createSessionToken() + "; " + sessionCookieOptions());
+    return res.status(200).json({ authenticated: true });
+  });
+
+  app.post("/api/auth/logout", (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!requireSameOrigin(req, res)) return;
+    res.setHeader("Set-Cookie", SESSION_COOKIE + "=; " + clearSessionCookie());
+    return res.status(200).json({ authenticated: false });
+  });
+
   /* ── Persistent Workspace State Endpoints ─────────────────────────────── */
 
   app.get("/api/state", (_req: Request, res: Response) => {
+    if (!requireSession(_req, res)) return;
     res.setHeader("Cache-Control", "no-store");
     res.status(200).json(workspaceState);
   });
 
   app.post("/api/state", (req: Request, res: Response) => {
+    if (!requireSameOrigin(req, res) || !requireSession(req, res)) return;
     const body = (req.body ?? {}) as Partial<WorkspaceState>;
     workspaceState = {
       betLedger: mergeById(workspaceState.betLedger, body.betLedger, "id", 20000),
@@ -451,6 +480,7 @@ async function startServer() {
   /* ── Closing Line Collector Endpoints ─────────────────────────────────── */
 
   app.get("/api/closing-lines", (_req: Request, res: Response) => {
+    if (!requireSession(_req, res)) return;
     res.setHeader("Cache-Control", "no-store");
     res.status(200).json({
       items: Array.from(closingStore.values()),
@@ -459,6 +489,7 @@ async function startServer() {
   });
 
   app.post("/api/closing-lines/track", (req: Request, res: Response) => {
+    if (!requireSameOrigin(req, res) || !requireSession(req, res)) return;
     const rows = Array.isArray(req.body?.matches) ? req.body.matches : [];
     const nowIso = new Date().toISOString();
     let updated = 0;

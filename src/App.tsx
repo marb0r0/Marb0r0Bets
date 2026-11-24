@@ -68,6 +68,7 @@ import { autoSettleTipsFromMatches } from "./lib/auto-settle";
 import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects";
 import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import BetPerformance from "./components/BetPerformance";
+import AccessGate from "./components/AccessGate";
 import { BetSlipDrawer, BetSlipPanel } from "./components/BetSlipPanel";
 import DecisionScannerConnected from "./components/DecisionScannerConnected";
 import IntelligenceHub, { type HubTab } from "./components/IntelligenceHub";
@@ -145,6 +146,7 @@ function readForecasts(): ForecastRecord[] {
 
 export default function App() {
   const [page, setPage] = useState<Page>("Visão geral");
+  const [authState, setAuthState] = useState<"checking" | "locked" | "unconfigured" | "authenticated">("checking");
   const [intelligenceTab, setIntelligenceTab] = useState<HubTab>("decisions");
   const [scannerTab, setScannerTab] = useState<"scanner" | "simulator">("scanner");
   const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
@@ -203,6 +205,24 @@ export default function App() {
   const [closingLines, setClosingLines] = useState<Record<string, ClosingLineItem>>({});
   const syncTimerRef = useRef<number | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/auth/session", { cache: "no-store" }).then(async (response) => {
+      const data = await response.json().catch(() => ({}));
+      if (!active) return;
+      setAuthState(response.ok && data.authenticated ? "authenticated" : response.status === 503 ? "unconfigured" : "locked");
+    }).catch(() => { if (active) setAuthState("unconfigured"); });
+    return () => { active = false; };
+  }, []);
+
+  const signOut = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      setAuthState("locked");
+    }
+  };
+
   const scheduleServerPush = () => {
     if (typeof window === "undefined") return;
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
@@ -212,10 +232,10 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || authState !== "authenticated") return;
     let active = true;
     void hydrateFromServer(window.localStorage).then((res) => {
-      if (!active || !res.synced) return;
+      if (!active) return;
       if (res.forecastRecords.length) setForecastRecords(res.forecastRecords);
       if (res.liveForecastRecords.length) setLiveForecastRecords(res.liveForecastRecords);
       if (res.agentAuditRecords.length) {
@@ -248,7 +268,7 @@ export default function App() {
       window.removeEventListener("marb0ro:state-updated", onBusUpdate);
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
-  }, []);
+  }, [authState]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -588,21 +608,23 @@ export default function App() {
       for (const m of contextCandidates) autoEnrichedKeysRef.current.add(m.id);
       void loadContextsInBatches(contextCandidates);
     }
-    void trackBoardClosingLines(matches)
-      .then(() => fetchClosingLinesMap())
-      .then((map) => {
-        if (!Object.keys(map).length) return;
-        setClosingLines(map);
-        const updated = applyClosingLinesToLedgers(window.localStorage, map);
-        if (updated > 0) {
-          window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-        }
-      });
+    if (authState === "authenticated") {
+      void trackBoardClosingLines(matches)
+        .then(() => fetchClosingLinesMap())
+        .then((map) => {
+          if (!Object.keys(map).length) return;
+          setClosingLines(map);
+          const updated = applyClosingLinesToLedgers(window.localStorage, map);
+          if (updated > 0) {
+            window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+          }
+        });
+    }
     const settledReport = autoSettleTipsFromMatches(window.localStorage, matches);
     if (settledReport.settled > 0) {
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
     }
-  }, [matches]);
+  }, [matches, authState]);
 
   useEffect(() => {
     if (!matches.length) return;
@@ -938,6 +960,10 @@ export default function App() {
     ? matches.find((m) => m.id === inspectedMatchId) ?? null
     : null;
 
+  if (authState !== "authenticated") {
+    return <AccessGate status={authState} onAuthenticated={() => setAuthState("authenticated")} />;
+  }
+
   return (
     <div className="app-shell">
       <OfflineIndicator />
@@ -1081,6 +1107,9 @@ export default function App() {
 
             <NotificationToggle />
             <PWAInstallButton />
+            <button type="button" className="icon-square-btn" onClick={() => void signOut()} title="Terminar sessão" aria-label="Terminar sessão">
+              <X size={16} />
+            </button>
 
             <button
               type="button"

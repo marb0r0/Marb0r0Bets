@@ -46,6 +46,22 @@ npm run preview
 
 As rotas `/api/multi-sport`, `/api/multi-sport-live` e `/api/cs2` são funções serverless da Vercel e protegem as chaves dos fornecedores no servidor.
 
+
+## Segurança e persistência do espaço privado
+
+A aplicação protege a área de trabalho e as APIs de histórico com uma sessão assinada no servidor. Na Vercel, o histórico e as linhas de fecho são guardados em Neon Postgres; não dependem do disco efémero das funções serverless.
+
+1. Cria uma base de dados PostgreSQL gratuita em [Neon](https://neon.tech/) e copia a connection string.
+2. Em **Vercel → Project → Settings → Environment Variables**, define:
+   - `DATABASE_URL` — connection string do Neon.
+   - `APP_ACCESS_PASSWORD` — palavra-passe forte e exclusiva para entrar na app (idealmente gerada por um gestor de palavras-passe).
+   - `APP_SESSION_SECRET` — segredo aleatório com pelo menos 32 bytes, diferente da palavra-passe.
+3. Define as três variáveis em Production e Preview e volta a publicar a aplicação.
+
+As tabelas `marborobets_workspace` e `marborobets_closing_lines` são criadas automaticamente na primeira utilização. Esta implementação usa um único espaço privado (uma palavra-passe partilhada), não contas separadas nem isolamento multiutilizador. A palavra-passe e o segredo ficam apenas no servidor; a sessão usa cookie HttpOnly, Secure em produção e SameSite=Strict. As operações de escrita também verificam a origem do pedido.
+
+Sem estas variáveis, as APIs privadas falham de forma fechada e a aplicação apresenta a mensagem de configuração em falta. Não coloques credenciais em variáveis `VITE_*`, no frontend ou em commits. Em execução local, copia estas variáveis para `.env` (não o publiques); o servidor local mantém o armazenamento em `.data`.
+
 ## Limitações importantes
 Os feeds gratuitos não incluem odds para estas modalidades. O CS2 no plano gratuito da GGScore é apenas calendário, sem live rounds. Não são geradas previsões ou recomendações de aposta sem dados suficientes e modelos próprios validados para cada modalidade. As probabilidades são estimativas, nunca garantias.
 
