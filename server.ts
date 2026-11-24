@@ -6,7 +6,7 @@ import type { NextFunction, Request, Response } from "express";
 import cs2Handler from "./api/cs2.ts";
 import multiSportHandler from "./api/multi-sport.ts";
 import multiSportLiveHandler from "./api/multi-sport-live.ts";
-import { clearSessionCookie, createSessionToken, hasValidSession, passwordMatches, requireSameOrigin, requireSession, SESSION_COOKIE, sessionCookieOptions } from "./api/_lib/auth.ts";
+import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, SESSION_COOKIE, sessionCookieOptions } from "./api/_lib/auth.ts";
 
 function readArg(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -405,7 +405,7 @@ async function startServer() {
 
   app.get("/api/auth/session", (_req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
-    if (!process.env.APP_ACCESS_PASSWORD || !process.env.APP_SESSION_SECRET) {
+    if (!isAuthConfigured()) {
       return res.status(503).json({ authenticated: false, error: "auth_not_configured" });
     }
     return res.status(200).json({ authenticated: hasValidSession(_req) });
