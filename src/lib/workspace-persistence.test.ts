@@ -15,8 +15,13 @@ test("workspace merge never reopens a settled bet from a stale browser snapshot"
 test("workspace merge keeps newer settled details and enforces collection limits", () => {
   const current = [{ id: "bet-1", status: "pending", note: "old" }];
   const incoming = [{ id: "bet-1", status: "lost", note: "settled" }, ...Array.from({ length: 4 }, (_, i) => ({ id: `bet-${i + 2}` }))];
-  const merged = mergeById(current, incoming, "id", 3);
-  assert.equal(merged.length, 3);
+  const merged = mergeById(current, incoming, "id", 10);
+  assert.equal(merged.length, 5);
   assert.equal(merged[0].status, "lost");
   assert.equal(merged[0].note, "settled");
+});
+
+test("workspace merge applies the configured maximum history length", () => {
+  const records = Array.from({ length: 5 }, (_, i) => ({ id: String(i) }));
+  assert.equal(mergeById([], records, "id", 3).length, 3);
 });
