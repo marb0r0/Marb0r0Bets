@@ -49,12 +49,30 @@ export function validateHistoricalResult(value: unknown): StoredHistoricalResult
   const away = cleanText(row.away);
   const homeGoals = row.homeGoals;
   const awayGoals = row.awayGoals;
+  const optionalPairs = [
+    ["homeCorners", "awayCorners"],
+    ["homeYellowCards", "awayYellowCards"],
+    ["homeRedCards", "awayRedCards"],
+  ] as const;
+  const optionalStats: Record<string, number> = {};
+  for (const [homeKey, awayKey] of optionalPairs) {
+    const homeValue = row[homeKey];
+    const awayValue = row[awayKey];
+    const hasHome = homeValue !== undefined && homeValue !== null;
+    const hasAway = awayValue !== undefined && awayValue !== null;
+    if (hasHome !== hasAway) return null;
+    if (!hasHome) continue;
+    if (!Number.isInteger(homeValue) || (homeValue as number) < 0 || (homeValue as number) > 100
+      || !Number.isInteger(awayValue) || (awayValue as number) < 0 || (awayValue as number) > 100) return null;
+    optionalStats[homeKey] = homeValue as number;
+    optionalStats[awayKey] = awayValue as number;
+  }
   if (!leagueId || !home || !away || canonical(home) === canonical(away)
     || !Number.isFinite(Date.parse(kickoff))
     || !Number.isInteger(homeGoals) || (homeGoals as number) < 0 || (homeGoals as number) > 30
     || !Number.isInteger(awayGoals) || (awayGoals as number) < 0 || (awayGoals as number) > 30) return null;
   const normalizedKickoff = new Date(kickoff).toISOString();
-  const base: HistoricalMatchResult = { leagueId, kickoff: normalizedKickoff, home, away, homeGoals: homeGoals as number, awayGoals: awayGoals as number };
+  const base: HistoricalMatchResult = { leagueId, kickoff: normalizedKickoff, home, away, homeGoals: homeGoals as number, awayGoals: awayGoals as number, ...optionalStats };
   const suppliedId = typeof row.id === "string" && row.id.length <= 500 ? row.id : "";
   const source = cleanText(row.source) ?? undefined;
   return { ...base, id: suppliedId || historicalResultId(base), ...(source ? { source } : {}) };
@@ -105,13 +123,23 @@ export function mergeHistoricalResults(
   const existing = loadHistoricalResults(storage);
   const normalized = normalizeHistoricalResults(incoming);
   const merged = [...existing];
-  const seen = new Set(existing.map(historicalResultId));
+  const indexes = new Map(existing.map((row, index) => [historicalResultId(row), index]));
   let imported = 0;
   let duplicates = normalized.duplicates;
   for (const row of normalized.results) {
     const id = historicalResultId(row);
-    if (seen.has(id)) { duplicates++; continue; }
-    seen.add(id);
+    const existingIndex = indexes.get(id);
+    if (existingIndex !== undefined) {
+      duplicates++;
+      const current = merged[existingIndex];
+      const enriched = { ...current } as StoredHistoricalResult;
+      for (const key of ["homeCorners", "awayCorners", "homeYellowCards", "awayYellowCards", "homeRedCards", "awayRedCards"] as const) {
+        if (enriched[key] === undefined && row[key] !== undefined) enriched[key] = row[key];
+      }
+      merged[existingIndex] = enriched;
+      continue;
+    }
+    indexes.set(id, merged.length);
     merged.push(row);
     imported++;
   }
