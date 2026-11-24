@@ -540,7 +540,7 @@ export default function App() {
   };
 
   const runHistoricalStatisticsSync = async () => {
-    if (typeof window === "undefined" || historyDetailSyncing || !matches.length) return;
+    if (typeof window === "undefined" || historyDetailSyncing || bootstrapInFlightRef.current || historyBootstrapping || !matches.length) return;
     setHistoryDetailSyncing(true);
     setHistoryDetailStatus("");
     try {
