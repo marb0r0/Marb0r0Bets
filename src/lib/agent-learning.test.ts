@@ -444,16 +444,16 @@ test("captures and learns market-specialist forecasts only after objective marke
   // forecasts must still contribute to their own market calibration.
   const specialistOnly = settled.records.map((record) => ({ ...record, status: "void" as const }));
   const state = recomputeAgentLearningState(specialistOnly, []);
-  const over = state.marketSpecialistStats["pre:Liga Teste:Especialista de totais de golos:Over 2,5"];
-  const btts = state.marketSpecialistStats["pre:Liga Teste:Especialista BTTS:BTTS — Sim"];
-  const under = state.marketSpecialistStats["pre:Liga Teste:Especialista de totais de golos:Under 2,5"];
+  const over = state.marketSpecialistStats["pre:Primeira Liga:Especialista de totais de golos:Over 2,5"];
+  const btts = state.marketSpecialistStats["pre:Primeira Liga:Especialista BTTS:BTTS — Sim"];
+  const under = state.marketSpecialistStats["pre:Primeira Liga:Especialista de totais de golos:Under 2,5"];
   assert.equal(over.resolved, 1);
   assert.equal(over.wins, 1);
   assert.equal(over.status, "provisória");
   assert.equal(btts.wins, 1);
   assert.equal(under.wins, 0);
   assert.equal(under.brier, 0.1024);
-  assert.equal(state.marketSpecialistStats["pre:Liga Teste:Especialista de cantos:Over 8,5"], undefined);
+  assert.equal(state.marketSpecialistStats["pre:Primeira Liga:Especialista de cantos:Over 8,5"], undefined);
 });
 
 
