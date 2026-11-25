@@ -1,4 +1,4 @@
-import { isValidForecastDistribution } from "./calibration";
+import { isValidForecastDistribution } from "./calibration.ts";
 import type { ForecastRecord, SlipPick } from "../types";
 
 const FORECAST_KEY = "marb0ro-bets:forecast-ledger:v1";
