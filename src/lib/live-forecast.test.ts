@@ -187,3 +187,33 @@ test("applyHistoricalStrengthToMatch preserves historical prior on live matches 
   assert.equal(liveUpgraded.awayXg,withoutFuture.awayXg);
 });
 
+test("dampens red-card multiplier when observed xG already reflects an early expulsion and adds late stoppage uplift",()=>{
+  const stats=[{name:"Expected Goals",home:"1.1",away:"1.2",category:"Golos esperados (xG)"}];
+  const earlyRed=calculateLiveForecast(
+    match({detail:"72'",homeScore:1,awayScore:1}),
+    stats,
+    [{id:"r1",clock:"12'",minuteNum:12,text:"Red Card",team:"Casa FC",side:"home",type:"red-card"}]
+  );
+  const recentRed=calculateLiveForecast(
+    match({detail:"72'",homeScore:1,awayScore:1}),
+    stats,
+    [{id:"r2",clock:"68'",minuteNum:68,text:"Red Card",team:"Casa FC",side:"home",type:"red-card"}]
+  );
+  assert.ok(earlyRed&&recentRed);
+  assert.ok(earlyRed.remainingXg.home>recentRed.remainingXg.home);
+
+  const highStoppage=calculateLiveForecast(
+    match({detail:"84'",homeScore:1,awayScore:1}),
+    [],
+    [
+      {id:"v1",clock:"62'",minuteNum:62,text:"VAR Check",team:"Casa FC",side:"home",type:"var"},
+      {id:"v2",clock:"78'",minuteNum:78,text:"VAR Review",team:"Fora FC",side:"away",type:"var"},
+      {id:"s1",clock:"65'",minuteNum:65,text:"Sub",team:"Casa FC",side:"home",type:"substitution"},
+      {id:"s2",clock:"70'",minuteNum:70,text:"Sub",team:"Fora FC",side:"away",type:"substitution"},
+    ]
+  );
+  assert.ok(highStoppage);
+  assert.ok(highStoppage.addedMinutesEstimate>=7);
+  assert.ok(highStoppage.liveFactors?.some(f=>f.includes("Descontos estimados")));
+});
+

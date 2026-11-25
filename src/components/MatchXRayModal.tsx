@@ -74,12 +74,16 @@ export default function MatchXRayModal({
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [selectedSide, setSelectedSide] = useState<"1" | "X" | "2">("1");
+  const [agentVoteFilter, setAgentVoteFilter] = useState<"all" | "1" | "X" | "2" | "neutro">("all");
+  const [agentFamilyFilter, setAgentFamilyFilter] = useState<string>("all");
   const lastSideMatchIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setFeedback("");
     setTab("matrix");
     setDetailState(null);
+    setAgentVoteFilter("all");
+    setAgentFamilyFilter("all");
   }, [m?.id]);
 
   useEffect(() => {
@@ -132,6 +136,8 @@ export default function MatchXRayModal({
     );
     return out.sort((a, b) => b.p - a.p).slice(0, 6);
   }, [matrix]);
+
+  const maxMatrixProb = topExactScores[0]?.p ?? 0;
 
   const calibrationBundle = useMemo(() => {
     const global = calculateForecastMetrics(records);
@@ -347,6 +353,7 @@ export default function MatchXRayModal({
         market: `${selectedSide} · ${sideInfo.label}`,
         selection: sideInfo.label,
         odds: oddVal,
+        probability: calibrated.probability,
       }
     : null;
   const inSlip = slipPick ? slip.some((s) => s.id === slipPick.id) : false;
@@ -591,9 +598,10 @@ export default function MatchXRayModal({
                           {[0, 1, 2, 3, 4].map((a) => {
                             const p = matrix[h]?.[a] ?? 0;
                             const alpha = Math.min(0.45, p * 3.2);
+                            const isPeak = maxMatrixProb > 0 && Math.abs(p - maxMatrixProb) < 1e-6;
                             return (
                               <div
-                                className="matrix-cell mono-num"
+                                className={isPeak ? "matrix-cell is-max mono-num" : "matrix-cell mono-num"}
                                 key={`${h}-${a}`}
                                 style={{ backgroundColor: `rgba(184, 233, 148, ${alpha.toFixed(3)})` }}
                                 title={`${h}–${a}: ${(p * 100).toFixed(2)}%`}
@@ -628,6 +636,65 @@ export default function MatchXRayModal({
                         </div>
                       ))}
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {m.phase === "pre" && agentReport?.preMatchStudy?.ouEvaluation && (
+                <div className="subpanel-box">
+                  <div className="clean-card-head">
+                    <h4>Linha de Golos ESPN (Over/Under {agentReport.preMatchStudy.ouEvaluation.line})</h4>
+                    <span className="muted-inline mono-num">
+                      Modelo: Over {pct(agentReport.preMatchStudy.ouEvaluation.overProb)} · Under{" "}
+                      {pct(agentReport.preMatchStudy.ouEvaluation.underProb)}
+                    </span>
+                  </div>
+                  <div className="ms-odds-pick-row">
+                    {(
+                      [
+                        {
+                          key: "over",
+                          label: `Mais de ${agentReport.preMatchStudy.ouEvaluation.line}`,
+                          odds: agentReport.preMatchStudy.ouEvaluation.overOdds,
+                          prob: agentReport.preMatchStudy.ouEvaluation.overProb,
+                          ev: agentReport.preMatchStudy.ouEvaluation.overEv,
+                        },
+                        {
+                          key: "under",
+                          label: `Menos de ${agentReport.preMatchStudy.ouEvaluation.line}`,
+                          odds: agentReport.preMatchStudy.ouEvaluation.underOdds,
+                          prob: agentReport.preMatchStudy.ouEvaluation.underProb,
+                          ev: agentReport.preMatchStudy.ouEvaluation.underEv,
+                        },
+                      ] as const
+                    ).map((ou) => {
+                      const ouId = `${m.id}:ou:${ou.key}:${agentReport.preMatchStudy!.ouEvaluation!.line}`;
+                      const active = slip.some((s) => s.id === ouId);
+                      return (
+                        <button
+                          key={ou.key}
+                          type="button"
+                          className={active ? "ms-odd-btn selected" : "ms-odd-btn"}
+                          onClick={() =>
+                            togglePick({
+                              id: ouId,
+                              matchId: m.id,
+                              match: `${m.home} vs ${m.away}`,
+                              league: m.league,
+                              market: ou.label,
+                              selection: ou.label,
+                              odds: ou.odds,
+                              probability: ou.prob,
+                            })
+                          }
+                        >
+                          <span>
+                            {ou.label} ({ou.ev >= 0 ? "+" : ""}{(ou.ev * 100).toFixed(1)}% EV)
+                          </span>
+                          <strong>@ {ou.odds.toFixed(2)}</strong>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -724,22 +791,73 @@ export default function MatchXRayModal({
                 </div>
               )}
 
-              <div className="agent-vote-list">
-                {liveReport.votes.map((v) => (
-                  <div className="agent-vote-row" key={v.id}>
-                    <span className="agent-vote-name">
-                      {v.agent}
-                      <small style={{ display: "block", fontWeight: 400, color: "var(--text-muted)" }}>
-                        {v.family}
-                      </small>
-                    </span>
-                    <span className={`agent-vote-tag vote-${v.vote}`}>
-                      {v.status === "waiting" ? "ESPERA" : v.vote}
-                    </span>
-                    <span className="agent-vote-reason">{v.reason}</span>
+              {(() => {
+                const liveFamilies = Array.from(new Set(liveReport.votes.map((v) => v.family)));
+                const liveTotal = Math.max(1, liveReport.votes.length);
+                const c1 = liveReport.votes.filter((v) => v.vote === "1").length;
+                const cx = liveReport.votes.filter((v) => v.vote === "X").length;
+                const c2 = liveReport.votes.filter((v) => v.vote === "2").length;
+                const cn = liveTotal - c1 - cx - c2;
+                const filteredLiveVotes = liveReport.votes.filter(
+                  (v) =>
+                    (agentVoteFilter === "all" || v.vote === agentVoteFilter) &&
+                    (agentFamilyFilter === "all" || v.family === agentFamilyFilter)
+                );
+                return (
+                  <div className="subpanel-box">
+                    <div className="clean-card-head">
+                      <h4>Distribuição dos {liveReport.totalAgents} Agentes Live</h4>
+                      <span className="muted-inline mono-num">
+                        1: {c1} · X: {cx} · 2: {c2} · Neutro/Espera: {cn}
+                      </span>
+                    </div>
+                    <div className="xray-vote-bar" aria-label="Distribuição de votos live">
+                      {c1 > 0 && <div className="xray-vote-seg v-1" style={{ width: `${(c1 / liveTotal) * 100}%` }} />}
+                      {cx > 0 && <div className="xray-vote-seg v-x" style={{ width: `${(cx / liveTotal) * 100}%` }} />}
+                      {c2 > 0 && <div className="xray-vote-seg v-2" style={{ width: `${(c2 / liveTotal) * 100}%` }} />}
+                      {cn > 0 && <div className="xray-vote-seg v-n" style={{ width: `${(cn / liveTotal) * 100}%` }} />}
+                    </div>
+                    <div className="agent-filter-row">
+                      {(["all", "1", "X", "2", "neutro"] as const).map((vf) => (
+                        <button
+                          key={vf}
+                          type="button"
+                          className={agentVoteFilter === vf ? "toggle-btn active" : "toggle-btn"}
+                          onClick={() => setAgentVoteFilter(vf)}
+                        >
+                          {vf === "all" ? "Todos" : vf === "neutro" ? "Neutro" : `Voto ${vf}`}
+                        </button>
+                      ))}
+                      <select
+                        value={agentFamilyFilter}
+                        onChange={(e) => setAgentFamilyFilter(e.target.value)}
+                        aria-label="Filtrar família de agentes live"
+                      >
+                        <option value="all">Todas as famílias ({liveFamilies.length})</option>
+                        {liveFamilies.map((fam) => (
+                          <option key={fam} value={fam}>
+                            {fam}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="agent-vote-list">
+                      {filteredLiveVotes.map((v) => (
+                        <div className="agent-vote-row" key={v.id}>
+                          <span className="agent-vote-name">
+                            {v.agent}
+                            <small className="agent-family-sub">{v.family}</small>
+                          </span>
+                          <span className={`agent-vote-tag vote-${v.vote}`}>
+                            {v.status === "waiting" ? "ESPERA" : v.vote}
+                          </span>
+                          <span className="agent-vote-reason">{v.reason}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                ))}
-              </div>
+                );
+              })()}
             </div>
           )}
 
@@ -758,7 +876,7 @@ export default function MatchXRayModal({
                   <h4>
                     Confiabilidade Geral: {agentReport.trustDiagnostics.overallTrustScore}/100 ({agentReport.trustDiagnostics.trustGrade})
                   </h4>
-                  <div className="reliability-pillars mono-num" style={{ marginTop: 6 }}>
+                  <div className="reliability-pillars mono-num mt-sm">
                     {agentReport.trustDiagnostics.crossModelAgreementPct !== null && (
                       <span>Acordo Modelos {agentReport.trustDiagnostics.crossModelAgreementPct.toFixed(1)}%</span>
                     )}
@@ -767,12 +885,12 @@ export default function MatchXRayModal({
                     <span>Contexto: {agentReport.trustDiagnostics.contextFreshness}</span>
                   </div>
                   {agentReport.trustDiagnostics.activeRisks.length > 0 && (
-                    <p className="text-warning" style={{ marginTop: 6 }}>
+                    <p className="text-warning mt-sm">
                       Riscos ativos: {agentReport.trustDiagnostics.activeRisks.join(" · ")}
                     </p>
                   )}
                   {agentReport.trustDiagnostics.protectiveAdjustments.length > 0 && (
-                    <p className="muted-inline" style={{ marginTop: 4 }}>
+                    <p className="muted-inline mt-xs">
                       Proteções aplicadas: {agentReport.trustDiagnostics.protectiveAdjustments.join(" · ")}
                     </p>
                   )}
@@ -807,28 +925,53 @@ export default function MatchXRayModal({
                     </b>
                   </p>
                   <div className="signal-list">
-                    {agentReport.preMatchStudy.topOpportunities.map((opp, idx) => (
-                      <div className="signal-row" key={`xray-pre-${opp.id}`}>
-                        <div className="signal-main">
-                          <strong className={idx === 0 ? "text-positive" : undefined}>
-                            {idx === 0 ? "★ Melhor prognóstico: " : ""}{opp.market} — {opp.selection}
-                          </strong>
-                          <span>
-                            {opp.category} · {opp.thesis}
-                          </span>
+                    {agentReport.preMatchStudy.topOpportunities.map((opp, idx) => {
+                      const oppSlipId = `${m.id}:pre:${opp.id}`;
+                      const oppInSlip = slip.some((s) => s.id === oppSlipId);
+                      return (
+                        <div className="signal-row" key={`xray-pre-${opp.id}`}>
+                          <div className="signal-main">
+                            <strong className={idx === 0 ? "text-positive" : undefined}>
+                              {idx === 0 ? "★ Melhor prognóstico: " : ""}{opp.market} — {opp.selection}
+                            </strong>
+                            <span>
+                              {opp.category} · {opp.thesis}
+                            </span>
+                          </div>
+                          <div className="signal-nums">
+                            <b className={idx === 0 ? "text-positive" : undefined}>
+                              {pct(opp.probability)}
+                              {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (@${opp.fairOdds.toFixed(2)})` : ""}
+                            </b>
+                            <span>
+                              {opp.confidenceLabel} ({opp.studyScore}/100)
+                              {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
+                            </span>
+                            {opp.bookOdds !== null && (
+                              <button
+                                type="button"
+                                className={oppInSlip ? "secondary-btn xray-trigger-btn mt-xs" : "primary-btn xray-trigger-btn mt-xs"}
+                                onClick={() =>
+                                  togglePick({
+                                    id: oppSlipId,
+                                    matchId: m.id,
+                                    match: `${m.home} vs ${m.away}`,
+                                    league: m.league,
+                                    market: opp.market,
+                                    selection: opp.selection,
+                                    odds: opp.bookOdds!,
+                                    probability: opp.probability,
+                                  })
+                                }
+                              >
+                                <Ticket size={12} />
+                                {oppInSlip ? "No Boletim" : `@ ${opp.bookOdds.toFixed(2)}`}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <div className="signal-nums">
-                          <b className={idx === 0 ? "text-positive" : undefined}>
-                            {pct(opp.probability)}
-                            {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (@${opp.fairOdds.toFixed(2)})` : ""}
-                          </b>
-                          <span>
-                            {opp.confidenceLabel} ({opp.studyScore}/100)
-                            {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -889,20 +1032,72 @@ export default function MatchXRayModal({
                 </div>
               )}
 
-              <div className="agent-vote-list">
-                {agentReport.agentConsensus.votes.map((v) => (
-                  <div className="agent-vote-row" key={v.id}>
-                    <span className="agent-vote-name">
-                      {v.agent}
-                      <small style={{ display: "block", fontWeight: 400, color: "var(--text-muted)" }}>
-                        {v.family}
-                      </small>
-                    </span>
-                    <span className={`agent-vote-tag vote-${v.vote}`}>{v.vote}</span>
-                    <span className="agent-vote-reason">{v.reason}</span>
+              {(() => {
+                const preVotes = agentReport.agentConsensus.votes;
+                const preFamilies = Array.from(new Set(preVotes.map((v) => v.family)));
+                const preTotal = Math.max(1, preVotes.length);
+                const c1 = agentReport.agentConsensus.breakdown["1"];
+                const cx = agentReport.agentConsensus.breakdown.X;
+                const c2 = agentReport.agentConsensus.breakdown["2"];
+                const cn = agentReport.agentConsensus.breakdown.neutro;
+                const filteredPreVotes = preVotes.filter(
+                  (v) =>
+                    (agentVoteFilter === "all" || v.vote === agentVoteFilter) &&
+                    (agentFamilyFilter === "all" || v.family === agentFamilyFilter)
+                );
+                return (
+                  <div className="subpanel-box">
+                    <div className="clean-card-head">
+                      <h4>Votação dos {agentReport.agentConsensus.totalAgents} Agentes</h4>
+                      <span className="muted-inline mono-num">
+                        1: {c1} · X: {cx} · 2: {c2} · Neutro: {cn}
+                      </span>
+                    </div>
+                    <div className="xray-vote-bar" aria-label="Distribuição de votos pré-jogo">
+                      {c1 > 0 && <div className="xray-vote-seg v-1" style={{ width: `${(c1 / preTotal) * 100}%` }} />}
+                      {cx > 0 && <div className="xray-vote-seg v-x" style={{ width: `${(cx / preTotal) * 100}%` }} />}
+                      {c2 > 0 && <div className="xray-vote-seg v-2" style={{ width: `${(c2 / preTotal) * 100}%` }} />}
+                      {cn > 0 && <div className="xray-vote-seg v-n" style={{ width: `${(cn / preTotal) * 100}%` }} />}
+                    </div>
+                    <div className="agent-filter-row">
+                      {(["all", "1", "X", "2", "neutro"] as const).map((vf) => (
+                        <button
+                          key={vf}
+                          type="button"
+                          className={agentVoteFilter === vf ? "toggle-btn active" : "toggle-btn"}
+                          onClick={() => setAgentVoteFilter(vf)}
+                        >
+                          {vf === "all" ? "Todos" : vf === "neutro" ? "Neutro" : `Voto ${vf}`}
+                        </button>
+                      ))}
+                      <select
+                        value={agentFamilyFilter}
+                        onChange={(e) => setAgentFamilyFilter(e.target.value)}
+                        aria-label="Filtrar família de agentes"
+                      >
+                        <option value="all">Todas as famílias ({preFamilies.length})</option>
+                        {preFamilies.map((fam) => (
+                          <option key={fam} value={fam}>
+                            {fam}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="agent-vote-list">
+                      {filteredPreVotes.map((v) => (
+                        <div className="agent-vote-row" key={v.id}>
+                          <span className="agent-vote-name">
+                            {v.agent}
+                            <small className="agent-family-sub">{v.family}</small>
+                          </span>
+                          <span className={`agent-vote-tag vote-${v.vote}`}>{v.vote}</span>
+                          <span className="agent-vote-reason">{v.reason}</span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                ))}
-              </div>
+                );
+              })()}
             </div>
           )}
 

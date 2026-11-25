@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { toSafeCsv } from "../lib/csv";
-import { Activity, ChartNoAxesCombined, CheckCircle2, Clock3, Download, Plus, ShieldCheck, Upload, TrendingUp } from "lucide-react";
+import { Activity, ChartNoAxesCombined, CheckCircle2, Clock3, Download, Plus, Search, ShieldCheck, Upload, TrendingUp } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   calculateBetMetrics,
@@ -53,6 +53,8 @@ export default function BetPerformance() {
   const [kickoff, setKickoff] = useState(dateTimeLocal);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [historyFilter, setHistoryFilter] = useState<"all" | "pending" | "won" | "lost">("all");
+  const [historySearch, setHistorySearch] = useState("");
 
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -86,6 +88,15 @@ export default function BetPerformance() {
     () => [...enrichedRecords].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt)),
     [enrichedRecords]
   );
+
+  const filteredOrdered = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    return ordered.filter((bet) => {
+      if (historyFilter !== "all" && bet.status !== historyFilter) return false;
+      if (!q) return true;
+      return `${bet.match} ${bet.league} ${bet.market} ${bet.selection}`.toLowerCase().includes(q);
+    });
+  }, [ordered, historyFilter, historySearch]);
 
   const equityCurve = useMemo(() => {
     const settled = enrichedRecords
@@ -313,7 +324,7 @@ export default function BetPerformance() {
                 </p>
               </div>
             </div>
-            <div className="kpi-grid" style={{ marginTop: 12 }}>
+            <div className="kpi-grid mt-md">
               <div className="kpi-card">
                 <div className="kpi-head"><span>CLV médio</span></div>
                 <strong className={(clvReport.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}>
@@ -338,8 +349,8 @@ export default function BetPerformance() {
             </div>
 
             {clvReport.byGrade.length > 0 && (
-              <div style={{ marginTop: 16 }}>
-                <h4 style={{ marginBottom: 8 }}>Por grau tipster</h4>
+              <div className="mt-lg">
+                <h4 className="subhead-sm">Por grau tipster</h4>
                 <div className="table-wrap">
                   <table>
                     <thead>
@@ -370,8 +381,8 @@ export default function BetPerformance() {
             )}
 
             {clvReport.byMarket.length > 0 && (
-              <div style={{ marginTop: 16 }}>
-                <h4 style={{ marginBottom: 8 }}>Por mercado</h4>
+              <div className="mt-lg">
+                <h4 className="subhead-sm">Por mercado</h4>
                 <div className="table-wrap">
                   <table>
                     <thead>
@@ -406,7 +417,7 @@ export default function BetPerformance() {
         {equityCurve.length >= 2 && (
           <div className="chart-box">
             <div className="subpanel-head"><div><h3>Evolução acumulada (€)</h3></div></div>
-            <div style={{ width: "100%", height: 200 }}>
+            <div className="chart-area-wrap-sm">
               <ResponsiveContainer>
                 <AreaChart data={equityCurve} margin={{ top: 10, right: 12, left: -12, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
@@ -453,8 +464,64 @@ export default function BetPerformance() {
               </label>
             </div>
           </div>
+          {ordered.length > 0 && (
+            <div className="filter-bar">
+              <div className="segmented-tabs" role="tablist" aria-label="Filtrar estado das apostas">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={historyFilter === "all"}
+                  className={historyFilter === "all" ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setHistoryFilter("all")}
+                >
+                  Todas ({ordered.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={historyFilter === "pending"}
+                  className={historyFilter === "pending" ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setHistoryFilter("pending")}
+                >
+                  Pendentes ({ordered.filter((b) => b.status === "pending").length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={historyFilter === "won"}
+                  className={historyFilter === "won" ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setHistoryFilter("won")}
+                >
+                  Ganhas ({ordered.filter((b) => b.status === "won").length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={historyFilter === "lost"}
+                  className={historyFilter === "lost" ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setHistoryFilter("lost")}
+                >
+                  Perdidas ({ordered.filter((b) => b.status === "lost").length})
+                </button>
+              </div>
+              <div className="filter-controls">
+                <div className="inline-search">
+                  <Search size={15} />
+                  <input
+                    type="search"
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Filtrar encontro, liga ou mercado…"
+                    aria-label="Filtrar histórico de apostas"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
           {!ordered.length ? (
             <div className="empty-box"><Activity size={26} /><h4>Sem apostas registadas</h4></div>
+          ) : !filteredOrdered.length ? (
+            <div className="empty-box"><Activity size={26} /><h4>Nenhuma aposta corresponde aos filtros aplicados</h4></div>
           ) : (
             <div className="table-wrap">
               <table>
@@ -471,7 +538,7 @@ export default function BetPerformance() {
                   </tr>
                 </thead>
                 <tbody>
-                  {ordered.map((bet) => (
+                  {filteredOrdered.map((bet) => (
                     <tr key={bet.id}>
                       <td>
                         <strong>{bet.match}</strong>

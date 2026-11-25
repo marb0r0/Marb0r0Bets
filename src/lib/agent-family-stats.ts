@@ -40,7 +40,11 @@ export function loadFamilyStats(storage: SimpleStorage): Record<string, FamilySt
 }
 
 function saveFamilyStats(storage: SimpleStorage, map: Record<string, FamilyStat>): void {
-  storage.setItem(AGENT_FAMILY_STATS_KEY, JSON.stringify(map));
+  try {
+    storage.setItem(AGENT_FAMILY_STATS_KEY, JSON.stringify(map));
+  } catch {
+    // storage unavailable
+  }
 }
 
 export function recordFamilyOutcome(

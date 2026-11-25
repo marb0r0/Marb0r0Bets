@@ -285,6 +285,7 @@ function AgentDecisionsView({
       }),
     [matches, contexts, calibrationSnapshot, liveDetails, agentLearningState]
   );
+  const matchById = useMemo(() => new Map(matches.map((m) => [m.id, m])), [matches]);
   const leagueMarketMetrics = useMemo(
     () => getLeagueMarketCalibrationMetrics(records, 30),
     [records]
@@ -916,7 +917,7 @@ function AgentDecisionsView({
         </div>
         <div className="cards-list">
           {visibleReports.map((r) => {
-            const rawMatch = matches.find((m) => m.id === r.matchId);
+            const rawMatch = matchById.get(r.matchId);
             const busy = Boolean(loadingIds[r.matchId]);
             return (
               <article className="clean-card" key={r.matchId}>
@@ -1084,7 +1085,7 @@ function AgentDecisionsView({
                         {r.agentConsensus.meetsThreshold75 ? " · CONSENSO > 75%" : ""})
                       </strong>
                       {r.decorrelatedConsensus && (
-                        <p className="muted-inline" style={{ marginTop: 4 }}>
+                        <p className="muted-inline mt-xs">
                           {r.decorrelatedConsensus.summary}
                         </p>
                       )}
@@ -1349,7 +1350,7 @@ function CalibrationView({
                       <p>Quanto mais próximas estiverem as duas linhas, melhor calibrado está o modelo.</p>
                     </div>
                   </div>
-                  <div style={{ width: "100%", height: 220 }}>
+                  <div className="chart-area-wrap">
                     <ResponsiveContainer>
                       <LineChart
                         data={calibrationChartData}
@@ -1866,7 +1867,7 @@ function CalibrationView({
                 )}
 
                 {recoveryStatuses.length > 0 && (
-                  <div className="table-wrap" style={{ marginTop: 14 }}>
+                  <div className="table-wrap mt-md">
                     <table>
                       <thead>
                         <tr>
@@ -2062,7 +2063,7 @@ function CalibrationView({
                           <tr key={rec.id}>
                             <td>
                               <strong>{rec.match}</strong>
-                              <small style={{ display: "block" }} className="muted-inline">{rec.league}</small>
+                              <small className="muted-inline block-sub">{rec.league}</small>
                             </td>
                             <td className="mono-num">{rec.minuteWindow} ({rec.minute}&apos;)</td>
                             <td>{rec.market} — {rec.selection}</td>
@@ -3064,7 +3065,7 @@ function DailyAgentReportView({
               <summary>
                 Prognósticos em aberto neste período ({activeReport.pendingItems.length})
               </summary>
-              <div className="table-wrap" style={{ marginTop: 10 }}>
+              <div className="table-wrap mt-md">
                 <table>
                   <thead>
                     <tr>

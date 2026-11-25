@@ -103,7 +103,11 @@ export function updateCalibrationFromJournal(storage: SimpleStorage): LeagueMark
     b.sumY += tip.outcome === "won" ? 1 : 0;
     cal[key].updatedAt = new Date().toISOString();
   }
-  storage.setItem(CALIBRATION_KEY, JSON.stringify(cal));
+  try {
+    storage.setItem(CALIBRATION_KEY, JSON.stringify(cal));
+  } catch {
+    // storage unavailable
+  }
   return cal;
 }
 

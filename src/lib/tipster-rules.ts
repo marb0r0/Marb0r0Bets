@@ -82,7 +82,11 @@ export function loadDiscipline(storage: SimpleStorage): DisciplineState {
 
 export function saveDiscipline(storage: SimpleStorage, state: DisciplineState): DisciplineState {
   const next = { ...state, updatedAt: new Date().toISOString() };
-  storage.setItem(TIPSTER_DISCIPLINE_KEY, JSON.stringify(next));
+  try {
+    storage.setItem(TIPSTER_DISCIPLINE_KEY, JSON.stringify(next));
+  } catch {
+    // storage unavailable
+  }
   return next;
 }
 

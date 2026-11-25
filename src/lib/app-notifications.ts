@@ -78,7 +78,11 @@ function saveDedup(storage: Storage, map: DedupMap): void {
   const entries = Object.entries(map)
     .sort((a, b) => b[1] - a[1])
     .slice(0, DEDUP_MAX);
-  storage.setItem(NOTIFY_DEDUP_KEY, JSON.stringify(Object.fromEntries(entries)));
+  try {
+    storage.setItem(NOTIFY_DEDUP_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // storage unavailable
+  }
 }
 
 /** True se a chave ainda não foi notificada nesta janela TTL. */

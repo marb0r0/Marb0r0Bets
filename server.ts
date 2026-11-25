@@ -360,6 +360,19 @@ async function pollClosingLinesOnce() {
 
 async function startServer() {
   const app = express();
+  app.set("trust proxy", true);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (
+      req.path === "/" ||
+      req.path === "/index.html" ||
+      req.path === "/sw.js" ||
+      req.path === "/dev-sw.js" ||
+      req.path === "/manifest.webmanifest"
+    ) {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    }
+    next();
+  });
   app.use(express.json({ limit: "4mb" }));
   const useViteDev = isDev || !fs.existsSync(path.join(distDir, "index.html"));
 
@@ -609,8 +622,21 @@ async function startServer() {
       }
     });
   } else {
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          if (
+            filePath.endsWith(".html") ||
+            filePath.endsWith("sw.js") ||
+            filePath.endsWith(".webmanifest")
+          ) {
+            res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+          }
+        },
+      })
+    );
     app.use((_req: Request, res: Response) => {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       res.sendFile(path.join(distDir, "index.html"));
     });
   }

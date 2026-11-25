@@ -6,6 +6,7 @@ import {
   BookPlus,
   Crosshair,
   Download,
+  Search,
   ShieldCheck,
   Target,
   Ticket,
@@ -103,11 +104,16 @@ export default function DecisionScanner({
   const [onlyAPlus, setOnlyAPlus] = useState(false);
   const [antiCorrelation, setAntiCorrelation] = useState(false);
   const [activeDesk, setActiveDesk] = useState<"all" | "core" | "value">("all");
+  const [search, setSearch] = useState("");
+  const [leagueFilter, setLeagueFilter] = useState("all");
+  const [sortBy, setSortBy] = useState<"score" | "probability" | "ev">("score");
   const [journalMsg, setJournalMsg] = useState("");
   const [bankMsg, setBankMsg] = useState("");
   const [localContexts, setLocalContexts] = useState<Record<string, MatchAgentContext | null>>({});
   const [sessionTick, setSessionTick] = useState(0);
   const enrichedRef = useRef<Set<string>>(new Set());
+
+  const matchById = useMemo(() => new Map(matches.map((m) => [m.id, m])), [matches]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -241,7 +247,7 @@ export default function DecisionScanner({
       for (const r of agentReports) {
         const pct = consensusMap[r.matchId];
         if (typeof pct !== "number" || pct < 0.75) continue;
-        const m = matches.find((x) => x.id === r.matchId);
+        const m = matchById.get(r.matchId);
         const outcome = r.agentConsensus?.topOutcome;
         const selection =
           outcome === "1"
@@ -262,7 +268,7 @@ export default function DecisionScanner({
     } catch {
       /* optional */
     }
-  }, [agentReports, consensusMap, sessionTick, matches]);
+  }, [agentReports, consensusMap, sessionTick, matchById]);
 
 
 
@@ -352,6 +358,11 @@ export default function DecisionScanner({
     [matches, records, contexts, closingLines, consensusMap]
   );
 
+  const reportById = useMemo(
+    () => new Map(agentReports.map((r) => [r.matchId, r])),
+    [agentReports]
+  );
+
   useEffect(() => {
     if (typeof window === "undefined" || !ruled.length) return;
     let added = 0;
@@ -359,7 +370,7 @@ export default function DecisionScanner({
     for (const item of ruled) {
       if (item.grade === "C" || item.action === "ignorar") continue;
       const before = window.localStorage.getItem("marb0ro-bets:tip-journal:v1");
-      const report = agentReports.find((r) => r.matchId === item.matchId);
+      const report = reportById.get(item.matchId);
       const votes = report?.agentConsensus?.votes ?? [];
       const fams = [
         ...new Set(
@@ -396,7 +407,7 @@ export default function DecisionScanner({
         transparencyScore: item.ruleDecision?.transparencyScore,
         agentFamilies: fams.length ? fams : undefined,
       });
-      const match = matches.find((m) => m.id === item.matchId);
+      const match = matchById.get(item.matchId);
       if (match?.odds) captureEntryOdds(window.localStorage, match.id, match.odds, "scanner");
       const after = window.localStorage.getItem("marb0ro-bets:tip-journal:v1");
       if (before !== after) {
@@ -433,7 +444,7 @@ export default function DecisionScanner({
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       window.setTimeout(() => setJournalMsg(""), 4000);
     }
-  }, [ruled, matches, agentReports]);
+  }, [ruled, matchById, reportById]);
 
   const placeStake = (item: (typeof ruled)[number]) => {
     if (typeof window === "undefined") return;
@@ -473,7 +484,49 @@ export default function DecisionScanner({
   );
   const paused = discipline ? isPaused(discipline) : false;
   const consensusCount = Object.keys(consensusMap).length;
-  const matchById = useMemo(() => new Map(matches.map((m) => [m.id, m])), [matches]);
+
+  const availableLeagues = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of highAccuracyScan.picks) set.add(p.league);
+    for (const r of ruled) set.add(r.league);
+    return [...set].sort((a, b) => a.localeCompare(b, "pt-PT"));
+  }, [highAccuracyScan.picks, ruled]);
+
+  const normalizedQuery = search.trim().toLowerCase();
+
+  const visibleCorePicks = useMemo(() => {
+    return highAccuracyScan.picks
+      .filter((p) => {
+        if (leagueFilter !== "all" && p.league !== leagueFilter) return false;
+        if (!normalizedQuery) return true;
+        return `${p.match} ${p.league} ${p.market} ${p.selection}`.toLowerCase().includes(normalizedQuery);
+      })
+      .slice()
+      .sort((a, b) =>
+        sortBy === "probability"
+          ? b.probability - a.probability || b.confidenceScore - a.confidenceScore
+          : sortBy === "ev"
+            ? (b.bookEdge ?? -1) - (a.bookEdge ?? -1) || b.confidenceScore - a.confidenceScore
+            : b.confidenceScore - a.confidenceScore || b.probability - a.probability
+      );
+  }, [highAccuracyScan.picks, leagueFilter, normalizedQuery, sortBy]);
+
+  const visibleRuled = useMemo(() => {
+    return ruled
+      .filter((item) => {
+        if (leagueFilter !== "all" && item.league !== leagueFilter) return false;
+        if (!normalizedQuery) return true;
+        return `${item.match} ${item.league} ${item.market} ${item.selection}`.toLowerCase().includes(normalizedQuery);
+      })
+      .slice()
+      .sort((a, b) =>
+        sortBy === "probability"
+          ? b.adjustedProbability - a.adjustedProbability || b.qualityScore - a.qualityScore
+          : sortBy === "ev"
+            ? b.adjustedExpectedValue - a.adjustedExpectedValue || b.qualityScore - a.qualityScore
+            : b.qualityScore - a.qualityScore || b.adjustedExpectedValue - a.adjustedExpectedValue
+      );
+  }, [ruled, leagueFilter, normalizedQuery, sortBy]);
 
   const downloadUrl =
     "data:text/csv;charset=utf-8," +
@@ -671,34 +724,72 @@ export default function DecisionScanner({
         </div>
       )}
 
-      <div className="segmented-tabs" role="tablist" aria-label="Vistas do scanner">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeDesk === "all"}
-          className={activeDesk === "all" ? "seg-tab active" : "seg-tab"}
-          onClick={() => setActiveDesk("all")}
-        >
-          Tudo ({ruled.length + highAccuracyScan.picks.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeDesk === "core"}
-          className={activeDesk === "core" ? "seg-tab active" : "seg-tab"}
-          onClick={() => setActiveDesk("core")}
-        >
-          Alta Precisão ≥74% ({highAccuracyScan.picks.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeDesk === "value"}
-          className={activeDesk === "value" ? "seg-tab active" : "seg-tab"}
-          onClick={() => setActiveDesk("value")}
-        >
-          Valor +EV ({ruled.length})
-        </button>
+      <div className="filter-bar">
+        <div className="segmented-tabs" role="tablist" aria-label="Vistas do scanner">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeDesk === "all"}
+            className={activeDesk === "all" ? "seg-tab active" : "seg-tab"}
+            onClick={() => setActiveDesk("all")}
+          >
+            Tudo ({visibleRuled.length + visibleCorePicks.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeDesk === "core"}
+            className={activeDesk === "core" ? "seg-tab active" : "seg-tab"}
+            onClick={() => setActiveDesk("core")}
+          >
+            Alta Precisão ≥74% ({visibleCorePicks.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeDesk === "value"}
+            className={activeDesk === "value" ? "seg-tab active" : "seg-tab"}
+            onClick={() => setActiveDesk("value")}
+          >
+            Valor +EV ({visibleRuled.length})
+          </button>
+        </div>
+
+        <div className="filter-controls">
+          <div className="inline-search">
+            <Search size={15} />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filtrar jogo ou mercado…"
+              aria-label="Filtrar seleções do scanner"
+            />
+          </div>
+          {availableLeagues.length > 1 && (
+            <select
+              value={leagueFilter}
+              onChange={(e) => setLeagueFilter(e.target.value)}
+              aria-label="Filtrar por liga"
+            >
+              <option value="all">Todas as ligas</option>
+              {availableLeagues.map((lg) => (
+                <option key={lg} value={lg}>
+                  {lg}
+                </option>
+              ))}
+            </select>
+          )}
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as "score" | "probability" | "ev")}
+            aria-label="Ordenar seleções"
+          >
+            <option value="score">Ordenar: Score</option>
+            <option value="probability">Ordenar: Probabilidade</option>
+            <option value="ev">Ordenar: EV / Edge</option>
+          </select>
+        </div>
       </div>
 
       {(activeDesk === "all" || activeDesk === "core") && (
@@ -711,13 +802,15 @@ export default function DecisionScanner({
               </p>
             </div>
             <span className="status-text mono-num">
-              {highAccuracyScan.picks.length} sinais
+              {visibleCorePicks.length} sinais
             </span>
           </div>
 
-          {!highAccuracyScan.picks.length ? (
+          {!visibleCorePicks.length ? (
             <div className="empty-box">
-              Nenhum jogo pré-jogo com ≥20 jogos históricos confirmados atingiu ≥74% sem alerta de divergência ou degradação nesta data.
+              {highAccuracyScan.picks.length > 0
+                ? "Nenhuma seleção de alta precisão corresponde aos filtros aplicados."
+                : "Nenhum jogo pré-jogo com ≥20 jogos históricos confirmados atingiu ≥74% sem alerta de divergência ou degradação nesta data."}
             </div>
           ) : (
             <div className="table-wrap">
@@ -728,7 +821,7 @@ export default function DecisionScanner({
                     <th>Jogo</th>
                     <th>Mercado</th>
                     <th className="num-col">Prob.</th>
-                    <th className="num-col">Odd justa</th>
+                    <th className="num-col">Odd justa / Book</th>
                     <th className="num-col">Acordo</th>
                     <th className="num-col">Histórico (Wilson)</th>
                     <th className="num-col">Score</th>
@@ -737,14 +830,15 @@ export default function DecisionScanner({
                   </tr>
                 </thead>
                 <tbody>
-                  {highAccuracyScan.picks.slice(0, 18).map((pick) => {
+                  {visibleCorePicks.slice(0, 18).map((pick) => {
                     const m = matchById.get(pick.matchId);
                     const realOdd =
-                      m?.odds && (pick.market === "1" || pick.market === "2")
+                      pick.bookOdds ??
+                      (m?.odds && (pick.market === "1" || pick.market === "2")
                         ? pick.market === "1"
                           ? m.odds.home
                           : m.odds.away
-                        : null;
+                        : null);
                     const slipId = `${pick.matchId}:${pick.market}`;
                     const inSlip = slip.some((s) => s.id === slipId);
                     return (
@@ -778,7 +872,15 @@ export default function DecisionScanner({
                         <td className="mono-num num-col">
                           <strong className="text-positive">{percent(pick.probability)}</strong>
                         </td>
-                        <td className="mono-num num-col">≤ {pick.fairOdds.toFixed(2)}</td>
+                        <td className="mono-num num-col">
+                          ≤ {pick.fairOdds.toFixed(2)}
+                          {realOdd !== null && (
+                            <small className={pick.bookEdge !== null && pick.bookEdge >= 0 ? "text-positive" : undefined}>
+                              Book @{realOdd.toFixed(2)}
+                              {pick.bookEdge !== null ? ` (${pick.bookEdge >= 0 ? "+" : ""}${(pick.bookEdge * 100).toFixed(1)} p.p.)` : ""}
+                            </small>
+                          )}
+                        </td>
                         <td className="mono-num num-col">
                           {pick.modelAgreement !== null ? percent(pick.modelAgreement) : "—"}
                         </td>
@@ -808,6 +910,7 @@ export default function DecisionScanner({
                                     market: `${pick.market} · ${pick.selection}`,
                                     selection: pick.selection,
                                     odds: realOdd,
+                                    probability: pick.probability,
                                   })
                                 }
                               >
@@ -856,16 +959,18 @@ export default function DecisionScanner({
                 Stake ¼-Kelly ajustado por calibração liga×mercado, lesões/lineup, steam de abertura→fecho e auto-settle.
               </p>
             </div>
-            <span className="status-text mono-num">{ruled.length} oportunidades</span>
+            <span className="status-text mono-num">{visibleRuled.length} oportunidades</span>
           </div>
-          {!ruled.length ? (
+          {!visibleRuled.length ? (
             <div className="empty-box">
-              {scan.blockedReason ??
-                (paused
-                  ? "Pausa disciplinar ativa."
-                  : tipsterMode
-                    ? "Nenhuma seleção ultrapassou qualidade v2 + regras do modo Tipster."
-                    : "Sem oportunidades +EV válidas nesta data.")}
+              {ruled.length > 0
+                ? "Nenhuma oportunidade +EV corresponde aos filtros aplicados."
+                : scan.blockedReason ??
+                  (paused
+                    ? "Pausa disciplinar ativa."
+                    : tipsterMode
+                      ? "Nenhuma seleção ultrapassou qualidade v2 + regras do modo Tipster."
+                      : "Sem oportunidades +EV válidas nesta data.")}
             </div>
           ) : (
             <div className="table-wrap">
@@ -885,7 +990,7 @@ export default function DecisionScanner({
                   </tr>
                 </thead>
                 <tbody>
-                  {ruled.map((item) => {
+                  {visibleRuled.map((item) => {
                     const rd = item.ruleDecision;
                     const canStake =
                       (item.grade === "A+" || item.grade === "A") &&
@@ -972,6 +1077,7 @@ export default function DecisionScanner({
                                     market: `${item.market} · ${item.selection}`,
                                     selection: item.selection,
                                     odds: item.odds,
+                                    probability: item.adjustedProbability,
                                   })
                                 }
                               >

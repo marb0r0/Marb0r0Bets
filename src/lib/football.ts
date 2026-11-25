@@ -1,5 +1,6 @@
 import { estimateHistoricalTeamStrength, type HistoricalMatchResult } from "./team-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
+import { timeoutSignal } from "./timeout-signal.ts";
 
 export type Phase = "pre" | "in" | "post";
 export type MarketOdds = { home: number; draw: number; away: number } | null;
@@ -382,19 +383,36 @@ export function calculateLiveForecast(
     else if(cornerGap<=-4){awayMultiplier*=1.04;liveFactors.push("Pressão de cantos fora");}
   }
 
+  const evMinute = (e: MatchTimelineEvent) => e.minuteNum ?? parseClockMinute(e.clock);
+
+  const redEventMinutes = timeline
+    ? timeline
+        .filter(e => e.type === "red-card")
+        .map(evMinute)
+        .filter((m): m is number => m !== null && Number.isFinite(m))
+    : [];
+  const latestRedMin = redEventMinutes.length ? Math.max(...redEventMinutes) : null;
+  const minSinceRed = latestRedMin !== null ? Math.max(0, minute - latestRedMin) : null;
+  // When observed live xG is already mature and the red card occurred >18' ago, xG pace already absorbed part of the 10v11 gap
+  const redDampening =
+    observed && minSinceRed !== null && minSinceRed > 18
+      ? Math.max(0.45, 1 - (minSinceRed - 18) / 55)
+      : 1;
+  const redDownMult = 1 - (1 - 0.74) * redDampening;
+  const redUpMult = 1 + (1.17 - 1) * redDampening;
+
   if(homeReds>awayReds){
     const diff=Math.min(2,homeReds-awayReds);
-    homeMultiplier*=Math.pow(0.74,diff);
-    awayMultiplier*=Math.pow(1.17,diff);
+    homeMultiplier*=Math.pow(redDownMult,diff);
+    awayMultiplier*=Math.pow(redUpMult,diff);
     liveFactors.push(`Expulsão casa (${homeReds})`);
   }else if(awayReds>homeReds){
     const diff=Math.min(2,awayReds-homeReds);
-    awayMultiplier*=Math.pow(0.74,diff);
-    homeMultiplier*=Math.pow(1.17,diff);
+    awayMultiplier*=Math.pow(redDownMult,diff);
+    homeMultiplier*=Math.pow(redUpMult,diff);
     liveFactors.push(`Expulsão fora (${awayReds})`);
   }
 
-  const evMinute = (e: MatchTimelineEvent) => e.minuteNum ?? parseClockMinute(e.clock);
   const goalDiff=currentHomeScore-currentAwayScore;
 
   // #16 Tactical substitution & fresh-legs pace factor (offensive push vs defensive lockdown)
@@ -463,12 +481,17 @@ export function calculateLiveForecast(
   }
 
   // #25 Stoppage / added minutes estimate from goals, subs, VAR & cards
-  const goalsCount=(timeline?.filter(e=>e.type==="goal").length)??(currentHomeScore+currentAwayScore);
+  const timelineGoals=timeline?.filter(e=>e.type==="goal").length??0;
+  const goalsCount=Math.max(currentHomeScore+currentAwayScore,timelineGoals);
   const subsCount=timeline?.filter(e=>e.type==="substitution").length??0;
   const varCount=timeline?.filter(e=>e.type==="var").length??0;
   const redCount=timeline?.filter(e=>e.type==="red-card").length??0;
   const halfRef=minute<=45?0:1;
   const addedMinutesEstimate=Math.min(12,Math.max(1,Math.round(1+goalsCount*0.5+subsCount*0.35+varCount*1.5+redCount*1.0+(halfRef?1:0))));
+  const stoppageUplift=minute>=75&&minute<90?Math.min(0.045,Math.max(0,addedMinutesEstimate-3)*0.0065):0;
+  if(stoppageUplift>=0.015){
+    liveFactors.push(`Descontos estimados (+${addedMinutesEstimate}')`);
+  }
 
   // #26 Momentum detector (corners + shots on target/total + recent 10-15 min delta)
   const shotsAll=shotsOnTargetPair??totalShotsPair;
@@ -556,8 +579,9 @@ export function calculateLiveForecast(
   const scoreReconciled=tlGoals===0||tlGoals===(currentHomeScore+currentAwayScore);
   if(!scoreReconciled)liveFactors.push("Marcador vs timeline em sincronização");
 
-  const baselineRemainingHomeXg=Math.max(0,match.homeXg*remaining);
-  const baselineRemainingAwayXg=Math.max(0,match.awayXg*remaining);
+  const effectiveRemaining=remaining+stoppageUplift;
+  const baselineRemainingHomeXg=Math.max(0,match.homeXg*effectiveRemaining);
+  const baselineRemainingAwayXg=Math.max(0,match.awayXg*effectiveRemaining);
   const remainingHomeXg=Math.max(0,baselineRemainingHomeXg*homeMultiplier);
   const remainingAwayXg=Math.max(0,baselineRemainingAwayXg*awayMultiplier);
   const future=scoreMatrix(remainingHomeXg,remainingAwayXg,-0.1,10);
@@ -900,7 +924,7 @@ function dateKey(offset:number){const parts=new Intl.DateTimeFormat("en-CA",{tim
 async function fetchOne(competition:Competition,date:string,history:HistoricalMatchResult[]):Promise<{matches:MatchView[];ok:boolean}>{
   try{
     const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${competition.id}/scoreboard?dates=${date}`;
-    const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(7000)});
+    const response=await fetch(url,{headers:{accept:"application/json"},signal:timeoutSignal(7000)});
     if(!response.ok)return {matches:[],ok:false};
     const payload=await response.json() as EspnScoreboard;
     return {matches:(payload.events??[]).map(e=>mapEvent(e,competition,history)).filter((m):m is MatchView=>Boolean(m)),ok:true};
@@ -1115,7 +1139,7 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
   const request=(async()=>{
     try{
       const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueId}/summary?event=${encodeURIComponent(eventId)}`;
-      const response=await fetch(url,{headers:{accept:"application/json"},signal:AbortSignal.timeout(7500)});
+      const response=await fetch(url,{headers:{accept:"application/json"},signal:timeoutSignal(7500)});
       if(!response.ok)throw new Error("ESPN summary unavailable");
       const payload=record(await response.json()),box=record(payload?.boxscore),teams=array(box?.teams).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
       const headerComp=record(array(record(payload?.header)?.competitions)[0]);

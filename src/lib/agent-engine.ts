@@ -22,6 +22,7 @@ import {
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import { buildFamilyReliabilityMap } from "./agent-family-stats.ts";
+import { timeoutSignal } from "./timeout-signal.ts";
 import {
   applyLearnedCalibration,
   loadAgentLearningState,
@@ -637,7 +638,7 @@ export async function loadMatchAgentContext(
     const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueId}/summary?event=${encodeURIComponent(eventId)}`;
     const response = await fetch(url, {
       headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(9000),
+      signal: timeoutSignal(9000),
     });
     if (!response.ok) return null;
     const raw = (await response.json()) as Record<string, any>;
@@ -2909,9 +2910,13 @@ export function runMatchAgents(
       backingFactors: [`Probabilidade 12: ${pct(p1 + p2)}`],
     });
 
-    // 2. Asian Handicaps (DNB 0.0)
+    // 2. Asian Handicaps (DNB 0.0 & +/- 1.0)
     const dnbHome = evoResult.diagnostics.asianHandicaps.find((a) => a.line === "Casa 0.0 (DNB)");
     const dnbAway = evoResult.diagnostics.asianHandicaps.find((a) => a.line === "Fora 0.0 (DNB)");
+    const ahHomeMinus1 = evoResult.diagnostics.asianHandicaps.find((a) => a.line === "Casa -1.0");
+    const ahHomePlus1 = evoResult.diagnostics.asianHandicaps.find((a) => a.line === "Casa +1.0");
+    const ahAwayMinus1 = evoResult.diagnostics.asianHandicaps.find((a) => a.line === "Fora -1.0");
+    const ahAwayPlus1 = evoResult.diagnostics.asianHandicaps.find((a) => a.line === "Fora +1.0");
     if (dnbHome) {
       pushCand({
         id: "pre-dnb-home",
@@ -2944,6 +2949,74 @@ export function runMatchAgents(
         evidenceBonus: (steamSupportSide("away") ? 4 : 0) + (evoResult.diagnostics.elo?.eligible && evoResult.diagnostics.elo.eloDiff <= -70 ? 4 : 0),
         thesis: `No cenário DNB (empate anulado), ${match.away} lidera com ${pct(dnbAway.effectiveProb)} de probabilidade.`,
         backingFactors: [`DNB Fora ${pct(dnbAway.effectiveProb)}`, `xG ${adjH.toFixed(2)}–${adjA.toFixed(2)}`],
+      });
+    }
+    if (ahHomeMinus1 && ahHomeMinus1.effectiveProb >= 0.48) {
+      pushCand({
+        id: "pre-ah-home-m1",
+        market: "Casa -1.0 (AH)",
+        selection: `${match.home} vence por 2+ (1 golo devolve)`,
+        category: "Handicap asiático",
+        probability: ahHomeMinus1.effectiveProb,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "ah-home-m1",
+        conflictKey: "side-outcome",
+        specificity: 12,
+        evidenceBonus: (adjH - adjA >= 1.1 ? 5 : 0) + (steamSupportSide("home") ? 3 : 0),
+        thesis: `Diferencial ofensivo (${adjH.toFixed(2)} vs ${adjA.toFixed(2)} xG) projeta triunfo confortável com proteção de reembolso na margem mínima.`,
+        backingFactors: [`AH -1.0 efetivo ${pct(ahHomeMinus1.effectiveProb)}`, `Justa @${ahHomeMinus1.fairOdds.toFixed(2)}`],
+      });
+    }
+    if (ahHomePlus1 && ahHomePlus1.effectiveProb >= 0.56 && ahHomePlus1.effectiveProb <= 0.86) {
+      pushCand({
+        id: "pre-ah-home-p1",
+        market: "Casa +1.0 (AH)",
+        selection: `${match.home} +1.0 (derrota por 1 devolve)`,
+        category: "Handicap asiático",
+        probability: ahHomePlus1.effectiveProb,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "ah-home-p1",
+        conflictKey: "side-outcome",
+        specificity: 9,
+        evidenceBonus: p1 + pX >= 0.65 ? 3 : 0,
+        thesis: `Proteção asiática Casa +1.0 oferece margem defensiva sólida (${pct(ahHomePlus1.effectiveProb)} efetiva).`,
+        backingFactors: [`AH +1.0 efetivo ${pct(ahHomePlus1.effectiveProb)}`, `Justa @${ahHomePlus1.fairOdds.toFixed(2)}`],
+      });
+    }
+    if (ahAwayMinus1 && ahAwayMinus1.effectiveProb >= 0.48) {
+      pushCand({
+        id: "pre-ah-away-m1",
+        market: "Fora -1.0 (AH)",
+        selection: `${match.away} vence por 2+ (1 golo devolve)`,
+        category: "Handicap asiático",
+        probability: ahAwayMinus1.effectiveProb,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "ah-away-m1",
+        conflictKey: "side-outcome",
+        specificity: 12,
+        evidenceBonus: (adjA - adjH >= 1.0 ? 5 : 0) + (steamSupportSide("away") ? 3 : 0),
+        thesis: `Superioridade visitante (${adjA.toFixed(2)} vs ${adjH.toFixed(2)} xG) projeta margem de 2+ golos com reembolso na vitória pela mínima.`,
+        backingFactors: [`AH Fora -1.0 efetivo ${pct(ahAwayMinus1.effectiveProb)}`, `Justa @${ahAwayMinus1.fairOdds.toFixed(2)}`],
+      });
+    }
+    if (ahAwayPlus1 && ahAwayPlus1.effectiveProb >= 0.56 && ahAwayPlus1.effectiveProb <= 0.86) {
+      pushCand({
+        id: "pre-ah-away-p1",
+        market: "Fora +1.0 (AH)",
+        selection: `${match.away} +1.0 (derrota por 1 devolve)`,
+        category: "Handicap asiático",
+        probability: ahAwayPlus1.effectiveProb,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "ah-away-p1",
+        conflictKey: "side-outcome",
+        specificity: 9,
+        evidenceBonus: pX + p2 >= 0.65 ? 3 : 0,
+        thesis: `Proteção asiática Fora +1.0 oferece margem defensiva sólida (${pct(ahAwayPlus1.effectiveProb)} efetiva).`,
+        backingFactors: [`AH Fora +1.0 efetivo ${pct(ahAwayPlus1.effectiveProb)}`, `Justa @${ahAwayPlus1.fairOdds.toFixed(2)}`],
       });
     }
 
@@ -2986,6 +3059,15 @@ export function runMatchAgents(
       });
     }
 
+    const h2hGoalsBias =
+      evoResult.diagnostics.h2h.total >= 3 && evoResult.diagnostics.h2h.avgGoals !== null
+        ? evoResult.diagnostics.h2h.avgGoals >= 3.0
+          ? 1
+          : evoResult.diagnostics.h2h.avgGoals <= 1.9
+            ? -1
+            : 0
+        : 0;
+
     for (const tCfg of [
       { name: "Over 1,5", sel: "Mais de 1,5 golos", conflict: "total-1.5", spec: 8 },
       { name: "Over 2,5", sel: "Mais de 2,5 golos", conflict: "total-2.5", spec: 11 },
@@ -3007,8 +3089,8 @@ export function runMatchAgents(
         conflictKey: tCfg.conflict,
         specificity: tCfg.spec,
         evidenceBonus: isOver
-          ? adjTotal >= 2.85 && wMult >= 0.97 ? 4 : wMult < 0.93 ? -5 : 0
-          : adjTotal <= 2.15 || wMult < 0.94 ? 4 : 0,
+          ? (adjTotal >= 2.85 && wMult >= 0.97 ? 4 : wMult < 0.93 ? -5 : 0) + (h2hGoalsBias > 0 ? 2 : 0)
+          : (adjTotal <= 2.15 || wMult < 0.94 ? 4 : 0) + (h2hGoalsBias < 0 ? 2 : 0),
         thesis: isOver
           ? `Cadência ofensiva (${adjTotal.toFixed(2)} xG total ajustado) sustenta ${tCfg.name}.`
           : `Estrutura defensiva e teto de golos (${adjTotal.toFixed(2)} xG) apoiam ${tCfg.name}.`,
@@ -3032,7 +3114,7 @@ export function runMatchAgents(
         eqKey: "btts-yes",
         conflictKey: "btts",
         specificity: 11,
-        evidenceBonus: adjH >= 1.15 && adjA >= 1.05 ? 5 : 0,
+        evidenceBonus: (adjH >= 1.15 && adjA >= 1.05 ? 5 : 0) + (h2hGoalsBias > 0 ? 2 : 0),
         thesis: `Ambas com produção relevante (${adjH.toFixed(2)} vs ${adjA.toFixed(2)} xG) favorecem golos nas duas balizas.`,
         backingFactors: [`xG ${adjH.toFixed(2)}–${adjA.toFixed(2)}`, `Prob. BTTS ${pct(pBttsYes)}`],
       });
@@ -3058,6 +3140,7 @@ export function runMatchAgents(
     const pHomeOver05 = adjMap.get("Casa over 0,5");
     const pHomeOver15 = adjMap.get("Casa over 1,5");
     const pAwayOver05 = adjMap.get("Fora over 0,5");
+    const pAwayOver15 = adjMap.get("Fora over 1,5");
     const pHomeCs = adjMap.get("Casa sem sofrer");
     const pAwayCs = adjMap.get("Fora sem sofrer");
 
@@ -3107,6 +3190,22 @@ export function runMatchAgents(
         specificity: 8,
         thesis: `${match.away} com produção (${adjA.toFixed(2)} xG) sólida para marcar fora de casa.`,
         backingFactors: [`xG fora ${adjA.toFixed(2)}`, `Prob. ${pct(pAwayOver05)}`],
+      });
+    }
+    if (pAwayOver15 !== undefined && adjA >= 1.45) {
+      pushCand({
+        id: "pre-away-o15",
+        market: "Fora over 1,5",
+        selection: `${match.away} marca 2+ golos`,
+        category: "Golos por equipa",
+        probability: pAwayOver15,
+        bookOdds: null,
+        marketImpliedProbability: null,
+        eqKey: "away-2plus",
+        conflictKey: "away-goals-cap",
+        specificity: 10,
+        thesis: `Visitante com forte produção (${adjA.toFixed(2)} xG) sustenta 2 ou mais golos.`,
+        backingFactors: [`xG fora ${adjA.toFixed(2)}`, `Prob. ${pct(pAwayOver15)}`],
       });
     }
     if (pHomeCs !== undefined && pHomeCs >= 0.44) {
@@ -3190,6 +3289,7 @@ export function runMatchAgents(
       ...(ouEvaluation ? [`Linha ESPN ${ouEvaluation.line}: O ${ouEvaluation.overOdds.toFixed(2)} / U ${ouEvaluation.underOdds.toFixed(2)}`] : []),
       ...(evoResult.diagnostics.lineupRecalc.status === "executed" ? ["Onzes iniciais integrados"] : []),
       ...(evoResult.diagnostics.elo?.eligible ? [`Elo ${evoResult.diagnostics.elo.homeElo} vs ${evoResult.diagnostics.elo.awayElo}`] : []),
+      ...(restHomeUnder72 && !restAwayUnder72 ? [`Fadiga <72h em ${match.home}`] : restAwayUnder72 && !restHomeUnder72 ? [`Fadiga <72h em ${match.away}`] : []),
       ...(evoResult.diagnostics.weather.totalGoalsMultiplier < 1 ? ["Clima adverso ajustado"] : []),
     ].slice(0, 5);
 
@@ -4368,6 +4468,7 @@ export function runLiveMatchAgents(
               (paceRatio >= 1.15 ? 7 : paceRatio <= 0.85 ? -6 : 1) +
               (recentMom?.paceShift === "acelerou" ? 4 : recentMom?.paceShift === "travou" ? -4 : 0) +
               (goalsNeeded === 1 && liveTotalRem >= 0.85 ? 5 : 0) +
+              (min >= 72 && (fc.addedMinutesEstimate ?? 0) >= 7 ? 3 : 0) +
               (redHome || redAway ? 3 : 0),
             thesis: `Com ${h}–${a} aos ${min}', faltam ${goalsNeeded} golo(s) num jogo em ritmo ${paceLabel.toLowerCase()} (${liveTotalRem.toFixed(2)} xG restante).`,
             backingFactors: [`Ritmo ×${paceRatio.toFixed(2)}`, `xG rest. total ${liveTotalRem.toFixed(2)}`, xgRatioText],

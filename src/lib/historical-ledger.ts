@@ -112,7 +112,17 @@ export function loadHistoricalResults(storage: KeyValueStorage): StoredHistorica
 
 export function saveHistoricalResults(storage: KeyValueStorage, values: unknown): StoredHistoricalResult[] {
   const normalized = normalizeHistoricalResults(values);
-  storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(normalized.results));
+  try {
+    storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(normalized.results));
+  } catch {
+    try {
+      const trimmed = normalized.results.slice(-Math.min(normalized.results.length, 3000));
+      storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(trimmed));
+      return trimmed;
+    } catch {
+      // Ignore storage quota / private mode restrictions
+    }
+  }
   return normalized.results;
 }
 
@@ -147,7 +157,17 @@ export function mergeHistoricalResults(
     const overflow = merged.length - MAX_HISTORICAL_RESULTS;
     merged.splice(0, overflow);
   }
-  storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(merged));
+  try {
+    storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(merged));
+  } catch {
+    try {
+      const trimmed = merged.slice(-Math.min(merged.length, 3000));
+      storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(trimmed));
+      return { imported, duplicates, invalid: normalized.invalid, total: trimmed.length };
+    } catch {
+      // Ignore storage quota / private mode restrictions
+    }
+  }
   return { imported, duplicates, invalid: normalized.invalid, total: merged.length };
 }
 

@@ -6,14 +6,14 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      registerType: "autoUpdate",
+      registerType: "prompt",
       includeAssets: ["icon.svg", "apple-touch-icon.png", "pwa-192x192.png", "pwa-512x512.png"],
       manifest: {
         id: "/",
         name: "Marb0r0Bets — Sports Intelligence",
         short_name: "Marb0r0Bets",
         description:
-          "Plataforma de inteligência desportiva com modelos Dixon-Coles, conselho de 12 agentes e auditoria de banca.",
+          "Plataforma de inteligência desportiva com modelos Dixon-Coles, conselho de agentes e auditoria de banca.",
         theme_color: "#090e0c",
         background_color: "#0a100d",
         display: "standalone",
@@ -42,8 +42,9 @@ export default defineConfig({
       },
       workbox: {
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        globPatterns: ["**/*.{js,css,html,ico,png,svg,woff,woff2}"],
-        navigateFallbackDenylist: [/^\/api\//, /^\/health$/],
+        globPatterns: ["**/*.{js,css,ico,png,svg,woff,woff2}"],
+        navigateFallback: null,
+        cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -72,11 +73,14 @@ export default defineConfig({
         ],
       },
       devOptions: {
-        enabled: true,
-        type: "module",
+        enabled: false,
       },
     }),
   ],
+  build: {
+    target: ["es2020", "safari14"],
+    cssTarget: ["chrome90", "safari14"],
+  },
   server: {
     host: "0.0.0.0",
     port: 3000,

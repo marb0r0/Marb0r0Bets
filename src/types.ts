@@ -17,6 +17,8 @@ export type SlipPick = {
   market: string;
   selection: string;
   odds: number;
+  probability?: number;
+  sport?: string;
 };
 
 export type ForecastRecord = {

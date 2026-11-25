@@ -1,4 +1,5 @@
 import { historicalResultId, loadHistoricalResults, mergeHistoricalResults, type HistoricalImportReport, type KeyValueStorage } from "./historical-ledger.ts";
+import { timeoutSignal } from "./timeout-signal.ts";
 
 type ScoreboardCompetitor = {
   homeAway?: string;
@@ -102,7 +103,7 @@ export async function syncEspnHistoricalResults(
       const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${day.replace(/-/g, "")}`;
       const response = await fetcher(url, {
         headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(10000)
+        signal: timeoutSignal(10000)
       });
       if (!response.ok) { failedDays.push(day); continue; }
       const payload = await response.json() as ScoreboardPayload;
@@ -210,7 +211,7 @@ export async function syncEspnHistoricalMatchStatistics(
       const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${day.replace(/-/g, "")}`;
       const response = await fetcher(url, {
         headers: { accept: "application/json" },
-        signal: AbortSignal.timeout(10000)
+        signal: timeoutSignal(10000)
       });
       if (!response.ok) { failedDays.push(day); continue; }
       payload = await response.json() as ScoreboardPayload;
@@ -230,7 +231,7 @@ export async function syncEspnHistoricalMatchStatistics(
         const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/summary?event=${encodeURIComponent(eventId)}`;
         const response = await fetcher(url, {
           headers: { accept: "application/json" },
-          signal: AbortSignal.timeout(10000)
+          signal: timeoutSignal(10000)
         });
         if (!response.ok) { failedEvents.push(eventId); continue; }
         const summary = await response.json() as SummaryPayload;

@@ -365,6 +365,8 @@ export type HighAccuracyCorePick = {
   tier: "Elite ≥80%" | "Alta ≥74%";
   probability: number;
   fairOdds: number;
+  bookOdds: number | null;
+  bookEdge: number | null;
   modelAgreement: number | null;
   historicalMatches: number;
   leagueMarketHitRate: number | null;
@@ -512,6 +514,9 @@ export function buildHighAccuracyCorePicks(
     const marketMap = new Map(match.markets.map((x) => [x.name, x.probability]));
     const sampleShrink = clamp01(match.historicalMatches / 40);
     const matchPicks: HighAccuracyCorePick[] = [];
+    const weatherAdverse = Boolean(ctx?.weather?.isRainOrWind);
+    const homeInj = ctx?.availability?.homeInjuries ?? 0;
+    const awayInj = ctx?.availability?.awayInjuries ?? 0;
 
     for (const mktName of CORE_MARKETS) {
       if (degradedSet.has(`${match.league}::${mktName}`)) {
@@ -613,7 +618,60 @@ export function buildHighAccuracyCorePicks(
                       : mktName;
       }
 
-      if (prob === null || !Number.isFinite(prob) || prob < minProbability) continue;
+      if (prob === null || !Number.isFinite(prob)) continue;
+
+      // Apply weather & availability context modifiers when ESPN summary is loaded
+      let contextScoreAdj = 0;
+      if (weatherAdverse) {
+        if (
+          mktName === "Over 1,5" ||
+          mktName === "Over 2,5" ||
+          mktName === "BTTS — Sim" ||
+          mktName === "Casa over 0,5" ||
+          mktName === "Fora over 0,5"
+        ) {
+          prob *= 0.975;
+          contextScoreAdj -= 3;
+          cautions.push("Clima adverso (chuva/vento) pode travar produção de golos.");
+        } else if (mktName === "Under 3,5") {
+          prob = Math.min(0.95, prob + 0.008);
+          contextScoreAdj += 2;
+          rationale.push("Clima adverso favorece contenção de golos.");
+        }
+      }
+
+      const isHomeFavorableMkt =
+        mktName === "1" ||
+        mktName === "1X" ||
+        mktName === "Casa +1 (incl. empate)" ||
+        mktName === "Casa over 0,5" ||
+        mktName === "Casa sem sofrer";
+      const isAwayFavorableMkt =
+        mktName === "2" ||
+        mktName === "X2" ||
+        mktName === "Fora +1 (incl. empate)" ||
+        mktName === "Fora over 0,5" ||
+        mktName === "Fora sem sofrer";
+
+      if (ctx?.availability) {
+        if (isHomeFavorableMkt && homeInj >= awayInj + 2) {
+          prob *= 0.97;
+          contextScoreAdj -= 3;
+          cautions.push(`Baixas relevantes em ${match.home} (${homeInj} vs ${awayInj}) — confirmar onze.`);
+        } else if (isHomeFavorableMkt && awayInj >= homeInj + 2) {
+          contextScoreAdj += 3;
+          rationale.push(`Vantagem de disponibilidade: ${match.away} com ${awayInj} baixas.`);
+        } else if (isAwayFavorableMkt && awayInj >= homeInj + 2) {
+          prob *= 0.97;
+          contextScoreAdj -= 3;
+          cautions.push(`Baixas relevantes em ${match.away} (${awayInj} vs ${homeInj}) — confirmar onze.`);
+        } else if (isAwayFavorableMkt && homeInj >= awayInj + 2) {
+          contextScoreAdj += 3;
+          rationale.push(`Vantagem de disponibilidade: ${match.home} com ${homeInj} baixas.`);
+        }
+      }
+
+      if (prob < minProbability) continue;
 
       // Require non-negative consensus/agreement check for straight 1/2/1X/X2 when odds exist
       if (
@@ -642,6 +700,44 @@ export function buildHighAccuracyCorePicks(
         continue;
       }
 
+      // Resolve real bookmaker odds & fair edge from match.odds (1X2) or ESPN lineMovement (O/U)
+      let bookOdds: number | null = null;
+      let bookEdge: number | null = null;
+      if (mktName === "1" && match.odds?.home && match.odds.home > 1.01) {
+        bookOdds = match.odds.home;
+        const fairSide = fairMarket?.home ?? 1 / bookOdds;
+        bookEdge = Number((prob - fairSide).toFixed(4));
+      } else if (mktName === "2" && match.odds?.away && match.odds.away > 1.01) {
+        bookOdds = match.odds.away;
+        const fairSide = fairMarket?.away ?? 1 / bookOdds;
+        bookEdge = Number((prob - fairSide).toFixed(4));
+      } else if (ctx?.lineMovement && ctx.lineMovement.overUnderLine !== null) {
+        const lm = ctx.lineMovement;
+        const ouLine: number = lm.overUnderLine!;
+        const hasValidOver = Boolean(lm.overOdds && lm.overOdds > 1.01);
+        const hasValidUnder = Boolean(lm.underOdds && lm.underOdds > 1.01);
+        if (mktName === "Over 1,5" && Math.abs(ouLine - 1.5) < 0.05 && hasValidOver) {
+          bookOdds = lm.overOdds!;
+        } else if (mktName === "Over 2,5" && Math.abs(ouLine - 2.5) < 0.05 && hasValidOver) {
+          bookOdds = lm.overOdds!;
+        } else if (mktName === "Under 3,5" && Math.abs(ouLine - 3.5) < 0.05 && hasValidUnder) {
+          bookOdds = lm.underOdds!;
+        }
+        if (bookOdds !== null) {
+          let implied = 1 / bookOdds;
+          if (hasValidOver && hasValidUnder) {
+            const invSum = 1 / lm.overOdds! + 1 / lm.underOdds!;
+            if (invSum >= 0.98 && invSum <= 1.2) {
+              implied = (1 / bookOdds) / invSum;
+            }
+          }
+          bookEdge = Number((prob - implied).toFixed(4));
+          if (bookEdge >= 0.025) {
+            rationale.push(`Odd ESPN O/U @${bookOdds.toFixed(2)} (+${(bookEdge * 100).toFixed(1)} p.p. vs justa).`);
+          }
+        }
+      }
+
       rationale.unshift(
         `Força histórica Dixon–Coles (${match.historicalMatches} jogos na liga · xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}).`
       );
@@ -652,6 +748,7 @@ export function buildHighAccuracyCorePicks(
       const agreement = match.consensus?.marketAgreement ?? null;
       const wilsonBoost = leagueMarketWilson !== null ? leagueMarketWilson * 8 : 4;
       const steamAdj = steamStatus === "favor" ? 5 : steamStatus === "contra" ? -10 : 0;
+      const evBoost = bookEdge !== null && bookEdge >= 0.025 ? 3 : 0;
       const confidenceScore = Math.max(
         0,
         Math.min(
@@ -661,7 +758,9 @@ export function buildHighAccuracyCorePicks(
               (agreement ?? 0.8) * 16 +
               (Math.min(60, match.historicalMatches) / 60) * 12 +
               wilsonBoost +
-              steamAdj
+              steamAdj +
+              contextScoreAdj +
+              evBoost
           )
         )
       );
@@ -677,6 +776,8 @@ export function buildHighAccuracyCorePicks(
         tier: prob >= 0.8 ? "Elite ≥80%" : "Alta ≥74%",
         probability: Number(prob.toFixed(4)),
         fairOdds: Number((1 / Math.max(0.05, prob)).toFixed(2)),
+        bookOdds: bookOdds !== null ? Number(bookOdds.toFixed(2)) : null,
+        bookEdge,
         modelAgreement: agreement,
         historicalMatches: match.historicalMatches,
         leagueMarketHitRate,

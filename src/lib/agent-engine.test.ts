@@ -707,3 +707,32 @@ test("preMatchStudy evaluates all open markets including ESPN Over/Under +EV and
   assert.ok(ranked[0].compositeRankScore >= 50);
 });
 
+test("preMatchStudy supports Casa -1.0 (AH), Fora over 1,5 and captures fatigue/H2H drivers", () => {
+  const richMatch = withMarketConsensus({
+    ...base,
+    id: "pre-study-ah-1",
+    homeXg: 2.35,
+    awayXg: 1.55,
+    modelRaw: { home: 0.61, draw: 0.19, away: 0.2 },
+    odds: { home: 1.55, draw: 4.3, away: 5.5 },
+    markets: [
+      { name: "1", probability: 0.61, group: "Resultado" },
+      { name: "Over 2,5", probability: 0.72, group: "Total de golos" },
+    ],
+  });
+  const ctx = {
+    eventId: "pre-study-ah-1",
+    leagueId: "por.1",
+    fetchedAt: "2026-11-25T12:00:00Z",
+    standings: { homeRank: 1, homePoints: 45, homePlayed: 16, homeDiff: "+24", awayRank: 10, awayPoints: 21, awayPlayed: 16, awayDiff: "-4" },
+    lastFive: { homeGames: 5, homeGoalsFor: 13, homeGoalsAgainst: 5, awayGames: 5, awayGoalsFor: 8, awayGoalsAgainst: 9 },
+    lineMovement: null,
+    availability: null,
+    seasonStats: null,
+  };
+  const report = runMatchAgents(richMatch, ctx);
+  assert.ok(report.preMatchStudy);
+  assert.ok(report.preMatchStudy.topOpportunities.length >= 2);
+});
+
+

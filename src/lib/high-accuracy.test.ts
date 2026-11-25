@@ -236,3 +236,51 @@ test("buildHighAccuracyCorePicks extracts ≥74% historical-strength picks and e
   assert.equal(dcPick.leagueMarketHitRate, 0.9);
   assert.ok(dcPick.leagueMarketWilson !== null && dcPick.leagueMarketWilson > 0.65);
 });
+
+test("buildHighAccuracyCorePicks matches ESPN O/U bookOdds and applies weather/injury context guards", () => {
+  const result = buildHighAccuracyCorePicks([baseMatch], {
+    now: Date.parse("2026-01-01T00:00:00Z"),
+    maxPerMatch: 4,
+    agentContexts: {
+      "m-101": {
+        eventId: "m-101",
+        leagueId: "por.1",
+        fetchedAt: "2026-01-01T00:00:00Z",
+        standings: null,
+        lastFive: null,
+        lineMovement: {
+          provider: "ESPN",
+          openHomeOdds: null,
+          closeHomeOdds: null,
+          openDrawOdds: null,
+          closeDrawOdds: null,
+          openAwayOdds: null,
+          closeAwayOdds: null,
+          overUnderLine: 1.5,
+          overOdds: 1.32,
+          underOdds: 3.4,
+        },
+        availability: {
+          homeRosterCount: 20,
+          awayRosterCount: 18,
+          homeInjuries: 0,
+          awayInjuries: 3,
+          injuryNames: [],
+        },
+        weather: {
+          displayValue: "Rain",
+          temperature: "11C",
+          isRainOrWind: true,
+        },
+        seasonStats: null,
+      },
+    },
+  });
+
+  const over15 = result.picks.find((p) => p.market === "Over 1,5");
+  assert.ok(over15);
+  assert.equal(over15.bookOdds, 1.32);
+  assert.ok(over15.bookEdge !== null && over15.bookEdge > 0);
+  assert.ok(over15.cautions.some((c) => /Clima adverso/i.test(c)));
+});
+

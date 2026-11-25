@@ -52,29 +52,38 @@ function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
       const p = picks[i];
       const m = matchById.get(p.matchId);
       const side = extractSideKey(p);
-      if (!m || !side) {
-        allProbsKnown = false;
-        continue;
-      }
-      const rawProb =
-        side === "1" ? m.modelRaw.home : side === "X" ? m.modelRaw.draw : m.modelRaw.away;
-      const calProb =
-        typeof window !== "undefined"
-          ? calibrateProbability(window.localStorage, m.league, side, rawProb).probability
-          : rawProb;
-      jointProb *= calProb;
-      if (i === 0) {
-        firstMatch = m;
-        firstSide = side;
-        firstProb = calProb;
-        const fairProb =
-          m.consensus?.fairMarket &&
-          (side === "1"
+      let resolvedProb: number | null = null;
+      let fairProb: number | null = null;
+
+      if (m && side) {
+        const rawProb =
+          side === "1" ? m.modelRaw.home : side === "X" ? m.modelRaw.draw : m.modelRaw.away;
+        resolvedProb =
+          typeof window !== "undefined"
+            ? calibrateProbability(window.localStorage, m.league, side, rawProb).probability
+            : rawProb;
+        fairProb = m.consensus?.fairMarket
+          ? side === "1"
             ? m.consensus.fairMarket.home
             : side === "X"
               ? m.consensus.fairMarket.draw
-              : m.consensus.fairMarket.away);
-        firstEdge = fairProb != null ? calProb - fairProb : calProb - 1 / p.odds;
+              : m.consensus.fairMarket.away
+          : null;
+      } else if (typeof p.probability === "number" && Number.isFinite(p.probability) && p.probability > 0.01 && p.probability < 0.99) {
+        resolvedProb = p.probability;
+      }
+
+      if (resolvedProb === null) {
+        allProbsKnown = false;
+        continue;
+      }
+
+      jointProb *= resolvedProb;
+      if (i === 0) {
+        firstMatch = m ?? null;
+        firstSide = side;
+        firstProb = resolvedProb;
+        firstEdge = fairProb != null ? resolvedProb - fairProb : resolvedProb - 1 / p.odds;
       }
     }
 
@@ -96,6 +105,8 @@ function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
           typeof window !== "undefined"
             ? calibrateProbability(window.localStorage, m.league, side, raw).probability
             : raw;
+      } else if (typeof p.probability === "number" && Number.isFinite(p.probability) && p.probability > 0.01 && p.probability < 0.99) {
+        prob = p.probability;
       }
       const legKelly = computeStakePct(prob, p.odds, TIPSTER_STRICT, 1);
       return {
@@ -152,8 +163,8 @@ function registerSlipSelection(
   if (picks.length === 1) {
     const pick = picks[0];
     const m = stats.firstMatch;
-    const side = stats.firstSide ?? extractSideKey(pick) ?? "1";
-    const prob = stats.firstProb ?? Math.min(0.95, Math.max(0.05, 1 / pick.odds));
+    const marketCode = stats.firstSide ?? extractSideKey(pick) ?? pick.market;
+    const prob = stats.firstProb ?? pick.probability ?? Math.min(0.95, Math.max(0.05, 1 / pick.odds));
     const edge = stats.firstEdge ?? prob - 1 / pick.odds;
     const ev = prob * pick.odds - 1;
     const stakePct = Math.max(0.002, Math.min(TIPSTER_STRICT.maxStakePct, stake / exposure.bankroll));
@@ -166,13 +177,13 @@ function registerSlipSelection(
       historicalMatches: m?.historicalMatches ?? 0,
       modelBasis: m?.modelSource,
     });
-    const tipId = `tip:${pick.matchId}:${side}`;
+    const tipId = `tip:${pick.matchId}:${marketCode}`;
     addTipEntry(window.localStorage, {
       id: tipId,
       matchId: pick.matchId,
       match: pick.match,
       league: pick.league,
-      market: side,
+      market: marketCode,
       selection: pick.selection,
       grade: graded.grade,
       probability: prob,
@@ -189,7 +200,7 @@ function registerSlipSelection(
       tipId,
       matchId: pick.matchId,
       match: pick.match,
-      market: side,
+      market: marketCode,
       selection: pick.selection,
       odds: pick.odds,
       stakePct,
@@ -293,7 +304,7 @@ export function BetSlipPanel({
           <span className="eyebrow">Simulação + Registo Auditável</span>
           <h2>Boletim e Gestão ¼-Kelly</h2>
           <p>
-            Seleciona odds 1X2 nos jogos, calcula o retorno com dimensionamento ¼-Kelly e regista diretamente na banca e histórico.
+            Seleciona odds nos jogos (1X2, Over/Under ESPN ou outras modalidades), calcula o retorno ¼-Kelly e regista diretamente na banca e histórico.
           </p>
         </div>
         <span className="status-text">{picks.length} seleções</span>
@@ -548,13 +559,12 @@ export function BetSlipDrawer({
         {picks.length > 0 && (
           <div className="slip-drawer-foot">
             <div className="field-col">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div className="clean-card-head">
                 <label htmlFor="drawer-stake">Stake (€)</label>
                 {stats.suggestedEuro > 0 && (
                   <button
                     type="button"
-                    className="link-btn"
-                    style={{ fontSize: 12 }}
+                    className="link-btn compact-link-btn"
                     onClick={() => setStake(stats.suggestedEuro)}
                   >
                     ¼-Kelly: {euro.format(stats.suggestedEuro)}

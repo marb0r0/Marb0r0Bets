@@ -8,6 +8,7 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Ticket,
   Trophy,
 } from "lucide-react";
 import {
@@ -23,7 +24,7 @@ import {
   type MultiSportStandings,
   type OtherSport,
 } from "../lib/multi-sport";
-import { pct } from "../types";
+import { pct, type SlipPick } from "../types";
 import { pushStateToServer } from "../lib/server-sync";
 import {
   appendMultiSportForecast,
@@ -52,13 +53,22 @@ const SPORT_LABELS: Array<{ id: SportFilter; label: string }> = [
   { id: "cs2", label: "CS2" },
 ];
 
-export default function SportsHub({ dateOffset }: { dateOffset: number }) {
+export default function SportsHub({
+  dateOffset,
+  slip = [],
+  togglePick,
+}: {
+  dateOffset: number;
+  slip?: SlipPick[];
+  togglePick?: (pick: SlipPick) => void;
+}) {
   const [board, setBoard] = useState<MultiSportBoard | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<SportsTab>("events");
   const [sportFilter, setSportFilter] = useState<SportFilter>("all");
   const [phaseFilter, setPhaseFilter] = useState<PhaseFilter>("all");
+  const [sortBy, setSortBy] = useState<"score" | "kickoff" | "live">("score");
   const [onlyAnalyzed, setOnlyAnalyzed] = useState(false);
   const [search, setSearch] = useState("");
   const [ledgerSummary, setLedgerSummary] = useState<MultiSportLedgerSummary[]>([]);
@@ -289,25 +299,44 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
 
   const query = search.trim().toLowerCase();
 
-  const events = useMemo(
-    () =>
-      enrichedEvents.filter((event) => {
-        if (sportFilter !== "all" && event.sport !== sportFilter) return false;
-        if (phaseFilter !== "all" && event.phase !== phaseFilter) return false;
-        if (onlyAnalyzed && !event.odds && !event.analysis?.modelProbHome)
-          return false;
-        if (
-          query &&
-          !`${event.home} ${event.away} ${event.competition}`
-            .toLowerCase()
-            .includes(query)
-        ) {
-          return false;
-        }
-        return true;
-      }),
-    [enrichedEvents, sportFilter, phaseFilter, onlyAnalyzed, query]
-  );
+  const events = useMemo(() => {
+    const filtered = enrichedEvents.filter((event) => {
+      if (sportFilter !== "all" && event.sport !== sportFilter) return false;
+      if (phaseFilter !== "all" && event.phase !== phaseFilter) return false;
+      if (onlyAnalyzed && !event.odds && !event.analysis?.modelProbHome)
+        return false;
+      if (
+        query &&
+        !`${event.home} ${event.away} ${event.competition}`
+          .toLowerCase()
+          .includes(query)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      if (sortBy === "live") {
+        const rank = (p: MultiSportEvent["phase"]) => (p === "in" ? 0 : p === "pre" ? 1 : 2);
+        const diff = rank(a.phase) - rank(b.phase);
+        if (diff !== 0) return diff;
+      }
+      if (sortBy === "score") {
+        const sA =
+          a.analysis?.liveStudy?.bestPick?.score ??
+          a.analysis?.preMatchStudy?.bestPick?.studyScore ??
+          a.analysis?.reliabilityScore ??
+          0;
+        const sB =
+          b.analysis?.liveStudy?.bestPick?.score ??
+          b.analysis?.preMatchStudy?.bestPick?.studyScore ??
+          b.analysis?.reliabilityScore ??
+          0;
+        if (sB !== sA) return sB - sA;
+      }
+      return Date.parse(a.start) - Date.parse(b.start);
+    });
+  }, [enrichedEvents, sportFilter, phaseFilter, onlyAnalyzed, query, sortBy]);
 
   const topSpotlights = useMemo(() => {
     return enrichedEvents
@@ -394,7 +423,7 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
         </div>
       </div>
 
-      <div className="kpi-grid" style={{ marginBottom: 18 }}>
+      <div className="kpi-grid mb-md">
         <div className="kpi-card">
           <div className="kpi-head">
             <span>Eventos nesta data</span>
@@ -426,43 +455,84 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
       </div>
 
       {topSpotlights.length > 0 && (
-        <div className="details-block" style={{ marginBottom: 18 }}>
-          <div className="card-head-row" style={{ marginBottom: 8 }}>
+        <div className="details-block mb-md">
+          <div className="card-head-row mb-sm">
             <strong>
-              <Sparkles size={14} style={{ verticalAlign: "middle" }} /> Mestres Multidesportivos · Destaques (em validação)
+              <Sparkles size={14} className="inline-icon" /> Mestres Multidesportivos · Destaques (em validação)
             </strong>
             <span className="muted-label">Exploração pré-jogo e ao vivo</span>
           </div>
           <div className="highlights-grid">
-            {topSpotlights.map((item) => (
-              <div className="clean-card" key={`ms-spot-${item.ev.id}`}>
-                <div className="clean-card-head">
-                  <span className="muted-inline">
-                    {item.ev.competition} · {item.isLive ? "Ao vivo" : labelDate(item.ev.start)}
-                  </span>
-                  <span className="mono-num text-positive">
-                    Índice {Math.min(99, item.score)}
-                  </span>
+            {topSpotlights.map((item) => {
+              const canPickHome = Boolean(
+                togglePick && item.ev.phase !== "post" && item.ev.odds?.homeOdds
+              );
+              const canPickAway = Boolean(
+                togglePick && item.ev.phase !== "post" && item.ev.odds?.awayOdds
+              );
+              const leansAway = item.selection === item.ev.away;
+              const spotOdds = leansAway ? item.ev.odds?.awayOdds : item.ev.odds?.homeOdds;
+              const spotSideKey = leansAway ? "2" : "1";
+              const spotSel = leansAway ? item.ev.away : item.ev.home;
+              const spotProb = leansAway
+                ? item.ev.analysis?.modelProbAway ?? item.prob ?? undefined
+                : item.ev.analysis?.modelProbHome ?? item.prob ?? undefined;
+              const spotSlipId = `ms:${item.ev.id}:${spotSideKey}`;
+              const spotInSlip = slip.some((s) => s.id === spotSlipId);
+              return (
+                <div className="clean-card" key={`ms-spot-${item.ev.id}`}>
+                  <div className="clean-card-head">
+                    <span className="muted-inline">
+                      {item.ev.competition} · {item.isLive ? "Ao vivo" : labelDate(item.ev.start)}
+                    </span>
+                    <span className="mono-num text-positive">
+                      Índice {Math.min(99, item.score)}
+                    </span>
+                  </div>
+                  <strong>
+                    {item.ev.home} vs {item.ev.away}
+                  </strong>
+                  <p className="card-body-text mono-num mt-xs">
+                    {item.market} — {item.selection}
+                    {item.prob !== null ? ` (${pct(item.prob)})` : ""}
+                    {item.fairOdds ? ` · justa @${item.fairOdds.toFixed(2)}` : ""}
+                  </p>
+                  <small className="muted-inline">{item.note}</small>
+                  {togglePick && (canPickHome || canPickAway) && spotOdds && (
+                    <div className="mt-sm">
+                      <button
+                        type="button"
+                        className={spotInSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
+                        onClick={() =>
+                          togglePick({
+                            id: spotSlipId,
+                            matchId: item.ev.id,
+                            match: `${item.ev.home} vs ${item.ev.away}`,
+                            league: item.ev.competition,
+                            market: `Vencedor · ${spotSel}`,
+                            selection: spotSel,
+                            odds: spotOdds,
+                            probability: spotProb,
+                            sport: item.ev.sport,
+                          })
+                        }
+                      >
+                        <Ticket size={13} />
+                        {spotInSlip ? "No Boletim" : `Boletim: ${spotSel} @ ${spotOdds.toFixed(2)}`}
+                      </button>
+                    </div>
+                  )}
                 </div>
-                <strong>
-                  {item.ev.home} vs {item.ev.away}
-                </strong>
-                <p className="card-body-text mono-num" style={{ marginTop: 4 }}>
-                  {item.market} — {item.selection}
-                  {item.prob !== null ? ` (${pct(item.prob)})` : ""}
-                  {item.fairOdds ? ` · justa @${item.fairOdds.toFixed(2)}` : ""}
-                </p>
-                <small className="muted-inline">{item.note}</small>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
-      <div className="details-block" style={{ marginBottom: 18 }}>
+      <div className="details-block mb-md">
         <div className="card-head-row">
           <strong>
-            <Database size={14} style={{ verticalAlign: "middle" }} /> Histórico automático de previsões
+            <Database size={14} className="inline-icon" /> Histórico automático de previsões
           </strong>
           <span className="muted-label">
             {ledgerSync === "saved"
@@ -569,6 +639,15 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
             </div>
 
             <div className="filter-controls">
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                aria-label="Ordenar eventos multidesportivos"
+              >
+                <option value="score">Ordenar: Índice de Estudo</option>
+                <option value="live">Ordenar: Em direto primeiro</option>
+                <option value="kickoff">Ordenar: Hora de início</option>
+              </select>
               <button
                 type="button"
                 className={onlyAnalyzed ? "toggle-btn active" : "toggle-btn"}
@@ -590,7 +669,15 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
           </div>
 
           {loading && !board ? (
-            <div className="empty-box">A consultar os calendários multidesportivos…</div>
+            <div className="skeleton-grid" aria-label="A consultar os calendários multidesportivos">
+              {[0, 1, 2, 3].map((idx) => (
+                <div className="skeleton-card" key={idx}>
+                  <div className="skeleton-line w-40" />
+                  <div className="skeleton-line w-85" />
+                  <div className="skeleton-line w-65" />
+                </div>
+              ))}
+            </div>
           ) : events.length === 0 ? (
             <div className="empty-box">
               {board?.failedCompetitions.some((x) => x.includes("chave gratuita")) &&
@@ -609,6 +696,8 @@ export default function SportsHub({ dateOffset }: { dateOffset: number }) {
                     setSummariesMap((prev) => ({ ...prev, [event.id]: s }))
                   }
                   labelDate={labelDate}
+                  slip={slip}
+                  togglePick={togglePick}
                 />
               ))}
             </div>
@@ -736,11 +825,15 @@ function MultiSportCard({
   summary,
   onSummaryLoaded,
   labelDate,
+  slip,
+  togglePick,
 }: {
   event: MultiSportEvent;
   summary: MultiSportEventSummary | null;
   onSummaryLoaded: (summary: MultiSportEventSummary) => void;
   labelDate: (value: string) => string;
+  slip: SlipPick[];
+  togglePick?: (pick: SlipPick) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [councilOpen, setCouncilOpen] = useState(false);
@@ -845,6 +938,54 @@ function MultiSportCard({
         </div>
       )}
 
+      {togglePick && !finished && event.odds?.homeOdds && event.odds?.awayOdds && (
+        <div className="ms-odds-pick-row" aria-label="Adicionar vencedor ao boletim">
+          {(
+            [
+              {
+                key: "1",
+                selection: event.home,
+                odds: event.odds.homeOdds,
+                prob: event.analysis?.modelProbHome ?? undefined,
+              },
+              {
+                key: "2",
+                selection: event.away,
+                odds: event.odds.awayOdds,
+                prob: event.analysis?.modelProbAway ?? undefined,
+              },
+            ] as const
+          ).map((opt) => {
+            const pickId = `ms:${event.id}:${opt.key}`;
+            const active = slip.some((s) => s.id === pickId);
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                className={active ? "ms-odd-btn selected" : "ms-odd-btn"}
+                onClick={() =>
+                  togglePick({
+                    id: pickId,
+                    matchId: event.id,
+                    match: `${event.home} vs ${event.away}`,
+                    league: event.competition,
+                    market: `Vencedor · ${opt.selection}`,
+                    selection: opt.selection,
+                    odds: opt.odds,
+                    probability: opt.prob,
+                    sport: event.sport,
+                  })
+                }
+                aria-pressed={active}
+              >
+                <span>{opt.selection}</span>
+                <strong>@ {opt.odds.toFixed(2)}</strong>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {event.analysis && (
         <div className="multisport-analysis-box">
           <div className="clean-card-head">
@@ -863,7 +1004,7 @@ function MultiSportCard({
               </p>
             )}
           {event.analysis.bestPlay && event.analysis.bestEdge !== null && (
-            <p className="text-positive mono-num" style={{ fontSize: 12 }}>
+            <p className="text-positive mono-num compact-copy-sm">
               Valor detetado: {event.analysis.bestPlay} · Margem{" "}
               +{pct(event.analysis.bestEdge)} · Valor Esperado (EV){" "}
               {event.analysis.expectedValue !== null
@@ -873,7 +1014,7 @@ function MultiSportCard({
             </p>
           )}
           {event.analysis.markovSets && (
-            <p className="card-body-text mono-num" style={{ fontSize: 12 }}>
+            <p className="card-body-text mono-num compact-copy-sm">
               Markov Ténis: Set Casa <b>{pct(event.analysis.markovSets.setHome)}</b> · Fora{" "}
               <b>{pct(event.analysis.markovSets.setAway)}</b> · ~
               {event.analysis.markovSets.expectedSets.toFixed(2)} sets
@@ -893,7 +1034,7 @@ function MultiSportCard({
                     : "Em validação"}
                 </span>
               </div>
-              <p className="text-positive mono-num" style={{ fontSize: 12 }}>
+              <p className="text-positive mono-num compact-copy-sm">
                 ★ Principal leitura: {event.analysis.preMatchStudy.bestPick.market} —{" "}
                 {event.analysis.preMatchStudy.bestPick.selection}
                 {event.analysis.preMatchStudy.bestPick.probability !== null
@@ -905,7 +1046,7 @@ function MultiSportCard({
               </p>
               <p className="muted-inline">{event.analysis.preMatchStudy.bestPick.thesis}</p>
               {event.analysis.preMatchStudy.topOpportunities.length > 1 && (
-                <p className="muted-inline mono-num" style={{ fontSize: 11.5 }}>
+                <p className="muted-inline mono-num compact-copy-xs">
                   Outros mercados:{" "}
                   {event.analysis.preMatchStudy.topOpportunities
                     .slice(1)
@@ -934,7 +1075,7 @@ function MultiSportCard({
               </div>
               <p className="muted-inline">{event.analysis.liveStudy.stateSummary}</p>
               {event.analysis.liveStudy.bestPick && (
-                <p className="text-positive mono-num" style={{ fontSize: 12 }}>
+                <p className="text-positive mono-num compact-copy-sm">
                   ★ Melhor leitura: {event.analysis.liveStudy.bestPick.market} —{" "}
                   {event.analysis.liveStudy.bestPick.selection} (
                   {event.analysis.liveStudy.bestPick.leaningProb !== null
@@ -947,7 +1088,7 @@ function MultiSportCard({
                 </p>
               )}
               {event.analysis.liveStudy.topOpportunities.length > 1 && (
-                <p className="muted-inline mono-num" style={{ fontSize: 11.5 }}>
+                <p className="muted-inline mono-num compact-copy-xs">
                   Alternativas:{" "}
                   {event.analysis.liveStudy.topOpportunities
                     .slice(1, 3)
@@ -962,7 +1103,7 @@ function MultiSportCard({
           )}
 
           {councilVotes.length > 0 && (
-            <div style={{ marginTop: 6 }}>
+            <div className="mt-sm">
               <button
                 type="button"
                 className="ghost-btn"
@@ -975,9 +1116,9 @@ function MultiSportCard({
                   : ""}
               </button>
               {councilOpen && (
-                <div className="details-block" style={{ marginTop: 6 }}>
+                <div className="details-block mt-sm">
                   {councilVotes.map((v) => (
-                    <div key={v.id} style={{ fontSize: 12, marginBottom: 4 }}>
+                    <div key={v.id} className="compact-copy-sm mb-xs">
                       <b>{v.agent}</b>{" "}
                       <span className="muted-inline">
                         ({v.status === "waiting" ? "em espera" : v.vote === "home" ? event.home : v.vote === "away" ? event.away : "Neutro"}

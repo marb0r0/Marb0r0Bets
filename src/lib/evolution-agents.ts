@@ -864,6 +864,8 @@ export function asianHandicapFromMatrix(
     mkLine("Fora 0.0 (DNB)", awayWin, draw),
     mkLine("Fora -0.5", awayWin, 0),
     mkLine("Fora +0.5", awayWin + draw, 0),
+    mkLine("Fora -1.0", awayBy2Plus, awayBy1),
+    mkLine("Fora +1.0", awayWin + draw, homeBy1),
   ];
 }
 

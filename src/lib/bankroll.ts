@@ -114,7 +114,11 @@ export function saveBankroll(storage: SimpleStorage, snap: BankrollSnapshot): Ba
     openExposure: Math.max(0, snap.openExposure),
     updatedAt: new Date().toISOString(),
   };
-  storage.setItem(BANKROLL_KEY, JSON.stringify(normalized));
+  try {
+    storage.setItem(BANKROLL_KEY, JSON.stringify(normalized));
+  } catch {
+    // storage unavailable
+  }
   return normalized;
 }
 
@@ -176,7 +180,11 @@ export function loadBankrollBets(storage: SimpleStorage): BankrollBet[] {
 
 export function saveBankrollBets(storage: SimpleStorage, bets: BankrollBet[]): BankrollBet[] {
   const next = bets.slice(-2000);
-  storage.setItem(BANKROLL_BETS_KEY, JSON.stringify(next));
+  try {
+    storage.setItem(BANKROLL_BETS_KEY, JSON.stringify(next));
+  } catch {
+    // storage unavailable
+  }
   return next;
 }
 

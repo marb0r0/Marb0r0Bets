@@ -94,7 +94,7 @@ export default function OverviewPage({
   onOpenDailyReport,
   onInspectMatch,
 }: Props) {
-  const liveMatches = matches.filter((m) => m.phase === "in");
+  const liveMatches = useMemo(() => matches.filter((m) => m.phase === "in"), [matches]);
   const liveCount = liveMatches.length;
   const pricedCount = matches.filter((m) => Boolean(m.odds)).length;
   const preMatches = matches.filter((m) => m.phase === "pre");
@@ -109,6 +109,27 @@ export default function OverviewPage({
       }),
     [matches, board?.feedStatus, board?.generatedAt]
   );
+
+  const liveReportById = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof runLiveMatchAgents>>();
+    for (const m of liveMatches) {
+      map.set(
+        m.id,
+        runLiveMatchAgents(
+          m,
+          liveDetails?.[m.id] ?? null,
+          agentContexts[m.id] ?? null,
+          undefined,
+          {
+            previousTelemetry: livePrevTelemetry?.[m.id] ?? null,
+            degradedLiveCategories,
+            learningState: agentLearningState,
+          }
+        )
+      );
+    }
+    return map;
+  }, [liveMatches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, agentLearningState]);
 
   const topLiveOpportunities = useMemo(
     () =>
@@ -441,7 +462,7 @@ export default function OverviewPage({
         </div>
 
         {loading && !preMatches.length ? (
-          <div className="empty-box">A calcular votação dos 25 agentes…</div>
+          <OverviewSkeletonGrid count={2} />
         ) : consensus75Verdicts.length === 0 ? (
           <div className="empty-box">
             Nenhum encontro pré-jogo atingiu mais de 75% de consenso unânime entre os agentes neste momento ({preMatches.length} analisados).
@@ -523,6 +544,7 @@ export default function OverviewPage({
                               market: `${ac.topOutcome} · ${ac.topSelection}`,
                               selection: ac.topSelection!,
                               odds: targetOdds,
+                              probability: modelProb ?? undefined,
                             })
                           }
                         >
@@ -577,7 +599,7 @@ export default function OverviewPage({
                       {oddRef ? ` · @${oddRef.toFixed(2)}` : ""}
                     </span>
                   </div>
-                  <strong className="text-positive" style={{ fontSize: 13 }}>
+                  <strong className="text-positive card-subhead-strong">
                     {item.bestPick.market} — {item.bestPick.selection}
                   </strong>
                   <p className="card-body-text">{item.bestPick.thesis}</p>
@@ -619,6 +641,7 @@ export default function OverviewPage({
                               market: item.bestPick.market,
                               selection: item.bestPick.selection,
                               odds: item.bestPick.bookOdds!,
+                              probability: item.bestPick.probability,
                             })
                           }
                         >
@@ -651,7 +674,7 @@ export default function OverviewPage({
           </div>
 
           {topLiveOpportunities.length > 0 && (
-            <div className="subpanel-box" style={{ marginBottom: 16 }}>
+            <div className="subpanel-box mb-md">
               <div className="clean-card-head">
                 <div>
                   <span className="eyebrow">Ranking Transversal Live</span>
@@ -679,7 +702,7 @@ export default function OverviewPage({
                         {item.bestPick.fairOdds ? ` · @${item.bestPick.fairOdds.toFixed(2)}` : ""}
                       </span>
                     </div>
-                    <strong className="text-positive" style={{ fontSize: 13 }}>
+                    <strong className="text-positive card-subhead-strong">
                       {item.bestPick.market} — {item.bestPick.selection}
                     </strong>
                     <p className="card-body-text">{item.bestPick.thesis}</p>
@@ -710,17 +733,13 @@ export default function OverviewPage({
           <div className="verdict-cards-grid">
             {liveMatches.slice(0, 8).map((m) => {
               const det = liveDetails?.[m.id];
-              const liveReport = runLiveMatchAgents(
-                m,
-                det ?? null,
-                agentContexts[m.id] ?? null,
-                undefined,
-                {
+              const liveReport =
+                liveReportById.get(m.id) ??
+                runLiveMatchAgents(m, det ?? null, agentContexts[m.id] ?? null, undefined, {
                   previousTelemetry: livePrevTelemetry?.[m.id] ?? null,
                   degradedLiveCategories,
                   learningState: agentLearningState,
-                }
-              );
+                });
               const fc = liveReport.forecast;
               const study = liveReport.liveStudy;
               const bestPick = study?.bestPick ?? null;
@@ -843,6 +862,20 @@ export default function OverviewPage({
               );
             })}
           </div>
+          {liveMatches.length > 8 && (
+            <div className="pagination-bar">
+              <span className="muted-inline mono-num">
+                A mostrar 8 de {liveMatches.length} jogos em direto
+              </span>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setPage("Jogos e mercados")}
+              >
+                Ver todos os {liveMatches.length} jogos em direto <ArrowRight size={14} />
+              </button>
+            </div>
+          )}
         </section>
       )}
 
@@ -872,7 +905,7 @@ export default function OverviewPage({
         </div>
 
         {loading && !preMatches.length ? (
-          <div className="empty-box">A analisar encontros pré-jogo com os agentes…</div>
+          <OverviewSkeletonGrid count={2} />
         ) : !preMatches.length ? (
           <div className="empty-box">
             Não há jogos por iniciar nesta data; o veredicto pré-jogo aguarda novos encontros.
@@ -998,6 +1031,7 @@ export default function OverviewPage({
                               market: rec.targetPick!,
                               selection: rec.targetSelection!,
                               odds: rec.targetOdds!,
+                              probability: rec.modelProbability ?? undefined,
                             })
                           }
                         >
@@ -1029,7 +1063,7 @@ export default function OverviewPage({
         </div>
 
         {loading && !preMatches.length ? (
-          <div className="empty-box">A calcular seleções de alta precisão…</div>
+          <OverviewSkeletonGrid count={2} />
         ) : highAccuracyScan.picks.length === 0 ? (
           <div className="empty-box">
             Sem seleções Core ≥74% elegíveis nesta data ({highAccuracyScan.eligibleFixtures} encontros com histórico ≥20j avaliados).
@@ -1107,6 +1141,7 @@ export default function OverviewPage({
                                   market: `${pick.market} · ${pick.selection}`,
                                   selection: pick.selection,
                                   odds: realOdd,
+                                  probability: pick.probability,
                                 })
                               }
                             >
@@ -1148,7 +1183,7 @@ export default function OverviewPage({
           </div>
 
           {loading && !featuredMatches.length ? (
-            <div className="empty-box">A consultar os scoreboards públicos da ESPN…</div>
+            <OverviewSkeletonGrid count={2} />
           ) : !featuredMatches.length ? (
             <div className="empty-box">Não há jogos disponíveis para a data selecionada.</div>
           ) : (
@@ -1342,6 +1377,20 @@ export default function OverviewPage({
           </span>
         </div>
       )}
+    </div>
+  );
+}
+
+function OverviewSkeletonGrid({ count = 2 }: { count?: number }) {
+  return (
+    <div className="skeleton-grid" aria-label="A carregar dados">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div className="skeleton-card" key={idx}>
+          <div className="skeleton-line w-40" />
+          <div className="skeleton-line w-85" />
+          <div className="skeleton-line w-65" />
+        </div>
+      ))}
     </div>
   );
 }

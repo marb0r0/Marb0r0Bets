@@ -85,6 +85,12 @@ export default function MatchCenter({
   const [onlyWithOdds, setOnlyWithOdds] = useState(false);
   const [onlyConfluence, setOnlyConfluence] = useState(false);
   const [onlyConsensus75, setOnlyConsensus75] = useState(false);
+  const [sortBy, setSortBy] = useState<"kickoff" | "reliability" | "consensus" | "probability" | "ev">("kickoff");
+  const [visibleLimit, setVisibleLimit] = useState(80);
+
+  useEffect(() => {
+    setVisibleLimit(80);
+  }, [phase, league, onlyWithOdds, onlyConfluence, onlyConsensus75, sortBy, searchQuery]);
 
   const leagues = useMemo(
     () => Array.from(new Set(matches.map((m) => m.league))).sort((a, b) => a.localeCompare(b)),
@@ -110,18 +116,37 @@ export default function MatchCenter({
     return ids;
   }, [preReportById]);
 
-  const visible = useMemo(
-    () =>
-      matches.filter(
-        (m) =>
-          (phase === "all" || m.phase === phase) &&
-          (league === "all" || m.league === league) &&
-          (!onlyWithOdds || Boolean(m.odds)) &&
-          (!onlyConfluence || Boolean(m.consensus?.highConfluence)) &&
-          (!onlyConsensus75 || consensus75Ids.has(m.id))
-      ),
-    [matches, phase, league, onlyWithOdds, onlyConfluence, onlyConsensus75, consensus75Ids]
-  );
+  const visible = useMemo(() => {
+    const filtered = matches.filter(
+      (m) =>
+        (phase === "all" || m.phase === phase) &&
+        (league === "all" || m.league === league) &&
+        (!onlyWithOdds || Boolean(m.odds)) &&
+        (!onlyConfluence || Boolean(m.consensus?.highConfluence)) &&
+        (!onlyConsensus75 || consensus75Ids.has(m.id))
+    );
+    if (sortBy === "kickoff") return filtered;
+    return [...filtered].sort((a, b) => {
+      const repA = preReportById.get(a.id);
+      const repB = preReportById.get(b.id);
+      if (sortBy === "reliability") {
+        return (repB?.reliabilityScore ?? 0) - (repA?.reliabilityScore ?? 0);
+      }
+      if (sortBy === "consensus") {
+        return (
+          (repB?.agentConsensus.consensusPct ?? 0) - (repA?.agentConsensus.consensusPct ?? 0)
+        );
+      }
+      if (sortBy === "probability") {
+        const pA = Math.max(a.modelRaw.home, a.modelRaw.draw, a.modelRaw.away);
+        const pB = Math.max(b.modelRaw.home, b.modelRaw.draw, b.modelRaw.away);
+        return pB - pA;
+      }
+      const evA = repA?.preMatchStudy?.bestPick?.expectedValue ?? repA?.recommendation.expectedValue ?? -99;
+      const evB = repB?.preMatchStudy?.bestPick?.expectedValue ?? repB?.recommendation.expectedValue ?? -99;
+      return evB - evA;
+    });
+  }, [matches, phase, league, onlyWithOdds, onlyConfluence, onlyConsensus75, consensus75Ids, sortBy, preReportById]);
 
   const counts = {
     all: matches.length,
@@ -164,7 +189,7 @@ export default function MatchCenter({
       </div>
 
       {topLiveRanked.length > 0 && (phase === "all" || phase === "in") && (
-        <div className="subpanel-box" style={{ marginBottom: 12 }}>
+        <div className="subpanel-box mb-sm">
           <div className="clean-card-head">
             <span className="eyebrow">Destaques Live Agora</span>
             <span className="muted-inline mono-num">Top {topLiveRanked.length} por Score Estudo &amp; Telemetria</span>
@@ -233,6 +258,18 @@ export default function MatchCenter({
             ))}
           </select>
 
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            aria-label="Ordenar jogos"
+          >
+            <option value="kickoff">Ordenar: Hora / Ordem ESPN</option>
+            <option value="reliability">Ordenar: Fiabilidade</option>
+            <option value="consensus">Ordenar: Consenso Agentes</option>
+            <option value="probability">Ordenar: Probabilidade 1X2</option>
+            <option value="ev">Ordenar: Valor (+EV)</option>
+          </select>
+
           <button
             type="button"
             className={onlyConsensus75 ? "toggle-btn active" : "toggle-btn"}
@@ -265,30 +302,54 @@ export default function MatchCenter({
       </div>
 
       {loading && !visible.length ? (
-        <div className="empty-box">A consultar os scoreboards da ESPN…</div>
+        <div className="skeleton-grid" aria-label="A consultar os scoreboards da ESPN">
+          {[0, 1, 2, 3].map((idx) => (
+            <div className="skeleton-card" key={idx}>
+              <div className="skeleton-line w-40" />
+              <div className="skeleton-line w-85" />
+              <div className="skeleton-line w-65" />
+            </div>
+          ))}
+        </div>
       ) : !visible.length ? (
         <div className="empty-box">
           Não existem jogos que correspondam aos filtros selecionados.
         </div>
       ) : (
-        <div className="match-list">
-          {visible.slice(0, 120).map((m) => (
-            <MatchCard
-              key={m.id}
-              match={m}
-              slip={slip}
-              togglePick={togglePick}
-              highlightedTeam={highlightedTeams[m.id]}
-              context={agentContexts?.[m.id] ?? null}
-              externalDetail={liveDetails?.[m.id] ?? null}
-              previousTelemetry={livePrevTelemetry?.[m.id] ?? null}
-              degradedLiveCategories={degradedLiveCategories}
-              learningState={agentLearningState}
-              precomputedReport={preReportById.get(m.id) ?? null}
-              onInspectMatch={onInspectMatch}
-            />
-          ))}
-        </div>
+        <>
+          <div className="match-list">
+            {visible.slice(0, visibleLimit).map((m) => (
+              <MatchCard
+                key={m.id}
+                match={m}
+                slip={slip}
+                togglePick={togglePick}
+                highlightedTeam={highlightedTeams[m.id]}
+                context={agentContexts?.[m.id] ?? null}
+                externalDetail={liveDetails?.[m.id] ?? null}
+                previousTelemetry={livePrevTelemetry?.[m.id] ?? null}
+                degradedLiveCategories={degradedLiveCategories}
+                learningState={agentLearningState}
+                precomputedReport={preReportById.get(m.id) ?? null}
+                onInspectMatch={onInspectMatch}
+              />
+            ))}
+          </div>
+          {visible.length > visibleLimit && (
+            <div className="pagination-bar">
+              <span className="muted-inline mono-num">
+                A mostrar {Math.min(visibleLimit, visible.length)} de {visible.length} jogos
+              </span>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setVisibleLimit((n) => n + 60)}
+              >
+                Mostrar mais jogos (+60)
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       <div className="notice-box">
@@ -750,6 +811,12 @@ export function MatchCard({
                   { key: "2", selection: m.away, odds: m.odds.away },
                 ] as const
               ).map((opt) => {
+                const prob =
+                  opt.key === "1"
+                    ? m.modelRaw.home
+                    : opt.key === "X"
+                      ? m.modelRaw.draw
+                      : m.modelRaw.away;
                 const pick: SlipPick = {
                   id: `${m.id}:${opt.key}`,
                   matchId: m.id,
@@ -758,6 +825,7 @@ export function MatchCard({
                   market: `${opt.key} · ${opt.selection}`,
                   selection: opt.selection,
                   odds: opt.odds,
+                  probability: prob,
                 };
                 const active = slip.some((item) => item.id === pick.id);
                 return (
@@ -848,7 +916,7 @@ export function MatchCard({
 
           {detailTab === "live-agents" && liveReport && (
             <div className="drawer-body">
-              <div className="notice-box" style={{ marginBottom: 10 }}>
+              <div className="notice-box mb-sm">
                 <ShieldCheck size={15} />
                 <span>
                   <strong>Supervisor Live ({liveReport.supervisor.decision.toUpperCase()}):</strong>{" "}
@@ -890,7 +958,7 @@ export function MatchCard({
                 </div>
               )}
               {liveReport.liveStudy && liveReport.liveStudy.topOpportunities.length > 0 && (
-                <div style={{ marginTop: 10, marginBottom: 10 }}>
+                <div className="my-sm">
                   <LiveValueCalculator
                     match={m}
                     study={liveReport.liveStudy}
@@ -898,7 +966,7 @@ export function MatchCard({
                   />
                 </div>
               )}
-              <div className="reliability-pillars mono-num" style={{ marginBottom: 10 }}>
+              <div className="reliability-pillars mono-num mb-sm">
                 <span>Total {liveReport.reliabilityScore}/100 ({liveReport.reliabilityBreakdown.grade})</span>
                 <span>Telemetria {liveReport.reliabilityBreakdown.telemetryScore}/30</span>
                 <span>Prior {liveReport.reliabilityBreakdown.priorScore}/20</span>

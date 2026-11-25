@@ -13,12 +13,12 @@ function signature(value) {
 }
 
 export function sessionCookieOptions() {
-  return ["Path=/", "HttpOnly", "SameSite=Strict", "Max-Age=" + SESSION_TTL_SECONDS,
+  return ["Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=" + SESSION_TTL_SECONDS,
     ...(process.env.NODE_ENV === "production" ? ["Secure"] : [])].join("; ");
 }
 
 export function clearSessionCookie() {
-  return ["Path=/", "HttpOnly", "SameSite=Strict", "Max-Age=0",
+  return ["Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=0",
     ...(process.env.NODE_ENV === "production" ? ["Secure"] : [])].join("; ");
 }
 
@@ -57,14 +57,16 @@ export function isAuthConfigured() {
 
 export function requireSameOrigin(req, res) {
   const origin = req.headers?.origin;
-  const host = req.headers?.host;
-  if (!origin || !host) {
+  const hostCandidates = [req.headers?.["x-forwarded-host"], req.headers?.host]
+    .filter((value) => typeof value === "string" && value.trim().length > 0)
+    .map((value) => String(value).split(",")[0].trim());
+  if (!origin || !hostCandidates.length) {
     res.status(403).json({ error: "origin_required" });
     return false;
   }
   try {
     const parsed = new URL(origin);
-    if (parsed.host !== String(host).split(",")[0].trim()) {
+    if (!hostCandidates.includes(parsed.host)) {
       res.status(403).json({ error: "origin_mismatch" });
       return false;
     }

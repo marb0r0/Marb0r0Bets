@@ -127,5 +127,14 @@ export function saveMultiSportForecastLedger(
   storage: Storage,
   records: MultiSportForecastLedgerRecord[]
 ): void {
-  storage.setItem(MULTI_SPORT_FORECAST_LEDGER_KEY, JSON.stringify(records.slice(-10000)));
+  const slice = records.slice(-10000);
+  try {
+    storage.setItem(MULTI_SPORT_FORECAST_LEDGER_KEY, JSON.stringify(slice));
+  } catch {
+    try {
+      storage.setItem(MULTI_SPORT_FORECAST_LEDGER_KEY, JSON.stringify(slice.slice(-1500)));
+    } catch {
+      // storage quota unavailable
+    }
+  }
 }

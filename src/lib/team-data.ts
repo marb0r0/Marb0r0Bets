@@ -1,4 +1,5 @@
 import { normalizePlayerKey } from "./evolution-agents.ts";
+import { timeoutSignal } from "./timeout-signal.ts";
 
 export { normalizePlayerKey };
 
@@ -51,7 +52,7 @@ function firstString(...values: unknown[]): string {
   return values.map(str).find(value => value.trim()) ?? "";
 }
 async function getJson(url: string): Promise<Json> {
-  const response = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(12000) });
+  const response = await fetch(url, { headers: { accept: "application/json" }, signal: timeoutSignal(12000) });
   if (!response.ok) throw new Error("A ESPN respondeu com o estado " + response.status + ".");
   return await response.json() as Json;
 }

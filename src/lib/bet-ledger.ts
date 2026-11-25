@@ -103,7 +103,11 @@ export function loadBetLedger(storage: BetStorage): BetRecord[] {
 export function saveBetLedger(storage: BetStorage, records: unknown[]): BetRecord[] {
   const seen = new Set<string>();
   const valid = records.map(validateBetRecord).filter((r): r is BetRecord => !!r && !seen.has(r.id) && !!seen.add(r.id)).slice(-BET_LEDGER_MAX_RECORDS);
-  storage.setItem(BET_LEDGER_KEY, JSON.stringify(valid));
+  try {
+    storage.setItem(BET_LEDGER_KEY, JSON.stringify(valid));
+  } catch {
+    // storage quota / private mode unavailable
+  }
   return valid;
 }
 

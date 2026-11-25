@@ -169,5 +169,56 @@ test("enriches evaluateMultiSportEvent with standings, summary, 6-agent council,
  assert.ok(analysis.agentCouncil?.some(a=>a.id==="ms-line-injuries"&&a.status==="executed"&&a.reason.includes("Baixas 0–1")));
 });
 
+test("enriches live multi-sport analysis with summary teamStats efficiency while preserving unvalidated gates",()=>{
+ const analysis=evaluateMultiSportEvent(
+  {
+   id:"nba-live-box",sport:"basketball",competition:"NBA",espnSport:"basketball",espnSlug:"nba",
+   start:"2026-11-25T00:00:00Z",phase:"in",detail:"Q2 04:00",
+   home:"Boston Celtics",away:"Miami Heat",homeScore:"62",awayScore:"59",
+   homeRecord:"11-7",awayRecord:"10-8",linescores:{home:["30","32"],away:["29","30"]},
+   odds:{provider:"DraftKings",homeOdds:1.75,awayOdds:2.10,overUnder:220.5,details:"BOS -2.5",fairHome:0.55,fairAway:0.45}
+  },
+  {
+   summary:{
+    status:"available",eventId:"nba-live-box",
+    teamStats:[{name:"FG%",home:"53.4%",away:"43.1%"}],
+    injuries:[],
+    predictor:null,
+    seasonSeriesSummary:null,
+    lineMovement:{provider:"DraftKings",spreadOpen:null,spreadClose:null,totalOpen:"217.5",totalClose:"220.5",mlHomeOpen:null,mlHomeClose:null,mlAwayOpen:null,mlAwayClose:null}
+   }
+  }
+ );
+ assert.ok(analysis);
+ assert.equal(analysis.validationStatus,"unvalidated");
+ assert.equal(analysis.bestPlay,null);
+ assert.ok(analysis.liveStudy);
+  assert.ok(analysis.liveStudy.topOpportunities.some(o=>o.basisLabel.includes("Boxscore")&&o.note.includes("FG%")));
+});
+
+test("detects NHL empty-net late surge, NBA clutch fouling, and live spread/handicap opportunities",()=>{
+  const nhlLate=evaluateMultiSportEvent({
+    id:"nhl-late",sport:"hockey",competition:"NHL",espnSport:"hockey",espnSlug:"nhl",
+    start:"2026-11-25T00:00:00Z",phase:"in",detail:"P3 01:30",
+    home:"Toronto Maple Leafs",away:"Boston Bruins",homeScore:"3",awayScore:"2",
+    homeRecord:"15-5",awayRecord:"13-7",linescores:{home:["1","1","1"],away:["0","1","1"]},
+    odds:{provider:"DraftKings",homeOdds:1.7,awayOdds:2.2,overUnder:5.5,details:"TOR -1.5",fairHome:0.56,fairAway:0.44}
+  });
+  assert.ok(nhlLate?.liveStudy);
+  assert.ok(nhlLate.liveStudy.topOpportunities.some(o=>o.note.includes("baliza aberta")));
+
+  const nbaClutch=evaluateMultiSportEvent({
+    id:"nba-clutch",sport:"basketball",competition:"NBA",espnSport:"basketball",espnSlug:"nba",
+    start:"2026-11-25T00:00:00Z",phase:"in",detail:"Q4 02:30",
+    home:"Boston Celtics",away:"Miami Heat",homeScore:"104",awayScore:"101",
+    homeRecord:"15-3",awayRecord:"11-7",linescores:{home:["28","26","25","25"],away:["24","27","26","24"]},
+    odds:{provider:"DraftKings",homeOdds:1.65,awayOdds:2.3,overUnder:214.5,details:"BOS -4.5",fairHome:0.58,fairAway:0.42}
+  });
+  assert.ok(nbaClutch?.liveStudy);
+  assert.ok(nbaClutch.liveStudy.topOpportunities.some(o=>o.note.includes("faltas táticas")));
+  assert.ok(nbaClutch.liveStudy.topOpportunities.some(o=>o.market.startsWith("Handicap ao vivo")));
+});
+
+
 
 

@@ -105,9 +105,23 @@ export default function BankrollPanel() {
             <span>Stake hoje / Semana</span>
             <PiggyBank size={17} />
           </div>
-          <strong>
+          <strong className="mono-num">
             {euro.format(status.dailyStaked)} / {euro.format(status.weeklyStaked)}
           </strong>
+          <div className="exposure-meter-row">
+            <progress
+              className={`exposure-progress ${status.dailyUsedPct >= 0.9 ? "is-danger" : status.dailyUsedPct >= 0.7 ? "is-warn" : ""}`}
+              max={100}
+              value={Math.min(100, Math.round(status.dailyUsedPct * 100))}
+              aria-label="Exposição diária utilizada"
+            />
+            <progress
+              className={`exposure-progress ${status.weeklyUsedPct >= 0.9 ? "is-danger" : status.weeklyUsedPct >= 0.7 ? "is-warn" : ""}`}
+              max={100}
+              value={Math.min(100, Math.round(status.weeklyUsedPct * 100))}
+              aria-label="Exposição semanal utilizada"
+            />
+          </div>
           <small>
             Hoje {(status.dailyUsedPct * 100).toFixed(0)}% · Semana {(status.weeklyUsedPct * 100).toFixed(0)}% (teto {euro.format(status.weeklyLimit)})
           </small>

@@ -108,7 +108,11 @@ export function loadTipJournal(storage: SimpleStorage): TipJournalEntry[] {
 
 export function saveTipJournal(storage: SimpleStorage, entries: TipJournalEntry[]): TipJournalEntry[] {
   const cleaned = entries.map(validEntry).filter((x): x is TipJournalEntry => !!x).slice(-TIP_JOURNAL_MAX);
-  storage.setItem(TIP_JOURNAL_KEY, JSON.stringify(cleaned));
+  try {
+    storage.setItem(TIP_JOURNAL_KEY, JSON.stringify(cleaned));
+  } catch {
+    // storage quota / private mode unavailable
+  }
   return cleaned;
 }
 
