@@ -11,8 +11,10 @@ import {
 import { recordBet } from "../lib/bet-ledger";
 import { optimizePortfolioStakes, simulatePortfolioDrawdown } from "../lib/evolution-agents";
 import type { MatchView } from "../lib/football";
+import { buildBetSlipAiContext } from "../lib/ai-copilot";
 import { addTipEntry } from "../lib/tip-journal";
 import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
+import AICopilotCard from "./AICopilotCard";
 import type { Page, SlipPick } from "../types";
 
 type SlipProps = {
@@ -461,6 +463,33 @@ export function BetSlipPanel({
               {feedback.text}
             </div>
           )}
+
+          <AICopilotCard
+            task="betslip_audit"
+            cacheKey={`slip:${picks.map((p) => p.id).join("|")}:${stake.toFixed(2)}:${stats.totalOdds.toFixed(2)}`}
+            title="Auditoria IA do Boletim"
+            subtitle="Avalia correlação entre pernas, probabilidade conjunta e stake ¼-Kelly recomendada."
+            ctaLabel="Auditar Boletim com IA"
+            buildContext={() =>
+              buildBetSlipAiContext({
+                picks,
+                stake,
+                totalOdds: stats.totalOdds,
+                jointProb: stats.allProbsKnown ? stats.jointProb : null,
+                suggestedPct: stats.suggestedPct,
+                suggestedEuro: stats.suggestedEuro,
+                hasClusterPenalty: stats.hasClusterPenalty,
+                exposure: stats.exposure,
+                drawdownSim: stats.drawdownSim
+                  ? {
+                      riskLabel: stats.drawdownSim.riskLabel,
+                      probDrawdown15Pct: stats.drawdownSim.probDrawdown15Pct,
+                      medianEndBankrollPct: stats.drawdownSim.medianEndBankrollPct,
+                    }
+                  : null,
+              })
+            }
+          />
         </div>
       )}
 
@@ -531,27 +560,56 @@ export function BetSlipDrawer({
               <p>Clica numa odd 1X2 nos cartões de jogos para construir o boletim.</p>
             </div>
           ) : (
-            <div className="slip-list">
-              {picks.map((p) => (
-                <div className="slip-item" key={p.id}>
-                  <div className="slip-item-info">
-                    <strong>{p.match}</strong>
-                    <span>{p.market}</span>
+            <div className="stack-md">
+              <div className="slip-list">
+                {picks.map((p) => (
+                  <div className="slip-item" key={p.id}>
+                    <div className="slip-item-info">
+                      <strong>{p.match}</strong>
+                      <span>{p.market}</span>
+                    </div>
+                    <strong className="mono-num slip-odd">{p.odds.toFixed(2)}</strong>
+                    <button
+                      type="button"
+                      className="icon-ghost-btn"
+                      onClick={() => {
+                        setFeedback(null);
+                        setPicks((current) => current.filter((x) => x.id !== p.id));
+                      }}
+                      aria-label="Remover seleção"
+                    >
+                      <X size={14} />
+                    </button>
                   </div>
-                  <strong className="mono-num slip-odd">{p.odds.toFixed(2)}</strong>
-                  <button
-                    type="button"
-                    className="icon-ghost-btn"
-                    onClick={() => {
-                      setFeedback(null);
-                      setPicks((current) => current.filter((x) => x.id !== p.id));
-                    }}
-                    aria-label="Remover seleção"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              ))}
+                ))}
+              </div>
+              <AICopilotCard
+                compact
+                task="betslip_audit"
+                cacheKey={`slip:${picks.map((p) => p.id).join("|")}:${stake.toFixed(2)}:${stats.totalOdds.toFixed(2)}`}
+                title="Auditoria IA do Boletim"
+                subtitle="Valida risco combinado e Kelly."
+                ctaLabel="Auditar Boletim"
+                buildContext={() =>
+                  buildBetSlipAiContext({
+                    picks,
+                    stake,
+                    totalOdds: stats.totalOdds,
+                    jointProb: stats.allProbsKnown ? stats.jointProb : null,
+                    suggestedPct: stats.suggestedPct,
+                    suggestedEuro: stats.suggestedEuro,
+                    hasClusterPenalty: stats.hasClusterPenalty,
+                    exposure: stats.exposure,
+                    drawdownSim: stats.drawdownSim
+                      ? {
+                          riskLabel: stats.drawdownSim.riskLabel,
+                          probDrawdown15Pct: stats.drawdownSim.probDrawdown15Pct,
+                          medianEndBankrollPct: stats.drawdownSim.medianEndBankrollPct,
+                        }
+                      : null,
+                  })
+                }
+              />
             </div>
           )}
         </div>

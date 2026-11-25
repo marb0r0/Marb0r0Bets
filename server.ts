@@ -6,6 +6,7 @@ import type { NextFunction, Request, Response } from "express";
 import cs2Handler from "./api/cs2.ts";
 import multiSportHandler from "./api/multi-sport.ts";
 import multiSportLiveHandler from "./api/multi-sport-live.ts";
+import { AiServiceError, runAiAnalysis } from "./server/ai.ts";
 import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, SESSION_COOKIE, sessionCookieOptions } from "./server/auth.ts";
 
 function readArg(flag: string): string | undefined {
@@ -449,6 +450,25 @@ async function startServer() {
     if (!requireSameOrigin(req, res)) return;
     res.setHeader("Set-Cookie", SESSION_COOKIE + "=; " + clearSessionCookie());
     return res.status(200).json({ authenticated: false });
+  });
+
+  app.post("/api/ai/analyze", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!requireSameOrigin(req, res)) return;
+    if (!ensureWorkspaceAccess(req, res, true)) return;
+    try {
+      const result = await runAiAnalysis(req.body);
+      return res.status(200).json(result);
+    } catch (err) {
+      if (err instanceof AiServiceError) {
+        return res.status(err.status).json({ error: err.code, message: err.message });
+      }
+      console.error("AI analyze endpoint error:", err);
+      return res.status(502).json({
+        error: "gemini_upstream_error",
+        message: "Erro inesperado ao consultar o serviço de IA.",
+      });
+    }
   });
 
   /* ── Persistent Workspace State Endpoints ─────────────────────────────── */

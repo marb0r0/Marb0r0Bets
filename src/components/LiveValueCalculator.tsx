@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Calculator } from "lucide-react";
 import type { LiveMatchStudy } from "../lib/agent-engine";
+import { buildLiveMatchAiContext } from "../lib/ai-copilot";
 import { loadBankroll } from "../lib/bankroll";
 import type { MatchView } from "../lib/football";
+import AICopilotCard from "./AICopilotCard";
 import { pct } from "../types";
 
 const euro = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
@@ -166,6 +168,37 @@ export default function LiveValueCalculator({
           Introduz a odd decimal atual da tua casa de apostas para validar +EV e stake ajustada à fiabilidade.
         </p>
       )}
+
+      <AICopilotCard
+        compact
+        task="match_live"
+        cacheKey={`calc:${match.id}:${match.homeScore ?? 0}-${match.awayScore ?? 0}:${activeOpp.id}:${validOdd ? parsedOdd.toFixed(2) : "no-odd"}`}
+        title="Leitura Tática IA em Direto"
+        subtitle="Valida ritmo de jogo, risco de golos tardios e odd externa com IA."
+        ctaLabel="Consultar IA Live"
+        buildContext={() =>
+          buildLiveMatchAiContext({
+            match,
+            detail: null,
+            liveReport: null,
+            liveStudy: study,
+            reliabilityScore,
+            externalOdd: validOdd ? parsedOdd : null,
+            selectedMarketLabel: `${activeOpp.market} — ${activeOpp.selection}`,
+            computedMetrics: metrics
+              ? {
+                  impliedProb: metrics.impliedProb,
+                  edgePp: metrics.edgePp,
+                  ev: metrics.ev,
+                  quarterKelly: metrics.quarterKelly,
+                  suggestedStake: metrics.suggestedStake,
+                  fairOdds: metrics.fairOdds,
+                  hasValue: metrics.hasValue,
+                }
+              : null,
+          })
+        }
+      />
     </div>
   );
 }

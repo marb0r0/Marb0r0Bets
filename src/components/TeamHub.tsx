@@ -19,6 +19,8 @@ import {
   type SquadPlayer,
   type TeamSeasonMetric,
 } from "../lib/team-data";
+import { buildTeamScoutAiContext } from "../lib/ai-copilot";
+import AICopilotCard from "./AICopilotCard";
 
 type TeamTab = "standings" | "team" | "squad";
 
@@ -669,6 +671,28 @@ export default function TeamHub() {
                 </div>
               </div>
 
+              <AICopilotCard
+                task="team_scout"
+                cacheKey={`scout:${leagueId}:${selectedTeam.id}:${teamSeason}:${comparisonTeamId || "none"}:${teamSeasonSample}:${teamStats?.played ?? 0}`}
+                title={`Scouting IA · ${selectedTeam.name}${comparisonTeam ? ` vs ${comparisonTeam.name}` : ""}`}
+                subtitle="Sintetiza classificação oficial, métricas recentes da ESPN, splits casa/fora e confronto direto com a segunda equipa."
+                questionPlaceholder="Ex.: Esta equipa tem perfil mais estável em casa ou fora?"
+                compact
+                buildContext={() =>
+                  buildTeamScoutAiContext({
+                    leagueName: selectedLeague?.name ?? leagueId,
+                    team: selectedTeam,
+                    season: teamSeason,
+                    officialStanding: selectedOfficialStanding,
+                    recentMetrics: teamSeasonMetrics,
+                    sampleMatches: teamSeasonSample,
+                    comparisonTeam,
+                    comparisonMetrics: comparisonTeamMetrics,
+                    localHistory: teamStats,
+                  })
+                }
+              />
+
               {selectedOfficialStanding && (
                 <div className="mini-stat-grid">
                   {Object.entries(selectedOfficialStanding.stats).map(([key, value]) => (
@@ -856,7 +880,7 @@ export default function TeamHub() {
                   </div>
 
                   {teamEvolution.length > 0 && (
-                    <div className="table-wrap" style={{ marginTop: 14 }}>
+                    <div className="table-wrap mt-md">
                       <table>
                         <thead>
                           <tr>

@@ -24,8 +24,10 @@ import {
   type MultiSportStandings,
   type OtherSport,
 } from "../lib/multi-sport";
+import { buildMultiSportAiContext } from "../lib/ai-copilot";
 import { pct, type SlipPick } from "../types";
 import { pushStateToServer } from "../lib/server-sync";
+import AICopilotCard from "./AICopilotCard";
 import {
   appendMultiSportForecast,
   createMultiSportForecastSnapshot,
@@ -1144,7 +1146,9 @@ function MultiSportCard({
         </div>
       )}
 
-      {event.espnSport && event.espnSlug && /^\d+$/.test(event.id) && (
+      {((event.espnSport && event.espnSlug && /^\d+$/.test(event.id)) ||
+        event.analysis ||
+        event.odds) && (
         <div>
           <button
             type="button"
@@ -1152,18 +1156,38 @@ function MultiSportCard({
             onClick={() => void handleToggleDetails()}
           >
             <ChevronDown size={14} className={expanded ? "rotated" : ""} />
-            {expanded ? "Ocultar raio-X ESPN" : "Raio-X completo (Estatísticas, Lesões & Linhas)"}
+            {expanded
+              ? "Ocultar raio-X & IA"
+              : event.espnSport && event.espnSlug && /^\d+$/.test(event.id)
+                ? "Raio-X completo & IA (Estatísticas, Lesões & Linhas)"
+                : "Parecer IA & Detalhes do Evento"}
           </button>
 
           {expanded && (
             <div className="details-stack">
-              {summaryLoading ? (
-                <p className="muted-inline">A carregar estatísticas oficiais ESPN…</p>
-              ) : !summary || summary.status === "unavailable" ? (
-                <p className="muted-inline">
-                  Detalhes adicionais ainda não publicados pela ESPN para este evento.
-                </p>
-              ) : (
+              <AICopilotCard
+                compact
+                task="multisport_event"
+                cacheKey={`ms:${event.id}:${event.phase}:${event.homeScore ?? ""}-${event.awayScore ?? ""}:${summary ? "sum" : "base"}`}
+                title={`Parecer IA · ${event.competition}`}
+                subtitle="Cruza probabilidades do modelo, odds justas, parciais e boletim do evento."
+                ctaLabel="Analisar Evento com IA"
+                buildContext={() =>
+                  buildMultiSportAiContext({
+                    event,
+                    summary,
+                  })
+                }
+              />
+
+              {event.espnSport && event.espnSlug && /^\d+$/.test(event.id) && (
+                summaryLoading ? (
+                  <p className="muted-inline">A carregar estatísticas oficiais ESPN…</p>
+                ) : !summary || summary.status === "unavailable" ? (
+                  <p className="muted-inline">
+                    Detalhes adicionais ainda não publicados pela ESPN para este evento.
+                  </p>
+                ) : (
                 <>
                   {summary.predictor && (
                     <div className="details-block">
@@ -1235,6 +1259,7 @@ function MultiSportCard({
                     </div>
                   )}
                 </>
+                )
               )}
             </div>
           )}

@@ -27,6 +27,8 @@ import { getExposureStatus, placeTipStake } from "../lib/bankroll";
 import { addTipEntry } from "../lib/tip-journal";
 import { computeClv } from "../lib/closing-line";
 import type { ClosingLineItem } from "../lib/server-sync";
+import { buildLiveMatchAiContext, buildPreMatchAiContext } from "../lib/ai-copilot";
+import AICopilotCard from "./AICopilotCard";
 import LiveValueCalculator from "./LiveValueCalculator";
 import { pct, type ForecastRecord, type SlipPick } from "../types";
 import {
@@ -503,6 +505,50 @@ export default function MatchXRayModal({
                   </p>
                 </div>
               )}
+
+              <AICopilotCard
+                task={m.phase === "in" ? "match_live" : "match_pre"}
+                cacheKey={`xray:${m.id}:${m.phase}:${m.homeScore ?? ""}-${m.awayScore ?? ""}:${selectedSide}:${activeDetail ? "det" : "nodet"}:${context ? "ctx" : "noctx"}`}
+                title={
+                  m.phase === "in"
+                    ? "Parecer IA em Direto"
+                    : "Parecer IA Pré-Jogo (Raio-X Completo)"
+                }
+                subtitle={
+                  m.phase === "in"
+                    ? "Cruza telemetria live, ritmo, supervisor e mercados ao vivo."
+                    : "Cruza Dixon–Coles, consenso dos 25 agentes, disponibilidade clínica e movimento de linha."
+                }
+                ctaLabel={m.phase === "in" ? "Analisar Direto com IA" : "Analisar Jogo com IA"}
+                buildContext={() =>
+                  m.phase === "in"
+                    ? buildLiveMatchAiContext({
+                        match: m,
+                        detail: activeDetail,
+                        liveReport,
+                        externalOdd: sideInfo.odds,
+                        selectedMarketLabel: `${selectedSide} · ${sideInfo.label}`,
+                      })
+                    : buildPreMatchAiContext({
+                        match: m,
+                        context,
+                        agentReport,
+                        supervisorDecision: supervisor?.decision ?? null,
+                        supervisorReason: supervisor?.reason ?? null,
+                        degradedMarkets: calibrationBundle.leagueDegraded,
+                        openOdds: {
+                          home: context?.lineMovement?.openHomeOdds ?? closingLine?.openOdds?.home ?? null,
+                          draw: context?.lineMovement?.openDrawOdds ?? closingLine?.openOdds?.draw ?? null,
+                          away: context?.lineMovement?.openAwayOdds ?? closingLine?.openOdds?.away ?? null,
+                        },
+                        closeOdds: {
+                          home: closingLine?.closingOdds?.home ?? context?.lineMovement?.closeHomeOdds ?? null,
+                          draw: closingLine?.closingOdds?.draw ?? context?.lineMovement?.closeDrawOdds ?? null,
+                          away: closingLine?.closingOdds?.away ?? context?.lineMovement?.closeAwayOdds ?? null,
+                        },
+                      })
+                }
+              />
 
               <div className="kpi-grid">
                 <div className="kpi-card">

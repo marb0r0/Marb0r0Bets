@@ -28,7 +28,9 @@ import {
   type DailyAgentPredictionRecord,
 } from "../lib/agent-learning";
 import { superviseForecast } from "../lib/supervisor";
+import { buildDailyBriefingAiContext } from "../lib/ai-copilot";
 import { buildHighAccuracyCorePicks } from "../lib/high-accuracy";
+import AICopilotCard from "./AICopilotCard";
 import LiveValueCalculator from "./LiveValueCalculator";
 import { MatchCard } from "./MatchCenter";
 import { pct, type ForecastRecord, type Page, type SlipPick } from "../types";
@@ -446,6 +448,42 @@ export default function OverviewPage({
           Ver Relatório Diário <ArrowRight size={15} />
         </button>
       </section>
+
+      <AICopilotCard
+        task="daily_briefing"
+        cacheKey={`daily:${board?.generatedAt ?? ""}:${matches.length}:${liveCount}:${highAccuracyScan.picks.length}:${consensus75Verdicts.length}`}
+        title="Briefing IA do Dia"
+        subtitle="Resumo tático dos jogos em direto, consenso >75%, Core ≥74% e melhores oportunidades multi-mercado."
+        ctaLabel="Gerar Briefing IA"
+        buildContext={() =>
+          buildDailyBriefingAiContext({
+            totalMatches: matches.length,
+            liveMatchesCount: liveCount,
+            pricedCount,
+            historicalModelCount,
+            historyCount,
+            topLive: topLiveOpportunities.map((item) => ({
+              match: `${item.match.home} vs ${item.match.away}`,
+              market: item.bestPick.market,
+              selection: item.bestPick.selection,
+              probability: item.bestPick.probability,
+              reliability: item.report.reliabilityScore,
+            })),
+            topPre: topPreMatchOpportunities.map((item) => ({
+              match: item.report.match,
+              league: item.report.league,
+              market: item.bestPick.market,
+              selection: item.bestPick.selection,
+              probability: item.bestPick.probability,
+              ev: item.bestPick.expectedValue,
+            })),
+            corePicks: highAccuracyScan.picks,
+            consensus75Count: consensus75Verdicts.length,
+            learningState: agentLearningState,
+            latestDailyReport,
+          })
+        }
+      />
 
       <section className="panel">
         <div className="panel-head">

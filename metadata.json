@@ -1,0 +1,8 @@
+{
+  "name": "Marb0r0Bets",
+  "description": "Marb0r0Bets — plataforma de análise desportiva com dados reais, modelos estatísticos transparentes, copilot IA e métricas auditáveis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

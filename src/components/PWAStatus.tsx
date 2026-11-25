@@ -64,7 +64,7 @@ export function PWAInstallButton() {
                 <br />
                 2. Desce e seleciona <strong>Adicionar ao ecrã principal</strong>.
               </p>
-              <div className="toolbar-actions" style={{ marginTop: 14 }}>
+              <div className="toolbar-actions mt-md">
                 <button
                   type="button"
                   className="primary-btn"

@@ -55,6 +55,8 @@ import {
 import type { ClosingLineItem } from "../lib/server-sync";
 import type { ForecastRecord, SlipPick } from "../types";
 import { notifyActionableTips, notifyStrongConsensus } from "../lib/app-notifications";
+import { buildScannerAiContext } from "../lib/ai-copilot";
+import AICopilotCard from "./AICopilotCard";
 
 type Props = {
   matches: MatchView[];
@@ -723,6 +725,44 @@ export default function DecisionScanner({
           ))}
         </div>
       )}
+
+      <AICopilotCard
+        task="scanner_portfolio"
+        cacheKey={`scan:${tipsterMode ? "t" : "s"}:${onlyAPlus ? "ap" : "all"}:${antiCorrelation ? "ac" : "raw"}:${ruled.length}:${highAccuracyScan.picks.length}:${lineAlerts.length}`}
+        title="Auditoria IA do Portefólio & Correlação"
+        subtitle="Cruza seleções Core ≥74%, candidatos +EV, alertas de steam e exposição de banca."
+        ctaLabel="Auditar Scanner com IA"
+        buildContext={() =>
+          buildScannerAiContext({
+            tipsterMode,
+            onlyAPlus,
+            antiCorrelation,
+            threshold: scan.threshold,
+            pausedReason: paused ? discipline?.pauseReason ?? null : null,
+            exposure,
+            corePicks: highAccuracyScan.picks,
+            valueCandidates: ruled.map((item) => ({
+              match: item.match,
+              league: item.league,
+              market: item.market,
+              selection: item.selection,
+              grade: item.grade,
+              probability: item.adjustedProbability,
+              odds: item.odds,
+              edge: item.adjustedEdge,
+              ev: item.adjustedExpectedValue,
+              stakePct: item.adjustedStakePct,
+              qualityScore: item.qualityScore,
+              steamSignal: item.steamSignal,
+            })),
+            steamAlerts: lineAlerts.map((a) => ({
+              match: a.match,
+              kind: a.kind,
+              message: a.message,
+            })),
+          })
+        }
+      />
 
       <div className="filter-bar">
         <div className="segmented-tabs" role="tablist" aria-label="Vistas do scanner">

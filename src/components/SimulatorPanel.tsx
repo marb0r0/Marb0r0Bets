@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { FlaskConical, ShieldCheck, Zap } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { buildSimulatorAiContext } from "../lib/ai-copilot";
 import { simulateMatch, type MatchView, type SimulationStats } from "../lib/football";
+import AICopilotCard from "./AICopilotCard";
 import { pct } from "../types";
 
 export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
@@ -14,6 +16,11 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
   const preMatches = useMemo(
     () => matches.filter((m) => m.phase === "pre").slice(0, 40),
     [matches]
+  );
+
+  const matchedFixture = useMemo(
+    () => matches.find((m) => m.id === selectedMatchId) ?? null,
+    [matches, selectedMatchId]
   );
 
   const applyMatchPreset = (matchId: string) => {
@@ -167,7 +174,7 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
               {chartData.length > 0 && (
                 <div className="chart-box">
                   <span className="muted-label">Marcadores exatos mais frequentes (%)</span>
-                  <div style={{ width: "100%", height: 190 }}>
+                  <div className="chart-area-wrap-sm">
                     <ResponsiveContainer>
                       <BarChart data={chartData} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
@@ -201,6 +208,24 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
           )}
         </div>
       </div>
+
+      <AICopilotCard
+        task="simulator_scenario"
+        cacheKey={`sim:${selectedMatchId || "manual"}:${homeXg.toFixed(2)}:${awayXg.toFixed(2)}:${runs}:${simResult ? simResult.simulations : 0}`}
+        title="Leitura IA do cenário Monte Carlo"
+        subtitle="Interpreta sensibilidade aos golos esperados, odds justas implícitas e exposição nos mercados derivados."
+        questionPlaceholder="Ex.: Qual a sensibilidade do Mais de 2.5 se o xG cair 0.25?"
+        compact
+        buildContext={() =>
+          buildSimulatorAiContext({
+            homeXg,
+            awayXg,
+            runs,
+            simResult,
+            matchedFixture,
+          })
+        }
+      />
 
       <div className="notice-box">
         <ShieldCheck size={16} />

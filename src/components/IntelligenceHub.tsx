@@ -56,6 +56,11 @@ import {
   type DailyAgentPredictionRecord,
   type DailyAgentReport,
 } from "../lib/agent-learning";
+import {
+  buildDailyPostMortemAiContext,
+  buildPerformanceAiContext,
+} from "../lib/ai-copilot";
+import AICopilotCard from "./AICopilotCard";
 import { pct, type ForecastRecord } from "../types";
 
 export type HubTab = "decisions" | "daily" | "calibration" | "history" | "catalog" | "innovations";
@@ -204,7 +209,11 @@ export default function IntelligenceHub({
         />
       )}
       {tab === "calibration" && (
-        <CalibrationView records={records} liveForecastRecords={liveForecastRecords} />
+        <CalibrationView
+          records={records}
+          liveForecastRecords={liveForecastRecords}
+          agentLearningState={agentLearningState}
+        />
       )}
       {tab === "history" && <HistoricalDatabaseView />}
       {tab === "catalog" && (
@@ -1210,9 +1219,11 @@ function AgentDecisionsView({
 function CalibrationView({
   records,
   liveForecastRecords,
+  agentLearningState,
 }: {
   records: ForecastRecord[];
   liveForecastRecords: LiveForecastSnapshot[];
+  agentLearningState?: AgentLearningState;
 }) {
   const [subTab, setSubTab] = useState<CalibSubTab>("overview");
   const liveSummary = useMemo(
@@ -1290,6 +1301,31 @@ function CalibrationView({
           <small>Penaliza excesso de confiança</small>
         </div>
       </div>
+
+      <AICopilotCard
+        task="performance_calibration"
+        cacheKey={`calib:${records.length}:${metrics.observations}:${liveSummary.settled}:${agentLearningState?.settledCount ?? 0}`}
+        title="Auditoria IA de Calibração & Modelos"
+        subtitle="Interpreta Brier, Log Loss, Temperature Scaling, mercados degradados e evolução dos agentes."
+        ctaLabel="Auditar Modelos com IA"
+        buildContext={() =>
+          buildPerformanceAiContext({
+            scope: "calibration_and_agents",
+            forecastMetrics: metrics,
+            liveSummary,
+            degradedMarkets: degradationAlerts
+              .filter((a) => a.degraded)
+              .map((a) => `${a.league} (${a.market})`),
+            learningState: agentLearningState,
+            tempScaling: {
+              eligible: tempScaling.eligible,
+              temperature: tempScaling.temperature,
+              rawLogLoss: tempScaling.rawLogLoss,
+              calibratedLogLoss: tempScaling.calibratedLogLoss,
+            },
+          })
+        }
+      />
 
       <div className="segmented-tabs" role="tablist" aria-label="Vistas de calibração">
         <button
@@ -2923,6 +2959,26 @@ function DailyAgentReportView({
               </div>
             </div>
           )}
+
+          <AICopilotCard
+            task="daily_postmortem"
+            cacheKey={`postmortem:${activeDate}:${phaseFilter}:${activeReport.settled}:${activeReport.won}:${activeReport.lost}:${learningState?.settledCount ?? 0}`}
+            title={`Autópsia IA · ${activeDate === "all" ? "Histórico acumulado" : activeReport.dateLabel}`}
+            subtitle="Cruza taxa de acerto pré-jogo vs live, causas-raiz dos erros, pesos aprendidos e desvios por liga."
+            questionPlaceholder="Ex.: Onde concentrar ajustes entre pré-jogo e live?"
+            compact
+            buildContext={() =>
+              buildDailyPostMortemAiContext({
+                scopeLabel: activeDate === "all" ? "Histórico acumulado" : activeReport.dateLabel,
+                phaseFilter,
+                report: activeReport,
+                learningState,
+                topAgents: agentStatsList,
+                topSpecialists: specialistStatsList,
+                leagueBiases: leagueBiasList,
+              })
+            }
+          />
 
           <div className="daily-split-grid">
             <section className="subpanel">

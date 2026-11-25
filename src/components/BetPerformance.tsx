@@ -13,9 +13,12 @@ import {
   type BetStatus,
 } from "../lib/bet-ledger";
 import { buildClvReport, buildPerformanceExportRows, enrichBetsWithLocalClv, persistLocalClvToLedger } from "../lib/bet-ledger-clv";
-import { settleBankrollBet } from "../lib/bankroll";
+import { buildPerformanceAiContext } from "../lib/ai-copilot";
+import { getExposureStatus, settleBankrollBet } from "../lib/bankroll";
 import { buildBacktestReport } from "../lib/backtest";
+import { TIPSTER_STRICT } from "../lib/tipster-engine";
 import { updateTipOutcome } from "../lib/tip-journal";
+import AICopilotCard from "./AICopilotCard";
 import BankrollPanel from "./BankrollPanel";
 import TipJournalPanel from "./TipJournalPanel";
 import AgentBrierPanel from "./AgentBrierPanel";
@@ -313,6 +316,25 @@ export default function BetPerformance() {
             </small>
           </div>
         </div>
+
+        <AICopilotCard
+          task="performance_calibration"
+          cacheKey={`perf:${metrics.total}:${metrics.won}:${metrics.lost}:${clvReport.totalWithClv}`}
+          title="Diagnóstico IA de Desempenho & CLV"
+          subtitle="Avalia ROI, capacidade de bater o fecho (CLV), drawdown e gestão de banca."
+          ctaLabel="Diagnosticar Desempenho"
+          buildContext={() =>
+            buildPerformanceAiContext({
+              scope: "betting_performance",
+              betMetrics: metrics,
+              clvReport,
+              exposure:
+                typeof window !== "undefined"
+                  ? getExposureStatus(window.localStorage, TIPSTER_STRICT)
+                  : null,
+            })
+          }
+        />
 
         {clvReport.totalWithClv > 0 && (
           <div className="form-card">
