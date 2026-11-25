@@ -5,7 +5,7 @@ const FORECAST_KEY = "marb0ro-bets:forecast-ledger:v1";
 const SLIP_KEY = "marb0ro-bets:slip:v1";
 const STAKE_KEY = "marb0ro-bets:stake:v1";
 
-function readSlip(): SlipPick[] {
+export function readSlip(): SlipPick[] {
   try {
     const raw = localStorage.getItem(SLIP_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
@@ -31,7 +31,7 @@ function readSlip(): SlipPick[] {
   }
 }
 
-function readStake(): number {
+export function readStake(): number {
   try {
     const raw = localStorage.getItem(STAKE_KEY);
     const num = raw ? Number(raw) : 10;
@@ -41,7 +41,7 @@ function readStake(): number {
   }
 }
 
-function readForecasts(): ForecastRecord[] {
+export function readForecasts(): ForecastRecord[] {
   try {
     const raw = localStorage.getItem(FORECAST_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
