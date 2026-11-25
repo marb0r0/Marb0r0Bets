@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { requireSession, requireSameOrigin } from "../server/auth.ts";
 import { ensureWorkspaceTable, getSql, mergeById } from "../server/db.ts";
+import { persistWorkspace } from "../server/workspace-persistence.ts";
 
 const limits = {
   betLedger: 20000, tipJournal: 5000, forecastRecords: 2000,
@@ -8,7 +9,6 @@ const limits = {
   agentAuditRecords: 4000, oddsSnapshots: 2000, bankrollBets: 5000,
 };
 
-const MAX_WRITE_ATTEMPTS = 5;
 
 function mergeWorkspace(current, body) {
   const next = {};
@@ -50,29 +50,28 @@ export default async function handler(req, res) {
     // Existing installations are upgraded in place; revision 0 is the legacy version.
     await sql`ALTER TABLE marborobets_workspace ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0`;
 
-    for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
-      const rows = await sql`SELECT payload, revision FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`;
-      const row = rows[0];
-      const current = row?.payload && typeof row.payload === "object" ? row.payload : {};
-      const next = mergeWorkspace(current, body);
-
-      if (!row) {
+    const repository = {
+      async read() {
+        const rows = await sql`SELECT payload, revision FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`;
+        return rows[0] || null;
+      },
+      async insertIfAbsent(payload) {
         const inserted = await sql`INSERT INTO marborobets_workspace (workspace_key, payload, updated_at, revision)
-          VALUES ('primary', ${JSON.stringify(next)}::jsonb, NOW(), 1)
+          VALUES ('primary', ${JSON.stringify(payload)}::jsonb, NOW(), 1)
           ON CONFLICT (workspace_key) DO NOTHING
           RETURNING revision`;
-        if (inserted.length > 0) return res.status(200).json(next);
-        continue;
-      }
-
-      const revision = Number(row.revision ?? 0);
-      const updated = await sql`UPDATE marborobets_workspace
-        SET payload = ${JSON.stringify(next)}::jsonb, updated_at = NOW(), revision = revision + 1
-        WHERE workspace_key = 'primary' AND revision = ${revision}
-        RETURNING revision`;
-      if (updated.length > 0) return res.status(200).json(next);
-      // Another request won the race. Reload and merge against its newer state.
-    }
+        return inserted.length > 0;
+      },
+      async compareAndSwap(revision, payload) {
+        const updated = await sql`UPDATE marborobets_workspace
+          SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW(), revision = revision + 1
+          WHERE workspace_key = 'primary' AND revision = ${Number(revision ?? 0)}
+          RETURNING revision`;
+        return updated.length > 0;
+      },
+    };
+    const result = await persistWorkspace(repository, body, mergeWorkspace);
+    if (result.ok) return res.status(200).json(result.payload);
 
     res.setHeader("Retry-After", "1");
     return res.status(409).json({ error: "workspace_write_conflict", message: "O estado foi alterado em simultâneo. Volta a tentar." });
