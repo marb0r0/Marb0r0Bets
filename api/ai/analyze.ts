@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { requireSameOrigin, requireSession, isAuthConfigured } from "../../server/auth.ts";
+import { requireSameOrigin, requireSession } from "../../server/auth.ts";
 import { AiServiceError, runAiAnalysis } from "../../server/ai.ts";
 
 export default async function handler(req, res) {
@@ -9,7 +9,8 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: "method_not_allowed" });
   }
   if (!requireSameOrigin(req, res)) return;
-  if (isAuthConfigured() && !requireSession(req, res)) return;
+  // Fail closed: AI requests must never bypass authentication when secrets are missing.
+  if (!requireSession(req, res)) return;
 
   try {
     const result = await runAiAnalysis(req.body);
