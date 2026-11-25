@@ -119,7 +119,7 @@ const NAV_GROUPS: Array<{
   },
 ];
 
-import { readForecasts, readSlip, readStake } from "./lib/app-storage";
+import { FORECAST_KEY, SLIP_KEY, STAKE_KEY, readForecasts, readSlip, readStake } from "./lib/app-storage";
 
 export default function App() {
   const [page, setPage] = useState<Page>("Visão geral");
