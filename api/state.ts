@@ -37,8 +37,6 @@ export default async function handler(req, res) {
   try {
     const sql = getSql();
     await ensureWorkspaceTable(sql);
-    // Existing installations are upgraded in place; revision 0 is the legacy version.
-    await sql`ALTER TABLE marborobets_workspace ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0`;
 
     if (req.method === "GET") {
       const rows = await sql`SELECT payload FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`;
@@ -48,6 +46,9 @@ export default async function handler(req, res) {
 
     const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : null;
     if (!body) return res.status(400).json({ error: "invalid_payload" });
+
+    // Existing installations are upgraded in place; revision 0 is the legacy version.
+    await sql`ALTER TABLE marborobets_workspace ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0`;
 
     for (let attempt = 0; attempt < MAX_WRITE_ATTEMPTS; attempt += 1) {
       const rows = await sql`SELECT payload, revision FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`;
