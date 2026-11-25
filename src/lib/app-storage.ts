@@ -1,9 +1,9 @@
 import { isValidForecastDistribution } from "./calibration.ts";
 import type { ForecastRecord, SlipPick } from "../types";
 
-const FORECAST_KEY = "marb0ro-bets:forecast-ledger:v1";
-const SLIP_KEY = "marb0ro-bets:slip:v1";
-const STAKE_KEY = "marb0ro-bets:stake:v1";
+export const FORECAST_KEY = "marb0ro-bets:forecast-ledger:v1";
+export const SLIP_KEY = "marb0ro-bets:slip:v1";
+export const STAKE_KEY = "marb0ro-bets:stake:v1";
 
 export function readSlip(): SlipPick[] {
   try {
