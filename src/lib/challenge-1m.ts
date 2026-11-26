@@ -1,10 +1,17 @@
-/** Desafio 1 → 1 milhão: propostas de apostas com consenso ≥75% (simples ou múltiplas). */
+/** Desafio 1 → 1 milhão: propostas ≥75% consenso + gestão de banca (Kelly / all-in). */
 
 export const CHALLENGE_1M_KEY = "marb0ro-bets:challenge-1m:v1";
 export const CHALLENGE_1M_HISTORY_KEY = "marb0ro-bets:challenge-1m-history:v1";
 export const CHALLENGE_TARGET = 1_000_000;
 export const CHALLENGE_START_UNITS = 1;
 export const MIN_CONSENSUS = 0.75;
+
+/** Fração Kelly usada por omissão (quarter Kelly). */
+export const DEFAULT_KELLY_FRACTION = 0.25;
+/** Cap duro da fração da banca por entrada em modo Kelly. */
+export const KELLY_HARD_CAP = 0.05;
+
+export type StakeMode = "kelly" | "allin";
 
 export interface SimpleStorage {
   getItem(key: string): string | null;
@@ -34,6 +41,10 @@ export type ChallengeProposal = {
   avgConsensus: number;
   generatedAt: string;
   rationale: string;
+  /** Kelly full / fracionário sugeridos para a odd combinada. */
+  kellyFull?: number;
+  kellyQuarter?: number;
+  suggestedStakePct?: number;
 };
 
 export type ChallengeEntry = {
@@ -41,11 +52,10 @@ export type ChallengeEntry = {
   proposal: ChallengeProposal;
   status: "accepted" | "rejected" | "pending" | "won" | "lost" | "void";
   decidedAt: string;
-  /** Unidades apostadas neste passo (normalmente = banca atual no all-in progressivo). */
   stakeUnits: number;
-  /** Banca após aceitar (antes do resultado). */
   bankBefore: number;
   bankAfter?: number;
+  stakeMode?: StakeMode;
   notes?: string;
 };
 
@@ -56,6 +66,8 @@ export type ChallengeState = {
   peakUnits: number;
   step: number;
   target: number;
+  stakeMode: StakeMode;
+  kellyFraction: number;
   currentProposal: ChallengeProposal | null;
   lastMessage: string;
   updatedAt: string;
@@ -66,6 +78,52 @@ function clampOdds(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
+function clamp01(x: number): number {
+  if (!Number.isFinite(x)) return 0;
+  return Math.max(0, Math.min(1, x));
+}
+
+/**
+ * Kelly binário clássico: f* = (p*o - 1) / (o - 1).
+ * Devolve 0 se sem value ou inputs inválidos.
+ */
+export function kellyFraction(p: number, odd: number, k = 1): number {
+  if (!(p > 0 && p < 1) || !(odd > 1)) return 0;
+  const fStar = (p * odd - 1) / (odd - 1);
+  if (!(fStar > 0) || !Number.isFinite(fStar)) return 0;
+  return Math.min(KELLY_HARD_CAP, Math.max(0, k * fStar));
+}
+
+/** Probabilidade conjunta aproximada (independência) a partir do consenso das pernas. */
+export function jointProbabilityFromLegs(legs: ChallengeLeg[]): number {
+  if (!legs.length) return 0;
+  let p = 1;
+  for (const leg of legs) {
+    const pi = clamp01(leg.probability ?? leg.consensusPct);
+    p *= pi > 0 ? pi : 0;
+  }
+  return clamp01(p);
+}
+
+export function enrichProposalWithKelly(
+  proposal: ChallengeProposal,
+  kellyK = DEFAULT_KELLY_FRACTION
+): ChallengeProposal {
+  const p = jointProbabilityFromLegs(proposal.legs);
+  const full = kellyFraction(p, proposal.combinedOdds, 1);
+  const quarter = kellyFraction(p, proposal.combinedOdds, kellyK);
+  return {
+    ...proposal,
+    kellyFull: full,
+    kellyQuarter: quarter,
+    suggestedStakePct: quarter,
+    rationale:
+      proposal.rationale +
+      ` · Kelly¼ ${(quarter * 100).toFixed(2)}%` +
+      (full > 0 ? ` (full ${(full * 100).toFixed(1)}%)` : ""),
+  };
+}
+
 export function defaultChallengeState(): ChallengeState {
   return {
     active: false,
@@ -74,6 +132,8 @@ export function defaultChallengeState(): ChallengeState {
     peakUnits: CHALLENGE_START_UNITS,
     step: 0,
     target: CHALLENGE_TARGET,
+    stakeMode: "kelly",
+    kellyFraction: DEFAULT_KELLY_FRACTION,
     currentProposal: null,
     lastMessage: "",
     updatedAt: new Date().toISOString(),
@@ -85,6 +145,11 @@ export function loadChallengeState(storage: SimpleStorage): ChallengeState {
     const raw = storage.getItem(CHALLENGE_1M_KEY);
     if (!raw) return defaultChallengeState();
     const p = JSON.parse(raw) as Partial<ChallengeState>;
+    const mode: StakeMode = p.stakeMode === "allin" ? "allin" : "kelly";
+    const kf =
+      Number.isFinite(Number(p.kellyFraction)) && Number(p.kellyFraction) > 0
+        ? Math.min(1, Number(p.kellyFraction))
+        : DEFAULT_KELLY_FRACTION;
     return {
       ...defaultChallengeState(),
       ...p,
@@ -92,6 +157,8 @@ export function loadChallengeState(storage: SimpleStorage): ChallengeState {
       peakUnits: Number.isFinite(Number(p.peakUnits)) ? Number(p.peakUnits) : CHALLENGE_START_UNITS,
       step: Number.isFinite(Number(p.step)) ? Number(p.step) : 0,
       target: Number.isFinite(Number(p.target)) ? Number(p.target) : CHALLENGE_TARGET,
+      stakeMode: mode,
+      kellyFraction: kf,
       currentProposal: p.currentProposal ?? null,
       lastMessage: typeof p.lastMessage === "string" ? p.lastMessage : "",
       updatedAt: typeof p.updatedAt === "string" ? p.updatedAt : new Date().toISOString(),
@@ -104,8 +171,8 @@ export function loadChallengeState(storage: SimpleStorage): ChallengeState {
 export function saveChallengeState(storage: SimpleStorage, state: ChallengeState): ChallengeState {
   const next: ChallengeState = {
     ...state,
-    bankUnits: Math.max(0, state.bankUnits),
-    peakUnits: Math.max(state.peakUnits, state.bankUnits),
+    bankUnits: Math.max(0, Number(state.bankUnits) || 0),
+    peakUnits: Math.max(Number(state.peakUnits) || 0, Number(state.bankUnits) || 0),
     updatedAt: new Date().toISOString(),
   };
   try {
@@ -142,7 +209,6 @@ export function appendChallengeEntry(storage: SimpleStorage, entry: ChallengeEnt
   return saveChallengeHistory(storage, [...current, entry]);
 }
 
-/** Candidato bruto vindo de futebol ou multi-desporto. */
 export type RawChallengeCandidate = {
   id: string;
   sport: string;
@@ -176,8 +242,8 @@ export function filterHighConsensus(
       (c) =>
         c.consensusPct >= minConsensus &&
         c.odds > 1.01 &&
-        c.matchId &&
-        c.selection
+        Boolean(c.matchId) &&
+        Boolean(c.selection)
     )
     .sort((a, b) => b.consensusPct - a.consensusPct || b.odds - a.odds);
 }
@@ -193,27 +259,23 @@ function legFromCandidate(c: RawChallengeCandidate): ChallengeLeg {
     selection: c.selection,
     odds: c.odds,
     consensusPct: c.consensusPct,
-    probability: c.probability,
+    probability: c.probability ?? c.consensusPct,
     kickoff: c.kickoff,
   };
 }
 
-/** Evita correlacionar o mesmo jogo/liga na mesma múltipla. */
-function isIndependent(a: RawChallengeCandidate, b: RawChallengeCandidate): boolean {
-  if (a.matchId === b.matchId) return false;
-  if (a.sport === b.sport && a.league === b.league) {
-    // mesma competição no mesmo dia: ainda ok se jogos diferentes, mas preferimos desportos distintos
-  }
-  return true;
+function isIndependent(a: { matchId: string }, b: { matchId: string }): boolean {
+  return a.matchId !== b.matchId;
 }
 
-/**
- * Gera proposta simples ou múltipla (2–3 pernas) a partir de candidatos ≥75%.
- * `seed` permite regenerar outra combinação.
- */
 export function buildChallengeProposal(
   candidates: RawChallengeCandidate[],
-  opts?: { preferMulti?: boolean; seed?: number; excludeIds?: string[] }
+  opts?: {
+    preferMulti?: boolean;
+    seed?: number;
+    excludeIds?: string[];
+    kellyK?: number;
+  }
 ): ChallengeProposal | null {
   const exclude = new Set(opts?.excludeIds ?? []);
   const pool = filterHighConsensus(candidates).filter((c) => !exclude.has(c.id));
@@ -222,19 +284,19 @@ export function buildChallengeProposal(
   const seed = opts?.seed ?? Date.now();
   const rotate = (arr: RawChallengeCandidate[]) => {
     if (arr.length <= 1) return arr;
-    const offset = seed % arr.length;
+    const offset = Math.abs(seed) % arr.length;
     return [...arr.slice(offset), ...arr.slice(0, offset)];
   };
 
   const ranked = rotate(pool);
+  const kellyK = opts?.kellyK ?? DEFAULT_KELLY_FRACTION;
 
-  // Preferir múltipla quando há ≥2 candidatos independentes e preferMulti
   const preferMulti = opts?.preferMulti !== false && ranked.length >= 2;
   if (preferMulti) {
     const legs: ChallengeLeg[] = [];
     for (const c of ranked) {
       if (legs.length >= 3) break;
-      if (legs.every((l) => isIndependent(l as unknown as RawChallengeCandidate, c))) {
+      if (legs.every((l) => isIndependent(l, c))) {
         legs.push(legFromCandidate(c));
       }
     }
@@ -242,41 +304,81 @@ export function buildChallengeProposal(
       const combinedOdds = clampOdds(legs.reduce((acc, l) => acc * l.odds, 1));
       const minConsensus = Math.min(...legs.map((l) => l.consensusPct));
       const avgConsensus = legs.reduce((s, l) => s + l.consensusPct, 0) / legs.length;
-      return {
-        id: `prop:multi:${legs.map((l) => l.id).join("+")}:${seed}`,
-        kind: "multipla",
-        legs,
-        combinedOdds,
-        minConsensus,
-        avgConsensus,
-        generatedAt: new Date().toISOString(),
-        rationale: `Múltipla ${legs.length}x · consenso mínimo ${(minConsensus * 100).toFixed(0)}% · odd combinada ${combinedOdds.toFixed(2)}`,
-      };
+      return enrichProposalWithKelly(
+        {
+          id: `prop:multi:${legs.map((l) => l.id).join("+")}:${seed}`,
+          kind: "multipla",
+          legs,
+          combinedOdds,
+          minConsensus,
+          avgConsensus,
+          generatedAt: new Date().toISOString(),
+          rationale: `Múltipla ${legs.length}x · consenso mín. ${(minConsensus * 100).toFixed(0)}% · odd ${combinedOdds.toFixed(2)}`,
+        },
+        kellyK
+      );
     }
   }
 
   const best = ranked[0];
   const leg = legFromCandidate(best);
-  return {
-    id: `prop:single:${leg.id}:${seed}`,
-    kind: "simples",
-    legs: [leg],
-    combinedOdds: leg.odds,
-    minConsensus: leg.consensusPct,
-    avgConsensus: leg.consensusPct,
-    generatedAt: new Date().toISOString(),
-    rationale: `Simples · ${leg.sport} · consenso ${(leg.consensusPct * 100).toFixed(0)}% · odd ${leg.odds.toFixed(2)}`,
-  };
+  return enrichProposalWithKelly(
+    {
+      id: `prop:single:${leg.id}:${seed}`,
+      kind: "simples",
+      legs: [leg],
+      combinedOdds: leg.odds,
+      minConsensus: leg.consensusPct,
+      avgConsensus: leg.consensusPct,
+      generatedAt: new Date().toISOString(),
+      rationale: `Simples · ${leg.sport} · consenso ${(leg.consensusPct * 100).toFixed(0)}% · odd ${leg.odds.toFixed(2)}`,
+    },
+    kellyK
+  );
 }
 
-export function startChallenge(storage: SimpleStorage): ChallengeState {
-  const state = saveChallengeState(storage, {
+export function computeStakeUnits(
+  bank: number,
+  proposal: ChallengeProposal,
+  mode: StakeMode,
+  kellyK: number
+): number {
+  if (!(bank > 0)) return 0;
+  if (mode === "allin") return bank;
+  const p = jointProbabilityFromLegs(proposal.legs);
+  const f = kellyFraction(p, proposal.combinedOdds, kellyK);
+  if (f <= 0) {
+    // Sem value Kelly: stake mínima simbólica 1% para o desafio continuar
+    return Math.max(0.01, Math.min(bank, bank * 0.01));
+  }
+  const stake = bank * f;
+  return Math.max(0.01, Math.min(bank, Number(stake.toFixed(4))));
+}
+
+export function startChallenge(
+  storage: SimpleStorage,
+  opts?: { stakeMode?: StakeMode; kellyFraction?: number }
+): ChallengeState {
+  return saveChallengeState(storage, {
     ...defaultChallengeState(),
     active: true,
     startedAt: new Date().toISOString(),
-    lastMessage: "Desafio iniciado com 1 unidade. Meta: 1 000 000.",
+    stakeMode: opts?.stakeMode ?? "kelly",
+    kellyFraction: opts?.kellyFraction ?? DEFAULT_KELLY_FRACTION,
+    lastMessage:
+      (opts?.stakeMode ?? "kelly") === "kelly"
+        ? "Desafio iniciado (1 u.) · modo Quarter Kelly. Meta: 1 000 000."
+        : "Desafio iniciado (1 u.) · modo all-in progressivo. Meta: 1 000 000.",
   });
-  return state;
+}
+
+export function setStakeMode(storage: SimpleStorage, mode: StakeMode): ChallengeState {
+  const current = loadChallengeState(storage);
+  return saveChallengeState(storage, {
+    ...current,
+    stakeMode: mode,
+    lastMessage: mode === "kelly" ? "Modo: Quarter Kelly." : "Modo: all-in progressivo.",
+  });
 }
 
 export function resetChallenge(storage: SimpleStorage): ChallengeState {
@@ -299,7 +401,6 @@ export function setCurrentProposal(
   });
 }
 
-/** Aceita a proposta atual: regista entrada e avança o passo (banca progressiva all-in). */
 export function acceptCurrentProposal(storage: SimpleStorage): {
   state: ChallengeState;
   entry: ChallengeEntry | null;
@@ -324,7 +425,13 @@ export function acceptCurrentProposal(storage: SimpleStorage): {
     };
   }
 
-  const stakeUnits = state.bankUnits; // progressivo: apostar a banca atual
+  const stakeUnits = computeStakeUnits(
+    state.bankUnits,
+    state.currentProposal,
+    state.stakeMode,
+    state.kellyFraction
+  );
+
   const entry: ChallengeEntry = {
     id: `entry:${state.currentProposal.id}:${Date.now()}`,
     proposal: state.currentProposal,
@@ -332,6 +439,7 @@ export function acceptCurrentProposal(storage: SimpleStorage): {
     decidedAt: new Date().toISOString(),
     stakeUnits,
     bankBefore: state.bankUnits,
+    stakeMode: state.stakeMode,
     notes: "Entrada registada no desafio 1→1M",
   };
   appendChallengeEntry(storage, entry);
@@ -340,17 +448,12 @@ export function acceptCurrentProposal(storage: SimpleStorage): {
     ...state,
     step: state.step + 1,
     currentProposal: null,
-    lastMessage: `Entrada #${state.step + 1} aceite · ${state.currentProposal.kind} @ ${state.currentProposal.combinedOdds.toFixed(2)} · stake ${stakeUnits} u.`,
+    lastMessage: `Entrada #${state.step + 1} aceite · ${state.currentProposal.kind} @ ${state.currentProposal.combinedOdds.toFixed(2)} · stake ${stakeUnits.toFixed(4)} u. (${state.stakeMode})`,
   });
 
-  return {
-    state: next,
-    entry,
-    message: next.lastMessage,
-  };
+  return { state: next, entry, message: next.lastMessage };
 }
 
-/** Recusa a proposta e limpa-a (o utilizador pode regenerar). */
 export function rejectCurrentProposal(storage: SimpleStorage): ChallengeState {
   const state = loadChallengeState(storage);
   if (!state.currentProposal) return state;
@@ -361,6 +464,7 @@ export function rejectCurrentProposal(storage: SimpleStorage): ChallengeState {
     decidedAt: new Date().toISOString(),
     stakeUnits: 0,
     bankBefore: state.bankUnits,
+    stakeMode: state.stakeMode,
   };
   appendChallengeEntry(storage, entry);
   return saveChallengeState(storage, {
@@ -370,7 +474,10 @@ export function rejectCurrentProposal(storage: SimpleStorage): ChallengeState {
   });
 }
 
-/** Liquidação manual de uma entrada aceite (won/lost/void). */
+/**
+ * Liquidação: em modo Kelly a banca sobe/desce pelo stake;
+ * em all-in lost → 0 e won → stake * odd.
+ */
 export function settleChallengeEntry(
   storage: SimpleStorage,
   entryId: string,
@@ -379,33 +486,55 @@ export function settleChallengeEntry(
   const history = loadChallengeHistory(storage);
   let appliedOdds = 1;
   let stake = 0;
+  let bankBefore = 0;
+  let mode: StakeMode = "kelly";
+  let found = false;
+
   const nextHistory = history.map((e) => {
     if (e.id !== entryId || e.status !== "accepted") return e;
+    found = true;
     appliedOdds = e.proposal.combinedOdds;
     stake = e.stakeUnits;
+    bankBefore = e.bankBefore;
+    mode = e.stakeMode ?? "allin";
     return { ...e, status: outcome };
   });
+  if (!found) return loadChallengeState(storage);
   saveChallengeHistory(storage, nextHistory);
 
   const state = loadChallengeState(storage);
   let bank = state.bankUnits;
-  if (outcome === "won") bank = stake * appliedOdds;
-  else if (outcome === "lost") bank = 0;
-  // void: mantém banca
+
+  if (outcome === "void") {
+    bank = bankBefore > 0 ? bankBefore : state.bankUnits;
+  } else if (mode === "allin") {
+    bank = outcome === "won" ? stake * appliedOdds : 0;
+  } else {
+    // Kelly: banca atual deve refletir bankBefore ± resultado do stake
+    // (entradas abertas não descontam a banca até liquidar)
+    if (outcome === "won") {
+      bank = bankBefore - stake + stake * appliedOdds;
+    } else {
+      bank = Math.max(0, bankBefore - stake);
+    }
+  }
 
   const reached = bank >= state.target;
+  const ruined = bank <= 0;
   return saveChallengeState(storage, {
     ...state,
     bankUnits: bank,
     peakUnits: Math.max(state.peakUnits, bank),
-    active: reached || bank <= 0 ? false : state.active,
+    active: reached || ruined ? false : state.active,
     lastMessage: reached
-      ? `🎉 Meta atingida: ${bank.toFixed(2)} unidades!`
-      : outcome === "lost"
-        ? "Entrada perdida — banca a zero. Podes reiniciar o desafio."
+      ? `Meta atingida: ${bank.toFixed(2)} unidades!`
+      : ruined
+        ? "Banca a zero — desafio terminado. Podes reiniciar."
         : outcome === "won"
-          ? `Vitória! Nova banca: ${bank.toFixed(2)} u.`
-          : "Entrada anulada.",
+          ? `Vitória! Nova banca: ${bank.toFixed(4)} u.`
+          : outcome === "lost"
+            ? `Derrota. Nova banca: ${bank.toFixed(4)} u.`
+            : "Entrada anulada.",
   });
 }
 
@@ -413,7 +542,8 @@ export function formatUnits(n: number): string {
   if (!Number.isFinite(n)) return "—";
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(2)}k`;
-  return n % 1 === 0 ? String(n) : n.toFixed(2);
+  if (Math.abs(n - Math.round(n)) < 1e-9) return String(Math.round(n));
+  return n.toFixed(4).replace(/\.?0+$/, "");
 }
 
 export function progressPct(bank: number, target = CHALLENGE_TARGET): number {
