@@ -761,13 +761,14 @@ test("continuous learning prioritizes recent form via recency decay, builds spec
   assert.equal(bttsBias.probMultiplier, 1.03);
 
   // Degraded Over 2,5 specialist removes Over 2,5 from preMatchStudy opportunities
-  const match = makePreMatch("blocked-over25", "2026-11-26T20:00:00Z", {
+  const match = makePreMatch("blocked-over25", "2099-11-26T20:00:00Z", {
     model: { home: 0.72, draw: 0.18, away: 0.1, over25: 0.65, btts: 0.58 },
     homeXg: 2.1,
     awayXg: 1.0,
   });
   const report = runMatchAgents(match, null, undefined, { learningState: state });
-  const hasOver25 = report.preMatchStudy?.topOpportunities.some((o) => o.market === "Over 2,5");
+  assert.ok(report.preMatchStudy, "future fixture must produce a pre-match study");
+  const hasOver25 = report.preMatchStudy.topOpportunities.some((o) => o.market === "Over 2,5");
   assert.equal(hasOver25, false);
 
   // applyLearnedCalibration honors both sobreconfiante and subavaliado for 1X2
