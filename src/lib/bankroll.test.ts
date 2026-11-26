@@ -75,3 +75,18 @@ test("settleBankrollBet does not change bankroll when bet status cannot be persi
   assert.equal(result.openExposure, 50);
   assert.equal(loadBankrollBets(storage)[0]?.status, "open");
 });
+
+
+test("loadBankrollBets rejects invalid stakes, odds and statuses", () => {
+  const storage = new MemoryStorage();
+  storage.setItem(BANKROLL_BETS_KEY, JSON.stringify([
+    { id: "negative", stake: -10, odds: 2, status: "open" },
+    { id: "zero", stake: 0, odds: 2, status: "open" },
+    { id: "bad-odds", stake: 10, odds: 1, status: "open" },
+    { id: "bad-status", stake: 10, odds: 2, status: "pending" },
+    { id: "blank-id", stake: 10, odds: 2, status: "open" },
+    { id: "valid", stake: 10, odds: 2, status: "open" },
+  ]));
+
+  assert.deepEqual(loadBankrollBets(storage).map((bet) => bet.id), ["valid"]);
+});
