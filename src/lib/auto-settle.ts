@@ -311,6 +311,7 @@ export function autoSettleTipsFromMatches(
       closingOdds: closingOdds && closingOdds > 1 ? closingOdds : undefined,
       postMortem: outcome === "lost" ? "Auto-settle (resultado oficial)" : undefined,
       errorTag: outcome === "lost" ? "variance" : undefined,
+      skipBankrollSettlement: server.hasBet,
     });
     settled++;
     ids.push(tip.id);
