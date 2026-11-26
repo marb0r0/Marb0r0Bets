@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BANKROLL_BETS_KEY, BANKROLL_KEY, defaultBankroll, loadBankroll, loadBankrollBets, placeTipStake, saveBankroll, settleBankrollBet } from "./bankroll.ts";
+import { BANKROLL_BETS_KEY, BANKROLL_KEY, BANKROLL_SETTLEMENT_JOURNAL_KEY, defaultBankroll, loadBankroll, loadBankrollBets, placeTipStake, saveBankroll, settleBankrollBet } from "./bankroll.ts";
 import { TIPSTER_STRICT } from "./tipster-engine.ts";
 
 class MemoryStorage {
@@ -89,4 +89,59 @@ test("loadBankrollBets rejects invalid stakes, odds and statuses", () => {
   ]));
 
   assert.deepEqual(loadBankrollBets(storage).map((bet) => bet.id), ["valid"]);
+});
+
+
+test("settlement journal recovers a crash after bet status write and applies P&L once", () => {
+  class CrashAfterBetWriteStorage extends MemoryStorage {
+    failBankrollWrite = false;
+    setItem(key: string, value: string) {
+      if (this.failBankrollWrite && key === BANKROLL_KEY) throw new Error("simulated crash");
+      super.setItem(key, value);
+    }
+  }
+  const storage = new CrashAfterBetWriteStorage();
+  saveBankroll(storage, { ...defaultBankroll(1000), openExposure: 40 });
+  storage.setItem(BANKROLL_BETS_KEY, JSON.stringify([{
+    id: "recover-won", matchId: "m1", match: "A vs B", market: "1X2",
+    selection: "A", odds: 2, stake: 40, stakePct: 0.04,
+    placedAt: new Date().toISOString(), status: "open",
+  }]));
+  storage.failBankrollWrite = true;
+  const interrupted = settleBankrollBet(storage, "recover-won", "won");
+  assert.equal(interrupted.bankroll, 1000);
+  assert.ok(storage.getItem(BANKROLL_SETTLEMENT_JOURNAL_KEY));
+  storage.failBankrollWrite = false;
+  const recovered = loadBankroll(storage);
+  assert.equal(recovered.bankroll, 1040);
+  assert.equal(recovered.openExposure, 0);
+  assert.equal(loadBankrollBets(storage)[0]?.status, "won");
+  assert.equal(storage.getItem(BANKROLL_SETTLEMENT_JOURNAL_KEY), "");
+  assert.equal(loadBankroll(storage).bankroll, 1040);
+});
+
+test("settlement journal repairs a crash before the bet status write", () => {
+  class CrashOnFirstBetWriteStorage extends MemoryStorage {
+    failBetWrites = false;
+    setItem(key: string, value: string) {
+      if (this.failBetWrites && key === BANKROLL_BETS_KEY) throw new Error("simulated crash");
+      super.setItem(key, value);
+    }
+  }
+  const storage = new CrashOnFirstBetWriteStorage();
+  saveBankroll(storage, { ...defaultBankroll(1000), openExposure: 25 });
+  storage.setItem(BANKROLL_BETS_KEY, JSON.stringify([{
+    id: "recover-lost", matchId: "m2", match: "C vs D", market: "1X2",
+    selection: "D", odds: 2, stake: 25, stakePct: 0.025,
+    placedAt: new Date().toISOString(), status: "open",
+  }]));
+  storage.setItem(BANKROLL_SETTLEMENT_JOURNAL_KEY, JSON.stringify({
+    betId: "recover-lost", outcome: "lost", stake: 25, pnl: -25,
+  }));
+  storage.failBetWrites = true;
+  assert.equal(loadBankroll(storage).bankroll, 1000);
+  storage.failBetWrites = false;
+  assert.equal(loadBankrollBets(storage)[0]?.status, "lost");
+  assert.equal(loadBankroll(storage).bankroll, 975);
+  assert.equal(loadBankroll(storage).openExposure, 0);
 });
