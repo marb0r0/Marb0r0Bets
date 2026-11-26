@@ -56,7 +56,7 @@ test("server placement rejects stake above strict per-bet cap", () => {
 
 test("generic workspace sync cannot revert a server-committed bankroll or open bet", async () => {
   const { preserveCommittedBankroll } = await import("./bankroll-placement.ts");
-  const committedBankroll = { bankroll: 1000, openExposure: 15, lastPlacementId: "server-placement" };
+  const committedBankroll = { bankroll: 1000, openExposure: 15, serverAtomicPlacementId: "server-placement" };
   const committedBets = [{ id: "server-placement", status: "open", stake: 15 }];
   const next = {
     bankroll: { bankroll: 1000, openExposure: 0, updatedAt: "2099-01-01T00:00:00.000Z" },
