@@ -1,0 +1,79 @@
+import {
+  BANKROLL_BETS_KEY,
+  loadBankroll,
+  saveBankroll,
+  saveBankrollBets,
+  type BankrollBet,
+  type BankrollSnapshot,
+  type PlaceTipStakeInput,
+} from "./bankroll.ts";
+import { recordBet } from "./bet-ledger.ts";
+import { TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
+
+export type ServerPlacementResult =
+  | { ok: true; stake: number; snap: BankrollSnapshot; bet: BankrollBet; message: string }
+  | { ok: false; message: string };
+
+export async function placeTipStakeOnServer(
+  storage: Storage,
+  input: PlaceTipStakeInput,
+  config: TipsterConfig = TIPSTER_STRICT
+): Promise<ServerPlacementResult> {
+  if (!Number.isFinite(input.stakePct) || input.stakePct <= 0 || input.stakePct > config.maxStakePct) {
+    return { ok: false, message: `Stake excede o teto por aposta de ${(config.maxStakePct * 100).toFixed(2)}% da banca.` };
+  }
+  try {
+    const response = await fetch("/api/bankroll/place", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        input,
+        initialBankroll: loadBankroll(storage),
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.ok || !data.bet || !data.snap) {
+      return { ok: false, message: typeof data.message === "string" ? data.message : "O servidor não confirmou o registo da stake." };
+    }
+    const bet = data.bet as BankrollBet;
+    const snap = data.snap as BankrollSnapshot;
+    saveBankroll(storage, snap);
+    let currentBets: BankrollBet[] = [];
+    try {
+      const parsed = JSON.parse(storage.getItem(BANKROLL_BETS_KEY) ?? "[]");
+      if (Array.isArray(parsed)) currentBets = parsed.filter((item) => item && typeof item.id === "string");
+    } catch {
+      currentBets = [];
+    }
+    saveBankrollBets(storage, [...currentBets.filter((item) => item.id !== bet.id), bet]);
+    try {
+      recordBet(storage, {
+        id: bet.id,
+        matchId: bet.matchId,
+        match: bet.match,
+        league: bet.league ?? "—",
+        market: bet.market,
+        selection: bet.selection,
+        capturedAt: bet.placedAt,
+        kickoff: bet.kickoff ?? bet.placedAt,
+        probability: bet.probability ?? 0.55,
+        odds: bet.odds,
+        stake: bet.stake,
+        grade: bet.grade === "A+" || bet.grade === "A" || bet.grade === "B" || bet.grade === "C" ? bet.grade : undefined,
+      });
+    } catch {
+      // The authoritative bankroll placement is already committed on the server.
+    }
+    return {
+      ok: true,
+      stake: Number(data.stake),
+      snap,
+      bet,
+      message: `Stake ${Number(data.stake).toFixed(2)}€ (${(bet.stakePct * 100).toFixed(2)}%) registada no servidor.`,
+    };
+  } catch {
+    return { ok: false, message: "Sem ligação ao servidor: a stake não foi confirmada." };
+  }
+}

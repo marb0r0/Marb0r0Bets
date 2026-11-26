@@ -1,0 +1,54 @@
+// @ts-nocheck
+import { requireSession, requireSameOrigin } from "../../server/auth.ts";
+import { ensureWorkspaceTable, getSql } from "../../server/db.ts";
+import { persistWorkspace } from "../../server/workspace-persistence.ts";
+import { applyBankrollPlacement, BankrollPlacementError } from "../../server/bankroll-placement.ts";
+
+export default async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store");
+  if (req.method !== "POST") { res.setHeader("Allow", "POST"); return res.status(405).json({ error: "method_not_allowed" }); }
+  if (!requireSameOrigin(req, res)) return;
+  if (!requireSession(req, res)) return;
+  const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : null;
+  if (!body) return res.status(400).json({ error: "invalid_payload" });
+
+  try {
+    const sql = getSql();
+    await ensureWorkspaceTable(sql);
+    const repository = {
+      async read() {
+        const rows = await sql`SELECT payload, revision FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`;
+        return rows[0] || null;
+      },
+      async insertIfAbsent(payload) {
+        const inserted = await sql`INSERT INTO marborobets_workspace (workspace_key, payload, updated_at, revision)
+          VALUES ('primary', ${JSON.stringify(payload)}::jsonb, NOW(), 1)
+          ON CONFLICT (workspace_key) DO NOTHING RETURNING revision`;
+        return inserted.length > 0;
+      },
+      async compareAndSwap(revision, payload) {
+        const updated = await sql`UPDATE marborobets_workspace
+          SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW(), revision = revision + 1
+          WHERE workspace_key = 'primary' AND revision = ${Number(revision ?? 0)}
+          RETURNING revision`;
+        return updated.length > 0;
+      },
+    };
+    let committed;
+    const result = await persistWorkspace(repository, body, (current) => {
+      committed = applyBankrollPlacement(current, body);
+      return committed.payload;
+    });
+    if (!result.ok) {
+      res.setHeader("Retry-After", "1");
+      return res.status(409).json({ error: "workspace_write_conflict", message: "Banca alterada em simultâneo. Tenta novamente." });
+    }
+    return res.status(200).json({ ok: true, bet: committed.bet, snap: committed.snap, stake: committed.stake });
+  } catch (error) {
+    if (error instanceof BankrollPlacementError) {
+      return res.status(error.status).json({ error: error.code, message: error.message });
+    }
+    console.error("bankroll placement error", error);
+    return res.status(503).json({ error: "bankroll_storage_unavailable", message: "Não foi possível confirmar a stake no servidor." });
+  }
+}

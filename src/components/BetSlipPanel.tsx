@@ -3,8 +3,8 @@ import { ArrowRight, Calculator, ShieldCheck, Ticket, Trash2, Wallet, X } from "
 import { calibrateProbability } from "../lib/agent-evolution";
 import {
   getExposureStatus,
-  placeTipStake,
 } from "../lib/bankroll";
+import { placeTipStakeOnServer } from "../lib/bankroll-remote";
 import { optimizePortfolioStakes, simulatePortfolioDrawdown } from "../lib/evolution-agents";
 import type { MatchView } from "../lib/football";
 import { buildBetSlipAiContext } from "../lib/ai-copilot";
@@ -141,12 +141,12 @@ function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
   }, [picks, matches]);
 }
 
-function registerSlipSelection(
+async function registerSlipSelection(
   picks: SlipPick[],
   stake: number,
   stats: ReturnType<typeof useSlipKellyStats>,
   onStateMutated?: () => void
-): { ok: boolean; message: string } {
+): Promise<{ ok: boolean; message: string }> {
   if (typeof window === "undefined" || !picks.length) {
     return { ok: false, message: "Boletim vazio." };
   }
@@ -176,7 +176,7 @@ function registerSlipSelection(
       modelBasis: m?.modelSource,
     });
     const tipId = `tip:${pick.matchId}:${marketCode}`;
-    addTipEntry(window.localStorage, {
+    const journalEntry = {
       id: tipId,
       matchId: pick.matchId,
       match: pick.match,
@@ -193,8 +193,8 @@ function registerSlipSelection(
       cautions: graded.cautions,
       capturedAt: new Date().toISOString(),
       kickoff: m?.kickoff ?? new Date().toISOString(),
-    });
-    const res = placeTipStake(window.localStorage, {
+    };
+    const res = await placeTipStakeOnServer(window.localStorage, {
       tipId,
       matchId: pick.matchId,
       match: pick.match,
@@ -208,6 +208,7 @@ function registerSlipSelection(
       kickoff: m?.kickoff ?? new Date().toISOString(),
     });
     if (res.ok) {
+      addTipEntry(window.localStorage, journalEntry);
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       onStateMutated?.();
     }
@@ -243,7 +244,7 @@ function registerSlipSelection(
       message: `Stake combinada excede o teto de ${(TIPSTER_STRICT.maxStakePct * 100).toFixed(2)}% da banca (${euro.format(exposure.bankroll * TIPSTER_STRICT.maxStakePct)}).`,
     };
   }
-  const res = placeTipStake(window.localStorage, {
+  const res = await placeTipStakeOnServer(window.localStorage, {
     tipId: comboId,
     matchId: picks[0].matchId,
     match: comboMatch,
@@ -274,6 +275,7 @@ export function BetSlipPanel({
   onStateMutated,
 }: SlipProps) {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const stats = useSlipKellyStats(picks, matches);
   const valid = Number.isFinite(stake) && stake > 0;
 
@@ -402,13 +404,19 @@ export function BetSlipPanel({
             <button
               type="button"
               className="primary-btn"
-              disabled={!valid}
-              onClick={() => {
-                const res = registerSlipSelection(picks, stake, stats, onStateMutated);
-                setFeedback({ ok: res.ok, text: res.message });
+              disabled={!valid || submitting}
+              onClick={async () => {
+                if (submitting) return;
+                setSubmitting(true);
+                try {
+                  const res = await registerSlipSelection(picks, stake, stats, onStateMutated);
+                  setFeedback({ ok: res.ok, text: res.message });
+                } finally {
+                  setSubmitting(false);
+                }
               }}
             >
-              <Wallet size={14} /> Registar na Banca & Histórico
+              <Wallet size={14} /> {submitting ? "A registar..." : "Registar na Banca & Histórico"}
             </button>
 
             {stats.suggestedEuro > 0 && (
@@ -503,6 +511,7 @@ export function BetSlipDrawer({
   onStateMutated?: () => void;
 }) {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const stats = useSlipKellyStats(picks, matches);
   if (!open) return null;
   const valid = Number.isFinite(stake) && stake > 0;
@@ -641,13 +650,19 @@ export function BetSlipDrawer({
               <button
                 type="button"
                 className="primary-btn"
-                disabled={!valid}
-                onClick={() => {
-                  const res = registerSlipSelection(picks, stake, stats, onStateMutated);
-                  setFeedback({ ok: res.ok, text: res.message });
+                disabled={!valid || submitting}
+                onClick={async () => {
+                  if (submitting) return;
+                  setSubmitting(true);
+                  try {
+                    const res = await registerSlipSelection(picks, stake, stats, onStateMutated);
+                    setFeedback({ ok: res.ok, text: res.message });
+                  } finally {
+                    setSubmitting(false);
+                  }
                 }}
               >
-                <Wallet size={14} /> Registar na Banca
+                <Wallet size={14} /> {submitting ? "A registar..." : "Registar na Banca"}
               </button>
               <button
                 type="button"
