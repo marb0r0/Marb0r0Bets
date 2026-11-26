@@ -20,13 +20,6 @@ export async function persistWorkspace(repository, body, merge, maxAttempts = MA
     }
   }
 
-  if (typeof repository.forceWrite === "function") {
-    const row = await repository.read();
-    const current = row?.payload && typeof row.payload === "object" ? row.payload : {};
-    const next = merge(current, body);
-    if (await repository.forceWrite(next)) return { ok: true, payload: next };
-  }
-
   console.warn(
     JSON.stringify({
       event: "workspace_write_conflict",

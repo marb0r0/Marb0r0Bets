@@ -72,13 +72,16 @@ test("retries when another writer creates the initial row", async () => {
 
 test("returns a conflict after the bounded retry budget", async () => {
   let reads = 0;
+  let unsafeFallbackCalled = false;
   const repository = {
     async read() { reads += 1; return { payload: {}, revision: 7 }; },
     async insertIfAbsent() { return false; },
     async compareAndSwap() { return false; },
+    async forceWrite() { unsafeFallbackCalled = true; return true; },
   };
 
   const result = await persistWorkspace(repository, { entry: "lost" }, merge, 3);
   assert.deepEqual(result, { ok: false, conflict: true });
   assert.equal(reads, 3);
+  assert.equal(unsafeFallbackCalled, false);
 });
