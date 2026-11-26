@@ -40,7 +40,6 @@ import {
 import { refineEngineConsensusPct } from "../lib/agent-quality";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
 import { loadMultiSportBoard, type MultiSportEvent } from "../lib/multi-sport";
-import { pushStateToServer } from "../lib/server-sync";
 
 const SPORT_LABEL: Record<string, string> = {
   football: "Futebol",
@@ -187,8 +186,8 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
   const persist = useCallback((next: ChallengeState) => {
     setState(next);
     if (typeof window !== "undefined") {
+      // Um único push, já com debounce no App. Dois POSTs seguidos davam 409.
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-      void pushStateToServer(window.localStorage).catch(() => undefined);
     }
   }, []);
 

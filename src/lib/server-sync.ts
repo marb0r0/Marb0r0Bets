@@ -293,7 +293,7 @@ export async function pushStateToServer(storage: Storage): Promise<boolean> {
     // Retry only transient failures. Authentication/validation errors (4xx)
     // are returned immediately so the UI can report them without needless delay.
     const retryableStatus = (status: number) =>
-      status === 408 || status === 425 || status === 429 || status >= 500;
+      status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const resp = await fetch("/api/state", {
