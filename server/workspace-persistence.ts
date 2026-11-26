@@ -20,5 +20,12 @@ export async function persistWorkspace(repository, body, merge, maxAttempts = MA
     }
   }
 
+  console.warn(
+    JSON.stringify({
+      event: "workspace_write_conflict",
+      attempts: maxAttempts,
+      at: new Date().toISOString(),
+    })
+  );
   return { ok: false, conflict: true };
 }
