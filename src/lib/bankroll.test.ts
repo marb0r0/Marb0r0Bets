@@ -84,7 +84,7 @@ test("loadBankrollBets rejects invalid stakes, odds and statuses", () => {
     { id: "zero", stake: 0, odds: 2, status: "open" },
     { id: "bad-odds", stake: 10, odds: 1, status: "open" },
     { id: "bad-status", stake: 10, odds: 2, status: "pending" },
-    { id: "blank-id", stake: 10, odds: 2, status: "open" },
+    { id: "   ", stake: 10, odds: 2, status: "open" },
     { id: "valid", stake: 10, odds: 2, status: "open" },
   ]));
 
