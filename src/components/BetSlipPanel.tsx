@@ -649,13 +649,19 @@ export function BetSlipDrawer({
               <button
                 type="button"
                 className="primary-btn"
-                disabled={!valid}
-                onClick={() => {
-                  const res = registerSlipSelection(picks, stake, stats, onStateMutated);
-                  setFeedback({ ok: res.ok, text: res.message });
+                disabled={!valid || submitting}
+                onClick={async () => {
+                  if (submitting) return;
+                  setSubmitting(true);
+                  try {
+                    const res = await registerSlipSelection(picks, stake, stats, onStateMutated);
+                    setFeedback({ ok: res.ok, text: res.message });
+                  } finally {
+                    setSubmitting(false);
+                  }
                 }}
               >
-                <Wallet size={14} /> Registar na Banca
+                <Wallet size={14} /> {submitting ? "A registar..." : "Registar na Banca"}
               </button>
               <button
                 type="button"
