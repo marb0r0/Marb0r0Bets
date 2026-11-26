@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BANKROLL_BETS_KEY, BANKROLL_KEY, BANKROLL_SETTLEMENT_JOURNAL_KEY, defaultBankroll, loadBankroll, loadBankrollBets, placeTipStake, saveBankroll, settleBankrollBet } from "./bankroll.ts";
+import { BANKROLL_BETS_KEY, BANKROLL_KEY, BANKROLL_PLACEMENT_JOURNAL_KEY, BANKROLL_SETTLEMENT_JOURNAL_KEY, defaultBankroll, loadBankroll, loadBankrollBets, placeTipStake, saveBankroll, settleBankrollBet } from "./bankroll.ts";
 import { TIPSTER_STRICT } from "./tipster-engine.ts";
 
 class MemoryStorage {
@@ -144,4 +144,73 @@ test("settlement journal repairs a crash before the bet status write", () => {
   assert.equal(loadBankrollBets(storage)[0]?.status, "lost");
   assert.equal(loadBankroll(storage).bankroll, 975);
   assert.equal(loadBankroll(storage).openExposure, 0);
+});
+
+
+test("placement journal recovers a crash after saving the bet without reserving exposure twice", () => {
+  class CrashOnBankrollWriteStorage extends MemoryStorage {
+    failBankrollWrites = false;
+    setItem(key: string, value: string) {
+      if (this.failBankrollWrites && key === BANKROLL_KEY) throw new Error("simulated crash");
+      super.setItem(key, value);
+    }
+  }
+  const storage = new CrashOnBankrollWriteStorage();
+  storage.failBankrollWrites = true;
+  const result = placeTipStake(storage, {
+    tipId: "placement-recovery-bankroll",
+    matchId: "placement-match-1",
+    match: "Home vs Away",
+    market: "1X2",
+    selection: "Home",
+    odds: 2,
+    stakePct: 0.02,
+    probability: 0.6,
+  }, TIPSTER_STRICT);
+
+  assert.equal(result.ok, false);
+  assert.ok(storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY));
+  assert.equal(JSON.parse(storage.getItem(BANKROLL_BETS_KEY) ?? "[]").length, 1);
+
+  storage.failBankrollWrites = false;
+  const recovered = loadBankroll(storage);
+  assert.equal(recovered.openExposure, 20);
+  assert.equal(recovered.dailyStaked, 20);
+  assert.equal(recovered.weeklyStaked, 20);
+  assert.equal(loadBankrollBets(storage).filter((bet) => bet.id === "placement-recovery-bankroll").length, 1);
+  assert.equal(storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY), "");
+  assert.equal(loadBankroll(storage).openExposure, 20);
+});
+
+test("placement journal recovers a crash before the bet write", () => {
+  class CrashOnBetWriteStorage extends MemoryStorage {
+    failBetWrites = false;
+    setItem(key: string, value: string) {
+      if (this.failBetWrites && key === BANKROLL_BETS_KEY) throw new Error("simulated crash");
+      super.setItem(key, value);
+    }
+  }
+  const storage = new CrashOnBetWriteStorage();
+  storage.failBetWrites = true;
+  const result = placeTipStake(storage, {
+    tipId: "placement-recovery-bet",
+    matchId: "placement-match-2",
+    match: "Home vs Away",
+    market: "1X2",
+    selection: "Away",
+    odds: 2.1,
+    stakePct: 0.02,
+    probability: 0.55,
+  }, TIPSTER_STRICT);
+
+  assert.equal(result.ok, false);
+  assert.ok(storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY));
+  assert.equal(storage.getItem(BANKROLL_KEY), null);
+
+  storage.failBetWrites = false;
+  const recoveredBets = loadBankrollBets(storage);
+  assert.equal(recoveredBets.filter((bet) => bet.id === "placement-recovery-bet").length, 1);
+  assert.equal(loadBankroll(storage).openExposure, 20);
+  assert.equal(loadBankroll(storage).dailyStaked, 20);
+  assert.equal(storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY), "");
 });
