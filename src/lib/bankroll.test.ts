@@ -38,7 +38,7 @@ test("placeTipStake rejects a stake above the configured per-bet cap", () => {
     market: "Combinada (2)",
     selection: "Home + Over",
     odds: 3.2,
-    stakePct: 0.01,
+    stakePct: 0.02,
     probability: 0.4,
   }, TIPSTER_STRICT);
 
