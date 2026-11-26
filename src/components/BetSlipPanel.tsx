@@ -511,6 +511,7 @@ export function BetSlipDrawer({
   onStateMutated?: () => void;
 }) {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const stats = useSlipKellyStats(picks, matches);
   if (!open) return null;
   const valid = Number.isFinite(stake) && stake > 0;
