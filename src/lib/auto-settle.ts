@@ -1,6 +1,7 @@
 /** Auto-settle de tips e registos pendentes com suporte cross-day e multi-mercado */
 
 import { loadTipJournal, updateTipOutcome, type TipJournalEntry } from "./tip-journal.ts";
+import { settleTipBankrollOnServer } from "./bankroll-remote.ts";
 import { resolveBinaryMarketOutcome } from "./calibration.ts";
 import type { MatchView } from "./football.ts";
 import type { StoredHistoricalResult } from "./historical-ledger.ts";
@@ -236,7 +237,91 @@ export function autoSettleTipsFromMatches(
     settled++;
     ids.push(tip.id);
     if (outcome === "won") won++;
+    elexport async function autoSettleTipsFromMatchesOnServer(
+  storage: SimpleStorage,
+  matches: MatchView[],
+  historicalResults?: StoredHistoricalResult[]
+): Promise<AutoSettleReport> {
+  const journal = loadTipJournal(storage);
+  const pendingTips = journal.filter((t) => !t.outcome || t.outcome === "pending");
+  const resolvedMatches =
+    historicalResults?.length && pendingTips.length
+      ? resolveFinishedMatchesWithHistory(
+          matches,
+          historicalResults,
+          pendingTips.map((t) => ({
+            matchId: t.matchId,
+            league: t.league,
+            match: t.match,
+            kickoff: t.kickoff,
+          }))
+        )
+      : matches;
+
+  const byId = new Map(resolvedMatches.map((m) => [m.id, m]));
+  let settled = 0;
+  let won = 0;
+  let lost = 0;
+  let skipped = 0;
+  const ids: string[] = [];
+
+  for (const tip of pendingTips) {
+    const match = byId.get(tip.matchId);
+    if (!match || !isFinishedMatch(match) || match.homeScore === null || match.awayScore === null) {
+      skipped++;
+      continue;
+    }
+
+    const expected1X2 = marketToOutcome(tip.market);
+    let outcome: "won" | "lost" | null = null;
+    let closingOdds: number | undefined;
+
+    if (expected1X2) {
+      const actual = actualOutcome(match.homeScore, match.awayScore);
+      outcome = expected1X2 === actual ? "won" : "lost";
+      if (match.odds) {
+        if (expected1X2 === "home") closingOdds = match.odds.home;
+        else if (expected1X2 === "draw") closingOdds = match.odds.draw;
+        else closingOdds = match.odds.away;
+      }
+    } else {
+      const binaryHit = resolveBinaryMarketOutcome(
+        normalizeTipMarketForBinary(tip.market),
+        match.homeScore,
+        match.awayScore
+      );
+      if (binaryHit !== null) {
+        outcome = binaryHit ? "won" : "lost";
+      }
+    }
+
+    if (!outcome) {
+      skipped++;
+      continue;
+    }
+
+    const server = await settleTipBankrollOnServer(storage, tip.id, outcome, {
+      closingOdds: closingOdds && closingOdds > 1 ? closingOdds : undefined,
+      postMortem: outcome === "lost" ? "Auto-settle (resultado oficial)" : undefined,
+      errorTag: outcome === "lost" ? "variance" : undefined,
+      skipBankrollSettlement: server.hasBet,
+    });
+    if (!server.ok) { skipped++; continue; }
+    updateTipOutcome(storage, tip.id, outcome, {
+      closingOdds: closingOdds && closingOdds > 1 ? closingOdds : undefined,
+      postMortem: outcome === "lost" ? "Auto-settle (resultado oficial)" : undefined,
+      errorTag: outcome === "lost" ? "variance" : undefined,
+    });
+    settled++;
+    ids.push(tip.id);
+    if (outcome === "won") won++;
     else lost++;
+  }
+
+  return { settled, won, lost, skipped, ids };
+}
+
+se lost++;
   }
 
   return { settled, won, lost, skipped, ids };
