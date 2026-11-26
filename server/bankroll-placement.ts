@@ -88,7 +88,7 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
     stake, stakePct: input.stakePct, grade: ["A+", "A", "B", "C"].includes(input.grade) ? input.grade : undefined,
     placedAt, status: "open", league: text(input.league, 120) ? input.league.trim() : "—",
     probability: finite(input.probability) ? Math.max(0, Math.min(1, input.probability)) : 0.55,
-    kickoff: text(input.kickoff, 80) ? input.kickoff : placedAt,
+    kickoff: text(input.kickoff, 80) && Number.isFinite(Date.parse(input.kickoff)) ? input.kickoff : placedAt,
   };
   const snap = {
     bankroll, peakBankroll, dailyStaked: dailyStaked + stake, dailyDate: today,
