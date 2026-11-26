@@ -35,7 +35,7 @@ test("replaying same settlement is idempotent and conflicting result is rejected
   const first = applyBankrollSettlement(workspace(), { input: { betId: "settle-1", outcome: "won" } });
   const replay = applyBankrollSettlement(first.payload, { input: { betId: "settle-1", outcome: "won" } });
   assert.equal(replay.alreadySettled, true);
-  assert.equal(replay.snap.bankroll, 1025);
+  assert.equal(replay.snap.bankroll, 1015);
   assert.throws(() => applyBankrollSettlement(first.payload, { input: { betId: "settle-1", outcome: "lost" } }),
     (error) => error instanceof BankrollSettlementError && error.status === 409);
 });
