@@ -271,6 +271,9 @@ export function placeTipStake(
   if (stake > status.dailyRemaining) {
     return { ok: false, message: `Stake ${stake.toFixed(2)}€ excede restante diário ${status.dailyRemaining.toFixed(2)}€.` };
   }
+  if (stake > status.weeklyRemaining) {
+    return { ok: false, message: `Stake ${stake.toFixed(2)}€ excede restante semanal ${status.weeklyRemaining.toFixed(2)}€.` };
+  }
   if (stake > status.exposureRemaining) {
     return { ok: false, message: `Stake ${stake.toFixed(2)}€ excede exposição restante ${status.exposureRemaining.toFixed(2)}€.` };
   }
