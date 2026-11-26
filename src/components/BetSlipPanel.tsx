@@ -3,8 +3,8 @@ import { ArrowRight, Calculator, ShieldCheck, Ticket, Trash2, Wallet, X } from "
 import { calibrateProbability } from "../lib/agent-evolution";
 import {
   getExposureStatus,
-  placeTipStake,
 } from "../lib/bankroll";
+import { placeTipStakeOnServer } from "../lib/bankroll-remote";
 import { optimizePortfolioStakes, simulatePortfolioDrawdown } from "../lib/evolution-agents";
 import type { MatchView } from "../lib/football";
 import { buildBetSlipAiContext } from "../lib/ai-copilot";
@@ -141,12 +141,12 @@ function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
   }, [picks, matches]);
 }
 
-function registerSlipSelection(
+async function registerSlipSelection(
   picks: SlipPick[],
   stake: number,
   stats: ReturnType<typeof useSlipKellyStats>,
   onStateMutated?: () => void
-): { ok: boolean; message: string } {
+): Promise<{ ok: boolean; message: string }> {
   if (typeof window === "undefined" || !picks.length) {
     return { ok: false, message: "Boletim vazio." };
   }
@@ -176,7 +176,7 @@ function registerSlipSelection(
       modelBasis: m?.modelSource,
     });
     const tipId = `tip:${pick.matchId}:${marketCode}`;
-    addTipEntry(window.localStorage, {
+    const journalEntry = {
       id: tipId,
       matchId: pick.matchId,
       match: pick.match,
@@ -193,8 +193,8 @@ function registerSlipSelection(
       cautions: graded.cautions,
       capturedAt: new Date().toISOString(),
       kickoff: m?.kickoff ?? new Date().toISOString(),
-    });
-    const res = placeTipStake(window.localStorage, {
+    };
+    const res = await placeTipStakeOnServer(window.localStorage, {
       tipId,
       matchId: pick.matchId,
       match: pick.match,
@@ -208,6 +208,7 @@ function registerSlipSelection(
       kickoff: m?.kickoff ?? new Date().toISOString(),
     });
     if (res.ok) {
+      addTipEntry(window.localStorage, journalEntry);
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       onStateMutated?.();
     }
@@ -243,7 +244,7 @@ function registerSlipSelection(
       message: `Stake combinada excede o teto de ${(TIPSTER_STRICT.maxStakePct * 100).toFixed(2)}% da banca (${euro.format(exposure.bankroll * TIPSTER_STRICT.maxStakePct)}).`,
     };
   }
-  const res = placeTipStake(window.localStorage, {
+  const res = await placeTipStakeOnServer(window.localStorage, {
     tipId: comboId,
     matchId: picks[0].matchId,
     match: comboMatch,
@@ -404,8 +405,9 @@ export function BetSlipPanel({
               className="primary-btn"
               disabled={!valid}
               onClick={() => {
-                const res = registerSlipSelection(picks, stake, stats, onStateMutated);
-                setFeedback({ ok: res.ok, text: res.message });
+                void registerSlipSelection(picks, stake, stats, onStateMutated).then((res) => {
+                  setFeedback({ ok: res.ok, text: res.message });
+                });
               }}
             >
               <Wallet size={14} /> Registar na Banca & Histórico
