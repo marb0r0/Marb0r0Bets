@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BANKROLL_KEY, defaultBankroll, loadBankroll, placeTipStake, saveBankroll } from "./bankroll.ts";
+import { BANKROLL_BETS_KEY, BANKROLL_KEY, defaultBankroll, loadBankroll, loadBankrollBets, placeTipStake, saveBankroll, settleBankrollBet } from "./bankroll.ts";
 import { TIPSTER_STRICT } from "./tipster-engine.ts";
 
 class MemoryStorage {
@@ -41,4 +41,37 @@ test("loadBankroll clamps negative daily and weekly stakes to zero", () => {
   const loaded = loadBankroll(storage);
   assert.equal(loaded.dailyStaked, 0);
   assert.equal(loaded.weeklyStaked, 0);
+});
+
+
+test("settleBankrollBet does not change bankroll when bet status cannot be persisted", () => {
+  class FailingBetStorage extends MemoryStorage {
+    failBetWrites = false;
+    setItem(key: string, value: string) {
+      if (this.failBetWrites && key === BANKROLL_BETS_KEY) throw new Error("storage unavailable");
+      super.setItem(key, value);
+    }
+  }
+
+  const storage = new FailingBetStorage();
+  const initial = defaultBankroll(1000);
+  saveBankroll(storage, { ...initial, openExposure: 50 });
+  storage.setItem(BANKROLL_BETS_KEY, JSON.stringify([{
+    id: "settlement-storage-failure",
+    matchId: "match-1",
+    match: "Home vs Away",
+    market: "1X2",
+    selection: "Home",
+    odds: 2,
+    stake: 50,
+    stakePct: 0.05,
+    placedAt: new Date().toISOString(),
+    status: "open",
+  }]));
+  storage.failBetWrites = true;
+
+  const result = settleBankrollBet(storage, "settlement-storage-failure", "won");
+  assert.equal(result.bankroll, 1000);
+  assert.equal(result.openExposure, 50);
+  assert.equal(loadBankrollBets(storage)[0]?.status, "open");
 });
