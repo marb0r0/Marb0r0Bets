@@ -111,3 +111,17 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
   };
   return { payload: next, bet, snap, stake };
 }
+
+/** Prevent generic browser workspace sync from reverting server-committed bankroll mutations. */
+export function preserveCommittedBankroll(
+  current: Record<string, any>,
+  next: Record<string, any>,
+): Record<string, any> {
+  const snapshot = current.bankroll;
+  if (snapshot && typeof snapshot === "object"
+    && (typeof snapshot.lastPlacementId === "string" || typeof snapshot.lastSettlementId === "string")) {
+    next.bankroll = snapshot;
+    next.bankrollBets = Array.isArray(current.bankrollBets) ? current.bankrollBets : [];
+  }
+  return next;
+}
