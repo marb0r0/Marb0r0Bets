@@ -38,7 +38,7 @@ test("placeTipStake rejects a stake above the configured per-bet cap", () => {
     market: "Combinada (2)",
     selection: "Home + Over",
     odds: 3.2,
-    stakePct: 0.02,
+    stakePct: 0.01,
     probability: 0.4,
   }, TIPSTER_STRICT);
 
@@ -183,7 +183,7 @@ test("placement journal recovers a crash after saving the bet without reserving 
     market: "1X2",
     selection: "Home",
     odds: 2,
-    stakePct: 0.02,
+    stakePct: 0.01,
     probability: 0.6,
   }, TIPSTER_STRICT);
 
@@ -193,12 +193,12 @@ test("placement journal recovers a crash after saving the bet without reserving 
 
   storage.failBankrollWrites = false;
   const recovered = loadBankroll(storage);
-  assert.equal(recovered.openExposure, 20);
-  assert.equal(recovered.dailyStaked, 20);
-  assert.equal(recovered.weeklyStaked, 20);
+  assert.equal(recovered.openExposure, 10);
+  assert.equal(recovered.dailyStaked, 10);
+  assert.equal(recovered.weeklyStaked, 10);
   assert.equal(loadBankrollBets(storage).filter((bet) => bet.id === "placement-recovery-bankroll").length, 1);
   assert.equal(storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY), "");
-  assert.equal(loadBankroll(storage).openExposure, 20);
+  assert.equal(loadBankroll(storage).openExposure, 10);
 });
 
 test("placement journal recovers a crash before the bet write", () => {
@@ -218,7 +218,7 @@ test("placement journal recovers a crash before the bet write", () => {
     market: "1X2",
     selection: "Away",
     odds: 2.1,
-    stakePct: 0.02,
+    stakePct: 0.01,
     probability: 0.55,
   }, TIPSTER_STRICT);
 
@@ -229,7 +229,7 @@ test("placement journal recovers a crash before the bet write", () => {
   storage.failBetWrites = false;
   const recoveredBets = loadBankrollBets(storage);
   assert.equal(recoveredBets.filter((bet) => bet.id === "placement-recovery-bet").length, 1);
-  assert.equal(loadBankroll(storage).openExposure, 20);
-  assert.equal(loadBankroll(storage).dailyStaked, 20);
+  assert.equal(loadBankroll(storage).openExposure, 10);
+  assert.equal(loadBankroll(storage).dailyStaked, 10);
   assert.equal(storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY), "");
 });
