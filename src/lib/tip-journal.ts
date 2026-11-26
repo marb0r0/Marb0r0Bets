@@ -130,7 +130,7 @@ export function updateTipOutcome(
   storage: SimpleStorage,
   id: string,
   outcome: "won" | "lost" | "void",
-  opts?: { closingOdds?: number; errorTag?: ErrorTag; postMortem?: string }
+  opts?: { closingOdds?: number; errorTag?: ErrorTag; postMortem?: string; skipBankrollSettlement?: boolean }
 ): TipJournalEntry[] {
   const current = loadTipJournal(storage);
   let changed: TipJournalEntry | null = null;
@@ -160,12 +160,14 @@ export function updateTipOutcome(
           Math.min(0.95, Math.max(0.4, (changed as TipJournalEntry).probability))
         );
       }
-      settleBankrollBetByTipId(
-        storage,
-        id,
-        outcome,
-        opts?.closingOdds && opts.closingOdds > 1 ? opts.closingOdds : undefined
-      );
+      if (!opts?.skipBankrollSettlement) {
+        settleBankrollBetByTipId(
+          storage,
+          id,
+          outcome,
+          opts?.closingOdds && opts.closingOdds > 1 ? opts.closingOdds : undefined
+        );
+      }
       updateCalibrationFromJournal(storage);
     } catch {
       /* optional modules */

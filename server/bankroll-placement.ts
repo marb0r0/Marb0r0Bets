@@ -119,9 +119,11 @@ export function preserveCommittedBankroll(
 ): Record<string, any> {
   const snapshot = current.bankroll;
   if (snapshot && typeof snapshot === "object"
-    && typeof snapshot.serverAtomicPlacementId === "string") {
+    && (typeof snapshot.serverAtomicPlacementId === "string" || typeof snapshot.serverAtomicSettlementId === "string")) {
     next.bankroll = snapshot;
     next.bankrollBets = Array.isArray(current.bankrollBets) ? current.bankrollBets : [];
+    next.betLedger = Array.isArray(current.betLedger) ? current.betLedger : [];
+    next.tipJournal = Array.isArray(current.tipJournal) ? current.tipJournal : [];
   }
   return next;
 }

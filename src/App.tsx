@@ -67,7 +67,7 @@ import {
   summarizeLiveLedger,
   type LiveForecastSnapshot,
 } from "./lib/live-ledger";
-import { autoSettleTipsFromMatches, resolveFinishedMatchesWithHistory } from "./lib/auto-settle";
+import { autoSettleTipsFromMatchesOnServer, resolveFinishedMatchesWithHistory } from "./lib/auto-settle";
 import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects";
 import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import BetPerformance from "./components/BetPerformance";
@@ -695,14 +695,15 @@ export default function App() {
         });
     }
     const historicalResults = loadHistoricalResults(window.localStorage);
-    const settledReport = autoSettleTipsFromMatches(
+    void autoSettleTipsFromMatchesOnServer(
       window.localStorage,
       matches,
       historicalResults
-    );
-    if (settledReport.settled > 0) {
-      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-    }
+    ).then((settledReport) => {
+      if (settledReport.settled > 0) {
+        window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+      }
+    });
   }, [matches, authState]);
 
   useEffect(() => {

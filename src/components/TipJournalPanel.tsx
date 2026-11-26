@@ -9,6 +9,7 @@ import {
   type ErrorTag,
 } from "../lib/tip-journal";
 import { gradeLabel } from "../lib/tipster-engine";
+import { settleTipBankrollOnServer } from "../lib/bankroll-remote";
 import { buildSessionKpis, formatSessionLine } from "../lib/tipster-session";
 
 const ERROR_OPTIONS: Array<{ id: ErrorTag; label: string }> = [
@@ -35,6 +36,8 @@ export default function TipJournalPanel() {
   const [closingDraft, setClosingDraft] = useState<Record<string, string>>({});
   const [pmDraft, setPmDraft] = useState<Record<string, string>>({});
   const [tagDraft, setTagDraft] = useState<Record<string, ErrorTag>>({});
+  const [settlingId, setSettlingId] = useState<string | null>(null);
+  const [settlementError, setSettlementError] = useState("");
 
   useEffect(() => {
     const sync = () => setEntries(loadTipJournal(window.localStorage));
@@ -56,20 +59,35 @@ export default function TipJournalPanel() {
     [entries]
   );
 
-  const settle = (id: string, outcome: "won" | "lost" | "void") => {
+  const settle = async (id: string, outcome: "won" | "lost" | "void") => {
+    if (settlingId) return;
+    setSettlingId(id);
+    setSettlementError("");
     const raw = closingDraft[id];
     const closingOdds = raw ? Number(raw.replace(",", ".")) : undefined;
+    const validClosingOdds = Number.isFinite(closingOdds) && (closingOdds as number) > 1 ? closingOdds : undefined;
     const errorTag = outcome === "lost" ? tagDraft[id] : undefined;
     const postMortem = outcome === "lost" ? pmDraft[id] : undefined;
-    setEntries(
-      updateTipOutcome(window.localStorage, id, outcome, {
-        closingOdds:
-          Number.isFinite(closingOdds) && (closingOdds as number) > 1 ? closingOdds : undefined,
+    try {
+      const server = await settleTipBankrollOnServer(window.localStorage, id, outcome, {
+        closingOdds: validClosingOdds,
         errorTag,
         postMortem: postMortem?.trim() || undefined,
-      })
-    );
-    window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+      });
+      if (!server.ok) {
+        setSettlementError(server.message || "O servidor não confirmou a liquidação.");
+        return;
+      }
+      setEntries(updateTipOutcome(window.localStorage, id, outcome, {
+        closingOdds: validClosingOdds,
+        errorTag,
+        postMortem: postMortem?.trim() || undefined,
+        skipBankrollSettlement: server.hasBet,
+      }));
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+    } finally {
+      setSettlingId(null);
+    }
   };
 
   const savePm = (id: string) => {
@@ -90,6 +108,8 @@ export default function TipJournalPanel() {
           </p>
         </div>
       </div>
+
+      {settlementError && <div className="notice-box error" role="alert">{settlementError}</div>}
 
       {session && (
         <div className="notice-box tipster-notice">
@@ -213,13 +233,13 @@ export default function TipJournalPanel() {
                       {e.outcome === "pending" || !e.outcome ? (
                         <div className="stack-md">
                           <div className="bet-settle-actions">
-                            <button type="button" onClick={() => settle(e.id, "won")}>
+                            <button type="button" disabled={settlingId !== null} onClick={() => void settle(e.id, "won")}>
                               V
                             </button>
-                            <button type="button" onClick={() => settle(e.id, "lost")}>
+                            <button type="button" disabled={settlingId !== null} onClick={() => void settle(e.id, "lost")}>
                               D
                             </button>
-                            <button type="button" onClick={() => settle(e.id, "void")}>
+                            <button type="button" disabled={settlingId !== null} onClick={() => void settle(e.id, "void")}>
                               Nula
                             </button>
                           </div>

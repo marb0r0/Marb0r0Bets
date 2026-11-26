@@ -6,6 +6,7 @@ import {
   type BankrollBet,
   type BankrollSnapshot,
   type PlaceTipStakeInput,
+  type SimpleStorage,
 } from "./bankroll.ts";
 import { recordBet } from "./bet-ledger.ts";
 import { TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
@@ -15,7 +16,7 @@ export type ServerPlacementResult =
   | { ok: false; message: string };
 
 export async function placeTipStakeOnServer(
-  storage: Storage,
+  storage: SimpleStorage,
   input: PlaceTipStakeInput,
   config: TipsterConfig = TIPSTER_STRICT
 ): Promise<ServerPlacementResult> {
@@ -75,5 +76,61 @@ export async function placeTipStakeOnServer(
     };
   } catch {
     return { ok: false, message: "Sem ligação ao servidor: a stake não foi confirmada." };
+  }
+}
+
+export async function settleTipBankrollOnServer(
+  storage: SimpleStorage,
+  tipId: string,
+  outcome: "won" | "lost" | "void",
+  options?: { closingOdds?: number; errorTag?: string; postMortem?: string },
+): Promise<{ ok: boolean; hasBet: boolean; message?: string }> {
+  let localBets: BankrollBet[] = [];
+  try {
+    const parsed = JSON.parse(storage.getItem(BANKROLL_BETS_KEY) ?? "[]");
+    if (Array.isArray(parsed)) localBets = parsed.filter((bet) => bet && typeof bet.id === "string");
+  } catch {
+    localBets = [];
+  }
+  const open = localBets.find((bet) =>
+    bet.status === "open" && (bet.tipId === tipId || bet.id === tipId)
+  );
+  if (!open) return { ok: true, hasBet: false };
+  try {
+    const response = await fetch("/api/bankroll/settle", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        input: {
+          betId: open.id,
+          outcome,
+          ...(options?.closingOdds && options.closingOdds > 1 ? { closingOdds: options.closingOdds } : {}),
+          ...(options?.errorTag ? { errorTag: options.errorTag } : {}),
+          ...(options?.postMortem ? { postMortem: options.postMortem } : {}),
+        },
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.ok || !data.bet || !data.snap) {
+      return { ok: false, hasBet: true, message: typeof data.message === "string" ? data.message : "O servidor não confirmou a liquidação." };
+    }
+    saveBankroll(storage, data.snap as BankrollSnapshot);
+    saveBankrollBets(storage, localBets.map((bet) => bet.id === open.id ? data.bet : bet));
+    try {
+      const { loadBetLedger, saveBetLedger } = await import("./bet-ledger.ts");
+      const records = loadBetLedger(storage);
+      saveBetLedger(storage, records.map((record) => record.id !== open.id ? record : {
+        ...record,
+        status: outcome,
+        settledAt: data.bet.settledAt,
+        ...(data.bet.closingOdds ? { closingOdds: data.bet.closingOdds, clv: data.bet.clv } : {}),
+      }));
+    } catch {
+      // Server workspace remains authoritative; local analytics can hydrate later.
+    }
+    return { ok: true, hasBet: true };
+  } catch {
+    return { ok: false, hasBet: true, message: "Sem ligação ao servidor: a liquidação não foi confirmada." };
   }
 }
