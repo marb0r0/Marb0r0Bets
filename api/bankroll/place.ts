@@ -1,8 +1,8 @@
 // @ts-nocheck
-import { requireSession, requireSameOrigin } from "../server/auth.ts";
-import { ensureWorkspaceTable, getSql } from "../server/db.ts";
-import { persistWorkspace } from "../server/workspace-persistence.ts";
-import { applyBankrollPlacement, BankrollPlacementError } from "../server/bankroll-placement.ts";
+import { requireSession, requireSameOrigin } from "../../server/auth.ts";
+import { ensureWorkspaceTable, getSql } from "../../server/db.ts";
+import { persistWorkspace } from "../../server/workspace-persistence.ts";
+import { applyBankrollPlacement, BankrollPlacementError } from "../../server/bankroll-placement.ts";
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
