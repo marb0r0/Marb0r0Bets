@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyBankrollSettlement, BankrollSettlementError, preserveCommittedBankroll } from "../../server/bankroll-settlement.ts";
+import { applyBankrollSettlement, BankrollSettlementError } from "../../server/bankroll-settlement.ts";
+import { preserveCommittedBankroll } from "../../server/bankroll-placement.ts";
 
 function workspace() {
   return {
