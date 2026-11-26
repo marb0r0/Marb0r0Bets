@@ -1,7 +1,6 @@
 import {
   BANKROLL_BETS_KEY,
   loadBankroll,
-  loadBankrollBets,
   saveBankroll,
   saveBankrollBets,
   type BankrollBet,
@@ -85,7 +84,14 @@ export async function settleTipBankrollOnServer(
   outcome: "won" | "lost" | "void",
   options?: { closingOdds?: number; errorTag?: string; postMortem?: string },
 ): Promise<{ ok: boolean; hasBet: boolean; message?: string }> {
-  const open = loadBankrollBets(storage).find((bet) =>
+  let localBets: BankrollBet[] = [];
+  try {
+    const parsed = JSON.parse(storage.getItem(BANKROLL_BETS_KEY) ?? "[]");
+    if (Array.isArray(parsed)) localBets = parsed.filter((bet) => bet && typeof bet.id === "string");
+  } catch {
+    localBets = [];
+  }
+  const open = localBets.find((bet) =>
     bet.status === "open" && (bet.tipId === tipId || bet.id === tipId)
   );
   if (!open) return { ok: true, hasBet: false };
@@ -109,7 +115,7 @@ export async function settleTipBankrollOnServer(
       return { ok: false, hasBet: true, message: typeof data.message === "string" ? data.message : "O servidor não confirmou a liquidação." };
     }
     saveBankroll(storage, data.snap as BankrollSnapshot);
-    saveBankrollBets(storage, loadBankrollBets(storage).map((bet) => bet.id === open.id ? data.bet : bet));
+    saveBankrollBets(storage, localBets.map((bet) => bet.id === open.id ? data.bet : bet));
     try {
       const { loadBetLedger, saveBetLedger } = await import("./bet-ledger.ts");
       const records = loadBetLedger(storage);
