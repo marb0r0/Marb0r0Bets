@@ -24,6 +24,9 @@ async function consumeLoginAttempt(req) {
     attempts INTEGER NOT NULL DEFAULT 0,
     window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`;
+  // Bound table growth: inactive client keys are no longer useful after a day.
+  await sql`DELETE FROM marborobets_login_attempts
+    WHERE window_started_at < NOW() - INTERVAL '24 hours'`;
   const rows = await sql`INSERT INTO marborobets_login_attempts (address_key, attempts, window_started_at)
     VALUES (${addressKey}, 1, NOW())
     ON CONFLICT (address_key) DO UPDATE SET
