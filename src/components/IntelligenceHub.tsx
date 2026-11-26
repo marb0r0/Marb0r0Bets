@@ -1,7 +1,13 @@
 import { useMemo, useState, type ChangeEvent } from "react";
 import { BrainCircuit, ChartNoAxesCombined, CheckCircle2, Database, Download, RefreshCw, Search, ShieldCheck, Sparkles, Upload, XCircle } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { AGENT_PHASES, AGENT_REGISTRY } from "../lib/agents";
+import {
+  AGENT_PHASES,
+  AGENT_REGISTRY,
+  RUNTIME_AGENT_COUNT,
+  RUNTIME_LIVE_COUNT,
+  RUNTIME_PREGAME_COUNT,
+} from "../lib/agents";
 import {
   buildPhaseOperationalBoard,
   loadMatchAgentContext,
@@ -10,6 +16,7 @@ import {
 } from "../lib/agent-engine";
 import { calculateAgentScorecards } from "../lib/agent-performance";
 import {
+  buildCalibrationSnapshot,
   calculateForecastMetrics,
   getForecastCalibrationBins,
   getLeagueForecastMetrics,
@@ -50,6 +57,7 @@ import { INNOVATION_PILLARS, PROGNOSTIC_INNOVATIONS } from "../lib/innovations";
 import { runMarketDebate } from "../lib/market-debate";
 import { superviseForecast } from "../lib/supervisor";
 import {
+  buildAgentEvolutionSeries,
   buildDailyAgentReports,
   exportDailyReportsCsv,
   type AgentLearningState,
@@ -273,17 +281,8 @@ function AgentDecisionsView({
     [records]
   );
   const calibrationSnapshot = useMemo(
-    () => ({
-      observations: globalCalibration.observations,
-      brier: globalCalibration.brier,
-      logLoss: globalCalibration.logLoss,
-      degradedMarkets: [
-        ...new Set(
-          degradationAlerts.filter((a) => a.degraded).map((a) => `${a.league} (${a.market})`)
-        ),
-      ],
-    }),
-    [globalCalibration, degradationAlerts]
+    () => buildCalibrationSnapshot(records),
+    [records]
   );
 
   const reports = useMemo(
@@ -497,7 +496,7 @@ function AgentDecisionsView({
               <div className="phase-ops-head">
                 <strong>{p.phaseName}</strong>
                 <span className={`phase-status is-${p.status === "ativo" ? "active" : p.status === "em espera" ? "waiting" : "idle"}`}>
-                  {p.status.toUpperCase()}
+                  {p.status}
                 </span>
               </div>
               <div className="phase-ops-meta mono-num">
@@ -549,7 +548,7 @@ function AgentDecisionsView({
                     <span
                       className={`verdict-label ${sup.decision === "abster" ? "verdict-abster" : ""}`}
                     >
-                      SUPERVISOR: {sup.decision.toUpperCase()} · MIN {brief.forecast.minute}
+                      Supervisor: {sup.decision} · Min {brief.forecast.minute}
                     </span>
                   </div>
 
@@ -658,7 +657,7 @@ function AgentDecisionsView({
                           <div className="agent-vote-row" key={`${brief.matchId}-${v.id}`}>
                             <span className="agent-vote-name">{v.agent}</span>
                             <span className={`agent-vote-tag vote-${v.vote}`}>
-                              {v.status === "waiting" ? "ESPERA" : v.vote.toUpperCase()}
+                              {v.status === "waiting" ? "Espera" : v.vote}
                             </span>
                             <span className="agent-vote-reason">{v.reason}</span>
                           </div>
@@ -750,7 +749,7 @@ function AgentDecisionsView({
                   </span>
                 </div>
                 <span className={`verdict-label verdict-${result.decision}`}>
-                  {result.decision.toUpperCase()}
+                  {result.decision}
                 </span>
               </div>
               <div className="verdict-inline-headline">{r.recommendation.headline}</div>
@@ -878,7 +877,7 @@ function AgentDecisionsView({
                       {v.debates.length} mercados · {v.formContext}
                     </span>
                   </div>
-                  <span className="verdict-label">{v.decision.toUpperCase()}</span>
+                  <span className="verdict-label">{v.decision}</span>
                 </div>
                 <p className="card-body-text">{v.reason}</p>
                 {v.selection && (
@@ -900,7 +899,7 @@ function AgentDecisionsView({
                         </strong>
                         {d.agents.map((a) => (
                           <p key={a.stance}>
-                            <b>{a.name}</b> ({a.vote.toUpperCase()}): {a.argument} —{" "}
+                            <b>{a.name}</b> ({a.vote}): {a.argument} —{" "}
                             <span className="muted-inline">{a.challenge}</span>
                           </p>
                         ))}
@@ -951,7 +950,7 @@ function AgentDecisionsView({
                         {busy ? "A carregar…" : "Aprofundar ESPN"}
                       </button>
                     )}
-                    <span className="verdict-label">{r.decision.toUpperCase()}</span>
+                    <span className="verdict-label">{r.decision}</span>
                   </div>
                 </div>
 
@@ -1091,7 +1090,7 @@ function AgentDecisionsView({
                       <strong>
                         Votação do Conselho de {r.agentConsensus.totalAgents} Agentes ({r.agentConsensus.consensusPct.toFixed(1)}% ·{" "}
                         {r.agentConsensus.votesForTop}/{r.agentConsensus.decisiveVotes} decisivos
-                        {r.agentConsensus.meetsThreshold75 ? " · CONSENSO > 75%" : ""})
+                        {r.agentConsensus.meetsThreshold75 ? " · Consenso > 75%" : ""})
                       </strong>
                       {r.decorrelatedConsensus && (
                         <p className="muted-inline mt-xs">
@@ -1103,7 +1102,7 @@ function AgentDecisionsView({
                           <div className="agent-vote-row" key={v.id}>
                             <span className="agent-vote-name">{v.agent}</span>
                             <span className={`agent-vote-tag vote-${v.vote}`}>
-                              {v.status === "waiting" ? "ESPERA" : v.vote.toUpperCase()}
+                              {v.status === "waiting" ? "Espera" : v.vote}
                             </span>
                             <span className="agent-vote-reason">{v.reason}</span>
                           </div>
@@ -2446,7 +2445,7 @@ function HistoricalDatabaseView() {
                             key={i}
                             className={`form-chip ${item === "W" ? "win" : item === "D" ? "draw" : "loss"}`}
                           >
-                            {item}
+                            {item === "W" ? "V" : item === "D" ? "E" : "D"}
                           </span>
                         ))}
                       </span>
@@ -2493,7 +2492,7 @@ function AgentCatalogView({
       <div className="notice-box">
         <ShieldCheck size={16} />
         <span>
-          Catálogo completo dos {AGENT_REGISTRY.length} especialistas organizados em {AGENT_PHASES.length} fases. Apenas os módulos com dados disponíveis na ESPN executam cálculo real ({matchesCount} jogos no feed · {liveCount} em direto · {opportunitiesCount} sinais · {statusLabel}).
+          Catálogo completo dos {AGENT_REGISTRY.length} especialistas organizados em {AGENT_PHASES.length} fases, com {RUNTIME_AGENT_COUNT} agentes autónomos em execução condicional ({RUNTIME_PREGAME_COUNT} pré-jogo + {RUNTIME_LIVE_COUNT} em direto). Apenas os módulos com dados reais disponíveis na ESPN executam cálculo ({matchesCount} jogos no feed · {liveCount} em direto · {opportunitiesCount} sinais · {statusLabel}).
         </span>
       </div>
 
@@ -2791,6 +2790,10 @@ function DailyAgentReportView({
   const penalizedCount = Object.values(learningState?.agentStats ?? {}).filter(
     (a) => a.status === "penalizado"
   ).length;
+  const evolutionSeries = useMemo(
+    () => buildAgentEvolutionSeries(auditRecords, phaseFilter),
+    [auditRecords, phaseFilter]
+  );
 
   return (
     <div className="stack-lg">
@@ -2799,7 +2802,19 @@ function DailyAgentReportView({
         <span>
           <strong>Ciclo fechado de aprendizagem ativo:</strong>{" "}
           {learningState && learningState.settledCount > 0
-            ? `${learningState.settledCount} prognósticos resolvidos (${learningState.preSettledCount} pré-jogo · ${learningState.liveSettledCount} live). ${reinforcedCount} agente(s) reforçado(s), ${penalizedCount} penalizado(s) por erros; temperatura ${learningState.temperatureActive ? `T=${learningState.temperature.toFixed(2)} ativa` : "T=1.00 (em calibração até 20 resolvidos)"}.`
+            ? `${learningState.settledCount} prognósticos resolvidos (${learningState.preSettledCount} pré-jogo · ${learningState.liveSettledCount} live). ${reinforcedCount} agente(s) reforçado(s), ${penalizedCount} penalizado(s) por erros; temperatura ${learningState.temperatureActive ? `T=${learningState.temperature.toFixed(2)} ativa` : "T=1.00 (em calibração até 20 resolvidos)"}${
+                learningState.recentWindowHitRate !== null
+                  ? ` · Últimos 15 jogos: ${pct(learningState.recentWindowHitRate)}${
+                      learningState.recentWindowBrier !== null
+                        ? ` (Brier ${learningState.recentWindowBrier.toFixed(3)})`
+                        : ""
+                    }${
+                      learningState.recentDeltaBrier !== null
+                        ? ` · Δ Brier ${learningState.recentDeltaBrier >= 0 ? "+" : ""}${learningState.recentDeltaBrier.toFixed(3)} vs base`
+                        : ""
+                    }`
+                  : ""
+              }.${learningState.lastLesson ? ` Última lição: ${learningState.lastLesson}` : ""}`
             : "Os prognósticos pré-jogo e live são registados automaticamente por data. Assim que cada jogo termina, os agentes acertados ganham peso e os que falharem são penalizados automaticamente."}
         </span>
       </div>
@@ -2979,6 +2994,80 @@ function DailyAgentReportView({
               })
             }
           />
+
+          {evolutionSeries.length >= 2 && (
+            <section className="subpanel">
+              <div className="subpanel-head">
+                <div>
+                  <h3>Evolução de Acerto &amp; Brier Score</h3>
+                  <p>
+                    Acompanhamento cronológico da taxa de acerto (%) e erro probabilístico (Brier — quanto menor, melhor).
+                  </p>
+                </div>
+                <div className="evolution-legend-row mono-num">
+                  <span className="text-positive">Acerto (%)</span>
+                  <span className="muted-inline">·</span>
+                  <span style={{ color: "#7dc5dd" }}>Brier Score</span>
+                </div>
+              </div>
+              <div className="chart-area-wrap-sm">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart data={evolutionSeries} margin={{ top: 8, right: 12, left: -14, bottom: 2 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.07)" />
+                    <XAxis dataKey="label" stroke="#9eb0a0" fontSize={11} />
+                    <YAxis
+                      yAxisId="hit"
+                      domain={[0, 100]}
+                      stroke="#7ed99b"
+                      fontSize={11}
+                      tickFormatter={(v) => `${v}%`}
+                    />
+                    <YAxis
+                      yAxisId="brier"
+                      orientation="right"
+                      domain={[0, 0.45]}
+                      stroke="#7dc5dd"
+                      fontSize={11}
+                      tickFormatter={(v) => Number(v).toFixed(2)}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        background: "#0f1713",
+                        border: "1px solid rgba(184, 233, 148, 0.25)",
+                        borderRadius: "8px",
+                        fontSize: "12px",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                      formatter={(value: any, name: any) => {
+                        if (name === "Acerto") return [`${Number(value).toFixed(1)}%`, name];
+                        return [Number(value).toFixed(4), name];
+                      }}
+                    />
+                    <Line
+                      yAxisId="hit"
+                      type="monotone"
+                      dataKey="hitRatePct"
+                      name="Acerto"
+                      stroke="#7ed99b"
+                      strokeWidth={2}
+                      dot={{ r: 3 }}
+                      activeDot={{ r: 5 }}
+                    />
+                    <Line
+                      yAxisId="brier"
+                      type="monotone"
+                      dataKey="brier"
+                      name="Brier"
+                      stroke="#7dc5dd"
+                      strokeWidth={2}
+                      dot={{ r: 3 }}
+                      activeDot={{ r: 5 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              </div>
+            </section>
+          )}
 
           <div className="daily-split-grid">
             <section className="subpanel">

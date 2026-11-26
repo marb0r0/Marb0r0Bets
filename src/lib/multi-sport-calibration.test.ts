@@ -2,12 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   calculateBinaryForecastMetrics,
+  computeMultiSportCalibrationAdjustment,
   deVigTwoWayOdds,
   evaluateMultiSportValidation,
   isMultiSportRecommendationEligible,
   isValidMultiSportForecast,
   type MultiSportForecastRecord,
 } from "./multi-sport-calibration.ts";
+import { evaluateMultiSportEvent, type MultiSportEvent } from "./multi-sport.ts";
 
 function sample(index: number, result: "home" | "away" = "home"): MultiSportForecastRecord {
   return {
@@ -79,3 +81,47 @@ test("does not compare model and market on different event samples", () => {
   assert.equal(report[0].eligible, false);
   assert.equal(report[0].market.observations, 50);
 });
+
+test("computes empirical calibration shrinkage when multi-sport favorites are overconfident", () => {
+  const overconfident = Array.from({ length: 16 }, (_, idx) => ({
+    ...sample(idx, idx < 6 ? "home" : "away"), // 37.5% win rate vs 70% predicted
+    probabilityHome: 0.72,
+    probabilityAway: 0.28,
+  }));
+  const adj = computeMultiSportCalibrationAdjustment(overconfident, "basketball");
+  assert.equal(adj.calibrationApplied, true);
+  assert.ok(adj.shrinkageTowardCenter >= 0.08 && adj.shrinkageTowardCenter <= 0.28);
+
+  const event: MultiSportEvent = {
+    id: "nba-cal-1",
+    sport: "basketball",
+    competition: "NBA",
+    home: "Celtics",
+    away: "Heat",
+    start: "2026-12-20T23:00:00.000Z",
+    phase: "pre",
+    detail: "Scheduled",
+    homeScore: null,
+    awayScore: null,
+    homeGamesPlayed: 25,
+    awayGamesPlayed: 25,
+    homeWinPct: 0.76,
+    awayWinPct: 0.44,
+    odds: {
+      provider: "Op",
+      details: null,
+      overUnder: null,
+      homeOdds: 1.45,
+      awayOdds: 2.8,
+      fairHome: 0.659,
+      fairAway: 0.341,
+      overround: 1.046,
+    },
+  };
+  const baseEval = evaluateMultiSportEvent(event);
+  const shrunkEval = evaluateMultiSportEvent(event, { calibrationAdjustment: adj });
+  assert.ok(baseEval?.modelProbHome && shrunkEval?.modelProbHome);
+  assert.ok(shrunkEval.modelProbHome! < baseEval.modelProbHome!);
+  assert.match(shrunkEval.basis, /Calibração basketball/);
+});
+

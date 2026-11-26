@@ -1,4 +1,11 @@
 export type MultiSportOutcome = "home" | "away";
+export type MultiSportAgentSnapshotVote = {
+  id: string;
+  family: string;
+  vote: "home" | "away";
+  confidence: number;
+};
+
 export type MultiSportForecastRecord = {
   id: string;
   sport: string;
@@ -12,6 +19,7 @@ export type MultiSportForecastRecord = {
   probabilityAway: number;
   marketProbabilityHome?: number | null;
   result?: MultiSportOutcome;
+  agentVotesSummary?: MultiSportAgentSnapshotVote[];
 };
 
 export type BinaryForecastMetrics = {
@@ -151,3 +159,139 @@ export function isMultiSportRecommendationEligible(
   const expectedValue = modelProbability * decimalOdds - 1;
   return edge >= minimumEdge && expectedValue >= minimumExpectedValue;
 }
+
+export type MultiSportCalibrationAdjustment = {
+  sport: string;
+  sample: number;
+  brier: number | null;
+  marketBrier: number | null;
+  shrinkageTowardCenter: number;
+  calibrationApplied: boolean;
+  note: string | null;
+};
+
+/**
+ * Computes conservative probability shrinkage toward 0.50 when accumulated
+ * out-of-sample records show empirical overconfidence vs realized frequency or market.
+ */
+export function computeMultiSportCalibrationAdjustment(
+  records: MultiSportForecastRecord[],
+  sport: string
+): MultiSportCalibrationAdjustment {
+  const settled = records.filter(
+    (record) =>
+      isValidMultiSportForecast(record) &&
+      record.sport === sport &&
+      (record.result === "home" || record.result === "away")
+  );
+  if (settled.length < 12) {
+    return {
+      sport,
+      sample: settled.length,
+      brier: null,
+      marketBrier: null,
+      shrinkageTowardCenter: 0,
+      calibrationApplied: false,
+      note: null,
+    };
+  }
+
+  const modelMetrics = calculateBinaryForecastMetrics(settled, "probabilityHome");
+  const marketComparable = settled.filter((r) => validProbability(r.marketProbabilityHome));
+  const marketMetrics = calculateBinaryForecastMetrics(marketComparable, "marketProbabilityHome");
+
+  let favProbSum = 0;
+  let favWinSum = 0;
+  for (const r of settled) {
+    const pFav = Math.max(r.probabilityHome, r.probabilityAway);
+    const favWon =
+      (r.probabilityHome >= r.probabilityAway && r.result === "home") ||
+      (r.probabilityAway > r.probabilityHome && r.result === "away");
+    favProbSum += pFav;
+    favWinSum += favWon ? 1 : 0;
+  }
+  const overconfPp = ((favProbSum - favWinSum) / settled.length) * 100;
+  const worseThanMarket =
+    modelMetrics.brier !== null &&
+    marketMetrics.brier !== null &&
+    marketComparable.length >= 10 &&
+    modelMetrics.brier > marketMetrics.brier + 0.008;
+
+  if (overconfPp >= 5 || worseThanMarket) {
+    const strength = Math.min(0.28, Math.max(0.08, (overconfPp / 100) * 1.4 + (worseThanMarket ? 0.08 : 0)));
+    return {
+      sport,
+      sample: settled.length,
+      brier: modelMetrics.brier,
+      marketBrier: marketMetrics.brier,
+      shrinkageTowardCenter: Number(strength.toFixed(3)),
+      calibrationApplied: true,
+      note: `Calibração ${sport} (${settled.length}j): compressão ${(strength * 100).toFixed(0)}% por sobreconfiança histórica`,
+    };
+  }
+
+  return {
+    sport,
+    sample: settled.length,
+    brier: modelMetrics.brier,
+    marketBrier: marketMetrics.brier,
+    shrinkageTowardCenter: 0,
+    calibrationApplied: false,
+    note: null,
+  };
+}
+
+export type MultiSportCalibrationBucket = {
+  label: string;
+  minProb: number;
+  maxProb: number;
+  count: number;
+  avgPredicted: number | null;
+  realizedRate: number | null;
+  gapPp: number | null;
+};
+
+export function computeMultiSportConfidenceBuckets(
+  records: MultiSportForecastRecord[],
+  sport?: string
+): MultiSportCalibrationBucket[] {
+  const ranges = [
+    { label: "50%–58%", minProb: 0.5, maxProb: 0.58 },
+    { label: "58%–66%", minProb: 0.58, maxProb: 0.66 },
+    { label: "66%–76%", minProb: 0.66, maxProb: 0.76 },
+    { label: "76%+", minProb: 0.76, maxProb: 1.01 },
+  ];
+  const settled = records.filter(
+    (r) =>
+      isValidMultiSportForecast(r) &&
+      (r.result === "home" || r.result === "away") &&
+      (!sport || r.sport === sport)
+  );
+  return ranges.map((range) => {
+    const items = settled.filter((r) => {
+      const pFav = Math.max(r.probabilityHome, r.probabilityAway);
+      return pFav >= range.minProb && pFav < range.maxProb;
+    });
+    if (!items.length) {
+      return { ...range, count: 0, avgPredicted: null, realizedRate: null, gapPp: null };
+    }
+    let predSum = 0;
+    let winSum = 0;
+    for (const r of items) {
+      const homeFav = r.probabilityHome >= r.probabilityAway;
+      predSum += homeFav ? r.probabilityHome : r.probabilityAway;
+      const hit = (homeFav && r.result === "home") || (!homeFav && r.result === "away");
+      if (hit) winSum++;
+    }
+    const avgPredicted = predSum / items.length;
+    const realizedRate = winSum / items.length;
+    return {
+      ...range,
+      count: items.length,
+      avgPredicted,
+      realizedRate,
+      gapPp: Number(((realizedRate - avgPredicted) * 100).toFixed(1)),
+    };
+  });
+}
+

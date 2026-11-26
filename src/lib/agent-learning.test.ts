@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   applyLearnedCalibration,
+  buildAgentEvolutionSeries,
   buildDailyAgentReports,
   captureLiveAgentPrediction,
   exportDailyReportsCsv,
@@ -664,3 +665,276 @@ test("refreshes pending specialist forecasts when probabilities change without c
   assert.equal(refreshed.records[0].specialistForecasts?.length, 2);
   assert.equal(refreshed.records[0].specialistForecasts?.[0].probability, 0.68);
 });
+
+test("continuous learning prioritizes recent form via recency decay, builds specialist bias, and blocks degraded pre-match markets", () => {
+  const buildVoteRecord = (
+    idx: number,
+    isoDate: string,
+    agentHit: boolean,
+    specOutcome: boolean
+  ): DailyAgentPredictionRecord => ({
+    id: `pre:decay-${idx}`,
+    date: isoDate.slice(0, 10),
+    phase: "pre",
+    matchId: `decay-${idx}`,
+    match: "Benfica vs Braga",
+    league: "Primeira Liga",
+    leagueId: "por.1",
+    kickoff: isoDate,
+    capturedAt: isoDate,
+    settledAt: isoDate,
+    market: "1",
+    selection: "Vitória Benfica",
+    category: "Resultado 1X2",
+    probability: 0.72,
+    action: "apostar",
+    reliabilityScore: 76,
+    votes: [
+      {
+        id: "ag-recent",
+        agent: "Agente Recente",
+        family: "Forma",
+        vote: "1",
+        confidence: 0.75,
+        status: "executed",
+      },
+    ],
+    specialistForecasts: [
+      {
+        specialist: "Especialista de totais de golos",
+        group: "Total de golos",
+        market: "Over 2,5",
+        probability: 0.76,
+        outcome: specOutcome,
+      },
+      {
+        specialist: "Especialista BTTS",
+        group: "Ambas marcam",
+        market: "BTTS — Sim",
+        probability: 0.58,
+        outcome: true,
+      },
+    ],
+    status: agentHit ? "won" : "lost",
+    actualOutcome: agentHit ? "1" : "2",
+    lessonNote: `Lição #${idx}`,
+  });
+
+  // 12 older misses followed by 12 recent hits -> recency decay weights hits higher than misses
+  const records: DailyAgentPredictionRecord[] = [];
+  const reversedRecords: DailyAgentPredictionRecord[] = [];
+  for (let i = 0; i < 12; i++) {
+    const day = String(i + 1).padStart(2, "0");
+    records.push(buildVoteRecord(i, `2026-10-${day}T18:00:00Z`, false, false));
+    reversedRecords.push(buildVoteRecord(i, `2026-10-${day}T18:00:00Z`, true, false));
+  }
+  for (let i = 0; i < 12; i++) {
+    const day = String(i + 13).padStart(2, "0");
+    records.push(buildVoteRecord(i + 12, `2026-10-${day}T18:00:00Z`, true, false));
+    reversedRecords.push(buildVoteRecord(i + 12, `2026-10-${day}T18:00:00Z`, false, false));
+  }
+
+  const state = recomputeAgentLearningState(records, []);
+  const reversedState = recomputeAgentLearningState(reversedRecords, []);
+  const stat = state.agentStats["pre:ag-recent"];
+  const revStat = reversedState.agentStats["pre:ag-recent"];
+  assert.ok(stat.hitRate > 0.54, `expected recency-weighted hitRate > 0.54, got ${stat.hitRate}`);
+  assert.ok(revStat.hitRate < 0.46, `expected slump hitRate < 0.46, got ${revStat.hitRate}`);
+  assert.ok(
+    stat.learnedWeight > revStat.learnedWeight,
+    `expected recent surge weight (${stat.learnedWeight}) > recent slump weight (${revStat.learnedWeight})`
+  );
+  assert.equal(state.recentWindowHitRate, 0.8);
+  assert.ok((state.recentDeltaBrier ?? 0) > 0.3);
+  assert.equal(state.lastLesson, "Lição #23");
+
+  // Multi-market specialist Over 2,5 (24 misses) degrades specialist AND feeds leagueMarketBias
+  const specOver =
+    state.marketSpecialistStats["pre:Primeira Liga:Especialista de totais de golos:Over 2,5"];
+  assert.equal(specOver.status, "degradada");
+  const overBias = state.leagueMarketBias["Primeira Liga|Over 2,5"];
+  assert.equal(overBias.status, "sobreconfiante");
+
+  // BTTS — Sim (24 wins predicted at 0.45) classifies as subavaliado & boosts calibration
+  const bttsBias = state.leagueMarketBias["Primeira Liga|BTTS — Sim"];
+  assert.equal(bttsBias.status, "subavaliado");
+  assert.equal(bttsBias.probMultiplier, 1.03);
+
+  // Degraded Over 2,5 specialist removes Over 2,5 from preMatchStudy opportunities
+  const match = makePreMatch("blocked-over25", "2026-11-26T20:00:00Z", {
+    model: { home: 0.72, draw: 0.18, away: 0.1, over25: 0.65, btts: 0.58 },
+    homeXg: 2.1,
+    awayXg: 1.0,
+  });
+  const report = runMatchAgents(match, null, undefined, { learningState: state });
+  const hasOver25 = report.preMatchStudy?.topOpportunities.some((o) => o.market === "Over 2,5");
+  assert.equal(hasOver25, false);
+
+  // applyLearnedCalibration honors both sobreconfiante and subavaliado for 1X2
+  const boosted = applyLearnedCalibration(
+    { home: 0.5, draw: 0.25, away: 0.25 },
+    "Liga Sub",
+    {
+      ...state,
+      leagueMarketBias: {
+        "Liga Sub|1": {
+          key: "Liga Sub|1",
+          league: "Liga Sub",
+          market: "1",
+          resolved: 10,
+          wins: 7,
+          actualHitRate: 0.7,
+          expectedHitRate: 0.55,
+          calibrationGapPp: 15,
+          brier: 0.18,
+          probMultiplier: 1.03,
+          status: "subavaliado",
+        },
+      },
+    }
+  );
+  assert.ok(boosted.probabilities.home > 0.5);
+});
+
+test("closes live multi-market specialist loop and builds chronological evolution series", () => {
+  const liveMatch: MatchView = {
+    ...makePreMatch("live-spec-cap", "2026-11-24T19:00:00Z", { league: "Liga Live" }),
+    phase: "in",
+    detail: "62'",
+    homeScore: 1,
+    awayScore: 1,
+  };
+  const captured = captureLiveAgentPrediction([], {
+    match: liveMatch,
+    minute: 62,
+    scoreAtForecast: { home: 1, away: 1 },
+    market: "Over 2,5",
+    selection: "Mais de 2,5 golos",
+    category: "Total de golos",
+    probability: 0.72,
+    fairOdds: 1.39,
+    reliabilityScore: 76,
+    votes: [],
+    specialistForecasts: [
+      {
+        specialist: "Estudo Live · Total de golos",
+        group: "Total de golos",
+        market: "Over 2,5",
+        probability: 0.72,
+      },
+      {
+        specialist: "Estudo Live · Ambas marcam",
+        group: "Ambas marcam",
+        market: "BTTS — Sim",
+        probability: 0.8,
+      },
+    ],
+  });
+  assert.equal(captured.changed, true);
+
+  const settled = settleAgentAuditLedger(captured.records, [
+    { ...liveMatch, phase: "post", homeScore: 2, awayScore: 1 },
+  ]);
+  assert.equal(settled.records[0].status, "won");
+  assert.equal(settled.records[0].specialistForecasts?.[0].outcome, true);
+  assert.equal(settled.records[0].specialistForecasts?.[1].outcome, true);
+
+  // Build 22 settled live BTTS records failing vs 22 Over 2,5 records succeeding
+  const liveHistory: DailyAgentPredictionRecord[] = [];
+  for (let i = 0; i < 22; i++) {
+    const day = String((i % 2) + 20).padStart(2, "0");
+    liveHistory.push({
+      id: `live:hist-btts-${i}`,
+      date: `2026-11-${day}`,
+      phase: "live",
+      matchId: `hb-${i}`,
+      match: `Casa ${i} vs Fora ${i}`,
+      league: "Liga Live",
+      leagueId: "live.1",
+      kickoff: `2026-11-${day}T18:00:00Z`,
+      capturedAt: `2026-11-${day}T19:00:00Z`,
+      minute: 58,
+      scoreAtForecast: { home: 1, away: 0 },
+      market: "BTTS — Sim",
+      selection: "Ambas marcam",
+      category: "Ambas marcam",
+      probability: 0.78,
+      action: "live_estudo",
+      reliabilityScore: 70,
+      votes: [],
+      status: i < 4 ? "won" : "lost",
+      specialistForecasts: [
+        {
+          specialist: "Estudo Live · Ambas marcam",
+          group: "Ambas marcam",
+          market: "BTTS — Sim",
+          probability: 0.78,
+          outcome: i < 4,
+        },
+        {
+          specialist: "Estudo Live · Total de golos",
+          group: "Total de golos",
+          market: "Over 2,5",
+          probability: 0.52,
+          outcome: i < 20,
+        },
+      ],
+    });
+  }
+
+  const state = recomputeAgentLearningState(liveHistory, []);
+  const bttsSpec =
+    state.marketSpecialistStats["live:Liga Live:Estudo Live · Ambas marcam:BTTS — Sim"];
+  const overSpec =
+    state.marketSpecialistStats["live:Liga Live:Estudo Live · Total de golos:Over 2,5"];
+  assert.equal(bttsSpec.status, "degradada");
+  assert.equal(overSpec.status, "validada");
+
+  const liveDetailFixture: MatchDetail = {
+    status: "available",
+    statistics: [
+      { name: "Expected Goals", home: "1.45", away: "0.75", category: "Golos esperados (xG)" },
+      { name: "Shots on Target", home: "5", away: "2", category: "Remates" },
+      { name: "Total Shots", home: "11", away: "6", category: "Remates" },
+      { name: "Corner Kicks", home: "6", away: "3", category: "Cantos" },
+      { name: "Possession", home: "57%", away: "43%", category: "Posse de bola" },
+    ],
+    timeline: [],
+    lineups: { home: null, away: null },
+    updatedAt: "2099-05-01T19:05:00Z",
+  };
+  const nextLive: MatchView = {
+    ...makePreMatch("live-next-loop", "2099-05-01T18:00:00Z", { league: "Liga Live" }),
+    phase: "in",
+    detail: "60'",
+    homeScore: 1,
+    awayScore: 0,
+  };
+  const baseLive = runLiveMatchAgents(nextLive, liveDetailFixture, null, undefined, {
+    learningState: null,
+  });
+  const learnedLive = runLiveMatchAgents(nextLive, liveDetailFixture, null, undefined, {
+    learningState: state,
+  });
+
+  // Degraded BTTS — Sim should be suppressed from live topOpportunities
+  assert.equal(
+    learnedLive.liveStudy?.topOpportunities.some((o) => o.market === "BTTS — Sim"),
+    false
+  );
+  // Validated Over 2,5 gets specialist boost when present
+  const baseOver = baseLive.liveStudy?.topOpportunities.find((o) => o.market === "Over 2,5");
+  const learnedOver = learnedLive.liveStudy?.topOpportunities.find((o) => o.market === "Over 2,5");
+  if (baseOver && learnedOver) {
+    assert.ok(learnedOver.studyScore >= baseOver.studyScore);
+  }
+
+  const series = buildAgentEvolutionSeries(liveHistory, "live");
+  assert.equal(series.length, 2);
+  assert.equal(series[0].label, "20/11");
+  assert.equal(series[1].label, "21/11");
+  assert.equal(series[0].resolved, 11);
+  assert.equal(series[1].resolved, 11);
+});
+
+

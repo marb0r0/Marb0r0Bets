@@ -833,7 +833,7 @@ export default function TeamHub() {
                           key={i}
                           className={`form-chip ${item === "W" ? "win" : item === "D" ? "draw" : "loss"}`}
                         >
-                          {item}
+                          {item === "W" ? "V" : item === "D" ? "E" : "D"}
                         </span>
                       ))}
                     </div>

@@ -266,7 +266,7 @@ export default function BetPerformance() {
             <span className="eyebrow">Controlo pessoal · Histórico local</span>
             <h2>Desempenho das apostas</h2>
             <p>
-              Stakes do scanner tipster sincronizam aqui automaticamente. CLV quando há closing odds.
+              Stakes do scanner tipster sincronizam aqui automaticamente. CLV calculado quando há odds de fecho.
             </p>
           </div>
           <span className="status-text">{metrics.total} registos</span>
@@ -286,15 +286,15 @@ export default function BetPerformance() {
           <div className="kpi-card">
             <div className="kpi-head"><span>Taxa de acerto</span><CheckCircle2 size={17} /></div>
             <strong>{hitRate}</strong>
-            <small>{metrics.won}W · {metrics.lost}L</small>
+            <small className="mono-num">{metrics.won}V · {metrics.lost}D</small>
           </div>
           <div className="kpi-card">
             <div className="kpi-head"><span>CLV médio</span><Clock3 size={17} /></div>
             <strong>{clv}</strong>
             <small>
               {clvReport.totalWithClv > 0
-                ? `${clvReport.totalWithClv} com closing · +CLV ${positiveClv}`
-                : "Sem closing lines ainda"}
+                ? `${clvReport.totalWithClv} com fecho · +CLV ${positiveClv}`
+                : "Sem odds de fecho ainda"}
             </small>
           </div>
           <div className="kpi-card">
@@ -302,8 +302,8 @@ export default function BetPerformance() {
             <strong className={(backtest.holdout.roi ?? 0) >= 0 ? "text-positive" : "text-danger"}>
               {backtest.holdout.roi === null ? "—" : (backtest.holdout.roi * 100).toFixed(1) + "%"}
             </strong>
-            <small>
-              {backtest.holdout.n} liquidadas · {backtest.holdout.won}W {backtest.holdout.lost}L
+            <small className="mono-num">
+              {backtest.holdout.n} liquidadas · {backtest.holdout.won}V {backtest.holdout.lost}D
             </small>
           </div>
           <div className="kpi-card">

@@ -2,6 +2,7 @@ import type { MultiSportEvent } from "./multi-sport.ts";
 import {
   calculateBinaryForecastMetrics,
   isValidMultiSportForecast,
+  type MultiSportAgentSnapshotVote,
   type MultiSportForecastRecord,
 } from "./multi-sport-calibration.ts";
 
@@ -31,8 +32,21 @@ export function createMultiSportForecastSnapshot(args: {
   probabilityHome: number;
   probabilityAway: number;
   forecastAt?: string;
+  agentVotesSummary?: MultiSportAgentSnapshotVote[];
 }): MultiSportForecastLedgerRecord | null {
   const forecastAt = args.forecastAt ?? new Date().toISOString();
+  const cleanVotes = Array.isArray(args.agentVotesSummary)
+    ? args.agentVotesSummary
+        .filter(
+          (v) =>
+            v &&
+            typeof v.id === "string" &&
+            typeof v.family === "string" &&
+            (v.vote === "home" || v.vote === "away") &&
+            Number.isFinite(v.confidence)
+        )
+        .slice(0, 32)
+    : undefined;
   const record: MultiSportForecastLedgerRecord = {
     id: args.id,
     sport: args.event.sport,
@@ -48,6 +62,7 @@ export function createMultiSportForecastSnapshot(args: {
     home: args.event.home,
     away: args.event.away,
     status: "pending",
+    ...(cleanVotes && cleanVotes.length > 0 ? { agentVotesSummary: cleanVotes } : {}),
   };
   if (!isValidMultiSportForecast(record)) return null;
   return record;
@@ -138,3 +153,61 @@ export function saveMultiSportForecastLedger(
     }
   }
 }
+
+export function findPendingMultiSportDates(
+  records: MultiSportForecastLedgerRecord[],
+  excludeDateKey?: string,
+  nowMs = Date.now(),
+  maxDates = 3
+): string[] {
+  const cutoffMs = nowMs - 3 * 3600_000;
+  const dates = new Set<string>();
+  for (const r of records) {
+    if (r.status !== "pending") continue;
+    const kickMs = Date.parse(r.kickoff);
+    if (!Number.isFinite(kickMs) || kickMs > cutoffMs) continue;
+    const d = r.kickoff.slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d !== excludeDateKey) {
+      dates.add(d);
+    }
+  }
+  return [...dates].sort((a, b) => b.localeCompare(a)).slice(0, maxDates);
+}
+
+export function settleMultiSportRecordsFromEvents(
+  records: MultiSportForecastLedgerRecord[],
+  events: MultiSportEvent[],
+  settledAt = new Date().toISOString()
+): { records: MultiSportForecastLedgerRecord[]; settledCount: number } {
+  if (!records.length || !events.length) return { records, settledCount: 0 };
+  const finishedByEventId = new Map<string, MultiSportEvent>();
+  for (const ev of events) {
+    if (ev.phase === "post" && ev.homeScore !== null && ev.awayScore !== null) {
+      finishedByEventId.set(ev.id, ev);
+    }
+  }
+  if (!finishedByEventId.size) return { records, settledCount: 0 };
+
+  let next = records;
+  let settledCount = 0;
+  for (const rec of records) {
+    if (rec.status !== "pending") continue;
+    const ev = finishedByEventId.get(rec.eventId);
+    if (!ev) continue;
+    const h = Number(ev.homeScore);
+    const a = Number(ev.awayScore);
+    if (!Number.isFinite(h) || !Number.isFinite(a) || h === a) continue;
+    const updated = settleMultiSportForecast(
+      next,
+      rec.id,
+      h > a ? "home" : "away",
+      settledAt
+    );
+    if (updated !== next) {
+      next = updated;
+      settledCount++;
+    }
+  }
+  return { records: next, settledCount };
+}
+

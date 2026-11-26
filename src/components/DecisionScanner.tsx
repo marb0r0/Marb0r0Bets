@@ -48,6 +48,7 @@ import { refineEngineConsensusPct } from "../lib/agent-quality";
 import { getExposureStatus, placeTipStake } from "../lib/bankroll";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
 import { autoSettleTipsFromMatches } from "../lib/auto-settle";
+import { loadHistoricalResults } from "../lib/historical-ledger";
 import {
   buildHighAccuracyCorePicks,
   enhanceDecisionCandidates,
@@ -150,9 +151,10 @@ export default function DecisionScanner({
 
   useEffect(() => {
     if (typeof window === "undefined" || !matches.length) return;
-    const report = autoSettleTipsFromMatches(window.localStorage, matches);
+    const history = loadHistoricalResults(window.localStorage);
+    const report = autoSettleTipsFromMatches(window.localStorage, matches, history);
     if (report.settled > 0) {
-      setJournalMsg(`Auto-settle: ${report.settled} tip(s) · ${report.won}W ${report.lost}L`);
+      setJournalMsg(`Liquidação automática: ${report.settled} tip(s) · ${report.won}V ${report.lost}D`);
       setSessionTick((t) => t + 1);
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       window.setTimeout(() => setJournalMsg(""), 5000);

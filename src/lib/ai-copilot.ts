@@ -336,7 +336,27 @@ export function buildDailyBriefingAiContext(params: {
     learning: params.learningState
       ? {
           settledCount: params.learningState.settledCount,
+          preSettledCount: params.learningState.preSettledCount,
+          liveSettledCount: params.learningState.liveSettledCount,
           temperature: params.learningState.temperature,
+          temperatureActive: params.learningState.temperatureActive,
+          recentWindowHitRate: params.learningState.recentWindowHitRate,
+          recentWindowBrier: params.learningState.recentWindowBrier,
+          baselineBrier: params.learningState.baselineBrier,
+          recentDeltaBrier: params.learningState.recentDeltaBrier,
+          lastLesson: params.learningState.lastLesson,
+          reinforcedAgents: Object.values(params.learningState.agentStats)
+            .filter((a) => a.status === "reforçado")
+            .slice(0, 4)
+            .map((a) => ({ agent: a.agent, phase: a.phase, weight: a.learnedWeight, brier: a.brier })),
+          penalizedAgents: Object.values(params.learningState.agentStats)
+            .filter((a) => a.status === "penalizado")
+            .slice(0, 4)
+            .map((a) => ({ agent: a.agent, phase: a.phase, weight: a.learnedWeight, brier: a.brier })),
+          activeLeagueBiases: Object.values(params.learningState.leagueMarketBias)
+            .filter((b) => b.status !== "normal")
+            .slice(0, 4)
+            .map((b) => ({ league: b.league, market: b.market, status: b.status, mult: b.probMultiplier })),
         }
       : null,
     latestDailyReport: params.latestDailyReport
@@ -345,6 +365,9 @@ export function buildDailyBriefingAiContext(params: {
           won: params.latestDailyReport.won,
           lost: params.latestDailyReport.lost,
           pending: params.latestDailyReport.pending,
+          hitRate: params.latestDailyReport.hitRate,
+          brier: params.latestDailyReport.brier,
+          topErrorCause: params.latestDailyReport.topErrorCause,
         }
       : null,
   };
@@ -457,8 +480,28 @@ export function buildBetSlipAiContext(params: {
 export function buildMultiSportAiContext(params: {
   event: MultiSportEvent;
   summary: MultiSportEventSummary | null;
+  ledgerStats?: {
+    settled: number;
+    brier: number | null;
+    logLoss: number | null;
+    accuracy: number | null;
+    eligibleVsMarket?: boolean;
+  } | null;
 }): Record<string, unknown> {
   const { event: ev, summary } = params;
+  const a = ev.analysis;
+  const fullVotes = a?.fullCouncil ?? a?.agentCouncil ?? [];
+  const decisiveVotes = fullVotes
+    .filter((v) => v.status === "executed" && v.vote !== "neutro")
+    .slice(0, 12)
+    .map((v) => ({
+      agent: v.agent,
+      family: v.family,
+      vote: v.vote,
+      confidence: v.confidence,
+      reason: v.reason,
+    }));
+
   return {
     sport: ev.sport,
     competition: ev.competition,
@@ -477,31 +520,52 @@ export function buildMultiSportAiContext(params: {
           overUnder: ev.odds.overUnder,
           fairHome: ev.odds.fairHome,
           fairAway: ev.odds.fairAway,
+          overround: ev.odds.overround ?? null,
         }
       : null,
-    analysis: ev.analysis
+    analysis: a
       ? {
-          reliabilityScore: ev.analysis.reliabilityScore,
-          basis: ev.analysis.basis,
-          modelProbHome: ev.analysis.modelProbHome,
-          modelProbAway: ev.analysis.modelProbAway,
-          bestPlay: ev.analysis.bestPlay,
-          bestEdge: ev.analysis.bestEdge,
-          expectedValue: ev.analysis.expectedValue,
-          markovSets: ev.analysis.markovSets ?? null,
-          paceNote: ev.analysis.paceNote,
-          preMatchBest: ev.analysis.preMatchStudy?.bestPick ?? null,
-          liveBest: ev.analysis.liveStudy?.bestPick ?? null,
+          reliabilityScore: a.reliabilityScore,
+          reliabilityBreakdown: a.reliabilityBreakdown ?? null,
+          basis: a.basis,
+          modelProbHome: a.modelProbHome,
+          modelProbAway: a.modelProbAway,
+          pythagoreanProbHome: a.pythagoreanProbHome ?? null,
+          exploratoryEdge: a.exploratoryEdge ?? null,
+          bestPlay: a.bestPlay,
+          bestEdge: a.bestEdge,
+          expectedValue: a.expectedValue,
+          decorrelatedConsensus: a.decorrelatedConsensus ?? null,
+          supervisor: a.supervisor ?? null,
+          qualityGate: a.qualityGate
+            ? {
+                pass: a.qualityGate.pass,
+                cautions: a.qualityGate.cautions,
+                reasons: a.qualityGate.reasons,
+              }
+            : null,
+          impliedTeamTotals: a.impliedTeamTotals ?? null,
+          lineSignals: a.lineSignals ?? null,
+          telemetrySummary: a.telemetrySummary ?? null,
+          markovSets: a.markovSets ?? null,
+          paceNote: a.paceNote,
+          preMatchBest: a.preMatchStudy?.bestPick ?? null,
+          preMatchOpportunities: a.preMatchStudy?.topOpportunities ?? [],
+          liveBest: a.liveStudy?.bestPick ?? null,
+          liveShiftPp: a.liveStudy?.liveShiftPp ?? null,
+          liveMomentumNote: a.liveStudy?.momentumNote ?? null,
           projectedTotal:
-            ev.analysis.liveStudy?.projectedTotal ?? ev.analysis.preMatchStudy?.projectedTotal ?? null,
+            a.liveStudy?.projectedTotal ?? a.preMatchStudy?.projectedTotal ?? null,
+          decisiveAgentDrivers: decisiveVotes,
         }
       : null,
+    outOfSampleTrackRecord: params.ledgerStats ?? null,
     summary: summary
       ? {
           predictor: summary.predictor ?? null,
           seasonSeries: summary.seasonSeriesSummary ?? null,
           lineMovement: summary.lineMovement ?? null,
-          teamStats: summary.teamStats?.slice(0, 8) ?? [],
+          teamStats: summary.teamStats?.slice(0, 10) ?? [],
           injuries: summary.injuries?.slice(0, 4) ?? [],
         }
       : null,
@@ -574,6 +638,14 @@ export function buildPerformanceAiContext(params: {
       ? {
           settledCount: params.learningState.settledCount,
           temperature: params.learningState.temperature,
+          recentWindowHitRate: params.learningState.recentWindowHitRate,
+          recentWindowBrier: params.learningState.recentWindowBrier,
+          baselineBrier: params.learningState.baselineBrier,
+          recentDeltaBrier: params.learningState.recentDeltaBrier,
+          lastLesson: params.learningState.lastLesson,
+          liveCategoryBias: Object.values(params.learningState.liveCategoryBias)
+            .filter((c) => c.status !== "normal")
+            .slice(0, 6),
         }
       : null,
   };
@@ -735,6 +807,12 @@ export function buildDailyPostMortemAiContext(params: {
           settledCount: params.learningState.settledCount,
           temperature: params.learningState.temperature,
           temperatureActive: params.learningState.temperatureActive,
+          recentWindowHitRate: params.learningState.recentWindowHitRate,
+          recentWindowBrier: params.learningState.recentWindowBrier,
+          baselineBrier: params.learningState.baselineBrier,
+          recentDeltaBrier: params.learningState.recentDeltaBrier,
+          lastLesson: params.learningState.lastLesson,
+          liveCategoryBias: Object.values(params.learningState.liveCategoryBias).slice(0, 6),
         }
       : null,
     topAgents: params.topAgents.slice(0, 10).map((a) => ({

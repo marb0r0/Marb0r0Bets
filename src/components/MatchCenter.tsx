@@ -722,7 +722,7 @@ export function MatchCard({
               return (
                 <>
                   <span className="eligible-kicker">
-                    Estudo Live ({liveReport.supervisor.decision.toUpperCase()} · Fiab. {liveReport.reliabilityScore}/100{study ? ` · Ritmo ${study.paceLabel}` : ""}) · Min. {liveForecast.minute}
+                    Estudo Live ({liveReport.supervisor.decision} · Fiab. {liveReport.reliabilityScore}/100{study ? ` · Ritmo ${study.paceLabel}` : ""}) · Min. {liveForecast.minute}
                     {liveForecast.addedMinutesEstimate ? ` (+${liveForecast.addedMinutesEstimate}' est.)` : ""}
                   </span>
                   <strong>
@@ -919,7 +919,7 @@ export function MatchCard({
               <div className="notice-box mb-sm">
                 <ShieldCheck size={15} />
                 <span>
-                  <strong>Supervisor Live ({liveReport.supervisor.decision.toUpperCase()}):</strong>{" "}
+                  <strong>Supervisor Live ({liveReport.supervisor.decision}):</strong>{" "}
                   {liveReport.supervisor.headline} — {liveReport.supervisor.reason}
                 </span>
               </div>
@@ -979,7 +979,7 @@ export function MatchCard({
                   <div className="agent-vote-row" key={v.id}>
                     <span className="agent-vote-name">{v.agent}</span>
                     <span className={`agent-vote-tag vote-${v.vote}`}>
-                      {v.status === "waiting" ? "ESPERA" : v.vote}
+                      {v.status === "waiting" ? "Espera" : v.vote}
                     </span>
                     <span className="agent-vote-reason">{v.reason}</span>
                   </div>
@@ -1019,26 +1019,51 @@ export function MatchCard({
                     </b>
                   </p>
                   <div className="signal-list">
-                    {agentReport.preMatchStudy.topOpportunities.map((opp, idx) => (
-                      <div className="signal-row" key={opp.id}>
-                        <div className="signal-main">
-                          <strong className={idx === 0 ? "text-positive" : undefined}>
-                            {idx === 0 ? "★ " : ""}{opp.market} — {opp.selection}
-                          </strong>
-                          <span>{opp.category} · {opp.thesis}</span>
+                    {agentReport.preMatchStudy.topOpportunities.map((opp, idx) => {
+                      const slipId = `${m.id}:pre:${opp.id}`;
+                      const inSlip = slip.some((s) => s.id === slipId);
+                      return (
+                        <div className="signal-row" key={opp.id}>
+                          <div className="signal-main">
+                            <strong className={idx === 0 ? "text-positive" : undefined}>
+                              {idx === 0 ? "★ " : ""}{opp.market} — {opp.selection}
+                            </strong>
+                            <span>{opp.category} · {opp.thesis}</span>
+                          </div>
+                          <div className="signal-nums">
+                            <b className={idx === 0 ? "text-positive" : undefined}>
+                              {pct(opp.probability)}
+                              {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (justa @${opp.fairOdds.toFixed(2)})` : ""}
+                            </b>
+                            <span>
+                              Score {opp.studyScore}/100 ({opp.confidenceLabel})
+                              {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
+                            </span>
+                            {opp.bookOdds !== null && (
+                              <button
+                                type="button"
+                                className={inSlip ? "secondary-btn signal-slip-btn" : "primary-btn signal-slip-btn"}
+                                onClick={() =>
+                                  togglePick({
+                                    id: slipId,
+                                    matchId: m.id,
+                                    match: `${m.home} vs ${m.away}`,
+                                    league: m.league,
+                                    market: `${opp.market} · ${opp.selection}`,
+                                    selection: opp.selection,
+                                    odds: opp.bookOdds!,
+                                    probability: opp.probability,
+                                    sport: "football",
+                                  })
+                                }
+                              >
+                                {inSlip ? "No Boletim" : `Boletim @${opp.bookOdds.toFixed(2)}`}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <div className="signal-nums">
-                          <b className={idx === 0 ? "text-positive" : undefined}>
-                            {pct(opp.probability)}
-                            {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (justa @${opp.fairOdds.toFixed(2)})` : ""}
-                          </b>
-                          <span>
-                            Score {opp.studyScore}/100 ({opp.confidenceLabel})
-                            {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}

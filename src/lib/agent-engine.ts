@@ -28,6 +28,12 @@ import {
   loadAgentLearningState,
   type AgentLearningState,
 } from "./agent-learning.ts";
+import {
+  buildAutonomousLiveAgents,
+  buildAutonomousPreMatchAgents,
+  refineLiveProbabilitiesWithAutonomousAgents,
+  refinePreMatchProbabilitiesWithAutonomousAgents,
+} from "./autonomous-agents.ts";
 
 export type AgentFinding = {
   agent: string;
@@ -2255,7 +2261,31 @@ export function runMatchAgents(
     })(),
   ];
 
-  const allVotes: AgentConsensusVote[] = [...agentVotes, ...evoResult.evolutionAgents];
+  const autonomousPreVotes = buildAutonomousPreMatchAgents({
+    match,
+    context,
+    formHomeStats,
+    formAwayStats,
+    hasForm,
+    hasHistoricalStrength,
+    forecastAvailable,
+    rawModelProbabilities,
+    probabilities,
+    fair,
+    overround,
+    marketGapWarning,
+    avgModelTvd,
+    kellyFraction: bestKelly,
+    reliability: reliabilityBreakdown,
+    evoDiagnostics: evoResult.diagnostics,
+    learningState: resolvedLearning,
+  });
+
+  const allVotes: AgentConsensusVote[] = [
+    ...agentVotes,
+    ...evoResult.evolutionAgents,
+    ...autonomousPreVotes,
+  ];
 
   let resolvedFamilyWeights = options?.familyWeights;
   if (!resolvedFamilyWeights && resolvedLearning?.familyWeightsPre && Object.keys(resolvedLearning.familyWeightsPre).length > 0) {
@@ -2276,6 +2306,31 @@ export function runMatchAgents(
     resolvedFamilyWeights,
     resolvedAgentWeights
   );
+
+  const autonomousPreRefinement =
+    probabilities && forecastAvailable
+      ? refinePreMatchProbabilitiesWithAutonomousAgents({
+          baseProbabilities: probabilities,
+          match,
+          context,
+          evoDiagnostics: evoResult.diagnostics,
+          decorrelatedConsensus,
+          learningState: resolvedLearning,
+          marketGapWarning,
+          blockingFlagsCount: blockingFlags.length,
+        })
+      : { probabilities, adjustmentNote: null };
+  const operationalProbabilities = autonomousPreRefinement.probabilities;
+  if (autonomousPreRefinement.adjustmentNote) {
+    protectiveAdjustments.push(autonomousPreRefinement.adjustmentNote);
+  }
+  const operationalTop = operationalProbabilities
+    ? [
+        { label: `Vitória ${match.home}`, probability: operationalProbabilities.home, key: "home" as const },
+        { label: "Empate", probability: operationalProbabilities.draw, key: "draw" as const },
+        { label: `Vitória ${match.away}`, probability: operationalProbabilities.away, key: "away" as const },
+      ].sort((a, b) => b.probability - a.probability)[0]
+    : top;
 
   const breakdown = { "1": 0, X: 0, "2": 0, neutro: 0 };
   for (const v of allVotes) {
@@ -2698,7 +2753,27 @@ export function runMatchAgents(
       cautionFlags?: string[];
     }) => {
       const lmBias = resolvedLearning?.leagueMarketBias?.[`${match.league}|${cfg.market}`];
-      const calBiasMult = lmBias && lmBias.status === "sobreconfiante" ? lmBias.probMultiplier : 1;
+      const calBiasMult =
+        lmBias && (lmBias.status === "sobreconfiante" || lmBias.status === "subavaliado")
+          ? lmBias.probMultiplier
+          : 1;
+      const matchingSpecialists = Object.values(
+        resolvedLearning?.marketSpecialistStats ?? {}
+      ).filter(
+        (s) => s.phase === "pre" && s.league === match.league && s.market === cfg.market
+      );
+      if (matchingSpecialists.some((s) => s.status === "degradada")) {
+        return;
+      }
+      const validatedSpecialists = matchingSpecialists.filter((s) => s.status === "validada");
+      const avgSpecWeight = validatedSpecialists.length
+        ? validatedSpecialists.reduce((sum, s) => sum + s.learnedWeight, 0) /
+          validatedSpecialists.length
+        : 1;
+      const specDelta = validatedSpecialists.length
+        ? Math.max(-6, Math.min(6, Math.round((avgSpecWeight - 1) * 45)))
+        : 0;
+
       const prob = Math.max(0.01, Math.min(0.95, cfg.probability * calBiasMult));
       if (!Number.isFinite(prob) || prob < 0.44 || prob > 0.89) return;
       const edge =
@@ -2758,7 +2833,8 @@ export function runMatchAgents(
               (cfg.specificity ?? 8) +
               (cfg.evidenceBonus ?? 0) +
               consensusSideAlign +
-              trustPts -
+              trustPts +
+              specDelta -
               trapPenalty
           )
         )
@@ -2788,7 +2864,10 @@ export function runMatchAgents(
         studyScore,
         confidenceLabel,
         thesis: cfg.thesis,
-        backingFactors: cfg.backingFactors.slice(0, 4),
+        backingFactors: [
+          ...cfg.backingFactors,
+          ...(specDelta >= 2 ? [`Especialista validado (+${specDelta} pts)`] : []),
+        ].slice(0, 4),
         cautionFlags: [
           ...(cfg.cautionFlags ?? []),
           ...(lmBias?.status === "sobreconfiante" ? [`Calibração histórica em cautela (${cfg.market})`] : []),
@@ -2799,9 +2878,10 @@ export function runMatchAgents(
     };
 
     // 1. 1X2 & Double Chance (using operational ensemble when odds exist, plus model/Shin EV)
-    const p1 = probabilities.home;
-    const pX = probabilities.draw;
-    const p2 = probabilities.away;
+    const studyProbs = operationalProbabilities ?? probabilities;
+    const p1 = studyProbs.home;
+    const pX = studyProbs.draw;
+    const p2 = studyProbs.away;
     const fair1X = fair ? fair.home + fair.draw : null;
     const fairX2 = fair ? fair.draw + fair.away : null;
     const fair12 = fair ? fair.home + fair.away : null;
@@ -3327,9 +3407,9 @@ export function runMatchAgents(
     modelSource: hasHistoricalStrength ? "historical-strength" : "recent-form",
     historicalMatches: hasHistoricalStrength ? match.historicalMatches : 0,
     forecastAvailable,
-    probabilities,
+    probabilities: operationalProbabilities,
     rawModelProbabilities,
-    topPick: top ? { label: top.label, probability: top.probability } : null,
+    topPick: operationalTop ? { label: operationalTop.label, probability: operationalTop.probability } : null,
     confidence: confidenceEvidence ? "moderada" : "baixa",
     reliabilityScore: reliabilityTotal,
     reliabilityBreakdown,
@@ -3992,6 +4072,15 @@ export function runLiveMatchAgents(
         reason: `BTTS live ${pct(bttsP)} · Baliza zeros Casa ${pct(hCs)} / Fora ${pct(aCs)}.`,
       };
     })(),
+    ...buildAutonomousLiveAgents({
+      match,
+      fc,
+      detail,
+      context: _context,
+      hasHist,
+      hasForm,
+      learningState: resolvedLearning,
+    }),
   ];
 
   const liveFamilyWeights =
@@ -4002,6 +4091,14 @@ export function runLiveMatchAgents(
   const liveAgentWeights = resolvedLearning?.agentWeightsLive;
   const consensus = decorrelateAgentVotes(votes, liveFamilyWeights, liveAgentWeights);
   const executedAgents = votes.filter((v) => v.status === "executed").length;
+  const refinedLive = refineLiveProbabilitiesWithAutonomousAgents({
+    fc,
+    liveConsensus: consensus,
+  });
+  const effectiveFc =
+    fc && refinedLive.probabilities
+      ? { ...fc, probabilities: refinedLive.probabilities }
+      : fc;
 
   const telemetryScore = !fc || !tel
     ? 0
@@ -4244,9 +4341,22 @@ export function runLiveMatchAgents(
     ) => {
       const catBias = resolvedLearning?.liveCategoryBias?.[cfg.category];
       const lmBias = resolvedLearning?.leagueMarketBias?.[`${match.league}|${cfg.market}`];
+      const liveSpecStats = Object.values(resolvedLearning?.marketSpecialistStats ?? {}).filter(
+        (stat) =>
+          stat.phase === "live" &&
+          stat.league === match.league &&
+          stat.market === cfg.market
+      );
+      const specDegraded = liveSpecStats.some((stat) => stat.status === "degradada");
+      if (specDegraded && !["1", "X", "2"].includes(cfg.market)) return;
+      const bestValidatedSpec = liveSpecStats
+        .filter((stat) => stat.status === "validada")
+        .sort((a, b) => b.learnedWeight - a.learnedWeight)[0];
       const combinedMult =
         (catBias ? catBias.probMultiplier : 1) *
-        (lmBias && lmBias.status === "sobreconfiante" ? lmBias.probMultiplier : 1);
+        (lmBias && (lmBias.status === "sobreconfiante" || lmBias.status === "subavaliado")
+          ? lmBias.probMultiplier
+          : 1);
       const p = cfg.probability * combinedMult;
       if (!Number.isFinite(p) || p < 0.42 || p > 0.89) return;
       const shift = p - cfg.baselineProbability;
@@ -4260,8 +4370,9 @@ export function runLiveMatchAgents(
       const evidencePts = Math.max(-6, Math.min(18, cfg.evidenceBonus ?? 0));
       const maturityPts = min >= 25 ? 8 : min >= 15 ? 4 : 0;
       const isDegradedCat = degradedLiveCategories.includes(cfg.category);
-      const degradationPenalty = isDegradedCat ? 14 : 0;
+      const degradationPenalty = (isDegradedCat ? 14 : 0) + (specDegraded ? 10 : 0);
       const learnedCatAdj = catBias ? catBias.scoreAdjustment : 0;
+      const learnedSpecAdj = bestValidatedSpec ? (bestValidatedSpec.learnedWeight - 1) * 45 : 0;
       const lateGoalFreezeAdj =
         min >= 68 &&
         recentMom?.paceShift === "travou" &&
@@ -4279,18 +4390,23 @@ export function runLiveMatchAgents(
         evidencePts +
         maturityPts +
         learnedCatAdj +
+        learnedSpecAdj +
         lateGoalFreezeAdj -
         degradationPenalty;
       const studyScore = Math.max(20, Math.min(98, Math.round(totalRaw)));
       const confidenceLabel: LiveMarketOpportunity["confidenceLabel"] =
         studyScore >= 72 && p >= 0.56 ? "Forte" : studyScore >= 58 ? "Consistente" : "Moderado";
 
-      const learnedTag =
-        catBias?.status === "penalizado"
+      const learnedTag = [
+        ...(catBias?.status === "penalizado"
           ? [`Categoria "${cfg.category}" penalizada por histórico de erros`]
           : catBias?.status === "reforçado"
             ? [`Categoria "${cfg.category}" reforçada por acerto live`]
-            : [];
+            : []),
+        ...(bestValidatedSpec
+          ? [`Especialista live validado em ${match.league}`]
+          : []),
+      ];
 
       list.push({
         id: cfg.id,
@@ -4890,21 +5006,25 @@ export function runLiveMatchAgents(
   const liveStudy = evaluateLiveMatchStudy();
 
   // Build non-settled, genuinely informative fair live markets reference table
-  const fairLiveMarkets: LiveMatchAgentReport["fairLiveMarkets"] = fc
+  const fairLiveMarkets: LiveMatchAgentReport["fairLiveMarkets"] = effectiveFc
     ? [
-        ...fc.markets
-          .filter((m) => ["1", "X", "2"].includes(m.name))
-          .map((m) => ({
-            name: m.name,
-            probability: m.probability,
-            fairOdds: m.probability > 0.02 ? Number((1 / m.probability).toFixed(2)) : null,
-            tag: "Resultado final (modelo)",
-          })),
-        ...fc.markets
+        ...(
+          [
+            { name: "1", probability: effectiveFc.probabilities.home },
+            { name: "X", probability: effectiveFc.probabilities.draw },
+            { name: "2", probability: effectiveFc.probabilities.away },
+          ] as const
+        ).map((m) => ({
+          name: m.name,
+          probability: m.probability,
+          fairOdds: m.probability > 0.02 ? Number((1 / m.probability).toFixed(2)) : null,
+          tag: "Resultado final (modelo)",
+        })),
+        ...effectiveFc.markets
           .filter(
             (m) =>
               ["Over 1,5", "Over 2,5", "Under 2,5", "Over 3,5", "BTTS — Sim", "BTTS — Não", "Casa -1", "Fora -1"].includes(m.name) &&
-              !isFullTimeMarketSettled(m.name, fc.score.home, fc.score.away) &&
+              !isFullTimeMarketSettled(m.name, effectiveFc.score.home, effectiveFc.score.away) &&
               m.probability > 0.05 &&
               m.probability < 0.96
           )
@@ -4915,23 +5035,23 @@ export function runLiveMatchAgents(
             fairOdds: m.probability > 0.02 ? Number((1 / m.probability).toFixed(2)) : null,
             tag: "Mercado aberto (modelo)",
           })),
-        ...(fc.remainingMarkets
+        ...(effectiveFc.remainingMarkets
           ? [
               {
                 name: "Mais 0,5 golos restantes",
-                probability: fc.remainingMarkets.over05Remaining,
+                probability: effectiveFc.remainingMarkets.over05Remaining,
                 fairOdds:
-                  fc.remainingMarkets.over05Remaining > 0.02
-                    ? Number((1 / fc.remainingMarkets.over05Remaining).toFixed(2))
+                  effectiveFc.remainingMarkets.over05Remaining > 0.02
+                    ? Number((1 / effectiveFc.remainingMarkets.over05Remaining).toFixed(2))
                     : null,
                 tag: "Restante do jogo (modelo)",
               },
               {
                 name: "Menos 1,5 golos restantes",
-                probability: fc.remainingMarkets.under15Remaining,
+                probability: effectiveFc.remainingMarkets.under15Remaining,
                 fairOdds:
-                  fc.remainingMarkets.under15Remaining > 0.02
-                    ? Number((1 / fc.remainingMarkets.under15Remaining).toFixed(2))
+                  effectiveFc.remainingMarkets.under15Remaining > 0.02
+                    ? Number((1 / effectiveFc.remainingMarkets.under15Remaining).toFixed(2))
                     : null,
                 tag: "Restante do jogo (modelo)",
               },
@@ -4947,7 +5067,7 @@ export function runLiveMatchAgents(
     detail: match.detail || (fc ? `Min. ${fc.minute}` : "Ao vivo"),
     minute,
     phaseId,
-    forecast: fc,
+    forecast: effectiveFc,
     modelSource: hasHist ? "historical-strength" : "recent-form",
     historicalMatches: hasHist ? match.historicalMatches : 0,
     votes,

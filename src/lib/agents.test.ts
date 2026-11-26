@@ -34,12 +34,12 @@ test("catalogued capabilities are not misrepresented as independently implemente
   assert.ok(AGENT_REGISTRY.every((agent) => agent.status === "catalogued"));
 });
 
-test("runtime inventory separates 25 pre-match votes from 12 live votes", () => {
+test("runtime inventory separates 61 pre-match votes from 32 live votes (93 total)", () => {
   const audit = auditRuntimeAgents();
-  assert.equal(audit.total, 37);
-  assert.equal(audit.pregame, 25);
-  assert.equal(audit.live, 12);
+  assert.equal(audit.total, 93);
+  assert.equal(audit.pregame, 61);
+  assert.equal(audit.live, 32);
   assert.deepEqual(audit.duplicateIds, []);
   assert.equal(audit.conditionalExecution, true);
-  assert.equal(new Set(RUNTIME_AGENT_REGISTRY.map((agent) => agent.id)).size, 37);
+  assert.equal(new Set(RUNTIME_AGENT_REGISTRY.map((agent) => agent.id)).size, 93);
 });

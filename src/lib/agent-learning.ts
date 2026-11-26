@@ -145,6 +145,11 @@ export type AgentLearningState = {
   temperature: number;
   temperatureActive: boolean;
   temperatureImprovement: number;
+  recentWindowHitRate: number | null;
+  recentWindowBrier: number | null;
+  baselineBrier: number | null;
+  recentDeltaBrier: number | null;
+  lastLesson: string | null;
   agentStats: Record<string, AgentPerformanceStat>;
   agentWeightsPre: Record<string, number>;
   agentWeightsLive: Record<string, number>;
@@ -248,6 +253,11 @@ export function emptyAgentLearningState(): AgentLearningState {
     temperature: 1,
     temperatureActive: false,
     temperatureImprovement: 0,
+    recentWindowHitRate: null,
+    recentWindowBrier: null,
+    baselineBrier: null,
+    recentDeltaBrier: null,
+    lastLesson: null,
     agentStats: {},
     agentWeightsPre: {},
     agentWeightsLive: {},
@@ -433,6 +443,7 @@ export type LiveAgentCaptureInput = {
   fairOdds: number | null;
   reliabilityScore: number;
   votes: AgentVoteSnapshot[];
+  specialistForecasts?: AgentMarketForecastSnapshot[];
   contextFlags?: DailyAgentPredictionRecord["contextFlags"];
   capturedAt?: string;
 };
@@ -452,6 +463,8 @@ export function captureLiveAgentPrediction(
   if (current.some((r) => r.id === id)) {
     return { records: current, changed: false };
   }
+
+  const validSpecialists = (input.specialistForecasts ?? []).filter(isValidSpecialistForecast);
 
   const entry: DailyAgentPredictionRecord = {
     id,
@@ -474,6 +487,7 @@ export function captureLiveAgentPrediction(
     action: "live_estudo",
     reliabilityScore: Math.round(input.reliabilityScore),
     votes: input.votes,
+    ...(validSpecialists.length > 0 ? { specialistForecasts: validSpecialists } : {}),
     contextFlags: input.contextFlags,
     status: "pending",
   };
@@ -847,8 +861,18 @@ export function recomputeAgentLearningState(
   forecastRecords: ForecastRecord[] = [],
   storage?: Storage
 ): AgentLearningState {
-  const settled = auditRecords.filter(
-    (r) => r.status === "won" || r.status === "lost"
+  const sortChrono = (list: DailyAgentPredictionRecord[]) =>
+    [...list].sort((a, b) => {
+      const ta = Date.parse(a.settledAt ?? a.kickoff ?? a.capturedAt);
+      const tb = Date.parse(b.settledAt ?? b.kickoff ?? b.capturedAt);
+      return (Number.isFinite(ta) ? ta : 0) - (Number.isFinite(tb) ? tb : 0);
+    });
+
+  const recencyWeight = (idx: number, total: number): number =>
+    clamp(Math.pow(0.5, (total - 1 - idx) / 25), 0.35, 1.0);
+
+  const settled = sortChrono(
+    auditRecords.filter((r) => r.status === "won" || r.status === "lost")
   );
 
   type AgentAcc = {
@@ -858,6 +882,8 @@ export function recomputeAgentLearningState(
     phase: "pre" | "live";
     resolved: number;
     wins: number;
+    weightSum: number;
+    winsSum: number;
     confSum: number;
     brierSum: number;
   };
@@ -868,6 +894,8 @@ export function recomputeAgentLearningState(
     phase: "pre" | "live";
     resolved: number;
     wins: number;
+    weightSum: number;
+    winsSum: number;
     brierSum: number;
   };
   const famAcc = new Map<string, FamAcc>();
@@ -877,6 +905,8 @@ export function recomputeAgentLearningState(
     market: string;
     resolved: number;
     wins: number;
+    weightSum: number;
+    winsSum: number;
     probSum: number;
     brierSum: number;
   };
@@ -886,45 +916,57 @@ export function recomputeAgentLearningState(
     category: string;
     resolved: number;
     wins: number;
+    weightSum: number;
+    winsSum: number;
     probSum: number;
     brierSum: number;
   };
   const catAcc = new Map<string, CatAcc>();
 
-  for (const rec of settled) {
+  for (let idx = 0; idx < settled.length; idx++) {
+    const rec = settled[idx];
+    const w = recencyWeight(idx, settled.length);
     const pickWon = rec.status === "won";
     const pickOutcome: 0 | 1 = pickWon ? 1 : 0;
 
-    // 1. League × Market tracking
+    // 1. League × Market tracking (recency weighted)
     const lmKey = `${rec.league}|${rec.market}`;
     const prevLm = lmAcc.get(lmKey) ?? {
       league: rec.league,
       market: rec.market,
       resolved: 0,
       wins: 0,
+      weightSum: 0,
+      winsSum: 0,
       probSum: 0,
       brierSum: 0,
     };
     prevLm.resolved += 1;
     if (pickWon) prevLm.wins += 1;
-    prevLm.probSum += rec.probability;
-    prevLm.brierSum += (rec.probability - pickOutcome) ** 2;
+    prevLm.weightSum += w;
+    prevLm.winsSum += w * pickOutcome;
+    prevLm.probSum += w * rec.probability;
+    prevLm.brierSum += w * (rec.probability - pickOutcome) ** 2;
     lmAcc.set(lmKey, prevLm);
 
-    // 2. Live category tracking
+    // 2. Live category tracking (recency weighted)
     if (rec.phase === "live") {
       const catKey = rec.category || "Geral";
       const prevCat = catAcc.get(catKey) ?? {
         category: catKey,
         resolved: 0,
         wins: 0,
+        weightSum: 0,
+        winsSum: 0,
         probSum: 0,
         brierSum: 0,
       };
       prevCat.resolved += 1;
       if (pickWon) prevCat.wins += 1;
-      prevCat.probSum += rec.probability;
-      prevCat.brierSum += (rec.probability - pickOutcome) ** 2;
+      prevCat.weightSum += w;
+      prevCat.winsSum += w * pickOutcome;
+      prevCat.probSum += w * rec.probability;
+      prevCat.brierSum += w * (rec.probability - pickOutcome) ** 2;
       catAcc.set(catKey, prevCat);
     }
 
@@ -948,13 +990,17 @@ export function recomputeAgentLearningState(
         phase: rec.phase,
         resolved: 0,
         wins: 0,
+        weightSum: 0,
+        winsSum: 0,
         confSum: 0,
         brierSum: 0,
       };
       prevA.resolved += 1;
       prevA.wins += agentHit;
-      prevA.confSum += conf;
-      prevA.brierSum += brier;
+      prevA.weightSum += w;
+      prevA.winsSum += w * agentHit;
+      prevA.confSum += w * conf;
+      prevA.brierSum += w * brier;
       agentAcc.set(aKey, prevA);
 
       const fKey = `${rec.phase}:${(v.family || "geral").toLowerCase()}`;
@@ -963,12 +1009,92 @@ export function recomputeAgentLearningState(
         phase: rec.phase,
         resolved: 0,
         wins: 0,
+        weightSum: 0,
+        winsSum: 0,
         brierSum: 0,
       };
       prevF.resolved += 1;
       prevF.wins += agentHit;
-      prevF.brierSum += brier;
+      prevF.weightSum += w;
+      prevF.winsSum += w * agentHit;
+      prevF.brierSum += w * brier;
       famAcc.set(fKey, prevF);
+    }
+  }
+
+  // Specialist settlements + multi-market League×Market feedback (for secondary markets)
+  type SpecialistAcc = {
+    specialist: string;
+    league: string;
+    market: string;
+    phase: "pre" | "live";
+    resolved: number;
+    wins: number;
+    weightSum: number;
+    winsSum: number;
+    probabilitySum: number;
+    brierSum: number;
+  };
+  const specialistAcc = new Map<string, SpecialistAcc>();
+  // Specialist forecasts have their own objective settlement. A primary 1X2
+  // pick can be void/unsupported while a goals, BTTS, corners or cards line
+  // still has a fully known outcome; do not discard that independent evidence.
+  const specialistSettled = sortChrono(
+    auditRecords.filter(
+      (rec) => rec.status === "won" || rec.status === "lost" || rec.status === "void"
+    )
+  );
+  for (let idx = 0; idx < specialistSettled.length; idx++) {
+    const rec = specialistSettled[idx];
+    const wSpec = recencyWeight(idx, specialistSettled.length);
+    for (const forecast of rec.specialistForecasts ?? []) {
+      if (!isValidSpecialistForecast(forecast) || typeof forecast.outcome !== "boolean") continue;
+      const actual = forecast.outcome ? 1 : 0;
+      const brierItem = (forecast.probability - actual) ** 2;
+
+      const key = `${rec.phase}:${rec.league}:${forecast.specialist}:${forecast.market}`;
+      const acc = specialistAcc.get(key) ?? {
+        specialist: forecast.specialist,
+        league: rec.league,
+        market: forecast.market,
+        phase: rec.phase,
+        resolved: 0,
+        wins: 0,
+        weightSum: 0,
+        winsSum: 0,
+        probabilitySum: 0,
+        brierSum: 0,
+      };
+      acc.resolved += 1;
+      acc.wins += actual;
+      acc.weightSum += wSpec;
+      acc.winsSum += wSpec * actual;
+      acc.probabilitySum += wSpec * forecast.probability;
+      acc.brierSum += wSpec * brierItem;
+      specialistAcc.set(key, acc);
+
+      // Feed secondary pre-match markets (O/U, BTTS, DC, Team Goals, Cards/Corners) into leagueMarketBias
+      // without double-counting the primary pick market already counted above.
+      if (rec.phase === "pre" && forecast.market !== rec.market) {
+        const lmSpecKey = `${rec.league}|${forecast.market}`;
+        const prevLmSpec = lmAcc.get(lmSpecKey) ?? {
+          league: rec.league,
+          market: forecast.market,
+          resolved: 0,
+          wins: 0,
+          weightSum: 0,
+          winsSum: 0,
+          probSum: 0,
+          brierSum: 0,
+        };
+        prevLmSpec.resolved += 1;
+        if (actual === 1) prevLmSpec.wins += 1;
+        prevLmSpec.weightSum += wSpec;
+        prevLmSpec.winsSum += wSpec * actual;
+        prevLmSpec.probSum += wSpec * forecast.probability;
+        prevLmSpec.brierSum += wSpec * brierItem;
+        lmAcc.set(lmSpecKey, prevLmSpec);
+      }
     }
   }
 
@@ -977,13 +1103,14 @@ export function recomputeAgentLearningState(
   const agentWeightsLive: Record<string, number> = {};
 
   for (const [key, acc] of agentAcc.entries()) {
-    const hitRate = acc.wins / acc.resolved;
-    const brier = acc.brierSum / acc.resolved;
-    const avgConf = acc.confSum / acc.resolved;
+    const denom = acc.weightSum || 1;
+    const hitRate = acc.winsSum / denom;
+    const brier = acc.brierSum / denom;
+    const avgConf = acc.confSum / denom;
     const gapPp = (hitRate - avgConf) * 100;
-    // Shrink toward neutral weight 1.0 until sample reaches ~15 observations
+    // Shrink toward neutral weight 1.0 until sample reaches ~14 observations
     const shrink = Math.min(1, acc.resolved / 14);
-    // Reference baseline Brier ~0.23, hitRate ~0.50
+    // Reference baseline Brier ~0.235, hitRate ~0.50
     const brierSignal = (0.235 - brier) * 2.2;
     const hitSignal = (hitRate - 0.5) * 0.55;
     const rawDelta = (brierSignal * 0.65 + hitSignal * 0.35) * shrink;
@@ -1026,8 +1153,9 @@ export function recomputeAgentLearningState(
   }
 
   for (const acc of famAcc.values()) {
-    const avgBrier = acc.brierSum / acc.resolved;
-    const hitRate = acc.wins / acc.resolved;
+    const denom = acc.weightSum || 1;
+    const avgBrier = acc.brierSum / denom;
+    const hitRate = acc.winsSum / denom;
     const shrink = Math.min(1, acc.resolved / 18);
     const autoWeight = clamp(
       1.0 + ((0.235 - avgBrier) * 2.0 + (hitRate - 0.5) * 0.45) * shrink,
@@ -1047,14 +1175,15 @@ export function recomputeAgentLearningState(
   // League x Market calibration bias
   const leagueMarketBias: Record<string, LeagueMarketBiasStat> = {};
   for (const [key, acc] of lmAcc.entries()) {
-    const actualHitRate = acc.wins / acc.resolved;
-    const expectedHitRate = acc.probSum / acc.resolved;
+    const denom = acc.weightSum || 1;
+    const actualHitRate = acc.winsSum / denom;
+    const expectedHitRate = acc.probSum / denom;
     const gapPp = (actualHitRate - expectedHitRate) * 100;
-    const brier = acc.brierSum / acc.resolved;
+    const brier = acc.brierSum / denom;
     let status: LeagueMarketBiasStat["status"] = "normal";
     let probMultiplier = 1.0;
 
-    if (acc.resolved >= 6 && (gapPp <= -10 || brier >= 0.28)) {
+    if (acc.resolved >= 6 && (gapPp <= -10 || (brier >= 0.28 && gapPp < 0))) {
       status = "sobreconfiante";
       const severity = Math.min(1, acc.resolved / 18);
       probMultiplier = Number(
@@ -1083,10 +1212,11 @@ export function recomputeAgentLearningState(
   // Live category bias
   const liveCategoryBias: Record<string, LiveCategoryBiasStat> = {};
   for (const [cat, acc] of catAcc.entries()) {
-    const actualHitRate = acc.wins / acc.resolved;
-    const expectedHitRate = acc.probSum / acc.resolved;
+    const denom = acc.weightSum || 1;
+    const actualHitRate = acc.winsSum / denom;
+    const expectedHitRate = acc.probSum / denom;
     const gapPp = (actualHitRate - expectedHitRate) * 100;
-    const brier = acc.brierSum / acc.resolved;
+    const brier = acc.brierSum / denom;
     let status: LiveCategoryBiasStat["status"] = "normal";
     let scoreAdjustment = 0;
     let probMultiplier = 1.0;
@@ -1114,50 +1244,12 @@ export function recomputeAgentLearningState(
     };
   }
 
-  type SpecialistAcc = {
-    specialist: string;
-    league: string;
-    market: string;
-    phase: "pre" | "live";
-    resolved: number;
-    wins: number;
-    probabilitySum: number;
-    brierSum: number;
-  };
-  const specialistAcc = new Map<string, SpecialistAcc>();
-  // Specialist forecasts have their own objective settlement. A primary 1X2
-  // pick can be void/unsupported while a goals, BTTS, corners or cards line
-  // still has a fully known outcome; do not discard that independent evidence.
-  const specialistSettled = auditRecords.filter(
-    (rec) => rec.status === "won" || rec.status === "lost" || rec.status === "void",
-  );
-  for (const rec of specialistSettled) {
-    for (const forecast of rec.specialistForecasts ?? []) {
-      if (!isValidSpecialistForecast(forecast) || typeof forecast.outcome !== "boolean") continue;
-      const key = `${rec.phase}:${rec.league}:${forecast.specialist}:${forecast.market}`;
-      const acc = specialistAcc.get(key) ?? {
-        specialist: forecast.specialist,
-        league: rec.league,
-        market: forecast.market,
-        phase: rec.phase,
-        resolved: 0,
-        wins: 0,
-        probabilitySum: 0,
-        brierSum: 0,
-      };
-      const actual = forecast.outcome ? 1 : 0;
-      acc.resolved += 1;
-      acc.wins += actual;
-      acc.probabilitySum += forecast.probability;
-      acc.brierSum += (forecast.probability - actual) ** 2;
-      specialistAcc.set(key, acc);
-    }
-  }
   const marketSpecialistStats: Record<string, MarketSpecialistPerformanceStat> = {};
   for (const [key, acc] of specialistAcc) {
-    const hitRate = acc.wins / acc.resolved;
-    const avgProbability = acc.probabilitySum / acc.resolved;
-    const brier = acc.brierSum / acc.resolved;
+    const denom = acc.weightSum || 1;
+    const hitRate = acc.winsSum / denom;
+    const avgProbability = acc.probabilitySum / denom;
+    const brier = acc.brierSum / denom;
     const shrink = Math.min(1, acc.resolved / 20);
     const learnedWeight = Number(clamp(1 + ((0.22 - brier) * 0.65) * shrink, 0.85, 1.15).toFixed(3));
     const status: MarketSpecialistPerformanceStat["status"] = acc.resolved < 20
@@ -1179,6 +1271,48 @@ export function recomputeAgentLearningState(
       learnedWeight: status === "provisória" ? 1 : learnedWeight,
       status,
     };
+  }
+
+  // Rolling game-to-game progression telemetry (last 15 vs earlier baseline when >= 20)
+  let recentWindowHitRate: number | null = null;
+  let recentWindowBrier: number | null = null;
+  let baselineBrier: number | null = null;
+  let recentDeltaBrier: number | null = null;
+  let lastLesson: string | null = null;
+
+  if (settled.length > 0) {
+    const recentSlice = settled.slice(-15);
+    const recentWins = recentSlice.filter((r) => r.status === "won").length;
+    recentWindowHitRate = Number((recentWins / recentSlice.length).toFixed(4));
+    recentWindowBrier = Number(
+      (
+        recentSlice.reduce((sum, r) => {
+          const y = r.status === "won" ? 1 : 0;
+          return sum + (r.probability - y) ** 2;
+        }, 0) / recentSlice.length
+      ).toFixed(4)
+    );
+    if (settled.length >= 20) {
+      const priorSlice = settled.slice(0, settled.length - 15);
+      if (priorSlice.length > 0) {
+        baselineBrier = Number(
+          (
+            priorSlice.reduce((sum, r) => {
+              const y = r.status === "won" ? 1 : 0;
+              return sum + (r.probability - y) ** 2;
+            }, 0) / priorSlice.length
+          ).toFixed(4)
+        );
+        recentDeltaBrier = Number((baselineBrier - recentWindowBrier).toFixed(4));
+      }
+    }
+    for (let i = settled.length - 1; i >= 0; i--) {
+      const note = settled[i].lessonNote?.trim();
+      if (note) {
+        lastLesson = note;
+        break;
+      }
+    }
   }
 
   // Temperature calibration requires complete 1X2 distributions with known outcomes.
@@ -1206,6 +1340,11 @@ export function recomputeAgentLearningState(
     temperature,
     temperatureActive,
     temperatureImprovement: ts.improvement,
+    recentWindowHitRate,
+    recentWindowBrier,
+    baselineBrier,
+    recentDeltaBrier,
+    lastLesson,
     agentStats,
     agentWeightsPre,
     agentWeightsLive,
@@ -1242,15 +1381,15 @@ export function applyLearnedCalibration(
   const b2 = learningState.leagueMarketBias[`${league}|2`];
 
   let adjustedBias = false;
-  if (b1 && b1.status === "sobreconfiante") {
+  if (b1 && (b1.status === "sobreconfiante" || b1.status === "subavaliado")) {
     next.home *= b1.probMultiplier;
     adjustedBias = true;
   }
-  if (bX && bX.status === "sobreconfiante") {
+  if (bX && (bX.status === "sobreconfiante" || bX.status === "subavaliado")) {
     next.draw *= bX.probMultiplier;
     adjustedBias = true;
   }
-  if (b2 && b2.status === "sobreconfiante") {
+  if (b2 && (b2.status === "sobreconfiante" || b2.status === "subavaliado")) {
     next.away *= b2.probMultiplier;
     adjustedBias = true;
   }
@@ -1413,3 +1552,83 @@ export function exportDailyReportsCsv(reports: DailyAgentReport[]): string {
   }
   return rows.join("\n");
 }
+
+export type AgentEvolutionPoint = {
+  label: string;
+  resolved: number;
+  hitRatePct: number;
+  brier: number;
+  cumulativeHitRatePct: number;
+  cumulativeBrier: number;
+};
+
+export function buildAgentEvolutionSeries(
+  records: DailyAgentPredictionRecord[],
+  phaseFilter: "all" | "pre" | "live" = "all"
+): AgentEvolutionPoint[] {
+  const settled = records
+    .filter(
+      (r) =>
+        (r.status === "won" || r.status === "lost") &&
+        (phaseFilter === "all" || r.phase === phaseFilter)
+    )
+    .sort((a, b) => {
+      const ta = Date.parse(a.settledAt ?? a.kickoff ?? a.capturedAt);
+      const tb = Date.parse(b.settledAt ?? b.kickoff ?? b.capturedAt);
+      return (Number.isFinite(ta) ? ta : 0) - (Number.isFinite(tb) ? tb : 0);
+    });
+
+  if (settled.length < 2) return [];
+
+  const distinctDates = Array.from(new Set(settled.map((r) => r.date))).sort((a, b) =>
+    a.localeCompare(b)
+  );
+
+  // When data spans >= 2 days, show chronological daily progression; otherwise group by 5-game blocks
+  const buckets: Array<{ label: string; items: DailyAgentPredictionRecord[] }> = [];
+  if (distinctDates.length >= 2) {
+    for (const date of distinctDates) {
+      const items = settled.filter((r) => r.date === date);
+      const parts = date.split("-");
+      const shortLabel = parts.length === 3 ? `${parts[2]}/${parts[1]}` : date;
+      buckets.push({ label: shortLabel, items });
+    }
+  } else if (settled.length >= 6) {
+    const chunkSize = 5;
+    for (let i = 0; i < settled.length; i += chunkSize) {
+      const slice = settled.slice(i, i + chunkSize);
+      if (slice.length < 2 && buckets.length > 0) {
+        buckets[buckets.length - 1].items.push(...slice);
+      } else {
+        buckets.push({ label: `J${i + 1}–${i + slice.length}`, items: slice });
+      }
+    }
+  } else {
+    return [];
+  }
+
+  let cumCount = 0;
+  let cumWins = 0;
+  let cumBrier = 0;
+
+  return buckets.map((bucket) => {
+    const wins = bucket.items.filter((r) => r.status === "won").length;
+    const brierSum = bucket.items.reduce((sum, r) => {
+      const y = r.status === "won" ? 1 : 0;
+      return sum + (r.probability - y) ** 2;
+    }, 0);
+    const n = bucket.items.length;
+    cumCount += n;
+    cumWins += wins;
+    cumBrier += brierSum;
+    return {
+      label: bucket.label,
+      resolved: n,
+      hitRatePct: Number(((wins / n) * 100).toFixed(1)),
+      brier: Number((brierSum / n).toFixed(4)),
+      cumulativeHitRatePct: Number(((cumWins / cumCount) * 100).toFixed(1)),
+      cumulativeBrier: Number((cumBrier / cumCount).toFixed(4)),
+    };
+  });
+}
+

@@ -1,3 +1,5 @@
+import { AUTONOMOUS_RUNTIME_SPECS } from "./autonomous-agents.ts";
+
 export type AgentPhase = "pregame" | "first-half" | "halftime" | "second-half" | "late-game" | "extra-time" | "post-match" | "cross-phase";
 export type AgentDefinition = { id:string; name:string; phase:AgentPhase; phaseName:string; supervisor:string; family:string; responsibility:string; level:"specialist"; status:"catalogued"; requires:string[]; method:string; };
 const PHASES = [{"id":"pregame","name":"Pré-jogo","supervisor":"Supervisor Pré-jogo","description":"Contexto, equipas, onzes iniciais, tática e preços antes do apito inicial."},{"id":"first-half","name":"Primeira parte","supervisor":"Supervisor 1.ª Parte","description":"Ritmo, pressão, oportunidades e mercados da primeira parte."},{"id":"halftime","name":"Intervalo","supervisor":"Supervisor Intervalo","description":"Reavaliação do plano, substituições e cenário para a segunda parte."},{"id":"second-half","name":"Segunda parte","supervisor":"Supervisor 2.ª Parte","description":"Alterações táticas, fadiga, urgência do resultado e produção ofensiva."},{"id":"late-game","name":"Fase final","supervisor":"Supervisor Fase Final","description":"Gestão de vantagem, risco de empate, descontos e cenários tardios."},{"id":"extra-time","name":"Prolongamento e penáltis","supervisor":"Supervisor Desempate","description":"Apenas em competições com prolongamento e desempate; requer dados próprios."},{"id":"post-match","name":"Pós-jogo","supervisor":"Supervisor Pós-jogo","description":"Reconciliação dos prognósticos, avaliação de erro e aprendizagem."},{"id":"cross-phase","name":"Coordenação transversal","supervisor":"Supervisor de Risco e Consenso","description":"Qualidade de dados, mercados, risco, validação e coordenação entre fases."}] as const;
@@ -79,7 +81,10 @@ export type RuntimeAgentDefinition = {
   id: string;
   name: string;
   phase: "pregame" | "live";
-  source: "src/lib/agent-engine.ts" | "src/lib/evolution-agents.ts";
+  source:
+    | "src/lib/agent-engine.ts"
+    | "src/lib/evolution-agents.ts"
+    | "src/lib/autonomous-agents.ts";
   execution: "conditional";
 };
 
@@ -121,7 +126,22 @@ export const RUNTIME_AGENT_REGISTRY: RuntimeAgentDefinition[] = [
   { id: "live-goals-window", name: "Especialista de Totais & Janela de Golos", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
   { id: "live-setpiece-corners", name: "Bolas Paradas & Pressão de Cantos", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
   { id: "live-btts-cleansheet", name: "Especialista Live BTTS & Baliza a Zeros", phase: "live", source: "src/lib/agent-engine.ts", execution: "conditional" },
+  ...AUTONOMOUS_RUNTIME_SPECS.map(({ id, name, phase, source, execution }) => ({
+    id,
+    name,
+    phase,
+    source,
+    execution,
+  })),
 ];
+
+export const RUNTIME_AGENT_COUNT = RUNTIME_AGENT_REGISTRY.length;
+export const RUNTIME_PREGAME_COUNT = RUNTIME_AGENT_REGISTRY.filter(
+  (agent) => agent.phase === "pregame"
+).length;
+export const RUNTIME_LIVE_COUNT = RUNTIME_AGENT_REGISTRY.filter(
+  (agent) => agent.phase === "live"
+).length;
 
 export function auditRuntimeAgents() {
   const ids = RUNTIME_AGENT_REGISTRY.map((agent) => agent.id);

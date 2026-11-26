@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   appendMultiSportForecast,
   createMultiSportForecastSnapshot,
+  findPendingMultiSportDates,
   settleMultiSportForecast,
+  settleMultiSportRecordsFromEvents,
   summarizeMultiSportLedger,
   type MultiSportForecastLedgerRecord,
 } from "./multi-sport-ledger.ts";
@@ -104,3 +106,27 @@ test("does not settle before kickoff and summarizes settled metrics by sport", (
   assert.equal(summary[0].settled, 1);
   assert.equal(summary[0].brier, (0.61 - 1) ** 2);
 });
+
+test("finds past pending dates and settles matching finished multi-sport events across days", () => {
+  const pastRecord = createMultiSportForecastSnapshot({
+    id: "basketball:NBA:nba-past-1:2026-12-09T20:00:00.000Z:v1",
+    event: { ...event, id: "nba-past-1", start: "2026-12-09T20:00:00.000Z" },
+    modelVersion: "v1",
+    probabilityHome: 0.61,
+    probabilityAway: 0.39,
+    forecastAt: "2026-12-09T18:00:00.000Z",
+  })!;
+  const nowMs = Date.parse("2026-12-10T12:00:00.000Z");
+  const dates = findPendingMultiSportDates([pastRecord], "2026-12-10", nowMs, 3);
+  assert.deepEqual(dates, ["2026-12-09"]);
+
+  const batchResult = settleMultiSportRecordsFromEvents(
+    [pastRecord],
+    [{ ...event, id: "nba-past-1", phase: "post", homeScore: "108", awayScore: "102" }],
+    "2026-12-10T12:05:00.000Z"
+  );
+  assert.equal(batchResult.settledCount, 1);
+  assert.equal(batchResult.records[0].status, "settled");
+  assert.equal(batchResult.records[0].result, "home");
+});
+

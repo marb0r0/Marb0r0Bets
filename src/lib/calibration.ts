@@ -453,3 +453,30 @@ export function getOutcomeCalibrationMetrics(
     return {outcome,observations:n,meanProbability,observedRate,brier,logLoss,wilsonLower:Math.max(0,centre-margin),wilsonUpper:Math.min(1,centre+margin),eligible:n>=minimumSample};
   });
 }
+
+export type CalibrationSnapshot = {
+  observations: number;
+  brier: number | null;
+  logLoss: number | null;
+  degradedMarkets: string[];
+};
+
+export function buildCalibrationSnapshot(
+  records: Array<ForecastLedgerRecord & MarketForecastRecord & { league: string; kickoff: string }>
+): CalibrationSnapshot {
+  const metrics = calculateForecastMetrics(records);
+  const alerts = getMarketDegradationAlerts(records, { windowSize: 30, minimumSample: 20 });
+  return {
+    observations: metrics.observations,
+    brier: metrics.brier,
+    logLoss: metrics.logLoss,
+    degradedMarkets: [
+      ...new Set(
+        alerts
+          .filter((a) => a.degraded)
+          .map((a) => `${a.league} (${a.market})`)
+      ),
+    ],
+  };
+}
+

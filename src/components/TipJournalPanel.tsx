@@ -13,13 +13,20 @@ import { buildSessionKpis, formatSessionLine } from "../lib/tipster-session";
 
 const ERROR_OPTIONS: Array<{ id: ErrorTag; label: string }> = [
   { id: "modelo", label: "Modelo" },
-  { id: "lineup", label: "Lineup" },
-  { id: "variance", label: "Variance" },
-  { id: "odd_late", label: "Odd late" },
+  { id: "lineup", label: "Onze inicial" },
+  { id: "variance", label: "Variância" },
+  { id: "odd_late", label: "Odd tardia" },
   { id: "disciplina", label: "Disciplina" },
   { id: "dados", label: "Dados" },
   { id: "outro", label: "Outro" },
 ];
+
+function formatOutcomeLabel(outcome?: TipJournalEntry["outcome"]): string {
+  if (outcome === "won") return "Acertada";
+  if (outcome === "lost") return "Perdida";
+  if (outcome === "void") return "Nula";
+  return "Pendente";
+}
 
 export default function TipJournalPanel() {
   const [entries, setEntries] = useState<TipJournalEntry[]>(() =>
@@ -76,11 +83,10 @@ export default function TipJournalPanel() {
     <section className="panel stack-lg">
       <div className="panel-head">
         <div>
-          <span className="eyebrow">Processo · Feedback loop</span>
+          <span className="eyebrow">Processo · Ciclo de feedback</span>
           <h2>Diário de tips</h2>
           <p>
-            Liquida com odd de fecho (CLV), marca erro e escreve post-mortem nas tips perdidas. Fecha
-            também a stake na banca.
+            Liquida com odd de fecho (CLV), marca o tipo de erro e regista a análise pós-jogo nas tips perdidas. Fecha também a stake na banca.
           </p>
         </div>
       </div>
@@ -120,8 +126,8 @@ export default function TipJournalPanel() {
             <CheckCircle2 size={17} />
           </div>
           <strong>{review.hitRate === null ? "—" : (review.hitRate * 100).toFixed(0) + "%"}</strong>
-          <small>
-            {review.won}W · {review.lost}L
+          <small className="mono-num">
+            {review.won}V · {review.lost}D
           </small>
         </div>
         <div className="kpi-card">
@@ -130,7 +136,7 @@ export default function TipJournalPanel() {
             <CheckCircle2 size={17} />
           </div>
           <strong>{review.avgClv === null ? "—" : (review.avgClv * 100).toFixed(1) + "%"}</strong>
-          <small>vs closing line</small>
+          <small>vs odd de fecho</small>
         </div>
       </div>
 
@@ -149,7 +155,7 @@ export default function TipJournalPanel() {
         <div className="subpanel-head">
           <div>
             <h3>Registos recentes</h3>
-            <p>W/L + odd fecho + tag de erro + post-mortem.</p>
+            <p>V/D + odd de fecho + etiqueta de erro + análise pós-jogo.</p>
           </div>
         </div>
         {!ordered.length ? (
@@ -208,13 +214,13 @@ export default function TipJournalPanel() {
                         <div className="stack-md">
                           <div className="bet-settle-actions">
                             <button type="button" onClick={() => settle(e.id, "won")}>
-                              W
+                              V
                             </button>
                             <button type="button" onClick={() => settle(e.id, "lost")}>
-                              L
+                              D
                             </button>
                             <button type="button" onClick={() => settle(e.id, "void")}>
-                              Void
+                              Nula
                             </button>
                           </div>
                           <select
@@ -226,7 +232,7 @@ export default function TipJournalPanel() {
                               }))
                             }
                           >
-                            <option value="">Tag erro (se L)</option>
+                            <option value="">Etiqueta de erro (se D)</option>
                             {ERROR_OPTIONS.map((o) => (
                               <option key={o.id} value={o.id}>
                                 {o.label}
@@ -235,7 +241,7 @@ export default function TipJournalPanel() {
                           </select>
                           <input
                             type="text"
-                            placeholder="Post-mortem se L"
+                            placeholder="Análise pós-jogo (se D)"
                             value={pmDraft[e.id] ?? ""}
                             onChange={(ev) =>
                               setPmDraft((d) => ({ ...d, [e.id]: ev.target.value }))
@@ -245,8 +251,10 @@ export default function TipJournalPanel() {
                       ) : (
                         <div className="stack-md">
                           <strong>
-                            {e.outcome}
-                            {e.errorTag ? ` · ${e.errorTag}` : ""}
+                            {formatOutcomeLabel(e.outcome)}
+                            {e.errorTag
+                              ? ` · ${ERROR_OPTIONS.find((o) => o.id === e.errorTag)?.label ?? e.errorTag}`
+                              : ""}
                           </strong>
                           {e.postMortem ? (
                             <small>{e.postMortem}</small>
@@ -254,7 +262,7 @@ export default function TipJournalPanel() {
                             <div>
                               <input
                                 type="text"
-                                placeholder="Post-mortem"
+                                placeholder="Análise pós-jogo"
                                 value={pmDraft[e.id] ?? ""}
                                 onChange={(ev) =>
                                   setPmDraft((d) => ({ ...d, [e.id]: ev.target.value }))

@@ -56,12 +56,12 @@ export default function AgentBrierPanel() {
             <thead>
               <tr>
                 <th>Família</th>
-                <th>n30</th>
-                <th>Brier 30</th>
-                <th>Hit 30</th>
-                <th>n90</th>
-                <th>Brier 90</th>
-                <th>Hit 90</th>
+                <th>Jogos 30d</th>
+                <th>Brier 30d</th>
+                <th>Acerto 30d</th>
+                <th>Jogos 90d</th>
+                <th>Brier 90d</th>
+                <th>Acerto 90d</th>
                 <th>Peso</th>
               </tr>
             </thead>

@@ -101,6 +101,10 @@ textarea:focus-visible {
   color: var(--danger);
 }
 
+.text-info {
+  color: var(--info);
+}
+
 .muted-label {
   font-size: 12px;
   color: var(--text-muted);
@@ -409,30 +413,23 @@ textarea:focus-visible {
   gap: 8px;
 }
 
-.sync-status-pill {
+.sync-status-indicator {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
+  padding: 4px 2px;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   color: var(--text-muted);
-  background: var(--surface);
 }
 
-.sync-status-pill.is-synced {
+.sync-status-indicator.is-synced {
   color: var(--positive);
-  border-color: rgba(126, 217, 155, 0.28);
-  background: rgba(126, 217, 155, 0.1);
 }
 
-.sync-status-pill.is-error {
+.sync-status-indicator.is-error {
   color: var(--danger);
-  border-color: rgba(239, 152, 152, 0.35);
-  background: rgba(239, 152, 152, 0.12);
 }
 
 .mobile-search-trigger {
@@ -1478,9 +1475,24 @@ textarea {
 }
 
 .signal-nums span {
+  display: block;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.signal-slip-btn {
+  margin-top: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.evolution-legend-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .step-list {
@@ -2921,13 +2933,23 @@ input[type="range"] {
   .date-display,
   .primary-btn,
   .secondary-btn,
+  .ghost-btn,
+  .link-btn,
   .toggle-btn,
   .seg-tab,
   .drawer-tab,
   .odd-btn,
   .xray-trigger-btn,
-  .bet-settle-actions button {
+  .bet-settle-actions button,
+  .card-foot-actions > button {
     min-height: 44px;
+  }
+  .panel,
+  .clean-card,
+  .verdict-card,
+  .consensus75-card {
+    min-width: 0;
+    max-width: 100%;
   }
   .segmented-tabs,
   .drawer-tabs {
@@ -2991,9 +3013,11 @@ input[type="range"] {
   .mobile-search-trigger {
     display: grid;
   }
-  .sync-status-pill {
+  .sync-status-indicator {
     padding: 8px;
-    min-height: 40px;
+    min-height: 44px;
+    min-width: 36px;
+    justify-content: center;
   }
   .sync-status-label {
     display: none;
@@ -3133,8 +3157,14 @@ input[type="range"] {
     white-space: normal;
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     gap: 6px 10px;
+    width: 100%;
+  }
+  .signal-slip-btn {
+    margin-top: 0;
+    min-height: 44px;
+    margin-left: auto;
   }
   .drawer-overlay {
     align-items: flex-end;
@@ -3823,8 +3853,137 @@ input[type="range"] {
   padding-top: 6px;
 }
 
+.card-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.highlights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ms-spot-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 6px 0 4px;
+}
+
+.ms-linescore-table {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ms-ls-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: max-content;
+}
+
+.ms-ls-row > span:first-child {
+  flex: 1 0 118px;
+  min-width: 118px;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.ms-ls-row > span:not(:first-child),
+.ms-ls-row > b {
+  flex: 0 0 28px;
+  text-align: right;
+  color: var(--text-muted);
+}
+
+.ms-ls-row > b {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.ms-ls-head {
+  font-size: 11px;
+  color: var(--text-subtle);
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ms-ls-team {
+  color: var(--text);
+  font-family: var(--font-body);
+  font-weight: 600;
+}
+
+.ms-stat-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.ms-stat-bar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ms-stat-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ms-stat-bar-head span {
+  font-family: var(--font-body);
+  color: var(--text-muted);
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-stat-bar-head b {
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.ms-stat-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(125, 197, 221, 0.28);
+  overflow: hidden;
+}
+
+.ms-stat-bar-fill {
+  height: 100%;
+  background: var(--positive);
+  border-radius: 999px 0 0 999px;
+  transition: width 0.2s ease;
+}
+
 @media (max-width: 820px) {
-  .skeleton-grid {
+  .skeleton-grid,
+  .highlights-grid {
     grid-template-columns: 1fr;
   }
   .ms-odds-pick-row {

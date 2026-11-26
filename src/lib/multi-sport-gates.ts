@@ -1,6 +1,17 @@
 /** Quality gates adaptados por modalidade. */
 
-export type SportKind = "football" | "tennis" | "basketball" | "esports" | "other";
+export type SportKind =
+  | "football"
+  | "tennis"
+  | "basketball"
+  | "hockey"
+  | "baseball"
+  | "american-football"
+  | "mma"
+  | "handball"
+  | "futsal"
+  | "esports"
+  | "other";
 
 export type SportGateConfig = {
   sport: SportKind;
@@ -36,6 +47,54 @@ const DEFAULTS: Record<SportKind, SportGateConfig> = {
     minConsensus: 0.55,
     label: "Basquetebol",
   },
+  hockey: {
+    sport: "hockey",
+    minEdge: 0.035,
+    minProbability: 0.53,
+    minHistoricalMatches: 18,
+    minConsensus: 0.58,
+    label: "Hóquei no Gelo",
+  },
+  baseball: {
+    sport: "baseball",
+    minEdge: 0.03,
+    minProbability: 0.54,
+    minHistoricalMatches: 20,
+    minConsensus: 0.58,
+    label: "Basebol",
+  },
+  "american-football": {
+    sport: "american-football",
+    minEdge: 0.035,
+    minProbability: 0.53,
+    minHistoricalMatches: 10,
+    minConsensus: 0.58,
+    label: "Futebol Americano",
+  },
+  mma: {
+    sport: "mma",
+    minEdge: 0.045,
+    minProbability: 0.56,
+    minHistoricalMatches: 8,
+    minConsensus: 0.62,
+    label: "MMA / UFC",
+  },
+  handball: {
+    sport: "handball",
+    minEdge: 0.04,
+    minProbability: 0.54,
+    minHistoricalMatches: 12,
+    minConsensus: 0.58,
+    label: "Andebol",
+  },
+  futsal: {
+    sport: "futsal",
+    minEdge: 0.04,
+    minProbability: 0.54,
+    minHistoricalMatches: 12,
+    minConsensus: 0.58,
+    label: "Futsal",
+  },
   esports: {
     sport: "esports",
     minEdge: 0.05,
@@ -56,10 +115,24 @@ const DEFAULTS: Record<SportKind, SportGateConfig> = {
 
 export function resolveSportKind(input?: string | null): SportKind {
   const s = (input || "").toLowerCase();
+  if (s.includes("american-football") || s.includes("nfl") || s.includes("college-football"))
+    return "american-football";
   if (!s || s.includes("futebol") || s.includes("football") || s.includes("soccer") || s.includes("premier league"))
     return "football";
-  if (s.includes("ténis") || s.includes("tenis") || s.includes("tennis")) return "tennis";
-  if (s.includes("basket") || s.includes("nba") || s.includes("basquete")) return "basketball";
+  if (s.includes("ténis") || s.includes("tenis") || s.includes("tennis") || s.includes("atp") || s.includes("wta"))
+    return "tennis";
+  if (s.includes("basket") || s.includes("nba") || s.includes("wnba") || s.includes("basquete"))
+    return "basketball";
+  if (s.includes("hockey") || s.includes("nhl") || s.includes("hóquei") || s.includes("hoquei"))
+    return "hockey";
+  if (s.includes("baseball") || s.includes("mlb") || s.includes("basebol"))
+    return "baseball";
+  if (s.includes("mma") || s.includes("ufc"))
+    return "mma";
+  if (s.includes("handball") || s.includes("andebol"))
+    return "handball";
+  if (s.includes("futsal"))
+    return "futsal";
   if (s.includes("cs") || s.includes("esport") || s.includes("lol") || s.includes("dota"))
     return "esports";
   return "other";

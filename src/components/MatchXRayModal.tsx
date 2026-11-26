@@ -18,6 +18,7 @@ import {
   type MatchView,
 } from "../lib/football";
 import { runLiveMatchAgents, runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
+import { RUNTIME_LIVE_COUNT, RUNTIME_PREGAME_COUNT } from "../lib/agents";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { calibrateProbability, lineMovementAgent } from "../lib/agent-evolution";
 import { runMarketDebate } from "../lib/market-debate";
@@ -414,8 +415,8 @@ export default function MatchXRayModal({
             onClick={() => setTab("agents")}
           >
             {m.phase === "in"
-              ? liveReport?.totalAgents ?? 12
-              : agentReport?.agentConsensus.totalAgents ?? 25}{" "}
+              ? liveReport?.totalAgents ?? RUNTIME_LIVE_COUNT
+              : agentReport?.agentConsensus.totalAgents ?? RUNTIME_PREGAME_COUNT}{" "}
             Agentes & Debate
           </button>
           <button
@@ -499,7 +500,7 @@ export default function MatchXRayModal({
                     </p>
                   )}
                   <p className="muted-inline">
-                    <b>Supervisor Live ({liveReport.supervisor.decision.toUpperCase()}):</b>{" "}
+                    <b>Supervisor Live ({liveReport.supervisor.decision}):</b>{" "}
                     {liveReport.supervisor.reason} · Fiabilidade Live {liveReport.reliabilityScore}/100 (
                     {liveReport.reliabilityBreakdown.grade})
                   </p>
@@ -517,7 +518,7 @@ export default function MatchXRayModal({
                 subtitle={
                   m.phase === "in"
                     ? "Cruza telemetria live, ritmo, supervisor e mercados ao vivo."
-                    : "Cruza Dixon–Coles, consenso dos 25 agentes, disponibilidade clínica e movimento de linha."
+                    : `Cruza Dixon–Coles, consenso dos ${RUNTIME_PREGAME_COUNT} agentes, disponibilidade clínica e movimento de linha.`
                 }
                 ctaLabel={m.phase === "in" ? "Analisar Direto com IA" : "Analisar Jogo com IA"}
                 buildContext={() =>
@@ -689,9 +690,9 @@ export default function MatchXRayModal({
               {m.phase === "pre" && agentReport?.preMatchStudy?.ouEvaluation && (
                 <div className="subpanel-box">
                   <div className="clean-card-head">
-                    <h4>Linha de Golos ESPN (Over/Under {agentReport.preMatchStudy.ouEvaluation.line})</h4>
+                    <h4>Linha de Golos ESPN (Mais/Menos {agentReport.preMatchStudy.ouEvaluation.line})</h4>
                     <span className="muted-inline mono-num">
-                      Modelo: Over {pct(agentReport.preMatchStudy.ouEvaluation.overProb)} · Under{" "}
+                      Modelo: Mais {pct(agentReport.preMatchStudy.ouEvaluation.overProb)} · Menos{" "}
                       {pct(agentReport.preMatchStudy.ouEvaluation.underProb)}
                     </span>
                   </div>
@@ -760,7 +761,7 @@ export default function MatchXRayModal({
               <div className="notice-box">
                 <ShieldCheck size={16} />
                 <span>
-                  <strong>Supervisor Live ({liveReport.supervisor.decision.toUpperCase()}):</strong>{" "}
+                  <strong>Supervisor Live ({liveReport.supervisor.decision}):</strong>{" "}
                   {liveReport.supervisor.reason} — {liveReport.supervisor.recommendedAction}
                 </span>
               </div>
@@ -895,7 +896,7 @@ export default function MatchXRayModal({
                             <small className="agent-family-sub">{v.family}</small>
                           </span>
                           <span className={`agent-vote-tag vote-${v.vote}`}>
-                            {v.status === "waiting" ? "ESPERA" : v.vote}
+                            {v.status === "waiting" ? "Espera" : v.vote}
                           </span>
                           <span className="agent-vote-reason">{v.reason}</span>
                         </div>
@@ -1163,7 +1164,7 @@ export default function MatchXRayModal({
                 </div>
                 <div className="kpi-card">
                   <div className="kpi-head">
-                    <span>Closing Line & CLV</span>
+                    <span>Linha de Fecho e CLV</span>
                     <ShieldCheck size={16} />
                   </div>
                   <strong className={clv !== null && clv > 0 ? "text-positive" : undefined}>

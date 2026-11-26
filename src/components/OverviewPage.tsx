@@ -16,8 +16,9 @@ import {
   runLiveMatchAgents,
   type MatchAgentContext,
 } from "../lib/agent-engine";
+import { RUNTIME_PREGAME_COUNT } from "../lib/agents";
 import {
-  calculateForecastMetrics,
+  buildCalibrationSnapshot,
   getLeagueMarketCalibrationMetrics,
   getMarketDegradationAlerts,
   getMarketRecoveryStatuses,
@@ -145,10 +146,6 @@ export default function OverviewPage({
     [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, agentLearningState]
   );
 
-  const globalCalibration = useMemo(
-    () => calculateForecastMetrics(forecastRecords),
-    [forecastRecords]
-  );
   const degradationAlerts = useMemo(
     () => getMarketDegradationAlerts(forecastRecords, { windowSize: 30, minimumSample: 20 }),
     [forecastRecords]
@@ -162,17 +159,8 @@ export default function OverviewPage({
     [forecastRecords]
   );
   const calibrationSnapshot = useMemo(
-    () => ({
-      observations: globalCalibration.observations,
-      brier: globalCalibration.brier,
-      logLoss: globalCalibration.logLoss,
-      degradedMarkets: [
-        ...new Set(
-          degradationAlerts.filter((a) => a.degraded).map((a) => `${a.league} (${a.market})`)
-        ),
-      ],
-    }),
-    [globalCalibration, degradationAlerts]
+    () => buildCalibrationSnapshot(forecastRecords),
+    [forecastRecords]
   );
 
   const agentDecisions = useMemo(() => {
@@ -433,7 +421,15 @@ export default function OverviewPage({
               {latestDailyReport
                 ? `${latestDailyReport.won} acertado(s) · ${latestDailyReport.lost} errado(s) · ${latestDailyReport.pending} em aberto${
                     agentLearningState && agentLearningState.settledCount > 0
-                      ? ` · ${agentLearningState.settledCount} resolvidos no motor de aprendizagem (T=${agentLearningState.temperature.toFixed(2)})`
+                      ? ` · ${agentLearningState.settledCount} resolvidos (T=${agentLearningState.temperature.toFixed(2)}${
+                          agentLearningState.recentWindowHitRate !== null
+                            ? ` · Últ. 15: ${pct(agentLearningState.recentWindowHitRate)}`
+                            : ""
+                        }${
+                          agentLearningState.recentDeltaBrier !== null
+                            ? ` · Δ Brier ${agentLearningState.recentDeltaBrier >= 0 ? "+" : ""}${agentLearningState.recentDeltaBrier.toFixed(3)}`
+                            : ""
+                        })`
                       : ""
                   }`
                 : "Captura automática pré-jogo e live ativa; os acertos e erros ficam registados dia a dia."}
@@ -488,7 +484,7 @@ export default function OverviewPage({
       <section className="panel">
         <div className="panel-head">
           <div>
-            <span className="eyebrow">Conselho dos 25 Agentes Pré-Jogo</span>
+            <span className="eyebrow">Conselho dos {RUNTIME_PREGAME_COUNT} Agentes Pré-Jogo</span>
             <h3>Consenso &gt; 75% dos Agentes ({consensus75Verdicts.length})</h3>
             <p>
               Sempre que mais de 75% dos agentes decisivos (mín. 4 votos decisivos e ≥ 3 a favor) convergem no mesmo desfecho, o jogo surge aqui — mesmo antes da publicação final de odds.
@@ -527,7 +523,7 @@ export default function OverviewPage({
                       <h4>{report.match}</h4>
                     </div>
                     <span className="consensus75-badge mono-num">
-                      {ac.consensusPct.toFixed(1)}% · {ac.votesForTop}/{ac.decisiveVotes} AGENTES
+                      {ac.consensusPct.toFixed(1)}% · {ac.votesForTop}/{ac.decisiveVotes} agentes
                     </span>
                   </div>
 
@@ -606,11 +602,11 @@ export default function OverviewPage({
               <span className="eyebrow">Mestres Multi-Mercado Pré-Jogo</span>
               <h3>Top {topPreMatchOpportunities.length} Oportunidades Pré-Live em Todos os Mercados</h3>
               <p>
-                Varre 1X2, Dupla Hipótese, Handicap Asiático/DNB, Totais Over/Under (incluindo linha ESPN), Ambas Marcam, Golos por Equipa e Baliza Inviolada com filtragem anti-armadilha.
+                Varre 1X2, Dupla Hipótese, Handicap Asiático/DNB, Totais Mais/Menos (incluindo linha ESPN), Ambas Marcam, Golos por Equipa e Baliza Inviolada com filtragem anti-armadilha.
               </p>
             </div>
             <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
-              Ver estudo dos 25 agentes <ArrowRight size={15} />
+              Ver estudo dos {RUNTIME_PREGAME_COUNT} agentes <ArrowRight size={15} />
             </button>
           </div>
           <div className="top-live-grid">
@@ -789,7 +785,7 @@ export default function OverviewPage({
                   <div className="clean-card-head">
                     <div>
                       <span className="muted-label">
-                        {m.league} · {m.detail || "Em direto"} · Sup. {liveReport.supervisor.decision.toUpperCase()} ({liveReport.reliabilityScore}/100)
+                        {m.league} · {m.detail || "Em direto"} · Sup. {liveReport.supervisor.decision} ({liveReport.reliabilityScore}/100)
                       </span>
                       <strong>
                         {m.home} {m.homeScore ?? 0} – {m.awayScore ?? 0} {m.away}
@@ -797,7 +793,7 @@ export default function OverviewPage({
                     </div>
                     {fc && (
                       <span className="verdict-label mono-num">
-                        MIN {fc.minute} · {pct(fc.probabilities.home)} / {pct(fc.probabilities.draw)} / {pct(fc.probabilities.away)}
+                        Min {fc.minute} · {pct(fc.probabilities.home)} / {pct(fc.probabilities.draw)} / {pct(fc.probabilities.away)}
                       </span>
                     )}
                   </div>
@@ -887,7 +883,7 @@ export default function OverviewPage({
                       {events.map((ev) => (
                         <div className="live-ticker-item" key={`ov-ev-${ev.id}`}>
                           <span className={`live-event-badge is-${ev.type}`}>
-                            {ev.clock || "LIVE"}
+                            {ev.clock || "Direto"}
                           </span>
                           <span className="live-ticker-text">{ev.text}</span>
                         </div>
@@ -980,7 +976,7 @@ export default function OverviewPage({
                       <h4>{report.match}</h4>
                     </div>
                     <span className={isValueBet ? "verdict-action-tag is-bet" : "verdict-action-tag is-support"}>
-                      {isValueBet ? "APOSTA +EV" : "APOIO PRINCIPAL"}
+                      {isValueBet ? "Aposta +EV" : "Apoio principal"}
                     </span>
                   </div>
 
@@ -1044,7 +1040,7 @@ export default function OverviewPage({
 
                   <div className="verdict-card-foot">
                     <span className="muted-inline">
-                      Supervisor: {supervisor.decision.toUpperCase()} · {report.activeModules} módulos
+                      Supervisor: {supervisor.decision} · {report.activeModules} módulos
                     </span>
                     <div className="card-foot-actions">
                       {onInspectMatch && match && (

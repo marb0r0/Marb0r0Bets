@@ -1,20 +1,154 @@
-/** Auto-settle de tips pendentes quando o jogo termina no board */
+/** Auto-settle de tips e registos pendentes com suporte cross-day e multi-mercado */
 
 import { loadTipJournal, updateTipOutcome, type TipJournalEntry } from "./tip-journal.ts";
+import { resolveBinaryMarketOutcome } from "./calibration.ts";
 import type { MatchView } from "./football.ts";
+import type { StoredHistoricalResult } from "./historical-ledger.ts";
 
 export interface SimpleStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
 }
 
+export type PendingMatchRef = {
+  matchId: string;
+  league?: string;
+  leagueId?: string;
+  match?: string;
+  kickoff?: string;
+};
+
+function canonicalName(value: string): string {
+  return value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en");
+}
+
+function splitMatchNames(matchLabel?: string): { home: string; away: string } | null {
+  if (!matchLabel) return null;
+  const idx = matchLabel.indexOf(" vs ");
+  if (idx <= 0) return null;
+  const home = matchLabel.slice(0, idx).trim();
+  const away = matchLabel.slice(idx + 4).trim();
+  if (!home || !away) return null;
+  return { home, away };
+}
+
+function isFinishedMatch(m: MatchView): boolean {
+  return (
+    m.phase === "post" &&
+    m.homeScore !== null &&
+    m.awayScore !== null &&
+    Number.isInteger(m.homeScore) &&
+    Number.isInteger(m.awayScore) &&
+    m.homeScore >= 0 &&
+    m.awayScore >= 0
+  );
+}
+
+/**
+ * Reconcilia jogos terminados do board atual com resultados persistidos no historical-ledger,
+ * permitindo liquidar tips, previsões 1X2, live snapshots e registos de agentes de dias anteriores
+ * sem exigir que o utilizador navegue para a data passada.
+ */
+export function resolveFinishedMatchesWithHistory(
+  matches: MatchView[],
+  historicalResults: StoredHistoricalResult[],
+  pendingItems: PendingMatchRef[]
+): MatchView[] {
+  if (!historicalResults.length || !pendingItems.length) {
+    return matches;
+  }
+
+  const finishedIds = new Set(matches.filter(isFinishedMatch).map((m) => m.id));
+  const syntheticMatches: MatchView[] = [];
+  const addedIds = new Set<string>();
+
+  // Index historical rows by canonical home::away for O(1) lookup
+  const historyIndex = new Map<string, StoredHistoricalResult[]>();
+  for (const row of historicalResults) {
+    const key = `${canonicalName(row.home)}::${canonicalName(row.away)}`;
+    const list = historyIndex.get(key) ?? [];
+    list.push(row);
+    historyIndex.set(key, list);
+  }
+
+  for (const item of pendingItems) {
+    if (!item.matchId || finishedIds.has(item.matchId) || addedIds.has(item.matchId)) continue;
+    const teams = splitMatchNames(item.match);
+    if (!teams) continue;
+    const candidates = historyIndex.get(
+      `${canonicalName(teams.home)}::${canonicalName(teams.away)}`
+    );
+    if (!candidates?.length) continue;
+
+    const itemKickoffMs = item.kickoff ? Date.parse(item.kickoff) : Number.NaN;
+    const matched = candidates.find((row) => {
+      if (item.leagueId && row.leagueId !== item.leagueId) return false;
+      if (Number.isFinite(itemKickoffMs)) {
+        const rowMs = Date.parse(row.kickoff);
+        if (!Number.isFinite(rowMs)) return false;
+        if (Math.abs(rowMs - itemKickoffMs) > 18 * 3600 * 1000) return false;
+      }
+      return true;
+    });
+
+    if (!matched) continue;
+    addedIds.add(item.matchId);
+    syntheticMatches.push({
+      id: item.matchId,
+      league: item.league ?? matched.leagueId,
+      leagueId: matched.leagueId,
+      home: matched.home,
+      away: matched.away,
+      kickoff: item.kickoff ?? matched.kickoff,
+      phase: "post",
+      detail: "FT (Histórico)",
+      homeScore: matched.homeGoals,
+      awayScore: matched.awayGoals,
+      formHome: "",
+      formAway: "",
+      model: { home: 0, draw: 0, away: 0, over25: 0, btts: 0 },
+      modelRaw: { home: 0, draw: 0, away: 0 },
+      markets: [],
+      homeXg: 0,
+      awayXg: 0,
+      odds: null,
+      book: null,
+      modelSource: "historical-strength",
+      historicalMatches: 0,
+    });
+  }
+
+  return syntheticMatches.length > 0 ? [...matches, ...syntheticMatches] : matches;
+}
+
 function marketToOutcome(market: string): "home" | "draw" | "away" | null {
   const m = String(market).trim();
   const lower = m.toLowerCase();
-  if (m === "1" || lower === "home") return "home";
-  if (m === "X" || lower === "x" || lower === "draw" || lower === "empate") return "draw";
-  if (m === "2" || lower === "away") return "away";
+  if (m === "1" || lower === "home" || /^\s*1\s*·/.test(m)) return "home";
+  if (m === "X" || lower === "x" || lower === "draw" || lower === "empate" || /^\s*x\s*·/i.test(m)) return "draw";
+  if (m === "2" || lower === "away" || /^\s*2\s*·/.test(m)) return "away";
   return null;
+}
+
+function normalizeTipMarketForBinary(market: string): string {
+  const m = String(market).trim();
+  if (/^mais de\s+/i.test(m)) {
+    return m.replace(/^mais de\s+/i, "Over ").replace(/\./g, ",");
+  }
+  if (/^menos de\s+/i.test(m)) {
+    return m.replace(/^menos de\s+/i, "Under ").replace(/\./g, ",");
+  }
+  if (/^(over|under)\s+\d+\.\d+$/i.test(m)) {
+    const cap = m.charAt(0).toUpperCase() + m.slice(1).toLowerCase();
+    return cap.replace(".", ",");
+  }
+  if (/^btts\s*[-—]?\s*sim$/i.test(m) || /^ambas marcam\s*\(sim\)$/i.test(m)) {
+    return "BTTS — Sim";
+  }
+  if (/^btts\s*[-—]?\s*n[aã]o$/i.test(m) || /^ambas marcam\s*\(n[aã]o\)$/i.test(m)) {
+    return "BTTS — Não";
+  }
+  return m;
 }
 
 function actualOutcome(homeScore: number, awayScore: number): "home" | "draw" | "away" {
@@ -33,45 +167,67 @@ export type AutoSettleReport = {
 
 export function autoSettleTipsFromMatches(
   storage: SimpleStorage,
-  matches: MatchView[]
+  matches: MatchView[],
+  historicalResults?: StoredHistoricalResult[]
 ): AutoSettleReport {
-  const byId = new Map(matches.map((m) => [m.id, m]));
   const journal = loadTipJournal(storage);
+  const pendingTips = journal.filter((t) => !t.outcome || t.outcome === "pending");
+  const resolvedMatches =
+    historicalResults?.length && pendingTips.length
+      ? resolveFinishedMatchesWithHistory(
+          matches,
+          historicalResults,
+          pendingTips.map((t) => ({
+            matchId: t.matchId,
+            league: t.league,
+            match: t.match,
+            kickoff: t.kickoff,
+          }))
+        )
+      : matches;
+
+  const byId = new Map(resolvedMatches.map((m) => [m.id, m]));
   let settled = 0;
   let won = 0;
   let lost = 0;
   let skipped = 0;
   const ids: string[] = [];
 
-  for (const tip of journal) {
-    if (tip.outcome && tip.outcome !== "pending") continue;
+  for (const tip of pendingTips) {
     const match = byId.get(tip.matchId);
-    if (!match || match.phase !== "post") {
+    if (!match || !isFinishedMatch(match) || match.homeScore === null || match.awayScore === null) {
       skipped++;
       continue;
     }
-    if (
-      match.homeScore === null ||
-      match.awayScore === null ||
-      !Number.isFinite(match.homeScore) ||
-      !Number.isFinite(match.awayScore)
-    ) {
-      skipped++;
-      continue;
-    }
-    const expected = marketToOutcome(tip.market);
-    if (!expected) {
-      skipped++;
-      continue;
-    }
-    const actual = actualOutcome(match.homeScore, match.awayScore);
-    const outcome = expected === actual ? "won" : "lost";
+
+    const expected1X2 = marketToOutcome(tip.market);
+    let outcome: "won" | "lost" | null = null;
     let closingOdds: number | undefined;
-    if (match.odds) {
-      if (expected === "home") closingOdds = match.odds.home;
-      else if (expected === "draw") closingOdds = match.odds.draw;
-      else closingOdds = match.odds.away;
+
+    if (expected1X2) {
+      const actual = actualOutcome(match.homeScore, match.awayScore);
+      outcome = expected1X2 === actual ? "won" : "lost";
+      if (match.odds) {
+        if (expected1X2 === "home") closingOdds = match.odds.home;
+        else if (expected1X2 === "draw") closingOdds = match.odds.draw;
+        else closingOdds = match.odds.away;
+      }
+    } else {
+      const binaryHit = resolveBinaryMarketOutcome(
+        normalizeTipMarketForBinary(tip.market),
+        match.homeScore,
+        match.awayScore
+      );
+      if (binaryHit !== null) {
+        outcome = binaryHit ? "won" : "lost";
+      }
     }
+
+    if (!outcome) {
+      skipped++;
+      continue;
+    }
+
     updateTipOutcome(storage, tip.id, outcome, {
       closingOdds: closingOdds && closingOdds > 1 ? closingOdds : undefined,
       postMortem: outcome === "lost" ? "Auto-settle (resultado oficial)" : undefined,
@@ -93,3 +249,4 @@ export function pendingTipsForMatches(
   const postIds = new Set(matches.filter((m) => m.phase === "post").map((m) => m.id));
   return entries.filter((e) => (!e.outcome || e.outcome === "pending") && postIds.has(e.matchId));
 }
+

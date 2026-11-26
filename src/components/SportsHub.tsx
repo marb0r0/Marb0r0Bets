@@ -14,6 +14,7 @@ import {
 import {
   evaluateMultiSportEvent,
   loadMultiSportBoard,
+  loadMultiSportEventsForDateStr,
   loadMultiSportEventSummary,
   loadMultiSportStandings,
   MULTI_SPORT_FEED_COVERAGE,
@@ -24,6 +25,11 @@ import {
   type MultiSportStandings,
   type OtherSport,
 } from "../lib/multi-sport";
+import {
+  computeMultiSportAgentWeights,
+  computePythagoreanWinPct,
+  MULTI_SPORT_AGENT_SPECS,
+} from "../lib/multi-sport-agents";
 import { buildMultiSportAiContext } from "../lib/ai-copilot";
 import { pct, type SlipPick } from "../types";
 import { pushStateToServer } from "../lib/server-sync";
@@ -31,16 +37,27 @@ import AICopilotCard from "./AICopilotCard";
 import {
   appendMultiSportForecast,
   createMultiSportForecastSnapshot,
+  findPendingMultiSportDates,
   loadMultiSportForecastLedger,
   saveMultiSportForecastLedger,
   settleMultiSportForecast,
+  settleMultiSportRecordsFromEvents,
   summarizeMultiSportLedger,
+  type MultiSportForecastLedgerRecord,
   type MultiSportLedgerSummary,
 } from "../lib/multi-sport-ledger";
+import {
+  computeMultiSportCalibrationAdjustment,
+  computeMultiSportConfidenceBuckets,
+  evaluateMultiSportValidation,
+  type MultiSportCalibrationAdjustment,
+  type MultiSportValidationReport,
+} from "../lib/multi-sport-calibration";
 
 type SportFilter = "all" | OtherSport;
 type PhaseFilter = "all" | "in" | "pre" | "post";
-type SportsTab = "events" | "standings" | "coverage";
+type SportsTab = "events" | "standings" | "calibration" | "coverage";
+type SpotlightFilter = "all" | "live" | "pre" | "consensus";
 
 const SPORT_LABELS: Array<{ id: SportFilter; label: string }> = [
   { id: "all", label: "Todas" },
@@ -54,6 +71,28 @@ const SPORT_LABELS: Array<{ id: SportFilter; label: string }> = [
   { id: "futsal", label: "Futsal" },
   { id: "cs2", label: "CS2" },
 ];
+
+const COUNCIL_FAMILIES = [
+  "Todas",
+  "Força estrutural",
+  "Forma e contexto",
+  "Mercados e preços",
+  "Modelo de totais",
+  "Contexto avançado",
+  "Ritmo live & risco",
+] as const;
+
+const SPORT_DISPLAY_NAME: Record<string, string> = {
+  basketball: "Basquetebol",
+  tennis: "Ténis",
+  hockey: "Hóquei no Gelo",
+  baseball: "Basebol",
+  "american-football": "Futebol Americano",
+  mma: "MMA / UFC",
+  handball: "Andebol",
+  futsal: "Futsal",
+  cs2: "CS2",
+};
 
 export default function SportsHub({
   dateOffset,
@@ -70,10 +109,17 @@ export default function SportsHub({
   const [tab, setTab] = useState<SportsTab>("events");
   const [sportFilter, setSportFilter] = useState<SportFilter>("all");
   const [phaseFilter, setPhaseFilter] = useState<PhaseFilter>("all");
-  const [sortBy, setSortBy] = useState<"score" | "kickoff" | "live">("score");
+  const [spotlightFilter, setSpotlightFilter] = useState<SpotlightFilter>("all");
+  const [sortBy, setSortBy] = useState<"score" | "consensus" | "kickoff" | "live">("score");
   const [onlyAnalyzed, setOnlyAnalyzed] = useState(false);
   const [search, setSearch] = useState("");
-  const [ledgerSummary, setLedgerSummary] = useState<MultiSportLedgerSummary[]>([]);
+  const [agentFamilyFilter, setAgentFamilyFilter] = useState<string>("Todas");
+  const [ledgerRecords, setLedgerRecords] = useState<MultiSportForecastLedgerRecord[]>(() =>
+    typeof window === "undefined" ? [] : loadMultiSportForecastLedger(window.localStorage)
+  );
+  const [ledgerSummary, setLedgerSummary] = useState<MultiSportLedgerSummary[]>(() =>
+    typeof window === "undefined" ? [] : summarizeMultiSportLedger(loadMultiSportForecastLedger(window.localStorage))
+  );
   const [ledgerSync, setLedgerSync] = useState<"idle" | "saved" | "local">("idle");
 
   // Standings & enrichment state
@@ -90,6 +136,7 @@ export default function SportsHub({
   const requestSeqRef = useRef(0);
   const enrichedStandingsKeyRef = useRef<Set<string>>(new Set());
   const autoEnrichedEventIdsRef = useRef<Set<string>>(new Set());
+  const crossDaySettledDatesRef = useRef<Set<string>>(new Set());
 
   const refresh = async (force = false) => {
     const seq = ++requestSeqRef.current;
@@ -111,7 +158,7 @@ export default function SportsHub({
     void refresh();
   }, [dateOffset]);
 
-  // Preload official league standings for active sports on the board so expected margins & spreads run automatically
+  // Preload official league standings for active sports on the board
   useEffect(() => {
     const evList = board?.events ?? [];
     if (!evList.length) return;
@@ -147,7 +194,7 @@ export default function SportsHub({
     };
   }, [board]);
 
-  // Proactively enrich live events + top featured pre-match events with ESPN Summary (injuries, predictor, line movement)
+  // Proactively enrich live events + top featured pre-match events with ESPN Summary (up to 14)
   useEffect(() => {
     const evList = board?.events ?? [];
     if (!evList.length) return;
@@ -163,9 +210,10 @@ export default function SportsHub({
       .sort(
         (a, b) =>
           (a.phase === "in" ? 0 : 1) - (b.phase === "in" ? 0 : 1) ||
-          (b.odds ? 1 : 0) - (a.odds ? 1 : 0)
+          (b.odds ? 1 : 0) - (a.odds ? 1 : 0) ||
+          (b.analysis?.reliabilityScore ?? 0) - (a.analysis?.reliabilityScore ?? 0)
       )
-      .slice(0, 8);
+      .slice(0, 14);
     if (!targets.length) return;
     let active = true;
     for (const t of targets) autoEnrichedEventIdsRef.current.add(t.id);
@@ -191,20 +239,64 @@ export default function SportsHub({
     };
   }, [board]);
 
-  // Re-evaluate events whenever standings or summary enrichment arrives
+  const calibrationBySport = useMemo(() => {
+    const map: Record<string, MultiSportCalibrationAdjustment> = {};
+    const sports = new Set(ledgerRecords.map((r) => r.sport));
+    for (const sport of sports) {
+      map[sport] = computeMultiSportCalibrationAdjustment(ledgerRecords, sport);
+    }
+    return map;
+  }, [ledgerRecords]);
+
+  const validationBySport = useMemo(() => {
+    const reports = evaluateMultiSportValidation(ledgerRecords, { minSample: 20 });
+    const map: Record<string, MultiSportValidationReport> = {};
+    for (const rep of reports) map[rep.sport] = rep;
+    return map;
+  }, [ledgerRecords]);
+
+  const agentLearningOverall = useMemo(
+    () => computeMultiSportAgentWeights(ledgerRecords),
+    [ledgerRecords]
+  );
+
+  const agentLearningBySport = useMemo(() => {
+    const map: Record<string, ReturnType<typeof computeMultiSportAgentWeights>> = {};
+    const sports = new Set(ledgerRecords.map((r) => r.sport));
+    for (const sport of sports) {
+      map[sport] = computeMultiSportAgentWeights(ledgerRecords, sport);
+    }
+    return map;
+  }, [ledgerRecords]);
+
+  const confidenceBuckets = useMemo(
+    () => computeMultiSportConfidenceBuckets(ledgerRecords),
+    [ledgerRecords]
+  );
+
+  // Re-evaluate events whenever standings, summary, empirical calibration, or agent weights arrive
   const enrichedEvents = useMemo(() => {
     const base = board?.events ?? [];
     return base.map((ev) => {
       const stKey = ev.espnSport && ev.espnSlug ? `${ev.espnSport}:${ev.espnSlug}` : "";
       const st = stKey ? leagueStandingsMap[stKey] ?? null : null;
       const sum = summariesMap[ev.id] ?? null;
-      if (!st && !sum) return ev;
+      const calAdj = calibrationBySport[ev.sport] ?? null;
+      const sportWeights = agentLearningBySport[ev.sport] ?? agentLearningOverall;
+      const valRep = validationBySport[ev.sport] ?? null;
       return {
         ...ev,
-        analysis: evaluateMultiSportEvent(ev, { standings: st, summary: sum }),
+        analysis: evaluateMultiSportEvent(ev, {
+          standings: st,
+          summary: sum,
+          calibrationAdjustment: calAdj,
+          agentWeights: sportWeights.agentWeights,
+          familyWeights: sportWeights.familyWeights,
+          validationReport: valRep,
+        }),
       };
     });
-  }, [board, leagueStandingsMap, summariesMap]);
+  }, [board, leagueStandingsMap, summariesMap, calibrationBySport, agentLearningBySport, agentLearningOverall, validationBySport]);
 
   useEffect(() => {
     if (!enrichedEvents.length || typeof window === "undefined") return;
@@ -221,14 +313,23 @@ export default function SportsHub({
         (event.analysis.basis.startsWith("Baseline exploratório Log5") ||
           event.analysis.basis.startsWith("Modelo exploratório Log5"))
       ) {
-        const modelVersion = "log5-wl-exploratory-v1";
+        const modelVersion = "log5-pyth-30agents-v2";
+        const votesSummary = (event.analysis.fullCouncil ?? event.analysis.agentCouncil ?? [])
+          .filter((v): v is typeof v & { vote: "home" | "away" } => v.status === "executed" && (v.vote === "home" || v.vote === "away"))
+          .map((v) => ({
+            id: v.id,
+            family: v.family,
+            vote: v.vote,
+            confidence: v.confidence,
+          }));
         const snapshot = createMultiSportForecastSnapshot({
-          id: `${event.sport}:${event.competition}:${event.id}:${event.start}:${modelVersion}`,
+          id: `${event.sport}:${event.competition}:${event.id}:${event.start}:log5-wl-exploratory-v1`,
           event,
           modelVersion,
           probabilityHome: event.analysis.modelProbHome,
           probabilityAway: event.analysis.modelProbAway,
           forecastAt: now,
+          agentVotesSummary: votesSummary,
         });
         if (snapshot) {
           const next = appendMultiSportForecast(records, snapshot);
@@ -262,6 +363,7 @@ export default function SportsHub({
 
     if (changed) {
       saveMultiSportForecastLedger(window.localStorage, records);
+      setLedgerRecords(records);
       setLedgerSync("local");
       void pushStateToServer(window.localStorage).then((ok) =>
         setLedgerSync(ok ? "saved" : "local")
@@ -269,6 +371,40 @@ export default function SportsHub({
     }
     setLedgerSummary(summarizeMultiSportLedger(records));
   }, [enrichedEvents]);
+
+  // Cross-day batch auto-settlement
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const stored = loadMultiSportForecastLedger(window.localStorage);
+    const pendingDates = findPendingMultiSportDates(stored, undefined, Date.now(), 3).filter(
+      (d) => !crossDaySettledDatesRef.current.has(d)
+    );
+    if (!pendingDates.length) return;
+    let active = true;
+    for (const d of pendingDates) crossDaySettledDatesRef.current.add(d);
+
+    void Promise.all(pendingDates.map((d) => loadMultiSportEventsForDateStr(d, true))).then(
+      (eventBatches) => {
+        if (!active) return;
+        const allPastEvents = eventBatches.flat();
+        if (!allPastEvents.length) return;
+        const latest = loadMultiSportForecastLedger(window.localStorage);
+        const settled = settleMultiSportRecordsFromEvents(latest, allPastEvents);
+        if (settled.settledCount > 0) {
+          saveMultiSportForecastLedger(window.localStorage, settled.records);
+          setLedgerRecords(settled.records);
+          setLedgerSummary(summarizeMultiSportLedger(settled.records));
+          setLedgerSync("local");
+          void pushStateToServer(window.localStorage).then((ok) =>
+            setLedgerSync(ok ? "saved" : "local")
+          );
+        }
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [board]);
 
   const hasLive = useMemo(
     () => enrichedEvents.some((e) => e.phase === "in"),
@@ -323,6 +459,11 @@ export default function SportsHub({
         const diff = rank(a.phase) - rank(b.phase);
         if (diff !== 0) return diff;
       }
+      if (sortBy === "consensus") {
+        const cA = a.analysis?.decorrelatedConsensus?.weightedConsensusPct ?? 0;
+        const cB = b.analysis?.decorrelatedConsensus?.weightedConsensusPct ?? 0;
+        if (cB !== cA) return cB - cA;
+      }
       if (sortBy === "score") {
         const sA =
           a.analysis?.liveStudy?.bestPick?.score ??
@@ -340,14 +481,30 @@ export default function SportsHub({
     });
   }, [enrichedEvents, sportFilter, phaseFilter, onlyAnalyzed, query, sortBy]);
 
-  const topSpotlights = useMemo(() => {
+  const allSpotlights = useMemo(() => {
     return enrichedEvents
       .map((ev) => {
+        if (ev.phase === "post") return null;
         const livePick = ev.phase === "in" ? ev.analysis?.liveStudy?.bestPick : null;
         const prePick = ev.phase === "pre" ? ev.analysis?.preMatchStudy?.bestPick : null;
-        const score = livePick ? livePick.score + 6 : prePick ? prePick.studyScore : 0;
+        const dc = ev.analysis?.decorrelatedConsensus;
+        const baseScore = livePick ? livePick.score + 6 : prePick ? prePick.studyScore : 0;
+        const score = baseScore + (dc?.meetsThreshold70 ? 5 : 0);
         const pick = livePick ?? prePick;
         if (!pick || score < 58) return null;
+
+        const mktLower = pick.market.toLowerCase();
+        const selLower = pick.selection.toLowerCase();
+        const homeLower = ev.home.toLowerCase();
+        const awayLower = ev.away.toLowerCase();
+        const hasAway = selLower.includes(awayLower) || mktLower === "2" || mktLower === "ml fora";
+        const hasHome = selLower.includes(homeLower) || mktLower === "1" || mktLower === "ml casa";
+        const side: "home" | "away" | null =
+          hasAway && !hasHome ? "away" : hasHome && !hasAway ? "home" : null;
+        const isMoneyline =
+          side !== null &&
+          !/(over|under|mais|menos|total|spread|handicap|set|map|golo|ponto)/i.test(pick.market);
+
         return {
           ev,
           isLive: Boolean(livePick),
@@ -357,18 +514,57 @@ export default function SportsHub({
           fairOdds: pick.fairOdds,
           score,
           note: livePick ? livePick.note : prePick!.thesis,
+          side,
+          isMoneyline,
+          consensus70: Boolean(dc?.meetsThreshold70),
+          consensusPct: dc?.weightedConsensusPct ?? null,
+          executedAgents: dc?.executedAgents ?? 0,
+          totalAgents: dc?.totalAgents ?? MULTI_SPORT_AGENT_SPECS.length,
+          grade: ev.analysis?.reliabilityBreakdown?.grade ?? "B",
+          exploratoryEdge: ev.analysis?.exploratoryEdge ?? null,
+          gatePass: Boolean(ev.analysis?.qualityGate?.pass),
+          supervisorDecision: ev.analysis?.supervisor?.decision ?? "Exploratório",
         };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 4);
+      .sort((a, b) => b.score - a.score);
   }, [enrichedEvents]);
 
+  const filteredSpotlights = useMemo(() => {
+    return allSpotlights
+      .filter((item) => {
+        if (spotlightFilter === "live") return item.isLive;
+        if (spotlightFilter === "pre") return !item.isLive;
+        if (spotlightFilter === "consensus") return item.consensus70;
+        return true;
+      })
+      .slice(0, 6);
+  }, [allSpotlights, spotlightFilter]);
+
   const liveCount = enrichedEvents.filter((e) => e.phase === "in").length;
-  const analyzedCount = enrichedEvents.filter(
-    (e) => e.analysis && (e.analysis.modelProbHome !== null || e.odds)
+  const consensus70Count = enrichedEvents.filter(
+    (e) => e.analysis?.decorrelatedConsensus?.meetsThreshold70
   ).length;
-  const activeSportsCount = new Set(enrichedEvents.map((e) => e.sport)).size;
+  const gatePassCount = enrichedEvents.filter(
+    (e) => e.analysis?.qualityGate?.pass
+  ).length;
+  const enrichedSummariesCount = Object.values(summariesMap).filter(
+    (s) => s.status === "available" || s.status === "partial"
+  ).length;
+
+  const totalSettled = ledgerSummary.reduce((s, r) => s + r.settled, 0);
+  const totalPending = ledgerSummary.reduce((s, r) => s + r.pending, 0);
+  const avgAccuracy = (() => {
+    const withAcc = ledgerSummary.filter((x) => x.settled > 0 && x.accuracy !== null);
+    if (!withAcc.length) return null;
+    const weighted = withAcc.reduce((s, x) => s + (x.accuracy ?? 0) * x.settled, 0);
+    return weighted / Math.max(1, totalSettled);
+  })();
+  const bestSportBrier = (() => {
+    const withBrier = ledgerSummary.filter((x) => x.brier !== null && x.settled >= 5);
+    if (!withBrier.length) return null;
+    return [...withBrier].sort((a, b) => (a.brier ?? 1) - (b.brier ?? 1))[0];
+  })();
 
   const labelDate = (value: string) => {
     const date = new Date(value);
@@ -391,6 +587,12 @@ export default function SportsHub({
           ? "Sem eventos"
           : "Sem ligação";
 
+  const filteredLeaderboardStats = useMemo(() => {
+    return agentLearningOverall.stats.filter(
+      (s) => agentFamilyFilter === "Todas" || s.family === agentFamilyFilter
+    );
+  }, [agentLearningOverall.stats, agentFamilyFilter]);
+
   return (
     <section className="panel">
       <div className="panel-head">
@@ -400,7 +602,7 @@ export default function SportsHub({
           </span>
           <h2>Outras modalidades</h2>
           <p>
-            Conselho de 6 agentes multidesportivos com classificações oficiais, diferenciais de pontos/golos, projeções de handicap e totais Mais/Menos.
+            Conselho de 30 agentes autônomos em 6 famílias decorrelacionadas, expectativa Pitagórica por modalidade, cadeias Markov de ténis, telemetria de jogo e calibração contínua fora da amostra.
           </p>
         </div>
         <div className="toolbar-actions">
@@ -430,139 +632,187 @@ export default function SportsHub({
           <div className="kpi-head">
             <span>Eventos nesta data</span>
           </div>
-          <strong>{enrichedEvents.length}</strong>
-          <small>Fontes ESPN + APIs opcionais</small>
+          <strong className="mono-num">{enrichedEvents.length}</strong>
+          <small>{enrichedSummariesCount} com Raio-X automático carregado</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
             <span>Em direto agora</span>
           </div>
-          <strong>{liveCount}</strong>
-          <small>{hasLive ? "Atualização a cada 20s" : "Atualização a cada 60s"}</small>
+          <strong className="mono-num">{liveCount}</strong>
+          <small>{hasLive ? "Telemetria ao vivo a cada 20s" : "Atualização a cada 60s"}</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Com leitura multidesportiva</span>
+            <span>Consenso ≥ 70%</span>
           </div>
-          <strong>{analyzedCount}</strong>
-          <small>Baseado em classificação, W-L ou odds</small>
+          <strong className="mono-num">{consensus70Count}</strong>
+          <small>{gatePassCount} eventos aprovam filtro de edge por modalidade</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Modalidades ativas</span>
+            <span>Calibração fora da amostra</span>
           </div>
-          <strong>{activeSportsCount}</strong>
-          <small>Com eventos nesta janela</small>
+          <strong className="mono-num">
+            {totalSettled > 0 ? `${totalSettled} res.` : `${totalPending} pend.`}
+          </strong>
+          <small>
+            {bestSportBrier && bestSportBrier.brier !== null
+              ? `${SPORT_DISPLAY_NAME[bestSportBrier.sport] ?? bestSportBrier.sport}: Brier ${bestSportBrier.brier.toFixed(3)}`
+              : avgAccuracy !== null
+                ? `Acerto global ${(avgAccuracy * 100).toFixed(1)}%`
+                : "Registo automático pré-evento ativo"}
+          </small>
         </div>
       </div>
 
-      {topSpotlights.length > 0 && (
+      <div className="daily-teaser-bar mb-md">
+        <div className="daily-teaser-info">
+          <Database size={18} />
+          <div>
+            <strong>
+              Aprendizagem contínua multidesportiva · {MULTI_SPORT_AGENT_SPECS.length} agentes autônomos
+            </strong>
+            <span>
+              {totalSettled > 0
+                ? `${totalSettled} jogos liquidados · ${totalPending} pendentes${avgAccuracy !== null ? ` · acerto global ${(avgAccuracy * 100).toFixed(1)}%` : ""} · ${Object.values(calibrationBySport).filter((c) => c.calibrationApplied).length} modalidade(s) com compressão empírica ativa.`
+                : `${totalPending} previsões pré-evento registadas aguardando resultado final para recalibrar pesos Brier por agente.`}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="secondary-btn"
+          onClick={() => setTab("calibration")}
+        >
+          Ver calibração e 30 agentes
+        </button>
+      </div>
+
+      {allSpotlights.length > 0 && (
         <div className="details-block mb-md">
           <div className="card-head-row mb-sm">
-            <strong>
-              <Sparkles size={14} className="inline-icon" /> Mestres Multidesportivos · Destaques (em validação)
-            </strong>
-            <span className="muted-label">Exploração pré-jogo e ao vivo</span>
+            <div>
+              <strong>
+                <Sparkles size={14} className="inline-icon" /> Mestres Multidesportivos · Destaques Quantitativos
+              </strong>
+              <span className="muted-label block-sub">
+                Cruzamento de 30 agentes, consenso decorrelacionado, valor justo e controlo de qualidade por modalidade
+              </span>
+            </div>
+            <div className="segmented-tabs" role="tablist" aria-label="Filtrar destaques multidesportivos">
+              {(
+                [
+                  { id: "all", label: "Todos" },
+                  { id: "live", label: "Em direto" },
+                  { id: "pre", label: "Pré-jogo" },
+                  { id: "consensus", label: "Consenso ≥ 70%" },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={spotlightFilter === f.id}
+                  className={spotlightFilter === f.id ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setSpotlightFilter(f.id)}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="highlights-grid">
-            {topSpotlights.map((item) => {
-              const canPickHome = Boolean(
-                togglePick && item.ev.phase !== "post" && item.ev.odds?.homeOdds
-              );
-              const canPickAway = Boolean(
-                togglePick && item.ev.phase !== "post" && item.ev.odds?.awayOdds
-              );
-              const leansAway = item.selection === item.ev.away;
-              const spotOdds = leansAway ? item.ev.odds?.awayOdds : item.ev.odds?.homeOdds;
-              const spotSideKey = leansAway ? "2" : "1";
-              const spotSel = leansAway ? item.ev.away : item.ev.home;
-              const spotProb = leansAway
-                ? item.ev.analysis?.modelProbAway ?? item.prob ?? undefined
-                : item.ev.analysis?.modelProbHome ?? item.prob ?? undefined;
-              const spotSlipId = `ms:${item.ev.id}:${spotSideKey}`;
-              const spotInSlip = slip.some((s) => s.id === spotSlipId);
-              return (
-                <div className="clean-card" key={`ms-spot-${item.ev.id}`}>
-                  <div className="clean-card-head">
-                    <span className="muted-inline">
-                      {item.ev.competition} · {item.isLive ? "Ao vivo" : labelDate(item.ev.start)}
-                    </span>
-                    <span className="mono-num text-positive">
-                      Índice {Math.min(99, item.score)}
-                    </span>
-                  </div>
-                  <strong>
-                    {item.ev.home} vs {item.ev.away}
-                  </strong>
-                  <p className="card-body-text mono-num mt-xs">
-                    {item.market} — {item.selection}
-                    {item.prob !== null ? ` (${pct(item.prob)})` : ""}
-                    {item.fairOdds ? ` · justa @${item.fairOdds.toFixed(2)}` : ""}
-                  </p>
-                  <small className="muted-inline">{item.note}</small>
-                  {togglePick && (canPickHome || canPickAway) && spotOdds && (
-                    <div className="mt-sm">
-                      <button
-                        type="button"
-                        className={spotInSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
-                        onClick={() =>
-                          togglePick({
-                            id: spotSlipId,
-                            matchId: item.ev.id,
-                            match: `${item.ev.home} vs ${item.ev.away}`,
-                            league: item.ev.competition,
-                            market: `Vencedor · ${spotSel}`,
-                            selection: spotSel,
-                            odds: spotOdds,
-                            probability: spotProb,
-                            sport: item.ev.sport,
-                          })
-                        }
-                      >
-                        <Ticket size={13} />
-                        {spotInSlip ? "No Boletim" : `Boletim: ${spotSel} @ ${spotOdds.toFixed(2)}`}
-                      </button>
+
+          {filteredSpotlights.length === 0 ? (
+            <p className="muted-inline">Sem destaques para este sub-filtro neste momento.</p>
+          ) : (
+            <div className="highlights-grid">
+              {filteredSpotlights.map((item) => {
+                const leansAway = item.side === "away";
+                const leansHome = item.side === "home";
+                const spotOdds = leansAway
+                  ? item.ev.odds?.awayOdds
+                  : leansHome
+                    ? item.ev.odds?.homeOdds
+                    : undefined;
+                const spotSideKey = leansAway ? "2" : "1";
+                const spotSel = leansAway ? item.ev.away : item.ev.home;
+                const spotProb = leansAway
+                  ? item.ev.analysis?.modelProbAway ?? item.prob ?? undefined
+                  : item.ev.analysis?.modelProbHome ?? item.prob ?? undefined;
+                const spotSlipId = `ms:${item.ev.id}:${spotSideKey}`;
+                const spotInSlip = slip.some((s) => s.id === spotSlipId);
+                const canQuickSlip = Boolean(
+                  togglePick && item.ev.phase !== "post" && item.isMoneyline && spotOdds
+                );
+                return (
+                  <div className="clean-card" key={`ms-spot-${item.ev.id}`}>
+                    <div className="clean-card-head">
+                      <span className="muted-inline">
+                        {item.ev.competition} · {item.isLive ? "Ao vivo" : labelDate(item.ev.start)} · Grau {item.grade}
+                      </span>
+                      <span className="mono-num text-positive">
+                        Índice {Math.min(99, item.score)}
+                      </span>
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    <strong>
+                      {item.ev.home} vs {item.ev.away}
+                    </strong>
+                    <p className="card-body-text mono-num mt-xs">
+                      {item.market} — {item.selection}
+                      {item.prob !== null ? ` (${pct(item.prob)})` : ""}
+                      {item.fairOdds ? ` · justa @${item.fairOdds.toFixed(2)}` : ""}
+                    </p>
+                    <div className="ms-spot-metrics mono-num">
+                      {item.consensusPct !== null && (
+                        <span className={item.consensus70 ? "text-positive" : undefined}>
+                          Consenso {item.consensusPct.toFixed(0)}% ({item.executedAgents}/{item.totalAgents} ag.)
+                        </span>
+                      )}
+                      {item.exploratoryEdge && (
+                        <span>
+                          Edge {item.exploratoryEdge.edge >= 0 ? "+" : ""}
+                          {pct(item.exploratoryEdge.edge)} · EV{" "}
+                          {item.exploratoryEdge.expectedValue >= 0 ? "+" : ""}
+                          {pct(item.exploratoryEdge.expectedValue)}
+                        </span>
+                      )}
+                      <span>
+                        {item.supervisorDecision} · {item.gatePass ? "Gate OK" : "Em retenção"}
+                      </span>
+                    </div>
+                    <small className="muted-inline">{item.note}</small>
+                    {canQuickSlip && spotOdds && (
+                      <div className="mt-sm">
+                        <button
+                          type="button"
+                          className={spotInSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
+                          onClick={() =>
+                            togglePick!({
+                              id: spotSlipId,
+                              matchId: item.ev.id,
+                              match: `${item.ev.home} vs ${item.ev.away}`,
+                              league: item.ev.competition,
+                              market: `Vencedor · ${spotSel}`,
+                              selection: spotSel,
+                              odds: spotOdds,
+                              probability: spotProb,
+                              sport: item.ev.sport,
+                            })
+                          }
+                        >
+                          <Ticket size={13} />
+                          {spotInSlip ? "No Boletim" : `Boletim: ${spotSel} @ ${spotOdds.toFixed(2)}`}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
-
-      <div className="details-block mb-md">
-        <div className="card-head-row">
-          <strong>
-            <Database size={14} className="inline-icon" /> Histórico automático de previsões
-          </strong>
-          <span className="muted-label">
-            {ledgerSync === "saved"
-              ? "Sincronizado"
-              : ledgerSync === "local"
-                ? "Guardado localmente · sincronização pendente"
-                : "Registo ativo"}
-          </span>
-        </div>
-        <p className="muted-inline">
-          As estimativas exploratórias são guardadas antes do início e liquidadas após o resultado final para validar Brier/Log Loss antes de qualquer recomendação de aposta.
-        </p>
-        {ledgerSummary.length === 0 ? (
-          <p className="muted-inline">Ainda não existem previsões pré-evento elegíveis para registo.</p>
-        ) : (
-          <div className="espn-stats-grid">
-            {ledgerSummary.map((item) => (
-              <div className="espn-stat-row" key={item.sport}>
-                <b>{item.sport}</b>
-                <span>
-                  {item.forecasts} registos · {item.settled} liquidados · {item.pending} pendentes
-                </span>
-                <b>{item.brier === null ? "Brier —" : `Brier ${item.brier.toFixed(3)}`}</b>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
 
       <div className="segmented-tabs" role="tablist" aria-label="Vista multidesportiva">
         <button
@@ -582,6 +832,15 @@ export default function SportsHub({
           onClick={() => setTab("standings")}
         >
           <Trophy size={14} /> Classificações oficiais
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "calibration"}
+          className={tab === "calibration" ? "seg-tab active" : "seg-tab"}
+          onClick={() => setTab("calibration")}
+        >
+          <BrainCircuit size={14} /> Calibração e 30 agentes
         </button>
         <button
           type="button"
@@ -647,6 +906,7 @@ export default function SportsHub({
                 aria-label="Ordenar eventos multidesportivos"
               >
                 <option value="score">Ordenar: Índice de Estudo</option>
+                <option value="consensus">Ordenar: Consenso 30 Agentes</option>
                 <option value="live">Ordenar: Em direto primeiro</option>
                 <option value="kickoff">Ordenar: Hora de início</option>
               </select>
@@ -689,19 +949,34 @@ export default function SportsHub({
             </div>
           ) : (
             <div className="multisport-grid">
-              {events.map((event) => (
-                <MultiSportCard
-                  key={event.id}
-                  event={event}
-                  summary={summariesMap[event.id] ?? null}
-                  onSummaryLoaded={(s) =>
-                    setSummariesMap((prev) => ({ ...prev, [event.id]: s }))
-                  }
-                  labelDate={labelDate}
-                  slip={slip}
-                  togglePick={togglePick}
-                />
-              ))}
+              {events.map((event) => {
+                const lSum = ledgerSummary.find((x) => x.sport === event.sport);
+                const lVal = validationBySport[event.sport];
+                return (
+                  <MultiSportCard
+                    key={event.id}
+                    event={event}
+                    summary={summariesMap[event.id] ?? null}
+                    ledgerStats={
+                      lSum
+                        ? {
+                            settled: lSum.settled,
+                            brier: lSum.brier,
+                            logLoss: lSum.logLoss,
+                            accuracy: lSum.accuracy,
+                            eligibleVsMarket: lVal?.eligible ?? false,
+                          }
+                        : null
+                    }
+                    onSummaryLoaded={(s) =>
+                      setSummariesMap((prev) => ({ ...prev, [event.id]: s }))
+                    }
+                    labelDate={labelDate}
+                    slip={slip}
+                    togglePick={togglePick}
+                  />
+                );
+              })}
             </div>
           )}
 
@@ -747,7 +1022,7 @@ export default function SportsHub({
                   <div className="subpanel-head">
                     <div>
                       <h3>{group.name}</h3>
-                      <p>Classificação oficial ESPN · registo, percentagem de vitórias e diferencial</p>
+                      <p>Classificação oficial ESPN · registo, percentagem real, expectativa Pitagórica e diferencial</p>
                     </div>
                   </div>
                   <div className="table-wrap">
@@ -756,33 +1031,46 @@ export default function SportsHub({
                         <tr>
                           <th>#</th>
                           <th>Equipa</th>
-                          <th>V</th>
-                          <th>D</th>
-                          <th>% Vit.</th>
-                          <th>Média PF</th>
-                          <th>Média PA</th>
-                          <th>Dif.</th>
-                          <th>Série</th>
+                          <th className="num-col">V</th>
+                          <th className="num-col">D</th>
+                          <th className="num-col">% Vit.</th>
+                          <th className="num-col">% Pitag.</th>
+                          <th className="num-col">Média PF</th>
+                          <th className="num-col">Média PA</th>
+                          <th className="num-col">Dif.</th>
+                          <th className="num-col">Série</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {group.entries.map((row) => (
-                          <tr key={`${group.name}-${row.team}`}>
-                            <td className="mono-num">{row.rank ?? "—"}</td>
-                            <td>
-                              <strong>{row.team}</strong>
-                            </td>
-                            <td className="mono-num">{row.wins ?? "—"}</td>
-                            <td className="mono-num">{row.losses ?? "—"}</td>
-                            <td className="mono-num">
-                              {row.winPct !== null ? `${(row.winPct * 100).toFixed(1)}%` : "—"}
-                            </td>
-                            <td className="mono-num">{row.avgFor ?? "—"}</td>
-                            <td className="mono-num">{row.avgAgainst ?? "—"}</td>
-                            <td className="mono-num">{row.differential ?? "—"}</td>
-                            <td className="mono-num">{row.streak ?? "—"}</td>
-                          </tr>
-                        ))}
+                        {group.entries.map((row) => {
+                          const pf = row.avgFor ? Number(String(row.avgFor).replace(/[^0-9.\-]/g, "")) : null;
+                          const pa = row.avgAgainst ? Number(String(row.avgAgainst).replace(/[^0-9.\-]/g, "")) : null;
+                          const pyth = computePythagoreanWinPct(
+                            pf !== null && Number.isFinite(pf) ? pf : null,
+                            pa !== null && Number.isFinite(pa) ? pa : null,
+                            standings.sport
+                          );
+                          return (
+                            <tr key={`${group.name}-${row.team}`}>
+                              <td className="mono-num">{row.rank ?? "—"}</td>
+                              <td>
+                                <strong>{row.team}</strong>
+                              </td>
+                              <td className="num-col mono-num">{row.wins ?? "—"}</td>
+                              <td className="num-col mono-num">{row.losses ?? "—"}</td>
+                              <td className="num-col mono-num">
+                                {row.winPct !== null ? `${(row.winPct * 100).toFixed(1)}%` : "—"}
+                              </td>
+                              <td className="num-col mono-num">
+                                {pyth !== null ? `${(pyth * 100).toFixed(1)}%` : "—"}
+                              </td>
+                              <td className="num-col mono-num">{row.avgFor ?? "—"}</td>
+                              <td className="num-col mono-num">{row.avgAgainst ?? "—"}</td>
+                              <td className="num-col mono-num">{row.differential ?? "—"}</td>
+                              <td className="num-col mono-num">{row.streak ?? "—"}</td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -793,11 +1081,214 @@ export default function SportsHub({
         </div>
       )}
 
+      {tab === "calibration" && (
+        <div className="stack-lg">
+          <div className="subpanel">
+            <div className="clean-card-head">
+              <div>
+                <h3>Validação Histórica & Brier por Modalidade</h3>
+                <p className="card-body-text">
+                  Cada previsão pré-evento é congelada antes do início e comparada com as odds sem margem para desbloquear apenas quando supera Brier e Log Loss com amostra mínima.
+                </p>
+              </div>
+              <span className="muted-label">
+                {ledgerSync === "saved"
+                  ? "Sincronizado"
+                  : ledgerSync === "local"
+                    ? "Local · sync pendente"
+                    : "Auditoria ativa"}
+              </span>
+            </div>
+
+            {ledgerSummary.length === 0 ? (
+              <p className="muted-inline">
+                Ainda não existem previsões pré-evento registadas. Navegue pelo calendário para iniciar a recolha automática.
+              </p>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Modalidade</th>
+                      <th className="num-col">Registos</th>
+                      <th className="num-col">Liquidados</th>
+                      <th className="num-col">Acerto</th>
+                      <th className="num-col">Brier Modelo</th>
+                      <th className="num-col">Brier Mercado</th>
+                      <th className="num-col">Log Loss</th>
+                      <th>Estado de Validação</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ledgerSummary.map((item) => {
+                      const val = validationBySport[item.sport];
+                      const cal = calibrationBySport[item.sport];
+                      return (
+                        <tr key={item.sport}>
+                          <td>
+                            <strong>{SPORT_DISPLAY_NAME[item.sport] ?? item.sport}</strong>
+                          </td>
+                          <td className="num-col mono-num">{item.forecasts}</td>
+                          <td className="num-col mono-num">
+                            {item.settled} <small>({item.pending} pend.)</small>
+                          </td>
+                          <td className="num-col mono-num">
+                            {item.accuracy !== null ? `${(item.accuracy * 100).toFixed(1)}%` : "—"}
+                          </td>
+                          <td className="num-col mono-num">
+                            {item.brier !== null ? item.brier.toFixed(3) : "—"}
+                          </td>
+                          <td className="num-col mono-num">
+                            {val?.market.brier !== null && val?.market.brier !== undefined
+                              ? val.market.brier.toFixed(3)
+                              : "—"}
+                          </td>
+                          <td className="num-col mono-num">
+                            {item.logLoss !== null ? item.logLoss.toFixed(3) : "—"}
+                          </td>
+                          <td>
+                            <span className={val?.eligible ? "text-positive" : "muted-inline"}>
+                              {val?.eligible
+                                ? "Validada vs mercado"
+                                : cal?.calibrationApplied
+                                  ? `Compressão ${(cal.shrinkageTowardCenter * 100).toFixed(0)}% ativa`
+                                  : `Em recolha (${item.settled}/20)`}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="subpanel">
+            <h3>Curva de Confiabilidade Empírica (Bandas de Probabilidade)</h3>
+            <p className="card-body-text">
+              Compara a probabilidade média atribuída pelo modelo em cada faixa com a taxa real observada após o fecho dos encontros.
+            </p>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Faixa de Probabilidade</th>
+                    <th className="num-col">Jogos</th>
+                    <th className="num-col">Média Prevista</th>
+                    <th className="num-col">Taxa Real</th>
+                    <th className="num-col">Desvio (pp)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {confidenceBuckets.map((b) => (
+                    <tr key={b.label}>
+                      <td className="mono-num">
+                        <strong>{b.label}</strong>
+                      </td>
+                      <td className="num-col mono-num">{b.count}</td>
+                      <td className="num-col mono-num">
+                        {b.avgPredicted !== null ? pct(b.avgPredicted) : "—"}
+                      </td>
+                      <td className="num-col mono-num">
+                        {b.realizedRate !== null ? pct(b.realizedRate) : "—"}
+                      </td>
+                      <td
+                        className={`num-col mono-num ${
+                          b.gapPp === null
+                            ? ""
+                            : b.gapPp >= -2
+                              ? "text-positive"
+                              : "text-warning"
+                        }`}
+                      >
+                        {b.gapPp !== null ? `${b.gapPp >= 0 ? "+" : ""}${b.gapPp} pp` : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="subpanel">
+            <div className="clean-card-head">
+              <div>
+                <h3>Desempenho dos 30 Agentes Autônomos Multidesportivos</h3>
+                <p className="card-body-text">
+                  Cada agente recebe peso adaptativo (0,55x a 1,45x) conforme o seu Brier Score histórico fora da amostra.
+                </p>
+              </div>
+            </div>
+            <div className="segmented-tabs" role="tablist" aria-label="Filtrar família de agentes">
+              {COUNCIL_FAMILIES.map((fam) => (
+                <button
+                  key={fam}
+                  type="button"
+                  role="tab"
+                  aria-selected={agentFamilyFilter === fam}
+                  className={agentFamilyFilter === fam ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setAgentFamilyFilter(fam)}
+                >
+                  {fam}
+                </button>
+              ))}
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Agente</th>
+                    <th>Família</th>
+                    <th className="num-col">Resolvidos</th>
+                    <th className="num-col">Acerto</th>
+                    <th className="num-col">Brier</th>
+                    <th className="num-col">Peso</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredLeaderboardStats.map((st) => (
+                    <tr key={st.id}>
+                      <td>
+                        <strong>{st.name}</strong>
+                      </td>
+                      <td className="muted-inline">{st.family}</td>
+                      <td className="num-col mono-num">{st.resolved}</td>
+                      <td className="num-col mono-num">
+                        {st.hitRate !== null ? `${(st.hitRate * 100).toFixed(1)}%` : "—"}
+                      </td>
+                      <td className="num-col mono-num">
+                        {st.brier !== null ? st.brier.toFixed(3) : "—"}
+                      </td>
+                      <td className="num-col mono-num">{st.learnedWeight.toFixed(2)}x</td>
+                      <td>
+                        <span
+                          className={
+                            st.status === "reforçado"
+                              ? "text-positive"
+                              : st.status === "penalizado"
+                                ? "text-warning"
+                                : "muted-inline"
+                          }
+                        >
+                          {st.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {tab === "coverage" && (
         <div className="coverage-section">
           <h3>Cobertura e transparência das fontes multidesportivas</h3>
           <p className="card-body-text">
-            Todas as ligas ESPN fornecem registos W-L oficiais, médias de pontuação, parciais por período, líderes estatísticos e cotações reais quando disponibilizadas. Nenhum número ou odd é inventado.
+            Todas as ligas ESPN fornecem registos V-D oficiais, médias de pontuação, parciais por período, líderes estatísticos e cotações reais quando disponibilizadas. Nenhum número ou odd é inventado.
           </p>
           <div className="coverage-grid">
             {MULTI_SPORT_FEED_COVERAGE.map((item) => (
@@ -825,6 +1316,7 @@ export default function SportsHub({
 function MultiSportCard({
   event,
   summary,
+  ledgerStats,
   onSummaryLoaded,
   labelDate,
   slip,
@@ -832,6 +1324,13 @@ function MultiSportCard({
 }: {
   event: MultiSportEvent;
   summary: MultiSportEventSummary | null;
+  ledgerStats?: {
+    settled: number;
+    brier: number | null;
+    logLoss: number | null;
+    accuracy: number | null;
+    eligibleVsMarket: boolean;
+  } | null;
   onSummaryLoaded: (summary: MultiSportEventSummary) => void;
   labelDate: (value: string) => string;
   slip: SlipPick[];
@@ -839,12 +1338,23 @@ function MultiSportCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [councilOpen, setCouncilOpen] = useState(false);
+  const [councilFamily, setCouncilFamily] = useState<string>("Todas");
   const [summaryLoading, setSummaryLoading] = useState(false);
 
   const live = event.phase === "in";
   const finished = event.phase === "post";
-  const councilVotes = event.analysis?.agentCouncil ?? [];
-  const executedCouncil = councilVotes.filter((v) => v.status === "executed");
+  const a = event.analysis;
+  const fullVotes = a?.fullCouncil ?? a?.agentCouncil ?? [];
+  const executedCouncil = fullVotes.filter((v) => v.status === "executed");
+  const dc = a?.decorrelatedConsensus;
+
+  const filteredCouncilVotes = useMemo(
+    () =>
+      fullVotes.filter(
+        (v) => councilFamily === "Todas" || v.family === councilFamily
+      ),
+    [fullVotes, councilFamily]
+  );
 
   const handleToggleDetails = async () => {
     const next = !expanded;
@@ -869,6 +1379,11 @@ function MultiSportCard({
       }
     }
   };
+
+  const periodPrefix = event.sport === "tennis" ? "S" : event.sport === "hockey" ? "P" : event.sport === "baseball" ? "I" : "Q";
+  const lsCount = event.linescores
+    ? Math.max(event.linescores.home.length, event.linescores.away.length)
+    : 0;
 
   return (
     <article
@@ -913,14 +1428,32 @@ function MultiSportCard({
         </div>
       </div>
 
-      {event.linescores && (
-        <div className="linescore-strip mono-num">
-          <span>
-            Parciais Casa: {event.linescores.home.join(" · ")}
-          </span>
-          <span>
-            Fora: {event.linescores.away.join(" · ")}
-          </span>
+      {event.linescores && lsCount > 0 && (
+        <div className="ms-linescore-table mono-num" aria-label="Parciais do encontro">
+          <div className="ms-ls-row ms-ls-head">
+            <span>Equipa</span>
+            {Array.from({ length: lsCount }, (_, i) => (
+              <span key={i}>
+                {periodPrefix}
+                {i + 1}
+              </span>
+            ))}
+            <span>T</span>
+          </div>
+          <div className="ms-ls-row">
+            <span className="ms-ls-team">{event.home}</span>
+            {Array.from({ length: lsCount }, (_, i) => (
+              <span key={i}>{event.linescores?.home[i] ?? "—"}</span>
+            ))}
+            <b>{event.homeScore ?? "—"}</b>
+          </div>
+          <div className="ms-ls-row">
+            <span className="ms-ls-team">{event.away}</span>
+            {Array.from({ length: lsCount }, (_, i) => (
+              <span key={i}>{event.linescores?.away[i] ?? "—"}</span>
+            ))}
+            <b>{event.awayScore ?? "—"}</b>
+          </div>
         </div>
       )}
 
@@ -931,6 +1464,9 @@ function MultiSportCard({
               Odds ({event.odds.provider ?? "Operador"}): Casa{" "}
               <b>{event.odds.homeOdds.toFixed(2)}</b> · Fora{" "}
               <b>{event.odds.awayOdds.toFixed(2)}</b>
+              {event.odds.overround
+                ? ` · margem +${((event.odds.overround - 1) * 100).toFixed(1)}%`
+                : ""}
             </span>
           ) : null}
           {event.odds.details && <span>Handicap: {event.odds.details}</span>}
@@ -948,13 +1484,13 @@ function MultiSportCard({
                 key: "1",
                 selection: event.home,
                 odds: event.odds.homeOdds,
-                prob: event.analysis?.modelProbHome ?? undefined,
+                prob: a?.modelProbHome ?? undefined,
               },
               {
                 key: "2",
                 selection: event.away,
                 odds: event.odds.awayOdds,
-                prob: event.analysis?.modelProbAway ?? undefined,
+                prob: a?.modelProbAway ?? undefined,
               },
             ] as const
           ).map((opt) => {
@@ -988,69 +1524,104 @@ function MultiSportCard({
         </div>
       )}
 
-      {event.analysis && (
+      {a && (
         <div className="multisport-analysis-box">
           <div className="clean-card-head">
-            <span className="muted-label">
-              Qualidade {event.analysis.reliabilityScore}/100 · Modelo em validação · {event.analysis.basis}
+            <span className="muted-label mono-num">
+              {a.reliabilityBreakdown ? `Grau ${a.reliabilityBreakdown.grade} · ` : ""}
+              Qualidade {a.reliabilityScore}/100 ·{" "}
+              {a.supervisor?.decision ?? "Exploratório"}
+              {a.qualityGate ? ` · ${a.qualityGate.pass ? "Gate OK" : "Em retenção"}` : ""}
             </span>
           </div>
-          {event.analysis.modelProbHome !== null &&
-            event.analysis.modelProbAway !== null && (
-              <p className="card-body-text mono-num">
-                Modelo exploratório (em calibração): Casa <b>{pct(event.analysis.modelProbHome)}</b> · Fora{" "}
-                <b>{pct(event.analysis.modelProbAway)}</b>
-                {event.odds?.fairHome && event.odds?.fairAway
-                  ? ` (Justa mercado: ${pct(event.odds.fairHome)} / ${pct(event.odds.fairAway)})`
-                  : ""}
-              </p>
-            )}
-          {event.analysis.bestPlay && event.analysis.bestEdge !== null && (
-            <p className="text-positive mono-num compact-copy-sm">
-              Valor detetado: {event.analysis.bestPlay} · Margem{" "}
-              +{pct(event.analysis.bestEdge)} · Valor Esperado (EV){" "}
-              {event.analysis.expectedValue !== null
-                ? `+${pct(event.analysis.expectedValue)}`
-                : "—"}{" "}
-              · ¼-Kelly {pct(event.analysis.kellyFraction)}
-            </p>
-          )}
-          {event.analysis.markovSets && (
-            <p className="card-body-text mono-num compact-copy-sm">
-              Markov Ténis: Set Casa <b>{pct(event.analysis.markovSets.setHome)}</b> · Fora{" "}
-              <b>{pct(event.analysis.markovSets.setAway)}</b> · ~
-              {event.analysis.markovSets.expectedSets.toFixed(2)} sets
-            </p>
-          )}
-          <small className="muted-label">{event.analysis.paceNote}</small>
 
-          {!live && event.analysis.preMatchStudy && event.analysis.preMatchStudy.bestPick && (
+          {a.modelProbHome !== null && a.modelProbAway !== null && (
+            <p className="card-body-text mono-num">
+              Modelo ({a.validationStatus === "validated" ? "validado" : "em calibração"}): Casa{" "}
+              <b>{pct(a.modelProbHome)}</b> · Fora <b>{pct(a.modelProbAway)}</b>
+              {a.pythagoreanProbHome !== null && a.pythagoreanProbHome !== undefined
+                ? ` · Pitagórico ${pct(a.pythagoreanProbHome)}`
+                : ""}
+              {event.odds?.fairHome && event.odds?.fairAway
+                ? ` · Mercado sem margem: ${pct(event.odds.fairHome)} / ${pct(event.odds.fairAway)}`
+                : ""}
+            </p>
+          )}
+
+          {a.bestPlay && a.bestEdge !== null ? (
+            <p className="text-positive mono-num compact-copy-sm">
+              Valor validado: {a.bestPlay} · Margem +{pct(a.bestEdge)} · EV{" "}
+              {a.expectedValue !== null ? `+${pct(a.expectedValue)}` : "—"} · ¼-Kelly{" "}
+              {pct(a.kellyFraction)}
+            </p>
+          ) : a.exploratoryEdge ? (
+            <p
+              className={`mono-num compact-copy-sm ${
+                a.exploratoryEdge.edge >= 0.03 ? "text-positive" : "muted-inline"
+              }`}
+            >
+              Sinal exploratório ({a.exploratoryEdge.selection}): Edge{" "}
+              {a.exploratoryEdge.edge >= 0 ? "+" : ""}
+              {pct(a.exploratoryEdge.edge)} · EV{" "}
+              {a.exploratoryEdge.expectedValue >= 0 ? "+" : ""}
+              {pct(a.exploratoryEdge.expectedValue)} · ¼-Kelly sim.{" "}
+              {pct(a.exploratoryEdge.quarterKelly)}
+            </p>
+          ) : null}
+
+          {a.impliedTeamTotals && (
+            <p className="muted-inline mono-num compact-copy-xs">
+              Projeção por equipa: {event.home} {a.impliedTeamTotals.home} vs {event.away}{" "}
+              {a.impliedTeamTotals.away}
+            </p>
+          )}
+
+          {a.markovSets && (
+            <p className="card-body-text mono-num compact-copy-sm">
+              Markov Ténis: Set Casa <b>{pct(a.markovSets.setHome)}</b> · Fora{" "}
+              <b>{pct(a.markovSets.setAway)}</b> · ~{a.markovSets.expectedSets.toFixed(2)} sets
+            </p>
+          )}
+
+          {a.reliabilityBreakdown && (
+            <div className="reliability-pillars mono-num">
+              <span>Dados {a.reliabilityBreakdown.dataCoverage}/25</span>
+              <span>Amostra {a.reliabilityBreakdown.sampleStrength}/25</span>
+              <span>Mercado {a.reliabilityBreakdown.marketAlignment}/20</span>
+              <span>Contexto {a.reliabilityBreakdown.contextDepth}/15</span>
+              <span>Consenso {a.reliabilityBreakdown.consensusStrength}/15</span>
+            </div>
+          )}
+
+          <small className="muted-label">{a.paceNote}</small>
+
+          {!live && a.preMatchStudy && a.preMatchStudy.bestPick && (
             <div className="multisport-live-study">
               <div className="clean-card-head">
                 <span className="muted-label">
-                  Estudo Pré-Jogo ({event.analysis.preMatchStudy.sportLabel})
+                  Estudo Pré-Jogo ({a.preMatchStudy.sportLabel})
                 </span>
                 <span className="muted-label mono-num">
-                  {event.analysis.preMatchStudy.projectedTotal !== null
-                    ? `Total est. ${event.analysis.preMatchStudy.projectedTotal}`
+                  {a.preMatchStudy.projectedTotal !== null
+                    ? `Total est. ${a.preMatchStudy.projectedTotal}`
                     : "Em validação"}
                 </span>
               </div>
               <p className="text-positive mono-num compact-copy-sm">
-                ★ Principal leitura: {event.analysis.preMatchStudy.bestPick.market} —{" "}
-                {event.analysis.preMatchStudy.bestPick.selection}
-                {event.analysis.preMatchStudy.bestPick.probability !== null
-                  ? ` (${pct(event.analysis.preMatchStudy.bestPick.probability)})`
+                Principal leitura: {a.preMatchStudy.bestPick.market} —{" "}
+                {a.preMatchStudy.bestPick.selection}
+                {a.preMatchStudy.bestPick.probability !== null
+                  ? ` (${pct(a.preMatchStudy.bestPick.probability)})`
                   : ""}
-                {event.analysis.preMatchStudy.bestPick.fairOdds
-                  ? ` · justa @${event.analysis.preMatchStudy.bestPick.fairOdds.toFixed(2)}`
+                {a.preMatchStudy.bestPick.fairOdds
+                  ? ` · justa @${a.preMatchStudy.bestPick.fairOdds.toFixed(2)}`
                   : ""}
               </p>
-              <p className="muted-inline">{event.analysis.preMatchStudy.bestPick.thesis}</p>
-              {event.analysis.preMatchStudy.topOpportunities.length > 1 && (
+              <p className="muted-inline">{a.preMatchStudy.bestPick.thesis}</p>
+              {a.preMatchStudy.topOpportunities.length > 1 && (
                 <p className="muted-inline mono-num compact-copy-xs">
                   Outros mercados:{" "}
-                  {event.analysis.preMatchStudy.topOpportunities
+                  {a.preMatchStudy.topOpportunities
                     .slice(1)
                     .map(
                       (o) =>
@@ -1062,37 +1633,41 @@ function MultiSportCard({
             </div>
           )}
 
-          {live && event.analysis.liveStudy && (
+          {live && a.liveStudy && (
             <div className="multisport-live-study">
               <div className="clean-card-head">
                 <span className="muted-label">
-                  Estudo ao Vivo ({event.analysis.liveStudy.sportLabel}) · Ritmo{" "}
-                  {event.analysis.liveStudy.paceLabel}
+                  Estudo ao Vivo ({a.liveStudy.sportLabel}) · Ritmo {a.liveStudy.paceLabel}
                 </span>
                 <span className="muted-label mono-num">
-                  {event.analysis.liveStudy.projectedTotal !== null
-                    ? `Proj. total ${event.analysis.liveStudy.projectedTotal}`
-                    : "Modelo em validação"}
+                  {a.liveStudy.liveShiftPp !== null && a.liveStudy.liveShiftPp !== undefined
+                    ? `Desvio ${a.liveStudy.liveShiftPp >= 0 ? "+" : ""}${a.liveStudy.liveShiftPp} pp`
+                    : a.liveStudy.projectedTotal !== null
+                      ? `Proj. total ${a.liveStudy.projectedTotal}`
+                      : "Modelo em validação"}
                 </span>
               </div>
-              <p className="muted-inline">{event.analysis.liveStudy.stateSummary}</p>
-              {event.analysis.liveStudy.bestPick && (
+              <p className="muted-inline">{a.liveStudy.stateSummary}</p>
+              {a.liveStudy.momentumNote && (
+                <p className="muted-inline compact-copy-xs">{a.liveStudy.momentumNote}</p>
+              )}
+              {a.liveStudy.bestPick && (
                 <p className="text-positive mono-num compact-copy-sm">
-                  ★ Melhor leitura: {event.analysis.liveStudy.bestPick.market} —{" "}
-                  {event.analysis.liveStudy.bestPick.selection} (
-                  {event.analysis.liveStudy.bestPick.leaningProb !== null
-                    ? pct(event.analysis.liveStudy.bestPick.leaningProb)
-                    : event.analysis.liveStudy.bestPick.basisLabel}
-                  {event.analysis.liveStudy.bestPick.fairOdds
-                    ? ` · justa @${event.analysis.liveStudy.bestPick.fairOdds.toFixed(2)}`
+                  Melhor leitura: {a.liveStudy.bestPick.market} —{" "}
+                  {a.liveStudy.bestPick.selection} (
+                  {a.liveStudy.bestPick.leaningProb !== null
+                    ? pct(a.liveStudy.bestPick.leaningProb)
+                    : a.liveStudy.bestPick.basisLabel}
+                  {a.liveStudy.bestPick.fairOdds
+                    ? ` · justa @${a.liveStudy.bestPick.fairOdds.toFixed(2)}`
                     : ""}
-                  ) · {event.analysis.liveStudy.bestPick.note}
+                  ) · {a.liveStudy.bestPick.note}
                 </p>
               )}
-              {event.analysis.liveStudy.topOpportunities.length > 1 && (
+              {a.liveStudy.topOpportunities.length > 1 && (
                 <p className="muted-inline mono-num compact-copy-xs">
                   Alternativas:{" "}
-                  {event.analysis.liveStudy.topOpportunities
+                  {a.liveStudy.topOpportunities
                     .slice(1, 3)
                     .map(
                       (o) =>
@@ -1104,7 +1679,7 @@ function MultiSportCard({
             </div>
           )}
 
-          {councilVotes.length > 0 && (
+          {fullVotes.length > 0 && (
             <div className="mt-sm">
               <button
                 type="button"
@@ -1112,19 +1687,78 @@ function MultiSportCard({
                 onClick={() => setCouncilOpen((v) => !v)}
               >
                 <BrainCircuit size={14} />
-                Conselho {executedCouncil.length}/{councilVotes.length} agentes
-                {event.analysis.consensusHomePct !== null && event.analysis.consensusHomePct !== undefined
-                  ? ` · ${event.analysis.consensusHomePct >= 50 ? `${event.home} ${event.analysis.consensusHomePct.toFixed(0)}%` : `${event.away} ${(100 - event.analysis.consensusHomePct).toFixed(0)}%`}`
+                Conselho {executedCouncil.length}/{fullVotes.length} agentes
+                {dc && dc.topSide
+                  ? ` · ${dc.topSide === "home" ? event.home : event.away} ${dc.weightedConsensusPct.toFixed(0)}% (${dc.decisiveFamiliesCount} fam.)`
                   : ""}
               </button>
               {councilOpen && (
                 <div className="details-block mt-sm">
-                  {councilVotes.map((v) => (
+                  {dc && dc.executedAgents > 0 && (
+                    <>
+                      <div className="xray-vote-bar" aria-label="Distribuição de votos do conselho">
+                        <div
+                          className="xray-vote-seg v-1"
+                          style={{
+                            width: `${(dc.homeVotes / Math.max(1, dc.executedAgents)) * 100}%`,
+                          }}
+                          title={`${event.home}: ${dc.homeVotes}`}
+                        />
+                        <div
+                          className="xray-vote-seg v-n"
+                          style={{
+                            width: `${(dc.neutralVotes / Math.max(1, dc.executedAgents)) * 100}%`,
+                          }}
+                          title={`Neutros: ${dc.neutralVotes}`}
+                        />
+                        <div
+                          className="xray-vote-seg v-2"
+                          style={{
+                            width: `${(dc.awayVotes / Math.max(1, dc.executedAgents)) * 100}%`,
+                          }}
+                          title={`${event.away}: ${dc.awayVotes}`}
+                        />
+                      </div>
+                      <div className="card-meta-line mono-num mb-xs">
+                        <span className="text-positive">
+                          {event.home}: {dc.homeVotes}
+                        </span>
+                        <span>Neutro: {dc.neutralVotes}</span>
+                        <span className="text-info">
+                          {event.away}: {dc.awayVotes}
+                        </span>
+                        <span>Em espera: {dc.waitingVotes}</span>
+                      </div>
+                    </>
+                  )}
+                  <div className="agent-filter-row mb-xs">
+                    {COUNCIL_FAMILIES.map((fam) => (
+                      <button
+                        key={fam}
+                        type="button"
+                        className={councilFamily === fam ? "toggle-btn active" : "toggle-btn"}
+                        onClick={() => setCouncilFamily(fam)}
+                      >
+                        {fam}
+                      </button>
+                    ))}
+                  </div>
+                  {filteredCouncilVotes.map((v) => (
                     <div key={v.id} className="compact-copy-sm mb-xs">
                       <b>{v.agent}</b>{" "}
                       <span className="muted-inline">
-                        ({v.status === "waiting" ? "em espera" : v.vote === "home" ? event.home : v.vote === "away" ? event.away : "Neutro"}
-                        {v.status === "executed" && v.confidence > 0 ? ` · ${pct(v.confidence)}` : ""})
+                        ({v.family} ·{" "}
+                        {v.status === "waiting"
+                          ? "em espera"
+                          : v.vote === "home"
+                            ? event.home
+                            : v.vote === "away"
+                              ? event.away
+                              : "Neutro"}
+                        {v.status === "executed" && v.confidence > 0
+                          ? ` · ${pct(v.confidence)}`
+                          : ""}
+                        )
                       </span>
                       : {v.reason}
                     </div>
@@ -1147,7 +1781,7 @@ function MultiSportCard({
       )}
 
       {((event.espnSport && event.espnSlug && /^\d+$/.test(event.id)) ||
-        event.analysis ||
+        a ||
         event.odds) && (
         <div>
           <button
@@ -1170,15 +1804,28 @@ function MultiSportCard({
                 task="multisport_event"
                 cacheKey={`ms:${event.id}:${event.phase}:${event.homeScore ?? ""}-${event.awayScore ?? ""}:${summary ? "sum" : "base"}`}
                 title={`Parecer IA · ${event.competition}`}
-                subtitle="Cruza probabilidades do modelo, odds justas, parciais e boletim do evento."
+                subtitle="Cruza os 30 agentes autônomos, probabilidades do modelo, odds justas, parciais e boletim do evento."
                 ctaLabel="Analisar Evento com IA"
                 buildContext={() =>
                   buildMultiSportAiContext({
                     event,
                     summary,
+                    ledgerStats,
                   })
                 }
               />
+
+              {a?.supervisor && a.supervisor.cautions.length > 0 && (
+                <div className="details-block">
+                  <strong>Auditoria do Supervisor & Gate ({a.supervisor.decision})</strong>
+                  <p className="muted-inline">{a.supervisor.reason}</p>
+                  <ul className="verdict-reasons compact">
+                    {a.supervisor.cautions.map((c, idx) => (
+                      <li key={idx}>{c}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {event.espnSport && event.espnSlug && /^\d+$/.test(event.id) && (
                 summaryLoading ? (
@@ -1188,77 +1835,104 @@ function MultiSportCard({
                     Detalhes adicionais ainda não publicados pela ESPN para este evento.
                   </p>
                 ) : (
-                <>
-                  {summary.predictor && (
-                    <div className="details-block">
-                      <strong>
-                        Previsão de Confronto ESPN: Casa{" "}
-                        {summary.predictor.homePct.toFixed(1)}% · Fora{" "}
-                        {summary.predictor.awayPct.toFixed(1)}%
-                      </strong>
-                    </div>
-                  )}
-                  {summary.seasonSeriesSummary && (
-                    <div className="details-block">
-                      <span>Confronto direto época: {summary.seasonSeriesSummary}</span>
-                    </div>
-                  )}
-                  {summary.lineMovement && (
-                    <div className="details-block mono-num">
-                      <strong>
-                        Movimento de linhas ({summary.lineMovement.provider ?? "Operador"})
-                      </strong>
-                      {summary.lineMovement.spreadOpen ||
-                      summary.lineMovement.spreadClose ? (
-                        <span>
-                          Handicap: {summary.lineMovement.spreadOpen ?? "—"} →{" "}
-                          {summary.lineMovement.spreadClose ?? "—"}
-                        </span>
-                      ) : null}
-                      {summary.lineMovement.totalOpen ||
-                      summary.lineMovement.totalClose ? (
-                        <span>
-                          Total: {summary.lineMovement.totalOpen ?? "—"} →{" "}
-                          {summary.lineMovement.totalClose ?? "—"}
-                        </span>
-                      ) : null}
-                      {summary.lineMovement.mlHomeOpen ||
-                      summary.lineMovement.mlHomeClose ? (
-                        <span>
-                          Vencedor Casa (US): {summary.lineMovement.mlHomeOpen ?? "—"} →{" "}
-                          {summary.lineMovement.mlHomeClose ?? "—"}
-                        </span>
-                      ) : null}
-                    </div>
-                  )}
-                  {summary.teamStats.length > 0 && (
-                    <div className="details-block">
-                      <strong>Comparativo estatístico de equipa</strong>
-                      <div className="espn-stats-grid">
-                        {summary.teamStats.slice(0, 8).map((st) => (
-                          <div className="espn-stat-row" key={st.name}>
-                            <b>{st.home}</b>
-                            <span>{st.name}</span>
-                            <b>{st.away}</b>
-                          </div>
+                  <>
+                    {summary.predictor && (
+                      <div className="details-block mono-num">
+                        <strong>
+                          Previsão de Confronto ESPN: Casa{" "}
+                          {summary.predictor.homePct.toFixed(1)}% · Fora{" "}
+                          {summary.predictor.awayPct.toFixed(1)}%
+                        </strong>
+                      </div>
+                    )}
+                    {summary.seasonSeriesSummary && (
+                      <div className="details-block">
+                        <span>Confronto direto época: {summary.seasonSeriesSummary}</span>
+                      </div>
+                    )}
+                    {summary.lineMovement && (
+                      <div className="details-block mono-num">
+                        <strong>
+                          Movimento de linhas ({summary.lineMovement.provider ?? "Operador"})
+                          {a?.lineSignals?.mlSteamHomePp !== null &&
+                          a?.lineSignals?.mlSteamHomePp !== undefined
+                            ? ` · Steam ML Casa ${a.lineSignals.mlSteamHomePp >= 0 ? "+" : ""}${a.lineSignals.mlSteamHomePp} pp`
+                            : ""}
+                        </strong>
+                        {summary.lineMovement.spreadOpen ||
+                        summary.lineMovement.spreadClose ? (
+                          <span>
+                            Handicap: {summary.lineMovement.spreadOpen ?? "—"} →{" "}
+                            {summary.lineMovement.spreadClose ?? "—"}
+                          </span>
+                        ) : null}
+                        {summary.lineMovement.totalOpen ||
+                        summary.lineMovement.totalClose ? (
+                          <span>
+                            Total: {summary.lineMovement.totalOpen ?? "—"} →{" "}
+                            {summary.lineMovement.totalClose ?? "—"}
+                          </span>
+                        ) : null}
+                        {summary.lineMovement.mlHomeOpen ||
+                        summary.lineMovement.mlHomeClose ? (
+                          <span>
+                            Vencedor Casa (US): {summary.lineMovement.mlHomeOpen ?? "—"} →{" "}
+                            {summary.lineMovement.mlHomeClose ?? "—"}
+                          </span>
+                        ) : null}
+                        {summary.lineMovement.mlAwayOpen ||
+                        summary.lineMovement.mlAwayClose ? (
+                          <span>
+                            Vencedor Fora (US): {summary.lineMovement.mlAwayOpen ?? "—"} →{" "}
+                            {summary.lineMovement.mlAwayClose ?? "—"}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
+                    {summary.teamStats.length > 0 && (
+                      <div className="details-block">
+                        <strong>Comparativo estatístico de equipa</strong>
+                        <div className="ms-stat-bars">
+                          {summary.teamStats.slice(0, 10).map((st) => {
+                            const hNum = Number(String(st.home).replace(",", ".").replace(/[^0-9.\-]/g, ""));
+                            const aNum = Number(String(st.away).replace(",", ".").replace(/[^0-9.\-]/g, ""));
+                            const validNums = Number.isFinite(hNum) && Number.isFinite(aNum) && hNum >= 0 && aNum >= 0 && hNum + aNum > 0;
+                            const homeShare = validNums ? (hNum / (hNum + aNum)) * 100 : 50;
+                            return (
+                              <div className="ms-stat-bar-item" key={st.name}>
+                                <div className="ms-stat-bar-head mono-num">
+                                  <b>{st.home}</b>
+                                  <span>{st.name}</span>
+                                  <b>{st.away}</b>
+                                </div>
+                                {validNums && (
+                                  <div className="ms-stat-bar-track">
+                                    <div
+                                      className="ms-stat-bar-fill"
+                                      style={{ width: `${homeShare}%` }}
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                    {summary.injuries.length > 0 && (
+                      <div className="details-block">
+                        <strong>Boletim clínico / baixas</strong>
+                        {summary.injuries.map((team) => (
+                          <p key={team.team}>
+                            <b>{team.team}:</b>{" "}
+                            {team.items
+                              .map((i) => `${i.player} (${i.status})`)
+                              .join(", ")}
+                          </p>
                         ))}
                       </div>
-                    </div>
-                  )}
-                  {summary.injuries.length > 0 && (
-                    <div className="details-block">
-                      <strong>Boletim clínico / baixas</strong>
-                      {summary.injuries.map((team) => (
-                        <p key={team.team}>
-                          <b>{team.team}:</b>{" "}
-                          {team.items
-                            .map((i) => `${i.player} (${i.status})`)
-                            .join(", ")}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-                </>
+                    )}
+                  </>
                 )
               )}
             </div>

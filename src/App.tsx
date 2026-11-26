@@ -33,6 +33,7 @@ import {
   type MatchView,
 } from "./lib/football";
 import {
+  buildCalibrationSnapshot,
   isValidForecastDistribution,
   resolveForecastOutcome,
   resolveMarketOutcomes,
@@ -65,7 +66,7 @@ import {
   summarizeLiveLedger,
   type LiveForecastSnapshot,
 } from "./lib/live-ledger";
-import { autoSettleTipsFromMatches } from "./lib/auto-settle";
+import { autoSettleTipsFromMatches, resolveFinishedMatchesWithHistory } from "./lib/auto-settle";
 import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects";
 import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import BetPerformance from "./components/BetPerformance";
@@ -686,7 +687,12 @@ export default function App() {
           }
         });
     }
-    const settledReport = autoSettleTipsFromMatches(window.localStorage, matches);
+    const historicalResults = loadHistoricalResults(window.localStorage);
+    const settledReport = autoSettleTipsFromMatches(
+      window.localStorage,
+      matches,
+      historicalResults
+    );
     if (settledReport.settled > 0) {
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
     }
@@ -696,6 +702,24 @@ export default function App() {
     if (!matches.length) return;
     const next = [...forecastRecordsRef.current];
     let changed = false;
+    const historicalResults =
+      typeof window !== "undefined" ? loadHistoricalResults(window.localStorage) : [];
+    const pendingForecasts = next.filter((r) => !r.result);
+    const resolvedMatchesForForecasts =
+      historicalResults.length && pendingForecasts.length
+        ? resolveFinishedMatchesWithHistory(
+            matches,
+            historicalResults,
+            pendingForecasts.map((r) => ({
+              matchId: r.id,
+              league: r.league,
+              match: r.match,
+              kickoff: r.kickoff,
+            }))
+          )
+        : matches;
+    const resolvedById = new Map(resolvedMatchesForForecasts.map((m) => [m.id, m]));
+
     for (const m of matches) {
       const index = next.findIndex((x) => x.id === m.id);
       if (
@@ -744,10 +768,15 @@ export default function App() {
           ),
         });
         changed = true;
-      } else if (
+      }
+    }
+
+    for (let i = 0; i < next.length; i++) {
+      if (next[i].result) continue;
+      const m = resolvedById.get(next[i].id);
+      if (
+        m &&
         m.phase === "post" &&
-        index >= 0 &&
-        !next[index].result &&
         m.homeScore !== null &&
         m.awayScore !== null &&
         Number.isFinite(m.homeScore) &&
@@ -755,11 +784,11 @@ export default function App() {
         m.homeScore >= 0 &&
         m.awayScore >= 0
       ) {
-        next[index] = {
-          ...next[index],
+        next[i] = {
+          ...next[i],
           result: resolveForecastOutcome(m.homeScore, m.awayScore),
           markets: resolveMarketOutcomes(
-            next[index].markets ?? {},
+            next[i].markets ?? {},
             m.homeScore,
             m.awayScore
           ),
@@ -767,6 +796,7 @@ export default function App() {
         changed = true;
       }
     }
+
     if (changed) {
       const trimmed = next.slice(-2000);
       safeStorageSetItem(window.localStorage, FORECAST_KEY, JSON.stringify(trimmed));
@@ -815,7 +845,23 @@ export default function App() {
       }
     }
 
-    const settled = settleLiveSnapshots(next, matches, liveDetails);
+    const pendingLive = next.filter((r) => r.status === "pending");
+    const historicalResults = loadHistoricalResults(window.localStorage);
+    const liveMatchesForSettlement =
+      historicalResults.length && pendingLive.length
+        ? resolveFinishedMatchesWithHistory(
+            matches,
+            historicalResults,
+            pendingLive.map((r) => ({
+              matchId: r.matchId,
+              league: r.league,
+              match: r.match,
+              kickoff: r.kickoff,
+            }))
+          )
+        : matches;
+
+    const settled = settleLiveSnapshots(next, liveMatchesForSettlement, liveDetails);
     if (settled.settledCount > 0) {
       next = settled.records;
       changed = true;
@@ -830,15 +876,17 @@ export default function App() {
 
   // Closed-loop Agent Audit & Learning Engine:
   // 1) Auto-captures pre-match & live agent predictions (with full agent votes snapshot)
-  // 2) Auto-settles finished matches and classifies error root causes
+  // 2) Auto-settles finished matches (including cross-day historical ledger matches) and classifies error root causes
   // 3) Recomputes learned per-agent/family weights, league-market biases, and temperature scaling
   useEffect(() => {
     if (typeof window === "undefined" || !matches.length) return;
     let next = agentAuditRecordsRef.current;
     let changed = false;
 
+    const calibrationSnapshot = buildCalibrationSnapshot(forecastRecords);
+
     // Capture Pre-Match Agent Verdicts
-    const preReports = runAgentsForBoard(matches, agentContexts, undefined, {
+    const preReports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot, {
       liveDetails,
       learningState: agentLearningState,
     });
@@ -941,6 +989,12 @@ export default function App() {
           confidence: v.confidence,
           status: v.status,
         })),
+        specialistForecasts: study.topOpportunities.map((opp) => ({
+          specialist: `Estudo Live · ${opp.category}`,
+          group: opp.category,
+          market: opp.market,
+          probability: opp.probability,
+        })),
         contextFlags: {
           paceLabel: study.paceLabel,
           paceRatio: study.paceRatio,
@@ -955,8 +1009,24 @@ export default function App() {
       }
     }
 
-    // Auto-Settle Finished Predictions & Classify Errors
-    const settled = settleAgentAuditLedger(next, matches, liveDetails);
+    // Auto-Settle Finished Predictions (including cross-day historical ledger) & Classify Errors
+    const pendingAudit = next.filter((r) => r.status === "pending");
+    const historicalResults = loadHistoricalResults(window.localStorage);
+    const matchesForAuditSettlement =
+      historicalResults.length && pendingAudit.length
+        ? resolveFinishedMatchesWithHistory(
+            matches,
+            historicalResults,
+            pendingAudit.map((r) => ({
+              matchId: r.matchId,
+              league: r.league,
+              leagueId: r.leagueId,
+              match: r.match,
+              kickoff: r.kickoff,
+            }))
+          )
+        : matches;
+    const settled = settleAgentAuditLedger(next, matchesForAuditSettlement, liveDetails);
     if (settled.settledCount > 0) {
       next = settled.records;
       changed = true;
@@ -1048,7 +1118,7 @@ export default function App() {
             <strong>
               MARB0R0<span>BETS</span>
             </strong>
-            <small>Sports Intelligence</small>
+            <small>Inteligência Desportiva</small>
           </div>
           <button
             type="button"
@@ -1209,7 +1279,7 @@ export default function App() {
             <span
               role="status"
               aria-live="polite"
-              className={`sync-status-pill is-${syncStatus}`}
+              className={`sync-status-indicator is-${syncStatus}`}
               title={
                 syncStatus === "synced"
                   ? "Dados sincronizados com o servidor"
@@ -1224,7 +1294,7 @@ export default function App() {
                   ? "Dados guardados"
                   : syncStatus === "syncing"
                     ? "A sincronizar…"
-                    : "Erro sync"}
+                    : "Erro de sync"}
               </span>
             </span>
 
@@ -1319,7 +1389,7 @@ export default function App() {
             <div className="goal-toast-stack" aria-live="assertive">
               {goalAlerts.map((alert) => (
                 <div className="goal-toast" key={alert.id}>
-                  <strong>GOLO · {alert.team}</strong>
+                  <strong>Golo · {alert.team}</strong>
                   <span>
                     {alert.match} · {alert.score}
                   </span>

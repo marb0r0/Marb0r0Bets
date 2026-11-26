@@ -4,10 +4,7 @@ import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
 import { refineEngineConsensusPct } from "../lib/agent-quality";
-import {
-  calculateForecastMetrics,
-  getMarketDegradationAlerts,
-} from "../lib/calibration";
+import { buildCalibrationSnapshot } from "../lib/calibration";
 import { collectLineAlerts } from "../lib/line-alerts";
 import type { ClosingLineItem } from "../lib/server-sync";
 import DecisionScanner from "./DecisionScanner";
@@ -55,18 +52,10 @@ export default function DecisionScannerConnected({
     return buildFamilyReliabilityMap(window.localStorage);
   }, [stateTick]);
 
-  const calibrationSnapshot = useMemo(() => {
-    const metrics = calculateForecastMetrics(records);
-    const alerts = getMarketDegradationAlerts(records, { windowSize: 30, minimumSample: 20 });
-    return {
-      observations: metrics.observations,
-      brier: metrics.brier,
-      logLoss: metrics.logLoss,
-      degradedMarkets: alerts
-        .filter((a) => a.degraded)
-        .map((a) => `${a.league} (${a.market})`),
-    };
-  }, [records]);
+  const calibrationSnapshot = useMemo(
+    () => buildCalibrationSnapshot(records),
+    [records]
+  );
 
   const familyWeights = useMemo(
     () =>
