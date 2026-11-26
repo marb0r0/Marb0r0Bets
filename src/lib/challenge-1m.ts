@@ -484,22 +484,17 @@ export function settleChallengeEntry(
   outcome: "won" | "lost" | "void"
 ): ChallengeState {
   const history = loadChallengeHistory(storage);
-  let appliedOdds = 1;
-  let stake = 0;
-  let bankBefore = 0;
-  let mode: StakeMode = "kelly";
-  let found = false;
+  const target = history.find((e) => e.id === entryId && e.status === "accepted");
+  if (!target) return loadChallengeState(storage);
 
-  const nextHistory = history.map((e) => {
-    if (e.id !== entryId || e.status !== "accepted") return e;
-    found = true;
-    appliedOdds = e.proposal.combinedOdds;
-    stake = e.stakeUnits;
-    bankBefore = e.bankBefore;
-    mode = e.stakeMode ?? "allin";
-    return { ...e, status: outcome };
-  });
-  if (!found) return loadChallengeState(storage);
+  const appliedOdds = target.proposal.combinedOdds;
+  const stake = target.stakeUnits;
+  const bankBefore = target.bankBefore;
+  const mode: StakeMode = target.stakeMode === "allin" ? "allin" : "kelly";
+
+  const nextHistory = history.map((e) =>
+    e.id === entryId && e.status === "accepted" ? { ...e, status: outcome } : e
+  );
   saveChallengeHistory(storage, nextHistory);
 
   const state = loadChallengeState(storage);
