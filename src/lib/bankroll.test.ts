@@ -27,3 +27,19 @@ test("placeTipStake rejects a stake that exceeds the remaining weekly limit", ()
   assert.equal(result.ok, false);
   if (!result.ok) assert.match(result.message, /restante semanal/);
 });
+
+
+test("loadBankroll clamps negative daily and weekly stakes to zero", async () => {
+  const { BANKROLL_KEY, loadBankroll } = await import("./bankroll.ts");
+  const storage = new MemoryStorage();
+  const initial = defaultBankroll(1000);
+  storage.setItem(BANKROLL_KEY, JSON.stringify({
+    ...initial,
+    dailyStaked: -500,
+    weeklyStaked: -900,
+  }));
+
+  const loaded = loadBankroll(storage);
+  assert.equal(loaded.dailyStaked, 0);
+  assert.equal(loaded.weeklyStaked, 0);
+});
