@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { defaultBankroll, placeTipStake, saveBankroll } from "./bankroll.ts";
+import { BANKROLL_KEY, defaultBankroll, loadBankroll, placeTipStake, saveBankroll } from "./bankroll.ts";
 import { TIPSTER_STRICT } from "./tipster-engine.ts";
 
 class MemoryStorage {
@@ -29,8 +29,7 @@ test("placeTipStake rejects a stake that exceeds the remaining weekly limit", ()
 });
 
 
-test("loadBankroll clamps negative daily and weekly stakes to zero", async () => {
-  const { BANKROLL_KEY, loadBankroll } = await import("./bankroll.ts");
+test("loadBankroll clamps negative daily and weekly stakes to zero", () => {
   const storage = new MemoryStorage();
   const initial = defaultBankroll(1000);
   storage.setItem(BANKROLL_KEY, JSON.stringify({
