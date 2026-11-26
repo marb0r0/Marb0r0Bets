@@ -15,6 +15,7 @@ import {
   Target,
   Ticket,
   Trophy,
+  Rocket,
   Wallet,
   X,
 } from "lucide-react";
@@ -80,6 +81,7 @@ import OverviewPage from "./components/OverviewPage";
 import { NotificationToggle, OfflineIndicator, PWAInstallButton } from "./components/PWAStatus";
 import SimulatorPanel from "./components/SimulatorPanel";
 import SportsHub from "./components/SportsHub";
+import Challenge1to1M from "./components/Challenge1to1M";
 import TeamHub from "./components/TeamHub";
 import { safeStorageSetItem } from "./lib/timeout-signal";
 import {
@@ -116,6 +118,7 @@ const NAV_GROUPS: Array<{
     items: [
       { label: "Modelos e auditoria", icon: BrainCircuit },
       { label: "As minhas apostas", icon: Wallet },
+      { label: "1 a 1 milhão", icon: Rocket },
     ],
   },
 ];
@@ -1545,6 +1548,10 @@ export default function App() {
           {page === "Outras modalidades" && (
             <SportsHub dateOffset={dateOffset} slip={slip} togglePick={togglePick} />
           )}
+
+        {page === "1 a 1 milhão" && (
+          <Challenge1to1M dateOffset={dateOffset} />
+        )}
 
           {page === "Modelos e auditoria" && (
             <IntelligenceHub
