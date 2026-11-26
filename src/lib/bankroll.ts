@@ -79,10 +79,10 @@ export function loadBankroll(storage: SimpleStorage): BankrollSnapshot {
     const bankroll = Number(parsed.bankroll);
     if (!Number.isFinite(bankroll) || bankroll <= 0) return defaultBankroll();
     const dailyDate = typeof parsed.dailyDate === "string" ? parsed.dailyDate : todayKey();
-    let dailyStaked = Number(parsed.dailyStaked) || 0;
+    let dailyStaked = Math.max(0, Number(parsed.dailyStaked) || 0);
     if (dailyDate !== todayKey()) dailyStaked = 0;
     const weeklyWeek = typeof parsed.weeklyWeek === "string" ? parsed.weeklyWeek : weekKey();
-    let weeklyStaked = Number(parsed.weeklyStaked) || 0;
+    let weeklyStaked = Math.max(0, Number(parsed.weeklyStaked) || 0);
     if (weeklyWeek !== weekKey()) weeklyStaked = 0;
     const openExposure = Math.max(0, Number(parsed.openExposure) || 0);
     const peakBankroll = Math.max(bankroll, Number(parsed.peakBankroll) || bankroll);
