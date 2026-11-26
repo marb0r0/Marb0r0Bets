@@ -150,6 +150,9 @@ function recoverPendingSettlement(storage: SimpleStorage): void {
       if (!persisted || persisted.lastSettlementId !== journal.betId || persisted.bankroll !== next.bankroll) return;
     }
 
+    // The ledger is secondary, but replay it before clearing the journal so
+    // recovery also repairs the analytics record after an interrupted settle.
+    syncLedgerSettle(storage, journal.betId, journal.outcome, journal.closingOdds);
     storage.setItem(BANKROLL_SETTLEMENT_JOURNAL_KEY, "");
     if (storage.getItem(BANKROLL_SETTLEMENT_JOURNAL_KEY) !== "") return;
     try {
@@ -445,10 +448,6 @@ export function settleBankrollBet(
 
   recoverPendingSettlement(storage);
   const snap = loadBankroll(storage);
-  const settled = loadBankrollBets(storage).find((item) => item.id === betId);
-  if (settled?.status === outcome && settled.pnl === pnl && snap.lastSettlementId === betId) {
-    syncLedgerSettle(storage, betId, outcome, closingOdds);
-  }
   return snap;
 }
 
