@@ -115,6 +115,9 @@ export default function DecisionScanner({
   const [localContexts, setLocalContexts] = useState<Record<string, MatchAgentContext | null>>({});
   const [sessionTick, setSessionTick] = useState(0);
   const enrichedRef = useRef<Set<string>>(new Set());
+  // Prevent the auto-journal effect from reprocessing the same candidate set
+  // after its own state-updated event increments sessionTick.
+  const autoJournalSignatureRef = useRef<string>("");
 
   const matchById = useMemo(() => new Map(matches.map((m) => [m.id, m])), [matches]);
 
@@ -369,6 +372,12 @@ export default function DecisionScanner({
 
   useEffect(() => {
     if (typeof window === "undefined" || !ruled.length) return;
+    const signature = ruled
+      .map((item) => `${item.matchId}:${item.market}:${item.grade}:${item.adjustedProbability}:${item.odds}`)
+      .sort()
+      .join("|");
+    if (signature === autoJournalSignatureRef.current) return;
+    autoJournalSignatureRef.current = signature;
     let added = 0;
     let actionableAdded = 0;
     for (const item of ruled) {
