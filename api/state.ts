@@ -2,6 +2,7 @@
 import { requireSession, requireSameOrigin } from "../server/auth.ts";
 import { ensureWorkspaceTable, getSql, mergeById } from "../server/db.ts";
 import { persistWorkspace } from "../server/workspace-persistence.ts";
+import { preserveCommittedBankroll } from "../server/bankroll-placement.ts";
 
 const limits = {
   betLedger: 20000, tipJournal: 5000, forecastRecords: 2000,
@@ -24,6 +25,7 @@ function mergeWorkspace(current, body) {
       next[key] = !previous || !Number.isFinite(previousTime) || (Number.isFinite(incomingTime) && incomingTime >= previousTime) ? incoming : previous;
     } else next[key] = previous ?? null;
   }
+  preserveCommittedBankroll(current, next);
   next.updatedAt = new Date().toISOString();
   return next;
 }
