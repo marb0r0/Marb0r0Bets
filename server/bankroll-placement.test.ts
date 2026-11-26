@@ -1,0 +1,55 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { applyBankrollPlacement, BankrollPlacementError } from "./bankroll-placement.ts";
+
+const input = (id: string) => ({
+  input: {
+    tipId: id, matchId: `match-${id}`, match: "Casa vs Fora", market: "1X2",
+    selection: "Casa", odds: 2, stakePct: 0.015, probability: 0.6,
+  },
+  initialBankroll: { bankroll: 1000, peakBankroll: 1000, dailyStaked: 0, weeklyStaked: 0, openExposure: 0 },
+  timeZone: "Europe/Lisbon",
+});
+
+test("server placement reserves bankroll and writes bet + ledger in one workspace payload", () => {
+  const result = applyBankrollPlacement({}, input("atomic-1"));
+  assert.equal(result.stake, 15);
+  assert.equal(result.snap.openExposure, 15);
+  assert.equal(result.snap.dailyStaked, 15);
+  assert.equal(result.snap.weeklyStaked, 15);
+  assert.equal(result.payload.bankrollBets.length, 1);
+  assert.equal(result.payload.betLedger.length, 1);
+});
+
+test("server placement recalculates limits from latest committed workspace", () => {
+  let current: Record<string, any> = {};
+  for (let i = 0; i < 4; i++) {
+    const result = applyBankrollPlacement(current, input(`atomic-${i}`));
+    current = result.payload;
+  }
+  assert.equal(current.bankroll.openExposure, 60);
+  assert.equal(current.bankroll.dailyStaked, 60);
+  assert.throws(
+    () => applyBankrollPlacement(current, input("atomic-over-limit")),
+    (error: unknown) => error instanceof BankrollPlacementError && error.status === 409,
+  );
+  assert.equal(current.bankrollBets.length, 4);
+});
+
+test("server placement rejects duplicate open tip IDs without changing workspace", () => {
+  const first = applyBankrollPlacement({}, input("same-tip"));
+  assert.throws(
+    () => applyBankrollPlacement(first.payload, input("same-tip")),
+    (error: unknown) => error instanceof BankrollPlacementError && error.code === "duplicate_bet",
+  );
+  assert.equal(first.payload.bankrollBets.length, 1);
+});
+
+test("server placement rejects stake above strict per-bet cap", () => {
+  const body = input("too-large");
+  body.input.stakePct = 0.02;
+  assert.throws(
+    () => applyBankrollPlacement({}, body),
+    (error: unknown) => error instanceof BankrollPlacementError && error.code === "invalid_input",
+  );
+});
