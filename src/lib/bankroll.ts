@@ -345,7 +345,17 @@ export function settleBankrollBet(
     return { ...b, status: outcome, pnl };
   });
   if (!found) return loadBankroll(storage);
-  saveBankrollBets(storage, next);
+  // Do not mutate bankroll unless the settled status is durably written.
+  // Otherwise a retry could settle the same open bet and apply P&L twice.
+  try {
+    storage.setItem(BANKROLL_BETS_KEY, JSON.stringify(next.slice(-2000)));
+    const persisted = loadBankrollBets(storage).find((bet) => bet.id === betId);
+    if (!persisted || persisted.status !== outcome || persisted.pnl !== pnl) {
+      return loadBankroll(storage);
+    }
+  } catch {
+    return loadBankroll(storage);
+  }
   const snap = releaseStake(storage, stake, pnl);
   syncLedgerSettle(storage, betId, outcome, closingOdds);
   return snap;
