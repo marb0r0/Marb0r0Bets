@@ -39,13 +39,7 @@ import {
 } from "../lib/agent-engine";
 import { refineEngineConsensusPct } from "../lib/agent-quality";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
-import {
-  evaluateMultiSportEvent,
-  loadMultiSportBoard,
-  type MultiSportEvent,
-} from "../lib/multi-sport";
-import { computeMultiSportAgentWeights } from "../lib/multi-sport-agents";
-import { loadMultiSportForecastLedger } from "../lib/multi-sport-ledger";
+import { loadMultiSportBoard, type MultiSportEvent } from "../lib/multi-sport";
 import { pushStateToServer } from "../lib/server-sync";
 
 const SPORT_LABEL: Record<string, string> = {
@@ -66,9 +60,113 @@ function pctLabel(v: number): string {
 }
 
 const emptyStorage = {
-  getItem: () => null,
+  getItem: () => null as string | null,
   setItem: () => {},
 };
+
+function footballCandidatesFromMatch(m: MatchView): RawChallengeCandidate[] {
+  if (m.phase !== "pre" || !m.odds) return [];
+  const out: RawChallengeCandidate[] = [];
+  const options: Array<{ key: string; selection: string; odds: number }> = [
+    { key: "1", selection: m.home, odds: m.odds.home },
+    { key: "X", selection: "Empate", odds: m.odds.draw },
+    { key: "2", selection: m.away, odds: m.odds.away },
+  ];
+  for (const opt of options) {
+    if (!Number.isFinite(opt.odds) || opt.odds <= 1.01) continue;
+    const market = m.markets?.find((mk) => mk.group === "Resultado" && mk.name === opt.key);
+    const prob = market && Number.isFinite(market.probability) ? market.probability : null;
+    if (prob === null || prob < MIN_CONSENSUS) continue;
+    out.push({
+      id: `fb:${m.id}:${opt.key}`,
+      sport: "football",
+      matchId: m.id,
+      match: `${m.home} vs ${m.away}`,
+      league: m.league,
+      market: opt.key,
+      selection: opt.selection,
+      odds: opt.odds,
+      consensusPct: prob,
+      probability: prob,
+      kickoff: m.kickoff,
+    });
+  }
+  return out;
+}
+
+function multiSportCandidatesFromEvent(ev: MultiSportEvent): RawChallengeCandidate[] {
+  if (ev.phase !== "pre") return [];
+  const analysis = ev.analysis;
+  if (!analysis) return [];
+
+  const decorrelated = analysis.decorrelatedConsensus as
+    | {
+        weightedConsensusPct?: number;
+        side?: "home" | "away" | null;
+        topSide?: "home" | "away" | null;
+      }
+    | null
+    | undefined;
+
+  let consensus =
+    typeof decorrelated?.weightedConsensusPct === "number"
+      ? decorrelated.weightedConsensusPct
+      : typeof analysis.consensusHomePct === "number"
+        ? analysis.consensusHomePct
+        : null;
+
+  if (consensus !== null && consensus > 1) consensus = consensus / 100;
+
+  const modelHome = analysis.modelProbHome;
+  const modelAway = analysis.modelProbAway;
+
+  // Fallback: usar probabilidade do modelo se ≥75%
+  if (consensus === null || consensus < MIN_CONSENSUS) {
+    if (modelHome != null && modelHome >= MIN_CONSENSUS) {
+      consensus = modelHome;
+    } else if (modelAway != null && modelAway >= MIN_CONSENSUS) {
+      consensus = modelAway;
+    }
+  }
+  if (consensus === null || consensus < MIN_CONSENSUS) return [];
+
+  let side: "home" | "away" | null =
+    decorrelated?.side ?? decorrelated?.topSide ?? null;
+  if (!side && modelHome != null && modelAway != null) {
+    side = modelHome >= modelAway ? "home" : "away";
+    consensus = Math.max(modelHome, modelAway);
+    if (consensus < MIN_CONSENSUS) return [];
+  }
+  if (!side) return [];
+
+  let useOdds = side === "home" ? ev.odds?.homeOdds ?? null : ev.odds?.awayOdds ?? null;
+  if (!useOdds || useOdds <= 1) {
+    const fair = side === "home" ? modelHome : modelAway;
+    if (fair && fair > 0.01 && fair < 0.99) useOdds = 1 / fair;
+  }
+  if (!useOdds || useOdds <= 1.01) return [];
+
+  const prob =
+    side === "home"
+      ? modelHome ?? consensus
+      : modelAway ?? consensus;
+
+  return [
+    {
+      id: `ms:${ev.sport}:${ev.id}:${side}`,
+      sport: ev.sport,
+      matchId: String(ev.id),
+      match: `${ev.home} vs ${ev.away}`,
+      league: ev.competition,
+      market: "ML",
+      selection: side === "home" ? ev.home : ev.away,
+      odds: useOdds,
+      consensusPct: consensus,
+      probability: prob ?? consensus,
+      kickoff: ev.start,
+    },
+  ];
+}
 
 export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number }) {
   const [state, setState] = useState<ChallengeState>(() =>
@@ -90,7 +188,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     setState(next);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-      void pushStateToServer(window.localStorage);
+      void pushStateToServer(window.localStorage).catch(() => undefined);
     }
   }, []);
 
@@ -98,161 +196,125 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     if (typeof window === "undefined") return [] as RawChallengeCandidate[];
     setLoading(true);
     setPoolInfo("A recolher jogos e consensos…");
+    const out: RawChallengeCandidate[] = [];
+    const seen = new Set<string>();
+
+    const pushUnique = (c: RawChallengeCandidate) => {
+      if (seen.has(c.id)) return;
+      seen.add(c.id);
+      out.push(c);
+    };
+
     try {
-      const storage = window.localStorage;
-      const out: RawChallengeCandidate[] = [];
-
-      const board = await loadBoard(dateOffset, true);
-      const matches: MatchView[] = (board?.matches ?? []).filter((m) => m.phase === "pre");
-      const contexts: Record<string, MatchAgentContext | null> = {};
-      const sample = matches.slice(0, 24);
-      await Promise.all(
-        sample.map(async (m) => {
-          try {
-            contexts[m.id] = await loadMatchAgentContext(m.leagueId, m.id);
-          } catch {
-            contexts[m.id] = null;
-          }
-        })
-      );
-
-      let familyReliability: Record<string, number> = {};
+      // 1) Futebol — mercados com probabilidade modelo ≥75%
       try {
-        familyReliability = buildFamilyReliabilityMap(storage);
-      } catch {
-        familyReliability = {};
-      }
+        const board = await loadBoard(dateOffset, true);
+        const matches: MatchView[] = (board?.matches ?? []).filter((m) => m.phase === "pre");
 
-      const reports = runAgentsForBoard(matches, contexts, undefined, {});
-      for (const r of reports) {
-        const m = matches.find((x) => x.id === r.matchId);
-        if (!m?.odds) continue;
+        for (const m of matches) {
+          for (const c of footballCandidatesFromMatch(m)) pushUnique(c);
+        }
 
-        let consensus = 0;
-        const votes = r.agentConsensus?.votes ?? [];
-        if (votes.length >= 3) {
+        // 2) Refinar com consenso de agentes (quando ≥75%)
+        try {
+          const contexts: Record<string, MatchAgentContext | null> = {};
+          const sample = matches.filter((m) => m.odds).slice(0, 20);
+          await Promise.all(
+            sample.map(async (m) => {
+              try {
+                contexts[m.id] = await loadMatchAgentContext(m.leagueId, m.id);
+              } catch {
+                contexts[m.id] = null;
+              }
+            })
+          );
+
+          let familyReliability: Record<string, number> = {};
           try {
-            const refined = refineEngineConsensusPct(votes, familyReliability);
-            if (refined.side && refined.consensusPct > 0) {
-              consensus =
-                refined.consensusPct > 1 ? refined.consensusPct / 100 : refined.consensusPct;
-            }
+            familyReliability = buildFamilyReliabilityMap(window.localStorage);
           } catch {
-            /* ignore refine errors */
+            familyReliability = {};
           }
+
+          const reports = runAgentsForBoard(matches, contexts);
+          for (const r of reports) {
+            const m = matches.find((x) => x.id === r.matchId);
+            if (!m?.odds) continue;
+
+            let consensus = 0;
+            const votes = r.agentConsensus?.votes ?? [];
+            if (votes.length >= 3) {
+              try {
+                const refined = refineEngineConsensusPct(votes, familyReliability);
+                if (refined.side && refined.consensusPct > 0) {
+                  consensus =
+                    refined.consensusPct > 1
+                      ? refined.consensusPct / 100
+                      : refined.consensusPct;
+                }
+              } catch {
+                /* ignore */
+              }
+            }
+            if (!consensus) {
+              const raw = r.agentConsensus?.consensusPct;
+              if (typeof raw === "number" && raw > 0) {
+                consensus = raw > 1 ? raw / 100 : raw;
+              }
+            }
+            if (consensus < MIN_CONSENSUS) continue;
+
+            const outcome =
+              r.agentConsensus?.topOutcome ?? r.recommendation?.targetOutcome ?? null;
+            let selection = "";
+            let odds = 0;
+            let market = "1X2";
+            if (outcome === "1") {
+              selection = m.home;
+              odds = m.odds.home;
+              market = "1";
+            } else if (outcome === "2") {
+              selection = m.away;
+              odds = m.odds.away;
+              market = "2";
+            } else if (outcome === "X") {
+              selection = "Empate";
+              odds = m.odds.draw;
+              market = "X";
+            } else {
+              continue;
+            }
+            if (!Number.isFinite(odds) || odds <= 1.01) continue;
+
+            pushUnique({
+              id: `fb:${m.id}:${market}`,
+              sport: "football",
+              matchId: m.id,
+              match: `${m.home} vs ${m.away}`,
+              league: m.league,
+              market,
+              selection,
+              odds,
+              consensusPct: consensus,
+              probability: consensus,
+              kickoff: m.kickoff,
+            });
+          }
+        } catch {
+          /* agentes opcionais */
         }
-        if (!consensus) {
-          const raw = r.agentConsensus?.consensusPct;
-          if (typeof raw === "number" && raw > 0) consensus = raw > 1 ? raw / 100 : raw;
-        }
-        if (consensus < MIN_CONSENSUS) continue;
-
-        const outcome = r.agentConsensus?.topOutcome ?? r.recommendation?.targetOutcome;
-        let selection = r.agentConsensus?.topSelection ?? "";
-        let odds = 0;
-        let market = "1X2";
-
-        if (outcome === "1") {
-          selection = m.home;
-          odds = m.odds.home;
-          market = "1";
-        } else if (outcome === "2") {
-          selection = m.away;
-          odds = m.odds.away;
-          market = "2";
-        } else if (outcome === "X") {
-          selection = "Empate";
-          odds = m.odds.draw;
-          market = "X";
-        } else {
-          const markets =
-            m.markets?.filter(
-              (mk) => mk.group === "Resultado" && Number(mk.probability) >= MIN_CONSENSUS
-            ) ?? [];
-          const best = [...markets].sort((a, b) => b.probability - a.probability)[0];
-          if (!best) continue;
-          market = best.name;
-          selection = best.name === "1" ? m.home : best.name === "2" ? m.away : "Empate";
-          odds =
-            best.name === "1" ? m.odds.home : best.name === "2" ? m.odds.away : m.odds.draw;
-          consensus = Math.max(consensus, best.probability);
-        }
-
-        if (!Number.isFinite(odds) || odds <= 1.01) continue;
-
-        out.push({
-          id: `fb:${m.id}:${market}`,
-          sport: "football",
-          matchId: m.id,
-          match: `${m.home} vs ${m.away}`,
-          league: m.league,
-          market,
-          selection,
-          odds,
-          consensusPct: consensus,
-          probability: consensus,
-          kickoff: m.kickoff,
-        });
+      } catch {
+        /* board futebol */
       }
 
+      // 3) Multi-desporto
       try {
         const msBoard = await loadMultiSportBoard(dateOffset, true, {
           includeExpandedSports: true,
         });
-        const ledger = loadMultiSportForecastLedger(storage);
-        const weights = computeMultiSportAgentWeights(ledger);
-        const events: MultiSportEvent[] = (msBoard?.events ?? []).filter((e) => e.phase === "pre");
-
+        const events = msBoard?.events ?? [];
         for (const ev of events) {
-          const analysis =
-            ev.analysis ??
-            evaluateMultiSportEvent(ev, {
-              agentWeights: weights.agentWeights,
-              familyWeights: weights.familyWeights,
-            });
-
-          const cons =
-            analysis?.decorrelatedConsensus?.weightedConsensusPct ??
-            analysis?.consensusHomePct ??
-            null;
-          if (cons === null || cons === undefined) continue;
-          const consensus = cons > 1 ? cons / 100 : cons;
-          if (consensus < MIN_CONSENSUS) continue;
-
-          const side =
-            analysis?.decorrelatedConsensus?.side ??
-            (analysis?.modelProbHome != null && analysis?.modelProbAway != null
-              ? analysis.modelProbHome >= analysis.modelProbAway
-                ? "home"
-                : "away"
-              : null);
-          if (!side) continue;
-
-          let useOdds =
-            side === "home" ? ev.odds?.homeOdds ?? null : ev.odds?.awayOdds ?? null;
-          if (!useOdds || useOdds <= 1) {
-            const fair =
-              side === "home" ? analysis?.modelProbHome : analysis?.modelProbAway;
-            if (fair && fair > 0.01 && fair < 0.99) useOdds = 1 / fair;
-          }
-          if (!useOdds || useOdds <= 1.01) continue;
-
-          out.push({
-            id: `ms:${ev.sport}:${ev.id}:${side}`,
-            sport: ev.sport,
-            matchId: String(ev.id),
-            match: `${ev.home} vs ${ev.away}`,
-            league: ev.competition,
-            market: "ML",
-            selection: side === "home" ? ev.home : ev.away,
-            odds: useOdds,
-            consensusPct: consensus,
-            probability:
-              side === "home"
-                ? analysis?.modelProbHome ?? consensus
-                : analysis?.modelProbAway ?? consensus,
-            kickoff: ev.start,
-          });
+          for (const c of multiSportCandidatesFromEvent(ev)) pushUnique(c);
         }
       } catch {
         /* multi-sport opcional */
@@ -261,11 +323,14 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       const filtered = filterHighConsensus(out);
       setCandidates(filtered);
       setPoolInfo(
-        `${filtered.length} elegível(eis) ≥${pctLabel(MIN_CONSENSUS)} · ${out.length} analisadas`
+        filtered.length
+          ? `${filtered.length} elegível(eis) ≥${pctLabel(MIN_CONSENSUS)} (futebol + outras modalidades)`
+          : `0 elegíveis ≥${pctLabel(MIN_CONSENSUS)}. Tenta outro dia ou “Atualizar pool”.`
       );
       return filtered;
     } catch {
       setPoolInfo("Falha ao carregar mercados. Tenta outra vez.");
+      setCandidates([]);
       return [] as RawChallengeCandidate[];
     } finally {
       setLoading(false);
@@ -275,7 +340,10 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
   const generateProposal = useCallback(
     async (forceNewSeed = false) => {
       if (typeof window === "undefined") return;
-      const pool = candidates.length ? candidates : await collectCandidates();
+      let pool = candidates;
+      if (!pool.length) {
+        pool = await collectCandidates();
+      }
       const nextSeed = forceNewSeed ? Date.now() : seed;
       if (forceNewSeed) setSeed(nextSeed);
       const excludeIds = forceNewSeed
@@ -288,7 +356,8 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
         kellyK: state.kellyFraction,
       });
       if (!proposal) {
-        const message = "Sem candidatos com consenso ≥75% neste momento.";
+        const message =
+          "Sem candidatos com consenso/probabilidade ≥75% neste momento. Atualiza o pool ou muda o dia.";
         setMsg(message);
         persist(setCurrentProposal(window.localStorage, null, message));
         return;
@@ -335,7 +404,10 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     });
     persist(next);
     setMsg(next.lastMessage);
-    void generateProposal(true);
+    void (async () => {
+      await collectCandidates();
+      await generateProposal(true);
+    })();
   };
 
   const onReset = () => {
@@ -416,7 +488,8 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
           <div>
             <h2 style={{ margin: 0 }}>Desafio 1 → 1 milhão</h2>
             <p className="muted" style={{ margin: "4px 0 0" }}>
-              Consenso ≥ {pctLabel(MIN_CONSENSUS)} · simples/múltiplas · Quarter Kelly ou all-in
+              Probabilidade/consenso ≥ {pctLabel(MIN_CONSENSUS)} · simples ou múltiplas · Kelly ou
+              all-in
             </p>
           </div>
         </div>
@@ -451,7 +524,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
               <span>Pool ≥75%</span>
               <Shuffle size={16} />
             </div>
-            <strong>{candidates.length}</strong>
+            <strong>{loading ? "…" : candidates.length}</strong>
             <small>{poolInfo || "—"}</small>
           </div>
         </div>
@@ -476,9 +549,17 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
           />
         </div>
 
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16, alignItems: "center" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: 8,
+            flexWrap: "wrap",
+            marginTop: 16,
+            alignItems: "center",
+          }}
+        >
           {!state.active ? (
-            <button type="button" className="btn primary" onClick={onStart}>
+            <button type="button" className="btn primary" onClick={onStart} disabled={loading}>
               <Rocket size={16} /> Iniciar desafio (1 u.)
             </button>
           ) : (
@@ -512,7 +593,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
           </label>
 
           <label className="btn" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            Modo
+            Modo{" "}
             <select
               value={state.stakeMode}
               onChange={(e) => onModeChange(e.target.value as StakeMode)}
@@ -544,13 +625,22 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
         )}
       </header>
 
+      {loading && (
+        <section className="panel" style={{ marginBottom: 16 }}>
+          <p className="muted">A carregar jogos e calcular consensos…</p>
+        </section>
+      )}
+
       {proposal && (
         <section className="panel" style={{ marginBottom: 16 }}>
-          <div className="panel-head" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <div
+            className="panel-head"
+            style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
+          >
             <h3 style={{ margin: 0 }}>
               Proposta {proposal.kind === "multipla" ? "múltipla" : "simples"}
             </h3>
-            <span className="badge">{pctLabel(proposal.minConsensus)} consenso mín.</span>
+            <span className="badge">{pctLabel(proposal.minConsensus)} mín.</span>
           </div>
           <p className="muted">{proposal.rationale}</p>
           <div style={{ overflowX: "auto" }}>
@@ -597,8 +687,8 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
             </strong>
             {previewStake !== null && (
               <span className="muted">
-                Stake sugerida: <strong>{formatUnits(previewStake)} u.</strong>{" "}
-                ({state.stakeMode}
+                Stake sugerida: <strong>{formatUnits(previewStake)} u.</strong> (
+                {state.stakeMode}
                 {proposal.kellyQuarter != null
                   ? ` · Kelly¼ ${(proposal.kellyQuarter * 100).toFixed(2)}%`
                   : ""}
@@ -613,7 +703,11 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
                 <button type="button" className="btn danger" onClick={onReject}>
                   <X size={16} /> Não aceito
                 </button>
-                <button type="button" className="btn" onClick={() => void generateProposal(true)}>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void generateProposal(true)}
+                >
                   <Shuffle size={16} /> Outra
                 </button>
               </div>
@@ -625,7 +719,8 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       {!proposal && state.active && !loading && (
         <section className="panel" style={{ marginBottom: 16 }}>
           <p>
-            Sem proposta ativa. Carrega em <strong>Regenerar proposta</strong>.
+            Sem proposta ativa. Usa <strong>Regenerar proposta</strong> ou{" "}
+            <strong>Atualizar pool</strong>.
           </p>
         </section>
       )}
@@ -660,13 +755,25 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
                   </small>
                 </div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <button type="button" className="btn primary" onClick={() => onSettle(e.id, "won")}>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => onSettle(e.id, "won")}
+                  >
                     Ganhou
                   </button>
-                  <button type="button" className="btn danger" onClick={() => onSettle(e.id, "lost")}>
+                  <button
+                    type="button"
+                    className="btn danger"
+                    onClick={() => onSettle(e.id, "lost")}
+                  >
                     Perdeu
                   </button>
-                  <button type="button" className="btn ghost" onClick={() => onSettle(e.id, "void")}>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    onClick={() => onSettle(e.id, "void")}
+                  >
                     Anular
                   </button>
                 </div>

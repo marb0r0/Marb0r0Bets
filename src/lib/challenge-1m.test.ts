@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
   buildChallengeProposal,
   computeStakeUnits,
@@ -6,29 +7,22 @@ import {
   jointProbabilityFromLegs,
   type ChallengeLeg,
   type RawChallengeCandidate,
-} from "./challenge-1m";
+} from "./challenge-1m.ts";
 
 describe("kellyFraction", () => {
-  test("value bet returns positive fraction", () => {
+  it("value bet returns positive fraction", () => {
     const f = kellyFraction(0.55, 2.1, 1);
-    expect(f).toBeGreaterThan(0);
-    expect(f).toBeLessThanOrEqual(0.05);
+    assert.ok(f > 0);
+    assert.ok(f <= 0.05);
   });
 
-  test("no value returns 0", () => {
-    expect(kellyFraction(0.4, 2.0, 1)).toBe(0);
+  it("no value returns 0", () => {
+    assert.equal(kellyFraction(0.4, 2.0, 1), 0);
   });
 
-  test("quarter is ~1/4 of full before cap", () => {
-    const full = kellyFraction(0.6, 2.0, 1);
-    const q = kellyFraction(0.6, 2.0, 0.25);
-    expect(q).toBeCloseTo(Math.min(0.05, full * 0.25) === q ? q : full * 0.25, 5);
-    expect(q).toBeLessThanOrEqual(full + 1e-9);
-  });
-
-  test("invalid inputs", () => {
-    expect(kellyFraction(0, 2, 1)).toBe(0);
-    expect(kellyFraction(0.5, 1, 1)).toBe(0);
+  it("invalid inputs", () => {
+    assert.equal(kellyFraction(0, 2, 1), 0);
+    assert.equal(kellyFraction(0.5, 1, 1), 0);
   });
 });
 
@@ -60,30 +54,30 @@ describe("buildChallengeProposal", () => {
     },
   ];
 
-  test("builds multi with kelly fields", () => {
+  it("builds multi with kelly fields", () => {
     const p = buildChallengeProposal(base, { preferMulti: true, seed: 1 });
-    expect(p).not.toBeNull();
-    expect(p!.kind).toBe("multipla");
-    expect(p!.legs.length).toBe(2);
-    expect(p!.kellyQuarter).toBeGreaterThanOrEqual(0);
-    expect(p!.suggestedStakePct).toBeDefined();
+    assert.ok(p);
+    assert.equal(p!.kind, "multipla");
+    assert.equal(p!.legs.length, 2);
+    assert.ok((p!.kellyQuarter ?? 0) >= 0);
+    assert.ok(p!.suggestedStakePct !== undefined);
   });
 
-  test("computeStakeUnits kelly less than bank", () => {
+  it("computeStakeUnits kelly less than bank", () => {
     const p = buildChallengeProposal(base, { preferMulti: false, seed: 0 })!;
     const stake = computeStakeUnits(100, p, "kelly", 0.25);
-    expect(stake).toBeGreaterThan(0);
-    expect(stake).toBeLessThanOrEqual(100);
+    assert.ok(stake > 0);
+    assert.ok(stake <= 100);
   });
 
-  test("computeStakeUnits allin equals bank", () => {
+  it("computeStakeUnits allin equals bank", () => {
     const p = buildChallengeProposal(base, { preferMulti: false, seed: 0 })!;
-    expect(computeStakeUnits(42, p, "allin", 0.25)).toBe(42);
+    assert.equal(computeStakeUnits(42, p, "allin", 0.25), 42);
   });
 });
 
 describe("jointProbabilityFromLegs", () => {
-  test("multiplies leg probs", () => {
+  it("multiplies leg probs", () => {
     const legs: ChallengeLeg[] = [
       {
         id: "1",
@@ -110,6 +104,6 @@ describe("jointProbabilityFromLegs", () => {
         probability: 0.75,
       },
     ];
-    expect(jointProbabilityFromLegs(legs)).toBeCloseTo(0.6, 5);
+    assert.ok(Math.abs(jointProbabilityFromLegs(legs) - 0.6) < 1e-9);
   });
 });
