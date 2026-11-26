@@ -94,7 +94,7 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
     bankroll, peakBankroll, dailyStaked: dailyStaked + stake, dailyDate: today,
     weeklyStaked: weeklyStaked + stake, weeklyWeek: week, openExposure: openExposure + stake,
     updatedAt: placedAt, lastSettlementId: source.lastSettlementId,
-    lastPlacementId: id,
+    lastPlacementId: id, serverAtomicPlacementId: id,
   };
   const ledger = Array.isArray(current.betLedger) ? current.betLedger : [];
   const betRecord = {
@@ -119,7 +119,7 @@ export function preserveCommittedBankroll(
 ): Record<string, any> {
   const snapshot = current.bankroll;
   if (snapshot && typeof snapshot === "object"
-    && (typeof snapshot.lastPlacementId === "string" || typeof snapshot.lastSettlementId === "string")) {
+    && typeof snapshot.serverAtomicPlacementId === "string") {
     next.bankroll = snapshot;
     next.bankrollBets = Array.isArray(current.bankrollBets) ? current.bankrollBets : [];
   }
