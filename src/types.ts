@@ -7,7 +7,8 @@ export type Page =
   | "Equipas e ligas"
   | "Outras modalidades"
   | "Modelos e auditoria"
-  | "As minhas apostas";
+  | "As minhas apostas"
+  | "1 a 1 milhão";
 
 export type SlipPick = {
   id: string;
