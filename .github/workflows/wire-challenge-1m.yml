@@ -1,19 +1,38 @@
 name: Wire Challenge 1 to 1M
+
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - "scripts/wire-challenge-1m.cjs"
+      - "src/components/Challenge1to1M.tsx"
+      - "src/lib/challenge-1m.ts"
+      - ".github/workflows/wire-challenge-1m.yml"
+
+permissions:
+  contents: write
+
 jobs:
   wire:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: node scripts/wire-challenge-1m.cjs
+
+      - name: Wire tab into App.tsx
+        run: node scripts/wire-challenge-1m.cjs
+
       - name: Commit if changed
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git diff --staged --quiet || git commit -m "chore: wire Desafio 1 a 1 milhão tab"
-          git push
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/App.tsx src/types.ts
+          if git diff --staged --quiet; then
+            echo "No App.tsx changes"
+          else
+            git commit -m "chore: wire separador 1 a 1 milhão no App.tsx"
+            git push
+          fi
