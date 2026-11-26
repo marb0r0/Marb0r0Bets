@@ -233,12 +233,17 @@ export function autoSettleTipsFromMatches(
       closingOdds: closingOdds && closingOdds > 1 ? closingOdds : undefined,
       postMortem: outcome === "lost" ? "Auto-settle (resultado oficial)" : undefined,
       errorTag: outcome === "lost" ? "variance" : undefined,
-      skipBankrollSettlement: server.hasBet,
     });
     settled++;
     ids.push(tip.id);
     if (outcome === "won") won++;
-    elexport async function autoSettleTipsFromMatchesOnServer(
+    else lost++;
+  }
+
+  return { settled, won, lost, skipped, ids };
+}
+
+export async function autoSettleTipsFromMatchesOnServer(
   storage: SimpleStorage,
   matches: MatchView[],
   historicalResults?: StoredHistoricalResult[]
@@ -317,12 +322,6 @@ export function autoSettleTipsFromMatches(
     ids.push(tip.id);
     if (outcome === "won") won++;
     else lost++;
-  }
-
-  return { settled, won, lost, skipped, ids };
-}
-
-se lost++;
   }
 
   return { settled, won, lost, skipped, ids };
