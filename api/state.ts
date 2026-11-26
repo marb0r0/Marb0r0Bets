@@ -67,13 +67,6 @@ export default async function handler(req, res) {
           RETURNING revision`;
         return updated.length > 0;
       },
-      async forceWrite(payload) {
-        const updated = await sql`UPDATE marborobets_workspace
-          SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW(), revision = revision + 1
-          WHERE workspace_key = 'primary'
-          RETURNING revision`;
-        return updated.length > 0;
-      },
     };
     const result = await persistWorkspace(repository, body, mergeWorkspace);
     if (result.ok) return res.status(200).json(result.payload);
