@@ -275,6 +275,7 @@ export function BetSlipPanel({
   onStateMutated,
 }: SlipProps) {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const stats = useSlipKellyStats(picks, matches);
   const valid = Number.isFinite(stake) && stake > 0;
 
@@ -403,14 +404,19 @@ export function BetSlipPanel({
             <button
               type="button"
               className="primary-btn"
-              disabled={!valid}
-              onClick={() => {
-                void registerSlipSelection(picks, stake, stats, onStateMutated).then((res) => {
+              disabled={!valid || submitting}
+              onClick={async () => {
+                if (submitting) return;
+                setSubmitting(true);
+                try {
+                  const res = await registerSlipSelection(picks, stake, stats, onStateMutated);
                   setFeedback({ ok: res.ok, text: res.message });
-                });
+                } finally {
+                  setSubmitting(false);
+                }
               }}
             >
-              <Wallet size={14} /> Registar na Banca & Histórico
+              <Wallet size={14} /> {submitting ? "A registar..." : "Registar na Banca & Histórico"}
             </button>
 
             {stats.suggestedEuro > 0 && (
