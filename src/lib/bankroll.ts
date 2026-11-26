@@ -461,8 +461,16 @@ export function placeTipStake(
   const snap = loadBankroll(storage);
   const status = getExposureStatus(storage, config);
   if (!status.canBet) return { ok: false, message: status.message };
-  const pct = Math.max(0, Math.min(0.05, input.stakePct || 0));
-  if (pct <= 0) return { ok: false, message: "Stake % inválida." };
+  if (!Number.isFinite(input.stakePct) || input.stakePct <= 0) {
+    return { ok: false, message: "Stake % inválida." };
+  }
+  if (input.stakePct > config.maxStakePct) {
+    return {
+      ok: false,
+      message: `Stake excede o teto por aposta de ${(config.maxStakePct * 100).toFixed(2)}% da banca.`,
+    };
+  }
+  const pct = input.stakePct;
   let stake = +(snap.bankroll * pct).toFixed(2);
   if (stake < 0.5) stake = Math.min(status.dailyRemaining, Math.max(0.5, snap.bankroll * 0.002));
   if (stake > status.dailyRemaining) {
