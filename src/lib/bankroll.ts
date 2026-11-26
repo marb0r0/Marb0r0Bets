@@ -7,6 +7,7 @@ import { recordBet, settleBet, attachClosingOdds } from "./bet-ledger.ts";
 export const BANKROLL_KEY = "marb0ro-bets:bankroll:v1";
 export const BANKROLL_BETS_KEY = "marb0ro-bets:bankroll-bets:v1";
 export const BANKROLL_SETTLEMENT_JOURNAL_KEY = "marb0ro-bets:bankroll-settlement-journal:v1";
+export const BANKROLL_PLACEMENT_JOURNAL_KEY = "marb0ro-bets:bankroll-placement-journal:v1";
 
 export type BankrollSnapshot = {
   bankroll: number;
@@ -19,6 +20,8 @@ export type BankrollSnapshot = {
   updatedAt: string;
   /** Idempotency marker for the single pending settlement journal. */
   lastSettlementId?: string;
+  /** Idempotency marker for the single pending stake-placement journal. */
+  lastPlacementId?: string;
 };
 
 export type BankrollBet = {
@@ -74,6 +77,8 @@ export function defaultBankroll(amount = 1000): BankrollSnapshot {
   };
 }
 
+type PlacementJournal = { bet: BankrollBet };
+
 type SettlementJournal = {
   betId: string;
   outcome: "won" | "lost" | "void";
@@ -96,6 +101,87 @@ function readSettlementJournal(storage: SimpleStorage): SettlementJournal | null
     return value as SettlementJournal;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Complete an interrupted stake placement. The journal is durable before
+ * either the bet list or bankroll exposure changes; lastPlacementId prevents
+ * replay from reserving the same stake twice.
+ */
+function recoverPendingPlacement(storage: SimpleStorage): void {
+  let journal: PlacementJournal | null = null;
+  try {
+    const raw = storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Partial<PlacementJournal>;
+    const bet = parsed.bet as BankrollBet | undefined;
+    if (
+      !bet || typeof bet.id !== "string" || !bet.id.trim() ||
+      !Number.isFinite(bet.stake) || bet.stake <= 0 ||
+      !Number.isFinite(bet.odds) || bet.odds <= 1 ||
+      bet.status !== "open"
+    ) return;
+    journal = { bet };
+  } catch {
+    return;
+  }
+  try {
+    const parsedBets = JSON.parse(storage.getItem(BANKROLL_BETS_KEY) ?? "[]");
+    if (!Array.isArray(parsedBets)) return;
+    const existing = parsedBets.find((item) => item && item.id === journal!.bet.id);
+    if (existing) {
+      if (existing.status !== "open" || existing.stake !== journal.bet.stake) return;
+    } else {
+      const nextBets = [...parsedBets, journal.bet].slice(-2000);
+      storage.setItem(BANKROLL_BETS_KEY, JSON.stringify(nextBets));
+    }
+    const persistedBets = JSON.parse(storage.getItem(BANKROLL_BETS_KEY) ?? "[]");
+    if (!Array.isArray(persistedBets) || !persistedBets.some((item) =>
+      item && item.id === journal!.bet.id && item.status === "open" && item.stake === journal!.bet.stake
+    )) return;
+
+    let rawSnapshot: Partial<BankrollSnapshot> | null = null;
+    const raw = storage.getItem(BANKROLL_KEY);
+    rawSnapshot = raw ? JSON.parse(raw) as Partial<BankrollSnapshot> : null;
+    const bankroll = Number(rawSnapshot?.bankroll);
+    const current = rawSnapshot && Number.isFinite(bankroll) && bankroll > 0
+      ? {
+          ...defaultBankroll(bankroll),
+          ...rawSnapshot,
+          peakBankroll: Math.max(bankroll, Number(rawSnapshot.peakBankroll) || bankroll),
+          openExposure: Math.max(0, Number(rawSnapshot.openExposure) || 0),
+        } as BankrollSnapshot
+      : defaultBankroll();
+
+    if (current.lastPlacementId !== journal.bet.id) {
+      const next = saveBankroll(storage, {
+        ...current,
+        dailyStaked: (current.dailyDate === todayKey() ? current.dailyStaked : 0) + journal.bet.stake,
+        weeklyStaked: (current.weeklyWeek === weekKey() ? (current.weeklyStaked ?? 0) : 0) + journal.bet.stake,
+        openExposure: current.openExposure + journal.bet.stake,
+        lastPlacementId: journal.bet.id,
+      });
+      const persistedRaw = storage.getItem(BANKROLL_KEY);
+      const persisted = persistedRaw ? JSON.parse(persistedRaw) as Partial<BankrollSnapshot> : null;
+      if (
+        !persisted ||
+        persisted.lastPlacementId !== journal.bet.id ||
+        persisted.openExposure !== next.openExposure
+      ) return;
+    }
+
+    syncLedgerPlace(
+      storage,
+      journal.bet,
+      journal.bet.league ?? "—",
+      journal.bet.probability ?? 0.55,
+      journal.bet.kickoff ?? journal.bet.placedAt
+    );
+    storage.setItem(BANKROLL_PLACEMENT_JOURNAL_KEY, "");
+    if (storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY) !== "") return;
+  } catch {
+    // Keep the journal so a later read can retry recovery.
   }
 }
 
@@ -167,6 +253,7 @@ function recoverPendingSettlement(storage: SimpleStorage): void {
 }
 
 export function loadBankroll(storage: SimpleStorage): BankrollSnapshot {
+  recoverPendingPlacement(storage);
   recoverPendingSettlement(storage);
   try {
     const raw = storage.getItem(BANKROLL_KEY);
@@ -192,6 +279,7 @@ export function loadBankroll(storage: SimpleStorage): BankrollSnapshot {
       openExposure,
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
       lastSettlementId: typeof parsed.lastSettlementId === "string" ? parsed.lastSettlementId : undefined,
+      lastPlacementId: typeof parsed.lastPlacementId === "string" ? parsed.lastPlacementId : undefined,
     };
   } catch {
     return defaultBankroll();
@@ -211,6 +299,7 @@ export function saveBankroll(storage: SimpleStorage, snap: BankrollSnapshot): Ba
     openExposure: Math.max(0, snap.openExposure),
     updatedAt: new Date().toISOString(),
     lastSettlementId: snap.lastSettlementId,
+    lastPlacementId: snap.lastPlacementId,
   };
   try {
     storage.setItem(BANKROLL_KEY, JSON.stringify(normalized));
@@ -265,6 +354,7 @@ export function releaseStake(storage: SimpleStorage, stake: number, pnl: number)
 }
 
 export function loadBankrollBets(storage: SimpleStorage): BankrollBet[] {
+  recoverPendingPlacement(storage);
   recoverPendingSettlement(storage);
   try {
     const parsed = JSON.parse(storage.getItem(BANKROLL_BETS_KEY) ?? "[]");
@@ -406,20 +496,29 @@ export function placeTipStake(
     probability: input.probability,
     kickoff: input.kickoff,
   };
-  const nextSnap = registerStake(storage, stake);
-  saveBankrollBets(storage, [...existing, bet]);
-  syncLedgerPlace(
-    storage,
-    bet,
-    input.league ?? "—",
-    input.probability ?? 0.55,
-    input.kickoff ?? bet.placedAt
-  );
+  // Persist the intent first. Recovery then writes the bet and reserves
+  // exposure idempotently; failures never produce a false success response.
+  try {
+    storage.setItem(BANKROLL_PLACEMENT_JOURNAL_KEY, JSON.stringify({ bet } satisfies PlacementJournal));
+    const persisted = storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY);
+    if (!persisted) return { ok: false, message: "Não foi possível guardar o registo da stake." };
+    const parsed = JSON.parse(persisted) as PlacementJournal;
+    if (parsed.bet?.id !== bet.id) return { ok: false, message: "Não foi possível confirmar o registo da stake." };
+  } catch {
+    return { ok: false, message: "Não foi possível guardar o registo da stake." };
+  }
+
+  recoverPendingPlacement(storage);
+  const persistedBet = loadBankrollBets(storage).find((item) => item.id === bet.id && item.status === "open");
+  const nextSnap = loadBankroll(storage);
+  if (!persistedBet || nextSnap.lastPlacementId !== bet.id || storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY) !== "") {
+    return { ok: false, message: "Stake pendente de recuperação; não foi confirmada como registada." };
+  }
   return {
     ok: true,
     stake,
     snap: nextSnap,
-    bet,
+    bet: persistedBet,
     message: `Stake ${stake.toFixed(2)}€ (${(pct * 100).toFixed(2)}%) registada · exposição ${nextSnap.openExposure.toFixed(2)}€.`,
   };
 }
