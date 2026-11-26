@@ -1,4 +1,5 @@
 import {
+  BANKROLL_BETS_KEY,
   loadBankroll,
   saveBankroll,
   saveBankrollBets,
@@ -41,7 +42,7 @@ export async function placeTipStakeOnServer(
     saveBankroll(storage, snap);
     let currentBets: BankrollBet[] = [];
     try {
-      const parsed = JSON.parse(storage.getItem("marb0ro-bets:bankroll-bets:v1") ?? "[]");
+      const parsed = JSON.parse(storage.getItem(BANKROLL_BETS_KEY) ?? "[]");
       if (Array.isArray(parsed)) currentBets = parsed.filter((item) => item && typeof item.id === "string");
     } catch {
       currentBets = [];
