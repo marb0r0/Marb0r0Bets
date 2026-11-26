@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyBankrollSettlement, BankrollSettlementError, preserveCommittedBankroll } from "./bankroll-settlement.ts";
+import { applyBankrollSettlement, BankrollSettlementError } from "./bankroll-settlement.ts";
+import { preserveCommittedBankroll } from "./bankroll-placement.ts";
 
 const workspace = () => ({
   bankroll: { bankroll: 1000, peakBankroll: 1000, openExposure: 30 },
