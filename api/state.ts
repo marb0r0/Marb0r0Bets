@@ -48,8 +48,6 @@ export default async function handler(req, res) {
     if (!body) return res.status(400).json({ error: "invalid_payload" });
 
     // Existing installations are upgraded in place; revision 0 is the legacy version.
-    await sql`ALTER TABLE marborobets_workspace ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0`;
-
     const repository = {
       async read() {
         const rows = await sql`SELECT payload, revision FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`;
@@ -66,6 +64,13 @@ export default async function handler(req, res) {
         const updated = await sql`UPDATE marborobets_workspace
           SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW(), revision = revision + 1
           WHERE workspace_key = 'primary' AND revision = ${Number(revision ?? 0)}
+          RETURNING revision`;
+        return updated.length > 0;
+      },
+      async forceWrite(payload) {
+        const updated = await sql`UPDATE marborobets_workspace
+          SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW(), revision = revision + 1
+          WHERE workspace_key = 'primary'
           RETURNING revision`;
         return updated.length > 0;
       },

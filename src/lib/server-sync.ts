@@ -244,7 +244,18 @@ export async function hydrateFromServer(storage: Storage): Promise<{
   }
 }
 
+let pushChain: Promise<unknown> = Promise.resolve();
+
 export async function pushStateToServer(storage: Storage): Promise<boolean> {
+  const run = pushChain.then(() => pushStateToServerNow(storage));
+  pushChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+async function pushStateToServerNow(storage: Storage): Promise<boolean> {
   try {
     let forecastRecords: ForecastRecord[] = [];
     let liveForecastRecords: LiveForecastSnapshot[] = [];
@@ -276,37 +287,62 @@ export async function pushStateToServer(storage: Storage): Promise<boolean> {
       ? loadAgentLearningState(storage)
       : null;
 
-    const payload = {
+    const payload: Record<string, unknown> = {
       betLedger: loadBetLedger(storage),
       tipJournal: loadTipJournal(storage),
       bankroll: loadBankroll(storage),
       bankrollBets: loadBankrollBets(storage),
       forecastRecords: Array.isArray(forecastRecords) ? forecastRecords.slice(-2000) : [],
       liveForecastRecords: Array.isArray(liveForecastRecords) ? liveForecastRecords.slice(-3000) : [],
-      multiSportForecastRecords: Array.isArray(multiSportForecastRecords) ? multiSportForecastRecords.slice(-10000) : [],
+      multiSportForecastRecords: Array.isArray(multiSportForecastRecords)
+        ? multiSportForecastRecords.slice(-10000)
+        : [],
       agentAuditRecords,
       agentLearningState,
       oddsSnapshots: Array.isArray(oddsSnapshots) ? oddsSnapshots.slice(-2000) : [],
     };
     void AGENT_AUDIT_LEDGER_KEY;
 
-    // Retry only transient failures. Authentication/validation errors (4xx)
-    // are returned immediately so the UI can report them without needless delay.
+    const shrinkable = [
+      "multiSportForecastRecords",
+      "betLedger",
+      "liveForecastRecords",
+      "agentAuditRecords",
+      "forecastRecords",
+      "oddsSnapshots",
+      "bankrollBets",
+      "tipJournal",
+    ] as const;
+    let body = JSON.stringify(payload);
+    while (body.length > 3_500_000) {
+      let cut = false;
+      for (const key of shrinkable) {
+        const list = payload[key];
+        if (Array.isArray(list) && list.length > 20) {
+          payload[key] = list.slice(Math.ceil(list.length / 2));
+          cut = true;
+        }
+      }
+      if (!cut) break;
+      body = JSON.stringify(payload);
+    }
+
     const retryableStatus = (status: number) =>
       status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 4; attempt++) {
       try {
         const resp = await fetch("/api/state", {
           method: "POST",
+          credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body,
         });
         if (resp.ok) return true;
-        if (!retryableStatus(resp.status) || attempt === 2) return false;
+        if (!retryableStatus(resp.status) || attempt === 3) return false;
       } catch {
-        if (attempt === 2) return false;
+        if (attempt === 3) return false;
       }
-      await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 300 : 900));
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
     }
     return false;
   } catch {

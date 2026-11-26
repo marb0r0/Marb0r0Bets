@@ -14,6 +14,7 @@ export async function ensureWorkspaceTable(sql) {
     payload JSONB NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
   )`;
+  await sql`ALTER TABLE marborobets_workspace ADD COLUMN IF NOT EXISTS revision BIGINT NOT NULL DEFAULT 0`;
 }
 
 export async function ensureClosingLinesTable(sql) {

@@ -213,6 +213,7 @@ export default function App() {
   const [inspectedMatchId, setInspectedMatchId] = useState<string | null>(null);
   const [closingLines, setClosingLines] = useState<Record<string, ClosingLineItem>>({});
   const syncTimerRef = useRef<number | null>(null);
+  const syncGenRef = useRef(0);
   const [syncStatus, setSyncStatus] = useState<"syncing" | "synced" | "error">("syncing");
 
   useEffect(() => {
@@ -237,9 +238,11 @@ export default function App() {
   const scheduleServerPush = () => {
     if (typeof window === "undefined") return;
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    const gen = ++syncGenRef.current;
     setSyncStatus("syncing");
     syncTimerRef.current = window.setTimeout(() => {
       void pushStateToServer(window.localStorage).then((synced) => {
+        if (gen !== syncGenRef.current) return;
         setSyncStatus(synced ? "synced" : "error");
       });
     }, 1200);
@@ -248,9 +251,10 @@ export default function App() {
   useEffect(() => {
     if (typeof window === "undefined" || authState !== "authenticated") return;
     let active = true;
+    const gen = ++syncGenRef.current;
     void hydrateFromServer(window.localStorage).then((res) => {
       if (!active) return;
-      setSyncStatus(res.synced ? "synced" : "error");
+      if (gen === syncGenRef.current) setSyncStatus(res.synced ? "synced" : "error");
       if (res.forecastRecords.length) setForecastRecords(res.forecastRecords);
       if (res.liveForecastRecords.length) setLiveForecastRecords(res.liveForecastRecords);
       if (res.agentAuditRecords.length) {
