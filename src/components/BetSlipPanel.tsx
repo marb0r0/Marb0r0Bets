@@ -3,12 +3,8 @@ import { ArrowRight, Calculator, ShieldCheck, Ticket, Trash2, Wallet, X } from "
 import { calibrateProbability } from "../lib/agent-evolution";
 import {
   getExposureStatus,
-  loadBankrollBets,
   placeTipStake,
-  registerStake,
-  saveBankrollBets,
 } from "../lib/bankroll";
-import { recordBet } from "../lib/bet-ledger";
 import { optimizePortfolioStakes, simulatePortfolioDrawdown } from "../lib/evolution-agents";
 import type { MatchView } from "../lib/football";
 import { buildBetSlipAiContext } from "../lib/ai-copilot";
@@ -235,49 +231,31 @@ function registerSlipSelection(
     return { ok: false, message: "Odd combinada inválida para registo." };
   }
   const kickoffIso = stats.firstMatch?.kickoff ?? new Date().toISOString();
-  const capturedIso = new Date().toISOString();
   const comboLeague = picks.every((p) => p.league === firstLeague) ? firstLeague : "Múltipla";
 
-  try {
-    recordBet(window.localStorage, {
-      id: comboId,
-      matchId: picks[0].matchId,
-      match: comboMatch,
-      league: comboLeague,
-      market: `Combinada (${picks.length})`,
-      selection: comboSelection,
-      capturedAt: capturedIso,
-      kickoff: kickoffIso,
-      probability: prob,
-      odds: comboOdds,
-      stake,
-    });
-  } catch (err) {
+  if (stake < 0.5) {
+    return { ok: false, message: "A stake mínima para uma combinada é 0,50€." };
+  }
+  const stakePct = stake / exposure.bankroll;
+  if (stakePct > TIPSTER_STRICT.maxStakePct) {
     return {
       ok: false,
-      message: err instanceof Error ? err.message : "Não foi possível registar a aposta no histórico.",
+      message: `Stake combinada excede o teto de ${(TIPSTER_STRICT.maxStakePct * 100).toFixed(2)}% da banca (${euro.format(exposure.bankroll * TIPSTER_STRICT.maxStakePct)}).`,
     };
   }
-  registerStake(window.localStorage, stake);
-  const existingBankrollBets = loadBankrollBets(window.localStorage);
-  saveBankrollBets(window.localStorage, [
-    ...existingBankrollBets,
-    {
-      id: comboId,
-      matchId: picks[0].matchId,
-      match: comboMatch,
-      market: `Combinada (${picks.length})`,
-      selection: comboSelection,
-      odds: comboOdds,
-      stake,
-      stakePct: exposure.bankroll > 0 ? stake / exposure.bankroll : 0,
-      placedAt: capturedIso,
-      status: "open",
-      league: comboLeague,
-      probability: prob,
-      kickoff: kickoffIso,
-    },
-  ]);
+  const res = placeTipStake(window.localStorage, {
+    tipId: comboId,
+    matchId: picks[0].matchId,
+    match: comboMatch,
+    market: `Combinada (${picks.length})`,
+    selection: comboSelection,
+    odds: comboOdds,
+    stakePct,
+    league: comboLeague,
+    probability: prob,
+    kickoff: kickoffIso,
+  }, TIPSTER_STRICT);
+  if (!res.ok) return { ok: false, message: res.message };
   window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
   onStateMutated?.();
   return {
