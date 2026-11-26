@@ -170,8 +170,16 @@ export function loadBankrollBets(storage: SimpleStorage): BankrollBet[] {
   try {
     const parsed = JSON.parse(storage.getItem(BANKROLL_BETS_KEY) ?? "[]");
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (b) => b && typeof b.id === "string" && Number.isFinite(Number(b.stake))
+    return parsed.filter((b): b is BankrollBet =>
+      !!b &&
+      typeof b === "object" &&
+      typeof b.id === "string" &&
+      b.id.trim().length > 0 &&
+      Number.isFinite(b.stake) &&
+      b.stake > 0 &&
+      Number.isFinite(b.odds) &&
+      b.odds > 1 &&
+      ["open", "won", "lost", "void"].includes(b.status)
     ) as BankrollBet[];
   } catch {
     return [];
