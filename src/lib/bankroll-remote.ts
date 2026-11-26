@@ -6,6 +6,7 @@ import {
   type BankrollBet,
   type BankrollSnapshot,
   type PlaceTipStakeInput,
+  type SimpleStorage,
 } from "./bankroll.ts";
 import { recordBet } from "./bet-ledger.ts";
 import { TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
@@ -15,7 +16,7 @@ export type ServerPlacementResult =
   | { ok: false; message: string };
 
 export async function placeTipStakeOnServer(
-  storage: Storage,
+  storage: SimpleStorage,
   input: PlaceTipStakeInput,
   config: TipsterConfig = TIPSTER_STRICT
 ): Promise<ServerPlacementResult> {
@@ -79,7 +80,7 @@ export async function placeTipStakeOnServer(
 }
 
 export async function settleTipBankrollOnServer(
-  storage: Storage,
+  storage: SimpleStorage,
   tipId: string,
   outcome: "won" | "lost" | "void",
   options?: { closingOdds?: number; errorTag?: string; postMortem?: string },
