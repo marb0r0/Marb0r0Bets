@@ -231,7 +231,6 @@ function registerSlipSelection(
     return { ok: false, message: "Odd combinada inválida para registo." };
   }
   const kickoffIso = stats.firstMatch?.kickoff ?? new Date().toISOString();
-  const capturedIso = new Date().toISOString();
   const comboLeague = picks.every((p) => p.league === firstLeague) ? firstLeague : "Múltipla";
 
   if (stake < 0.5) {
