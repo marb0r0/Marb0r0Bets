@@ -162,3 +162,19 @@ test("large league sample preserves strong-vs-weak separation without vanishing 
   assert.ok(res.homeXg > res.awayXg * 2.5);
   assert.ok(res.empiricalRho !== undefined && res.empiricalRho >= -0.16 && res.empiricalRho <= 0.02);
 });
+
+test("multi-fixture warm-start cache preserves exact cutoffs and invalidates cleanly on array mutation", () => {
+  const f1 = estimateHistoricalTeamStrength(history, { leagueId: "L", kickoff: "2026-01-10T15:00:00Z", home: "Casa A", away: "Fora B" });
+  const f2 = estimateHistoricalTeamStrength(history, { leagueId: "L", kickoff: "2026-01-10T19:00:00Z", home: "Casa A", away: "Fora B" });
+  assert.equal(f1.eligible, true);
+  assert.equal(f2.eligible, true);
+  assert.ok(Math.abs(f1.homeXg - f2.homeXg) < 0.02);
+
+  // Mutating records in-place must rebuild cache cleanly
+  const mutable = [...history];
+  const beforePush = estimateHistoricalTeamStrength(mutable, { leagueId: "L", kickoff: "2026-01-15T15:00:00Z", home: "Casa A", away: "Fora B" });
+  mutable.push({ leagueId: "L", kickoff: "2026-01-12T15:00:00Z", home: "Casa A", away: "Rival 10", homeGoals: 6, awayGoals: 0 });
+  const afterPush = estimateHistoricalTeamStrength(mutable, { leagueId: "L", kickoff: "2026-01-15T15:00:00Z", home: "Casa A", away: "Fora B" });
+  assert.notEqual(afterPush.homeXg, beforePush.homeXg);
+  assert.equal(afterPush.leagueMatches, beforePush.leagueMatches + 1);
+});

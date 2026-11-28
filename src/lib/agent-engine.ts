@@ -2321,16 +2321,270 @@ export function runMatchAgents(
         })
       : { probabilities, adjustmentNote: null };
   const operationalProbabilities = autonomousPreRefinement.probabilities;
-  if (autonomousPreRefinement.adjustmentNote) {
-    protectiveAdjustments.push(autonomousPreRefinement.adjustmentNote);
-  }
-  const operationalTop = operationalProbabilities
+  const operationalFair =
+    fair && evoResult.diagnostics.shin
+      ? {
+          home: evoResult.diagnostics.shin.home,
+          draw: evoResult.diagnostics.shin.draw,
+          away: evoResult.diagnostics.shin.away,
+        }
+      : fair;
+  const opOutcomes = operationalProbabilities
     ? [
-        { label: `Vitória ${match.home}`, probability: operationalProbabilities.home, key: "home" as const },
-        { label: "Empate", probability: operationalProbabilities.draw, key: "draw" as const },
-        { label: `Vitória ${match.away}`, probability: operationalProbabilities.away, key: "away" as const },
-      ].sort((a, b) => b.probability - a.probability)[0]
+        {
+          key: "home" as const,
+          label: `Vitória ${match.home}`,
+          probability: operationalProbabilities.home,
+          odds: match.odds?.home,
+        },
+        {
+          key: "draw" as const,
+          label: "Empate",
+          probability: operationalProbabilities.draw,
+          odds: match.odds?.draw,
+        },
+        {
+          key: "away" as const,
+          label: `Vitória ${match.away}`,
+          probability: operationalProbabilities.away,
+          odds: match.odds?.away,
+        },
+      ]
+    : outcomes;
+  const operationalTop = opOutcomes.length
+    ? [...opOutcomes].sort((a, b) => b.probability - a.probability)[0]
     : top;
+  const opEvaluated =
+    operationalFair && operationalProbabilities
+      ? opOutcomes
+          .map((o) => ({
+            ...o,
+            edge: o.probability - operationalFair[o.key],
+            ev: o.odds ? o.probability * o.odds - 1 : null,
+          }))
+          .sort((a, b) => b.edge - a.edge)
+      : [];
+  const opValueBets: ValueBetCandidate[] = opEvaluated.flatMap((candidate) => {
+    if (!candidate.odds || !validOdds(candidate.odds) || candidate.ev === null) return [];
+    const marketProbability = operationalFair![candidate.key];
+    const modelFairOdds = 1 / candidate.probability;
+    const minimumOddsForTwoPctEv = 1.02 / candidate.probability;
+    const b = candidate.odds - 1;
+    const fullKelly = (candidate.probability * candidate.odds - 1) / b;
+    const quarterKellyPct = Number(Math.max(0, Math.min(0.05, fullKelly * 0.25)).toFixed(4));
+    const mathematicallyQualified = candidate.edge >= 0.03 && candidate.ev >= 0.02;
+    const outcome: ValueBetCandidate["outcome"] = candidate.key === "home" ? "1" : candidate.key === "draw" ? "X" : "2";
+    const candidateDegraded = isTargetCodeDegraded(outcome);
+    const actionable = mathematicallyQualified && confidenceEvidence && !marketGapWarning &&
+      !candidateDegraded && blockingFlags.length === 0;
+    const reasons = [
+      `Edge de ${(candidate.edge * 100).toFixed(1)} p.p. face à probabilidade de mercado sem margem.`,
+      `EV ${(candidate.ev * 100).toFixed(1)}% à odd ${candidate.odds.toFixed(2)}; odd mínima para EV +2%: ${minimumOddsForTwoPctEv.toFixed(2)}.`,
+      ...(!confidenceEvidence ? ["Qualidade/amostra ainda não permite transformar o valor matemático em entrada acionável."] : []),
+      ...(marketGapWarning ? ["Divergência excessiva entre modelo e mercado: entrada bloqueada."] : []),
+      ...(candidateDegraded ? ["Calibração do mercado degradada: entrada bloqueada."] : []),
+      ...(blockingFlags.length ? ["Existem bloqueios de qualidade de dados."] : []),
+    ];
+    return [{
+      outcome,
+      selection: candidate.label,
+      modelProbability: candidate.probability,
+      marketProbability,
+      odds: candidate.odds,
+      modelFairOdds,
+      minimumOddsForTwoPctEv,
+      edge: candidate.edge,
+      expectedValue: candidate.ev,
+      quarterKellyPct,
+      mathematicallyQualified,
+      actionable,
+      reasons,
+    }];
+  }).sort((a, b) => b.expectedValue - a.expectedValue);
+
+  const opBest = opEvaluated[0];
+  const opValue = Boolean(
+    opBest &&
+      opBest.edge >= 0.03 &&
+      opBest.ev !== null &&
+      opBest.ev >= 0.02 &&
+      confidenceEvidence &&
+      !marketGapWarning
+  );
+  const opTargetBestCode: "1" | "X" | "2" | null = opBest
+    ? opBest.key === "home"
+      ? "1"
+      : opBest.key === "draw"
+        ? "X"
+        : "2"
+    : null;
+  const opTargetMarketDegraded = isTargetCodeDegraded(opTargetBestCode);
+  const opBestSteamMovePct = (() => {
+    const lm = context?.lineMovement;
+    if (!opBest || !lm) return 0;
+    const open =
+      opBest.key === "home"
+        ? lm.openHomeOdds
+        : opBest.key === "draw"
+          ? lm.openDrawOdds
+          : lm.openAwayOdds;
+    const close =
+      opBest.key === "home"
+        ? lm.closeHomeOdds
+        : opBest.key === "draw"
+          ? lm.closeDrawOdds
+          : lm.closeAwayOdds;
+    if (!open || !close || open <= 1 || close <= 1) return 0;
+    return (open - close) / open;
+  })();
+  const opBestSteamAgainst = opBestSteamMovePct <= -0.05;
+  const opBestSevereSteamAgainst = opBestSteamMovePct <= -0.08 && Boolean(opBest && opBest.edge < 0.06);
+  const opBestInjuryAgainst = Boolean(
+    opBest &&
+      context?.availability &&
+      ((opBest.key === "home" &&
+        context.availability.homeInjuries - context.availability.awayInjuries >= 3) ||
+        (opBest.key === "away" &&
+          context.availability.awayInjuries - context.availability.homeInjuries >= 3))
+  );
+  const opBestFatigueAgainst = Boolean(
+    opBest &&
+      ((opBest.key === "home" && restHomeUnder72 && !restAwayUnder72) ||
+        (opBest.key === "away" && restAwayUnder72 && !restHomeUnder72))
+  );
+  const opBestRegressionAgainst = Boolean(
+    opBest &&
+      evoResult.diagnostics.finishingRegression &&
+      ((opBest.key === "home" && evoResult.diagnostics.finishingRegression.regressionXgShiftHome <= -0.15) ||
+        (opBest.key === "away" && evoResult.diagnostics.finishingRegression.regressionXgShiftAway <= -0.15))
+  );
+  const opLineupAdverseAgainst = Boolean(
+    opBest &&
+      evoResult.diagnostics.lineupRecalc.status === "executed" &&
+      ((opBest.key === "home" &&
+        evoResult.diagnostics.lineupRecalc.adjustedHomeXg - match.homeXg <= -0.12) ||
+        (opBest.key === "away" &&
+          evoResult.diagnostics.lineupRecalc.adjustedAwayXg - match.awayXg <= -0.12))
+  );
+  const opTwoLegHoldRisk = Boolean(
+    opBest &&
+      opBest.key !== "draw" &&
+      evoResult.diagnostics.twoLeg.isSecondLeg &&
+      evoResult.diagnostics.twoLeg.homeAggregateLead !== null &&
+      ((opBest.key === "home" && evoResult.diagnostics.twoLeg.homeAggregateLead >= 2) ||
+        (opBest.key === "away" && evoResult.diagnostics.twoLeg.homeAggregateLead <= -2))
+  );
+
+  const rawOpKelly = opValue && opBest?.odds ? quarterKelly(opBest.probability, opBest.odds) : 0;
+  let adjustedOpKelly = rawOpKelly;
+  const opProtectiveAdjustments: string[] = [...learnedCalib.appliedNotes];
+  if (autonomousPreRefinement.adjustmentNote) {
+    opProtectiveAdjustments.push(autonomousPreRefinement.adjustmentNote);
+  }
+  const opTargetBiasStat =
+    opTargetBestCode && resolvedLearning?.leagueMarketBias[`${match.league}|${opTargetBestCode}`];
+  if (rawOpKelly > 0) {
+    if (opTargetBiasStat && opTargetBiasStat.status === "sobreconfiante") {
+      adjustedOpKelly *= 0.8;
+      opProtectiveAdjustments.push(`Stake ×0,80 por sobreconfiança histórica em ${match.league} (${opTargetBestCode})`);
+    }
+    if (opBestSteamAgainst) {
+      adjustedOpKelly *= 0.5;
+      opProtectiveAdjustments.push("Stake ×0,50 por steam contrário");
+    }
+    if (opBestInjuryAgainst) {
+      adjustedOpKelly *= 0.5;
+      opProtectiveAdjustments.push("Stake ×0,50 por baixas médicas");
+    }
+    if (opLineupAdverseAgainst) {
+      adjustedOpKelly *= 0.85;
+      opProtectiveAdjustments.push("Stake ×0,85 por recálculo de xG no 11 inicial contra a seleção");
+    }
+    if (opBestFatigueAgainst) {
+      adjustedOpKelly *= 0.78;
+      opProtectiveAdjustments.push("Stake ×0,78 por fadiga <72h");
+    }
+    if (opBestRegressionAgainst) {
+      adjustedOpKelly *= 0.82;
+      opProtectiveAdjustments.push("Stake ×0,82 por regressão de finalização");
+    }
+    if (opTwoLegHoldRisk) {
+      adjustedOpKelly *= 0.85;
+      opProtectiveAdjustments.push("Stake ×0,85 por gestão de eliminatória confortável na 2.ª mão");
+    }
+    if (shortTeamSample) {
+      adjustedOpKelly *= 0.75;
+      opProtectiveAdjustments.push("Stake ×0,75 por amostra curta da equipa");
+    }
+    if (avgModelTvd !== null && avgModelTvd > 0.08) {
+      const dispScale = Math.max(0.65, 1 / (1 + (avgModelTvd - 0.08) * 3));
+      adjustedOpKelly *= dispScale;
+      opProtectiveAdjustments.push(`Stake ×${dispScale.toFixed(2)} por dispersão inter-modelos`);
+    }
+  }
+  const opBestKelly = opTargetMarketDegraded
+    ? 0
+    : Number(Math.max(0, Math.min(0.05, adjustedOpKelly)).toFixed(4));
+
+  // Keep user-facing findings & caution synchronized with the operational probabilities and Shin fair odds
+  if (findings[1]?.agent === "Modelo de golos" && forecastAvailable && operationalProbabilities) {
+    findings[1] = {
+      agent: "Modelo de golos",
+      status: "executed",
+      summary: `Ensemble 1X2 (${hasHistoricalStrength ? "Dixon–Coles histórico" : "forma recente"} + mercado sem margem): ${pct(operationalProbabilities.home)} / ${pct(operationalProbabilities.draw)} / ${pct(operationalProbabilities.away)}; modelo bruto ${rawModelProbabilities ? `${pct(rawModelProbabilities.home)} / ${pct(rawModelProbabilities.draw)} / ${pct(rawModelProbabilities.away)}` : "—"} · xG ${match.homeXg.toFixed(2)} vs ${match.awayXg.toFixed(2)}.`,
+    };
+  }
+  if (findings[2]?.agent === "Mercado e preços" && operationalFair) {
+    findings[2] = {
+      agent: "Mercado e preços",
+      status: "executed",
+      summary: `Mercado justo (margem ${((sum - 1) * 100).toFixed(1)}%): ${pct(operationalFair.home)} / ${pct(operationalFair.draw)} / ${pct(operationalFair.away)}.${lineMoveNote}`,
+    };
+  }
+  if (findings[3]?.agent === "Risco e decisão") {
+    findings[3] = {
+      agent: "Risco e decisão",
+      status: "executed",
+      summary: opValue && opBest
+        ? `Edge ${pct(opBest.edge)} e EV ${pct(opBest.ev!)} em ${opBest.label}; fração conservadora ¼-Kelly ${pct(opBestKelly)}.`
+        : "Sem vantagem estatística verificada acima dos limiares; recomendação de não aposta.",
+    };
+  }
+
+  const opCautionNotes: string[] = [];
+  if (opTargetMarketDegraded) {
+    opCautionNotes.push("Mercado alvo em degradação recente na calibração — aposta suspensa preventivamente.");
+  }
+  if (context?.availability && (context.availability.homeInjuries > 0 || context.availability.awayInjuries > 0)) {
+    opCautionNotes.push(
+      `Baixas médicas registadas: ${context.availability.homeInjuries} na casa / ${context.availability.awayInjuries} no visitante${context.availability.injuryNames.length ? ` (${context.availability.injuryNames.slice(0, 3).join(", ")})` : ""}.`
+    );
+  }
+  if (marketGapWarning) {
+    opCautionNotes.push("Divergência ≥ 20 p.p. entre modelo e mercado: possível informação externa não refletida.");
+  }
+  if (opBestSteamAgainst) {
+    opCautionNotes.push("Pressão de mercado (steam) contra a seleção principal — stake reduzido a 50%.");
+  }
+  if (opBestInjuryAgainst) {
+    opCautionNotes.push("Desequilíbrio relevante de baixas médicas contra o lado selecionado.");
+  }
+  if (opBestFatigueAgainst) {
+    opCautionNotes.push("Equipa selecionada com descanso inferior a 72h face ao adversário.");
+  }
+  if (opBestRegressionAgainst) {
+    opCautionNotes.push("Risco de regressão de finalização: ritmo recente de golos acima do xG estrutural.");
+  }
+  if (shortTeamSample) {
+    opCautionNotes.push("Amostra individual curta (<10 jogos na divisão) — aplicado encolhimento bayesiano.");
+  }
+  if (evoResult.diagnostics.weather.totalGoalsMultiplier < 1) {
+    opCautionNotes.push("Clima adverso detetado (chuva/vento forte) — maior variância de golos.");
+  }
+  if (!hasHistoricalStrength && forecastAvailable) {
+    opCautionNotes.push("Baseado apenas em forma recente (sem 8+ jogos históricos da liga sincronizados).");
+  }
+  const opCaution = opCautionNotes.length ? opCautionNotes.join(" ") : null;
 
   const breakdown = { "1": 0, X: 0, "2": 0, neutro: 0 };
   for (const v of allVotes) {
@@ -2371,7 +2625,7 @@ export function runMatchAgents(
   };
 
   let recommendation: MatchBetRecommendation;
-  if (!forecastAvailable || blockingFlags.length > 0 || !probabilities) {
+  if (!forecastAvailable || blockingFlags.length > 0 || !operationalProbabilities) {
     recommendation = {
       action: "nao_apostar",
       headline: "Não apostar — dados insuficientes",
@@ -2385,12 +2639,12 @@ export function runMatchAgents(
       expectedValue: null,
       stakePct: 0,
       reasons: blockingFlags.length ? blockingFlags : ["Sem distribuição pré-jogo válida."],
-      caution,
+      caution: opCaution,
     };
-  } else if (!fair || !match.odds) {
+  } else if (!operationalFair || !match.odds) {
     if (meetsThreshold75 && topOutcomeConsensus && topSelectionConsensus) {
       const k = topOutcomeConsensus === "1" ? "home" : topOutcomeConsensus === "X" ? "draw" : "away";
-      const modelProb = probabilities[k];
+      const modelProb = operationalProbabilities[k];
       recommendation = {
         action: "observar",
         headline: `Consenso >75% (${consensusPct.toFixed(0)}%): ${topOutcomeConsensus === "X" ? "Empate" : `Vitória ${topSelectionConsensus}`} · Sem odds`,
@@ -2408,18 +2662,18 @@ export function runMatchAgents(
           ...contextReasons,
           "A ESPN não publicou odds 1X2 completas neste momento; validar preço antes de apostar.",
         ],
-        caution,
+        caution: opCaution,
       };
     } else {
-      const topKey = top ? (outcomes.find((o) => o.label === top.label)?.key ?? "home") : null;
+      const topKey = operationalTop ? operationalTop.key : null;
       recommendation = {
         action: "observar",
-        headline: top ? `Sem odds · Tendência: ${top.label}` : "Observar — sem odds",
+        headline: operationalTop ? `Sem odds · Tendência: ${operationalTop.label}` : "Observar — sem odds",
         targetOutcome: topKey ? outcomeCode(topKey) : null,
-        targetPick: top?.label ?? null,
-        targetSelection: top?.label ?? null,
+        targetPick: operationalTop?.label ?? null,
+        targetSelection: operationalTop?.label ?? null,
         targetOdds: null,
-        modelProbability: top?.probability ?? null,
+        modelProbability: operationalTop?.probability ?? null,
         consensusProbability: null,
         edge: null,
         expectedValue: null,
@@ -2428,45 +2682,45 @@ export function runMatchAgents(
           ...contextReasons,
           "A ESPN não publicou odds 1X2 completas; sem preço verificado não há recomendação de aposta.",
         ],
-        caution,
+        caution: opCaution,
       };
     }
-  } else if (value && best && best.odds && best.odds > 1.4 && !marketGapWarning && !bestSevereSteamAgainst && !targetMarketDegraded) {
-    const code = outcomeCode(best.key);
+  } else if (opValue && opBest && opBest.odds && opBest.odds > 1.4 && !marketGapWarning && !opBestSevereSteamAgainst && !opTargetMarketDegraded) {
+    const code = outcomeCode(opBest.key);
     const consProb = match.consensus
-      ? best.key === "home"
+      ? opBest.key === "home"
         ? match.consensus.home
-        : best.key === "draw"
+        : opBest.key === "draw"
           ? match.consensus.draw
           : match.consensus.away
       : null;
     recommendation = {
       action: "apostar",
       headline: meetsThreshold75 && topOutcomeConsensus === code
-        ? `Apostar em: ${best.label} (${code}) · Consenso ${consensusPct.toFixed(0)}%`
-        : `Apostar em: ${best.label} (${code})`,
+        ? `Apostar em: ${opBest.label} (${code}) · Consenso ${consensusPct.toFixed(0)}%`
+        : `Apostar em: ${opBest.label} (${code})`,
       targetOutcome: code,
-      targetPick: `${code} · ${best.label}`,
-      targetSelection: outcomeName(best.key),
-      targetOdds: best.odds,
-      modelProbability: best.probability,
+      targetPick: `${code} · ${opBest.label}`,
+      targetSelection: outcomeName(opBest.key),
+      targetOdds: opBest.odds,
+      modelProbability: opBest.probability,
       consensusProbability: consProb,
-      edge: best.edge,
-      expectedValue: best.ev,
-      stakePct: Number((bestKelly * 100).toFixed(1)),
+      edge: opBest.edge,
+      expectedValue: opBest.ev,
+      stakePct: Number((opBestKelly * 100).toFixed(1)),
       reasons: [
         ...(meetsThreshold75 ? [agentConsensus.summary] : []),
-        `Valor matemático (+EV): odd ${best.odds.toFixed(2)} oferece EV +${(best.ev! * 100).toFixed(1)}% (modelo ${pct(best.probability)} vs mercado justo ${pct(fair[best.key])}, margem +${(best.edge * 100).toFixed(1)} p.p.).`,
+        `Valor matemático (+EV): odd ${opBest.odds.toFixed(2)} oferece EV +${(opBest.ev! * 100).toFixed(1)}% (modelo ${pct(opBest.probability)} vs mercado justo ${pct(operationalFair[opBest.key])}, margem +${(opBest.edge * 100).toFixed(1)} p.p.).`,
         ...contextReasons,
-        `Gestão de banca: fração ¼-Kelly de ${(bestKelly * 100).toFixed(1)}% · Fiabilidade dos agentes ${reliabilityTotal}/100 (${reliabilityBreakdown.grade}).`,
+        `Gestão de banca: fração ¼-Kelly de ${(opBestKelly * 100).toFixed(1)}% · Fiabilidade dos agentes ${reliabilityTotal}/100 (${reliabilityBreakdown.grade}).`,
       ],
-      caution,
+      caution: opCaution,
     };
   } else if (meetsThreshold75 && topOutcomeConsensus && topSelectionConsensus && !marketGapWarning) {
     const key = topOutcomeConsensus === "1" ? "home" : topOutcomeConsensus === "X" ? "draw" : "away";
     const oddsVal = match.odds[key];
-    const modelProb = probabilities[key];
-    const edgeVal = modelProb - fair[key];
+    const modelProb = operationalProbabilities[key];
+    const edgeVal = modelProb - operationalFair[key];
     const evVal = modelProb * oddsVal - 1;
     const consProb = match.consensus ? match.consensus[key] : null;
     recommendation = {
@@ -2486,7 +2740,7 @@ export function runMatchAgents(
         ...contextReasons,
         `O consenso dos agentes é um sinal auxiliar, não prova de valor. Edge ${pct(edgeVal)} e EV ${pct(evVal)} foram calculados, mas os requisitos cumulativos de qualidade e entrada não foram todos satisfeitos; manter em observação.`,
       ],
-      caution,
+      caution: opCaution,
     };
   } else if (
     match.consensus &&
@@ -2497,8 +2751,8 @@ export function runMatchAgents(
     const c = match.consensus;
     const key = c.topOutcome === "1" ? "home" : c.topOutcome === "X" ? "draw" : "away";
     const oddsVal = match.odds[key];
-    const modelProb = probabilities[key];
-    const edgeVal = modelProb - fair[key];
+    const modelProb = operationalProbabilities[key];
+    const edgeVal = modelProb - operationalFair[key];
     const evVal = modelProb * oddsVal - 1;
     recommendation = {
       action: "observar",
@@ -2517,13 +2771,13 @@ export function runMatchAgents(
         ...contextReasons,
         `Preço atual @ ${oddsVal.toFixed(2)}: edge ${pct(edgeVal)} e EV ${pct(evVal)}. Manter como tendência até cumprir os critérios de entrada e qualidade de amostra.`,
       ],
-      caution,
+      caution: opCaution,
     };
   } else {
-    const topKey = outcomes.length
-      ? [...outcomes].sort((a, b) => b.probability - a.probability)[0].key
+    const topKey = opOutcomes.length
+      ? [...opOutcomes].sort((a, b) => b.probability - a.probability)[0].key
       : "home";
-    const topFair = fair[topKey];
+    const topFair = operationalFair[topKey];
     recommendation = {
       action: "nao_apostar",
       headline: marketGapWarning
@@ -2533,18 +2787,18 @@ export function runMatchAgents(
       targetPick: null,
       targetSelection: null,
       targetOdds: null,
-      modelProbability: top?.probability ?? null,
+      modelProbability: operationalTop?.probability ?? null,
       consensusProbability: match.consensus?.topProbability ?? null,
-      edge: best?.edge ?? null,
-      expectedValue: best?.ev ?? null,
+      edge: opBest?.edge ?? null,
+      expectedValue: opBest?.ev ?? null,
       stakePct: 0,
       reasons: [
         ...contextReasons,
         marketGapWarning
-          ? `O modelo (${pct(probabilities[topKey])}) diverge em excesso do mercado justo (${pct(topFair)}) sem justificação confirmada.`
+          ? `O modelo (${pct(operationalProbabilities[topKey])}) diverge em excesso do mercado justo (${pct(topFair)}) sem justificação confirmada.`
           : `Nenhuma seleção cumpriu cumulativamente os requisitos de qualidade da amostra, odd > 1,40, edge ≥ 3 p.p. e EV ≥ 2%.`,
       ],
-      caution,
+      caution: opCaution,
     };
   }
 
@@ -2556,7 +2810,7 @@ export function runMatchAgents(
     : contextAgeMin !== null && Number.isFinite(contextAgeMin) && contextAgeMin > 30
       ? "envelhecido"
       : "fresco";
-  const calibrationHealth: AgentTrustDiagnostics["calibrationHealth"] = targetMarketDegraded
+  const calibrationHealth: AgentTrustDiagnostics["calibrationHealth"] = opTargetMarketDegraded
     ? "degradada"
     : calibration && calibration.observations >= 20
       ? (calibration.brier ?? 0) > 0.22 || (calibration.logLoss ?? 0) > 0.68
@@ -2564,14 +2818,14 @@ export function runMatchAgents(
         : "validada"
       : "provisória";
   const activeRisks = [
-    ...(targetMarketDegraded ? ["Degradação ativa no mercado selecionado"] : []),
+    ...(opTargetMarketDegraded ? ["Degradação ativa no mercado selecionado"] : []),
     ...(marketGapWarning ? ["Divergência material ≥20 p.p. modelo vs mercado"] : []),
-    ...(bestSteamAgainst ? ["Movimento de linha (steam) contrário"] : []),
-    ...(bestInjuryAgainst ? ["Assimetria de lesões/baixas"] : []),
-    ...(lineupAdverseAgainst ? ["Recálculo do 11 inicial desfavorável à seleção"] : []),
-    ...(bestFatigueAgainst ? ["Congestão de calendário <72h"] : []),
-    ...(bestRegressionAgainst ? ["Risco de regressão de finalização"] : []),
-    ...(twoLegHoldRisk ? ["2.ª mão com vantagem agregada confortável"] : []),
+    ...(opBestSteamAgainst ? ["Movimento de linha (steam) contrário"] : []),
+    ...(opBestInjuryAgainst ? ["Assimetria de lesões/baixas"] : []),
+    ...(opLineupAdverseAgainst ? ["Recálculo do 11 inicial desfavorável à seleção"] : []),
+    ...(opBestFatigueAgainst ? ["Congestão de calendário <72h"] : []),
+    ...(opBestRegressionAgainst ? ["Risco de regressão de finalização"] : []),
+    ...(opTwoLegHoldRisk ? ["2.ª mão com vantagem agregada confortável"] : []),
     ...(evoResult.diagnostics.weather.totalGoalsMultiplier < 1 ? ["Clima adverso (chuva/vento)"] : []),
     ...(shortTeamSample ? ["Amostra curta da equipa na divisão"] : []),
     ...(decorrelatedConsensus.fractured && decisiveVotes >= 3 ? ["Consenso inter-agentes fragmentado"] : []),
@@ -2596,18 +2850,18 @@ export function runMatchAgents(
     avgModelTvd,
     decisiveFamiliesCount: decorrelatedConsensus.decisiveFamiliesCount,
     consensusFractured: decorrelatedConsensus.fractured,
-    targetMarketDegraded,
+    targetMarketDegraded: opTargetMarketDegraded,
     calibrationHealth,
     contextFreshness,
     activeRisks,
-    protectiveAdjustments,
+    protectiveAdjustments: opProtectiveAdjustments,
   };
 
   const coordinatorReasons = [
     ...(decorrelatedConsensus.fractured ? ["Consenso fragmentado entre famílias independentes."] : []),
     ...(decorrelatedConsensus.decisiveFamiliesCount < 2 ? ["Menos de duas famílias independentes emitiram voto decisivo."] : []),
     ...(decorrelatedConsensus.weightedConsensusPct < 60 ? ["Acordo ponderado inferior a 60%."] : []),
-    ...(targetMarketDegraded ? ["O mercado selecionado apresenta calibração degradada."] : []),
+    ...(opTargetMarketDegraded ? ["O mercado selecionado apresenta calibração degradada."] : []),
     ...(marketGapWarning ? ["Divergência material entre modelo e mercado."] : []),
   ];
   const coordinator: AgentCoordinatorDiagnostics = {
@@ -2617,7 +2871,7 @@ export function runMatchAgents(
         ? "divergência"
         : "consenso",
     action: blockingFlags.length > 0 ? "abster"
-      : targetMarketDegraded || marketGapWarning || decorrelatedConsensus.fractured
+      : opTargetMarketDegraded || marketGapWarning || decorrelatedConsensus.fractured
         ? "observar"
         : "prosseguir",
     agreementPct: decorrelatedConsensus.weightedConsensusPct,
@@ -3415,7 +3669,7 @@ export function runMatchAgents(
     reliabilityBreakdown,
     entropyRatio,
     overround,
-    kellyFraction: bestKelly,
+    kellyFraction: opBestKelly,
     formAnalysis: {
       home: formHomeStats,
       away: formAwayStats,
@@ -3428,19 +3682,19 @@ export function runMatchAgents(
     findings,
     marketSpecialists,
     coordinator,
-    valueBets,
+    valueBets: opValueBets,
     marketAudit,
     market: {
-      fairHome: fair?.home ?? null,
-      fairDraw: fair?.draw ?? null,
-      fairAway: fair?.away ?? null,
-      bestEdge: best?.edge ?? null,
-      bestSelection: best?.label ?? null,
-      expectedReturn: best?.ev ?? null,
+      fairHome: operationalFair?.home ?? null,
+      fairDraw: operationalFair?.draw ?? null,
+      fairAway: operationalFair?.away ?? null,
+      bestEdge: opBest?.edge ?? null,
+      bestSelection: opBest?.label ?? null,
+      expectedReturn: opBest?.ev ?? null,
     },
-    decision: value && !marketGapWarning && !targetMarketDegraded
+    decision: opValue && !marketGapWarning && !opTargetMarketDegraded
       ? "valor potencial"
-      : fair && forecastAvailable
+      : operationalFair && forecastAvailable
         ? "observar"
         : "sem aposta",
     activeModules:
@@ -3454,6 +3708,19 @@ export function runMatchAgents(
     preMatchStudy,
   };
 }
+
+type CachedPreReport = {
+  ts: number;
+  ctx: MatchAgentContext | null;
+  liveDet: MatchDetail | null;
+  calSig: string;
+  learnSig: string;
+  histSig: string;
+  famSig: string;
+  report: MatchAgentReport;
+};
+
+const preMatchReportCache = new WeakMap<MatchView, CachedPreReport>();
 
 export function runAgentsForBoard(
   matches: MatchView[],
@@ -3498,17 +3765,59 @@ export function runAgentsForBoard(
       familyWeights = undefined;
     }
   }
+
+  const calSig = calibration
+    ? `${calibration.observations}|${calibration.brier ?? ""}|${calibration.logLoss ?? ""}|${calibration.degradedMarkets?.join(",") ?? ""}`
+    : "";
+  const learnSig = learningState
+    ? `${learningState.updatedAt}|${learningState.settledCount}|${learningState.temperature}`
+    : "";
+  const histSig = hist && hist.length
+    ? `${hist.length}|${hist[0].kickoff}|${hist[hist.length - 1].kickoff}`
+    : "0";
+  const famSig = familyWeights
+    ? Object.entries(familyWeights).map(([k, v]) => `${k}:${v}`).join(",")
+    : "";
+  const nowMs = Date.now();
+
   return matches
     .filter((m) => m.phase === "pre")
-    .map((m) =>
-      runMatchAgents(m, contexts?.[m.id] ?? null, calibration, {
+    .map((m) => {
+      const ctx = contexts?.[m.id] ?? null;
+      const liveDet = options?.liveDetails?.[m.id] ?? null;
+      const cached = preMatchReportCache.get(m);
+      if (
+        cached &&
+        nowMs >= cached.ts &&
+        nowMs - cached.ts < 25_000 &&
+        cached.ctx === ctx &&
+        cached.liveDet === liveDet &&
+        cached.calSig === calSig &&
+        cached.learnSig === learnSig &&
+        cached.histSig === histSig &&
+        cached.famSig === famSig
+      ) {
+        return cached.report;
+      }
+      const report = runMatchAgents(m, ctx, calibration, {
         historicalResults: hist,
         indexedHistory,
-        liveDetail: options?.liveDetails?.[m.id] ?? null,
+        liveDetail: liveDet,
         familyWeights,
         learningState,
-      })
-    );
+      });
+      preMatchReportCache.set(m, {
+        ts: nowMs,
+        ctx,
+        liveDet,
+        calSig,
+        learnSig,
+        histSig,
+        famSig,
+        report,
+      });
+      return report;
+    });
 }
 
 export type PhaseOperationalStatus = {

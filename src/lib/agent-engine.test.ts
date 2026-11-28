@@ -735,4 +735,37 @@ test("preMatchStudy supports Casa -1.0 (AH), Fora over 1,5 and captures fatigue/
   assert.ok(report.preMatchStudy.topOpportunities.length >= 2);
 });
 
-
+test("operational valueBets and recommendation stay synchronized with post-refinement probabilities", () => {
+  const richMatch = withMarketConsensus({
+    ...base,
+    id: "sync-refined-1",
+    modelRaw: { home: 0.70, draw: 0.19, away: 0.11 },
+    odds: { home: 1.78, draw: 3.9, away: 4.8 },
+    markets: [
+      { name: "1", probability: 0.70, group: "Resultado" },
+      { name: "X2", probability: 0.30, group: "Dupla hipótese" },
+    ],
+  });
+  const ctx = {
+    eventId: "sync-refined-1",
+    leagueId: "por.1",
+    fetchedAt: new Date().toISOString(),
+    standings: { homeRank: 1, homePoints: 48, homePlayed: 18, homeDiff: "+26", awayRank: 16, awayPoints: 14, awayPlayed: 18, awayDiff: "-18" },
+    lastFive: { homeGames: 5, homeGoalsFor: 12, homeGoalsAgainst: 2, awayGames: 5, awayGoalsFor: 2, awayGoalsAgainst: 11 },
+    lineMovement: null,
+    availability: { homeRosterCount: 22, awayRosterCount: 19, homeInjuries: 0, awayInjuries: 4, injuryNames: ["Avançado A (Out)"] },
+    seasonStats: null,
+  };
+  const report = runMatchAgents(richMatch, ctx);
+  assert.ok(report.probabilities);
+  assert.ok(report.valueBets.length === 3);
+  const homeVb = report.valueBets.find((v) => v.outcome === "1");
+  assert.ok(homeVb);
+  assert.ok(Math.abs(homeVb.modelProbability - report.probabilities.home) < 1e-12);
+  if (report.recommendation.targetOutcome === "1") {
+    assert.ok(report.recommendation.modelProbability !== null);
+    assert.ok(Math.abs(report.recommendation.modelProbability - report.probabilities.home) < 1e-12);
+  }
+  assert.ok(report.market.fairHome !== null && report.market.fairDraw !== null && report.market.fairAway !== null);
+  assert.ok(Math.abs(report.market.fairHome + report.market.fairDraw + report.market.fairAway - 1) < 1e-3);
+});

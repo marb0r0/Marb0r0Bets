@@ -736,8 +736,9 @@ function formStrength(form:string):number {
   const valid=form.toUpperCase().replace(/[^WDL]/g,"");
   const points=formPoints(valid);
   if(points===null)return 1;
-  const reliability=valid.length/(valid.length+4);
-  return Math.min(1.6,Math.max(.4,1+((points-1.5)/1.5)*reliability));
+  // Shrink pure W/D/L streak signal conservatively since ESPN form lacks goal/opponent strength
+  const reliability=(valid.length/(valid.length+6))*0.45;
+  return Math.min(1.32,Math.max(.68,1+((points-1.5)/1.5)*reliability));
 }
 /** Estimate relative scoring intensity from recent W/D/L form and an explicit home advantage.
  * This is not an attack/defence rating: ESPN form contains no goals-for/goals-against data.
@@ -748,7 +749,7 @@ export function estimateExpectedGoals(formHome:string,formAway:string,totalXg=2.
   const homeStrength=formStrength(formHome),awayStrength=formStrength(formAway);
   const relativeStrength=(homeStrength/awayStrength)*homeAdvantage;
   const rawShare=relativeStrength/(1+relativeStrength);
-  const homeShare=Math.min(.82,Math.max(.18,rawShare));
+  const homeShare=Math.min(.72,Math.max(.28,rawShare));
   return {homeXg:+(totalXg*homeShare).toFixed(3),awayXg:+(totalXg*(1-homeShare)).toFixed(3),homeStrength,awayStrength,homeShare};
 }
 function modelFor(formHome:string,formAway:string){
@@ -784,9 +785,14 @@ export function computeMarketConsensus(
   const fD = iD / overround;
   const fA = iA / overround;
 
-  const modelWeight = match.modelSource === "historical-strength"
+  const tvd = 0.5 * (Math.abs(mH - fH) + Math.abs(mD - fD) + Math.abs(mA - fA));
+  const baseModelWeight = match.modelSource === "historical-strength"
     ? (match.historicalMatches >= 60 ? 0.55 : match.historicalMatches >= 30 ? 0.45 : 0.35)
     : 0.25;
+  // When raw model strongly disagrees with vig-free closing prices (TVD > 10 p.p.), pull consensus closer to market
+  const modelWeight = tvd > 0.1
+    ? Number((baseModelWeight * Math.max(0.35, 1 - (tvd - 0.1) * 2.4)).toFixed(4))
+    : baseModelWeight;
   const marketWeight = 1 - modelWeight;
 
   const poolH = Math.pow(Math.max(1e-6, mH), modelWeight) * Math.pow(Math.max(1e-6, fH), marketWeight);
@@ -799,7 +805,6 @@ export function computeMarketConsensus(
   const draw = poolD / poolTotal;
   const away = poolA / poolTotal;
 
-  const tvd = 0.5 * (Math.abs(mH - fH) + Math.abs(mD - fD) + Math.abs(mA - fA));
   const marketAgreement = Number(Math.max(0, Math.min(1, 1 - tvd)).toFixed(4));
 
   const pickMax = (h: number, d: number, a: number): "1" | "X" | "2" =>

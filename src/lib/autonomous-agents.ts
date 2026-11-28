@@ -1152,6 +1152,16 @@ export function refinePreMatchProbabilitiesWithAutonomousAgents(params: {
     }
   }
 
+  // 6b. Elo strength cross-check nudge (orthogonal rating layer checked in hasEnrichment)
+  if (evoDiagnostics.elo?.eligible && evoDiagnostics.elo.matchesTracked >= 12) {
+    const eloDiff =
+      (evoDiagnostics.elo.eloProbHome - baseProbabilities.home) -
+      (evoDiagnostics.elo.eloProbAway - baseProbabilities.away);
+    if (Math.abs(eloDiff) <= 0.32) {
+      sideLogitShift += clamp(eloDiff * 0.25, -0.045, 0.045);
+    }
+  }
+
   // 7. Multi-family decorrelated agent quorum nudge (strictly bounded)
   if (
     decorrelatedConsensus.decisiveFamiliesCount >= 3 &&
