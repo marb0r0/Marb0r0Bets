@@ -182,6 +182,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
   const [preferMulti, setPreferMulti] = useState(true);
   const [seed, setSeed] = useState(() => Date.now());
   const [msg, setMsg] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const persist = useCallback((next: ChallengeState) => {
     setState(next);
@@ -411,15 +412,9 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
 
   const onReset = () => {
     if (typeof window === "undefined") return;
-    if (
-      !window.confirm(
-        "Reiniciar o desafio? O progresso atual será apagado (o histórico mantém-se)."
-      )
-    ) {
-      return;
-    }
     const next = resetChallenge(window.localStorage);
     persist(next);
+    setConfirmReset(false);
     setMsg(next.lastMessage);
   };
 
@@ -603,9 +598,20 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
             </select>
           </label>
 
-          <button type="button" className="btn ghost" onClick={onReset}>
-            Reiniciar
-          </button>
+          {confirmReset ? (
+            <>
+              <button type="button" className="btn primary" onClick={onReset}>
+                Confirmar reinício
+              </button>
+              <button type="button" className="btn ghost" onClick={() => setConfirmReset(false)}>
+                Cancelar
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn ghost" onClick={() => setConfirmReset(true)}>
+              Reiniciar
+            </button>
+          )}
         </div>
 
         {(msg || state.lastMessage) && (

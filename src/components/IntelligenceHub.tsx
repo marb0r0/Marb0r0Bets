@@ -14,6 +14,11 @@ import {
   runAgentsForBoard,
   type MatchAgentContext,
 } from "../lib/agent-engine";
+import {
+  synthesizeLiveCouncil,
+  synthesizePreMatchCouncil,
+  type SuperiorAgentSynthesis,
+} from "../lib/agent-intelligence";
 import { calculateAgentScorecards } from "../lib/agent-performance";
 import {
   buildCalibrationSnapshot,
@@ -294,6 +299,18 @@ function AgentDecisionsView({
     [matches, contexts, calibrationSnapshot, liveDetails, agentLearningState]
   );
   const matchById = useMemo(() => new Map(matches.map((m) => [m.id, m])), [matches]);
+  const preCouncilById = useMemo(() => {
+    const map = new Map<string, SuperiorAgentSynthesis>();
+    for (const report of reports) {
+      const match = matchById.get(report.matchId);
+      if (!match) continue;
+      map.set(
+        report.matchId,
+        synthesizePreMatchCouncil(match, report, contexts[report.matchId] ?? null)
+      );
+    }
+    return map;
+  }, [reports, matchById, contexts]);
   const leagueMarketMetrics = useMemo(
     () => getLeagueMarketCalibrationMetrics(records, 30),
     [records]
@@ -533,6 +550,8 @@ function AgentDecisionsView({
               const study = lr.liveStudy;
               const bestPick = study?.bestPick ?? null;
               const ng = brief.forecast.nextGoal;
+              const briefMatch = matchById.get(brief.matchId);
+              const liveCouncil = briefMatch ? synthesizeLiveCouncil(briefMatch, lr) : null;
               return (
                 <article className="clean-card is-live" key={`live-brief-${brief.matchId}`}>
                   <div className="clean-card-head">
@@ -543,6 +562,7 @@ function AgentDecisionsView({
                         <b className="mono-num">{lr.reliabilityScore}/100</b> ({rel.grade}) ·{" "}
                         {lr.executedAgents}/{lr.totalAgents} agentes ·{" "}
                         {brief.forecast.volatilityLevel ?? "Controlada"}
+                        {liveCouncil ? ` · Conselho ${liveCouncil.convictionTier} (${liveCouncil.convictionScore}/100 · Pol. ${liveCouncil.polarizationIndex}%)` : ""}
                       </span>
                     </div>
                     <span
@@ -739,13 +759,16 @@ function AgentDecisionsView({
           </div>
         </div>
         <div className="cards-list">
-          {visibleSupervised.map(({ report: r, result }) => (
+          {visibleSupervised.map(({ report: r, result }) => {
+            const council = preCouncilById.get(r.matchId);
+            return (
             <article className="clean-card" key={`sup-${r.matchId}`}>
               <div className="clean-card-head">
                 <div>
                   <strong>{r.match}</strong>
                   <span className="muted-inline">
                     {r.league} · Confiança {result.confidence} · Fiabilidade {r.reliabilityScore}/100 ({r.reliabilityBreakdown.grade})
+                    {council ? ` · Conselho ${council.convictionTier} (${council.convictionScore}/100)` : ""}
                   </span>
                 </div>
                 <span className={`verdict-label verdict-${result.decision}`}>
@@ -754,6 +777,26 @@ function AgentDecisionsView({
               </div>
               <div className="verdict-inline-headline">{r.recommendation.headline}</div>
               <p className="card-body-text">{result.reason}</p>
+              {council && (
+                <div className="council-inline-note">
+                  <div className="card-meta-line mono-num">
+                    <span>
+                      Grau <b>{council.convictionTier}</b> ({council.convictionLabel})
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>Entropia {council.shannonEntropy.toFixed(2)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Polarização {council.polarizationIndex}%</span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      Banda {council.credibilityInterval.outcome}: {pct(council.credibilityInterval.lowProb)}–{pct(council.credibilityInterval.highProb)}
+                    </span>
+                  </div>
+                  <small className="muted-inline">
+                    <b>Advogado do Diabo:</b> {council.devilsAdvocate}
+                  </small>
+                </div>
+              )}
               {r.valueBets.length > 0 && (
                 <details className="clean-details">
                   <summary>Análise de valor 1X2 ({r.valueBets.filter((candidate) => candidate.mathematicallyQualified).length} seleções com edge/EV positivos)</summary>
@@ -852,7 +895,8 @@ function AgentDecisionsView({
                 </div>
               </details>
             </article>
-          ))}
+            );
+          })}
         </div>
       </div>
 

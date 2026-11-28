@@ -18,17 +18,20 @@ import {
   type MatchView,
 } from "../lib/football";
 import { runLiveMatchAgents, runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
+import { synthesizeLiveCouncil, synthesizePreMatchCouncil } from "../lib/agent-intelligence";
 import { RUNTIME_LIVE_COUNT, RUNTIME_PREGAME_COUNT } from "../lib/agents";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { calibrateProbability, lineMovementAgent } from "../lib/agent-evolution";
 import { runMarketDebate } from "../lib/market-debate";
 import { superviseForecast } from "../lib/supervisor";
 import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
-import { getExposureStatus, placeTipStake } from "../lib/bankroll";
+import { getExposureStatus } from "../lib/bankroll";
+import { placeTipStakeOnServer } from "../lib/bankroll-remote";
 import { addTipEntry } from "../lib/tip-journal";
 import { computeClv } from "../lib/closing-line";
 import type { ClosingLineItem } from "../lib/server-sync";
 import { buildLiveMatchAiContext, buildPreMatchAiContext } from "../lib/ai-copilot";
+import AgentCouncilPanel from "./AgentCouncilPanel";
 import AICopilotCard from "./AICopilotCard";
 import LiveValueCalculator from "./LiveValueCalculator";
 import { pct, type ForecastRecord, type SlipPick } from "../types";
@@ -75,19 +78,33 @@ export default function MatchXRayModal({
   const [tab, setTab] = useState<XRayTab>("matrix");
   const [detailState, setDetailState] = useState<{ matchId: string; data: MatchDetail } | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [submittingStake, setSubmittingStake] = useState(false);
+  const [stateTick, setStateTick] = useState(0);
   const [selectedSide, setSelectedSide] = useState<"1" | "X" | "2">("1");
   const [agentVoteFilter, setAgentVoteFilter] = useState<"all" | "1" | "X" | "2" | "neutro">("all");
   const [agentFamilyFilter, setAgentFamilyFilter] = useState<string>("all");
   const lastSideMatchIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setFeedback("");
+    setFeedback(null);
+    setSubmittingStake(false);
     setTab("matrix");
     setDetailState(null);
     setAgentVoteFilter("all");
     setAgentFamilyFilter("all");
   }, [m?.id]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => setStateTick((t) => t + 1);
+    window.addEventListener("marb0ro:state-updated", sync);
+    window.addEventListener("marb0ro:hydrated", sync);
+    return () => {
+      window.removeEventListener("marb0ro:state-updated", sync);
+      window.removeEventListener("marb0ro:hydrated", sync);
+    };
+  }, []);
 
   useEffect(() => {
     if (!m) return;
@@ -219,6 +236,16 @@ export default function MatchXRayModal({
     });
   }, [m, agentReport, calibrationBundle]);
 
+  const preCouncil = useMemo(
+    () => (m && agentReport ? synthesizePreMatchCouncil(m, agentReport, context) : null),
+    [m, agentReport, context]
+  );
+
+  const liveCouncil = useMemo(
+    () => (m && liveReport ? synthesizeLiveCouncil(m, liveReport) : null),
+    [m, liveReport]
+  );
+
   useEffect(() => {
     if (!m) {
       lastSideMatchIdRef.current = null;
@@ -274,7 +301,9 @@ export default function MatchXRayModal({
       : { probability: sideInfo.rawProb, note: "Sem calibração local." };
 
   const exposure =
-    typeof window !== "undefined" ? getExposureStatus(window.localStorage, TIPSTER_STRICT) : null;
+    typeof window !== "undefined" && stateTick >= 0
+      ? getExposureStatus(window.localStorage, TIPSTER_STRICT)
+      : null;
 
   const oddVal = sideInfo.odds;
   const edge =
@@ -308,43 +337,50 @@ export default function MatchXRayModal({
         })
       : null;
 
-  const registerKellyBet = () => {
-    if (typeof window === "undefined" || !oddVal || kellyPct <= 0) return;
-    const tipId = `tip:${m.id}:${selectedSide}`;
-    addTipEntry(window.localStorage, {
-      id: tipId,
-      matchId: m.id,
-      match: `${m.home} vs ${m.away}`,
-      league: m.league,
-      market: selectedSide,
-      selection: sideInfo.label,
-      grade: graded?.grade ?? "B",
-      probability: calibrated.probability,
-      odds: oddVal,
-      edge: edge ?? 0,
-      expectedValue: ev ?? 0,
-      stakePct: kellyPct,
-      reasons: graded?.reasons.length ? graded.reasons : ["Registo via Raio-X"],
-      cautions: graded?.cautions ?? [],
-      capturedAt: new Date().toISOString(),
-      kickoff: m.kickoff,
-    });
-    const res = placeTipStake(window.localStorage, {
-      tipId,
-      matchId: m.id,
-      match: `${m.home} vs ${m.away}`,
-      market: selectedSide,
-      selection: sideInfo.label,
-      odds: oddVal,
-      stakePct: kellyPct,
-      grade: graded?.grade ?? "B",
-      league: m.league,
-      probability: calibrated.probability,
-      kickoff: m.kickoff,
-    });
-    setFeedback(res.message);
-    if (res.ok) window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-    onStateMutated?.();
+  const registerKellyBet = async () => {
+    if (typeof window === "undefined" || !oddVal || kellyPct <= 0 || submittingStake) return;
+    setSubmittingStake(true);
+    try {
+      const tipId = `tip:${m.id}:${selectedSide}`;
+      const res = await placeTipStakeOnServer(window.localStorage, {
+        tipId,
+        matchId: m.id,
+        match: `${m.home} vs ${m.away}`,
+        market: selectedSide,
+        selection: sideInfo.label,
+        odds: oddVal,
+        stakePct: kellyPct,
+        grade: graded?.grade ?? "B",
+        league: m.league,
+        probability: calibrated.probability,
+        kickoff: m.kickoff,
+      });
+      setFeedback({ ok: res.ok, text: res.message });
+      if (res.ok) {
+        addTipEntry(window.localStorage, {
+          id: tipId,
+          matchId: m.id,
+          match: `${m.home} vs ${m.away}`,
+          league: m.league,
+          market: selectedSide,
+          selection: sideInfo.label,
+          grade: graded?.grade ?? "B",
+          probability: calibrated.probability,
+          odds: oddVal,
+          edge: edge ?? 0,
+          expectedValue: ev ?? 0,
+          stakePct: kellyPct,
+          reasons: graded?.reasons.length ? graded.reasons : ["Registo via Raio-X"],
+          cautions: graded?.cautions ?? [],
+          capturedAt: new Date().toISOString(),
+          kickoff: m.kickoff,
+        });
+        window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+        onStateMutated?.();
+      }
+    } finally {
+      setSubmittingStake(false);
+    }
   };
 
   const slipPick: SlipPick | null = oddVal
@@ -601,11 +637,13 @@ export default function MatchXRayModal({
                   <button
                     type="button"
                     className="primary-btn"
-                    disabled={kellyPct <= 0 || (exposure ? !exposure.canBet : false)}
-                    onClick={registerKellyBet}
+                    disabled={submittingStake || kellyPct <= 0 || (exposure ? !exposure.canBet : false)}
+                    onClick={() => void registerKellyBet()}
                   >
                     <Wallet size={15} />
-                    Registar na Banca ({euro.format(kellyEuro)})
+                    {submittingStake
+                      ? "A registar..."
+                      : `Registar na Banca (${euro.format(kellyEuro)})`}
                   </button>
                   {slipPick && (
                     <button
@@ -617,7 +655,11 @@ export default function MatchXRayModal({
                       {inSlip ? "Remover do Boletim" : "Adicionar ao Boletim"}
                     </button>
                   )}
-                  {feedback && <span className="text-positive">{feedback}</span>}
+                  {feedback && (
+                    <span className={feedback.ok ? "text-positive" : "text-danger"}>
+                      {feedback.text}
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -750,6 +792,8 @@ export default function MatchXRayModal({
 
           {tab === "agents" && m.phase === "in" && liveReport && (
             <div className="stack-lg">
+              {liveCouncil && <AgentCouncilPanel synthesis={liveCouncil} />}
+
               <div className="notice-box tipster-notice">
                 <BrainCircuit size={16} />
                 <span>
@@ -910,6 +954,8 @@ export default function MatchXRayModal({
 
           {tab === "agents" && m.phase !== "in" && agentReport && (
             <div className="stack-lg">
+              {preCouncil && <AgentCouncilPanel synthesis={preCouncil} />}
+
               <div className="notice-box tipster-notice">
                 <BrainCircuit size={16} />
                 <span>

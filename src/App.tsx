@@ -72,6 +72,7 @@ import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects"
 import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import AccessGate from "./components/AccessGate";
 import { BetSlipDrawer, BetSlipPanel } from "./components/BetSlipPanel";
+import CommandPalette from "./components/CommandPalette";
 import DecisionScannerConnected from "./components/DecisionScannerConnected";
 import type { HubTab } from "./components/IntelligenceHub";
 import MatchCenter from "./components/MatchCenter";
@@ -136,6 +137,7 @@ export default function App() {
   const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [dateOffset, setDateOffset] = useState(0);
@@ -185,7 +187,6 @@ export default function App() {
   const autoBootstrapDoneRef = useRef(false);
   const autoEnrichedKeysRef = useRef<Set<string>>(new Set());
   const imminentLineupRefreshRef = useRef<Record<string, number>>({});
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [logoError, setLogoError] = useState(false);
   const [goalAlerts, setGoalAlerts] = useState<
@@ -300,11 +301,14 @@ export default function App() {
       );
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setPage("Jogos e mercados");
-        window.setTimeout(() => searchInputRef.current?.focus(), 20);
+        setCommandPaletteOpen((v) => !v);
         return;
       }
       if (event.key === "Escape") {
+        if (commandPaletteOpen) {
+          setCommandPaletteOpen(false);
+          return;
+        }
         if (inspectedMatchId) {
           setInspectedMatchId(null);
           return;
@@ -322,13 +326,12 @@ export default function App() {
       }
       if (event.key === "/" && !editing) {
         event.preventDefault();
-        setPage("Jogos e mercados");
-        window.setTimeout(() => searchInputRef.current?.focus(), 20);
+        setCommandPaletteOpen(true);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [query, mobileNavOpen, slipDrawerOpen, inspectedMatchId]);
+  }, [query, mobileNavOpen, slipDrawerOpen, inspectedMatchId, commandPaletteOpen]);
 
   const refresh = async (force = false) => {
     const sequence = ++requestSequence.current;
@@ -1275,35 +1278,16 @@ export default function App() {
           </div>
 
           <div className="topbar-right">
-            <div className="global-search" role="search">
+            <button
+              type="button"
+              className="global-search-trigger"
+              onClick={() => setCommandPaletteOpen(true)}
+              aria-label="Abrir pesquisa rápida e Raio-X (Ctrl+K)"
+            >
               <Search size={15} />
-              <input
-                ref={searchInputRef}
-                aria-label="Pesquisar jogos e competições"
-                placeholder="Pesquisar jogos ou ligas…"
-                value={query}
-                onFocus={() => setPage("Jogos e mercados")}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  if (e.target.value.trim()) setPage("Jogos e mercados");
-                }}
-              />
-              {query ? (
-                <button
-                  type="button"
-                  className="search-clear"
-                  aria-label="Limpar pesquisa"
-                  onClick={() => {
-                    setQuery("");
-                    searchInputRef.current?.focus();
-                  }}
-                >
-                  <X size={14} />
-                </button>
-              ) : (
-                <kbd>Ctrl K</kbd>
-              )}
-            </div>
+              <span>{query ? `Filtro: ${query}` : "Procurar jogo ou módulo…"}</span>
+              <kbd>Ctrl K</kbd>
+            </button>
 
             <button
               type="button"
@@ -1513,6 +1497,7 @@ export default function App() {
               liveDetails={liveDetails}
               livePrevTelemetry={livePrevTelemetry}
               degradedLiveCategories={degradedLiveCategories}
+              closingLines={closingLines}
               forecastRecords={forecastRecords}
               agentAuditRecords={agentAuditRecords}
               agentLearningState={agentLearningState}
@@ -1716,6 +1701,22 @@ export default function App() {
         togglePick={togglePick}
         onClose={() => setInspectedMatchId(null)}
         onStateMutated={scheduleServerPush}
+      />
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        matches={matches}
+        slipCount={slip.length}
+        onSelectPage={(nextPage) => setPage(nextPage)}
+        onInspectMatch={(matchId) => setInspectedMatchId(matchId)}
+        onFilterMatches={(nextQuery) => {
+          setQuery(nextQuery);
+          setPage("Jogos e mercados");
+        }}
+        onRefreshFeed={() => void refresh(true)}
+        onBootstrapHistory={() => void runHistoryBootstrap(true)}
+        onOpenSlip={() => setSlipDrawerOpen(true)}
       />
 
       <nav className="mobile-bottom-nav" aria-label="Navegação rápida">

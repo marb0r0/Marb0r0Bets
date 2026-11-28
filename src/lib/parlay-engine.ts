@@ -1,0 +1,220 @@
+import { calibrateProbability } from "./agent-evolution.ts";
+import type { MatchView } from "./football.ts";
+import { computeStakePct, TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
+import type { SlipPick } from "../types.ts";
+
+export type CorrelationWarning = {
+  type: "same-match" | "same-league";
+  severity: "high" | "medium";
+  label: string;
+  count: number;
+};
+
+export type ResolvedSlipLeg = {
+  pick: SlipPick;
+  probability: number | null;
+  fairOdds: number | null;
+  impliedProb: number;
+  singleEv: number | null;
+};
+
+export type ParlayEvaluation = {
+  legCount: number;
+  knownProbabilityCount: number;
+  allProbabilitiesKnown: boolean;
+  legs: ResolvedSlipLeg[];
+  totalBookOdds: number;
+  rawJointProb: number | null;
+  adjustedJointProb: number | null;
+  correlationScale: number;
+  fairParlayOdds: number | null;
+  parlayEv: number | null;
+  parlayEdgePp: number | null;
+  suggestedPct: number;
+  suggestedEuro: number;
+  kellyModeLabel: "¼-Kelly" | "⅛-Kelly (Múltipla)";
+  warnings: CorrelationWarning[];
+};
+
+function extractSideKey(pick: SlipPick): "1" | "X" | "2" | null {
+  const head = pick.market.trim().charAt(0).toUpperCase();
+  if (head === "1" || head === "X" || head === "2") return head;
+  if (pick.id.endsWith(":1")) return "1";
+  if (pick.id.endsWith(":X")) return "X";
+  if (pick.id.endsWith(":2")) return "2";
+  return null;
+}
+
+export function evaluateParlaySlip(
+  picks: SlipPick[],
+  matches: MatchView[],
+  options?: {
+    bankroll?: number;
+    dailyRemaining?: number;
+    storage?: Storage | null;
+    config?: TipsterConfig;
+  }
+): ParlayEvaluation {
+  const cfg = options?.config ?? TIPSTER_STRICT;
+  const bankroll = options?.bankroll ?? 0;
+  const dailyRemaining = options?.dailyRemaining ?? bankroll;
+  const storage = options?.storage ?? null;
+  const matchById = new Map(matches.map((m) => [m.id, m]));
+
+  const legs: ResolvedSlipLeg[] = picks.map((pick) => {
+    const m = matchById.get(pick.matchId);
+    const side = extractSideKey(pick);
+    let prob: number | null = null;
+    let fairOdds: number | null = null;
+
+    if (m && side) {
+      const raw =
+        side === "1" ? m.modelRaw.home : side === "X" ? m.modelRaw.draw : m.modelRaw.away;
+      prob = storage
+        ? calibrateProbability(storage, m.league, side, raw).probability
+        : raw;
+      const fairMarket = m.consensus?.fairMarket;
+      if (fairMarket) {
+        const fairP =
+          side === "1" ? fairMarket.home : side === "X" ? fairMarket.draw : fairMarket.away;
+        if (fairP > 0.01 && fairP < 0.99) fairOdds = +(1 / fairP).toFixed(2);
+      }
+    } else if (
+      typeof pick.probability === "number" &&
+      Number.isFinite(pick.probability) &&
+      pick.probability > 0.01 &&
+      pick.probability < 0.99
+    ) {
+      prob = pick.probability;
+    }
+
+    if (fairOdds === null && prob !== null) {
+      fairOdds = +(1 / prob).toFixed(2);
+    }
+
+    const impliedProb = pick.odds > 1 ? 1 / pick.odds : 1;
+    const singleEv = prob !== null ? prob * pick.odds - 1 : null;
+
+    return {
+      pick,
+      probability: prob,
+      fairOdds,
+      impliedProb,
+      singleEv,
+    };
+  });
+
+  const warnings: CorrelationWarning[] = [];
+  const matchCounts = new Map<string, { label: string; count: number }>();
+  const leagueCounts = new Map<string, number>();
+
+  for (const p of picks) {
+    const prevMatch = matchCounts.get(p.matchId);
+    matchCounts.set(p.matchId, {
+      label: p.match,
+      count: (prevMatch?.count ?? 0) + 1,
+    });
+    if (p.league) {
+      leagueCounts.set(p.league, (leagueCounts.get(p.league) ?? 0) + 1);
+    }
+  }
+
+  let correlationScale = 1;
+  for (const entry of matchCounts.values()) {
+    if (entry.count > 1) {
+      warnings.push({
+        type: "same-match",
+        severity: "high",
+        label: entry.label,
+        count: entry.count,
+      });
+      correlationScale *= Math.pow(0.8, entry.count - 1);
+    }
+  }
+
+  for (const [league, count] of leagueCounts.entries()) {
+    if (count > 1) {
+      warnings.push({
+        type: "same-league",
+        severity: "medium",
+        label: league,
+        count,
+      });
+      correlationScale *= Math.pow(0.97, count - 1);
+    }
+  }
+
+  const totalBookOdds = picks.reduce((acc, p) => acc * (p.odds > 1 ? p.odds : 1), 1);
+  const knownLegs = legs.filter((l) => l.probability !== null);
+  const allProbabilitiesKnown = picks.length > 0 && knownLegs.length === picks.length;
+
+  let rawJointProb: number | null = null;
+  let adjustedJointProb: number | null = null;
+  let fairParlayOdds: number | null = null;
+  let parlayEv: number | null = null;
+  let parlayEdgePp: number | null = null;
+  let suggestedPct = 0;
+
+  if (allProbabilitiesKnown && totalBookOdds > 1) {
+    rawJointProb = legs.reduce((acc, l) => acc * (l.probability ?? 1), 1);
+    adjustedJointProb = Math.min(0.985, Math.max(0.002, rawJointProb * correlationScale));
+    fairParlayOdds = +(1 / adjustedJointProb).toFixed(2);
+    parlayEv = adjustedJointProb * totalBookOdds - 1;
+    parlayEdgePp = (adjustedJointProb - 1 / totalBookOdds) * 100;
+
+    const rawKellyPct = computeStakePct(adjustedJointProb, totalBookOdds, cfg, 1);
+    suggestedPct =
+      picks.length >= 2
+        ? Math.min(cfg.maxStakePct * 0.65, rawKellyPct * 0.5)
+        : rawKellyPct;
+  }
+
+  let suggestedEuro =
+    bankroll > 0 && suggestedPct > 0 ? +(bankroll * suggestedPct).toFixed(2) : 0;
+  if (dailyRemaining >= 0 && suggestedEuro > dailyRemaining) {
+    suggestedEuro = +Math.max(0, dailyRemaining).toFixed(2);
+  }
+
+  return {
+    legCount: picks.length,
+    knownProbabilityCount: knownLegs.length,
+    allProbabilitiesKnown,
+    legs,
+    totalBookOdds,
+    rawJointProb,
+    adjustedJointProb,
+    correlationScale,
+    fairParlayOdds,
+    parlayEv,
+    parlayEdgePp,
+    suggestedPct,
+    suggestedEuro,
+    kellyModeLabel: picks.length >= 2 ? "⅛-Kelly (Múltipla)" : "¼-Kelly",
+    warnings,
+  };
+}
+
+export function formatSlipAuditText(evalResult: ParlayEvaluation, stake: number): string {
+  if (!evalResult.legCount) return "";
+  const lines = [
+    `Marb0r0Bets · Auditoria do Boletim (${evalResult.legCount} ${evalResult.legCount === 1 ? "seleção" : "seleções"})`,
+    ...evalResult.legs.map((l, idx) => {
+      const pTxt = l.probability !== null ? ` · Mod ${(l.probability * 100).toFixed(1)}%` : "";
+      return `${idx + 1}. ${l.pick.match} (${l.pick.league}) — ${l.pick.market} @ ${l.pick.odds.toFixed(2)}${pTxt}`;
+    }),
+    `Odd combinada: ${evalResult.totalBookOdds.toFixed(2)}${evalResult.fairParlayOdds ? ` (Justa modelo: @${evalResult.fairParlayOdds.toFixed(2)})` : ""}`,
+  ];
+  if (evalResult.adjustedJointProb !== null && evalResult.parlayEv !== null) {
+    const evSign = evalResult.parlayEv >= 0 ? "+" : "";
+    lines.push(
+      `Prob. conjunta: ${(evalResult.adjustedJointProb * 100).toFixed(1)}% · EV: ${evSign}${(evalResult.parlayEv * 100).toFixed(1)}%`
+    );
+  }
+  lines.push(
+    `Stake definida: ${stake.toFixed(2)}€ -> Retorno potencial: ${(stake * evalResult.totalBookOdds).toFixed(2)}€`
+  );
+  if (evalResult.suggestedEuro > 0) {
+    lines.push(`Sugestão ${evalResult.kellyModeLabel}: ${evalResult.suggestedEuro.toFixed(2)}€`);
+  }
+  return lines.join("\n");
+}

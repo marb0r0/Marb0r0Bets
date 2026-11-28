@@ -8,6 +8,8 @@ import multiSportHandler from "./api/multi-sport.ts";
 import multiSportLiveHandler from "./api/multi-sport-live.ts";
 import { AiServiceError, runAiAnalysis } from "./server/ai.ts";
 import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, SESSION_COOKIE, sessionCookieOptions } from "./server/auth.ts";
+import { applyBankrollPlacement, BankrollPlacementError } from "./server/bankroll-placement.ts";
+import { applyBankrollSettlement, BankrollSettlementError } from "./server/bankroll-settlement.ts";
 
 function readArg(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -519,6 +521,67 @@ async function startServer() {
     res.status(200).json(workspaceState);
   });
 
+  app.post("/api/bankroll/place", (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!ensureWorkspaceAccess(req, res, true)) return;
+    try {
+      const result = applyBankrollPlacement(workspaceState, (req.body ?? {}) as Record<string, unknown>);
+      workspaceState = { ...defaultState(), ...result.payload };
+      writeJsonFile("state-store.json", workspaceState);
+      return res.status(200).json({
+        ok: true,
+        stake: result.stake,
+        bet: result.bet,
+        snap: result.snap,
+      });
+    } catch (err) {
+      if (err instanceof BankrollPlacementError) {
+        return res.status(err.status).json({
+          ok: false,
+          error: err.code,
+          message: err.message,
+        });
+      }
+      console.error("Bankroll placement endpoint error:", err);
+      return res.status(500).json({
+        ok: false,
+        error: "bankroll_place_failed",
+        message: "Erro ao registar a stake no servidor.",
+      });
+    }
+  });
+
+  app.post("/api/bankroll/settle", (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!ensureWorkspaceAccess(req, res, true)) return;
+    try {
+      const result = applyBankrollSettlement(workspaceState, (req.body ?? {}) as Record<string, unknown>);
+      workspaceState = { ...defaultState(), ...result.payload };
+      writeJsonFile("state-store.json", workspaceState);
+      return res.status(200).json({
+        ok: true,
+        bet: result.bet,
+        snap: result.snap,
+        pnl: result.pnl,
+        alreadySettled: result.alreadySettled,
+      });
+    } catch (err) {
+      if (err instanceof BankrollSettlementError) {
+        return res.status(err.status).json({
+          ok: false,
+          error: err.code,
+          message: err.message,
+        });
+      }
+      console.error("Bankroll settlement endpoint error:", err);
+      return res.status(500).json({
+        ok: false,
+        error: "bankroll_settle_failed",
+        message: "Erro ao liquidar a aposta no servidor.",
+      });
+    }
+  });
+
   /* ── Closing Line Collector Endpoints ─────────────────────────────────── */
 
   app.get("/api/closing-lines", (_req: Request, res: Response) => {
@@ -592,6 +655,34 @@ async function startServer() {
     if (updated > 0) persistClosingStore();
     res.status(200).json({ tracked: closingStore.size, updated });
   });
+
+  app.get("/api/telemetry", (_req: Request, res: Response) => {
+    if (!ensureWorkspaceAccess(_req, res, false)) return;
+    res.setHeader("Cache-Control", "no-store");
+    let lockedCount = 0;
+    for (const item of closingStore.values()) {
+      if (item.lockedAt && item.closingOdds) lockedCount++;
+    }
+    res.status(200).json({
+      closingLinesTracked: closingStore.size,
+      closingLinesLocked: lockedCount,
+      stateCounts: {
+        betLedger: workspaceState.betLedger.length,
+        tipJournal: workspaceState.tipJournal.length,
+        forecastRecords: workspaceState.forecastRecords.length,
+        liveForecastRecords: workspaceState.liveForecastRecords?.length ?? 0,
+        multiSportForecastRecords: workspaceState.multiSportForecastRecords?.length ?? 0,
+        agentAuditRecords: workspaceState.agentAuditRecords?.length ?? 0,
+      },
+      updatedAt: workspaceState.updatedAt,
+      serverTime: new Date().toISOString(),
+    });
+  });
+
+  const closingStartupTimer = setTimeout(() => {
+    void pollClosingLinesOnce();
+  }, 3500);
+  closingStartupTimer.unref();
 
   const closingInterval = setInterval(() => {
     void pollClosingLinesOnce();

@@ -14,7 +14,8 @@ import {
 } from "../lib/bet-ledger";
 import { buildClvReport, buildPerformanceExportRows, enrichBetsWithLocalClv, persistLocalClvToLedger } from "../lib/bet-ledger-clv";
 import { buildPerformanceAiContext } from "../lib/ai-copilot";
-import { getExposureStatus, settleBankrollBet } from "../lib/bankroll";
+import { getExposureStatus } from "../lib/bankroll";
+import { settleTipBankrollOnServer } from "../lib/bankroll-remote";
 import { buildBacktestReport } from "../lib/backtest";
 import { TIPSTER_STRICT } from "../lib/tipster-engine";
 import { updateTipOutcome } from "../lib/tip-journal";
@@ -56,6 +57,7 @@ export default function BetPerformance() {
   const [kickoff, setKickoff] = useState(dateTimeLocal);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [settlingBetId, setSettlingBetId] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<"all" | "pending" | "won" | "lost">("all");
   const [historySearch, setHistorySearch] = useState("");
 
@@ -159,18 +161,32 @@ export default function BetPerformance() {
     }
   };
 
-  const settle = (betId: string, result: Exclude<BetStatus, "pending">) => {
+  const settle = async (betId: string, result: Exclude<BetStatus, "pending">) => {
+    if (settlingBetId) return;
     setError("");
     setMessage("");
+    setSettlingBetId(betId);
     try {
-      const updated = settleBet(window.localStorage, betId, result);
-      settleBankrollBet(window.localStorage, betId, result);
-      updateTipOutcome(window.localStorage, betId, result);
+      const server = await settleTipBankrollOnServer(window.localStorage, betId, result);
+      if (server.hasBet && !server.ok) {
+        setError(server.message ?? "O servidor não confirmou a liquidação.");
+        return;
+      }
+      const existing = loadBetLedger(window.localStorage).find((item) => item.id === betId);
+      const updated =
+        existing && existing.status === "pending"
+          ? settleBet(window.localStorage, betId, result)
+          : loadBetLedger(window.localStorage);
+      updateTipOutcome(window.localStorage, betId, result, {
+        skipBankrollSettlement: server.hasBet,
+      });
       setRecords(updated);
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       setMessage("Resultado atualizado.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Não foi possível liquidar o registo.");
+    } finally {
+      setSettlingBetId(null);
     }
   };
 
@@ -577,9 +593,27 @@ export default function BetPerformance() {
                       <td className="num-col">
                         {bet.status === "pending" ? (
                           <div className="bet-settle-actions">
-                            <button type="button" onClick={() => settle(bet.id, "won")}>Ganha</button>
-                            <button type="button" onClick={() => settle(bet.id, "lost")}>Perdida</button>
-                            <button type="button" onClick={() => settle(bet.id, "void")}>Anulada</button>
+                            <button
+                              type="button"
+                              disabled={settlingBetId !== null}
+                              onClick={() => void settle(bet.id, "won")}
+                            >
+                              Ganha
+                            </button>
+                            <button
+                              type="button"
+                              disabled={settlingBetId !== null}
+                              onClick={() => void settle(bet.id, "lost")}
+                            >
+                              Perdida
+                            </button>
+                            <button
+                              type="button"
+                              disabled={settlingBetId !== null}
+                              onClick={() => void settle(bet.id, "void")}
+                            >
+                              Anulada
+                            </button>
                           </div>
                         ) : (
                           <strong className={bet.status === "won" ? "mono-num text-positive" : bet.status === "lost" ? "mono-num text-danger" : "mono-num"}>

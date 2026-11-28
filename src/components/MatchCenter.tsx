@@ -1,5 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, Crosshair, Database, RefreshCw, Search, ShieldCheck, Users } from "lucide-react";
+import {
+  ChevronDown,
+  Clock,
+  Crosshair,
+  Database,
+  LayoutGrid,
+  LayoutList,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Table2,
+  Trophy,
+  Users,
+} from "lucide-react";
 import {
   loadMatchDetails,
   type LineupPlayer,
@@ -15,11 +28,23 @@ import {
   runAgentsForBoard,
   runLiveMatchAgents,
   runMatchAgents,
+  type LiveMatchAgentReport,
   type MatchAgentContext,
   type MatchAgentReport,
 } from "../lib/agent-engine";
+import {
+  synthesizeLiveCouncil,
+  synthesizePreMatchCouncil,
+  type SuperiorAgentSynthesis,
+} from "../lib/agent-intelligence";
 import type { AgentLearningState } from "../lib/agent-learning";
 import LiveValueCalculator from "./LiveValueCalculator";
+import {
+  LeagueBoardView,
+  QuantTableView,
+  TacticalMuralView,
+  TimelineBoardView,
+} from "./MatchViews";
 import { findBestEligiblePick, pct, type SlipPick } from "../types";
 
 type MatchCenterProps = {
@@ -85,12 +110,18 @@ export default function MatchCenter({
   const [onlyWithOdds, setOnlyWithOdds] = useState(false);
   const [onlyConfluence, setOnlyConfluence] = useState(false);
   const [onlyConsensus75, setOnlyConsensus75] = useState(false);
-  const [sortBy, setSortBy] = useState<"kickoff" | "reliability" | "consensus" | "probability" | "ev">("kickoff");
+  const [onlyEliteConviction, setOnlyEliteConviction] = useState(false);
+  const [sortBy, setSortBy] = useState<
+    "kickoff" | "conviction" | "reliability" | "consensus" | "probability" | "ev"
+  >("kickoff");
+  const [viewMode, setViewMode] = useState<
+    "cards" | "table" | "leagues" | "radar" | "timeline"
+  >("cards");
   const [visibleLimit, setVisibleLimit] = useState(80);
 
   useEffect(() => {
     setVisibleLimit(80);
-  }, [phase, league, onlyWithOdds, onlyConfluence, onlyConsensus75, sortBy, searchQuery]);
+  }, [phase, league, onlyWithOdds, onlyConfluence, onlyConsensus75, onlyEliteConviction, sortBy, searchQuery, viewMode]);
 
   const leagues = useMemo(
     () => Array.from(new Set(matches.map((m) => m.league))).sort((a, b) => a.localeCompare(b)),
@@ -108,6 +139,36 @@ export default function MatchCenter({
     return map;
   }, [matches, agentContexts, liveDetails, agentLearningState]);
 
+  const liveReportById = useMemo(() => {
+    const map = new Map<string, LiveMatchAgentReport>();
+    for (const m of matches) {
+      if (m.phase !== "in") continue;
+      map.set(
+        m.id,
+        runLiveMatchAgents(m, liveDetails?.[m.id] ?? null, agentContexts?.[m.id] ?? null, undefined, {
+          previousTelemetry: livePrevTelemetry?.[m.id] ?? null,
+          degradedLiveCategories,
+          learningState: agentLearningState,
+        })
+      );
+    }
+    return map;
+  }, [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, agentLearningState]);
+
+  const councilById = useMemo(() => {
+    const map = new Map<string, SuperiorAgentSynthesis>();
+    for (const m of matches) {
+      if (m.phase === "in") {
+        const lr = liveReportById.get(m.id);
+        if (lr) map.set(m.id, synthesizeLiveCouncil(m, lr));
+      } else {
+        const pr = preReportById.get(m.id);
+        if (pr) map.set(m.id, synthesizePreMatchCouncil(m, pr, agentContexts?.[m.id] ?? null));
+      }
+    }
+    return map;
+  }, [matches, liveReportById, preReportById, agentContexts]);
+
   const consensus75Ids = useMemo(() => {
     const ids = new Set<string>();
     for (const [id, r] of preReportById.entries()) {
@@ -116,6 +177,19 @@ export default function MatchCenter({
     return ids;
   }, [preReportById]);
 
+  const eliteConvictionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const [id, c] of councilById.entries()) {
+      if (
+        (c.convictionTier === "A+" || c.convictionTier === "A") &&
+        c.certaintyGatesPassed >= 4
+      ) {
+        ids.add(id);
+      }
+    }
+    return ids;
+  }, [councilById]);
+
   const visible = useMemo(() => {
     const filtered = matches.filter(
       (m) =>
@@ -123,12 +197,19 @@ export default function MatchCenter({
         (league === "all" || m.league === league) &&
         (!onlyWithOdds || Boolean(m.odds)) &&
         (!onlyConfluence || Boolean(m.consensus?.highConfluence)) &&
-        (!onlyConsensus75 || consensus75Ids.has(m.id))
+        (!onlyConsensus75 || consensus75Ids.has(m.id)) &&
+        (!onlyEliteConviction || eliteConvictionIds.has(m.id))
     );
     if (sortBy === "kickoff") return filtered;
     return [...filtered].sort((a, b) => {
       const repA = preReportById.get(a.id);
       const repB = preReportById.get(b.id);
+      if (sortBy === "conviction") {
+        return (
+          (councilById.get(b.id)?.convictionScore ?? 0) -
+          (councilById.get(a.id)?.convictionScore ?? 0)
+        );
+      }
       if (sortBy === "reliability") {
         return (repB?.reliabilityScore ?? 0) - (repA?.reliabilityScore ?? 0);
       }
@@ -146,7 +227,7 @@ export default function MatchCenter({
       const evB = repB?.preMatchStudy?.bestPick?.expectedValue ?? repB?.recommendation.expectedValue ?? -99;
       return evB - evA;
     });
-  }, [matches, phase, league, onlyWithOdds, onlyConfluence, onlyConsensus75, consensus75Ids, sortBy, preReportById]);
+  }, [matches, phase, league, onlyWithOdds, onlyConfluence, onlyConsensus75, onlyEliteConviction, consensus75Ids, eliteConvictionIds, sortBy, preReportById, councilById]);
 
   const counts = {
     all: matches.length,
@@ -264,11 +345,22 @@ export default function MatchCenter({
             aria-label="Ordenar jogos"
           >
             <option value="kickoff">Ordenar: Hora / Ordem ESPN</option>
+            <option value="conviction">Ordenar: Convicção Conselho (A+ → D)</option>
             <option value="reliability">Ordenar: Fiabilidade</option>
             <option value="consensus">Ordenar: Consenso Agentes</option>
             <option value="probability">Ordenar: Probabilidade 1X2</option>
             <option value="ev">Ordenar: Valor (+EV)</option>
           </select>
+
+          <button
+            type="button"
+            className={onlyEliteConviction ? "toggle-btn active" : "toggle-btn"}
+            onClick={() => setOnlyEliteConviction((v) => !v)}
+            aria-pressed={onlyEliteConviction}
+            title="Mostrar apenas jogos com grau A+ ou A e pelo menos 4/6 portões de certeza verificados"
+          >
+            Máxima Certeza A+/A ({eliteConvictionIds.size})
+          </button>
 
           <button
             type="button"
@@ -301,6 +393,33 @@ export default function MatchCenter({
         </div>
       </div>
 
+      <div className="view-mode-bar" role="tablist" aria-label="Modo de visualização dos jogos">
+        <span className="view-mode-caption">Modo de visualização</span>
+        <div className="segmented-tabs view-mode-switcher">
+          {(
+            [
+              { id: "cards", label: "Cartões", Icon: LayoutList },
+              { id: "table", label: "Tabela", Icon: Table2 },
+              { id: "leagues", label: "Por Liga", Icon: Trophy },
+              { id: "radar", label: "Mural", Icon: LayoutGrid },
+              { id: "timeline", label: "Cronologia", Icon: Clock },
+            ] as const
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={viewMode === id}
+              className={viewMode === id ? "seg-tab active" : "seg-tab"}
+              onClick={() => setViewMode(id)}
+            >
+              <Icon size={14} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
       {loading && !visible.length ? (
         <div className="skeleton-grid" aria-label="A consultar os scoreboards da ESPN">
           {[0, 1, 2, 3].map((idx) => (
@@ -317,24 +436,79 @@ export default function MatchCenter({
         </div>
       ) : (
         <>
-          <div className="match-list">
-            {visible.slice(0, visibleLimit).map((m) => (
-              <MatchCard
-                key={m.id}
-                match={m}
-                slip={slip}
-                togglePick={togglePick}
-                highlightedTeam={highlightedTeams[m.id]}
-                context={agentContexts?.[m.id] ?? null}
-                externalDetail={liveDetails?.[m.id] ?? null}
-                previousTelemetry={livePrevTelemetry?.[m.id] ?? null}
-                degradedLiveCategories={degradedLiveCategories}
-                learningState={agentLearningState}
-                precomputedReport={preReportById.get(m.id) ?? null}
-                onInspectMatch={onInspectMatch}
-              />
-            ))}
-          </div>
+          {viewMode === "cards" && (
+            <div className="match-list">
+              {visible.slice(0, visibleLimit).map((m) => (
+                <MatchCard
+                  key={m.id}
+                  match={m}
+                  slip={slip}
+                  togglePick={togglePick}
+                  highlightedTeam={highlightedTeams[m.id]}
+                  context={agentContexts?.[m.id] ?? null}
+                  externalDetail={liveDetails?.[m.id] ?? null}
+                  previousTelemetry={livePrevTelemetry?.[m.id] ?? null}
+                  degradedLiveCategories={degradedLiveCategories}
+                  learningState={agentLearningState}
+                  precomputedReport={preReportById.get(m.id) ?? null}
+                  precomputedCouncil={councilById.get(m.id) ?? null}
+                  onInspectMatch={onInspectMatch}
+                />
+              ))}
+            </div>
+          )}
+
+          {viewMode === "table" && (
+            <QuantTableView
+              matches={visible.slice(0, visibleLimit)}
+              highlightedTeams={highlightedTeams}
+              preReportById={preReportById}
+              liveReportById={liveReportById}
+              councilById={councilById}
+              slip={slip}
+              togglePick={togglePick}
+              onInspectMatch={onInspectMatch}
+            />
+          )}
+
+          {viewMode === "leagues" && (
+            <LeagueBoardView
+              matches={visible.slice(0, visibleLimit)}
+              highlightedTeams={highlightedTeams}
+              preReportById={preReportById}
+              liveReportById={liveReportById}
+              councilById={councilById}
+              slip={slip}
+              togglePick={togglePick}
+              onInspectMatch={onInspectMatch}
+            />
+          )}
+
+          {viewMode === "radar" && (
+            <TacticalMuralView
+              matches={visible.slice(0, visibleLimit)}
+              highlightedTeams={highlightedTeams}
+              preReportById={preReportById}
+              liveReportById={liveReportById}
+              councilById={councilById}
+              slip={slip}
+              togglePick={togglePick}
+              onInspectMatch={onInspectMatch}
+            />
+          )}
+
+          {viewMode === "timeline" && (
+            <TimelineBoardView
+              matches={visible.slice(0, visibleLimit)}
+              highlightedTeams={highlightedTeams}
+              preReportById={preReportById}
+              liveReportById={liveReportById}
+              councilById={councilById}
+              slip={slip}
+              togglePick={togglePick}
+              onInspectMatch={onInspectMatch}
+            />
+          )}
           {visible.length > visibleLimit && (
             <div className="pagination-bar">
               <span className="muted-inline mono-num">
@@ -461,6 +635,7 @@ export function MatchCard({
   degradedLiveCategories,
   learningState = null,
   precomputedReport = null,
+  precomputedCouncil = null,
   onInspectMatch,
 }: {
   match: MatchView;
@@ -473,6 +648,7 @@ export function MatchCard({
   degradedLiveCategories?: string[];
   learningState?: AgentLearningState | null;
   precomputedReport?: MatchAgentReport | null;
+  precomputedCouncil?: SuperiorAgentSynthesis | null;
   onInspectMatch?: (matchId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -621,6 +797,14 @@ export function MatchCard({
                 <span aria-hidden="true">·</span>
                 <span className="mono-num">
                   Confiab. {agentReport.trustDiagnostics.overallTrustScore}/100
+                </span>
+              </>
+            )}
+            {precomputedCouncil && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="mono-num">
+                  Conselho {precomputedCouncil.convictionTier} ({precomputedCouncil.certaintyGatesPassed}/{precomputedCouncil.certaintyGatesTotal} portões · Piso ≥{pct(precomputedCouncil.certaintyFloorProb)})
                 </span>
               </>
             )}

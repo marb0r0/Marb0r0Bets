@@ -1,13 +1,13 @@
-import { useMemo, useState } from "react";
-import { ArrowRight, Calculator, ShieldCheck, Ticket, Trash2, Wallet, X } from "lucide-react";
-import { calibrateProbability } from "../lib/agent-evolution";
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ArrowRight, Calculator, Check, Copy, ShieldCheck, Ticket, Trash2, Wallet, X } from "lucide-react";
 import {
   getExposureStatus,
 } from "../lib/bankroll";
 import { placeTipStakeOnServer } from "../lib/bankroll-remote";
-import { optimizePortfolioStakes, simulatePortfolioDrawdown } from "../lib/evolution-agents";
+import { simulatePortfolioDrawdown } from "../lib/evolution-agents";
 import type { MatchView } from "../lib/football";
 import { buildBetSlipAiContext } from "../lib/ai-copilot";
+import { evaluateParlaySlip, formatSlipAuditText } from "../lib/parlay-engine";
 import { addTipEntry } from "../lib/tip-journal";
 import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
 import AICopilotCard from "./AICopilotCard";
@@ -35,102 +35,60 @@ function extractSideKey(pick: SlipPick): "1" | "X" | "2" | null {
 }
 
 function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
+  const [stateTick, setStateTick] = useState(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => setStateTick((t) => t + 1);
+    window.addEventListener("marb0ro:state-updated", sync);
+    window.addEventListener("marb0ro:hydrated", sync);
+    return () => {
+      window.removeEventListener("marb0ro:state-updated", sync);
+      window.removeEventListener("marb0ro:hydrated", sync);
+    };
+  }, []);
+
   return useMemo(() => {
-    const exposure =
-      typeof window !== "undefined" ? getExposureStatus(window.localStorage, TIPSTER_STRICT) : null;
+    const storage = typeof window !== "undefined" ? window.localStorage : null;
+    const exposure = storage && stateTick >= 0 ? getExposureStatus(storage, TIPSTER_STRICT) : null;
+    const parlay = evaluateParlaySlip(picks, matches, {
+      bankroll: exposure?.bankroll ?? 0,
+      dailyRemaining: exposure?.dailyRemaining ?? 0,
+      storage,
+      config: TIPSTER_STRICT,
+    });
     const matchById = new Map(matches.map((m) => [m.id, m]));
-    let jointProb = 1;
-    let allProbsKnown = picks.length > 0;
-    let firstMatch: MatchView | null = null;
-    let firstSide: "1" | "X" | "2" | null = null;
-    let firstProb: number | null = null;
-    let firstEdge: number | null = null;
-
-    for (let i = 0; i < picks.length; i++) {
-      const p = picks[i];
-      const m = matchById.get(p.matchId);
-      const side = extractSideKey(p);
-      let resolvedProb: number | null = null;
-      let fairProb: number | null = null;
-
-      if (m && side) {
-        const rawProb =
-          side === "1" ? m.modelRaw.home : side === "X" ? m.modelRaw.draw : m.modelRaw.away;
-        resolvedProb =
-          typeof window !== "undefined"
-            ? calibrateProbability(window.localStorage, m.league, side, rawProb).probability
-            : rawProb;
-        fairProb = m.consensus?.fairMarket
-          ? side === "1"
-            ? m.consensus.fairMarket.home
-            : side === "X"
-              ? m.consensus.fairMarket.draw
-              : m.consensus.fairMarket.away
+    const firstLeg = parlay.legs[0] ?? null;
+    const firstMatch = firstLeg ? (matchById.get(firstLeg.pick.matchId) ?? null) : null;
+    const firstSide = firstLeg ? extractSideKey(firstLeg.pick) : null;
+    const firstProb = firstLeg?.probability ?? null;
+    const firstEdge =
+      firstLeg && firstLeg.probability !== null && firstLeg.fairOdds !== null
+        ? firstLeg.probability - 1 / firstLeg.fairOdds
+        : firstLeg && firstLeg.probability !== null
+          ? firstLeg.probability - firstLeg.impliedProb
           : null;
-      } else if (typeof p.probability === "number" && Number.isFinite(p.probability) && p.probability > 0.01 && p.probability < 0.99) {
-        resolvedProb = p.probability;
-      }
 
-      if (resolvedProb === null) {
-        allProbsKnown = false;
-        continue;
-      }
-
-      jointProb *= resolvedProb;
-      if (i === 0) {
-        firstMatch = m ?? null;
-        firstSide = side;
-        firstProb = resolvedProb;
-        firstEdge = fairProb != null ? resolvedProb - fairProb : resolvedProb - 1 / p.odds;
-      }
-    }
-
-    const totalOdds = picks.reduce((v, p) => v * p.odds, 1);
-    let suggestedPct = 0;
-    if (allProbsKnown && totalOdds > 1) {
-      suggestedPct = computeStakePct(jointProb, totalOdds, TIPSTER_STRICT, 1);
-    }
-    const suggestedEuro =
-      exposure && suggestedPct > 0 ? +(exposure.bankroll * suggestedPct).toFixed(2) : 0;
-
-    const simLegs = picks.map((p) => {
-      const m = matchById.get(p.matchId);
-      const side = extractSideKey(p);
-      let prob = Math.min(0.92, Math.max(0.08, 1 / Math.max(1.05, p.odds)));
-      if (m && side) {
-        const raw = side === "1" ? m.modelRaw.home : side === "X" ? m.modelRaw.draw : m.modelRaw.away;
-        prob =
-          typeof window !== "undefined"
-            ? calibrateProbability(window.localStorage, m.league, side, raw).probability
-            : raw;
-      } else if (typeof p.probability === "number" && Number.isFinite(p.probability) && p.probability > 0.01 && p.probability < 0.99) {
-        prob = p.probability;
-      }
-      const legKelly = computeStakePct(prob, p.odds, TIPSTER_STRICT, 1);
+    const simLegs = parlay.legs.map((leg) => {
+      const prob = leg.probability ?? Math.min(0.92, Math.max(0.08, leg.impliedProb));
+      const legKelly = computeStakePct(prob, leg.pick.odds, TIPSTER_STRICT, 1);
       return {
         probability: prob,
-        odds: p.odds,
+        odds: leg.pick.odds,
         stakePct: legKelly > 0 ? legKelly : 0.01,
       };
     });
     const drawdownSim = simLegs.length > 0 ? simulatePortfolioDrawdown(simLegs, 600, 100, 42) : null;
-
-    const clusterInput = picks.map((p, idx) => ({
-      matchId: p.matchId,
-      league: p.league,
-      kickoff: matchById.get(p.matchId)?.kickoff ?? new Date().toISOString(),
-      stakePct: simLegs[idx]?.stakePct ?? 0.01,
-    }));
-    const portfolioAlloc = optimizePortfolioStakes(clusterInput, 0.04);
-    const hasClusterPenalty = portfolioAlloc.some((x) => x.correlationScale < 0.99);
+    const hasClusterPenalty = parlay.warnings.length > 0;
 
     return {
       exposure,
-      totalOdds,
-      allProbsKnown,
-      jointProb: allProbsKnown ? jointProb : null,
-      suggestedPct,
-      suggestedEuro,
+      parlay,
+      totalOdds: parlay.totalBookOdds,
+      allProbsKnown: parlay.allProbabilitiesKnown,
+      jointProb: parlay.adjustedJointProb,
+      suggestedPct: parlay.suggestedPct,
+      suggestedEuro: parlay.suggestedEuro,
       firstMatch,
       firstSide,
       firstProb,
@@ -138,7 +96,7 @@ function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
       drawdownSim,
       hasClusterPenalty,
     };
-  }, [picks, matches]);
+  }, [picks, matches, stateTick]);
 }
 
 async function registerSlipSelection(
@@ -276,20 +234,55 @@ export function BetSlipPanel({
 }: SlipProps) {
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [copied, setCopied] = useState(false);
   const stats = useSlipKellyStats(picks, matches);
   const valid = Number.isFinite(stake) && stake > 0;
+  const { parlay } = stats;
+
+  const copyAudit = async () => {
+    const text = formatSlipAuditText(parlay, stake);
+    if (!text || typeof document === "undefined") return;
+    let ok = false;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    }
+  };
 
   return (
     <section className="panel">
       <div className="panel-head">
         <div>
-          <span className="eyebrow">Simulação + Registo Auditável</span>
-          <h2>Boletim e Gestão ¼-Kelly</h2>
+          <span className="eyebrow">Simulação Combinatória · Registo Auditável</span>
+          <h2>Boletim e Gestão {parlay.kellyModeLabel}</h2>
           <p>
-            Seleciona odds nos jogos (1X2, Over/Under ESPN ou outras modalidades), calcula o retorno ¼-Kelly e regista diretamente na banca e histórico.
+            Calcula probabilidade conjunta corrigida por correlação, odd justa do modelo, EV% real da múltipla e stake fracional segura antes de registar na banca.
           </p>
         </div>
-        <span className="status-text">{picks.length} seleções</span>
+        <span className="status-text mono-num">{picks.length} {picks.length === 1 ? "seleção" : "seleções"}</span>
       </div>
 
       {!picks.length ? (
@@ -297,7 +290,7 @@ export function BetSlipPanel({
           <Ticket size={28} />
           <h4>O boletim está vazio</h4>
           <p>
-            Vai a Jogos e mercados e clica numa odd 1, X ou 2 para a adicionar aqui.
+            Vai a Jogos e mercados ou Outras modalidades e clica numa odd para construir uma aposta simples ou combinada.
           </p>
           <button type="button" className="primary-btn" onClick={onExploreMatches}>
             Explorar jogos <ArrowRight size={15} />
@@ -306,12 +299,16 @@ export function BetSlipPanel({
       ) : (
         <div className="stack-md">
           <div className="slip-list">
-            {picks.map((p) => (
+            {parlay.legs.map(({ pick: p, probability, singleEv }) => (
               <div className="slip-item" key={p.id}>
                 <div className="slip-item-info">
                   <strong>{p.match}</strong>
-                  <span>
+                  <span className="mono-num">
                     {p.league} · {p.market}
+                    {probability !== null ? ` · Mod ${(probability * 100).toFixed(1)}%` : ""}
+                    {singleEv !== null
+                      ? ` · EV ${singleEv >= 0 ? "+" : ""}${(singleEv * 100).toFixed(1)}%`
+                      : ""}
                   </span>
                 </div>
                 <strong className="mono-num slip-odd">{p.odds.toFixed(2)}</strong>
@@ -347,32 +344,68 @@ export function BetSlipPanel({
               />
             </div>
             <div className="mini-stat">
-              <span>Odd combinada</span>
-              <strong className="mono-num">{stats.totalOdds.toFixed(2)}</strong>
-            </div>
-            <div className="mini-stat">
-              <span>Retorno potencial</span>
+              <span>Odd combinada / Justa</span>
               <strong className="mono-num">
-                {valid ? `${(stake * stats.totalOdds).toFixed(2)} €` : "—"}
+                {stats.totalOdds.toFixed(2)}
+                {parlay.fairParlayOdds !== null ? ` / @${parlay.fairParlayOdds.toFixed(2)}` : ""}
               </strong>
             </div>
             <div className="mini-stat">
-              <span>Lucro potencial</span>
+              <span>Prob. conjunta / EV</span>
+              <strong
+                className={`mono-num ${
+                  parlay.parlayEv !== null
+                    ? parlay.parlayEv >= 0.02
+                      ? "text-positive"
+                      : parlay.parlayEv < 0
+                        ? "text-danger"
+                        : ""
+                    : ""
+                }`}
+              >
+                {parlay.adjustedJointProb !== null
+                  ? `${(parlay.adjustedJointProb * 100).toFixed(1)}% · ${
+                      parlay.parlayEv !== null
+                        ? `${parlay.parlayEv >= 0 ? "+" : ""}${(parlay.parlayEv * 100).toFixed(1)}%`
+                        : "—"
+                    }`
+                  : `${parlay.knownProbabilityCount}/${parlay.legCount} legs`}
+              </strong>
+            </div>
+            <div className="mini-stat">
+              <span>Retorno / Lucro pot.</span>
               <strong className="mono-num text-positive">
-                {valid ? `${(stake * (stats.totalOdds - 1)).toFixed(2)} €` : "—"}
+                {valid
+                  ? `${(stake * stats.totalOdds).toFixed(2)} € (+${(stake * (stats.totalOdds - 1)).toFixed(2)} €)`
+                  : "—"}
               </strong>
             </div>
           </div>
+
+          {parlay.warnings.length > 0 && (
+            <div className="notice-box error" role="alert">
+              <AlertTriangle size={15} />
+              <span>
+                {parlay.warnings
+                  .map((w) =>
+                    w.type === "same-match"
+                      ? `Mesmo jogo (${w.label} ×${w.count}): dependência direta — aplicada penalização de correlação.`
+                      : `Mesma liga (${w.label} ×${w.count}): ajuste de correlação macro (${((1 - parlay.correlationScale) * 100).toFixed(1)}%).`
+                  )
+                  .join(" ")}
+              </span>
+            </div>
+          )}
 
           {stats.exposure && (
             <div className="notice-box tipster-notice">
               <Calculator size={15} />
               <span>
-                Banca atual: <strong>{euro.format(stats.exposure.bankroll)}</strong> · Disponível hoje:{" "}
-                <strong>{euro.format(stats.exposure.dailyRemaining)}</strong> · Semanal restante:{" "}
+                Banca: <strong>{euro.format(stats.exposure.bankroll)}</strong> · Restante hoje:{" "}
+                <strong>{euro.format(stats.exposure.dailyRemaining)}</strong> · Semanal:{" "}
                 <strong>{euro.format(stats.exposure.weeklyRemaining)}</strong>
                 {stats.suggestedEuro > 0
-                  ? ` · ¼-Kelly sugere ${euro.format(stats.suggestedEuro)} (${(stats.suggestedPct * 100).toFixed(2)}%)`
+                  ? ` · ${parlay.kellyModeLabel} sugere ${euro.format(stats.suggestedEuro)} (${(stats.suggestedPct * 100).toFixed(2)}%)`
                   : stats.allProbsKnown
                     ? " · Edge insuficiente para Kelly positivo."
                     : ""}
@@ -393,9 +426,6 @@ export function BetSlipPanel({
                 <strong className="mono-num">
                   {(stats.drawdownSim.medianEndBankrollPct * 100).toFixed(0)}%
                 </strong>
-                {stats.hasClusterPenalty
-                  ? " · Alerta: seleções correlacionadas na mesma liga/janela horária."
-                  : ""}
               </span>
             </div>
           )}
@@ -428,9 +458,14 @@ export function BetSlipPanel({
                   setFeedback(null);
                 }}
               >
-                Aplicar ¼-Kelly ({euro.format(stats.suggestedEuro)})
+                Aplicar {parlay.kellyModeLabel} ({euro.format(stats.suggestedEuro)})
               </button>
             )}
+
+            <button type="button" className="secondary-btn" onClick={() => void copyAudit()}>
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+              {copied ? "Copiado" : "Copiar análise"}
+            </button>
 
             <button
               type="button"
@@ -454,7 +489,7 @@ export function BetSlipPanel({
             task="betslip_audit"
             cacheKey={`slip:${picks.map((p) => p.id).join("|")}:${stake.toFixed(2)}:${stats.totalOdds.toFixed(2)}`}
             title="Auditoria IA do Boletim"
-            subtitle="Avalia correlação entre pernas, probabilidade conjunta e stake ¼-Kelly recomendada."
+            subtitle="Avalia correlação entre pernas, probabilidade conjunta e stake recomendada."
             ctaLabel="Auditar Boletim com IA"
             buildContext={() =>
               buildBetSlipAiContext({
@@ -515,6 +550,7 @@ export function BetSlipDrawer({
   const stats = useSlipKellyStats(picks, matches);
   if (!open) return null;
   const valid = Number.isFinite(stake) && stake > 0;
+  const { parlay } = stats;
 
   return (
     <div className="drawer-overlay" role="dialog" aria-modal="true" aria-label="Boletim">
@@ -528,7 +564,12 @@ export function BetSlipDrawer({
         <div className="slip-drawer-head">
           <div>
             <h3>Boletim</h3>
-            <span className="muted-inline">{picks.length} seleções ativas</span>
+            <span className="muted-inline mono-num">
+              {picks.length} {picks.length === 1 ? "seleção ativa" : "seleções ativas"}
+              {parlay.parlayEv !== null
+                ? ` · EV ${parlay.parlayEv >= 0 ? "+" : ""}${(parlay.parlayEv * 100).toFixed(1)}%`
+                : ""}
+            </span>
           </div>
           <button
             type="button"
@@ -549,11 +590,14 @@ export function BetSlipDrawer({
           ) : (
             <div className="stack-md">
               <div className="slip-list">
-                {picks.map((p) => (
+                {parlay.legs.map(({ pick: p, probability }) => (
                   <div className="slip-item" key={p.id}>
                     <div className="slip-item-info">
                       <strong>{p.match}</strong>
-                      <span>{p.market}</span>
+                      <span className="mono-num">
+                        {p.market}
+                        {probability !== null ? ` · ${(probability * 100).toFixed(0)}%` : ""}
+                      </span>
                     </div>
                     <strong className="mono-num slip-odd">{p.odds.toFixed(2)}</strong>
                     <button
@@ -570,6 +614,14 @@ export function BetSlipDrawer({
                   </div>
                 ))}
               </div>
+              {parlay.warnings.length > 0 && (
+                <div className="notice-box error">
+                  <AlertTriangle size={14} />
+                  <span>
+                    Correlação detetada ({parlay.warnings.map((w) => w.label).join(", ")}) — ajuste aplicado.
+                  </span>
+                </div>
+              )}
               <AICopilotCard
                 compact
                 task="betslip_audit"
@@ -612,7 +664,7 @@ export function BetSlipDrawer({
                     className="link-btn compact-link-btn"
                     onClick={() => setStake(stats.suggestedEuro)}
                   >
-                    ¼-Kelly: {euro.format(stats.suggestedEuro)}
+                    {parlay.kellyModeLabel}: {euro.format(stats.suggestedEuro)}
                   </button>
                 )}
               </div>
@@ -631,7 +683,7 @@ export function BetSlipDrawer({
             </div>
             <div className="slip-drawer-totals">
               <div>
-                <span>Odd combinada</span>
+                <span>Odd combinada {parlay.fairParlayOdds ? `/ Justa @${parlay.fairParlayOdds.toFixed(2)}` : ""}</span>
                 <strong className="mono-num">{stats.totalOdds.toFixed(2)}</strong>
               </div>
               <div>

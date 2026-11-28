@@ -1,5 +1,21 @@
-import { useMemo } from "react";
-import { Activity, AlertTriangle, ArrowRight, ArrowUpRight, BrainCircuit, CheckCircle2, Crosshair, Database, Gauge, RefreshCw, ShieldCheck, Sparkles, Target, Ticket, Users } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  ArrowUpRight,
+  BrainCircuit,
+  CheckCircle2,
+  Crosshair,
+  Database,
+  Gauge,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  Ticket,
+  Users,
+} from "lucide-react";
 import {
   COMPETITIONS,
   type Board,
@@ -31,10 +47,19 @@ import {
 import { superviseForecast } from "../lib/supervisor";
 import { buildDailyBriefingAiContext } from "../lib/ai-copilot";
 import { buildHighAccuracyCorePicks } from "../lib/high-accuracy";
+import { selectOverviewSpotlight } from "../lib/overview-spotlight";
+import {
+  synthesizeLiveCouncil,
+  synthesizePreMatchCouncil,
+  type SuperiorAgentSynthesis,
+} from "../lib/agent-intelligence";
+import type { ClosingLineItem } from "../lib/server-sync";
 import AICopilotCard from "./AICopilotCard";
 import LiveValueCalculator from "./LiveValueCalculator";
 import { MatchCard } from "./MatchCenter";
 import { pct, type ForecastRecord, type Page, type SlipPick } from "../types";
+
+type DeskTab = "verdicts" | "live" | "consensus75" | "multimarket" | "core";
 
 type Props = {
   board: Board | null;
@@ -54,6 +79,7 @@ type Props = {
   liveDetails?: Record<string, MatchDetail>;
   livePrevTelemetry?: Record<string, LiveTelemetrySnapshot>;
   degradedLiveCategories?: string[];
+  closingLines?: Record<string, ClosingLineItem>;
   forecastRecords: ForecastRecord[];
   agentAuditRecords?: DailyAgentPredictionRecord[];
   agentLearningState?: AgentLearningState;
@@ -85,6 +111,7 @@ export default function OverviewPage({
   liveDetails,
   livePrevTelemetry,
   degradedLiveCategories,
+  closingLines,
   forecastRecords,
   agentAuditRecords = [],
   agentLearningState,
@@ -263,16 +290,43 @@ export default function OverviewPage({
 
   const matchById = useMemo(() => new Map(matches.map((m) => [m.id, m])), [matches]);
 
+  const consensusMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const d of agentDecisions) {
+      map[d.report.matchId] = d.report.agentConsensus.consensusPct / 100;
+    }
+    return map;
+  }, [agentDecisions]);
+
+  const councilById = useMemo(() => {
+    const map = new Map<string, SuperiorAgentSynthesis>();
+    for (const d of agentDecisions) {
+      if (d.match && d.match.phase !== "in") {
+        map.set(
+          d.report.matchId,
+          synthesizePreMatchCouncil(d.match, d.report, agentContexts[d.report.matchId] ?? null)
+        );
+      }
+    }
+    for (const m of liveMatches) {
+      const lr = liveReportById.get(m.id);
+      if (lr) map.set(m.id, synthesizeLiveCouncil(m, lr));
+    }
+    return map;
+  }, [agentDecisions, liveMatches, liveReportById, agentContexts]);
+
   const highAccuracyScan = useMemo(
     () =>
       buildHighAccuracyCorePicks(matches, {
         records: forecastRecords,
         agentContexts,
+        closingLines,
+        consensusMap,
         minProbability: 0.74,
         minHistoricalMatches: 20,
         maxPerMatch: 1,
       }),
-    [matches, forecastRecords, agentContexts]
+    [matches, forecastRecords, agentContexts, closingLines, consensusMap]
   );
 
   const featuredMatches = useMemo(() => {
@@ -299,20 +353,86 @@ export default function OverviewPage({
     return reports.find((r) => r.settled > 0) ?? reports[0] ?? null;
   }, [agentAuditRecords]);
 
+  const spotlight = useMemo(
+    () =>
+      selectOverviewSpotlight({
+        topLive: topLiveOpportunities,
+        actionableVerdicts,
+        consensus75: consensus75Verdicts,
+        topPreMultiMarket: topPreMatchOpportunities,
+      }),
+    [topLiveOpportunities, actionableVerdicts, consensus75Verdicts, topPreMatchOpportunities]
+  );
+  const spotlightCouncil = spotlight ? councilById.get(spotlight.matchId) ?? null : null;
+
+  const [coreEliteOnly, setCoreEliteOnly] = useState(false);
+  const [deskTab, setDeskTab] = useState<DeskTab>("verdicts");
+  const [userPickedDeskTab, setUserPickedDeskTab] = useState(false);
+
+  useEffect(() => {
+    if (userPickedDeskTab) return;
+    if (liveCount > 0 && topLiveOpportunities.length > 0 && actionableVerdicts.length === 0) {
+      setDeskTab("live");
+    } else if (actionableVerdicts.length > 0) {
+      setDeskTab("verdicts");
+    } else if (liveCount > 0) {
+      setDeskTab("live");
+    } else if (consensus75Verdicts.length > 0) {
+      setDeskTab("consensus75");
+    } else if (topPreMatchOpportunities.length > 0) {
+      setDeskTab("multimarket");
+    } else if (highAccuracyScan.picks.length > 0) {
+      setDeskTab("core");
+    }
+  }, [
+    userPickedDeskTab,
+    liveCount,
+    topLiveOpportunities.length,
+    actionableVerdicts.length,
+    consensus75Verdicts.length,
+    topPreMatchOpportunities.length,
+    highAccuracyScan.picks.length,
+  ]);
+
+  const selectDeskTab = (next: DeskTab) => {
+    setUserPickedDeskTab(true);
+    setDeskTab(next);
+  };
+
+  const spotlightInSlip = Boolean(
+    spotlight?.slipCandidate && slip.some((s) => s.id === spotlight.slipCandidate!.id)
+  );
+  const directValueBetCount = actionableVerdicts.filter(
+    (x) => x.report.recommendation.action === "apostar"
+  ).length;
+  const highConfluenceCount = confluenceRanking.filter(
+    (m) => m.consensus?.highConfluence
+  ).length;
+
   return (
     <div className="stack-lg">
+      {/* 1. Executive Hero + Primary Conviction Spotlight */}
       <section className="hero-banner">
         <div className="hero-main">
           <div className="kicker-text">
-            Inteligência Desportiva · {new Date().toLocaleDateString("pt-PT", { weekday: "long", day: "2-digit", month: "long" })}
+            Terminal Quantitativo ·{" "}
+            {new Date().toLocaleDateString("pt-PT", {
+              weekday: "long",
+              day: "2-digit",
+              month: "long",
+            })}
           </div>
-          <h2>Decisões claras com base estatística verificável.</h2>
+          <h2>Decisões auditáveis com margem matemática verificada.</h2>
           <p>
-            Acompanha jogos reais da ESPN, cruza o modelo Dixon–Coles ajustado ao histórico de cada liga com o mercado justo sem margem e audita cada previsão ao longo do tempo.
+            Cruza Dixon–Coles histórico, consenso sem margem e {RUNTIME_PREGAME_COUNT} agentes em tempo real para isolar +EV, alta confluência e oportunidades ao vivo.
           </p>
           <div className="hero-actions">
-            <button type="button" className="primary-btn" onClick={() => setPage("Jogos e mercados")}>
-              Explorar jogos e mercados <ArrowRight size={16} />
+            <button
+              type="button"
+              className="primary-btn"
+              onClick={() => setPage("Jogos e mercados")}
+            >
+              Explorar jogos <ArrowRight size={15} />
             </button>
             <button
               type="button"
@@ -320,10 +440,8 @@ export default function OverviewPage({
               onClick={onBootstrapHistory}
               disabled={historyBootstrapping || historyDetailSyncing || !matches.length}
             >
-              <Database size={16} className={historyBootstrapping ? "spin" : ""} />
-              {historyBootstrapping
-                ? "A sincronizar histórico…"
-                : "Sincronizar histórico das ligas"}
+              <Database size={15} className={historyBootstrapping ? "spin" : ""} />
+              {historyBootstrapping ? "A sincronizar…" : "Sincronizar ligas"}
             </button>
             <button
               type="button"
@@ -331,595 +449,188 @@ export default function OverviewPage({
               onClick={onSyncHistoricalStats}
               disabled={historyDetailSyncing || historyBootstrapping || !matches.length}
             >
-              <Database size={16} className={historyDetailSyncing ? "spin" : ""} />
-              {historyDetailSyncing ? "A recolher cantos/cartões…" : "Sincronizar cantos e cartões"}
+              <Database size={15} className={historyDetailSyncing ? "spin" : ""} />
+              {historyDetailSyncing ? "Cantos/cartões…" : "Cantos e cartões"}
             </button>
-          </div>
-          {historyDetailStatus && <p className="muted-label" role="status">{historyDetailStatus}</p>}
-        </div>
-
-        <div className="hero-summary">
-          <div className="hero-summary-head">
-            <span className="muted-label">Estado do feed e base histórica</span>
-            <button type="button" className="ghost-btn" onClick={refresh} disabled={refreshing}>
+            <button
+              type="button"
+              className="ghost-btn"
+              onClick={refresh}
+              disabled={refreshing}
+              title="Atualizar feed ESPN"
+            >
               <RefreshCw size={14} className={refreshing ? "spin" : ""} />
-              {refreshing ? "A atualizar…" : "Atualizar"}
+              {refreshing ? "A atualizar…" : `Atualizado ${lastUpdate}`}
             </button>
           </div>
-          <div className="hero-summary-stats">
-            <div>
-              <strong>{loading ? "—" : matches.length}</strong>
-              <span>Jogos carregados</span>
-            </div>
-            <div>
-              <strong>{loading ? "—" : `${historicalModelCount}/${preMatches.length}`}</strong>
-              <span>Com força histórica</span>
-            </div>
-            <div>
-              <strong>{historyCount.toLocaleString("pt-PT")}</strong>
-              <span>Jogos no histórico</span>
-            </div>
-          </div>
-          <div className="hero-summary-meta">
-            <span>{statusLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span>{COMPETITIONS.length} competições</span>
-            <span aria-hidden="true">·</span>
-            <span>Atualizado {lastUpdate}</span>
-          </div>
-        </div>
-      </section>
-
-      <section className="kpi-grid">
-        <div className="kpi-card">
-          <div className="kpi-head">
-            <span>Jogos no calendário</span>
-            <Activity size={17} />
-          </div>
-          <strong>{loading ? "—" : matches.length}</strong>
-          <small>{liveCount} em direto agora</small>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-head">
-            <span>Prognóstico histórico</span>
-            <Database size={17} />
-          </div>
-          <strong>{loading ? "—" : historicalModelCount}</strong>
-          <small>{historyCount.toLocaleString("pt-PT")} jogos guardados</small>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-head">
-            <span>Com odds 1X2 publicadas</span>
-            <Target size={17} />
-          </div>
-          <strong>{loading ? "—" : pricedCount}</strong>
-          <small>{confluenceRanking.filter((m) => m.consensus?.highConfluence).length} em alta confluência</small>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-head">
-            <span>Core ≥74% / +EV</span>
-            <Gauge size={17} />
-          </div>
-          <strong className="mono-num">
-            {highAccuracyScan.picks.length} · {actionableVerdicts.filter((x) => x.report.recommendation.action === "apostar").length}
-          </strong>
-          <small>
-            {highAccuracyScan.eliteCount} Elite ≥80% · {consensus75Verdicts.length} consenso &gt;75% · {scan.candidates.length} +EV
-          </small>
-        </div>
-      </section>
-
-      <section className="daily-teaser-bar">
-        <div className="daily-teaser-info">
-          <BrainCircuit size={18} className="text-positive" />
-          <div>
-            <strong>
-              Histórico Diário &amp; Aprendizagem dos Agentes{" "}
-              {latestDailyReport ? `(${latestDailyReport.dateLabel})` : ""}
-            </strong>
-            <span className="mono-num">
-              {latestDailyReport
-                ? `${latestDailyReport.won} acertado(s) · ${latestDailyReport.lost} errado(s) · ${latestDailyReport.pending} em aberto${
-                    agentLearningState && agentLearningState.settledCount > 0
-                      ? ` · ${agentLearningState.settledCount} resolvidos (T=${agentLearningState.temperature.toFixed(2)}${
-                          agentLearningState.recentWindowHitRate !== null
-                            ? ` · Últ. 15: ${pct(agentLearningState.recentWindowHitRate)}`
-                            : ""
-                        }${
-                          agentLearningState.recentDeltaBrier !== null
-                            ? ` · Δ Brier ${agentLearningState.recentDeltaBrier >= 0 ? "+" : ""}${agentLearningState.recentDeltaBrier.toFixed(3)}`
-                            : ""
-                        })`
-                      : ""
-                  }`
-                : "Captura automática pré-jogo e live ativa; os acertos e erros ficam registados dia a dia."}
-            </span>
-          </div>
-        </div>
-        <button
-          type="button"
-          className="secondary-btn"
-          onClick={() => (onOpenDailyReport ? onOpenDailyReport() : setPage("Modelos e auditoria"))}
-        >
-          Ver Relatório Diário <ArrowRight size={15} />
-        </button>
-      </section>
-
-      <AICopilotCard
-        task="daily_briefing"
-        cacheKey={`daily:${board?.generatedAt ?? ""}:${matches.length}:${liveCount}:${highAccuracyScan.picks.length}:${consensus75Verdicts.length}`}
-        title="Briefing IA do Dia"
-        subtitle="Resumo tático dos jogos em direto, consenso >75%, Core ≥74% e melhores oportunidades multi-mercado."
-        ctaLabel="Gerar Briefing IA"
-        buildContext={() =>
-          buildDailyBriefingAiContext({
-            totalMatches: matches.length,
-            liveMatchesCount: liveCount,
-            pricedCount,
-            historicalModelCount,
-            historyCount,
-            topLive: topLiveOpportunities.map((item) => ({
-              match: `${item.match.home} vs ${item.match.away}`,
-              market: item.bestPick.market,
-              selection: item.bestPick.selection,
-              probability: item.bestPick.probability,
-              reliability: item.report.reliabilityScore,
-            })),
-            topPre: topPreMatchOpportunities.map((item) => ({
-              match: item.report.match,
-              league: item.report.league,
-              market: item.bestPick.market,
-              selection: item.bestPick.selection,
-              probability: item.bestPick.probability,
-              ev: item.bestPick.expectedValue,
-            })),
-            corePicks: highAccuracyScan.picks,
-            consensus75Count: consensus75Verdicts.length,
-            learningState: agentLearningState,
-            latestDailyReport,
-          })
-        }
-      />
-
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <span className="eyebrow">Conselho dos {RUNTIME_PREGAME_COUNT} Agentes Pré-Jogo</span>
-            <h3>Consenso &gt; 75% dos Agentes ({consensus75Verdicts.length})</h3>
-            <p>
-              Sempre que mais de 75% dos agentes decisivos (mín. 4 votos decisivos e ≥ 3 a favor) convergem no mesmo desfecho, o jogo surge aqui — mesmo antes da publicação final de odds.
+          {historyDetailStatus && (
+            <p className="muted-label mt-md" role="status">
+              {historyDetailStatus}
             </p>
-          </div>
-          <button type="button" className="link-btn" onClick={() => setPage("Jogos e mercados")}>
-            Filtrar em Jogos <ArrowRight size={15} />
-          </button>
+          )}
         </div>
 
-        {loading && !preMatches.length ? (
-          <OverviewSkeletonGrid count={2} />
-        ) : consensus75Verdicts.length === 0 ? (
-          <div className="empty-box">
-            Nenhum encontro pré-jogo atingiu mais de 75% de consenso unânime entre os agentes neste momento ({preMatches.length} analisados).
+        {spotlight ? (
+          <div className="hero-spotlight">
+            <div className="hero-summary-head">
+              <span className="spotlight-tag mono-num">
+                ★ {spotlight.tag}
+              </span>
+              <span className="muted-label mono-num">
+                {spotlight.league} · {spotlight.kickoffOrClock}
+              </span>
+            </div>
+
+            <div className="spotlight-match-block">
+              <strong>{spotlight.matchLabel}</strong>
+              <span className="spotlight-pick-line">{spotlight.headline}</span>
+              <p className="spotlight-thesis">{spotlight.thesis}</p>
+            </div>
+
+            <div className="spotlight-metrics mono-num">
+              <div>
+                <span>Prob. modelo</span>
+                <strong className="text-positive">{pct(spotlight.probability)}</strong>
+              </div>
+              <div>
+                <span>{spotlight.odds !== null ? "Odd / Justa" : "Odd justa"}</span>
+                <strong>
+                  {spotlight.odds !== null
+                    ? `${spotlight.odds.toFixed(2)}${spotlight.fairOdds ? ` / @${spotlight.fairOdds.toFixed(2)}` : ""}`
+                    : spotlight.fairOdds
+                      ? `@${spotlight.fairOdds.toFixed(2)}`
+                      : "—"}
+                </strong>
+              </div>
+              <div>
+                <span>{spotlight.ev !== null ? "EV esperado" : "Fiabilidade"}</span>
+                <strong className={spotlight.ev !== null && spotlight.ev >= 0.02 ? "text-positive" : ""}>
+                  {spotlight.ev !== null
+                    ? `${spotlight.ev >= 0 ? "+" : ""}${(spotlight.ev * 100).toFixed(1)}%`
+                    : `${spotlight.reliabilityScore}/100`}
+                </strong>
+              </div>
+            </div>
+
+            {spotlightCouncil && (
+              <div className="spotlight-certainty-line mono-num">
+                <span className={spotlightCouncil.certaintyVerdict === "Alta Certeza" ? "text-positive" : "text-info"}>
+                  {spotlightCouncil.convictionTier} · {spotlightCouncil.certaintyVerdict}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {spotlightCouncil.certaintyGatesPassed}/{spotlightCouncil.certaintyGatesTotal} portões
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>Piso ≥{pct(spotlightCouncil.certaintyFloorProb)}</span>
+              </div>
+            )}
+
+            <div className="card-foot-actions">
+              {onInspectMatch && (
+                <button
+                  type="button"
+                  className="secondary-btn xray-trigger-btn"
+                  onClick={() => onInspectMatch(spotlight.matchId)}
+                >
+                  <Crosshair size={13} /> Abrir Raio-X
+                </button>
+              )}
+              {spotlight.slipCandidate && (
+                <button
+                  type="button"
+                  className={spotlightInSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
+                  onClick={() => togglePick(spotlight.slipCandidate!)}
+                >
+                  <Ticket size={13} />
+                  {spotlightInSlip
+                    ? "No Boletim"
+                    : `Boletim @${spotlight.slipCandidate.odds.toFixed(2)}`}
+                </button>
+              )}
+            </div>
           </div>
         ) : (
-          <div className="consensus75-grid">
-            {consensus75Verdicts.map(({ report, match }) => {
-              const ac = report.agentConsensus;
-              const rec = report.recommendation;
-              const key = ac.topOutcome === "1" ? "home" : ac.topOutcome === "X" ? "draw" : "away";
-              const targetOdds = match?.odds ? match.odds[key] : null;
-              const pickId = match && ac.topOutcome ? `${match.id}:${ac.topOutcome}` : "";
-              const inSlip = Boolean(pickId && slip.some((s) => s.id === pickId));
-              const modelProb = report.probabilities ? report.probabilities[key] : null;
-
-              return (
-                <article className="consensus75-card" key={`c75-${report.matchId}`}>
-                  <div className="verdict-card-head">
-                    <div>
-                      <span className="muted-label">
-                        {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}
-                        {report.enriched ? " · ESPN Summary" : ""}
-                      </span>
-                      <h4>{report.match}</h4>
-                    </div>
-                    <span className="consensus75-badge mono-num">
-                      {ac.consensusPct.toFixed(1)}% · {ac.votesForTop}/{ac.decisiveVotes} agentes
-                    </span>
-                  </div>
-
-                  <div className="verdict-headline">
-                    {ac.topOutcome === "X" ? "Empate (X)" : `${ac.topSelection} (${ac.topOutcome})`}
-                    {targetOdds !== null ? ` @ ${targetOdds.toFixed(2)}` : " · Sem odds publicadas"}
-                  </div>
-
-                  <div className="agent-vote-breakdown mono-num">
-                    <span>1: {ac.breakdown["1"]}</span>
-                    <span>X: {ac.breakdown.X}</span>
-                    <span>2: {ac.breakdown["2"]}</span>
-                    <span>Neutros/Espera: {ac.breakdown.neutro + (ac.totalAgents - ac.executedAgents)}</span>
-                    {modelProb !== null && <span>Modelo: {pct(modelProb)}</span>}
-                    <span>Fiab.: {report.reliabilityScore}/100</span>
-                  </div>
-
-                  <p className="card-body-text">
-                    {rec.reasons[0] ?? ac.summary}
-                    {rec.reasons[1] ? ` ${rec.reasons[1]}` : ""}
-                  </p>
-
-                  <div className="verdict-card-foot">
-                    <span className="muted-inline">
-                      A favor:{" "}
-                      {ac.votes
-                        .filter((v) => v.vote === ac.topOutcome)
-                        .slice(0, 4)
-                        .map((v) => v.agent.split(" ")[0])
-                        .join(", ")}
-                    </span>
-                    <div className="card-foot-actions">
-                      {onInspectMatch && match && (
-                        <button
-                          type="button"
-                          className="secondary-btn"
-                          onClick={() => onInspectMatch(match.id)}
-                        >
-                          <Crosshair size={14} /> Raio-X
-                        </button>
-                      )}
-                      {match && targetOdds !== null && ac.topOutcome && ac.topSelection && (
-                        <button
-                          type="button"
-                          className={inSlip ? "secondary-btn" : "primary-btn"}
-                          onClick={() =>
-                            togglePick({
-                              id: pickId,
-                              matchId: match.id,
-                              match: report.match,
-                              league: report.league,
-                              market: `${ac.topOutcome} · ${ac.topSelection}`,
-                              selection: ac.topSelection!,
-                              odds: targetOdds,
-                              probability: modelProb ?? undefined,
-                            })
-                          }
-                        >
-                          <Ticket size={14} />
-                          {inSlip ? "No Boletim" : `Adicionar (${ac.topOutcome} @ ${targetOdds.toFixed(2)})`}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+          <div className="hero-summary">
+            <div className="hero-summary-head">
+              <span className="muted-label">Estado do feed e base histórica</span>
+              <span className="muted-label mono-num">{statusLabel}</span>
+            </div>
+            <div className="hero-summary-stats">
+              <div>
+                <strong>{loading ? "—" : matches.length}</strong>
+                <span>Jogos carregados</span>
+              </div>
+              <div>
+                <strong>{loading ? "—" : `${historicalModelCount}/${preMatches.length}`}</strong>
+                <span>Com força histórica</span>
+              </div>
+              <div>
+                <strong>{historyCount.toLocaleString("pt-PT")}</strong>
+                <span>Jogos no histórico</span>
+              </div>
+            </div>
+            <div className="hero-summary-meta">
+              <span>{COMPETITIONS.length} competições ativas</span>
+              <span aria-hidden="true">·</span>
+              <span>{pricedCount} com odds 1X2</span>
+              <span aria-hidden="true">·</span>
+              <span>Atualizado {lastUpdate}</span>
+            </div>
           </div>
         )}
       </section>
 
-      {topPreMatchOpportunities.length > 0 && (
-        <section className="panel">
-          <div className="panel-head">
-            <div>
-              <span className="eyebrow">Mestres Multi-Mercado Pré-Jogo</span>
-              <h3>Top {topPreMatchOpportunities.length} Oportunidades Pré-Live em Todos os Mercados</h3>
-              <p>
-                Varre 1X2, Dupla Hipótese, Handicap Asiático/DNB, Totais Mais/Menos (incluindo linha ESPN), Ambas Marcam, Golos por Equipa e Baliza Inviolada com filtragem anti-armadilha.
-              </p>
-            </div>
-            <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
-              Ver estudo dos {RUNTIME_PREGAME_COUNT} agentes <ArrowRight size={15} />
-            </button>
+      {/* 2. High-Signal 4-Column Executive KPI Strip */}
+      <section className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Calendário &amp; Direto</span>
+            <Activity size={16} />
           </div>
-          <div className="top-live-grid">
-            {topPreMatchOpportunities.map((item, idx) => {
-              const oddRef = item.bestPick.bookOdds ?? item.bestPick.fairOdds;
-              const slipId = item.match ? `${item.match.id}:pre:${item.bestPick.id}` : "";
-              const inSlip = Boolean(slipId && slip.some((s) => s.id === slipId));
-              return (
-                <article className="top-live-card" key={`top-pre-${item.report.matchId}`}>
-                  <div className="top-live-head">
-                    <div>
-                      <span className="muted-label">
-                        <span className="top-live-rank">#{idx + 1}</span>
-                        {item.report.league} ·{" "}
-                        {new Date(item.report.kickoff).toLocaleTimeString("pt-PT", {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                      <strong>{item.report.match}</strong>
-                    </div>
-                    <span className="verdict-action-tag is-bet mono-num">
-                      {pct(item.bestPick.probability)}
-                      {oddRef ? ` · @${oddRef.toFixed(2)}` : ""}
-                    </span>
-                  </div>
-                  <strong className="text-positive card-subhead-strong">
-                    {item.bestPick.market} — {item.bestPick.selection}
-                  </strong>
-                  <p className="card-body-text">{item.bestPick.thesis}</p>
-                  <div className="card-meta-line mono-num">
-                    <span>Rank: {item.compositeRankScore}</span>
-                    <span>Estudo: {item.bestPick.studyScore}/100</span>
-                    <span>Fiab.: {item.report.reliabilityScore}/100</span>
-                    {item.bestPick.expectedValue !== null && (
-                      <span className={item.bestPick.expectedValue >= 0.02 ? "text-positive" : ""}>
-                        EV {item.bestPick.expectedValue >= 0 ? "+" : ""}
-                        {(item.bestPick.expectedValue * 100).toFixed(1)}%
-                      </span>
-                    )}
-                  </div>
-                  <div className="top-live-actions">
-                    <span className="muted-inline">
-                      {item.bestPick.category} · {item.bestPick.confidenceLabel}
-                    </span>
-                    <div className="card-foot-actions">
-                      {onInspectMatch && item.match && (
-                        <button
-                          type="button"
-                          className="secondary-btn xray-trigger-btn"
-                          onClick={() => onInspectMatch(item.match!.id)}
-                        >
-                          <Crosshair size={13} /> Raio-X
-                        </button>
-                      )}
-                      {item.match && item.bestPick.bookOdds !== null && (
-                        <button
-                          type="button"
-                          className={inSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
-                          onClick={() =>
-                            togglePick({
-                              id: slipId,
-                              matchId: item.match!.id,
-                              match: item.report.match,
-                              league: item.report.league,
-                              market: item.bestPick.market,
-                              selection: item.bestPick.selection,
-                              odds: item.bestPick.bookOdds!,
-                              probability: item.bestPick.probability,
-                            })
-                          }
-                        >
-                          <Ticket size={13} />
-                          {inSlip ? "No Boletim" : `@ ${item.bestPick.bookOdds.toFixed(2)}`}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
+          <strong>{loading ? "—" : matches.length}</strong>
+          <small className="mono-num">
+            {liveCount > 0 ? `${liveCount} em direto agora` : `${preMatches.length} por começar`}
+          </small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Cobertura Dixon–Coles</span>
+            <Database size={16} />
           </div>
-        </section>
-      )}
-
-      {liveMatches.length > 0 && (
-        <section className="panel">
-          <div className="panel-head">
-            <div>
-              <span className="eyebrow">Acompanhamento em tempo real</span>
-              <h3>Em Direto — Estudo Individual &amp; Melhores Oportunidades ({liveMatches.length})</h3>
-              <p>
-                Ranking global dos jogos ao vivo com maior score de estudo multi-mercado, momentum recente e telemetria verificada, além da calculadora instantânea +EV e ¼-Kelly para validar odds da sua casa.
-              </p>
-            </div>
-            <button type="button" className="link-btn" onClick={() => setPage("Jogos e mercados")}>
-              Abrir centro live <ArrowRight size={15} />
-            </button>
+          <strong>{loading ? "—" : `${historicalModelCount}/${preMatches.length}`}</strong>
+          <small className="mono-num">{historyCount.toLocaleString("pt-PT")} jogos no arquivo</small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Odds 1X2 &amp; Confluência</span>
+            <Target size={16} />
           </div>
-
-          {topLiveOpportunities.length > 0 && (
-            <div className="subpanel-box mb-md">
-              <div className="clean-card-head">
-                <div>
-                  <span className="eyebrow">Ranking Transversal Live</span>
-                  <h4>Top {topLiveOpportunities.length} Melhores Oportunidades Live Agora</h4>
-                </div>
-                <span className="muted-inline mono-num">
-                  Ordenado por Score Estudo × Fiabilidade Telemetria (≥ 52/100)
-                </span>
-              </div>
-              <div className="top-live-grid">
-                {topLiveOpportunities.map((item, idx) => (
-                  <article className="top-live-card" key={`top-live-${item.match.id}`}>
-                    <div className="top-live-head">
-                      <div>
-                        <span className="muted-label">
-                          <span className="top-live-rank">#{idx + 1}</span>
-                          {item.match.league} · {item.match.detail || `Min. ${item.report.minute ?? "Live"}`}
-                        </span>
-                        <strong>
-                          {item.match.home} {item.match.homeScore ?? 0} – {item.match.awayScore ?? 0} {item.match.away}
-                        </strong>
-                      </div>
-                      <span className="verdict-action-tag is-bet mono-num">
-                        {pct(item.bestPick.probability)}
-                        {item.bestPick.fairOdds ? ` · @${item.bestPick.fairOdds.toFixed(2)}` : ""}
-                      </span>
-                    </div>
-                    <strong className="text-positive card-subhead-strong">
-                      {item.bestPick.market} — {item.bestPick.selection}
-                    </strong>
-                    <p className="card-body-text">{item.bestPick.thesis}</p>
-                    <div className="card-meta-line mono-num">
-                      <span>Rank: {item.compositeRankScore}</span>
-                      <span>Estudo: {item.bestPick.studyScore}/100</span>
-                      <span>Fiab.: {item.report.reliabilityScore}/100</span>
-                    </div>
-                    <div className="top-live-actions">
-                      <span className="muted-inline">{item.bestPick.category} · {item.report.liveStudy?.paceLabel}</span>
-                      {onInspectMatch && (
-                        <button
-                          type="button"
-                          className="secondary-btn xray-trigger-btn"
-                          onClick={() => onInspectMatch(item.match.id)}
-                        >
-                          <Crosshair size={13} />
-                          Raio-X &amp; +EV
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="verdict-cards-grid">
-            {liveMatches.slice(0, 8).map((m) => {
-              const det = liveDetails?.[m.id];
-              const liveReport =
-                liveReportById.get(m.id) ??
-                runLiveMatchAgents(m, det ?? null, agentContexts[m.id] ?? null, undefined, {
-                  previousTelemetry: livePrevTelemetry?.[m.id] ?? null,
-                  degradedLiveCategories,
-                  learningState: agentLearningState,
-                });
-              const fc = liveReport.forecast;
-              const study = liveReport.liveStudy;
-              const bestPick = study?.bestPick ?? null;
-              const events = (det?.timeline ?? []).filter((e) => e.type !== "info").slice(-4).reverse();
-              const hLineup = det?.lineups.home;
-              const aLineup = det?.lineups.away;
-              return (
-                <article className="clean-card is-live" key={`ov-live-${m.id}`}>
-                  <div className="clean-card-head">
-                    <div>
-                      <span className="muted-label">
-                        {m.league} · {m.detail || "Em direto"} · Sup. {liveReport.supervisor.decision} ({liveReport.reliabilityScore}/100)
-                      </span>
-                      <strong>
-                        {m.home} {m.homeScore ?? 0} – {m.awayScore ?? 0} {m.away}
-                      </strong>
-                    </div>
-                    {fc && (
-                      <span className="verdict-label mono-num">
-                        Min {fc.minute} · {pct(fc.probabilities.home)} / {pct(fc.probabilities.draw)} / {pct(fc.probabilities.away)}
-                      </span>
-                    )}
-                  </div>
-
-                  {study && (
-                    <div className="subpanel-box">
-                      {bestPick ? (
-                        <>
-                          <div className="clean-card-head">
-                            <div>
-                              <span className="muted-label">
-                                Estudo Live · {bestPick.category} · {study.paceLabel} (×{study.paceRatio.toFixed(2)})
-                              </span>
-                              <strong className="text-positive">
-                                Melhor prognóstico: {bestPick.market} — {bestPick.selection}
-                              </strong>
-                            </div>
-                            <span className="verdict-action-tag is-bet mono-num">
-                              {pct(bestPick.probability)}
-                              {bestPick.fairOdds ? ` · @${bestPick.fairOdds.toFixed(2)}` : ""}
-                            </span>
-                          </div>
-                          <p className="card-body-text">{bestPick.thesis}</p>
-                          <div className="card-meta-line mono-num">
-                            <span>Confiança: {bestPick.confidenceLabel} ({bestPick.studyScore}/100)</span>
-                            <span>Δ Live: {bestPick.liveShiftPp >= 0 ? "+" : ""}{bestPick.liveShiftPp.toFixed(1)} p.p.</span>
-                            {study.topOpportunities.length > 1 && (
-                              <span>
-                                Alt.: {study.topOpportunities.slice(1, 3).map((o) => `${o.market} (${pct(o.probability)})`).join(" · ")}
-                              </span>
-                            )}
-                          </div>
-                        </>
-                      ) : (
-                        <p className="muted-inline">
-                          {study.blockedReason ?? study.studySummary}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {study && study.topOpportunities.length > 0 && (
-                    <details className="clean-details">
-                      <summary>Calcular +EV &amp; ¼-Kelly com odd da casa</summary>
-                      <LiveValueCalculator
-                        match={m}
-                        study={study}
-                        reliabilityScore={liveReport.reliabilityScore}
-                        compact
-                      />
-                    </details>
-                  )}
-
-                  <div className="live-lineup-pill">
-                    <Users size={13} />
-                    <span>
-                      11 Iniciais:{" "}
-                      {hLineup || aLineup
-                        ? `${hLineup?.formation ?? `${hLineup?.starters.length ?? 0}j`} vs ${aLineup?.formation ?? `${aLineup?.starters.length ?? 0}j`}`
-                        : "A sincronizar alinhamentos…"}
-                      {fc ? ` · Final proj. ${fc.projectedFinal.home.toFixed(2)}–${fc.projectedFinal.away.toFixed(2)}` : ""}
-                    </span>
-                  </div>
-
-                  {(fc?.varFreezeAlert || fc?.scoreReconciled === false) && (
-                    <div className="text-warning">
-                      {fc.varFreezeAlert
-                        ? "Congelamento VAR ativo — leitura em espera."
-                        : "Marcador vs timeline em reconciliação."}
-                    </div>
-                  )}
-
-                  {fc?.recentMomentum && (
-                    <div className="muted-inline">
-                      Momentum recente ({fc.recentMomentum.windowMinutes}&apos;): {fc.recentMomentum.summary}
-                    </div>
-                  )}
-
-                  {fc?.liveFactors && fc.liveFactors.length > 0 && (
-                    <div className="muted-inline">
-                      Fatores live ativos: {fc.liveFactors.join(" · ")}
-                    </div>
-                  )}
-
-                  {events.length > 0 ? (
-                    <div className="live-events-compact">
-                      {events.map((ev) => (
-                        <div className="live-ticker-item" key={`ov-ev-${ev.id}`}>
-                          <span className={`live-event-badge is-${ev.type}`}>
-                            {ev.clock || "Direto"}
-                          </span>
-                          <span className="live-ticker-text">{ev.text}</span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="muted-inline">Sem cartões, golos ou substituições registados até ao momento.</div>
-                  )}
-                </article>
-              );
-            })}
+          <strong>{loading ? "—" : pricedCount}</strong>
+          <small className="mono-num">{highConfluenceCount} em alta confluência</small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Sinais Core &amp; +EV</span>
+            <Gauge size={16} />
           </div>
-          {liveMatches.length > 8 && (
-            <div className="pagination-bar">
-              <span className="muted-inline mono-num">
-                A mostrar 8 de {liveMatches.length} jogos em direto
-              </span>
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => setPage("Jogos e mercados")}
-              >
-                Ver todos os {liveMatches.length} jogos em direto <ArrowRight size={14} />
-              </button>
-            </div>
-          )}
-        </section>
-      )}
+          <strong className="mono-num">
+            {highAccuracyScan.picks.length} · {directValueBetCount}
+          </strong>
+          <small className="mono-num">
+            {highAccuracyScan.eliteCount} Elite ≥80% · {consensus75Verdicts.length} consenso &gt;75%
+          </small>
+        </div>
+      </section>
 
+      {/* 3. Unified Interactive Decision Desk */}
       <section className="panel">
         <div className="panel-head">
           <div>
-            <span className="eyebrow">Veredicto dos Agentes e Supervisor</span>
-            <h3>Em quem apostar hoje e porquê</h3>
+            <span className="eyebrow">Mesa Central de Decisão · {RUNTIME_PREGAME_COUNT} Agentes</span>
+            <h3>Sinais Ativos, Consenso e Oportunidades do Dia</h3>
             <p>
-              Recomendação direta gerada pelos agentes (Dixon–Coles histórico, consenso mercado, ¼-Kelly e contexto ESPN Summary). Quando não há margem matemática suficiente, os agentes dizem explicitamente para não apostar.
+              Alterna entre veredictos +EV, estudo ao vivo em tempo real, consenso superior a 75%, radar multi-mercado e seleções Core de alta precisão.
             </p>
           </div>
           <div className="toolbar-actions">
@@ -930,374 +641,775 @@ export default function OverviewPage({
               disabled={agentBatchBusy || !preMatches.length}
             >
               <Sparkles size={14} className={agentBatchBusy ? "spin" : ""} />
-              {agentBatchBusy ? "A aprofundar ESPN…" : "Atualizar contexto ESPN"}
+              {agentBatchBusy ? "A aprofundar ESPN…" : "Contexto ESPN"}
             </button>
             <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
-              Ver todos os agentes <ArrowRight size={15} />
+              Auditoria completa <ArrowRight size={15} />
             </button>
           </div>
         </div>
 
-        {loading && !preMatches.length ? (
-          <OverviewSkeletonGrid count={2} />
-        ) : !preMatches.length ? (
-          <div className="empty-box">
-            Não há jogos por iniciar nesta data; o veredicto pré-jogo aguarda novos encontros.
-          </div>
-        ) : actionableVerdicts.length === 0 ? (
-          <div className="notice-box">
-            <ShieldCheck size={16} />
-            <span>
-              Sem apostas recomendadas hoje ({preMatches.length} jogos analisados · {pricedCount} com odds 1X2). Nenhuma seleção atingiu simultaneamente +EV ≥ 2%, edge ≥ 3% e odd &gt; 1,40, nem alta confluência segura — disciplina estatística recomenda não apostar.
-            </span>
-          </div>
-        ) : (
-          <div className="verdict-cards-grid">
-            {actionableVerdicts.map(({ report, supervisor, match }) => {
-              const rec = report.recommendation;
-              const isValueBet = rec.action === "apostar";
-              const canAddToSlip = Boolean(
-                match && rec.targetOutcome && rec.targetPick && rec.targetSelection && rec.targetOdds
-              );
-              const pickId = canAddToSlip ? `${match!.id}:${rec.targetOutcome}` : "";
-              const inSlip = canAddToSlip && slip.some((s) => s.id === pickId);
-
-              return (
-                <article
-                  key={`verdict-${report.matchId}`}
-                  className={isValueBet ? "verdict-card is-value" : "verdict-card"}
-                >
-                  <div className="verdict-card-head">
-                    <div>
-                      <span className="muted-label">
-                        {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}
-                        {report.enriched ? " · ESPN Summary ativo" : ""}
-                      </span>
-                      <h4>{report.match}</h4>
-                    </div>
-                    <span className={isValueBet ? "verdict-action-tag is-bet" : "verdict-action-tag is-support"}>
-                      {isValueBet ? "Aposta +EV" : "Apoio principal"}
-                    </span>
-                  </div>
-
-                  <div className="verdict-headline">{rec.headline}</div>
-
-                  <div className="verdict-metrics mono-num">
-                    <div>
-                      <span>Odd</span>
-                      <strong>{rec.targetOdds !== null ? rec.targetOdds.toFixed(2) : "—"}</strong>
-                    </div>
-                    <div>
-                      <span>Modelo</span>
-                      <strong>{rec.modelProbability !== null ? pct(rec.modelProbability) : "—"}</strong>
-                    </div>
-                    <div>
-                      <span>Consenso</span>
-                      <strong>{rec.consensusProbability !== null ? pct(rec.consensusProbability) : "—"}</strong>
-                    </div>
-                    <div>
-                      <span>EV / Edge</span>
-                      <strong className={rec.expectedValue !== null && rec.expectedValue >= 0.02 ? "text-positive" : ""}>
-                        {rec.expectedValue !== null
-                          ? `${rec.expectedValue >= 0 ? "+" : ""}${(rec.expectedValue * 100).toFixed(1)}%`
-                          : "—"}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Stake sug.</span>
-                      <strong>
-                        {rec.stakePct > 0
-                          ? `${Math.min(rec.stakePct, supervisor.recommendedMaxStakePct).toFixed(1)}%`
-                          : "Observar / 1X"}
-                      </strong>
-                    </div>
-                    <div>
-                      <span>Fiabilidade</span>
-                      <strong>{report.reliabilityScore}/100</strong>
-                    </div>
-                  </div>
-
-                  <ul className="verdict-reasons">
-                    {rec.reasons.map((reason, idx) => (
-                      <li key={idx}>
-                        <CheckCircle2 size={14} className="text-positive" />
-                        <span>{reason}</span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  {(rec.caution || supervisor.decision === "observar") && (
-                    <div className="verdict-caution">
-                      <AlertTriangle size={14} className="text-warning" />
-                      <span>
-                        {rec.caution ? `${rec.caution} ` : ""}
-                        {supervisor.decision === "observar"
-                          ? `Supervisor em modo observar (teto ${supervisor.recommendedMaxStakePct}%).`
-                          : ""}
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="verdict-card-foot">
-                    <span className="muted-inline">
-                      Supervisor: {supervisor.decision} · {report.activeModules} módulos
-                    </span>
-                    <div className="card-foot-actions">
-                      {onInspectMatch && match && (
-                        <button
-                          type="button"
-                          className="secondary-btn"
-                          onClick={() => onInspectMatch(match.id)}
-                        >
-                          <Crosshair size={14} /> Raio-X
-                        </button>
-                      )}
-                      {canAddToSlip && (
-                        <button
-                          type="button"
-                          className={inSlip ? "secondary-btn" : "primary-btn"}
-                          onClick={() =>
-                            togglePick({
-                              id: pickId,
-                              matchId: match!.id,
-                              match: report.match,
-                              league: report.league,
-                              market: rec.targetPick!,
-                              selection: rec.targetSelection!,
-                              odds: rec.targetOdds!,
-                              probability: rec.modelProbability ?? undefined,
-                            })
-                          }
-                        >
-                          <Ticket size={14} />
-                          {inSlip ? "No Boletim" : `Adicionar (${rec.targetOutcome} @ ${rec.targetOdds!.toFixed(2)})`}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <span className="eyebrow">Alta Probabilidade de Acerto · Anti-Degradação</span>
-            <h3>Core Alta Precisão (≥ 74%)</h3>
-            <p>
-              Seleções pré-jogo de elevado acerto (1X, X2, Over 1,5, Under 3,5 e golos equipa) apenas com histórico Dixon–Coles ≥20 jogos e sem divergência ou degradação.
-            </p>
-          </div>
-          <button type="button" className="link-btn" onClick={() => setPage("Scanner e simulador")}>
-            Abrir scanner completo <ArrowRight size={15} />
+        <div className="segmented-tabs" role="tablist" aria-label="Separadores da mesa de decisão">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deskTab === "verdicts"}
+            className={deskTab === "verdicts" ? "seg-tab active" : "seg-tab"}
+            onClick={() => selectDeskTab("verdicts")}
+          >
+            Veredictos &amp; +EV <span className="tab-num">{actionableVerdicts.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deskTab === "live"}
+            className={deskTab === "live" ? "seg-tab active" : "seg-tab"}
+            onClick={() => selectDeskTab("live")}
+          >
+            Em Direto <span className="tab-num">{liveCount}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deskTab === "consensus75"}
+            className={deskTab === "consensus75" ? "seg-tab active" : "seg-tab"}
+            onClick={() => selectDeskTab("consensus75")}
+          >
+            Consenso &gt;75% <span className="tab-num">{consensus75Verdicts.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deskTab === "multimarket"}
+            className={deskTab === "multimarket" ? "seg-tab active" : "seg-tab"}
+            onClick={() => selectDeskTab("multimarket")}
+          >
+            Multi-Mercado Top <span className="tab-num">{topPreMatchOpportunities.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deskTab === "core"}
+            className={deskTab === "core" ? "seg-tab active" : "seg-tab"}
+            onClick={() => selectDeskTab("core")}
+          >
+            Core ≥74% <span className="tab-num">{highAccuracyScan.picks.length}</span>
           </button>
         </div>
 
-        {loading && !preMatches.length ? (
-          <OverviewSkeletonGrid count={2} />
-        ) : highAccuracyScan.picks.length === 0 ? (
-          <div className="empty-box">
-            Sem seleções Core ≥74% elegíveis nesta data ({highAccuracyScan.eligibleFixtures} encontros com histórico ≥20j avaliados).
-          </div>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Patamar</th>
-                  <th>Jogo</th>
-                  <th>Mercado</th>
-                  <th className="num-col">Prob.</th>
-                  <th className="num-col">Odd justa</th>
-                  <th className="num-col">Acordo</th>
-                  <th className="num-col">Score</th>
-                  <th>Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {highAccuracyScan.picks.slice(0, 6).map((pick) => {
-                  const m = matchById.get(pick.matchId);
-                  const realOdd =
-                    m?.odds && (pick.market === "1" || pick.market === "2")
-                      ? pick.market === "1"
-                        ? m.odds.home
-                        : m.odds.away
-                      : null;
-                  const slipId = `${pick.matchId}:${pick.market}`;
-                  const inSlip = slip.some((s) => s.id === slipId);
-                  return (
-                    <tr key={`ov-core-${pick.id}`}>
-                      <td>
-                        <strong className={pick.tier.startsWith("Elite") ? "text-positive" : ""}>
-                          {pick.tier}
-                        </strong>
-                        <small>{pick.historicalMatches}j liga</small>
-                      </td>
-                      <td>
-                        <strong>{pick.match}</strong>
-                        <small>
-                          {pick.league} ·{" "}
-                          {new Date(pick.kickoff).toLocaleTimeString("pt-PT", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </small>
-                      </td>
-                      <td>
-                        <strong>{pick.market}</strong>
-                        <small>{pick.selection}</small>
-                      </td>
-                      <td className="mono-num num-col">
-                        <strong className="text-positive">{pct(pick.probability)}</strong>
-                      </td>
-                      <td className="mono-num num-col">≤ {pick.fairOdds.toFixed(2)}</td>
-                      <td className="mono-num num-col">
-                        {pick.modelAgreement !== null ? pct(pick.modelAgreement) : "—"}
-                      </td>
-                      <td className="mono-num num-col">
-                        <strong>{pick.confidenceScore}</strong>
-                      </td>
-                      <td>
-                        <div className="card-foot-actions">
-                          {togglePick && realOdd !== null && m && (
-                            <button
-                              type="button"
-                              className={inSlip ? "secondary-btn" : "primary-btn"}
-                              onClick={() =>
-                                togglePick({
-                                  id: slipId,
-                                  matchId: m.id,
-                                  match: pick.match,
-                                  league: pick.league,
-                                  market: `${pick.market} · ${pick.selection}`,
-                                  selection: pick.selection,
-                                  odds: realOdd,
-                                  probability: pick.probability,
-                                })
-                              }
-                            >
-                              <Ticket size={13} />
-                              {inSlip ? "No Boletim" : `@ ${realOdd.toFixed(2)}`}
-                            </button>
-                          )}
-                          {onInspectMatch && (
-                            <button
-                              type="button"
-                              className="secondary-btn"
-                              onClick={() => onInspectMatch(pick.matchId)}
-                            >
-                              <Crosshair size={13} /> Raio-X
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      <div className="two-col-grid">
-        <section className="panel">
-          <div className="panel-head">
-            <div>
-              <span className="eyebrow">Prioridade do dia</span>
-              <h3>Jogos em destaque</h3>
-              <p>Encontros em direto, jogos em alta confluência modelo-mercado e pré-jogo com odds.</p>
-            </div>
-            <button type="button" className="link-btn" onClick={() => setPage("Jogos e mercados")}>
-              Ver todos ({matches.length}) <ArrowRight size={15} />
-            </button>
-          </div>
-
-          {loading && !featuredMatches.length ? (
+        {/* Tab 1: Veredictos & +EV */}
+        {deskTab === "verdicts" && (
+          loading && !preMatches.length ? (
             <OverviewSkeletonGrid count={2} />
-          ) : !featuredMatches.length ? (
-            <div className="empty-box">Não há jogos disponíveis para a data selecionada.</div>
+          ) : !preMatches.length ? (
+            <div className="empty-box">
+              Não há jogos por iniciar nesta data; o veredicto pré-jogo aguarda novos encontros.
+            </div>
+          ) : actionableVerdicts.length === 0 ? (
+            <div className="notice-box">
+              <ShieldCheck size={16} />
+              <span>
+                Sem apostas 1X2 diretas recomendadas neste momento ({preMatches.length} jogos analisados · {pricedCount} com odds). Consulta os separadores &ldquo;Multi-Mercado Top&rdquo;, &ldquo;Consenso &gt;75%&rdquo; ou &ldquo;Core ≥74%&rdquo; para oportunidades alternativas.
+              </span>
+            </div>
           ) : (
-            <div className="match-list">
-              {featuredMatches.map((m) => (
-                <MatchCard
-                  key={m.id}
-                  match={m}
-                  slip={slip}
-                  togglePick={togglePick}
-                  highlightedTeam={highlightedTeams[m.id]}
-                  context={agentContexts[m.id] ?? null}
-                  externalDetail={liveDetails?.[m.id] ?? null}
-                  previousTelemetry={livePrevTelemetry?.[m.id] ?? null}
-                  degradedLiveCategories={degradedLiveCategories}
-                  learningState={agentLearningState}
-                  onInspectMatch={onInspectMatch}
-                />
-              ))}
-            </div>
-          )}
-        </section>
+            <div className="verdict-cards-grid">
+              {actionableVerdicts.map(({ report, supervisor, match }) => {
+                const rec = report.recommendation;
+                const isValueBet = rec.action === "apostar";
+                const canAddToSlip = Boolean(
+                  match && rec.targetOutcome && rec.targetPick && rec.targetSelection && rec.targetOdds
+                );
+                const pickId = canAddToSlip ? `${match!.id}:${rec.targetOutcome}` : "";
+                const inSlip = canAddToSlip && slip.some((s) => s.id === pickId);
 
-        <div className="stack-md">
-          <section className="panel">
-            <div className="panel-head">
-              <div>
-                <span className="eyebrow">Ensemble Modelo + Mercado</span>
-                <h3>Prognósticos de maior confluência</h3>
-                <p>
-                  Combinação log-linear entre Dixon–Coles histórico e mercado justo (sem margem), ordenada por acordo e probabilidade.
-                </p>
-              </div>
-              <button type="button" className="link-btn" onClick={() => setPage("Jogos e mercados")}>
-                Filtrar jogos <ArrowUpRight size={15} />
-              </button>
-            </div>
+                return (
+                  <article
+                    key={`verdict-${report.matchId}`}
+                    className={isValueBet ? "verdict-card is-value" : "verdict-card"}
+                  >
+                    <div className="verdict-card-head">
+                      <div>
+                        <span className="muted-label">
+                          {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}
+                          {report.enriched ? " · ESPN Summary" : ""}
+                        </span>
+                        <h4>{report.match}</h4>
+                      </div>
+                      <span className={isValueBet ? "verdict-action-tag is-bet" : "verdict-action-tag is-support"}>
+                        {isValueBet ? "Aposta +EV" : "Apoio principal"}
+                      </span>
+                    </div>
 
-            {confluenceRanking.length > 0 ? (
-              <div className="signal-list">
-                {confluenceRanking.map((m) => {
-                  const c = m.consensus!;
-                  return (
-                    <div className="signal-row" key={`conf-${m.id}`}>
-                      <div className="signal-main">
-                        <strong>
-                          {m.home} vs {m.away}
+                    <div className="verdict-headline">{rec.headline}</div>
+
+                    <div className="verdict-metrics mono-num">
+                      <div>
+                        <span>Odd</span>
+                        <strong>{rec.targetOdds !== null ? rec.targetOdds.toFixed(2) : "—"}</strong>
+                      </div>
+                      <div>
+                        <span>Modelo</span>
+                        <strong>{rec.modelProbability !== null ? pct(rec.modelProbability) : "—"}</strong>
+                      </div>
+                      <div>
+                        <span>Consenso</span>
+                        <strong>{rec.consensusProbability !== null ? pct(rec.consensusProbability) : "—"}</strong>
+                      </div>
+                      <div>
+                        <span>EV / Edge</span>
+                        <strong className={rec.expectedValue !== null && rec.expectedValue >= 0.02 ? "text-positive" : ""}>
+                          {rec.expectedValue !== null
+                            ? `${rec.expectedValue >= 0 ? "+" : ""}${(rec.expectedValue * 100).toFixed(1)}%`
+                            : "—"}
                         </strong>
+                      </div>
+                      <div>
+                        <span>Stake sug.</span>
+                        <strong>
+                          {rec.stakePct > 0
+                            ? `${Math.min(rec.stakePct, supervisor.recommendedMaxStakePct).toFixed(1)}%`
+                            : "Observar / 1X"}
+                        </strong>
+                      </div>
+                      <div>
+                        <span>Fiabilidade</span>
+                        <strong>{report.reliabilityScore}/100</strong>
+                      </div>
+                    </div>
+
+                    <ul className="verdict-reasons">
+                      {rec.reasons.map((reason, idx) => (
+                        <li key={idx}>
+                          <CheckCircle2 size={14} className="text-positive" />
+                          <span>{reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {(rec.caution || supervisor.decision === "observar") && (
+                      <div className="verdict-caution">
+                        <AlertTriangle size={14} className="text-warning" />
                         <span>
-                          {m.league} · {c.topOutcome} ({c.topSelection}) ·{" "}
-                          {m.modelSource === "historical-strength"
-                            ? `Histórico ${m.historicalMatches}j`
-                            : "Forma recente"}
+                          {rec.caution ? `${rec.caution} ` : ""}
+                          {supervisor.decision === "observar"
+                            ? `Supervisor em modo observar (teto ${supervisor.recommendedMaxStakePct}%).`
+                            : ""}
                         </span>
                       </div>
-                      <div className="signal-nums">
-                        <b className={c.highConfluence ? "text-positive" : ""}>
-                          {pct(c.topProbability)} consenso
-                        </b>
-                        <span>
-                          Acordo {pct(c.marketAgreement)} ·{" "}
-                          {c.highConfluence ? "Alta confluência" : "Convergência"}
-                        </span>
-                        {onInspectMatch && (
+                    )}
+
+                    <div className="verdict-card-foot">
+                      <span className="muted-inline">
+                        Supervisor: {supervisor.decision} · {report.activeModules} módulos
+                      </span>
+                      <div className="card-foot-actions">
+                        {onInspectMatch && match && (
                           <button
                             type="button"
-                            className="link-btn compact-link-btn"
-                            onClick={() => onInspectMatch(m.id)}
+                            className="secondary-btn"
+                            onClick={() => onInspectMatch(match.id)}
                           >
-                            Raio-X <ArrowUpRight size={12} />
+                            <Crosshair size={14} /> Raio-X
+                          </button>
+                        )}
+                        {canAddToSlip && (
+                          <button
+                            type="button"
+                            className={inSlip ? "secondary-btn" : "primary-btn"}
+                            onClick={() =>
+                              togglePick({
+                                id: pickId,
+                                matchId: match!.id,
+                                match: report.match,
+                                league: report.league,
+                                market: rec.targetPick!,
+                                selection: rec.targetSelection!,
+                                odds: rec.targetOdds!,
+                                probability: rec.modelProbability ?? undefined,
+                              })
+                            }
+                          >
+                            <Ticket size={14} />
+                            {inSlip ? "No Boletim" : `Adicionar (${rec.targetOutcome} @ ${rec.targetOdds!.toFixed(2)})`}
                           </button>
                         )}
                       </div>
                     </div>
+                  </article>
+                );
+              })}
+            </div>
+          )
+        )}
+
+        {/* Tab 2: Em Direto */}
+        {deskTab === "live" && (
+          liveMatches.length === 0 ? (
+            <div className="empty-box">
+              Nenhum jogo de futebol está a decorrer em direto neste momento.
+            </div>
+          ) : (
+            <div className="stack-md">
+              {topLiveOpportunities.length > 0 && (
+                <div className="desk-inset-band">
+                  <div className="clean-card-head">
+                    <div>
+                      <span className="eyebrow">Ranking Transversal Live</span>
+                      <h4>Top {topLiveOpportunities.length} Oportunidades Ao Vivo Agora</h4>
+                    </div>
+                    <span className="muted-inline mono-num">
+                      Score Estudo × Telemetria (≥ 52/100)
+                    </span>
+                  </div>
+                  <div className="top-live-grid">
+                    {topLiveOpportunities.map((item, idx) => (
+                      <article className="top-live-card" key={`top-live-${item.match.id}`}>
+                        <div className="top-live-head">
+                          <div>
+                            <span className="muted-label">
+                              <span className="top-live-rank">#{idx + 1}</span>
+                              {item.match.league} · {item.match.detail || `Min. ${item.report.minute ?? "Live"}`}
+                            </span>
+                            <strong>
+                              {item.match.home} {item.match.homeScore ?? 0} – {item.match.awayScore ?? 0} {item.match.away}
+                            </strong>
+                          </div>
+                          <span className="verdict-action-tag is-bet mono-num">
+                            {pct(item.bestPick.probability)}
+                            {item.bestPick.fairOdds ? ` · @${item.bestPick.fairOdds.toFixed(2)}` : ""}
+                          </span>
+                        </div>
+                        <strong className="text-positive card-subhead-strong">
+                          {item.bestPick.market} — {item.bestPick.selection}
+                        </strong>
+                        <p className="card-body-text">{item.bestPick.thesis}</p>
+                        <div className="top-live-actions">
+                          <span className="muted-inline mono-num">
+                            Estudo {item.bestPick.studyScore}/100 · Fiab. {item.report.reliabilityScore}/100
+                          </span>
+                          {onInspectMatch && (
+                            <button
+                              type="button"
+                              className="secondary-btn xray-trigger-btn"
+                              onClick={() => onInspectMatch(item.match.id)}
+                            >
+                              <Crosshair size={13} /> Raio-X &amp; +EV
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="verdict-cards-grid">
+                {liveMatches.slice(0, 8).map((m) => {
+                  const det = liveDetails?.[m.id];
+                  const liveReport =
+                    liveReportById.get(m.id) ??
+                    runLiveMatchAgents(m, det ?? null, agentContexts[m.id] ?? null, undefined, {
+                      previousTelemetry: livePrevTelemetry?.[m.id] ?? null,
+                      degradedLiveCategories,
+                      learningState: agentLearningState,
+                    });
+                  const fc = liveReport.forecast;
+                  const study = liveReport.liveStudy;
+                  const bestPick = study?.bestPick ?? null;
+                  const events = (det?.timeline ?? []).filter((e) => e.type !== "info").slice(-4).reverse();
+                  const hLineup = det?.lineups.home;
+                  const aLineup = det?.lineups.away;
+                  return (
+                    <article className="clean-card is-live" key={`ov-live-${m.id}`}>
+                      <div className="clean-card-head">
+                        <div>
+                          <span className="muted-label">
+                            {m.league} · {m.detail || "Em direto"} · Sup. {liveReport.supervisor.decision} ({liveReport.reliabilityScore}/100)
+                          </span>
+                          <strong>
+                            {m.home} {m.homeScore ?? 0} – {m.awayScore ?? 0} {m.away}
+                          </strong>
+                        </div>
+                        {fc && (
+                          <span className="verdict-label mono-num">
+                            Min {fc.minute} · {pct(fc.probabilities.home)} / {pct(fc.probabilities.draw)} / {pct(fc.probabilities.away)}
+                          </span>
+                        )}
+                      </div>
+
+                      {study && (
+                        <div className="desk-inset-band">
+                          {bestPick ? (
+                            <>
+                              <div className="clean-card-head">
+                                <div>
+                                  <span className="muted-label">
+                                    {bestPick.category} · {study.paceLabel} (×{study.paceRatio.toFixed(2)})
+                                  </span>
+                                  <strong className="text-positive">
+                                    {bestPick.market} — {bestPick.selection}
+                                  </strong>
+                                </div>
+                                <span className="verdict-action-tag is-bet mono-num">
+                                  {pct(bestPick.probability)}
+                                  {bestPick.fairOdds ? ` · @${bestPick.fairOdds.toFixed(2)}` : ""}
+                                </span>
+                              </div>
+                              <p className="card-body-text">{bestPick.thesis}</p>
+                              <div className="card-meta-line mono-num">
+                                <span>Score {bestPick.studyScore}/100</span>
+                                <span>Δ Live: {bestPick.liveShiftPp >= 0 ? "+" : ""}{bestPick.liveShiftPp.toFixed(1)} p.p.</span>
+                              </div>
+                            </>
+                          ) : (
+                            <p className="muted-inline">
+                              {study.blockedReason ?? study.studySummary}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {study && study.topOpportunities.length > 0 && (
+                        <details className="clean-details">
+                          <summary>Calcular +EV &amp; ¼-Kelly com odd da casa</summary>
+                          <LiveValueCalculator
+                            match={m}
+                            study={study}
+                            reliabilityScore={liveReport.reliabilityScore}
+                            compact
+                          />
+                        </details>
+                      )}
+
+                      <div className="live-lineup-pill">
+                        <Users size={13} />
+                        <span>
+                          11 Iniciais:{" "}
+                          {hLineup || aLineup
+                            ? `${hLineup?.formation ?? `${hLineup?.starters.length ?? 0}j`} vs ${aLineup?.formation ?? `${aLineup?.starters.length ?? 0}j`}`
+                            : "A sincronizar…"}
+                          {fc ? ` · Final proj. ${fc.projectedFinal.home.toFixed(2)}–${fc.projectedFinal.away.toFixed(2)}` : ""}
+                        </span>
+                      </div>
+
+                      {events.length > 0 && (
+                        <div className="live-events-compact">
+                          {events.map((ev) => (
+                            <div className="live-ticker-item" key={`ov-ev-${ev.id}`}>
+                              <span className={`live-event-badge is-${ev.type}`}>
+                                {ev.clock || "Direto"}
+                              </span>
+                              <span className="live-ticker-text">{ev.text}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </article>
                   );
                 })}
               </div>
+              {liveMatches.length > 8 && (
+                <div className="pagination-bar">
+                  <span className="muted-inline mono-num">
+                    A mostrar 8 de {liveMatches.length} jogos em direto
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={() => setPage("Jogos e mercados")}
+                  >
+                    Ver todos ({liveMatches.length}) <ArrowRight size={14} />
+                  </button>
+                </div>
+              )}
+            </div>
+          )
+        )}
+
+        {/* Tab 3: Consenso >75% */}
+        {deskTab === "consensus75" && (
+          loading && !preMatches.length ? (
+            <OverviewSkeletonGrid count={2} />
+          ) : consensus75Verdicts.length === 0 ? (
+            <div className="empty-box">
+              Nenhum encontro pré-jogo atingiu mais de 75% de consenso unânime entre os agentes neste momento ({preMatches.length} analisados).
+            </div>
+          ) : (
+            <div className="consensus75-grid">
+              {consensus75Verdicts.map(({ report, match }) => {
+                const ac = report.agentConsensus;
+                const rec = report.recommendation;
+                const key = ac.topOutcome === "1" ? "home" : ac.topOutcome === "X" ? "draw" : "away";
+                const targetOdds = match?.odds ? match.odds[key] : null;
+                const pickId = match && ac.topOutcome ? `${match.id}:${ac.topOutcome}` : "";
+                const inSlip = Boolean(pickId && slip.some((s) => s.id === pickId));
+                const modelProb = report.probabilities ? report.probabilities[key] : null;
+
+                return (
+                  <article className="consensus75-card" key={`c75-${report.matchId}`}>
+                    <div className="verdict-card-head">
+                      <div>
+                        <span className="muted-label">
+                          {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}
+                          {report.enriched ? " · ESPN Summary" : ""}
+                        </span>
+                        <h4>{report.match}</h4>
+                      </div>
+                      <span className="consensus75-badge mono-num">
+                        {ac.consensusPct.toFixed(1)}% · {ac.votesForTop}/{ac.decisiveVotes} agentes
+                      </span>
+                    </div>
+
+                    <div className="verdict-headline">
+                      {ac.topOutcome === "X" ? "Empate (X)" : `${ac.topSelection} (${ac.topOutcome})`}
+                      {targetOdds !== null ? ` @ ${targetOdds.toFixed(2)}` : " · Sem odds publicadas"}
+                    </div>
+
+                    <div className="agent-vote-breakdown mono-num">
+                      <span>1: {ac.breakdown["1"]}</span>
+                      <span>X: {ac.breakdown.X}</span>
+                      <span>2: {ac.breakdown["2"]}</span>
+                      <span>Neutros/Esp.: {ac.breakdown.neutro + (ac.totalAgents - ac.executedAgents)}</span>
+                      {modelProb !== null && <span>Modelo: {pct(modelProb)}</span>}
+                      <span>Fiab.: {report.reliabilityScore}/100</span>
+                    </div>
+
+                    <p className="card-body-text">
+                      {rec.reasons[0] ?? ac.summary}
+                      {rec.reasons[1] ? ` ${rec.reasons[1]}` : ""}
+                    </p>
+
+                    <div className="verdict-card-foot">
+                      <span className="muted-inline">
+                        A favor:{" "}
+                        {ac.votes
+                          .filter((v) => v.vote === ac.topOutcome)
+                          .slice(0, 4)
+                          .map((v) => v.agent.split(" ")[0])
+                          .join(", ")}
+                      </span>
+                      <div className="card-foot-actions">
+                        {onInspectMatch && match && (
+                          <button
+                            type="button"
+                            className="secondary-btn"
+                            onClick={() => onInspectMatch(match.id)}
+                          >
+                            <Crosshair size={14} /> Raio-X
+                          </button>
+                        )}
+                        {match && targetOdds !== null && ac.topOutcome && ac.topSelection && (
+                          <button
+                            type="button"
+                            className={inSlip ? "secondary-btn" : "primary-btn"}
+                            onClick={() =>
+                              togglePick({
+                                id: pickId,
+                                matchId: match.id,
+                                match: report.match,
+                                league: report.league,
+                                market: `${ac.topOutcome} · ${ac.topSelection}`,
+                                selection: ac.topSelection!,
+                                odds: targetOdds,
+                                probability: modelProb ?? undefined,
+                              })
+                            }
+                          >
+                            <Ticket size={14} />
+                            {inSlip ? "No Boletim" : `Adicionar (${ac.topOutcome} @ ${targetOdds.toFixed(2)})`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )
+        )}
+
+        {/* Tab 4: Multi-Mercado Top */}
+        {deskTab === "multimarket" && (
+          topPreMatchOpportunities.length === 0 ? (
+            <div className="empty-box">
+              Sem oportunidades multi-mercado elegíveis acima do limiar mínimo de fiabilidade nesta data.
+            </div>
+          ) : (
+            <div className="top-live-grid">
+              {topPreMatchOpportunities.map((item, idx) => {
+                const oddRef = item.bestPick.bookOdds ?? item.bestPick.fairOdds;
+                const slipId = item.match ? `${item.match.id}:pre:${item.bestPick.id}` : "";
+                const inSlip = Boolean(slipId && slip.some((s) => s.id === slipId));
+                return (
+                  <article className="top-live-card" key={`top-pre-${item.report.matchId}`}>
+                    <div className="top-live-head">
+                      <div>
+                        <span className="muted-label">
+                          <span className="top-live-rank">#{idx + 1}</span>
+                          {item.report.league} ·{" "}
+                          {new Date(item.report.kickoff).toLocaleTimeString("pt-PT", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                        <strong>{item.report.match}</strong>
+                      </div>
+                      <span className="verdict-action-tag is-bet mono-num">
+                        {pct(item.bestPick.probability)}
+                        {oddRef ? ` · @${oddRef.toFixed(2)}` : ""}
+                      </span>
+                    </div>
+                    <strong className="text-positive card-subhead-strong">
+                      {item.bestPick.market} — {item.bestPick.selection}
+                    </strong>
+                    <p className="card-body-text">{item.bestPick.thesis}</p>
+                    <div className="card-meta-line mono-num">
+                      <span>Rank {item.compositeRankScore}</span>
+                      <span>Estudo {item.bestPick.studyScore}/100</span>
+                      <span>Fiab. {item.report.reliabilityScore}/100</span>
+                      {item.bestPick.expectedValue !== null && (
+                        <span className={item.bestPick.expectedValue >= 0.02 ? "text-positive" : ""}>
+                          EV {item.bestPick.expectedValue >= 0 ? "+" : ""}
+                          {(item.bestPick.expectedValue * 100).toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="top-live-actions">
+                      <span className="muted-inline">
+                        {item.bestPick.category} · {item.bestPick.confidenceLabel}
+                      </span>
+                      <div className="card-foot-actions">
+                        {onInspectMatch && item.match && (
+                          <button
+                            type="button"
+                            className="secondary-btn xray-trigger-btn"
+                            onClick={() => onInspectMatch(item.match!.id)}
+                          >
+                            <Crosshair size={13} /> Raio-X
+                          </button>
+                        )}
+                        {item.match && item.bestPick.bookOdds !== null && (
+                          <button
+                            type="button"
+                            className={inSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
+                            onClick={() =>
+                              togglePick({
+                                id: slipId,
+                                matchId: item.match!.id,
+                                match: item.report.match,
+                                league: item.report.league,
+                                market: item.bestPick.market,
+                                selection: item.bestPick.selection,
+                                odds: item.bestPick.bookOdds!,
+                                probability: item.bestPick.probability,
+                              })
+                            }
+                          >
+                            <Ticket size={13} />
+                            {inSlip ? "No Boletim" : `@ ${item.bestPick.bookOdds.toFixed(2)}`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )
+        )}
+
+        {/* Tab 5: Core >= 74% */}
+        {deskTab === "core" && (
+          loading && !preMatches.length ? (
+            <OverviewSkeletonGrid count={2} />
+          ) : highAccuracyScan.picks.length === 0 ? (
+            <div className="empty-box">
+              Sem seleções Core ≥74% elegíveis nesta data ({highAccuracyScan.eligibleFixtures} encontros com histórico ≥20j avaliados).
+            </div>
+          ) : (
+            <div className="stack-md">
+              <div className="desk-core-bar">
+                <span className="muted-inline mono-num">
+                  {highAccuracyScan.eliteCount} seleções Elite ≥80% · Média {highAccuracyScan.averageProbability !== null ? pct(highAccuracyScan.averageProbability) : "—"}
+                </span>
+                <div className="segmented-tabs">
+                  <button
+                    type="button"
+                    className={!coreEliteOnly ? "seg-tab active" : "seg-tab"}
+                    onClick={() => setCoreEliteOnly(false)}
+                  >
+                    Todas ≥74% ({highAccuracyScan.picks.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={coreEliteOnly ? "seg-tab active" : "seg-tab"}
+                    onClick={() => setCoreEliteOnly(true)}
+                  >
+                    Só Elite ≥80% ({highAccuracyScan.eliteCount})
+                  </button>
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Patamar</th>
+                      <th>Jogo</th>
+                      <th>Mercado</th>
+                      <th className="num-col">Prob.</th>
+                      <th className="num-col">Conselho</th>
+                      <th className="num-col">Odd justa</th>
+                      <th className="num-col">Acordo</th>
+                      <th className="num-col">Score</th>
+                      <th>Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(coreEliteOnly
+                      ? highAccuracyScan.picks.filter((p) => p.tier === "Elite ≥80%")
+                      : highAccuracyScan.picks
+                    )
+                      .slice(0, 10)
+                      .map((pick) => {
+                      const m = matchById.get(pick.matchId);
+                      const pickCouncil = councilById.get(pick.matchId);
+                      const realOdd =
+                        m?.odds && (pick.market === "1" || pick.market === "2")
+                          ? pick.market === "1"
+                            ? m.odds.home
+                            : m.odds.away
+                          : pick.bookOdds;
+                      const slipId = `${pick.matchId}:${pick.market}`;
+                      const inSlip = slip.some((s) => s.id === slipId);
+                      return (
+                        <tr key={`ov-core-${pick.id}`}>
+                          <td>
+                            <strong className={pick.tier.startsWith("Elite") ? "text-positive" : ""}>
+                              {pick.tier}
+                            </strong>
+                            <small>{pick.historicalMatches}j liga</small>
+                          </td>
+                          <td>
+                            <strong>{pick.match}</strong>
+                            <small>
+                              {pick.league} ·{" "}
+                              {new Date(pick.kickoff).toLocaleTimeString("pt-PT", {
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </small>
+                          </td>
+                          <td>
+                            <strong>{pick.market}</strong>
+                            <small>{pick.selection}</small>
+                          </td>
+                          <td className="mono-num num-col">
+                            <strong className="text-positive">{pct(pick.probability)}</strong>
+                            {pickCouncil && (
+                              <small>Piso ≥{pct(pickCouncil.certaintyFloorProb)}</small>
+                            )}
+                          </td>
+                          <td className="mono-num num-col">
+                            {pickCouncil ? (
+                              <>
+                                <strong>{pickCouncil.convictionTier}</strong>
+                                <small>
+                                  {pickCouncil.certaintyGatesPassed}/{pickCouncil.certaintyGatesTotal}
+                                </small>
+                              </>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="mono-num num-col">≤ {pick.fairOdds.toFixed(2)}</td>
+                          <td className="mono-num num-col">
+                            {pick.modelAgreement !== null ? pct(pick.modelAgreement) : "—"}
+                          </td>
+                          <td className="mono-num num-col">
+                            <strong>{pick.confidenceScore}</strong>
+                          </td>
+                          <td>
+                            <div className="card-foot-actions">
+                              {togglePick && realOdd !== null && m && (
+                                <button
+                                  type="button"
+                                  className={inSlip ? "secondary-btn" : "primary-btn"}
+                                  onClick={() =>
+                                    togglePick({
+                                      id: slipId,
+                                      matchId: m.id,
+                                      match: pick.match,
+                                      league: pick.league,
+                                      market: `${pick.market} · ${pick.selection}`,
+                                      selection: pick.selection,
+                                      odds: realOdd,
+                                      probability: pick.probability,
+                                    })
+                                  }
+                                >
+                                  <Ticket size={13} />
+                                  {inSlip ? "No Boletim" : `@ ${realOdd.toFixed(2)}`}
+                                </button>
+                              )}
+                              {onInspectMatch && (
+                                <button
+                                  type="button"
+                                  className="secondary-btn"
+                                  onClick={() => onInspectMatch(pick.matchId)}
+                                >
+                                  <Crosshair size={13} /> Raio-X
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )
+        )}
+      </section>
+
+      {/* 4. Asymmetric Operational Grid: Left = Matches & Quant Scanners | Right = AI Briefing + Audit */}
+      <div className="two-col-grid">
+        <div className="stack-md">
+          <section className="panel">
+            <div className="panel-head">
+              <div>
+                <span className="eyebrow">Prioridade do dia</span>
+                <h3>Jogos em destaque</h3>
+                <p>Encontros em direto, jogos em alta confluência modelo-mercado e pré-jogo com odds.</p>
+              </div>
+              <button type="button" className="link-btn" onClick={() => setPage("Jogos e mercados")}>
+                Ver todos ({matches.length}) <ArrowRight size={15} />
+              </button>
+            </div>
+
+            {loading && !featuredMatches.length ? (
+              <OverviewSkeletonGrid count={2} />
+            ) : !featuredMatches.length ? (
+              <div className="empty-box">Não há jogos disponíveis para a data selecionada.</div>
             ) : (
-              <div className="empty-box">
-                Sem jogos pré-jogo com odds completas para calcular o consenso modelo-mercado nesta data.
+              <div className="match-list">
+                {featuredMatches.map((m) => (
+                  <MatchCard
+                    key={m.id}
+                    match={m}
+                    slip={slip}
+                    togglePick={togglePick}
+                    highlightedTeam={highlightedTeams[m.id]}
+                    context={agentContexts[m.id] ?? null}
+                    externalDetail={liveDetails?.[m.id] ?? null}
+                    previousTelemetry={livePrevTelemetry?.[m.id] ?? null}
+                    degradedLiveCategories={degradedLiveCategories}
+                    learningState={agentLearningState}
+                    onInspectMatch={onInspectMatch}
+                  />
+                ))}
               </div>
             )}
           </section>
@@ -1305,74 +1417,173 @@ export default function OverviewPage({
           <section className="panel">
             <div className="panel-head">
               <div>
-                <span className="eyebrow">Modelo vs Mercado</span>
-                <h3>Melhores oportunidades (+EV)</h3>
-                <p>Seleções pré-jogo em que o modelo puro estima probabilidade superior à odd publicada.</p>
+                <span className="eyebrow">Ensemble Modelo + Mercado</span>
+                <h3>Maior Confluência &amp; +EV</h3>
               </div>
               <button type="button" className="link-btn" onClick={() => setPage("Scanner e simulador")}>
                 Abrir scanner <ArrowUpRight size={15} />
               </button>
             </div>
 
-            {scan.candidates.length > 0 ? (
-              <div className="signal-list">
-                {scan.candidates.slice(0, 5).map((item) => (
-                  <div className="signal-row" key={`${item.matchId}:${item.market}`}>
-                    <div className="signal-main">
-                      <strong>{item.match}</strong>
-                      <span>
-                        {item.league} · {item.selection} ({item.market})
-                      </span>
-                    </div>
-                    <div className="signal-nums">
-                      <b className="text-positive">+{(item.edge * 100).toFixed(1)}% edge</b>
-                      <span>
-                        Prob. {(item.probability * 100).toFixed(1)}% · Odd {item.odds.toFixed(2)}
-                      </span>
-                      {onInspectMatch && (
-                        <button
-                          type="button"
-                          className="link-btn compact-link-btn"
-                          onClick={() => onInspectMatch(item.matchId)}
-                        >
-                          Raio-X <ArrowUpRight size={12} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+            {confluenceRanking.length > 0 && (
+              <div className="stack-sm">
+                <span className="muted-label">Top Confluência</span>
+                <div className="signal-list">
+                  {confluenceRanking.slice(0, 4).map((m) => {
+                    const c = m.consensus!;
+                    return (
+                      <div className="signal-row" key={`conf-${m.id}`}>
+                        <div className="signal-main">
+                          <strong>
+                            {m.home} vs {m.away}
+                          </strong>
+                          <span>
+                            {m.league} · {c.topOutcome} ({c.topSelection})
+                          </span>
+                        </div>
+                        <div className="signal-nums">
+                          <b className={c.highConfluence ? "text-positive" : ""}>
+                            {pct(c.topProbability)} consenso
+                          </b>
+                          <span>Acordo {pct(c.marketAgreement)}</span>
+                          {onInspectMatch && (
+                            <button
+                              type="button"
+                              className="link-btn compact-link-btn"
+                              onClick={() => onInspectMatch(m.id)}
+                            >
+                              Raio-X <ArrowUpRight size={12} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            ) : opportunities.length > 0 ? (
-              <div className="signal-list">
-                {opportunities.slice(0, 4).map((row) => (
-                  <div className="signal-row" key={row.match + row.market}>
-                    <div className="signal-main">
-                      <strong>{row.match}</strong>
-                      <span>
-                        {row.league} · {row.market}
-                      </span>
-                    </div>
-                    <div className="signal-nums">
-                      <b className="text-positive">{row.edge}</b>
-                      <span>
-                        Modelo {row.prob} · Odd {row.odds}
-                      </span>
-                    </div>
+            )}
+
+            {(scan.candidates.length > 0 || opportunities.length > 0) && (
+              <div className="stack-sm mt-lg">
+                <span className="muted-label">Destaques +EV vs Mercado</span>
+                {scan.candidates.length > 0 ? (
+                  <div className="signal-list">
+                    {scan.candidates.slice(0, 4).map((item) => (
+                      <div className="signal-row" key={`${item.matchId}:${item.market}`}>
+                        <div className="signal-main">
+                          <strong>{item.match}</strong>
+                          <span>
+                            {item.league} · {item.selection} ({item.market})
+                          </span>
+                        </div>
+                        <div className="signal-nums">
+                          <b className="text-positive">+{(item.edge * 100).toFixed(1)}% edge</b>
+                          <span>
+                            {(item.probability * 100).toFixed(1)}% @ {item.odds.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="empty-box">
-                Sem sinais calculáveis neste momento: a fonte não publicou odds 1X2 suficientes ou nenhum encontro atingiu edge positivo.
+                ) : (
+                  <div className="signal-list">
+                    {opportunities.slice(0, 4).map((row) => (
+                      <div className="signal-row" key={row.match + row.market}>
+                        <div className="signal-main">
+                          <strong>{row.match}</strong>
+                          <span>
+                            {row.league} · {row.market}
+                          </span>
+                        </div>
+                        <div className="signal-nums">
+                          <b className="text-positive">{row.edge}</b>
+                          <span>
+                            {row.prob} @ {row.odds}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </section>
+        </div>
+
+        <div className="stack-md">
+          <section className="daily-teaser-bar">
+            <div className="daily-teaser-info">
+              <BrainCircuit size={18} className="text-positive" />
+              <div>
+                <strong>
+                  Aprendizagem &amp; Relatório Diário{" "}
+                  {latestDailyReport ? `(${latestDailyReport.dateLabel})` : ""}
+                </strong>
+                <span className="mono-num">
+                  {latestDailyReport
+                    ? `${latestDailyReport.won}V · ${latestDailyReport.lost}D · ${latestDailyReport.pending} aberto${
+                        agentLearningState && agentLearningState.settledCount > 0
+                          ? ` · T=${agentLearningState.temperature.toFixed(2)}${
+                              agentLearningState.recentWindowHitRate !== null
+                                ? ` · Últ. 15: ${pct(agentLearningState.recentWindowHitRate)}`
+                                : ""
+                            }`
+                          : ""
+                      }`
+                    : "Captura automática pré-jogo e live ativa; auditoria diária registada."}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => (onOpenDailyReport ? onOpenDailyReport() : setPage("Modelos e auditoria"))}
+            >
+              Relatório <ArrowRight size={14} />
+            </button>
+          </section>
+
+          <AICopilotCard
+            task="daily_briefing"
+            cacheKey={`daily:${board?.generatedAt ?? ""}:${matches.length}:${liveCount}:${highAccuracyScan.picks.length}:${consensus75Verdicts.length}`}
+            title="Briefing IA do Dia"
+            subtitle="Síntese executiva dos jogos ao vivo, consenso >75%, Core ≥74% e melhores oportunidades."
+            ctaLabel="Gerar Briefing IA"
+            buildContext={() =>
+              buildDailyBriefingAiContext({
+                totalMatches: matches.length,
+                liveMatchesCount: liveCount,
+                pricedCount,
+                historicalModelCount,
+                historyCount,
+                topLive: topLiveOpportunities.map((item) => ({
+                  match: `${item.match.home} vs ${item.match.away}`,
+                  market: item.bestPick.market,
+                  selection: item.bestPick.selection,
+                  probability: item.bestPick.probability,
+                  reliability: item.report.reliabilityScore,
+                })),
+                topPre: topPreMatchOpportunities.map((item) => ({
+                  match: item.report.match,
+                  league: item.report.league,
+                  market: item.bestPick.market,
+                  selection: item.bestPick.selection,
+                  probability: item.bestPick.probability,
+                  ev: item.bestPick.expectedValue,
+                })),
+                corePicks: highAccuracyScan.picks,
+                consensus75Count: consensus75Verdicts.length,
+                learningState: agentLearningState,
+                latestDailyReport,
+              })
+            }
+          />
 
           <section className="panel">
             <div className="panel-head">
               <div>
-                <span className="eyebrow">Transparência do modelo</span>
-                <h3>Como funciona a análise</h3>
+                <span className="eyebrow">Transparência Estatística</span>
+                <h3>Arquitetura do Modelo</h3>
               </div>
               <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
                 Ver auditoria <BrainCircuit size={15} />
@@ -1381,22 +1592,22 @@ export default function OverviewPage({
 
             <ol className="step-list">
               <li>
-                <strong>01. Ingestão automática de histórico real</strong>
-                <p>Os resultados terminados do calendário e dos últimos 28 dias das ligas ativas alimentam a base local.</p>
+                <strong>Ingestão contínua de histórico real</strong>
+                <p>Resultados terminados dos últimos 28 dias das ligas ativas alimentam a base sem fugas temporais.</p>
               </li>
               <li>
-                <strong>02. Modelo Poisson / Dixon–Coles com escala invariante</strong>
-                <p>Estima ataque/defesa casa e fora ajustados ao adversário e correlação empírica de empates.</p>
+                <strong>Dixon–Coles com correlação empírica &amp; Elo</strong>
+                <p>Estima força ofensiva/defensiva casa e fora ajustada ao adversário e tempo desde último jogo.</p>
               </li>
               <li>
-                <strong>03. Separação estrita entre valor (+EV) e consenso</strong>
-                <p>O scanner de valor usa apenas probabilidades independentes; o consenso agrega mercado justo para maior fiabilidade de resultado.</p>
+                <strong>Separação rigorosa: +EV vs Consenso</strong>
+                <p>O scanner +EV usa probabilidades calibradas independentes; o consenso agrega mercado justo Shin sem margem.</p>
               </li>
             </ol>
 
-            <div className="notice-box">
+            <div className="notice-box mt-md">
               <ShieldCheck size={16} />
-              <span>Nenhum modelo estatístico atinge 100% de certeza no desporto real; todas as métricas ficam auditáveis localmente.</span>
+              <span>Todas as previsões, odds de fecho e liquidações ficam auditáveis localmente e no servidor.</span>
             </div>
           </section>
         </div>

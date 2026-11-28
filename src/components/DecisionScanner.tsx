@@ -21,7 +21,7 @@ import {
   calculateHistoricalLeagueMarketPerformance,
   calculateHistoricalMarketPerformance,
 } from "../lib/decision-engine";
-import { gradeLabel, type ConfidenceGrade } from "../lib/tipster-engine";
+import { gradeLabel, TIPSTER_STRICT, type ConfidenceGrade } from "../lib/tipster-engine";
 import { addTipEntry } from "../lib/tip-journal";
 import type { LineAlert } from "../lib/line-alerts";
 import { collectLineAlerts } from "../lib/line-alerts";
@@ -45,9 +45,10 @@ import {
 import { captureClosingFromMatches, captureEntryOdds } from "../lib/closing-line";
 import { buildSessionKpis, formatSessionLine } from "../lib/tipster-session";
 import { refineEngineConsensusPct } from "../lib/agent-quality";
-import { getExposureStatus, placeTipStake } from "../lib/bankroll";
+import { getExposureStatus } from "../lib/bankroll";
+import { placeTipStakeOnServer } from "../lib/bankroll-remote";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
-import { autoSettleTipsFromMatches } from "../lib/auto-settle";
+import { autoSettleTipsFromMatchesOnServer } from "../lib/auto-settle";
 import { loadHistoricalResults } from "../lib/historical-ledger";
 import {
   buildHighAccuracyCorePicks,
@@ -111,7 +112,8 @@ export default function DecisionScanner({
   const [leagueFilter, setLeagueFilter] = useState("all");
   const [sortBy, setSortBy] = useState<"score" | "probability" | "ev">("score");
   const [journalMsg, setJournalMsg] = useState("");
-  const [bankMsg, setBankMsg] = useState("");
+  const [bankMsg, setBankMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [placingKey, setPlacingKey] = useState<string | null>(null);
   const [localContexts, setLocalContexts] = useState<Record<string, MatchAgentContext | null>>({});
   const [sessionTick, setSessionTick] = useState(0);
   const enrichedRef = useRef<Set<string>>(new Set());
@@ -154,14 +156,18 @@ export default function DecisionScanner({
 
   useEffect(() => {
     if (typeof window === "undefined" || !matches.length) return;
+    let active = true;
     const history = loadHistoricalResults(window.localStorage);
-    const report = autoSettleTipsFromMatches(window.localStorage, matches, history);
-    if (report.settled > 0) {
+    void autoSettleTipsFromMatchesOnServer(window.localStorage, matches, history).then((report) => {
+      if (!active || report.settled === 0) return;
       setJournalMsg(`Liquidação automática: ${report.settled} tip(s) · ${report.won}V ${report.lost}D`);
       setSessionTick((t) => t + 1);
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       window.setTimeout(() => setJournalMsg(""), 5000);
-    }
+    });
+    return () => {
+      active = false;
+    };
   }, [matches]);
 
   useEffect(() => {
@@ -459,25 +465,35 @@ export default function DecisionScanner({
     }
   }, [ruled, matchById, reportById]);
 
-  const placeStake = (item: (typeof ruled)[number]) => {
-    if (typeof window === "undefined") return;
-    const res = placeTipStake(window.localStorage, {
-      tipId: `tip:${item.matchId}:${item.market}`,
-      matchId: item.matchId,
-      match: item.match,
-      market: item.market,
-      selection: item.selection,
-      odds: item.odds,
-      stakePct: item.adjustedStakePct,
-      grade: item.grade,
-      league: item.league,
-      probability: item.adjustedProbability,
-      kickoff: item.kickoff,
-    });
-    setBankMsg(res.message);
-    setSessionTick((t) => t + 1);
-    if (res.ok) window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-    window.setTimeout(() => setBankMsg(""), 5000);
+  const placeStake = async (item: (typeof ruled)[number]) => {
+    if (typeof window === "undefined" || placingKey) return;
+    const key = `${item.matchId}:${item.market}`;
+    setPlacingKey(key);
+    try {
+      const clampedStakePct = Math.max(
+        0.002,
+        Math.min(TIPSTER_STRICT.maxStakePct, item.adjustedStakePct)
+      );
+      const res = await placeTipStakeOnServer(window.localStorage, {
+        tipId: `tip:${item.matchId}:${item.market}`,
+        matchId: item.matchId,
+        match: item.match,
+        market: item.market,
+        selection: item.selection,
+        odds: item.odds,
+        stakePct: clampedStakePct,
+        grade: item.grade,
+        league: item.league,
+        probability: item.adjustedProbability,
+        kickoff: item.kickoff,
+      });
+      setBankMsg({ ok: res.ok, text: res.message });
+      setSessionTick((t) => t + 1);
+      if (res.ok) window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+      window.setTimeout(() => setBankMsg(null), 5000);
+    } finally {
+      setPlacingKey(null);
+    }
   };
 
   const history = useMemo(
@@ -709,9 +725,12 @@ export default function DecisionScanner({
         </div>
       )}
       {bankMsg && (
-        <div className="notice-box success" role="status">
+        <div
+          className={`notice-box ${bankMsg.ok ? "success" : "error"}`}
+          role={bankMsg.ok ? "status" : "alert"}
+        >
           <Wallet size={16} />
-          <span>{bankMsg}</span>
+          <span>{bankMsg.text}</span>
         </div>
       )}
       {scan.blockedReason && (
@@ -1109,10 +1128,10 @@ export default function DecisionScanner({
                               <button
                                 type="button"
                                 className="primary-btn"
-                                disabled={exposure ? !exposure.canBet : false}
-                                onClick={() => placeStake(item)}
+                                disabled={placingKey !== null || (exposure ? !exposure.canBet : false)}
+                                onClick={() => void placeStake(item)}
                               >
-                                <Wallet size={12} /> Stake
+                                <Wallet size={12} /> {placingKey === slipId ? "A registar..." : "Stake"}
                               </button>
                             )}
                             {togglePick && m && (
