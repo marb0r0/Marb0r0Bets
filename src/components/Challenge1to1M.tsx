@@ -13,10 +13,13 @@ import {
   acceptCurrentProposal,
   buildChallengeProposal,
   computeStakeUnits,
+  DEFAULT_MAX_CHALLENGE_LEGS,
   filterHighConsensus,
   formatUnits,
   loadChallengeHistory,
   loadChallengeState,
+  MIN_CHALLENGE_LEGS,
+  MIN_CONSENSUS,
   progressPct,
   rejectCurrentProposal,
   resetChallenge,
@@ -29,7 +32,6 @@ import {
   type ChallengeState,
   type RawChallengeCandidate,
   type StakeMode,
-  MIN_CONSENSUS,
 } from "../lib/challenge-1m";
 import { loadBoard, type MatchView } from "../lib/football";
 import {
@@ -63,19 +65,43 @@ const emptyStorage = {
   setItem: () => {},
 };
 
+type LegPreset = "10plus" | "10" | "12plus" | "15plus" | "all";
+
+const LEG_PRESET_BOUNDS: Record<LegPreset, { minLegs: number; maxLegs: number; label: string }> = {
+  "10plus": { minLegs: MIN_CHALLENGE_LEGS, maxLegs: DEFAULT_MAX_CHALLENGE_LEGS, label: "10+ equipas (10–14)" },
+  "10": { minLegs: MIN_CHALLENGE_LEGS, maxLegs: MIN_CHALLENGE_LEGS, label: "Exato 10 equipas" },
+  "12plus": { minLegs: 12, maxLegs: 16, label: "12+ equipas (12–16)" },
+  "15plus": { minLegs: 15, maxLegs: 22, label: "15+ equipas (15–22)" },
+  all: { minLegs: MIN_CHALLENGE_LEGS, maxLegs: 30, label: "Todas disponíveis (≥10)" },
+};
+
 function footballCandidatesFromMatch(m: MatchView): RawChallengeCandidate[] {
   if (m.phase !== "pre" || !m.odds) return [];
   const out: RawChallengeCandidate[] = [];
-  const options: Array<{ key: string; selection: string; odds: number }> = [
-    { key: "1", selection: m.home, odds: m.odds.home },
-    { key: "X", selection: "Empate", odds: m.odds.draw },
-    { key: "2", selection: m.away, odds: m.odds.away },
+
+  // 1) Vitória simples (1 ou 2) quando modelo ≥90% (e consenso de mercado alinhado quando existir)
+  const straightOptions: Array<{ key: "1" | "2"; selection: string; odds: number; consensusProb: number | null }> = [
+    {
+      key: "1",
+      selection: m.home,
+      odds: m.odds.home,
+      consensusProb: m.consensus ? m.consensus.home : null,
+    },
+    {
+      key: "2",
+      selection: m.away,
+      odds: m.odds.away,
+      consensusProb: m.consensus ? m.consensus.away : null,
+    },
   ];
-  for (const opt of options) {
+  for (const opt of straightOptions) {
     if (!Number.isFinite(opt.odds) || opt.odds <= 1.01) continue;
     const market = m.markets?.find((mk) => mk.group === "Resultado" && mk.name === opt.key);
-    const prob = market && Number.isFinite(market.probability) ? market.probability : null;
-    if (prob === null || prob < MIN_CONSENSUS) continue;
+    const modelProb = market && Number.isFinite(market.probability) ? market.probability : null;
+    if (modelProb === null || modelProb < MIN_CONSENSUS) continue;
+    if (opt.consensusProb !== null && opt.consensusProb < MIN_CONSENSUS - 0.03) continue;
+    const score = opt.consensusProb !== null ? Math.min(modelProb, opt.consensusProb) : modelProb;
+    if (score < MIN_CONSENSUS) continue;
     out.push({
       id: `fb:${m.id}:${opt.key}`,
       sport: "football",
@@ -85,11 +111,58 @@ function footballCandidatesFromMatch(m: MatchView): RawChallengeCandidate[] {
       market: opt.key,
       selection: opt.selection,
       odds: opt.odds,
-      consensusPct: prob,
-      probability: prob,
+      consensusPct: score,
+      probability: modelProb,
       kickoff: m.kickoff,
     });
   }
+
+  // 2) Dupla hipótese (1X / X2) se não houver vitória simples ≥90% neste jogo
+  if (out.length === 0) {
+    const overround = 1 / m.odds.home + 1 / m.odds.draw + 1 / m.odds.away;
+    const dcOptions: Array<{
+      key: "1X" | "X2";
+      selection: string;
+      fairProb: number;
+      consensusProb: number | null;
+    }> = [
+      {
+        key: "1X",
+        selection: `${m.home} ou Empate`,
+        fairProb: overround > 0 ? (1 / m.odds.home + 1 / m.odds.draw) / overround : 0,
+        consensusProb: m.consensus ? m.consensus.home + m.consensus.draw : null,
+      },
+      {
+        key: "X2",
+        selection: `${m.away} ou Empate`,
+        fairProb: overround > 0 ? (1 / m.odds.draw + 1 / m.odds.away) / overround : 0,
+        consensusProb: m.consensus ? m.consensus.draw + m.consensus.away : null,
+      },
+    ];
+    for (const opt of dcOptions) {
+      const market = m.markets?.find((mk) => mk.group === "Dupla hipótese" && mk.name === opt.key);
+      const modelProb = market && Number.isFinite(market.probability) ? market.probability : null;
+      if (modelProb === null || modelProb < MIN_CONSENSUS) continue;
+      const effProb = opt.consensusProb !== null ? Math.min(modelProb, opt.consensusProb) : Math.min(modelProb, opt.fairProb);
+      if (effProb < MIN_CONSENSUS) continue;
+      const estOdds = opt.fairProb > 0 ? Math.max(1.03, Number((1 / (opt.fairProb * 1.04)).toFixed(2))) : 0;
+      if (!Number.isFinite(estOdds) || estOdds <= 1.02) continue;
+      out.push({
+        id: `fb:${m.id}:${opt.key}`,
+        sport: "football",
+        matchId: m.id,
+        match: `${m.home} vs ${m.away}`,
+        league: m.league,
+        market: opt.key,
+        selection: opt.selection,
+        odds: estOdds,
+        consensusPct: effProb,
+        probability: modelProb,
+        kickoff: m.kickoff,
+      });
+    }
+  }
+
   return out;
 }
 
@@ -101,17 +174,21 @@ function multiSportCandidatesFromEvent(ev: MultiSportEvent): RawChallengeCandida
   const decorrelated = analysis.decorrelatedConsensus as
     | {
         weightedConsensusPct?: number;
+        executedAgents?: number;
         side?: "home" | "away" | null;
         topSide?: "home" | "away" | null;
       }
     | null
     | undefined;
 
-  let consensus =
-    typeof decorrelated?.weightedConsensusPct === "number"
+  const hasEnoughAgents =
+    typeof decorrelated?.executedAgents === "number" ? decorrelated.executedAgents >= 6 : true;
+
+  let consensus: number | null =
+    hasEnoughAgents && typeof decorrelated?.weightedConsensusPct === "number"
       ? decorrelated.weightedConsensusPct
       : typeof analysis.consensusHomePct === "number"
-        ? analysis.consensusHomePct
+        ? Math.max(analysis.consensusHomePct, 100 - analysis.consensusHomePct)
         : null;
 
   if (consensus !== null && consensus > 1) consensus = consensus / 100;
@@ -119,7 +196,7 @@ function multiSportCandidatesFromEvent(ev: MultiSportEvent): RawChallengeCandida
   const modelHome = analysis.modelProbHome;
   const modelAway = analysis.modelProbAway;
 
-  // Fallback: usar probabilidade do modelo se ≥75%
+  // Fallback: usar probabilidade do modelo se ≥90% e não contrariada pelo conselho
   if (consensus === null || consensus < MIN_CONSENSUS) {
     if (modelHome != null && modelHome >= MIN_CONSENSUS) {
       consensus = modelHome;
@@ -130,11 +207,12 @@ function multiSportCandidatesFromEvent(ev: MultiSportEvent): RawChallengeCandida
   if (consensus === null || consensus < MIN_CONSENSUS) return [];
 
   let side: "home" | "away" | null =
-    decorrelated?.side ?? decorrelated?.topSide ?? null;
+    decorrelated?.topSide ?? decorrelated?.side ?? null;
+  if (!side && typeof analysis.consensusHomePct === "number") {
+    side = analysis.consensusHomePct >= 50 ? "home" : "away";
+  }
   if (!side && modelHome != null && modelAway != null) {
     side = modelHome >= modelAway ? "home" : "away";
-    consensus = Math.max(modelHome, modelAway);
-    if (consensus < MIN_CONSENSUS) return [];
   }
   if (!side) return [];
 
@@ -179,7 +257,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
   const [loading, setLoading] = useState(false);
   const [candidates, setCandidates] = useState<RawChallengeCandidate[]>([]);
   const [poolInfo, setPoolInfo] = useState("");
-  const [preferMulti, setPreferMulti] = useState(true);
+  const [legPreset, setLegPreset] = useState<LegPreset>("10plus");
   const [seed, setSeed] = useState(() => Date.now());
   const [msg, setMsg] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
@@ -195,27 +273,41 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
   const collectCandidates = useCallback(async () => {
     if (typeof window === "undefined") return [] as RawChallengeCandidate[];
     setLoading(true);
-    setPoolInfo("A recolher jogos e consensos…");
-    const out: RawChallengeCandidate[] = [];
-    const seen = new Set<string>();
+    setPoolInfo("A recolher jogos e consensos ≥90%…");
+    const bestByMatchId = new Map<string, RawChallengeCandidate>();
 
-    const pushUnique = (c: RawChallengeCandidate) => {
-      if (seen.has(c.id)) return;
-      seen.add(c.id);
-      out.push(c);
+    const upsertMatchCandidate = (c: RawChallengeCandidate) => {
+      const prev = bestByMatchId.get(c.matchId);
+      if (!prev) {
+        bestByMatchId.set(c.matchId, c);
+        return;
+      }
+      // Prefer straight 1/2/ML over Double Chance if both meet >=90%, else higher consensus
+      const prevStraight = prev.market === "1" || prev.market === "2" || prev.market === "ML";
+      const nextStraight = c.market === "1" || c.market === "2" || c.market === "ML";
+      if ((nextStraight && !prevStraight) || (nextStraight === prevStraight && c.consensusPct > prev.consensusPct)) {
+        bestByMatchId.set(c.matchId, c);
+      }
     };
 
+    let familyReliability: Record<string, number> = {};
     try {
-      // 1) Futebol — mercados com probabilidade modelo ≥75%
+      familyReliability = buildFamilyReliabilityMap(window.localStorage);
+    } catch {
+      familyReliability = {};
+    }
+
+    const scanDay = async (offset: number) => {
+      // 1) Futebol — mercados (1, 2, 1X, X2) com probabilidade/consenso ≥90%
       try {
-        const board = await loadBoard(dateOffset, true);
+        const board = await loadBoard(offset, offset === dateOffset);
         const matches: MatchView[] = (board?.matches ?? []).filter((m) => m.phase === "pre");
 
         for (const m of matches) {
-          for (const c of footballCandidatesFromMatch(m)) pushUnique(c);
+          for (const c of footballCandidatesFromMatch(m)) upsertMatchCandidate(c);
         }
 
-        // 2) Refinar com consenso de agentes (quando ≥75%)
+        // 2) Refinar com consenso de agentes (quando ≥90%)
         try {
           const contexts: Record<string, MatchAgentContext | null> = {};
           const sample = matches.filter((m) => m.odds).slice(0, 20);
@@ -229,13 +321,6 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
             })
           );
 
-          let familyReliability: Record<string, number> = {};
-          try {
-            familyReliability = buildFamilyReliabilityMap(window.localStorage);
-          } catch {
-            familyReliability = {};
-          }
-
           const reports = runAgentsForBoard(matches, contexts);
           for (const r of reports) {
             const m = matches.find((x) => x.id === r.matchId);
@@ -243,7 +328,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
 
             let consensus = 0;
             const votes = r.agentConsensus?.votes ?? [];
-            if (votes.length >= 3) {
+            if (votes.length >= 4) {
               try {
                 const refined = refineEngineConsensusPct(votes, familyReliability);
                 if (refined.side && refined.consensusPct > 0) {
@@ -286,7 +371,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
             }
             if (!Number.isFinite(odds) || odds <= 1.01) continue;
 
-            pushUnique({
+            upsertMatchCandidate({
               id: `fb:${m.id}:${market}`,
               sport: "football",
               matchId: m.id,
@@ -309,23 +394,34 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
 
       // 3) Multi-desporto
       try {
-        const msBoard = await loadMultiSportBoard(dateOffset, true, {
+        const msBoard = await loadMultiSportBoard(offset, offset === dateOffset, {
           includeExpandedSports: true,
         });
         const events = msBoard?.events ?? [];
         for (const ev of events) {
-          for (const c of multiSportCandidatesFromEvent(ev)) pushUnique(c);
+          for (const c of multiSportCandidatesFromEvent(ev)) upsertMatchCandidate(c);
         }
       } catch {
         /* multi-sport opcional */
       }
+    };
 
-      const filtered = filterHighConsensus(out);
+    try {
+      const daysToScan = [dateOffset, dateOffset + 1, dateOffset + 2, dateOffset + 3];
+      let scannedDays = 0;
+      for (const offset of daysToScan) {
+        await scanDay(offset);
+        scannedDays++;
+        const currentCount = filterHighConsensus([...bestByMatchId.values()], MIN_CONSENSUS).length;
+        if (currentCount >= 22) break;
+      }
+
+      const filtered = filterHighConsensus([...bestByMatchId.values()], MIN_CONSENSUS);
       setCandidates(filtered);
       setPoolInfo(
-        filtered.length
-          ? `${filtered.length} elegível(eis) ≥${pctLabel(MIN_CONSENSUS)} (futebol + outras modalidades)`
-          : `0 elegíveis ≥${pctLabel(MIN_CONSENSUS)}. Tenta outro dia ou “Atualizar pool”.`
+        filtered.length >= MIN_CHALLENGE_LEGS
+          ? `${filtered.length} elegíveis ≥${pctLabel(MIN_CONSENSUS)} (${scannedDays > 1 ? `${scannedDays} dias` : "dia atual"})`
+          : `${filtered.length}/${MIN_CHALLENGE_LEGS} elegíveis ≥${pctLabel(MIN_CONSENSUS)} (${scannedDays} dias). Atualiza ou muda o dia.`
       );
       return filtered;
     } catch {
@@ -338,9 +434,13 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
   }, [dateOffset]);
 
   const generateProposal = useCallback(
-    async (forceNewSeed = false) => {
+    async (
+      forceNewSeed = false,
+      overridePreset?: LegPreset,
+      overridePool?: RawChallengeCandidate[]
+    ) => {
       if (typeof window === "undefined") return;
-      let pool = candidates;
+      let pool = overridePool ?? candidates;
       if (!pool.length) {
         pool = await collectCandidates();
       }
@@ -349,15 +449,19 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       const excludeIds = forceNewSeed
         ? state.currentProposal?.legs.map((l) => l.id) ?? []
         : [];
+      const bounds = LEG_PRESET_BOUNDS[overridePreset ?? legPreset];
       const proposal = buildChallengeProposal(pool, {
-        preferMulti,
+        preferMulti: true,
+        minLegs: bounds.minLegs,
+        maxLegs: bounds.maxLegs,
+        minConsensus: MIN_CONSENSUS,
         seed: nextSeed,
         excludeIds,
         kellyK: state.kellyFraction,
       });
       if (!proposal) {
         const message =
-          "Sem candidatos com consenso/probabilidade ≥75% neste momento. Atualiza o pool ou muda o dia.";
+          `Encontrados ${pool.length} jogo(s) com consenso ≥${pctLabel(MIN_CONSENSUS)}, abaixo do mínimo de ${bounds.minLegs} equipas independentes. Atualiza o pool ou seleciona outro dia.`;
         setMsg(message);
         persist(setCurrentProposal(window.localStorage, null, message));
         return;
@@ -370,7 +474,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     [
       candidates,
       collectCandidates,
-      preferMulti,
+      legPreset,
       seed,
       state.currentProposal,
       state.kellyFraction,
@@ -396,6 +500,14 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     };
   }, []);
 
+  useEffect(() => {
+    if (!state.active || loading || candidates.length < MIN_CHALLENGE_LEGS) return;
+    const cur = state.currentProposal;
+    if (cur && (cur.legs.length < MIN_CHALLENGE_LEGS || cur.minConsensus < MIN_CONSENSUS)) {
+      void generateProposal(true, undefined, candidates);
+    }
+  }, [state.active, state.currentProposal, loading, candidates, generateProposal]);
+
   const onStart = () => {
     if (typeof window === "undefined") return;
     const next = startChallenge(window.localStorage, {
@@ -405,8 +517,8 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     persist(next);
     setMsg(next.lastMessage);
     void (async () => {
-      await collectCandidates();
-      await generateProposal(true);
+      const pool = await collectCandidates();
+      await generateProposal(true, undefined, pool);
     })();
   };
 
@@ -482,7 +594,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
           <div>
             <h2 style={{ margin: 0 }}>Desafio 1 → 1 milhão</h2>
             <p className="muted" style={{ margin: "4px 0 0" }}>
-              Probabilidade/consenso ≥ {pctLabel(MIN_CONSENSUS)} · simples ou múltiplas · Kelly ou
+              Múltiplas com mínimo {MIN_CHALLENGE_LEGS}+ equipas · consenso ≥ {pctLabel(MIN_CONSENSUS)} · Kelly ou
               all-in
             </p>
           </div>
@@ -515,7 +627,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
           </div>
           <div className="kpi-card">
             <div className="kpi-head">
-              <span>Pool ≥75%</span>
+              <span>Pool ≥{pctLabel(MIN_CONSENSUS)}</span>
               <Shuffle size={16} />
             </div>
             <strong>{loading ? "…" : candidates.length}</strong>
@@ -578,12 +690,26 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
           )}
 
           <label className="btn" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <input
-              type="checkbox"
-              checked={preferMulti}
-              onChange={(e) => setPreferMulti(e.target.checked)}
-            />
-            Preferir múltiplas
+            Equipas{" "}
+            <select
+              value={legPreset}
+              onChange={(e) => {
+                const nextPreset = e.target.value as LegPreset;
+                setLegPreset(nextPreset);
+                if (state.active) {
+                  void generateProposal(true, nextPreset);
+                }
+              }}
+              style={{ marginLeft: 4 }}
+            >
+              {(Object.entries(LEG_PRESET_BOUNDS) as Array<[LegPreset, { label: string }]>).map(
+                ([key, cfg]) => (
+                  <option key={key} value={key}>
+                    {cfg.label}
+                  </option>
+                )
+              )}
+            </select>
           </label>
 
           <label className="btn" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -645,6 +771,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
             <h3 style={{ margin: 0 }}>
               Proposta {proposal.kind === "multipla" ? "múltipla" : "simples"}
             </h3>
+            <span className="badge">{proposal.legs.length} equipas</span>
             <span className="badge">{pctLabel(proposal.minConsensus)} mín.</span>
           </div>
           <p className="muted">{proposal.rationale}</p>
@@ -652,6 +779,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
             <table className="data-table" style={{ width: "100%" }}>
               <thead>
                 <tr>
+                  <th>#</th>
                   <th>Desporto</th>
                   <th>Jogo</th>
                   <th>Seleção</th>
@@ -660,8 +788,9 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
                 </tr>
               </thead>
               <tbody>
-                {proposal.legs.map((leg) => (
+                {proposal.legs.map((leg, idx) => (
                   <tr key={leg.id}>
+                    <td className="mono-num">{idx + 1}</td>
                     <td>{SPORT_LABEL[leg.sport] ?? leg.sport}</td>
                     <td>
                       <div>{leg.match}</div>

@@ -1,10 +1,12 @@
-/** Desafio 1 → 1 milhão: propostas ≥75% consenso + gestão de banca (Kelly / all-in). */
+/** Desafio 1 → 1 milhão: múltiplas ≥10 equipas com ≥90% consenso + gestão de banca (Kelly / all-in). */
 
 export const CHALLENGE_1M_KEY = "marb0ro-bets:challenge-1m:v1";
 export const CHALLENGE_1M_HISTORY_KEY = "marb0ro-bets:challenge-1m-history:v1";
 export const CHALLENGE_TARGET = 1_000_000;
 export const CHALLENGE_START_UNITS = 1;
-export const MIN_CONSENSUS = 0.75;
+export const MIN_CONSENSUS = 0.90;
+export const MIN_CHALLENGE_LEGS = 10;
+export const DEFAULT_MAX_CHALLENGE_LEGS = 14;
 
 /** Fração Kelly usada por omissão (quarter Kelly). */
 export const DEFAULT_KELLY_FRACTION = 0.25;
@@ -264,74 +266,113 @@ function legFromCandidate(c: RawChallengeCandidate): ChallengeLeg {
   };
 }
 
-function isIndependent(a: { matchId: string }, b: { matchId: string }): boolean {
-  return a.matchId !== b.matchId;
+function extractTeams(match: string): string[] {
+  return String(match || "")
+    .toLowerCase()
+    .split(/\s+(?:vs\.?|v\.?|@|-)\s+/i)
+    .map((part) => part.replace(/[^a-z0-9\u00c0-\u024f]+/gi, " ").trim())
+    .filter((part) => part.length >= 2);
+}
+
+function isIndependent(
+  a: { matchId: string; match?: string },
+  b: { matchId: string; match?: string }
+): boolean {
+  if (a.matchId === b.matchId) return false;
+  if (a.match && b.match) {
+    const teamsA = extractTeams(a.match);
+    const teamsB = extractTeams(b.match);
+    if (teamsA.length && teamsB.length && teamsA.some((t) => teamsB.includes(t))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function pickIndependentLegs(
+  ordered: RawChallengeCandidate[],
+  maxLegs: number
+): ChallengeLeg[] {
+  const legs: ChallengeLeg[] = [];
+  for (const c of ordered) {
+    if (legs.length >= maxLegs) break;
+    if (legs.every((l) => isIndependent(l, c))) {
+      legs.push(legFromCandidate(c));
+    }
+  }
+  return legs;
 }
 
 export function buildChallengeProposal(
   candidates: RawChallengeCandidate[],
   opts?: {
     preferMulti?: boolean;
+    minLegs?: number;
+    maxLegs?: number;
+    minConsensus?: number;
     seed?: number;
     excludeIds?: string[];
     kellyK?: number;
   }
 ): ChallengeProposal | null {
-  const exclude = new Set(opts?.excludeIds ?? []);
-  const pool = filterHighConsensus(candidates).filter((c) => !exclude.has(c.id));
+  const minConsensusThreshold = opts?.minConsensus ?? MIN_CONSENSUS;
+  const pool = filterHighConsensus(candidates, minConsensusThreshold);
   if (!pool.length) return null;
 
-  const seed = opts?.seed ?? Date.now();
-  const rotate = (arr: RawChallengeCandidate[]) => {
-    if (arr.length <= 1) return arr;
-    const offset = Math.abs(seed) % arr.length;
-    return [...arr.slice(offset), ...arr.slice(0, offset)];
-  };
-
-  const ranked = rotate(pool);
+  const minLegs = Math.max(1, opts?.minLegs ?? MIN_CHALLENGE_LEGS);
+  const maxLegs = Math.max(minLegs, opts?.maxLegs ?? Math.max(DEFAULT_MAX_CHALLENGE_LEGS, minLegs));
+  const exclude = new Set(opts?.excludeIds ?? []);
+  const seed = Math.abs(Math.trunc(opts?.seed ?? Date.now()));
   const kellyK = opts?.kellyK ?? DEFAULT_KELLY_FRACTION;
 
-  const preferMulti = opts?.preferMulti !== false && ranked.length >= 2;
-  if (preferMulti) {
-    const legs: ChallengeLeg[] = [];
-    for (const c of ranked) {
-      if (legs.length >= 3) break;
-      if (legs.every((l) => isIndependent(l, c))) {
-        legs.push(legFromCandidate(c));
-      }
-    }
-    if (legs.length >= 2) {
-      const combinedOdds = clampOdds(legs.reduce((acc, l) => acc * l.odds, 1));
-      const minConsensus = Math.min(...legs.map((l) => l.consensusPct));
-      const avgConsensus = legs.reduce((s, l) => s + l.consensusPct, 0) / legs.length;
-      return enrichProposalWithKelly(
-        {
-          id: `prop:multi:${legs.map((l) => l.id).join("+")}:${seed}`,
-          kind: "multipla",
-          legs,
-          combinedOdds,
-          minConsensus,
-          avgConsensus,
-          generatedAt: new Date().toISOString(),
-          rationale: `Múltipla ${legs.length}x · consenso mín. ${(minConsensus * 100).toFixed(0)}% · odd ${combinedOdds.toFixed(2)}`,
-        },
-        kellyK
-      );
-    }
+  const rotateAndOrder = (arr: RawChallengeCandidate[], s: number) => {
+    if (arr.length <= 1) return arr;
+    const offset = s % arr.length;
+    const rotated = [...arr.slice(offset), ...arr.slice(0, offset)];
+    // Move non-excluded items ahead while preserving seed order when full pool is needed
+    if (!exclude.size) return rotated;
+    const fresh = rotated.filter((c) => !exclude.has(c.id));
+    const prev = rotated.filter((c) => exclude.has(c.id));
+    return [...fresh, ...prev];
+  };
+
+  // Prefer fresh candidates first; if excluding all previous legs drops below minLegs,
+  // still reach >= minLegs by pulling from rotated full pool (all >= minConsensusThreshold).
+  const freshPool = pool.filter((c) => !exclude.has(c.id));
+  const freshOffset = freshPool.length ? seed % freshPool.length : 0;
+  const rotatedFresh =
+    freshPool.length > 1
+      ? [...freshPool.slice(freshOffset), ...freshPool.slice(0, freshOffset)]
+      : freshPool;
+  let legs = pickIndependentLegs(rotatedFresh, maxLegs);
+
+  if (legs.length < minLegs) {
+    const fullOrdered = rotateAndOrder(pool, seed);
+    legs = pickIndependentLegs(fullOrdered, maxLegs);
   }
 
-  const best = ranked[0];
-  const leg = legFromCandidate(best);
+  if (legs.length < minLegs) {
+    return null;
+  }
+
+  const kind: ChallengeProposal["kind"] = legs.length >= 2 ? "multipla" : "simples";
+  const combinedOdds = clampOdds(legs.reduce((acc, l) => acc * l.odds, 1));
+  const minLegConsensus = Math.min(...legs.map((l) => l.consensusPct));
+  const avgConsensus = legs.reduce((s, l) => s + l.consensusPct, 0) / legs.length;
+
   return enrichProposalWithKelly(
     {
-      id: `prop:single:${leg.id}:${seed}`,
-      kind: "simples",
-      legs: [leg],
-      combinedOdds: leg.odds,
-      minConsensus: leg.consensusPct,
-      avgConsensus: leg.consensusPct,
+      id: `prop:${kind === "multipla" ? "multi" : "single"}:${legs.length}:${legs.map((l) => l.id).slice(0, 4).join("+")}:${seed}`,
+      kind,
+      legs,
+      combinedOdds,
+      minConsensus: minLegConsensus,
+      avgConsensus,
       generatedAt: new Date().toISOString(),
-      rationale: `Simples · ${leg.sport} · consenso ${(leg.consensusPct * 100).toFixed(0)}% · odd ${leg.odds.toFixed(2)}`,
+      rationale:
+        kind === "multipla"
+          ? `Múltipla ${legs.length} equipas · consenso mín. ${(minLegConsensus * 100).toFixed(0)}% (média ${(avgConsensus * 100).toFixed(1)}%) · odd ${combinedOdds.toFixed(2)}`
+          : `Simples · ${legs[0].sport} · consenso ${(legs[0].consensusPct * 100).toFixed(0)}% · odd ${legs[0].odds.toFixed(2)}`,
     },
     kellyK
   );
