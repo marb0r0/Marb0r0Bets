@@ -22,6 +22,7 @@ import {
   shinFairProbabilities,
 } from "./evolution-agents.ts";
 import type { MatchView } from "./football.ts";
+import type { PrecisionMetaConsensus } from "./autonomous-agents.ts";
 import type { ClosingLineItem } from "./server-sync.ts";
 
 const clamp01 = (value: number) =>
@@ -48,7 +49,8 @@ function fairTripleFromMatch(match: MatchView | undefined): ProbabilityTriple | 
   const invA = 1 / away;
   const sum = invH + invD + invA;
   if (!Number.isFinite(sum) || sum < 1 || sum > 1.18) return null;
-  return { home: invH / sum, draw: invD / sum, away: invA / sum };
+  const shin = shinFairProbabilities([home, draw, away]);
+  return { home: shin.home, draw: shin.draw, away: shin.away };
 }
 
 function openOddsForSide(
@@ -85,6 +87,8 @@ export type CandidateEvolutionExtras = {
   injuryShiftPp: number;
   infoScore: number;
   qualityScore: number;
+  precisionTier?: PrecisionMetaConsensus["tier"];
+  trapVetoes?: number;
   evolutionReasons: string[];
   evolutionCautions: string[];
 };
@@ -99,6 +103,7 @@ export function enhanceDecisionCandidates<T extends DecisionCandidate>(
     agentContexts?: Record<string, MatchAgentContext | null>;
     closingLines?: Record<string, ClosingLineItem>;
     consensusMap?: Record<string, number>;
+    precisionMetaByMatch?: Record<string, PrecisionMetaConsensus>;
     storage?: SimpleStorage | null;
     now?: number;
   }
@@ -112,6 +117,7 @@ export function enhanceDecisionCandidates<T extends DecisionCandidate>(
     const closingLine = options.closingLines?.[candidate.matchId];
     const fairMarket = fairTripleFromMatch(match);
     const consensusPct = options.consensusMap?.[candidate.matchId] ?? null;
+    const precisionMeta = options.precisionMetaByMatch?.[candidate.matchId];
 
     const evolutionReasons: string[] = [];
     const evolutionCautions: string[] = [];
@@ -250,15 +256,31 @@ export function enhanceDecisionCandidates<T extends DecisionCandidate>(
     }
 
     let stakeFactor = 1;
+    const severeSteamAgainst =
+      lineSignal.movePct <= -0.10 || (lineSignal.movePct <= -0.06 && adjustedEdge < 0.06);
     if (
       supervisor.decision === "abster" ||
       adjustedExpectedValue <= 0 ||
-      adjustedEdge < requiredEdge
+      adjustedEdge < requiredEdge ||
+      candidate.modelBasis === "recent-form" ||
+      (consensusPct !== null && consensusPct < 0.60) ||
+      severeSteamAgainst
     ) {
       stakeFactor = 0;
       if (adjustedEdge > 0 && adjustedEdge < requiredEdge) {
         evolutionCautions.push(
           `Edge ${(adjustedEdge * 100).toFixed(1)}% abaixo do mínimo por variância (${(requiredEdge * 100).toFixed(1)}% @ ${candidate.odds.toFixed(2)}).`
+        );
+      }
+      if (candidate.modelBasis === "recent-form") {
+        evolutionCautions.push("Modelo assente apenas em forma recente: manter em observação sem aposta.");
+      }
+      if (consensusPct !== null && consensusPct < 0.60) {
+        evolutionCautions.push(`Consenso dos agentes insuficiente (${(consensusPct * 100).toFixed(0)}% < 60%).`);
+      }
+      if (severeSteamAgainst) {
+        evolutionCautions.push(
+          `Steam severo contra a seleção (${(lineSignal.movePct * 100).toFixed(1)}%): exposição bloqueada.`
         );
       }
     } else {
@@ -284,13 +306,40 @@ export function enhanceDecisionCandidates<T extends DecisionCandidate>(
     );
     const scaledBase = Math.min(candidate.recommendedStakePct, bayesStake > 0 ? bayesStake : candidate.recommendedStakePct);
 
+    // Precision Meta-Quorum & anti-trap veto integration
+    let precisionScoreAdj = 0;
+    if (precisionMeta) {
+      if (precisionMeta.tier === "Bloqueado" || precisionMeta.trapVetoes >= 2) {
+        if (precisionMeta.tier === "Bloqueado" && precisionMeta.trapVetoes >= 3) {
+          stakeFactor = 0;
+        } else {
+          stakeFactor *= 0.65;
+        }
+        precisionScoreAdj -= precisionMeta.tier === "Bloqueado" ? 12 : 6;
+        evolutionCautions.push(
+          `Meta-Quórum ${precisionMeta.tier}: ${precisionMeta.trapVetoes} veto(s) anti-armadilha${precisionMeta.vetoReasons[0] ? ` (${precisionMeta.vetoReasons[0]})` : ""}.`
+        );
+      } else if (precisionMeta.tier === "Máxima Precisão" && precisionMeta.topOutcome === candidate.market) {
+        precisionScoreAdj += 5;
+        evolutionReasons.push(
+          `Meta-Quórum Máxima Precisão (${precisionMeta.agreeingFamilies} famílias alinhadas, 0 vetos).`
+        );
+      } else if (precisionMeta.tier === "Alta Precisão" && precisionMeta.topOutcome === candidate.market) {
+        precisionScoreAdj += 2;
+      }
+    }
+
     const adjustedStakePct =
       stakeFactor <= 0
         ? 0
         : Number(Math.min(0.02, scaledBase * stakeFactor).toFixed(4));
 
     let nextAction = candidate.action;
-    if (adjustedExpectedValue <= 0 || supervisor.decision === "abster") {
+    if (
+      adjustedExpectedValue <= 0 ||
+      supervisor.decision === "abster" ||
+      (precisionMeta?.tier === "Bloqueado" && precisionMeta.trapVetoes >= 3)
+    ) {
       nextAction = "ignorar";
     } else if (adjustedStakePct === 0) {
       nextAction = "observar";
@@ -306,7 +355,7 @@ export function enhanceDecisionCandidates<T extends DecisionCandidate>(
     const steamPts = steamSignal === "favor" ? 8 : steamSignal === "contra" ? -12 : 2;
     const qualityScore = Math.max(
       0,
-      Math.min(100, Math.round(probPts + edgePts + samplePts + consensusPts + steamPts))
+      Math.min(100, Math.round(probPts + edgePts + samplePts + consensusPts + steamPts + precisionScoreAdj))
     );
 
     return {
@@ -323,6 +372,8 @@ export function enhanceDecisionCandidates<T extends DecisionCandidate>(
       injuryShiftPp,
       infoScore: info.score,
       qualityScore,
+      precisionTier: precisionMeta?.tier,
+      trapVetoes: precisionMeta?.trapVetoes,
       evolutionReasons,
       evolutionCautions,
     };
@@ -373,6 +424,8 @@ export type HighAccuracyCorePick = {
   leagueMarketWilson: number | null;
   leagueMarketSample: number;
   confidenceScore: number;
+  precisionTier?: PrecisionMetaConsensus["tier"];
+  trapVetoes?: number;
   steamStatus: "favor" | "contra" | "neutro";
   rationale: string[];
   cautions: string[];
@@ -410,6 +463,7 @@ export function buildHighAccuracyCorePicks(
     agentContexts?: Record<string, MatchAgentContext | null>;
     closingLines?: Record<string, ClosingLineItem>;
     consensusMap?: Record<string, number>;
+    precisionMetaByMatch?: Record<string, PrecisionMetaConsensus>;
     now?: number;
     minProbability?: number;
     minHistoricalMatches?: number;
@@ -475,6 +529,12 @@ export function buildHighAccuracyCorePicks(
 
     const fairMarket = fairTripleFromMatch(match);
     const agentConsensus = options.consensusMap?.[match.id] ?? null;
+    const precisionMeta = options.precisionMetaByMatch?.[match.id];
+
+    // Block matches rejected by Precision Meta-Quorum or multi-guard anti-trap vetoes
+    if (precisionMeta && (precisionMeta.tier === "Bloqueado" || precisionMeta.trapVetoes >= 2)) {
+      continue;
+    }
 
     // Exclude matches with material divergence vs market (aligned with superviseForecast)
     if (fairMarket) {
@@ -671,15 +731,63 @@ export function buildHighAccuracyCorePicks(
         }
       }
 
+      // Cross-check O/U markets against ESPN bookmaker O/U lines & Last-5 goal pacing
+      if (ctx?.lineMovement && ctx.lineMovement.overUnderLine !== null) {
+        const lm = ctx.lineMovement;
+        const ouLine: number = lm.overUnderLine!;
+        const hasValidOver = Boolean(lm.overOdds && lm.overOdds > 1.01);
+        const hasValidUnder = Boolean(lm.underOdds && lm.underOdds > 1.01);
+        if (hasValidOver && hasValidUnder) {
+          const invSum = 1 / lm.overOdds! + 1 / lm.underOdds!;
+          if (invSum >= 0.98 && invSum <= 1.2) {
+            const fairOver = (1 / lm.overOdds!) / invSum;
+            const fairUnder = (1 / lm.underOdds!) / invSum;
+            if (mktName === "Over 1,5" && Math.abs(ouLine - 1.5) < 0.05 && prob - fairOver >= 0.12) {
+              prob = 0.72 * prob + 0.28 * fairOver;
+              contextScoreAdj -= 4;
+              cautions.push("Linha O/U da casa diverge da projeção do modelo.");
+            } else if (mktName === "Over 2,5" && Math.abs(ouLine - 2.5) < 0.05 && prob - fairOver >= 0.12) {
+              prob = 0.72 * prob + 0.28 * fairOver;
+              contextScoreAdj -= 4;
+              cautions.push("Linha O/U da casa diverge da projeção do modelo.");
+            } else if (mktName === "Under 3,5" && Math.abs(ouLine - 3.5) < 0.05 && prob - fairUnder >= 0.12) {
+              prob = 0.72 * prob + 0.28 * fairUnder;
+              contextScoreAdj -= 4;
+              cautions.push("Linha O/U da casa diverge da projeção do modelo.");
+            }
+          }
+        }
+      }
+
+      if (ctx?.lastFive && ctx.lastFive.homeGames >= 3 && ctx.lastFive.awayGames >= 3) {
+        const lf = ctx.lastFive;
+        const hGf = lf.homeGoalsFor / lf.homeGames;
+        const hGa = lf.homeGoalsAgainst / lf.homeGames;
+        const aGf = lf.awayGoalsFor / lf.awayGames;
+        const aGa = lf.awayGoalsAgainst / lf.awayGames;
+        if (mktName === "Casa sem sofrer" && (aGf >= 1.4 || hGa >= 1.5)) {
+          prob *= 0.92;
+          contextScoreAdj -= 5;
+          cautions.push("Tendência L5 ofensiva/defensiva aumenta risco de sofrer golo.");
+        } else if (mktName === "Fora sem sofrer" && (hGf >= 1.4 || aGa >= 1.5)) {
+          prob *= 0.92;
+          contextScoreAdj -= 5;
+          cautions.push("Tendência L5 ofensiva/defensiva aumenta risco de sofrer golo.");
+        } else if (mktName === "Over 2,5" && (hGf + aGf) < 1.9 && (hGa + aGa) < 1.9) {
+          prob *= 0.94;
+          contextScoreAdj -= 4;
+          cautions.push("Ritmo recente L5 contido (<1,9 golos/j combinados).");
+        }
+      }
+
       if (prob < minProbability) continue;
 
-      // Require non-negative consensus/agreement check for straight 1/2/1X/X2 when odds exist
-      if (
-        (mktName === "1" || mktName === "2") &&
-        match.consensus &&
-        match.consensus.marketAgreement < 0.72
-      ) {
-        continue;
+      // Require non-negative consensus/agreement check & no severe opposing steam for straight 1/2
+      if (mktName === "1" || mktName === "2") {
+        if (match.consensus && match.consensus.marketAgreement < 0.72) continue;
+        if (agentConsensus !== null && agentConsensus < 0.62) continue;
+        const sideSteam = mktName === "1" ? steamHome : steamAway;
+        if (sideSteam?.steamAgainst && sideSteam.movePct <= -0.06 && prob < 0.8) continue;
       }
 
       const statRow =
@@ -744,11 +852,22 @@ export function buildHighAccuracyCorePicks(
       if (agentConsensus !== null && agentConsensus >= 0.75) {
         rationale.push(`Consenso dos agentes em ${(agentConsensus * 100).toFixed(0)}%.`);
       }
+      if (precisionMeta?.tier === "Máxima Precisão") {
+        rationale.push(
+          `Meta-Quórum Máxima Precisão (${precisionMeta.agreeingFamilies} famílias, 0 vetos).`
+        );
+      }
 
       const agreement = match.consensus?.marketAgreement ?? null;
       const wilsonBoost = leagueMarketWilson !== null ? leagueMarketWilson * 8 : 4;
       const steamAdj = steamStatus === "favor" ? 5 : steamStatus === "contra" ? -10 : 0;
       const evBoost = bookEdge !== null && bookEdge >= 0.025 ? 3 : 0;
+      const precisionBoost =
+        precisionMeta?.tier === "Máxima Precisão"
+          ? 4
+          : precisionMeta?.tier === "Alta Precisão"
+            ? 2
+            : 0;
       const confidenceScore = Math.max(
         0,
         Math.min(
@@ -760,7 +879,8 @@ export function buildHighAccuracyCorePicks(
               wilsonBoost +
               steamAdj +
               contextScoreAdj +
-              evBoost
+              evBoost +
+              precisionBoost
           )
         )
       );
@@ -784,6 +904,8 @@ export function buildHighAccuracyCorePicks(
         leagueMarketWilson,
         leagueMarketSample,
         confidenceScore,
+        precisionTier: precisionMeta?.tier,
+        trapVetoes: precisionMeta?.trapVetoes,
         steamStatus,
         rationale: rationale.slice(0, 3),
         cautions,

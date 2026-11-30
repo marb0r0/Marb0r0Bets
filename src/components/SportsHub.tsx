@@ -112,6 +112,7 @@ export default function SportsHub({
   const [spotlightFilter, setSpotlightFilter] = useState<SpotlightFilter>("all");
   const [sortBy, setSortBy] = useState<"score" | "consensus" | "kickoff" | "live">("score");
   const [onlyAnalyzed, setOnlyAnalyzed] = useState(false);
+  const [onlyPrecision, setOnlyPrecision] = useState(false);
   const [search, setSearch] = useState("");
   const [agentFamilyFilter, setAgentFamilyFilter] = useState<string>("Todas");
   const [ledgerRecords, setLedgerRecords] = useState<MultiSportForecastLedgerRecord[]>(() =>
@@ -313,7 +314,7 @@ export default function SportsHub({
         (event.analysis.basis.startsWith("Baseline exploratório Log5") ||
           event.analysis.basis.startsWith("Modelo exploratório Log5"))
       ) {
-        const modelVersion = "log5-pyth-30agents-v2";
+        const modelVersion = "log5-pyth-58agents-v3";
         const votesSummary = (event.analysis.fullCouncil ?? event.analysis.agentCouncil ?? [])
           .filter((v): v is typeof v & { vote: "home" | "away" } => v.status === "executed" && (v.vote === "home" || v.vote === "away"))
           .map((v) => ({
@@ -444,6 +445,12 @@ export default function SportsHub({
       if (onlyAnalyzed && !event.odds && !event.analysis?.modelProbHome)
         return false;
       if (
+        onlyPrecision &&
+        event.analysis?.precisionShield?.tier !== "Máxima Precisão" &&
+        event.analysis?.precisionShield?.tier !== "Alta Precisão"
+      )
+        return false;
+      if (
         query &&
         !`${event.home} ${event.away} ${event.competition}`
           .toLowerCase()
@@ -479,7 +486,7 @@ export default function SportsHub({
       }
       return Date.parse(a.start) - Date.parse(b.start);
     });
-  }, [enrichedEvents, sportFilter, phaseFilter, onlyAnalyzed, query, sortBy]);
+  }, [enrichedEvents, sportFilter, phaseFilter, onlyAnalyzed, onlyPrecision, query, sortBy]);
 
   const allSpotlights = useMemo(() => {
     return enrichedEvents
@@ -524,6 +531,7 @@ export default function SportsHub({
           exploratoryEdge: ev.analysis?.exploratoryEdge ?? null,
           gatePass: Boolean(ev.analysis?.qualityGate?.pass),
           supervisorDecision: ev.analysis?.supervisor?.decision ?? "Exploratório",
+          precisionShield: ev.analysis?.precisionShield ?? null,
         };
       })
       .filter((x): x is NonNullable<typeof x> => Boolean(x))
@@ -602,7 +610,7 @@ export default function SportsHub({
           </span>
           <h2>Outras modalidades</h2>
           <p>
-            Conselho de 30 agentes autônomos em 6 famílias decorrelacionadas, expectativa Pitagórica por modalidade, cadeias Markov de ténis, telemetria de jogo e calibração contínua fora da amostra.
+            Conselho de {MULTI_SPORT_AGENT_SPECS.length} agentes autônomos em 6 famílias decorrelacionadas, expectativa Pitagórica por modalidade, cadeias Markov de ténis, telemetria de jogo e calibração contínua fora da amostra.
           </p>
         </div>
         <div className="toolbar-actions">
@@ -685,7 +693,7 @@ export default function SportsHub({
           className="secondary-btn"
           onClick={() => setTab("calibration")}
         >
-          Ver calibração e 30 agentes
+          Ver calibração e {MULTI_SPORT_AGENT_SPECS.length} agentes
         </button>
       </div>
 
@@ -697,7 +705,7 @@ export default function SportsHub({
                 <Sparkles size={14} className="inline-icon" /> Mestres Multidesportivos · Destaques Quantitativos
               </strong>
               <span className="muted-label block-sub">
-                Cruzamento de 30 agentes, consenso decorrelacionado, valor justo e controlo de qualidade por modalidade
+                Cruzamento de {MULTI_SPORT_AGENT_SPECS.length} agentes, consenso decorrelacionado, valor justo e controlo de qualidade por modalidade
               </span>
             </div>
             <div className="segmented-tabs" role="tablist" aria-label="Filtrar destaques multidesportivos">
@@ -779,6 +787,7 @@ export default function SportsHub({
                       )}
                       <span>
                         {item.supervisorDecision} · {item.gatePass ? "Gate OK" : "Em retenção"}
+                        {item.precisionShield ? ` · ${item.precisionShield.tier}` : ""}
                       </span>
                     </div>
                     <small className="muted-inline">{item.note}</small>
@@ -840,7 +849,7 @@ export default function SportsHub({
           className={tab === "calibration" ? "seg-tab active" : "seg-tab"}
           onClick={() => setTab("calibration")}
         >
-          <BrainCircuit size={14} /> Calibração e 30 agentes
+          <BrainCircuit size={14} /> Calibração e {MULTI_SPORT_AGENT_SPECS.length} agentes
         </button>
         <button
           type="button"
@@ -906,7 +915,7 @@ export default function SportsHub({
                 aria-label="Ordenar eventos multidesportivos"
               >
                 <option value="score">Ordenar: Índice de Estudo</option>
-                <option value="consensus">Ordenar: Consenso 30 Agentes</option>
+                <option value="consensus">Ordenar: Consenso {MULTI_SPORT_AGENT_SPECS.length} Agentes</option>
                 <option value="live">Ordenar: Em direto primeiro</option>
                 <option value="kickoff">Ordenar: Hora de início</option>
               </select>
@@ -916,6 +925,14 @@ export default function SportsHub({
                 onClick={() => setOnlyAnalyzed((v) => !v)}
               >
                 Só com leitura / odds
+              </button>
+              <button
+                type="button"
+                className={onlyPrecision ? "toggle-btn active" : "toggle-btn"}
+                onClick={() => setOnlyPrecision((v) => !v)}
+                aria-pressed={onlyPrecision}
+              >
+                Só Alta/Máx. Precisão
               </button>
               <div className="inline-search">
                 <Search size={15} />
@@ -1214,7 +1231,7 @@ export default function SportsHub({
           <div className="subpanel">
             <div className="clean-card-head">
               <div>
-                <h3>Desempenho dos 30 Agentes Autônomos Multidesportivos</h3>
+                <h3>Desempenho dos {MULTI_SPORT_AGENT_SPECS.length} Agentes Autônomos Multidesportivos</h3>
                 <p className="card-body-text">
                   Cada agente recebe peso adaptativo (0,55x a 1,45x) conforme o seu Brier Score histórico fora da amostra.
                 </p>
@@ -1532,6 +1549,9 @@ function MultiSportCard({
               Qualidade {a.reliabilityScore}/100 ·{" "}
               {a.supervisor?.decision ?? "Exploratório"}
               {a.qualityGate ? ` · ${a.qualityGate.pass ? "Gate OK" : "Em retenção"}` : ""}
+              {a.precisionShield
+                ? ` · ${a.precisionShield.tier}${a.precisionShield.trapVetoes > 0 ? ` (${a.precisionShield.trapVetoes} veto)` : ""}`
+                : ""}
             </span>
           </div>
 
@@ -1804,7 +1824,7 @@ function MultiSportCard({
                 task="multisport_event"
                 cacheKey={`ms:${event.id}:${event.phase}:${event.homeScore ?? ""}-${event.awayScore ?? ""}:${summary ? "sum" : "base"}`}
                 title={`Parecer IA · ${event.competition}`}
-                subtitle="Cruza os 30 agentes autônomos, probabilidades do modelo, odds justas, parciais e boletim do evento."
+                subtitle={`Cruza os ${MULTI_SPORT_AGENT_SPECS.length} agentes autônomos, probabilidades do modelo, odds justas, parciais e boletim do evento.`}
                 ctaLabel="Analisar Evento com IA"
                 buildContext={() =>
                   buildMultiSportAiContext({
@@ -1814,6 +1834,15 @@ function MultiSportCard({
                   })
                 }
               />
+
+              {a?.precisionShield && (
+                <div className="details-block">
+                  <strong>
+                    Escudo Meta-Quórum ({a.precisionShield.tier} · {a.precisionShield.agreeingFamilies}/6 famílias)
+                  </strong>
+                  <p className="muted-inline">{a.precisionShield.summary}</p>
+                </div>
+              )}
 
               {a?.supervisor && a.supervisor.cautions.length > 0 && (
                 <div className="details-block">

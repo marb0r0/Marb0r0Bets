@@ -45,7 +45,7 @@ export function createMultiSportForecastSnapshot(args: {
             (v.vote === "home" || v.vote === "away") &&
             Number.isFinite(v.confidence)
         )
-        .slice(0, 32)
+        .slice(0, 80)
     : undefined;
   const record: MultiSportForecastLedgerRecord = {
     id: args.id,

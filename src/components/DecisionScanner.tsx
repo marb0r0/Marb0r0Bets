@@ -30,6 +30,7 @@ import {
   runAgentsForBoard,
   type MatchAgentContext,
 } from "../lib/agent-engine";
+import type { PrecisionMetaConsensus } from "../lib/autonomous-agents";
 import type { AgentLearningState } from "../lib/agent-learning";
 import {
   filterCorrelatedCandidates,
@@ -65,6 +66,7 @@ type Props = {
   records: ForecastRecord[];
   board: Board | null;
   consensusMap?: Record<string, number>;
+  precisionMetaByMatch?: Record<string, PrecisionMetaConsensus>;
   lineAlerts?: LineAlert[];
   agentContexts?: Record<string, MatchAgentContext | null>;
   agentLearningState?: AgentLearningState | null;
@@ -96,6 +98,7 @@ export default function DecisionScanner({
   records,
   board,
   consensusMap: consensusMapProp,
+  precisionMetaByMatch: precisionMetaByMatchProp,
   lineAlerts: lineAlertsProp,
   agentContexts: agentContextsProp,
   agentLearningState,
@@ -251,7 +254,19 @@ export default function DecisionScanner({
     return collectLineAlerts(inputs);
   }, [matches, contexts, closingLines, lineAlertsProp]);
 
+  const derivedPrecisionMeta = useMemo(() => {
+    if (precisionMetaByMatchProp && Object.keys(precisionMetaByMatchProp).length > 0) {
+      return precisionMetaByMatchProp;
+    }
+    const map: Record<string, PrecisionMetaConsensus> = {};
+    for (const r of agentReports) {
+      if (r.precisionMeta) map[r.matchId] = r.precisionMeta;
+    }
+    return map;
+  }, [agentReports, precisionMetaByMatchProp]);
+
   const consensusMap = derivedConsensus;
+  const precisionMetaMap = derivedPrecisionMeta;
   const lineAlerts = derivedAlerts;
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -339,6 +354,7 @@ export default function DecisionScanner({
       agentContexts: contexts,
       closingLines,
       consensusMap,
+      precisionMetaByMatch: precisionMetaMap,
       storage: typeof window === "undefined" ? null : window.localStorage,
     }).sort((a, b) => b.qualityScore - a.qualityScore || b.adjustedExpectedValue - a.adjustedExpectedValue);
 
@@ -350,6 +366,7 @@ export default function DecisionScanner({
     leagueRoiMap,
     onlyAPlus,
     consensusMap,
+    precisionMetaMap,
     matches,
     contexts,
     closingLines,
@@ -364,11 +381,12 @@ export default function DecisionScanner({
         agentContexts: contexts,
         closingLines,
         consensusMap,
+        precisionMetaByMatch: precisionMetaMap,
         minProbability: 0.74,
         minHistoricalMatches: 20,
         maxPerMatch: 1,
       }),
-    [matches, records, contexts, closingLines, consensusMap]
+    [matches, records, contexts, closingLines, consensusMap, precisionMetaMap]
   );
 
   const reportById = useMemo(
@@ -923,6 +941,11 @@ export default function DecisionScanner({
                               : pick.steamStatus === "contra"
                                 ? "Steam contra"
                                 : `${pick.historicalMatches}j liga`}
+                            {pick.precisionTier === "Máxima Precisão"
+                              ? " · Máx. Precisão"
+                              : pick.precisionTier === "Alta Precisão"
+                                ? " · Alta Precisão"
+                                : ""}
                           </small>
                         </td>
                         <td>
@@ -1073,7 +1096,11 @@ export default function DecisionScanner({
                       <tr key={slipId} className={`row-grade-${item.grade.replace("+", "plus").toLowerCase()}`}>
                         <td>
                           <GradeCode grade={item.grade} />
-                          <small>{gradeLabel(item.grade).split("·")[1]?.trim()}</small>
+                          <small>
+                            {gradeLabel(item.grade).split("·")[1]?.trim()}
+                            {item.precisionTier ? ` · ${item.precisionTier}` : ""}
+                            {item.trapVetoes && item.trapVetoes > 0 ? ` (${item.trapVetoes} veto)` : ""}
+                          </small>
                         </td>
                         <td>
                           <strong>{item.match}</strong>

@@ -4,6 +4,7 @@ import {
   Flame,
   RefreshCw,
   Rocket,
+  ShieldCheck,
   Shuffle,
   Target,
   Trophy,
@@ -11,9 +12,11 @@ import {
 } from "lucide-react";
 import {
   acceptCurrentProposal,
+  autoSettleChallengeEntries,
   buildChallengeProposal,
   computeStakeUnits,
   DEFAULT_MAX_CHALLENGE_LEGS,
+  evaluateProposalFairStats,
   filterHighConsensus,
   formatUnits,
   loadChallengeHistory,
@@ -27,8 +30,12 @@ import {
   setStakeMode,
   settleChallengeEntry,
   startChallenge,
+  summarizeOpenEntryProgress,
   type ChallengeEntry,
   type ChallengeProposal,
+  type ChallengeScoreSourceMatch,
+  type ChallengeScoreSourceMultiSport,
+  type ChallengeSettlementSources,
   type ChallengeState,
   type RawChallengeCandidate,
   type StakeMode,
@@ -41,6 +48,7 @@ import {
 } from "../lib/agent-engine";
 import { refineEngineConsensusPct } from "../lib/agent-quality";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
+import { loadHistoricalResults } from "../lib/historical-ledger";
 import { loadMultiSportBoard, type MultiSportEvent } from "../lib/multi-sport";
 
 const SPORT_LABEL: Record<string, string> = {
@@ -73,6 +81,15 @@ const LEG_PRESET_BOUNDS: Record<LegPreset, { minLegs: number; maxLegs: number; l
   "12plus": { minLegs: 12, maxLegs: 16, label: "12+ equipas (12–16)" },
   "15plus": { minLegs: 15, maxLegs: 22, label: "15+ equipas (15–22)" },
   all: { minLegs: MIN_CHALLENGE_LEGS, maxLegs: 30, label: "Todas disponíveis (≥10)" },
+};
+
+const ENTRY_STATUS_LABEL: Record<ChallengeEntry["status"], string> = {
+  accepted: "Aberta",
+  pending: "Pendente",
+  won: "Ganha",
+  lost: "Perdida",
+  void: "Anulada",
+  rejected: "Recusada",
 };
 
 function footballCandidatesFromMatch(m: MatchView): RawChallengeCandidate[] {
@@ -171,6 +188,11 @@ function multiSportCandidatesFromEvent(ev: MultiSportEvent): RawChallengeCandida
   const analysis = ev.analysis;
   if (!analysis) return [];
 
+  // Guardiões anti-armadilha: excluir eventos retidos ou com >=2 vetos ou fiabilidade insuficiente
+  if (analysis.precisionShield?.tier === "Retido") return [];
+  if ((analysis.precisionShield?.trapVetoes ?? 0) >= 2) return [];
+  if (analysis.reliabilityScore < 48) return [];
+
   const decorrelated = analysis.decorrelatedConsensus as
     | {
         weightedConsensusPct?: number;
@@ -257,10 +279,16 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
   const [loading, setLoading] = useState(false);
   const [candidates, setCandidates] = useState<RawChallengeCandidate[]>([]);
   const [poolInfo, setPoolInfo] = useState("");
+  const [blockedTraps, setBlockedTraps] = useState(0);
   const [legPreset, setLegPreset] = useState<LegPreset>("10plus");
   const [seed, setSeed] = useState(() => Date.now());
   const [msg, setMsg] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
+  const [settlementSources, setSettlementSources] = useState<ChallengeSettlementSources>({
+    matches: [],
+    multiSportEvents: [],
+    historicalResults: [],
+  });
 
   const persist = useCallback((next: ChallengeState) => {
     setState(next);
@@ -270,11 +298,31 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     }
   }, []);
 
+  const runSettlementWithSources = useCallback(
+    (sources: ChallengeSettlementSources) => {
+      if (typeof window === "undefined") return 0;
+      const report = autoSettleChallengeEntries(window.localStorage, sources);
+      if (report.settledCount > 0) {
+        setHistory(loadChallengeHistory(window.localStorage));
+        setState(report.state);
+        setMsg(
+          `Liquidação automática: ${report.settledCount} múltipla(s) (${report.won}G · ${report.lost}P${report.voidCount > 0 ? ` · ${report.voidCount}A` : ""}).`
+        );
+        window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+      }
+      return report.settledCount;
+    },
+    []
+  );
+
   const collectCandidates = useCallback(async () => {
     if (typeof window === "undefined") return [] as RawChallengeCandidate[];
     setLoading(true);
-    setPoolInfo("A recolher jogos e consensos ≥90%…");
+    setPoolInfo("A recolher jogos, filtrar armadilhas e liquidar pendentes…");
     const bestByMatchId = new Map<string, RawChallengeCandidate>();
+    const scoreMatches = new Map<string, ChallengeScoreSourceMatch>();
+    const scoreMultiSport = new Map<string, ChallengeScoreSourceMultiSport>();
+    let skippedByPrecision = 0;
 
     const upsertMatchCandidate = (c: RawChallengeCandidate) => {
       const prev = bestByMatchId.get(c.matchId);
@@ -297,32 +345,65 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       familyReliability = {};
     }
 
-    const scanDay = async (offset: number) => {
-      // 1) Futebol — mercados (1, 2, 1X, X2) com probabilidade/consenso ≥90%
+    const scanDay = async (offset: number, collectOnlyScores = false) => {
+      // 1) Futebol — mercados (1, 2, 1X, X2) com probabilidade/consenso ≥90% + escudo anti-armadilha
       try {
         const board = await loadBoard(offset, offset === dateOffset);
-        const matches: MatchView[] = (board?.matches ?? []).filter((m) => m.phase === "pre");
-
-        for (const m of matches) {
-          for (const c of footballCandidatesFromMatch(m)) upsertMatchCandidate(c);
+        const allBoardMatches: MatchView[] = board?.matches ?? [];
+        for (const m of allBoardMatches) {
+          scoreMatches.set(m.id, {
+            id: m.id,
+            home: m.home,
+            away: m.away,
+            kickoff: m.kickoff,
+            phase: m.phase,
+            homeScore: m.homeScore,
+            awayScore: m.awayScore,
+          });
         }
 
-        // 2) Refinar com consenso de agentes (quando ≥90%)
-        try {
+        if (!collectOnlyScores) {
+          const matches = allBoardMatches.filter((m) => m.phase === "pre");
           const contexts: Record<string, MatchAgentContext | null> = {};
-          const sample = matches.filter((m) => m.odds).slice(0, 20);
-          await Promise.all(
-            sample.map(async (m) => {
-              try {
-                contexts[m.id] = await loadMatchAgentContext(m.leagueId, m.id);
-              } catch {
-                contexts[m.id] = null;
-              }
-            })
-          );
+          const blockedMatchIds = new Set<string>();
+          const reportsByMatchId = new Map<string, ReturnType<typeof runAgentsForBoard>[number]>();
 
-          const reports = runAgentsForBoard(matches, contexts);
-          for (const r of reports) {
+          try {
+            const sample = matches.filter((m) => m.odds).slice(0, 20);
+            await Promise.all(
+              sample.map(async (m) => {
+                try {
+                  contexts[m.id] = await loadMatchAgentContext(m.leagueId, m.id);
+                } catch {
+                  contexts[m.id] = null;
+                }
+              })
+            );
+
+            const reports = runAgentsForBoard(matches, contexts);
+            for (const r of reports) {
+              reportsByMatchId.set(r.matchId, r);
+              const isPrecisionBlocked =
+                r.precisionMeta?.tier === "Bloqueado" ||
+                (r.precisionMeta?.trapVetoes ?? 0) >= 2 ||
+                r.reliabilityScore < 55;
+              if (isPrecisionBlocked) {
+                blockedMatchIds.add(r.matchId);
+                skippedByPrecision++;
+              }
+            }
+          } catch {
+            /* agentes opcionais */
+          }
+
+          for (const m of matches) {
+            if (blockedMatchIds.has(m.id)) continue;
+            for (const c of footballCandidatesFromMatch(m)) upsertMatchCandidate(c);
+          }
+
+          // Refinar com consenso de agentes (quando ≥90% e sem bloqueio anti-armadilha)
+          for (const r of reportsByMatchId.values()) {
+            if (blockedMatchIds.has(r.matchId)) continue;
             const m = matches.find((x) => x.id === r.matchId);
             if (!m?.odds) continue;
 
@@ -385,8 +466,6 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
               kickoff: m.kickoff,
             });
           }
-        } catch {
-          /* agentes opcionais */
         }
       } catch {
         /* board futebol */
@@ -399,7 +478,27 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
         });
         const events = msBoard?.events ?? [];
         for (const ev of events) {
-          for (const c of multiSportCandidatesFromEvent(ev)) upsertMatchCandidate(c);
+          scoreMultiSport.set(`${ev.sport}:${ev.id}`, {
+            id: String(ev.id),
+            sport: ev.sport,
+            home: ev.home,
+            away: ev.away,
+            start: ev.start,
+            phase: ev.phase,
+            homeScore: ev.homeScore,
+            awayScore: ev.awayScore,
+          });
+          if (!collectOnlyScores) {
+            if (
+              ev.phase === "pre" &&
+              ev.analysis &&
+              (ev.analysis.precisionShield?.tier === "Retido" ||
+                (ev.analysis.precisionShield?.trapVetoes ?? 0) >= 2)
+            ) {
+              skippedByPrecision++;
+            }
+            for (const c of multiSportCandidatesFromEvent(ev)) upsertMatchCandidate(c);
+          }
         }
       } catch {
         /* multi-sport opcional */
@@ -407,17 +506,46 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     };
 
     try {
+      const hasOpenEntries = loadChallengeHistory(window.localStorage).some(
+        (h) => h.status === "accepted"
+      );
+      if (hasOpenEntries) {
+        await scanDay(dateOffset - 1, true);
+      }
+
       const daysToScan = [dateOffset, dateOffset + 1, dateOffset + 2, dateOffset + 3];
       let scannedDays = 0;
       for (const offset of daysToScan) {
-        await scanDay(offset);
+        await scanDay(offset, false);
         scannedDays++;
         const currentCount = filterHighConsensus([...bestByMatchId.values()], MIN_CONSENSUS).length;
         if (currentCount >= 22) break;
       }
 
+      let historicalResults: ChallengeSettlementSources["historicalResults"] = [];
+      try {
+        historicalResults = loadHistoricalResults(window.localStorage).map((hr) => ({
+          home: hr.home,
+          away: hr.away,
+          kickoff: hr.kickoff,
+          homeGoals: hr.homeGoals,
+          awayGoals: hr.awayGoals,
+        }));
+      } catch {
+        historicalResults = [];
+      }
+
+      const nextSources: ChallengeSettlementSources = {
+        matches: [...scoreMatches.values()],
+        multiSportEvents: [...scoreMultiSport.values()],
+        historicalResults,
+      };
+      setSettlementSources(nextSources);
+      runSettlementWithSources(nextSources);
+
       const filtered = filterHighConsensus([...bestByMatchId.values()], MIN_CONSENSUS);
       setCandidates(filtered);
+      setBlockedTraps(skippedByPrecision);
       setPoolInfo(
         filtered.length >= MIN_CHALLENGE_LEGS
           ? `${filtered.length} elegíveis ≥${pctLabel(MIN_CONSENSUS)} (${scannedDays > 1 ? `${scannedDays} dias` : "dia atual"})`
@@ -431,7 +559,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     } finally {
       setLoading(false);
     }
-  }, [dateOffset]);
+  }, [dateOffset, runSettlementWithSources]);
 
   const generateProposal = useCallback(
     async (
@@ -562,6 +690,10 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
   };
 
   const proposal: ChallengeProposal | null = state.currentProposal;
+  const fairStats = useMemo(
+    () => (proposal ? evaluateProposalFairStats(proposal) : null),
+    [proposal]
+  );
   const progress = progressPct(state.bankUnits, state.target);
   const acceptedOpen = history.filter((h) => h.status === "accepted");
 
@@ -584,45 +716,57 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
   }, [candidates]);
 
   return (
-    <div className="page-stack challenge-1m">
-      <header className="panel" style={{ marginBottom: 16 }}>
-        <div
-          className="panel-head"
-          style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}
-        >
-          <Rocket size={22} />
+    <div className="stack-lg">
+      <header className="panel">
+        <div className="panel-head">
           <div>
-            <h2 style={{ margin: 0 }}>Desafio 1 → 1 milhão</h2>
-            <p className="muted" style={{ margin: "4px 0 0" }}>
-              Múltiplas com mínimo {MIN_CHALLENGE_LEGS}+ equipas · consenso ≥ {pctLabel(MIN_CONSENSUS)} · Kelly ou
-              all-in
+            <span className="eyebrow">
+              Escudo Anti-Armadilha · Múltiplas ≥{MIN_CHALLENGE_LEGS} equipas · Consenso ≥ {pctLabel(MIN_CONSENSUS)}
+            </span>
+            <h2>
+              <Rocket size={20} className="inline-icon" /> Desafio 1 → 1 milhão
+            </h2>
+            <p>
+              Combina apenas seleções independentes de futebol e multidesporto acima de {pctLabel(MIN_CONSENSUS)} com filtragem meta-quórum, Kelly calibrado e liquidação automática.
             </p>
           </div>
+          {acceptedOpen.length > 0 && (
+            <div className="toolbar-actions">
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => void collectCandidates()}
+                disabled={loading}
+              >
+                <ShieldCheck size={14} /> Liquidar autom.
+              </button>
+            </div>
+          )}
         </div>
 
-        <div className="kpi-grid" style={{ marginTop: 16 }}>
+        <div className="kpi-grid mt-md">
           <div className="kpi-card">
             <div className="kpi-head">
               <span>Banca</span>
               <Flame size={16} />
             </div>
-            <strong>{formatUnits(state.bankUnits)} u.</strong>
-            <small>Pico {formatUnits(state.peakUnits)}</small>
+            <strong className="mono-num">{formatUnits(state.bankUnits)} u.</strong>
+            <small className="mono-num">Pico {formatUnits(state.peakUnits)} u.</small>
           </div>
           <div className="kpi-card">
             <div className="kpi-head">
               <span>Progresso</span>
               <Target size={16} />
             </div>
-            <strong>{progress.toFixed(2)}%</strong>
-            <small>Meta {formatUnits(state.target)}</small>
+            <strong className="mono-num">{progress.toFixed(2)}%</strong>
+            <small className="mono-num">Meta {formatUnits(state.target)} u.</small>
           </div>
           <div className="kpi-card">
             <div className="kpi-head">
               <span>Passo</span>
               <Trophy size={16} />
             </div>
-            <strong>#{state.step}</strong>
+            <strong className="mono-num">#{state.step}</strong>
             <small>{state.active ? "Ativo" : "Inativo"}</small>
           </div>
           <div className="kpi-card">
@@ -630,57 +774,36 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
               <span>Pool ≥{pctLabel(MIN_CONSENSUS)}</span>
               <Shuffle size={16} />
             </div>
-            <strong>{loading ? "…" : candidates.length}</strong>
+            <strong className="mono-num">{loading ? "…" : candidates.length}</strong>
             <small>{poolInfo || "—"}</small>
           </div>
         </div>
 
-        <div
-          style={{
-            marginTop: 12,
-            height: 10,
-            borderRadius: 6,
-            background: "var(--border, #333)",
-            overflow: "hidden",
-          }}
-        >
-          <div
-            style={{
-              width: `${progress}%`,
-              height: "100%",
-              background:
-                progress >= 100 ? "#22c55e" : "linear-gradient(90deg,#f59e0b,#ef4444)",
-              transition: "width .4s ease",
-            }}
-          />
-        </div>
+        <progress
+          className="challenge-progress"
+          value={progress}
+          max={100}
+          aria-label="Progresso até 1 milhão"
+        />
 
-        <div
-          style={{
-            display: "flex",
-            gap: 8,
-            flexWrap: "wrap",
-            marginTop: 16,
-            alignItems: "center",
-          }}
-        >
+        <div className="challenge-controls">
           {!state.active ? (
-            <button type="button" className="btn primary" onClick={onStart} disabled={loading}>
-              <Rocket size={16} /> Iniciar desafio (1 u.)
+            <button type="button" className="primary-btn" onClick={onStart} disabled={loading}>
+              <Rocket size={15} /> Iniciar desafio (1 u.)
             </button>
           ) : (
             <>
               <button
                 type="button"
-                className="btn"
+                className="primary-btn"
                 onClick={() => void generateProposal(true)}
                 disabled={loading}
               >
-                <RefreshCw size={16} /> Regenerar proposta
+                <RefreshCw size={15} /> Regenerar proposta
               </button>
               <button
                 type="button"
-                className="btn"
+                className="secondary-btn"
                 onClick={() => void collectCandidates()}
                 disabled={loading}
               >
@@ -689,8 +812,8 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
             </>
           )}
 
-          <label className="btn" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            Equipas{" "}
+          <label className="challenge-select-wrap">
+            <span>Equipas</span>
             <select
               value={legPreset}
               onChange={(e) => {
@@ -700,7 +823,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
                   void generateProposal(true, nextPreset);
                 }
               }}
-              style={{ marginLeft: 4 }}
+              aria-label="Número de equipas na múltipla"
             >
               {(Object.entries(LEG_PRESET_BOUNDS) as Array<[LegPreset, { label: string }]>).map(
                 ([key, cfg]) => (
@@ -712,12 +835,12 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
             </select>
           </label>
 
-          <label className="btn" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            Modo{" "}
+          <label className="challenge-select-wrap">
+            <span>Modo</span>
             <select
               value={state.stakeMode}
               onChange={(e) => onModeChange(e.target.value as StakeMode)}
-              style={{ marginLeft: 4 }}
+              aria-label="Modo de stake"
             >
               <option value="kelly">Quarter Kelly</option>
               <option value="allin">All-in progressivo</option>
@@ -726,123 +849,141 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
 
           {confirmReset ? (
             <>
-              <button type="button" className="btn primary" onClick={onReset}>
+              <button type="button" className="danger-btn" onClick={onReset}>
                 Confirmar reinício
               </button>
-              <button type="button" className="btn ghost" onClick={() => setConfirmReset(false)}>
+              <button type="button" className="ghost-btn" onClick={() => setConfirmReset(false)}>
                 Cancelar
               </button>
             </>
           ) : (
-            <button type="button" className="btn ghost" onClick={() => setConfirmReset(true)}>
+            <button type="button" className="ghost-btn" onClick={() => setConfirmReset(true)}>
               Reiniciar
             </button>
           )}
         </div>
 
         {(msg || state.lastMessage) && (
-          <p className="muted" style={{ marginTop: 12 }}>
-            {msg || state.lastMessage}
-          </p>
+          <div className="notice-box mt-md" role="status">
+            <ShieldCheck size={16} />
+            <span>{msg || state.lastMessage}</span>
+          </div>
         )}
 
-        {Object.keys(bySport).length > 0 && (
-          <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>
-            Por desporto:{" "}
-            {Object.entries(bySport)
-              .map(([s, n]) => `${SPORT_LABEL[s] ?? s}: ${n}`)
-              .join(" · ")}
-          </p>
+        {(Object.keys(bySport).length > 0 || blockedTraps > 0) && (
+          <div className="challenge-meta-strip mono-num">
+            {Object.keys(bySport).length > 0 && (
+              <span>
+                Por desporto:{" "}
+                {Object.entries(bySport)
+                  .map(([s, n]) => `${SPORT_LABEL[s] ?? s}: ${n}`)
+                  .join(" · ")}
+              </span>
+            )}
+            {blockedTraps > 0 && (
+              <span>
+                · {blockedTraps} armadilha(s) bloqueada(s) pelos guardiões
+              </span>
+            )}
+          </div>
         )}
       </header>
 
       {loading && (
-        <section className="panel" style={{ marginBottom: 16 }}>
-          <p className="muted">A carregar jogos e calcular consensos…</p>
+        <section className="panel">
+          <p className="muted-inline">A carregar jogos, filtrar riscos e calcular consensos…</p>
         </section>
       )}
 
       {proposal && (
-        <section className="panel" style={{ marginBottom: 16 }}>
-          <div
-            className="panel-head"
-            style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}
-          >
-            <h3 style={{ margin: 0 }}>
-              Proposta {proposal.kind === "multipla" ? "múltipla" : "simples"}
-            </h3>
-            <span className="badge">{proposal.legs.length} equipas</span>
-            <span className="badge">{pctLabel(proposal.minConsensus)} mín.</span>
+        <section className="panel stack-md">
+          <div className="panel-head">
+            <div>
+              <span className="eyebrow">
+                {proposal.kind === "multipla" ? "Múltipla" : "Simples"} · {proposal.legs.length} equipas · Mínimo {pctLabel(proposal.minConsensus)}
+              </span>
+              <h3>Proposta ativa do desafio</h3>
+              <p>{proposal.rationale}</p>
+            </div>
+            {fairStats && (
+              <div className="challenge-meta-strip mono-num">
+                <span>Prob. conjunta {(fairStats.jointProbability * 100).toFixed(1)}%</span>
+                {fairStats.fairCombinedOdds !== null && (
+                  <span>· Odd justa @{fairStats.fairCombinedOdds.toFixed(2)}</span>
+                )}
+                {fairStats.expectedValue !== null && (
+                  <span className={fairStats.expectedValue >= 0 ? "text-positive" : "text-warning"}>
+                    · EV {fairStats.expectedValue >= 0 ? "+" : ""}
+                    {(fairStats.expectedValue * 100).toFixed(1)}%
+                  </span>
+                )}
+              </div>
+            )}
           </div>
-          <p className="muted">{proposal.rationale}</p>
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table" style={{ width: "100%" }}>
+
+          <div className="table-wrap">
+            <table>
               <thead>
                 <tr>
-                  <th>#</th>
+                  <th className="num-col">#</th>
                   <th>Desporto</th>
                   <th>Jogo</th>
                   <th>Seleção</th>
-                  <th>Odd</th>
-                  <th>Consenso</th>
+                  <th className="num-col">Odd</th>
+                  <th className="num-col">Consenso</th>
                 </tr>
               </thead>
               <tbody>
                 {proposal.legs.map((leg, idx) => (
                   <tr key={leg.id}>
-                    <td className="mono-num">{idx + 1}</td>
+                    <td className="mono-num num-col">{idx + 1}</td>
                     <td>{SPORT_LABEL[leg.sport] ?? leg.sport}</td>
                     <td>
-                      <div>{leg.match}</div>
-                      <small className="muted">{leg.league}</small>
+                      <strong>{leg.match}</strong>
+                      <small>{leg.league}</small>
                     </td>
                     <td>
                       <strong>{leg.selection}</strong>
-                      <small className="muted"> · {leg.market}</small>
+                      <small>{leg.market}</small>
                     </td>
-                    <td>{leg.odds.toFixed(2)}</td>
-                    <td>{pctLabel(leg.consensusPct)}</td>
+                    <td className="mono-num num-col">{leg.odds.toFixed(2)}</td>
+                    <td className="mono-num num-col">{pctLabel(leg.consensusPct)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <div
-            style={{
-              marginTop: 12,
-              display: "flex",
-              alignItems: "center",
-              gap: 16,
-              flexWrap: "wrap",
-            }}
-          >
-            <strong style={{ fontSize: 18 }}>
-              Odd combinada: {proposal.combinedOdds.toFixed(2)}
-            </strong>
-            {previewStake !== null && (
-              <span className="muted">
-                Stake sugerida: <strong>{formatUnits(previewStake)} u.</strong> (
-                {state.stakeMode}
-                {proposal.kellyQuarter != null
-                  ? ` · Kelly¼ ${(proposal.kellyQuarter * 100).toFixed(2)}%`
-                  : ""}
-                )
-              </span>
-            )}
+
+          <div className="challenge-proposal-summary">
+            <div className="challenge-proposal-nums mono-num">
+              <strong className="challenge-combined-odds">
+                Odd combinada: {proposal.combinedOdds.toFixed(2)}
+              </strong>
+              {previewStake !== null && (
+                <span className="muted-inline">
+                  Stake sugerida: <b>{formatUnits(previewStake)} u.</b> ({state.stakeMode}
+                  {proposal.kellyQuarter != null
+                    ? ` · Kelly¼ ${(proposal.kellyQuarter * 100).toFixed(2)}%`
+                    : ""}
+                  )
+                </span>
+              )}
+            </div>
+
             {state.active && (
-              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button type="button" className="btn primary" onClick={onAccept}>
-                  <Check size={16} /> Aceitar (entrar)
+              <div className="toolbar-actions">
+                <button type="button" className="primary-btn" onClick={onAccept}>
+                  <Check size={15} /> Aceitar (entrar)
                 </button>
-                <button type="button" className="btn danger" onClick={onReject}>
-                  <X size={16} /> Não aceito
+                <button type="button" className="danger-btn" onClick={onReject}>
+                  <X size={15} /> Não aceito
                 </button>
                 <button
                   type="button"
-                  className="btn"
+                  className="secondary-btn"
                   onClick={() => void generateProposal(true)}
                 >
-                  <Shuffle size={16} /> Outra
+                  <Shuffle size={15} /> Outra
                 </button>
               </div>
             )}
@@ -851,85 +992,98 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       )}
 
       {!proposal && state.active && !loading && (
-        <section className="panel" style={{ marginBottom: 16 }}>
-          <p>
+        <section className="panel">
+          <div className="empty-box">
             Sem proposta ativa. Usa <strong>Regenerar proposta</strong> ou{" "}
             <strong>Atualizar pool</strong>.
-          </p>
+          </div>
         </section>
       )}
 
       {acceptedOpen.length > 0 && (
-        <section className="panel" style={{ marginBottom: 16 }}>
-          <h3>Entradas abertas (liquidar o resultado)</h3>
-          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>
-            {acceptedOpen.map((e) => (
-              <li
-                key={e.id}
-                style={{
-                  borderBottom: "1px solid var(--border,#333)",
-                  padding: "12px 0",
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: 8,
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                }}
-              >
-                <div>
-                  <strong>
-                    {e.proposal.kind} @ {e.proposal.combinedOdds.toFixed(2)}
-                  </strong>
-                  <div className="muted" style={{ fontSize: 13 }}>
-                    {e.proposal.legs.map((l) => `${l.selection} (${l.match})`).join(" · ")}
+        <section className="panel stack-md">
+          <div className="panel-head">
+            <div>
+              <span className="eyebrow">Acompanhamento em tempo real</span>
+              <h3>Entradas abertas ({acceptedOpen.length})</h3>
+            </div>
+          </div>
+          <ul className="challenge-open-list">
+            {acceptedOpen.map((e) => {
+              const prog = summarizeOpenEntryProgress(e, settlementSources);
+              return (
+                <li key={e.id} className="challenge-open-item">
+                  <div className="challenge-open-main">
+                    <strong className="mono-num">
+                      {e.proposal.kind} ({e.proposal.legs.length} equipas) @ {e.proposal.combinedOdds.toFixed(2)}
+                      {" · "}
+                      <span className={prog.lost > 0 ? "text-danger" : prog.won > 0 ? "text-positive" : undefined}>
+                        {prog.won}/{e.proposal.legs.length} ganhas · {prog.pending} pendentes
+                        {prog.voidCount > 0 ? ` · ${prog.voidCount} anul.` : ""}
+                      </span>
+                    </strong>
+                    <div className="challenge-open-legs">
+                      {e.proposal.legs
+                        .map((l, idx) => {
+                          const st = prog.legStatuses[idx];
+                          const mark = st === "won" ? " [✓]" : st === "lost" ? " [✗]" : st === "void" ? " [—]" : "";
+                          return `${l.selection} (${l.match})${mark}`;
+                        })
+                        .join(" · ")}
+                    </div>
+                    <small className="challenge-open-meta mono-num">
+                      Stake {formatUnits(e.stakeUnits)} u. · {e.stakeMode ?? "—"} ·{" "}
+                      {new Date(e.decidedAt).toLocaleString("pt-PT")}
+                    </small>
                   </div>
-                  <small>
-                    Stake {formatUnits(e.stakeUnits)} u. · {e.stakeMode ?? "—"} ·{" "}
-                    {new Date(e.decidedAt).toLocaleString("pt-PT")}
-                  </small>
-                </div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  <button
-                    type="button"
-                    className="btn primary"
-                    onClick={() => onSettle(e.id, "won")}
-                  >
-                    Ganhou
-                  </button>
-                  <button
-                    type="button"
-                    className="btn danger"
-                    onClick={() => onSettle(e.id, "lost")}
-                  >
-                    Perdeu
-                  </button>
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    onClick={() => onSettle(e.id, "void")}
-                  >
-                    Anular
-                  </button>
-                </div>
-              </li>
-            ))}
+                  <div className="toolbar-actions">
+                    <button
+                      type="button"
+                      className="primary-btn"
+                      onClick={() => onSettle(e.id, "won")}
+                    >
+                      Ganhou
+                    </button>
+                    <button
+                      type="button"
+                      className="danger-btn"
+                      onClick={() => onSettle(e.id, "lost")}
+                    >
+                      Perdeu
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost-btn"
+                      onClick={() => onSettle(e.id, "void")}
+                    >
+                      Anular
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}
 
-      <section className="panel">
-        <h3>Histórico do desafio</h3>
+      <section className="panel stack-md">
+        <div className="panel-head">
+          <div>
+            <span className="eyebrow">Registo auditável</span>
+            <h3>Histórico do desafio</h3>
+          </div>
+        </div>
         {history.length === 0 ? (
-          <p className="muted">Ainda sem decisões.</p>
+          <div className="empty-box">Ainda sem decisões registadas no desafio.</div>
         ) : (
-          <div style={{ overflowX: "auto" }}>
-            <table className="data-table" style={{ width: "100%" }}>
+          <div className="table-wrap">
+            <table>
               <thead>
                 <tr>
                   <th>Quando</th>
                   <th>Tipo</th>
-                  <th>Odd</th>
-                  <th>Stake</th>
+                  <th className="num-col">Odd</th>
+                  <th className="num-col">Stake</th>
                   <th>Estado</th>
                   <th>Detalhe</th>
                 </tr>
@@ -940,11 +1094,19 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
                   .slice(0, 40)
                   .map((e) => (
                     <tr key={e.id}>
-                      <td>{new Date(e.decidedAt).toLocaleString("pt-PT")}</td>
-                      <td>{e.proposal.kind}</td>
-                      <td>{e.proposal.combinedOdds.toFixed(2)}</td>
-                      <td>{formatUnits(e.stakeUnits)}</td>
-                      <td>{e.status}</td>
+                      <td className="mono-num">
+                        {new Date(e.decidedAt).toLocaleString("pt-PT")}
+                      </td>
+                      <td>
+                        {e.proposal.kind} ({e.proposal.legs.length})
+                      </td>
+                      <td className="mono-num num-col">{e.proposal.combinedOdds.toFixed(2)}</td>
+                      <td className="mono-num num-col">{formatUnits(e.stakeUnits)}</td>
+                      <td>
+                        <span className={`challenge-status-text is-${e.status}`}>
+                          {ENTRY_STATUS_LABEL[e.status]}
+                        </span>
+                      </td>
                       <td>
                         <small>{e.proposal.legs.map((l) => l.selection).join(" + ")}</small>
                       </td>

@@ -818,12 +818,34 @@ export default function MatchXRayModal({
                 <span>Integridade {liveReport.reliabilityBreakdown.integrityScore}/15</span>
               </div>
 
-              {liveReport.supervisor.cautions.length > 0 && (
-                <div className="subpanel-box">
-                  <h4>Alertas & Cautelas em Direto</h4>
-                  <p className="muted-inline">{liveReport.supervisor.cautions.join(" · ")}</p>
-                </div>
-              )}
+              {(() => {
+                const liveTrapVetoes = liveReport.votes.filter(
+                  (v) =>
+                    v.id.startsWith("auto-live-") &&
+                    v.status === "executed" &&
+                    v.vote === "neutro" &&
+                    v.confidence <= 0.44
+                );
+                if (liveReport.supervisor.cautions.length === 0 && liveTrapVetoes.length === 0) {
+                  return null;
+                }
+                return (
+                  <div className="subpanel-box">
+                    <h4>
+                      Alertas & Cautelas em Direto
+                      {liveTrapVetoes.length > 0 ? ` · ${liveTrapVetoes.length} veto(s) anti-armadilha` : ""}
+                    </h4>
+                    {liveReport.supervisor.cautions.length > 0 && (
+                      <p className="muted-inline">{liveReport.supervisor.cautions.join(" · ")}</p>
+                    )}
+                    {liveTrapVetoes.length > 0 && (
+                      <p className="text-warning mt-xs">
+                        Escudo anti-armadilha: {liveTrapVetoes.map((v) => v.reason).join(" · ")}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               {liveReport.liveStudy && (
                 <div className="subpanel-box">
@@ -985,6 +1007,37 @@ export default function MatchXRayModal({
                   {agentReport.trustDiagnostics.protectiveAdjustments.length > 0 && (
                     <p className="muted-inline mt-xs">
                       Proteções aplicadas: {agentReport.trustDiagnostics.protectiveAdjustments.join(" · ")}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {agentReport.precisionMeta && (
+                <div className="subpanel-box">
+                  <div className="clean-card-head">
+                    <h4>
+                      Escudo Meta-Quórum ·{" "}
+                      <span
+                        className={
+                          agentReport.precisionMeta.tier === "Bloqueado"
+                            ? "text-danger"
+                            : agentReport.precisionMeta.tier === "Máxima Precisão"
+                              ? "text-positive"
+                              : "text-info"
+                        }
+                      >
+                        {agentReport.precisionMeta.tier}
+                      </span>
+                    </h4>
+                    <span className="muted-inline mono-num">
+                      {agentReport.precisionMeta.agreeingFamilies}/{agentReport.precisionMeta.totalFamiliesWithVote} famílias ·{" "}
+                      {agentReport.precisionMeta.trapVetoes} veto(s)
+                    </span>
+                  </div>
+                  <p className="muted-inline">{agentReport.precisionMeta.summary}</p>
+                  {agentReport.precisionMeta.vetoReasons.length > 0 && (
+                    <p className="text-warning mt-xs">
+                      Alertas anti-armadilha: {agentReport.precisionMeta.vetoReasons.join(" · ")}
                     </p>
                   )}
                 </div>

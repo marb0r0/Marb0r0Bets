@@ -37,12 +37,21 @@ export type ParlayEvaluation = {
 };
 
 function extractSideKey(pick: SlipPick): "1" | "X" | "2" | null {
-  const head = pick.market.trim().charAt(0).toUpperCase();
-  if (head === "1" || head === "X" || head === "2") return head;
+  const headToken = pick.market.trim().split(/[\s·]+/)[0]?.toUpperCase() ?? "";
+  if (headToken === "1" || headToken === "X" || headToken === "2") return headToken;
   if (pick.id.endsWith(":1")) return "1";
   if (pick.id.endsWith(":X")) return "X";
   if (pick.id.endsWith(":2")) return "2";
   return null;
+}
+
+function extractMarketNameCandidate(pick: SlipPick): string {
+  const raw = pick.market.trim();
+  const sepIdx = raw.indexOf("·");
+  const head = (sepIdx >= 0 ? raw.slice(0, sepIdx) : raw).trim();
+  if (head) return head;
+  const parts = pick.id.split(":");
+  return parts[parts.length - 1] ?? "";
 }
 
 export function evaluateParlaySlip(
@@ -64,6 +73,12 @@ export function evaluateParlaySlip(
   const legs: ResolvedSlipLeg[] = picks.map((pick) => {
     const m = matchById.get(pick.matchId);
     const side = extractSideKey(pick);
+    const marketName = extractMarketNameCandidate(pick);
+    const matchedMarket = m?.markets?.find(
+      (mk) =>
+        mk.name.toLowerCase() === marketName.toLowerCase() ||
+        mk.name.toLowerCase() === pick.market.trim().toLowerCase()
+    );
     let prob: number | null = null;
     let fairOdds: number | null = null;
 
@@ -78,6 +93,29 @@ export function evaluateParlaySlip(
         const fairP =
           side === "1" ? fairMarket.home : side === "X" ? fairMarket.draw : fairMarket.away;
         if (fairP > 0.01 && fairP < 0.99) fairOdds = +(1 / fairP).toFixed(2);
+      }
+    } else if (
+      m &&
+      matchedMarket &&
+      Number.isFinite(matchedMarket.probability) &&
+      matchedMarket.probability > 0.01 &&
+      matchedMarket.probability < 0.99
+    ) {
+      prob = matchedMarket.probability;
+      const fairMarket = m.consensus?.fairMarket;
+      if (fairMarket) {
+        const upper = matchedMarket.name.toUpperCase();
+        const fairDc =
+          upper === "1X"
+            ? fairMarket.home + fairMarket.draw
+            : upper === "X2"
+              ? fairMarket.draw + fairMarket.away
+              : upper === "12"
+                ? fairMarket.home + fairMarket.away
+                : null;
+        if (fairDc !== null && fairDc > 0.01 && fairDc < 0.99) {
+          fairOdds = +(1 / fairDc).toFixed(2);
+        }
       }
     } else if (
       typeof pick.probability === "number" &&

@@ -586,3 +586,244 @@ export function progressPct(bank: number, target = CHALLENGE_TARGET): number {
   if (target <= 0) return 0;
   return Math.min(100, Math.max(0, (bank / target) * 100));
 }
+
+export type ProposalFairStats = {
+  jointProbability: number;
+  fairCombinedOdds: number | null;
+  expectedValue: number | null;
+  edgePp: number | null;
+};
+
+export function evaluateProposalFairStats(proposal: ChallengeProposal): ProposalFairStats {
+  const jointProbability = jointProbabilityFromLegs(proposal.legs);
+  if (!(jointProbability > 0) || !(proposal.combinedOdds > 1)) {
+    return { jointProbability, fairCombinedOdds: null, expectedValue: null, edgePp: null };
+  }
+  const fairCombinedOdds = Number((1 / Math.max(0.0001, jointProbability)).toFixed(2));
+  const expectedValue = jointProbability * proposal.combinedOdds - 1;
+  const edgePp = (jointProbability - 1 / proposal.combinedOdds) * 100;
+  return { jointProbability, fairCombinedOdds, expectedValue, edgePp };
+}
+
+export type ChallengeScoreSourceMatch = {
+  id: string;
+  home: string;
+  away: string;
+  kickoff: string;
+  phase: "pre" | "in" | "post";
+  homeScore: number | null;
+  awayScore: number | null;
+};
+
+export type ChallengeScoreSourceMultiSport = {
+  id: string;
+  sport: string;
+  home: string;
+  away: string;
+  start: string;
+  phase: "pre" | "in" | "post";
+  homeScore: string | null;
+  awayScore: string | null;
+};
+
+export type ChallengeScoreSourceHistorical = {
+  home: string;
+  away: string;
+  kickoff: string;
+  homeGoals: number;
+  awayGoals: number;
+};
+
+export type ChallengeSettlementSources = {
+  matches?: ChallengeScoreSourceMatch[];
+  multiSportEvents?: ChallengeScoreSourceMultiSport[];
+  historicalResults?: ChallengeScoreSourceHistorical[];
+};
+
+export type ChallengeLegStatus = "pending" | "won" | "lost" | "void";
+
+function normChallengeTeam(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function evaluateFootballScoreForMarket(
+  market: string,
+  homeGoals: number,
+  awayGoals: number
+): ChallengeLegStatus {
+  const clean = market.trim();
+  const total = homeGoals + awayGoals;
+  const bothScored = homeGoals > 0 && awayGoals > 0;
+  const upper = clean.toUpperCase();
+
+  if (upper === "1") return homeGoals > awayGoals ? "won" : "lost";
+  if (upper === "2") return awayGoals > homeGoals ? "won" : "lost";
+  if (upper === "X") return homeGoals === awayGoals ? "won" : "lost";
+  if (upper === "1X") return homeGoals >= awayGoals ? "won" : "lost";
+  if (upper === "X2") return awayGoals >= homeGoals ? "won" : "lost";
+  if (upper === "12") return homeGoals !== awayGoals ? "won" : "lost";
+
+  const ouMatch = clean.match(/^(Over|Under)\s+(\d+(?:[.,]\d+)?)/i);
+  if (ouMatch) {
+    const line = Number(ouMatch[2].replace(",", "."));
+    if (Number.isFinite(line)) {
+      if (ouMatch[1].toLowerCase() === "over") return total > line ? "won" : total === line ? "void" : "lost";
+      return total < line ? "won" : total === line ? "void" : "lost";
+    }
+  }
+  if (/BTTS\s*[—-]\s*Sim/i.test(clean)) return bothScored ? "won" : "lost";
+  if (/BTTS\s*[—-]\s*N[ãa]o/i.test(clean)) return !bothScored ? "won" : "lost";
+  if (/^Casa\s*\+1\b/i.test(clean)) return homeGoals >= awayGoals ? "won" : "lost";
+  if (/^Fora\s*\+1\b/i.test(clean)) return awayGoals >= homeGoals ? "won" : "lost";
+  if (/^Casa over 0[.,]5$/i.test(clean)) return homeGoals >= 1 ? "won" : "lost";
+  if (/^Fora over 0[.,]5$/i.test(clean)) return awayGoals >= 1 ? "won" : "lost";
+  if (/^Casa sem sofrer$/i.test(clean)) return awayGoals === 0 ? "won" : "lost";
+  if (/^Fora sem sofrer$/i.test(clean)) return homeGoals === 0 ? "won" : "lost";
+  return "pending";
+}
+
+export function resolveChallengeLegOutcome(
+  leg: ChallengeLeg,
+  sources: ChallengeSettlementSources
+): ChallengeLegStatus {
+  if (leg.sport === "football") {
+    const m = sources.matches?.find((item) => item.id === leg.matchId);
+    if (m && m.phase === "post" && m.homeScore !== null && m.awayScore !== null) {
+      return evaluateFootballScoreForMarket(leg.market, m.homeScore, m.awayScore);
+    }
+    if (sources.historicalResults?.length) {
+      const teams = extractTeams(leg.match).map(normChallengeTeam);
+      const legKick = leg.kickoff ? Date.parse(leg.kickoff) : NaN;
+      if (teams.length >= 2) {
+        const matchHist = sources.historicalResults.find((hr) => {
+          const hNorm = normChallengeTeam(hr.home);
+          const aNorm = normChallengeTeam(hr.away);
+          if (hNorm !== teams[0] || aNorm !== teams[1]) return false;
+          if (Number.isFinite(legKick)) {
+            const hrKick = Date.parse(hr.kickoff);
+            if (Number.isFinite(hrKick) && Math.abs(hrKick - legKick) > 18 * 3600_000) {
+              return false;
+            }
+          }
+          return true;
+        });
+        if (matchHist) {
+          return evaluateFootballScoreForMarket(leg.market, matchHist.homeGoals, matchHist.awayGoals);
+        }
+      }
+    }
+    return "pending";
+  }
+
+  const ev = sources.multiSportEvents?.find(
+    (item) => String(item.id) === leg.matchId && item.sport === leg.sport
+  );
+  if (!ev || ev.phase !== "post" || ev.homeScore === null || ev.awayScore === null) {
+    return "pending";
+  }
+  const h = Number(ev.homeScore);
+  const a = Number(ev.awayScore);
+  if (!Number.isFinite(h) || !Number.isFinite(a)) return "pending";
+  if (h === a) return "void";
+
+  const isHomeSide =
+    leg.id.endsWith(":home") ||
+    normChallengeTeam(leg.selection) === normChallengeTeam(ev.home);
+  const isAwaySide =
+    leg.id.endsWith(":away") ||
+    normChallengeTeam(leg.selection) === normChallengeTeam(ev.away);
+
+  if (isHomeSide && !isAwaySide) return h > a ? "won" : "lost";
+  if (isAwaySide && !isHomeSide) return a > h ? "won" : "lost";
+  return "pending";
+}
+
+export type ChallengeOpenEntryProgress = {
+  won: number;
+  lost: number;
+  voidCount: number;
+  pending: number;
+  legStatuses: ChallengeLegStatus[];
+};
+
+export function summarizeOpenEntryProgress(
+  entry: ChallengeEntry,
+  sources: ChallengeSettlementSources
+): ChallengeOpenEntryProgress {
+  const legStatuses = entry.proposal.legs.map((leg) => resolveChallengeLegOutcome(leg, sources));
+  let won = 0;
+  let lost = 0;
+  let voidCount = 0;
+  let pending = 0;
+  for (const s of legStatuses) {
+    if (s === "won") won++;
+    else if (s === "lost") lost++;
+    else if (s === "void") voidCount++;
+    else pending++;
+  }
+  return { won, lost, voidCount, pending, legStatuses };
+}
+
+export function autoSettleChallengeEntries(
+  storage: SimpleStorage,
+  sources: ChallengeSettlementSources
+): { state: ChallengeState; settledCount: number; won: number; lost: number; voidCount: number } {
+  const history = loadChallengeHistory(storage);
+  let state = loadChallengeState(storage);
+  let settledCount = 0;
+  let won = 0;
+  let lost = 0;
+  let voidCount = 0;
+
+  for (const entry of history) {
+    if (entry.status !== "accepted") continue;
+    const prog = summarizeOpenEntryProgress(entry, sources);
+
+    if (prog.lost > 0) {
+      state = settleChallengeEntry(storage, entry.id, "lost");
+      settledCount++;
+      lost++;
+      continue;
+    }
+
+    if (prog.pending === 0 && entry.proposal.legs.length > 0) {
+      if (prog.won === 0) {
+        state = settleChallengeEntry(storage, entry.id, "void");
+        settledCount++;
+        voidCount++;
+      } else {
+        if (prog.voidCount > 0) {
+          // Adjust combinedOdds for void legs before payout settlement
+          const effectiveOdds = clampOdds(
+            entry.proposal.legs.reduce(
+              (acc, leg, idx) => (prog.legStatuses[idx] === "won" ? acc * leg.odds : acc),
+              1
+            )
+          );
+          if (effectiveOdds > 1) {
+            const latestHist = loadChallengeHistory(storage).map((e) =>
+              e.id === entry.id
+                ? {
+                    ...e,
+                    proposal: { ...e.proposal, combinedOdds: effectiveOdds },
+                  }
+                : e
+            );
+            saveChallengeHistory(storage, latestHist);
+          }
+        }
+        state = settleChallengeEntry(storage, entry.id, "won");
+        settledCount++;
+        won++;
+      }
+    }
+  }
+
+  return { state, settledCount, won, lost, voidCount };
+}
+

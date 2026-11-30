@@ -113,11 +113,11 @@ test("buildPhaseOperationalBoard accounts for all 120 specialists across 8 phase
   assert.equal(board.liveBriefs.length,1);
   assert.equal(board.liveBriefs[0].phaseId,"first-half");
   assert.ok(board.liveBriefs[0].forecast.liveFactors?.some((f)=>f.includes("Expulsão fora")));
-  assert.ok(board.liveBriefs[0].liveReport.votes.length===32);
+  assert.ok(board.liveBriefs[0].liveReport.votes.length===60);
   assert.ok(board.activeSpecialists>0&&board.activeSpecialists<=120);
 });
 
-test("61-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
+test("105-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
   const strongContext={
     eventId:"1",leagueId:"por.1",fetchedAt:"2099-01-01T12:00:00Z",
     standings:{homeRank:1,homePoints:52,homePlayed:20,homeDiff:"+32",awayRank:15,awayPoints:14,awayPlayed:20,awayDiff:"-21"},
@@ -127,7 +127,7 @@ test("61-agent consensus detects >75% agreement even without odds and rejects sp
     seasonStats:{homeGoals:"45",homeConceded:"10",awayGoals:"12",awayConceded:"35"}
   };
   const strongNoOdds=runMatchAgents(withMarketConsensus({...base,odds:null}),strongContext);
-  assert.equal(strongNoOdds.agentConsensus.totalAgents,61);
+  assert.equal(strongNoOdds.agentConsensus.totalAgents,105);
   assert.equal(strongNoOdds.agentConsensus.meetsThreshold75,true);
   assert.ok(strongNoOdds.agentConsensus.consensusPct>75);
   assert.equal(strongNoOdds.agentConsensus.topOutcome,"1");
@@ -227,7 +227,7 @@ test("runLiveMatchAgents enforces VAR freeze / desync vetoes and allows mature l
     status:"available",
     updatedAt:"2025-01-01T16:05:00Z",
   });
-  assert.equal(good.votes.length,32);
+  assert.equal(good.votes.length,60);
   assert.equal(good.supervisor.decision,"acompanhar");
   assert.ok(good.reliabilityScore>=72);
   assert.ok(good.fairLiveMarkets.some((m)=>m.name==="Mais 0,5 golos restantes"));
@@ -686,7 +686,7 @@ test("preMatchStudy evaluates all open markets including ESPN Over/Under +EV and
     seasonStats: null,
   };
   const report = runMatchAgents(richMatch, ctx);
-  assert.equal(report.agentConsensus.totalAgents, 61);
+  assert.equal(report.agentConsensus.totalAgents, 105);
   assert.ok(report.agentConsensus.votes.some((v) => v.id === "goals-totals-master"));
   assert.ok(report.agentConsensus.votes.some((v) => v.id === "btts-clean-sheet"));
   assert.ok(report.agentConsensus.votes.some((v) => v.id === "handicap-dnb-specialist"));
@@ -769,3 +769,145 @@ test("operational valueBets and recommendation stay synchronized with post-refin
   assert.ok(report.market.fairHome !== null && report.market.fairDraw !== null && report.market.fairAway !== null);
   assert.ok(Math.abs(report.market.fairHome + report.market.fairDraw + report.market.fairAway - 1) < 1e-3);
 });
+
+test("eliminates basic agent errors: no coinflip X hallucinations on balanced high-xG games and no live 0-3 comeback votes", () => {
+  const shootout = withMarketConsensus({
+    ...base,
+    id: "shootout-bal",
+    homeXg: 2.1,
+    awayXg: 2.0,
+    formHome: "WWLDW",
+    formAway: "WLWDW",
+    modelRaw: { home: 0.40, draw: 0.22, away: 0.38 },
+    odds: { home: 2.45, draw: 3.7, away: 2.65 },
+    markets: [
+      { name: "1", probability: 0.40, group: "Resultado" },
+      { name: "X", probability: 0.22, group: "Resultado" },
+      { name: "2", probability: 0.38, group: "Resultado" },
+    ],
+  });
+  const shootoutCtx = {
+    eventId: "shootout-bal",
+    leagueId: "por.1",
+    fetchedAt: "2099-01-01T12:00:00Z",
+    standings: { homeRank: 5, homePoints: 30, homePlayed: 18, homeDiff: "+4", awayRank: 5, awayPoints: 30, awayPlayed: 18, awayDiff: "+4" },
+    lastFive: { homeGames: 5, homeGoalsFor: 8, homeGoalsAgainst: 7, awayGames: 5, awayGoalsFor: 8, awayGoalsAgainst: 7 },
+    lineMovement: {
+      provider: "DraftKings",
+      openHomeOdds: 2.45,
+      closeHomeOdds: 2.45,
+      openDrawOdds: 3.7,
+      closeDrawOdds: 3.7,
+      openAwayOdds: 2.65,
+      closeAwayOdds: 2.65,
+      overUnderLine: 2.5,
+      overOdds: 1.62,
+      underOdds: 2.25,
+      spreadLine: "0",
+    },
+    availability: null,
+    seasonStats: null,
+  };
+  const preReport = runMatchAgents(shootout, shootoutCtx);
+  for (const agentId of [
+    "weighted-form",
+    "xg-diff",
+    "standings",
+    "coherence-entropy",
+    "auto-poisson-share",
+    "auto-xpts-alignment",
+    "auto-spread-alignment",
+    "auto-dixon-coles-lowscore",
+    "auto-skellam-win-margin",
+    "auto-no-coinflip-guard",
+    "auto-entropy-precision-gate",
+  ]) {
+    const vote = preReport.agentConsensus.votes.find((v) => v.id === agentId);
+    assert.ok(vote, `missing vote ${agentId}`);
+    assert.notEqual(vote.vote, "X", `${agentId} must not vote X on balanced low-draw shootout`);
+  }
+
+  // Live 0-3 blowout at 72' where trailing home team spams garbage-time shots/corners
+  const blowoutLive: any = {
+    ...base,
+    id: "live-blowout",
+    phase: "in",
+    detail: "72'",
+    homeScore: 0,
+    awayScore: 3,
+    kickoff: "2025-01-01T15:00:00Z",
+    modelRaw: { home: 0.58, draw: 0.24, away: 0.18 },
+  };
+  const blowoutReport = runLiveMatchAgents(blowoutLive, {
+    statistics: [
+      { name: "Expected Goals", home: "1.9", away: "1.6", category: "Golos esperados (xG)" },
+      { name: "Shots on Target", home: "8", away: "4", category: "Remates" },
+      { name: "Corner Kicks", home: "10", away: "2", category: "Cantos" },
+      { name: "Possession", home: "66%", away: "34%", category: "Posse de bola" },
+    ],
+    timeline: [],
+    lineups: { home: null, away: null },
+    status: "available",
+    updatedAt: "2025-01-01T16:12:00Z",
+  });
+  for (const id of [
+    "live-prior",
+    "live-pressure",
+    "auto-live-box-pressure",
+    "auto-live-projected-margin",
+    "auto-live-danger-ratio",
+    "auto-live-territory-lock",
+    "auto-live-keeper-workload",
+    "auto-live-anti-trap-comeback-veto",
+  ]) {
+    const v = blowoutReport.votes.find((item) => item.id === id);
+    assert.ok(v, `missing live vote ${id}`);
+    assert.notEqual(v.vote, "1", `${id} must not vote for 0-3 trailing comeback at 72'`);
+  }
+});
+
+test("recalculatePreMatchFromLineup applies low-block penalty and avoids double-counting injuries when XI confirmed", async () => {
+  const { recalculatePreMatchFromLineup } = await import("./evolution-agents.ts");
+  const mkStarters = (defs: number, fwds: number) => [
+    { id: "gk", name: "GK", jersey: "1", position: "GK", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+    ...Array.from({ length: defs }, (_, i) => ({ id: `d${i}`, name: `D${i}`, jersey: String(i + 2), position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 })),
+    ...Array.from({ length: 10 - defs - fwds }, (_, i) => ({ id: `m${i}`, name: `M${i}`, jersey: String(i + 6), position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 })),
+    ...Array.from({ length: fwds }, (_, i) => ({ id: `f${i}`, name: `F${i}`, jersey: String(i + 9), position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 })),
+  ];
+  const ctxWithInjuries: any = {
+    eventId: "1",
+    leagueId: "por.1",
+    fetchedAt: "2099-01-01T17:00:00Z",
+    standings: null,
+    lastFive: null,
+    lineMovement: null,
+    availability: { homeRosterCount: 20, awayRosterCount: 20, homeInjuries: 4, awayInjuries: 0, injuryNames: [] },
+    seasonStats: null,
+  };
+  const lowBlockDetail: any = {
+    status: "available",
+    updatedAt: "2099-01-01T17:15:00Z",
+    statistics: [],
+    timeline: [],
+    lineups: {
+      home: { team: "Casa", formation: "5-3-2", starters: mkStarters(5, 2), substitutes: [] },
+      away: { team: "Fora", formation: "4-3-3", starters: mkStarters(4, 3), substitutes: [] },
+    },
+  };
+  const balancedDetail: any = {
+    ...lowBlockDetail,
+    lineups: {
+      home: { team: "Casa", formation: "4-3-3", starters: mkStarters(4, 3), substitutes: [] },
+      away: { team: "Fora", formation: "4-3-3", starters: mkStarters(4, 3), substitutes: [] },
+    },
+  };
+  const resLowBlock = recalculatePreMatchFromLineup(base as any, lowBlockDetail, ctxWithInjuries);
+  const resBalanced = recalculatePreMatchFromLineup(base as any, balancedDetail, ctxWithInjuries);
+  assert.equal(resLowBlock.status, "executed");
+  assert.equal(resBalanced.status, "executed");
+  // Low-block 5-defender + 2-attacker lowers xG more than 4-3-3, while confirmed XI only applies attenuated injury penalty (-0.02 instead of -0.06)
+  assert.ok(resLowBlock.adjustedHomeXg < resBalanced.adjustedHomeXg);
+  assert.ok(resBalanced.adjustedHomeXg >= base.homeXg * 0.975);
+});
+
+

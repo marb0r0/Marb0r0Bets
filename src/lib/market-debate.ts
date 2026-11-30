@@ -1,5 +1,6 @@
 import type { MatchView, MarketProbability } from "./football.ts";
 import type { MatchAgentContext } from "./agent-engine.ts";
+import { shinFairProbabilities } from "./evolution-agents.ts";
 
 export type AgentStance = "agressivo" | "neutro" | "positivo";
 export type AgentVote = "aprovar" | "observar" | "rejeitar";
@@ -125,7 +126,7 @@ function marketEvidence(
   if (key) {
     const prices = match.odds;
     if (!prices) return { odds: null, fair: null, edge: null, ev: null, overround: null };
-    const values = [prices.home, prices.draw, prices.away];
+    const values: [number, number, number] = [prices.home, prices.draw, prices.away];
     if (
       values.some(
         (value) => typeof value !== "number" || !Number.isFinite(value) || value <= 1
@@ -139,8 +140,8 @@ function marketEvidence(
     if (!Number.isFinite(overround) || overround < 1 || overround > 1.18) {
       return { odds, fair: null, edge: null, ev: null, overround };
     }
-    const fair =
-      implied[({ home: 0, draw: 1, away: 2 } as const)[key]] / overround;
+    const shin = shinFairProbabilities(values);
+    const fair = ({ home: shin.home, draw: shin.draw, away: shin.away } as const)[key];
     return {
       odds,
       fair,
@@ -197,6 +198,21 @@ function debateMarket(
     ev >= MINIMUM_EXPECTED_VALUE;
   const kelly = validValue ? quarterKelly(market.probability, odds!) : 0;
 
+  const lm = context?.lineMovement;
+  const opposingSteam = (() => {
+    if (!lm || !odds) return false;
+    const open =
+      market.name === "1"
+        ? lm.openHomeOdds
+        : market.name === "X"
+          ? lm.openDrawOdds
+          : market.name === "2"
+            ? lm.openAwayOdds
+            : null;
+    if (!open || open <= 1.01) return false;
+    return (open - odds) / open <= -0.055;
+  })();
+
   const agents = STANCES.map((profile) => {
     const threshold = Math.max(0.01, judgeThreshold + profile.offset);
     let vote: AgentVote = "observar";
@@ -207,7 +223,8 @@ function debateMarket(
       ev === null ||
       ev < MINIMUM_EXPECTED_VALUE ||
       edge === null ||
-      edge < MINIMUM_EDGE
+      edge < MINIMUM_EDGE ||
+      (profile.stance === "neutro" && opposingSteam)
     ) {
       vote = "rejeitar";
     } else if (market.probability >= threshold) {
@@ -220,6 +237,8 @@ function debateMarket(
         ? `Sem cotação 1X2 completa e verificável (${formContrast}).`
         : fair === null
           ? "Margem das odds anómala ou incompleta; probabilidade justa indisponível."
+          : profile.stance === "neutro" && opposingSteam
+            ? "Steam contrário significativo (≥5,5%) contra esta seleção — neutro veta."
           : odds <= MINIMUM_ODDS
             ? `Odd ${odds.toFixed(2)} não ultrapassa estritamente ${MINIMUM_ODDS.toFixed(2)}.`
             : edge === null || edge < MINIMUM_EDGE
@@ -295,6 +314,9 @@ function debateMarket(
   } else if (edge === null || edge < MINIMUM_EDGE) {
     judgeDecision = "valor insuficiente";
     judgeReason = `Vantagem face à probabilidade de mercado sem margem inferior a ${pct(MINIMUM_EDGE)}.`;
+  } else if (opposingSteam) {
+    judgeDecision = "valor insuficiente";
+    judgeReason = "Fluxo de mercado contrário (steam ≥5,5% contra a odd): possível informação omitida.";
   } else if (!consensus) {
     judgeDecision = "sem consenso";
     judgeReason = `${approvals}/3 agentes aprovam; o juiz exige pelo menos dois votos favoráveis, incluindo o neutro.`;
@@ -348,7 +370,8 @@ export function runMarketDebate(
     match.phase === "pre" &&
     Number.isFinite(Date.parse(match.kickoff)) &&
     Date.parse(match.kickoff) > Date.now() &&
-    (formEligible || historyEligible) &&
+    historyEligible &&
+    (formEligible || match.historicalMatches >= 12) &&
     distributionValid;
   const markets = (match.markets ?? []).filter(
     (m) =>

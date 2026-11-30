@@ -1753,6 +1753,7 @@ export default function App() {
             mobileNavOpen ||
             page === "Equipas e ligas" ||
             page === "Outras modalidades" ||
+            page === "1 a 1 milhão" ||
             page === "As minhas apostas"
               ? "mobile-nav-btn active"
               : "mobile-nav-btn"

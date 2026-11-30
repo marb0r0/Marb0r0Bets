@@ -166,6 +166,9 @@ test("enriches evaluateMultiSportEvent with standings, summary, 6-agent council,
  assert.ok(analysis.preMatchStudy);
  assert.ok(analysis.preMatchStudy.projectedTotal!==null&&analysis.preMatchStudy.projectedTotal>215);
  assert.ok(analysis.preMatchStudy.topOpportunities.length>=1);
+ assert.ok(analysis.precisionShield);
+ assert.ok(["Máxima Precisão","Alta Precisão","Padrão","Retido"].includes(analysis.precisionShield.tier));
+ assert.ok(analysis.precisionShield.agreeingFamilies>=1);
  assert.ok(analysis.agentCouncil?.some(a=>a.id==="ms-line-injuries"&&a.status==="executed"&&a.reason.includes("Baixas 0–1")));
 });
 

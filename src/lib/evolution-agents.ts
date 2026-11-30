@@ -577,15 +577,29 @@ export function recalculatePreMatchFromLineup(
       /^(F|FW|ST|CF|LW|RW|AM|ATT)/i.test(p.position)
     ).length;
   };
+  const defenseRatio = (starters: typeof homeStarters) => {
+    if (!starters.length) return 4;
+    return starters.filter((p) =>
+      /^(D|DF|CB|LB|RB|WB|DEF)/i.test(p.position)
+    ).length;
+  };
   const hAtk = attackRatio(homeStarters);
   const aAtk = attackRatio(awayStarters);
+  const hDef = defenseRatio(homeStarters);
+  const aDef = defenseRatio(awayStarters);
 
   const injH = context?.availability?.homeInjuries ?? 0;
   const injA = context?.availability?.awayInjuries ?? 0;
 
-  // Slightly higher attacking density shifts xG (~2.5% per net attacker vs baseline 3) and injuries dampen (-2% per player out)
-  const hFactor = clamp(1 + (hAtk - 3) * 0.025 - injH * 0.015, 0.85, 1.15);
-  const aFactor = clamp(1 + (aAtk - 3) * 0.025 - injA * 0.015, 0.85, 1.15);
+  // When official 11 starters are confirmed, missing starters are already reflected in starter density;
+  // only apply mild residual bench/depth dampening (-0.5% per player) vs -1.5% when unconfirmed.
+  const hInjWeight = homeStarters.length >= 11 ? 0.005 : 0.015;
+  const aInjWeight = awayStarters.length >= 11 ? 0.005 : 0.015;
+  const hBlockPenalty = hDef >= 5 ? -0.025 : 0;
+  const aBlockPenalty = aDef >= 5 ? -0.025 : 0;
+
+  const hFactor = clamp(1 + (hAtk - 3) * 0.025 + hBlockPenalty - injH * hInjWeight, 0.85, 1.15);
+  const aFactor = clamp(1 + (aAtk - 3) * 0.025 + aBlockPenalty - injA * aInjWeight, 0.85, 1.15);
 
   const adjustedHomeXg = Number((match.homeXg * hFactor).toFixed(3));
   const adjustedAwayXg = Number((match.awayXg * aFactor).toFixed(3));

@@ -372,23 +372,30 @@ export function supervisorTvdVeto(input: {
     return { decision: "observar", reasons: ["Sem mercado justo."], tvd: null };
   }
   const tvd = totalVariation(normalizeTriple(input.model), normalizeTriple(input.market));
-  if (tvd >= 0.22 && input.historicalMatches < 20) {
-    reasons.push(`TVD ${(tvd * 100).toFixed(1)}% com amostra <20 — abster.`);
+  if (tvd >= 0.26) {
+    reasons.push(`TVD crítica ${(tvd * 100).toFixed(1)}% (≥26 p.p.) — risco severo de informação omitida; abster.`);
     return { decision: "abster", reasons, tvd };
   }
-  if (tvd >= 0.18 && input.historicalMatches < 12) {
-    reasons.push(`TVD alta + amostra curta — abster.`);
+  if (tvd >= 0.22 && input.historicalMatches < 30) {
+    reasons.push(`TVD ${(tvd * 100).toFixed(1)}% com amostra <30 — abster.`);
+    return { decision: "abster", reasons, tvd };
+  }
+  if (tvd >= 0.16 && input.historicalMatches < 25) {
+    reasons.push(`TVD alta (${(tvd * 100).toFixed(1)}%) com amostra <25 — abster.`);
     return { decision: "abster", reasons, tvd };
   }
   if (input.steamAgainst) {
     reasons.push("Steam contra a seleção — observar.");
     return { decision: "observar", reasons, tvd };
   }
-  if (input.consensusPct !== null && input.consensusPct < 0.5) {
-    reasons.push("Consenso <50% — observar.");
+  if (input.consensusPct !== null && input.consensusPct < 0.58) {
+    reasons.push(`Consenso ${(input.consensusPct * 100).toFixed(0)}% (<58%) — observar.`);
     return { decision: "observar", reasons, tvd };
   }
-  if (tvd >= 0.15) reasons.push(`TVD ${(tvd * 100).toFixed(1)}% — cautela.`);
+  if (tvd >= 0.15) {
+    reasons.push(`TVD ${(tvd * 100).toFixed(1)}% — cautela reforçada; manter em observação.`);
+    return { decision: "observar", reasons, tvd };
+  }
   return { decision: "acompanhar", reasons, tvd };
 }
 

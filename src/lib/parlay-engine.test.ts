@@ -111,4 +111,57 @@ describe("evaluateParlaySlip", () => {
     assert.equal(res.parlayEv, null);
     assert.equal(res.suggestedEuro, 0);
   });
+
+  it("resolves multi-market selections (1X, Over 1,5) from MatchView.markets without requiring explicit probability", () => {
+    const m = fakeMatch({
+      id: "m-multi",
+      consensus: {
+        home: 0.64,
+        draw: 0.22,
+        away: 0.14,
+        fairMarket: { home: 0.6, draw: 0.23, away: 0.17 },
+        overround: 1.04,
+        modelWeight: 0.45,
+        marketAgreement: 0.9,
+        topOutcome: "1",
+        topSelection: "Benfica",
+        topProbability: 0.64,
+        sameFavorite: true,
+        highConfluence: true,
+      },
+      markets: [
+        { name: "1X", probability: 0.86, group: "Dupla hipótese" },
+        { name: "Over 1,5", probability: 0.82, group: "Total de golos" },
+      ],
+    });
+
+    const picks: SlipPick[] = [
+      {
+        id: "m-multi:1X",
+        matchId: "m-multi",
+        match: "Benfica vs Braga",
+        league: "Primeira Liga",
+        market: "1X · Benfica ou Empate",
+        selection: "Benfica ou Empate",
+        odds: 1.25,
+      },
+      {
+        id: "m-multi:o15",
+        matchId: "m-multi",
+        match: "Benfica vs Braga",
+        league: "Primeira Liga",
+        market: "Over 1,5",
+        selection: "Mais de 1,5 golos",
+        odds: 1.32,
+      },
+    ];
+
+    const res = evaluateParlaySlip(picks, [m], { bankroll: 1000 });
+    assert.equal(res.allProbabilitiesKnown, true);
+    assert.equal(res.legs[0].probability, 0.86);
+    assert.ok(res.legs[0].fairOdds !== null && Math.abs(res.legs[0].fairOdds - 1 / 0.83) < 0.05);
+    assert.equal(res.legs[1].probability, 0.82);
+    assert.ok(res.parlayEv !== null);
+  });
 });
+

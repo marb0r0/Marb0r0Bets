@@ -351,12 +351,14 @@ export function calculateLiveForecast(
   const awayReds=Math.max(redStats?.away??0,redAwayEvents,redAwayLineup);
 
   // Bayesian shrinkage toward prior (1.0) weighted by elapsed sample maturity
+  const earlyMinuteMargin = minute < 25 ? (25 - minute) * 0.016 : 0;
+  const earlyBound = minute < 25 ? 0.28 + (minute / 25) * 0.40 : 0.68;
   const bayesianPace=(value:number,base:number,maxWeight:number,smoothingDenominator:number)=>{
     const expectedSoFar=Math.max(0.12,base*elapsed);
     const rawRatio=Math.max(0.45,Math.min(1.85,value/expectedSoFar));
-    const sampleWeight=Math.min(maxWeight,elapsed/(elapsed+smoothingDenominator));
+    const sampleWeight=Math.min(maxWeight,elapsed/(elapsed+smoothingDenominator+earlyMinuteMargin));
     const shrunk=(1-sampleWeight)*1.0+sampleWeight*rawRatio;
-    return Math.max(0.58,Math.min(1.68,shrunk));
+    return Math.max(Math.max(0.58,1-earlyBound*0.62),Math.min(1+earlyBound,shrunk));
   };
 
   let homeMultiplier=observed?bayesianPace(observed.home,match.homeXg,0.84,0.24):1;
@@ -463,16 +465,24 @@ export function calculateLiveForecast(
     liveFactors.push(`Risco 2.º amarelo fora (${awayBookedActive})`);
   }
 
-  // #24 Game-state adjustment after 65' (trailing pushes, comfortable 3+ goal lead slows tempo)
+  // #24 Game-state adjustment after 65' (1-goal chase pushes harder than 2-goal deficit; 3+ goal lead slows tempo)
   if(minute>=65&&minute<90){
-    if(goalDiff===-1||goalDiff===-2){
-      homeMultiplier*=1.10;
+    if(goalDiff===-1){
+      homeMultiplier*=1.09;
       awayMultiplier*=0.96;
       liveFactors.push("Estado jogo: Casa a pressionar");
-    }else if(goalDiff===1||goalDiff===2){
-      awayMultiplier*=1.10;
+    }else if(goalDiff===-2){
+      homeMultiplier*=1.04;
+      awayMultiplier*=0.95;
+      liveFactors.push("Estado jogo: Casa a tentar reduzir");
+    }else if(goalDiff===1){
+      awayMultiplier*=1.09;
       homeMultiplier*=0.96;
       liveFactors.push("Estado jogo: Fora a pressionar");
+    }else if(goalDiff===2){
+      awayMultiplier*=1.04;
+      homeMultiplier*=0.95;
+      liveFactors.push("Estado jogo: Fora a tentar reduzir");
     }else if(Math.abs(goalDiff)>=3&&minute>=72){
       homeMultiplier*=0.91;
       awayMultiplier*=0.91;
@@ -737,8 +747,8 @@ function formStrength(form:string):number {
   const points=formPoints(valid);
   if(points===null)return 1;
   // Shrink pure W/D/L streak signal conservatively since ESPN form lacks goal/opponent strength
-  const reliability=(valid.length/(valid.length+6))*0.45;
-  return Math.min(1.32,Math.max(.68,1+((points-1.5)/1.5)*reliability));
+  const reliability=(valid.length/(valid.length+8))*0.34;
+  return Math.min(1.26,Math.max(.74,1+((points-1.5)/1.5)*reliability));
 }
 /** Estimate relative scoring intensity from recent W/D/L form and an explicit home advantage.
  * This is not an attack/defence rating: ESPN form contains no goals-for/goals-against data.
@@ -749,7 +759,7 @@ export function estimateExpectedGoals(formHome:string,formAway:string,totalXg=2.
   const homeStrength=formStrength(formHome),awayStrength=formStrength(formAway);
   const relativeStrength=(homeStrength/awayStrength)*homeAdvantage;
   const rawShare=relativeStrength/(1+relativeStrength);
-  const homeShare=Math.min(.72,Math.max(.28,rawShare));
+  const homeShare=Math.min(.66,Math.max(.34,rawShare));
   return {homeXg:+(totalXg*homeShare).toFixed(3),awayXg:+(totalXg*(1-homeShare)).toFixed(3),homeStrength,awayStrength,homeShare};
 }
 function modelFor(formHome:string,formAway:string){
@@ -758,8 +768,26 @@ function modelFor(formHome:string,formAway:string){
   const matrix=scoreMatrix(homeXg,awayXg),result=summarize(matrix);
   return {homeXg,awayXg,markets:calculateMarketProbabilities(matrix),modelRaw:{home:result.home,draw:result.draw,away:result.away},model:{...result}};
 }
+function shinDeVigTriple(iH:number,iD:number,iA:number):[number,number,number] {
+  const S=iH+iD+iA;
+  const invs=[iH,iD,iA];
+  if(S<=1.0001)return [iH/S,iD/S,iA/S];
+  const shinForZ=(z:number)=>invs.map(b=>{
+    const rad=Math.max(0,z*z+4*(1-z)*((b*b)/S));
+    return Math.max(1e-6,(Math.sqrt(rad)-z)/(2*(1-z)));
+  });
+  let lo=0,hi=0.35;
+  for(let iter=0;iter<32;iter++){
+    const mid=(lo+hi)*0.5;
+    const sum=shinForZ(mid).reduce((s,v)=>s+v,0);
+    if(sum>1)lo=mid; else hi=mid;
+  }
+  const probs=shinForZ((lo+hi)*0.5);
+  const tot=probs.reduce((s,v)=>s+v,0)||1;
+  return [probs[0]/tot,probs[1]/tot,probs[2]/tot];
+}
 /**
- * Combines independent model probabilities with vig-free market implied probabilities
+ * Combines independent model probabilities with Shin vig-free market implied probabilities
  * using a logarithmic opinion pool weighted by statistical evidence depth.
  * Strictly read-only: never alters `modelRaw`, `model`, or `markets` so `+EV` edge detection remains pure.
  */
@@ -781,9 +809,7 @@ export function computeMarketConsensus(
   const iA = 1 / odds.away;
   const overround = iH + iD + iA;
   if (!Number.isFinite(overround) || overround < 1 || overround > 1.18) return null;
-  const fH = iH / overround;
-  const fD = iD / overround;
-  const fA = iA / overround;
+  const [fH, fD, fA] = shinDeVigTriple(iH, iD, iA);
 
   const tvd = 0.5 * (Math.abs(mH - fH) + Math.abs(mD - fD) + Math.abs(mA - fA));
   const baseModelWeight = match.modelSource === "historical-strength"

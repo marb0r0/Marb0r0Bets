@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Board, MatchView } from "../lib/football";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
+import type { PrecisionMetaConsensus } from "../lib/autonomous-agents";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
 import { refineEngineConsensusPct } from "../lib/agent-quality";
@@ -22,7 +23,7 @@ type Props = {
   onInspectMatch?: (matchId: string) => void;
 };
 
-/** Wrapper: family-weighted consensusMap (0–1) + calibration + lineAlerts + agentContexts → DecisionScanner */
+/** Wrapper: family-weighted consensusMap (0–1) + precisionMeta + calibration + lineAlerts + agentContexts → DecisionScanner */
 export default function DecisionScannerConnected({
   matches,
   records,
@@ -65,13 +66,17 @@ export default function DecisionScannerConnected({
     [familyReliability]
   );
 
-  const consensusMap = useMemo(() => {
+  const { consensusMap, precisionMetaMap } = useMemo(() => {
     const reports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot, {
       familyWeights,
       learningState: agentLearningState,
     });
     const map: Record<string, number> = {};
+    const precision: Record<string, PrecisionMetaConsensus> = {};
     for (const r of reports) {
+      if (r.precisionMeta) {
+        precision[r.matchId] = r.precisionMeta;
+      }
       const votes = r.agentConsensus?.votes ?? [];
       if (votes.length >= 3) {
         const refined = refineEngineConsensusPct(votes, familyReliability);
@@ -85,7 +90,7 @@ export default function DecisionScannerConnected({
         map[r.matchId] = pct > 1 ? pct / 100 : pct;
       }
     }
-    return map;
+    return { consensusMap: map, precisionMetaMap: precision };
   }, [matches, agentContexts, calibrationSnapshot, familyReliability, familyWeights, agentLearningState]);
 
   const lineAlerts = useMemo(() => {
@@ -114,6 +119,7 @@ export default function DecisionScannerConnected({
       records={records}
       board={board}
       consensusMap={consensusMap}
+      precisionMetaByMatch={precisionMetaMap}
       lineAlerts={lineAlerts}
       agentContexts={agentContexts}
       agentLearningState={agentLearningState}

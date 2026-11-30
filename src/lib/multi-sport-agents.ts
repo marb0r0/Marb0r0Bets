@@ -23,7 +23,7 @@ export type MultiSportAgentSpec = {
   description: string;
 };
 
-/** 30-agent canonical inventory: 6 core family heads + 24 conditional autonomous specialists. */
+/** 58-agent canonical inventory: 6 core family heads + 52 conditional autonomous specialists. */
 export const MULTI_SPORT_AGENT_SPECS: MultiSportAgentSpec[] = [
   // 6 Core Family Anchors (preserved in analysis.agentCouncil)
   { id: "ms-strength", name: "Rating Estrutural (Log5 & Diferencial)", family: "Força estrutural", kind: "core", description: "Combina Log5 oficial com diferencial de pontos/golos ajustado." },
@@ -33,42 +33,70 @@ export const MULTI_SPORT_AGENT_SPECS: MultiSportAgentSpec[] = [
   { id: "ms-line-injuries", name: "Predictor ESPN, Linha & Baixas", family: "Contexto avançado", kind: "core", description: "Integra BPI/FPI, boletim clínico e movimento de abertura→fecho." },
   { id: "ms-live-clutch", name: "Leitura Tática & Parciais", family: "Ritmo live & risco", kind: "core", description: "Recalibra probabilidade ao vivo com marcador, parciais e tempo." },
 
-  // 24 Specialized Autonomous Agents across 6 independent families
-  // 1. Força estrutural (+4)
+  // 52 Specialized Autonomous Agents across 6 independent families
+  // 1. Força estrutural (+9)
   { id: "ms-pythagorean", name: "Expectativa Pitagórica da Modalidade", family: "Força estrutural", kind: "specialized", description: "Aplica expoente Pitagórico específico (NBA 13.9, NHL 2.15, MLB 1.83, NFL 2.37)." },
   { id: "ms-home-court", name: "Fator Casa / Pista Específico", family: "Força estrutural", kind: "specialized", description: "Quantifica vantagem de anfitrião ajustada à variância da modalidade." },
   { id: "ms-margin-power", name: "Potência de Margem Esperada", family: "Força estrutural", kind: "specialized", description: "Mede separação líquida esperada de pontos/golos por posse ou jogo." },
   { id: "ms-sample-reliability", name: "Robustez de Amostra (Jogos)", family: "Força estrutural", kind: "specialized", description: "Audita estabilidade estatística do registo V-D consoante jogos disputados." },
+  { id: "ms-log5-pure-gap", name: "Assimetria Pura Log5 V-D", family: "Força estrutural", kind: "specialized", description: "Calcula vantagem intrínseca Log5 pura entre taxas de vitória oficiais." },
+  { id: "ms-offense-efficiency-rank", name: "Poder Ofensivo Relativo (Média Marcada)", family: "Força estrutural", kind: "specialized", description: "Compara produção ofensiva média ajustada à escala da liga." },
+  { id: "ms-defense-suppression-rank", name: "Contenção Defensiva Relativa (Média Sofrida)", family: "Força estrutural", kind: "specialized", description: "Mede capacidade de limitar pontos/golos adversários por jogo." },
+  { id: "ms-net-rating-consistency", name: "Consistência de Rating Líquido", family: "Força estrutural", kind: "specialized", description: "Cruza Log5 e Pitagórico para validar solidez estrutural sem desvios." },
+  { id: "ms-venue-variance-dampener", name: "Amortecedor de Variância da Modalidade", family: "Força estrutural", kind: "specialized", description: "Filtra favoritismos frágeis em modalidades de alta variância (NHL/MLB)." },
 
-  // 2. Forma e contexto (+4)
+  // 2. Forma e contexto (+9)
   { id: "ms-streak-momentum", name: "Inércia de Série (Vitórias/Derrotas)", family: "Forma e contexto", kind: "specialized", description: "Deteta assimetria de sequências recentes (ex. W5 vs L3)." },
   { id: "ms-seed-gap", name: "Assimetria de Ranking / Seed Oficial", family: "Forma e contexto", kind: "specialized", description: "Avalia fosso competitivo entre classificações de conferência ou ranking." },
   { id: "ms-offense-defense-fit", name: "Encaixe Ataque Casa vs Defesa Fora", family: "Forma e contexto", kind: "specialized", description: "Cruza média ofensiva própria contra média defensiva consentida pelo rival." },
   { id: "ms-upset-resistance", name: "Resistência a Zebra & Solidez", family: "Forma e contexto", kind: "specialized", description: "Mede consistência de favoritos claros para evitar desvios em ligas voláteis." },
+  { id: "ms-recent-streak-slope", name: "Gradiente de Sequência vs Época", family: "Forma e contexto", kind: "specialized", description: "Compara inércia imediata contra tendência global da época." },
+  { id: "ms-rank-tier-separation", name: "Separação de Patamar Competitivo", family: "Forma e contexto", kind: "specialized", description: "Isola confrontos topo-vs-fundo com separação dupla (rank + %V)." },
+  { id: "ms-differential-per-game-fit", name: "Saldo Líquido por Jogo (Net PPG)", family: "Forma e contexto", kind: "specialized", description: "Quantifica diferença de saldo médio por encontro entre os dois contendores." },
+  { id: "ms-clutch-record-resilience", name: "Solidez de Favorito sob Pressão", family: "Forma e contexto", kind: "specialized", description: "Audita se o lado dominante mantém aproveitamento sólido (>60%)." },
+  { id: "ms-matchup-style-polarity", name: "Polaridade Ataque Forte vs Defesa Frágil", family: "Forma e contexto", kind: "specialized", description: "Deteta desequilíbrios táticos onde um ataque eficiente enfrenta defesa permissiva." },
 
-  // 3. Mercados e preços (+4)
+  // 3. Mercados e preços (+9)
   { id: "ms-vig-audit", name: "Auditoria de Margem (Overround)", family: "Mercados e preços", kind: "specialized", description: "Verifica eficiência de preço do operador antes de qualquer sinal de valor." },
   { id: "ms-ml-steam", name: "Steam Moneyline (Abertura → Fecho)", family: "Mercados e preços", kind: "specialized", description: "Rastreia fluxo de capital inteligente entre abertura e fecho sem margem." },
   { id: "ms-spread-cover-fit", name: "Cobertura de Handicap vs Margem", family: "Mercados e preços", kind: "specialized", description: "Testa probabilidade logística de cobrir a linha de spread publicada." },
   { id: "ms-value-edge-radar", name: "Radar de Assimetria (Modelo vs Justa)", family: "Mercados e preços", kind: "specialized", description: "Deteta desvio relevante entre probabilidade composta e linha de mercado." },
+  { id: "ms-power-devig-alignment", name: "Convergência Power-Devig vs Modelo", family: "Mercados e preços", kind: "specialized", description: "Exige concordância direcional entre preço justo sem margem e modelo." },
+  { id: "ms-spread-implied-margin", name: "Margem Implícita da Linha de Handicap", family: "Mercados e preços", kind: "specialized", description: "Traduz a linha de spread oficial em favoritismo líquido esperado." },
+  { id: "ms-ev-after-vig-filter", name: "Filtro Líquido de EV Pós-Margem", family: "Mercados e preços", kind: "specialized", description: "Valida se o valor esperado líquido compensa a comissão do operador." },
+  { id: "ms-steam-spread-convergence", name: "Convergência Steam Moneyline × Handicap", family: "Mercados e preços", kind: "specialized", description: "Confirma movimento simultâneo a favor do mesmo lado nos dois mercados." },
+  { id: "ms-favorite-price-efficiency", name: "Eficiência de Preço em Favoritos Claros", family: "Mercados e preços", kind: "specialized", description: "Evita cotações demasiado comprimidas ou sobrevalorizadas sem margem." },
 
-  // 4. Modelo de totais (+4)
+  // 4. Modelo de totais (+8)
   { id: "ms-pace-projection", name: "Projeção de Ritmo Total", family: "Modelo de totais", kind: "specialized", description: "Estima pontuação total combinada e desvio-padrão da modalidade." },
   { id: "ms-totals-steam", name: "Steam na Linha de Totais (O/U)", family: "Modelo de totais", kind: "specialized", description: "Monitoriza deslocação da linha Mais/Menos face à abertura." },
   { id: "ms-team-totals-split", name: "Cisão Ofensiva (Totais por Equipa)", family: "Modelo de totais", kind: "specialized", description: "Decompõe projeção individual Casa vs Fora para medir domínio." },
   { id: "ms-period-scoring", name: "Dinâmica de Parciais / Sets Markov", family: "Modelo de totais", kind: "specialized", description: "Analisa cadência por quartos/períodos ou cadeia Markov de sets no ténis." },
+  { id: "ms-pace-variance-ratio", name: "Rácio Ritmo × Dispersão de Pontuação", family: "Modelo de totais", kind: "specialized", description: "Avalia estabilidade do ritmo combinado para proteger favoritos contra caos." },
+  { id: "ms-defensive-under-anchor", name: "Âncora Defensiva de Baixa Pontuação", family: "Modelo de totais", kind: "specialized", description: "Em jogos de ritmo lento/Under, favorece o bloco mais sólido." },
+  { id: "ms-scoring-balance-skew", name: "Assimetria dos Totais Implícitos (O/U × ML)", family: "Modelo de totais", kind: "specialized", description: "Cruza cotações totais implícitas com o diferencial esperado de vitória." },
+  { id: "ms-first-half-trend", name: "Arranque Inicial dos Primeiros Parciais", family: "Modelo de totais", kind: "specialized", description: "Mede vantagem acumulada logo nos primeiros quartos/innings/sets." },
 
-  // 5. Contexto avançado (+4)
+  // 5. Contexto avançado (+8)
   { id: "ms-espn-predictor", name: "Alinhamento Predictor (BPI / FPI)", family: "Contexto avançado", kind: "specialized", description: "Valida convergência entre modelo próprio e projeção oficial ESPN." },
   { id: "ms-injury-impact", name: "Severidade Clínica Ponderada", family: "Contexto avançado", kind: "specialized", description: "Pondera ausências confirmadas vs jogadores questionáveis ou dia a dia." },
   { id: "ms-season-series", name: "Histórico de Confronto na Época", family: "Contexto avançado", kind: "specialized", description: "Incorpora vantagem psicológica e encaixe da série sazonal." },
   { id: "ms-telemetry-eff", name: "Eficiência Boxscore / Telemetria", family: "Contexto avançado", kind: "specialized", description: "Compara FG%, Triplos, Ressaltos, Perdas, Remates ou Jardas." },
+  { id: "ms-predictor-market-spread", name: "Delta Predictor ESPN vs Mercado Justo", family: "Contexto avançado", kind: "specialized", description: "Deteta alinhamento limpo entre BPI/FPI e odds sem margem." },
+  { id: "ms-clinical-lineup-delta", name: "Vantagem Clínica Líquida (Sem Baixas)", family: "Contexto avançado", kind: "specialized", description: "Confirma estabilidade de rotação quando um lado sofre baixas mínimas." },
+  { id: "ms-boxscore-turnover-control", name: "Controlo de Posse & Erros Boxscore", family: "Contexto avançado", kind: "specialized", description: "Avalia proteção de posse, perdas de bola e disciplina técnica." },
+  { id: "ms-boxscore-shooting-efficiency", name: "Eficácia de Lançamento / Finalização", family: "Contexto avançado", kind: "specialized", description: "Compara eficácia de campo, remates à baliza ou conversão ofensiva." },
 
-  // 6. Ritmo live & risco (+4)
+  // 6. Ritmo live & risco (+9)
   { id: "ms-live-momentum", name: "Inércia do Parcial Recente", family: "Ritmo live & risco", kind: "specialized", description: "Mede aceleração de marcador no último quarto/período face ao início." },
   { id: "ms-live-boxscore-edge", name: "Domínio Estatístico ao Vivo", family: "Ritmo live & risco", kind: "specialized", description: "Deteta superioridade real em lançamentos, remates ou posse eficiente." },
   { id: "ms-live-late-physics", name: "Física de Reta Final", family: "Ritmo live & risco", kind: "specialized", description: "Modela baliza aberta (NHL), faltas táticas (NBA) e tie-breaks (Ténis)." },
   { id: "ms-kelly-risk-guard", name: "Controlo de Variância & Gate Qualidade", family: "Ritmo live & risco", kind: "specialized", description: "Aplica gate por modalidade, risco de cauda e disciplina fracional Kelly." },
+  { id: "ms-live-score-cushion-lock", name: "Proteção de Vantagem Segura ao Vivo", family: "Ritmo live & risco", kind: "specialized", description: "Consolida liderança quando a vantagem já supera a variância típica." },
+  { id: "ms-live-clock-pressure", name: "Pressão do Relógio & Parciais Finais", family: "Ritmo live & risco", kind: "specialized", description: "Avalia resistência do líder na segunda metade do encontro." },
+  { id: "ms-live-comeback-trap-guard", name: "Veto Anti-Armadilha de Reviravolta", family: "Ritmo live & risco", kind: "specialized", description: "Bloqueia sinais de recuperação estatisticamente improváveis em desvantagem ampla." },
+  { id: "ms-calibration-maturity-audit", name: "Auditoria de Maturidade & Limiar de Edge", family: "Ritmo live & risco", kind: "specialized", description: "Verifica se amostra + edge + consenso superam o patamar anti-erro." },
+  { id: "ms-multi-family-quorum-guard", name: "Guardião de Quórum Inter-Famílias", family: "Ritmo live & risco", kind: "specialized", description: "Exige concordância em ≥ 3 famílias distintas antes de reforçar convicção." },
 ];
 
 const clamp = (v: number, lo: number, hi: number): number =>
@@ -335,7 +363,7 @@ export function evaluateSpecializedMultiSportAgents(
     );
   } else {
     const bonusPct = event.sport === "basketball" || event.sport === "american-football" ? 3.5 : 2.8;
-    const baseSide = modelProbHome !== null && modelProbHome < 0.43 ? "neutro" : "home";
+    const baseSide = modelProbHome !== null && modelProbHome < 0.48 ? "neutro" : "home";
     votes.push(
       makeExec(
         "ms-home-court",
@@ -343,7 +371,9 @@ export function evaluateSpecializedMultiSportAgents(
         "Força estrutural",
         baseSide,
         baseSide === "home" ? 0.56 : 0.5,
-        `Fator anfitrião aplicado (+${bonusPct.toFixed(1)}% estrutural) para ${event.home}.`
+        baseSide === "home"
+          ? `Fator anfitrião aplicado (+${bonusPct.toFixed(1)}% estrutural) para ${event.home}.`
+          : `Fator anfitrião (+${bonusPct.toFixed(1)}%) insuficiente para inverter favoritismo visitante.`
       )
     );
   }
@@ -375,16 +405,14 @@ export function evaluateSpecializedMultiSportAgents(
 
   if (hasRecords) {
     const minG = Math.min(hGames, aGames);
-    const favSide = modelProbHome !== null ? (modelProbHome >= 0.55 ? "home" : modelProbHome <= 0.45 ? "away" : "neutro") : "neutro";
-    const v = minG >= 14 ? favSide : "neutro";
     votes.push(
       makeExec(
         "ms-sample-reliability",
         "Robustez de Amostra (Jogos)",
         "Força estrutural",
-        v,
-        minG >= 20 ? 0.68 : minG >= 12 ? 0.58 : 0.48,
-        `Amostra oficial: ${hGames}j Casa vs ${aGames}j Fora (${minG >= 18 ? "amostra sólida" : "amostra intermédia"}).`
+        "neutro",
+        minG >= 20 ? 0.52 : minG >= 12 ? 0.48 : 0.4,
+        `Amostra oficial: ${hGames}j Casa vs ${aGames}j Fora (${minG >= 18 ? "amostra sólida — sem penalização" : "amostra intermédia — cautela"}).`
       )
     );
   } else {
@@ -517,20 +545,14 @@ export function evaluateSpecializedMultiSportAgents(
   if (hasOdds && event.odds?.overround) {
     const vigPct = (event.odds.overround - 1) * 100;
     const healthy = vigPct <= 6.2;
-    const fav =
-      healthy && fairHomeVal !== null && fairHomeVal >= 0.57
-        ? "home"
-        : healthy && fairAwayVal !== null && fairAwayVal >= 0.57
-          ? "away"
-          : "neutro";
     votes.push(
       makeExec(
         "ms-vig-audit",
         "Auditoria de Margem (Overround)",
         "Mercados e preços",
-        fav,
-        healthy ? 0.61 : 0.45,
-        `Margem implícita da casa: +${vigPct.toFixed(1)}% (${healthy ? "liquidez saudável" : "margem elevada"}).`
+        "neutro",
+        healthy ? 0.52 : 0.4,
+        `Margem implícita da casa: +${vigPct.toFixed(1)}% (${healthy ? "liquidez saudável" : "margem elevada — exige edge superior"}).`
       )
     );
   } else {
@@ -842,6 +864,27 @@ export function evaluateSpecializedMultiSportAgents(
   }
 
   // ── 6. Ritmo live & risco (+4) ────────────────────────────────────────────
+  const liveScoreH = event.homeScore !== null ? Number(event.homeScore) : NaN;
+  const liveScoreA = event.awayScore !== null ? Number(event.awayScore) : NaN;
+  const liveScoreGap =
+    Number.isFinite(liveScoreH) && Number.isFinite(liveScoreA) ? liveScoreH - liveScoreA : null;
+  const blowoutLimit =
+    event.sport === "basketball" || event.sport === "american-football"
+      ? 18
+      : event.sport === "handball"
+        ? 7
+        : event.sport === "hockey" || event.sport === "futsal"
+          ? 3
+          : event.sport === "baseball"
+            ? 5
+            : 99;
+  const gateMultiSportLiveSide = (side: "home" | "away" | "neutro"): "home" | "away" | "neutro" => {
+    if (side === "neutro" || liveScoreGap === null) return side;
+    if (side === "home" && liveScoreGap <= -blowoutLimit) return "neutro";
+    if (side === "away" && liveScoreGap >= blowoutLimit) return "neutro";
+    return side;
+  };
+
   if (event.phase === "in" && event.linescores && event.linescores.home.length >= 2) {
     const hArr = event.linescores.home.map((x) => Number(x)).filter(Number.isFinite);
     const aArr = event.linescores.away.map((x) => Number(x)).filter(Number.isFinite);
@@ -849,7 +892,8 @@ export function evaluateSpecializedMultiSportAgents(
     const lastDelta = n >= 1 ? hArr[n - 1] - aArr[n - 1] : 0;
     const prevDelta = n >= 2 ? hArr[n - 2] - aArr[n - 2] : 0;
     const accel = lastDelta - prevDelta;
-    const v = lastDelta >= 3 || accel >= 4 ? "home" : lastDelta <= -3 || accel <= -4 ? "away" : "neutro";
+    const rawVote = lastDelta >= 3 || accel >= 4 ? "home" : lastDelta <= -3 || accel <= -4 ? "away" : "neutro";
+    const v = gateMultiSportLiveSide(rawVote);
     votes.push(
       makeExec(
         "ms-live-momentum",
@@ -857,7 +901,9 @@ export function evaluateSpecializedMultiSportAgents(
         "Ritmo live & risco",
         v,
         0.55 + clamp(Math.abs(lastDelta) * 0.025, 0, 0.25),
-        `Parcial ${n}: ${hArr[n - 1]}–${aArr[n - 1]} (variação ${accel >= 0 ? "+" : ""}${accel} vs período anterior).`
+        v !== rawVote
+          ? `Parcial ${n}: ${hArr[n - 1]}–${aArr[n - 1]}, mas desvantagem ampla no marcador (${liveScoreH}–${liveScoreA}) bloqueia sinal de reviravolta.`
+          : `Parcial ${n}: ${hArr[n - 1]}–${aArr[n - 1]} (variação ${accel >= 0 ? "+" : ""}${accel} vs período anterior).`
       )
     );
   } else {
@@ -872,7 +918,8 @@ export function evaluateSpecializedMultiSportAgents(
   }
 
   if (event.phase === "in" && telemetry.comparisonsCount > 0) {
-    const v = telemetry.netHomeEdge >= 0.015 ? "home" : telemetry.netHomeEdge <= -0.015 ? "away" : "neutro";
+    const rawVote = telemetry.netHomeEdge >= 0.015 ? "home" : telemetry.netHomeEdge <= -0.015 ? "away" : "neutro";
+    const v = gateMultiSportLiveSide(rawVote);
     votes.push(
       makeExec(
         "ms-live-boxscore-edge",
@@ -880,9 +927,11 @@ export function evaluateSpecializedMultiSportAgents(
         "Ritmo live & risco",
         v,
         0.55 + clamp(Math.abs(telemetry.netHomeEdge) * 3.8, 0, 0.28),
-        telemetry.topNotes.length > 0
-          ? `Boxscore live: ${telemetry.topNotes.join(" · ")}.`
-          : "Domínio estatístico ao vivo equilibrado."
+        v !== rawVote
+          ? `Boxscore favorável, mas desvantagem ampla (${liveScoreH}–${liveScoreA}) sugere ritmo de gestão sem reviravolta.`
+          : telemetry.topNotes.length > 0
+            ? `Boxscore live: ${telemetry.topNotes.join(" · ")}.`
+            : "Domínio estatístico ao vivo equilibrado."
       )
     );
   } else {
@@ -956,6 +1005,311 @@ export function evaluateSpecializedMultiSportAgents(
         "Requer probabilidade de modelo e odds para auditar risco."
       )
     );
+  }
+
+  // ── Expansão +28 Agentes Especializados (52 especializados + 6 core = 58) ──
+
+  const hPct = ctx.hPct;
+  const aPct = ctx.aPct;
+
+  // 1. Força estrutural (+5)
+  if (hPct !== null && aPct !== null) {
+    const pA = clamp(hPct, 0.05, 0.95);
+    const pB = clamp(aPct, 0.05, 0.95);
+    const log5 = (pA - pA * pB) / Math.max(1e-6, pA + pB - 2 * pA * pB);
+    const v = log5 >= 0.57 ? "home" : log5 <= 0.43 ? "away" : "neutro";
+    votes.push(makeExec("ms-log5-pure-gap", "Assimetria Pura Log5 V-D", "Força estrutural", v, v === "neutro" ? 0.5 : Math.max(log5, 1 - log5), `Log5 puro V-D: Casa ${pctStr(log5)} vs Fora ${pctStr(1 - log5)}.`));
+  } else {
+    votes.push(makeWaiting("ms-log5-pure-gap", "Assimetria Pura Log5 V-D", "Força estrutural", "Requer registos V-D oficiais em ambos os contendores."));
+  }
+
+  if (hFor !== null && aFor !== null) {
+    const diff = hFor - aFor;
+    const thr = event.sport === "basketball" ? 3.5 : event.sport === "american-football" ? 3.2 : 0.4;
+    const v = diff >= thr ? "home" : diff <= -thr ? "away" : "neutro";
+    votes.push(makeExec("ms-offense-efficiency-rank", "Poder Ofensivo Relativo (Média Marcada)", "Força estrutural", v, v === "neutro" ? 0.49 : clamp(0.54 + Math.abs(diff) / (thr * 3.5), 0.54, 0.84), `Média ofensiva: Casa ${hFor.toFixed(1)} vs Fora ${aFor.toFixed(1)}.`));
+  } else {
+    votes.push(makeWaiting("ms-offense-efficiency-rank", "Poder Ofensivo Relativo (Média Marcada)", "Força estrutural", "Sem médias de pontos/golos marcados."));
+  }
+
+  if (hAg !== null && aAg !== null) {
+    const diff = aAg - hAg; // positive => home concedes fewer points/goals
+    const thr = event.sport === "basketball" ? 3.5 : event.sport === "american-football" ? 3.2 : 0.4;
+    const v = diff >= thr ? "home" : diff <= -thr ? "away" : "neutro";
+    votes.push(makeExec("ms-defense-suppression-rank", "Contenção Defensiva Relativa (Média Sofrida)", "Força estrutural", v, v === "neutro" ? 0.49 : clamp(0.54 + Math.abs(diff) / (thr * 3.5), 0.54, 0.84), `Média sofrida: Casa ${hAg.toFixed(1)} vs Fora ${aAg.toFixed(1)}.`));
+  } else {
+    votes.push(makeWaiting("ms-defense-suppression-rank", "Contenção Defensiva Relativa (Média Sofrida)", "Força estrutural", "Sem médias defensivas publicadas."));
+  }
+
+  if (pythHomeProb !== null && hPct !== null && aPct !== null) {
+    const pA = clamp(hPct, 0.05, 0.95);
+    const pB = clamp(aPct, 0.05, 0.95);
+    const log5 = (pA - pA * pB) / Math.max(1e-6, pA + pB - 2 * pA * pB);
+    const aligned = (pythHomeProb >= 0.54 && log5 >= 0.54) || (pythHomeProb <= 0.46 && log5 <= 0.46);
+    const v = aligned ? (pythHomeProb >= 0.5 ? "home" : "away") : "neutro";
+    votes.push(makeExec("ms-net-rating-consistency", "Consistência de Rating Líquido", "Força estrutural", v, aligned ? 0.68 : 0.48, `Log5 (${pctStr(log5)}) × Pitagórico (${pctStr(pythHomeProb)}).`));
+  } else {
+    votes.push(makeWaiting("ms-net-rating-consistency", "Consistência de Rating Líquido", "Força estrutural", "Requer Log5 e Pitagórico simultâneos."));
+  }
+
+  if (modelProbHome !== null) {
+    const volatile = event.sport === "hockey" || event.sport === "baseball";
+    const pMax = Math.max(modelProbHome, 1 - modelProbHome);
+    const minReq = volatile ? 0.61 : 0.56;
+    const v = pMax >= minReq ? (modelProbHome >= 0.5 ? "home" : "away") : "neutro";
+    votes.push(makeExec("ms-venue-variance-dampener", "Amortecedor de Variância da Modalidade", "Força estrutural", v, v === "neutro" ? 0.47 : clamp(pMax, 0.56, 0.85), `Modalidade ${event.sport} exige patamar ≥ ${pctStr(minReq)} (atual ${pctStr(pMax)}).`));
+  } else {
+    votes.push(makeWaiting("ms-venue-variance-dampener", "Amortecedor de Variância da Modalidade", "Força estrutural", "Sem probabilidade de modelo."));
+  }
+
+  // 2. Forma e contexto (+5)
+  if ((hSt?.streak || aSt?.streak) && hPct !== null && aPct !== null) {
+    const hs = parseStreak(hSt?.streak);
+    const as = parseStreak(aSt?.streak);
+    const sGap = hs - as;
+    const recGap = hPct - aPct;
+    const v = sGap >= 2 && recGap >= 0.08 ? "home" : sGap <= -2 && recGap <= -0.08 ? "away" : "neutro";
+    votes.push(makeExec("ms-recent-streak-slope", "Gradiente de Sequência vs Época", "Forma e contexto", v, v === "neutro" ? 0.49 : 0.65, `Série ${hSt?.streak ?? "—"} / ${aSt?.streak ?? "—"} vs época ${pctStr(hPct)} / ${pctStr(aPct)}.`));
+  } else {
+    votes.push(makeWaiting("ms-recent-streak-slope", "Gradiente de Sequência vs Época", "Forma e contexto", "Requer séries recentes e aproveitamento V-D."));
+  }
+
+  if (rH !== null && rA !== null && hPct !== null && aPct !== null) {
+    const rGap = rA - rH;
+    const wGap = hPct - aPct;
+    const v = rGap >= 5 && wGap >= 0.14 ? "home" : rGap <= -5 && wGap <= -0.14 ? "away" : "neutro";
+    votes.push(makeExec("ms-rank-tier-separation", "Separação de Patamar Competitivo", "Forma e contexto", v, v === "neutro" ? 0.49 : 0.72, `Ranking #${rH} (${pctStr(hPct)}) vs #${rA} (${pctStr(aPct)}).`));
+  } else {
+    votes.push(makeWaiting("ms-rank-tier-separation", "Separação de Patamar Competitivo", "Forma e contexto", "Requer rankings e percentagens oficiais."));
+  }
+
+  if (hFor !== null && hAg !== null && aFor !== null && aAg !== null) {
+    const hDiff = hFor - hAg;
+    const aDiff = aFor - aAg;
+    const net = hDiff - aDiff;
+    const thr = event.sport === "basketball" ? 3.2 : event.sport === "american-football" ? 3.5 : 0.42;
+    const v = net >= thr ? "home" : net <= -thr ? "away" : "neutro";
+    votes.push(makeExec("ms-differential-per-game-fit", "Saldo Líquido por Jogo (Net PPG)", "Forma e contexto", v, v === "neutro" ? 0.49 : clamp(0.54 + Math.abs(net) / (thr * 3.5), 0.54, 0.85), `Saldo médio: Casa ${hDiff >= 0 ? "+" : ""}${hDiff.toFixed(1)} vs Fora ${aDiff >= 0 ? "+" : ""}${aDiff.toFixed(1)}.`));
+  } else {
+    votes.push(makeWaiting("ms-differential-per-game-fit", "Saldo Líquido por Jogo (Net PPG)", "Forma e contexto", "Requer médias marcadas/sofridas."));
+  }
+
+  if (hPct !== null && aPct !== null) {
+    const v = hPct >= 0.6 && aPct <= 0.48 ? "home" : aPct >= 0.6 && hPct <= 0.48 ? "away" : "neutro";
+    votes.push(makeExec("ms-clutch-record-resilience", "Solidez de Favorito sob Pressão", "Forma e contexto", v, v === "neutro" ? 0.48 : 0.67, `Aproveitamento sólido: Casa ${pctStr(hPct)} vs Fora ${pctStr(aPct)}.`));
+  } else {
+    votes.push(makeWaiting("ms-clutch-record-resilience", "Solidez de Favorito sob Pressão", "Forma e contexto", "Requer registos V-D."));
+  }
+
+  if (hFor !== null && hAg !== null && aFor !== null && aAg !== null) {
+    const hMismatch = hFor - aAg;
+    const aMismatch = aFor - hAg;
+    const gap = hMismatch - aMismatch;
+    const thr = event.sport === "basketball" ? 3.8 : event.sport === "american-football" ? 4.0 : 0.5;
+    const v = gap >= thr ? "home" : gap <= -thr ? "away" : "neutro";
+    votes.push(makeExec("ms-matchup-style-polarity", "Polaridade Ataque Forte vs Defesa Frágil", "Forma e contexto", v, v === "neutro" ? 0.49 : 0.64, `Diferencial ataque-defesa cruzado: ${gap >= 0 ? "+" : ""}${gap.toFixed(1)}.`));
+  } else {
+    votes.push(makeWaiting("ms-matchup-style-polarity", "Polaridade Ataque Forte vs Defesa Frágil", "Forma e contexto", "Requer médias ofensivas e defensivas."));
+  }
+
+  // 3. Mercados e preços (+5)
+  if (modelProbHome !== null && fairHomeVal !== null && fairAwayVal !== null) {
+    const aligned = (modelProbHome >= 0.5) === (fairHomeVal >= 0.5);
+    const v = aligned ? (modelProbHome >= 0.5 ? "home" : "away") : "neutro";
+    votes.push(makeExec("ms-power-devig-alignment", "Convergência Power-Devig vs Modelo", "Mercados e preços", v, aligned ? 0.66 : 0.44, aligned ? `Modelo (${pctStr(modelProbHome)}) e justa (${pctStr(fairHomeVal)}) convergem.` : `Modelo e mercado divergem em lado favorito.`));
+  } else {
+    votes.push(makeWaiting("ms-power-devig-alignment", "Convergência Power-Devig vs Modelo", "Mercados e preços", "Sem mercado justo e modelo simultâneos."));
+  }
+
+  if (ctx.spreadMarginEdgeHome !== null) {
+    const thr = event.sport === "basketball" ? 2.5 : event.sport === "american-football" ? 2.8 : 0.4;
+    const v = ctx.spreadMarginEdgeHome >= thr ? "home" : ctx.spreadMarginEdgeHome <= -thr ? "away" : "neutro";
+    votes.push(makeExec("ms-spread-implied-margin", "Margem Implícita da Linha de Handicap", "Mercados e preços", v, v === "neutro" ? 0.49 : 0.63, `Vantagem face ao spread: ${ctx.spreadMarginEdgeHome >= 0 ? "+" : ""}${ctx.spreadMarginEdgeHome.toFixed(1)}.`));
+  } else {
+    votes.push(makeWaiting("ms-spread-implied-margin", "Margem Implícita da Linha de Handicap", "Mercados e preços", "Sem handicap publicado pela ESPN."));
+  }
+
+  if (modelProbHome !== null && event.odds?.homeOdds && event.odds?.awayOdds && event.odds?.overround) {
+    const evH = modelProbHome * event.odds.homeOdds - 1;
+    const evA = (1 - modelProbHome) * event.odds.awayOdds - 1;
+    const vig = event.odds.overround - 1;
+    const netThreshold = 0.02 + vig * 0.35;
+    const v = evH >= netThreshold ? "home" : evA >= netThreshold ? "away" : "neutro";
+    votes.push(makeExec("ms-ev-after-vig-filter", "Filtro Líquido de EV Pós-Margem", "Mercados e preços", v, v === "neutro" ? 0.47 : clamp(0.58 + Math.max(evH, evA), 0.58, 0.84), `EV Casa ${(evH * 100).toFixed(1)}% · EV Fora ${(evA * 100).toFixed(1)}% (limiar +${(netThreshold * 100).toFixed(1)}%).`));
+  } else {
+    votes.push(makeWaiting("ms-ev-after-vig-filter", "Filtro Líquido de EV Pós-Margem", "Mercados e preços", "Sem cotações completas para auditar EV."));
+  }
+
+  if (mlSteamHomePp !== null && spreadLineDelta !== null) {
+    const sameHome = mlSteamHomePp >= 1.5 && spreadLineDelta <= -0.5;
+    const sameAway = mlSteamHomePp <= -1.5 && spreadLineDelta >= 0.5;
+    const v = sameHome ? "home" : sameAway ? "away" : "neutro";
+    votes.push(makeExec("ms-steam-spread-convergence", "Convergência Steam Moneyline × Handicap", "Mercados e preços", v, v === "neutro" ? 0.49 : 0.69, `Steam ML ${mlSteamHomePp >= 0 ? "+" : ""}${mlSteamHomePp.toFixed(1)} pp · Δspread ${spreadLineDelta >= 0 ? "+" : ""}${spreadLineDelta.toFixed(1)}.`));
+  } else {
+    votes.push(makeWaiting("ms-steam-spread-convergence", "Convergência Steam Moneyline × Handicap", "Mercados e preços", "Requer histórico abertura→fecho de ML e Spread."));
+  }
+
+  if (hasOdds && event.odds?.homeOdds && event.odds?.awayOdds && modelProbHome !== null) {
+    const favSide = modelProbHome >= 0.5 ? "home" : "away";
+    const favOdd = favSide === "home" ? event.odds.homeOdds : event.odds.awayOdds;
+    const favProb = favSide === "home" ? modelProbHome : 1 - modelProbHome;
+    const validBand = favOdd >= 1.32 && favOdd <= 2.6 && favProb >= 0.56;
+    votes.push(makeExec("ms-favorite-price-efficiency", "Eficiência de Preço em Favoritos Claros", "Mercados e preços", validBand ? favSide : "neutro", validBand ? 0.62 : 0.46, `Odd favorito @ ${favOdd.toFixed(2)} (modelo ${pctStr(favProb)}).`));
+  } else {
+    votes.push(makeWaiting("ms-favorite-price-efficiency", "Eficiência de Preço em Favoritos Claros", "Mercados e preços", "Sem odds 2-vias disponíveis."));
+  }
+
+  // 4. Modelo de totais (+4)
+  if (projectedTotal !== null && ouLine !== null && modelProbHome !== null) {
+    const gap = Math.abs(projectedTotal - ouLine);
+    const controlled = gap <= Math.max(4, ouLine * 0.08);
+    const favSide = modelProbHome >= 0.56 ? "home" : modelProbHome <= 0.44 ? "away" : "neutro";
+    votes.push(makeExec("ms-pace-variance-ratio", "Rácio Ritmo × Dispersão de Pontuação", "Modelo de totais", controlled ? favSide : "neutro", controlled && favSide !== "neutro" ? 0.6 : 0.48, `Ritmo projetado ${projectedTotal} vs O/U ${ouLine} (${controlled ? "estável" : "alta dispersão"}).`));
+  } else {
+    votes.push(makeWaiting("ms-pace-variance-ratio", "Rácio Ritmo × Dispersão de Pontuação", "Modelo de totais", "Requer linha Mais/Menos e projeção de total."));
+  }
+
+  if (projectedTotal !== null && ouLine !== null && overProbModel !== null && hAg !== null && aAg !== null) {
+    const underControl = overProbModel <= 0.45 && Math.abs(hAg - aAg) >= (event.sport === "basketball" ? 2.5 : 0.35);
+    const v = underControl ? (hAg < aAg ? "home" : "away") : "neutro";
+    votes.push(makeExec("ms-defensive-under-anchor", "Âncora Defensiva de Baixa Pontuação", "Modelo de totais", v, v === "neutro" ? 0.49 : 0.61, `Regime Under (${pctStr(1 - overProbModel)}): defesa ${hAg.toFixed(1)} vs ${aAg.toFixed(1)}.`));
+  } else {
+    votes.push(makeWaiting("ms-defensive-under-anchor", "Âncora Defensiva de Baixa Pontuação", "Modelo de totais", "Requer linha O/U e médias defensivas."));
+  }
+
+  if (projectedTotal !== null && expectedMarginHome !== null && ouLine !== null) {
+    const impH = (projectedTotal + expectedMarginHome) / 2;
+    const impA = (projectedTotal - expectedMarginHome) / 2;
+    const ratio = Math.min(impH, impA) > 0 ? impH / impA : 1;
+    const v = ratio >= 1.12 ? "home" : ratio <= 0.89 ? "away" : "neutro";
+    votes.push(makeExec("ms-scoring-balance-skew", "Assimetria dos Totais Implícitos (O/U × ML)", "Modelo de totais", v, v === "neutro" ? 0.49 : 0.6, `Rácio ofensivo implícito ${ratio.toFixed(2)}× (${impH.toFixed(1)} vs ${impA.toFixed(1)}).`));
+  } else {
+    votes.push(makeWaiting("ms-scoring-balance-skew", "Assimetria dos Totais Implícitos (O/U × ML)", "Modelo de totais", "Requer total projetado e margem esperada."));
+  }
+
+  if (event.linescores && event.linescores.home.length >= 1 && event.linescores.away.length >= 1) {
+    const h0 = Number(event.linescores.home[0]);
+    const a0 = Number(event.linescores.away[0]);
+    if (Number.isFinite(h0) && Number.isFinite(a0)) {
+      const diff = h0 - a0;
+      const thr = event.sport === "basketball" ? 5 : 2;
+      const rawV = diff >= thr ? "home" : diff <= -thr ? "away" : "neutro";
+      const v = event.phase === "in" ? gateMultiSportLiveSide(rawV) : rawV;
+      votes.push(makeExec("ms-first-half-trend", "Arranque Inicial dos Primeiros Parciais", "Modelo de totais", v, v === "neutro" ? 0.49 : 0.59, `1.º parcial: ${h0}–${a0}.`));
+    } else {
+      votes.push(makeWaiting("ms-first-half-trend", "Arranque Inicial dos Primeiros Parciais", "Modelo de totais", "Parcial inicial inválido."));
+    }
+  } else {
+    votes.push(makeWaiting("ms-first-half-trend", "Arranque Inicial dos Primeiros Parciais", "Modelo de totais", "Aguarda início dos parciais."));
+  }
+
+  // 5. Contexto avançado (+4)
+  if (summary?.predictor && fairHomeVal !== null && fairAwayVal !== null) {
+    const predH = summary.predictor.homePct / 100;
+    const predSide = predH >= 0.55 ? "home" : predH <= 0.45 ? "away" : "neutro";
+    const mktSide = fairHomeVal >= 0.55 ? "home" : fairAwayVal >= 0.55 ? "away" : "neutro";
+    const aligned = predSide !== "neutro" && predSide === mktSide && Math.abs(predH - fairHomeVal) <= 0.14;
+    votes.push(makeExec("ms-predictor-market-spread", "Delta Predictor ESPN vs Mercado Justo", "Contexto avançado", aligned ? predSide : "neutro", aligned ? 0.67 : 0.48, `ESPN Predictor ${pctStr(predH)} vs Mercado Justo ${pctStr(fairHomeVal)}.`));
+  } else {
+    votes.push(makeWaiting("ms-predictor-market-spread", "Delta Predictor ESPN vs Mercado Justo", "Contexto avançado", "Requer ESPN Predictor e odds justas."));
+  }
+
+  if (summary) {
+    const norm = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    const hInj = summary.injuries.find((g) => norm(g.team) === norm(event.home))?.items.length ?? 0;
+    const aInj = summary.injuries.find((g) => norm(g.team) === norm(event.away))?.items.length ?? 0;
+    const v = aInj - hInj >= 2 ? "home" : hInj - aInj >= 2 ? "away" : "neutro";
+    votes.push(makeExec("ms-clinical-lineup-delta", "Vantagem Clínica Líquida (Sem Baixas)", "Contexto avançado", v, v === "neutro" ? 0.5 : 0.62, `Ausências listadas: Casa ${hInj} vs Fora ${aInj}.`));
+  } else {
+    votes.push(makeWaiting("ms-clinical-lineup-delta", "Vantagem Clínica Líquida (Sem Baixas)", "Contexto avançado", "Aguarda resumo clínico do evento."));
+  }
+
+  if (telemetry.comparisonsCount > 0) {
+    const tRow = summary?.teamStats.find((s) => /turnover|perdas|errors|erros|giveaway/i.test(s.name));
+    const hVal = parseNumLocal(tRow?.home);
+    const aVal = parseNumLocal(tRow?.away);
+    if (hVal !== null && aVal !== null) {
+      const diff = aVal - hVal;
+      const v = gateMultiSportLiveSide(diff >= 2 ? "home" : diff <= -2 ? "away" : "neutro");
+      votes.push(makeExec("ms-boxscore-turnover-control", "Controlo de Posse & Erros Boxscore", "Contexto avançado", v, v === "neutro" ? 0.5 : 0.62, `Erros/Perdas: Casa ${hVal} vs Fora ${aVal}.`));
+    } else {
+      votes.push(makeWaiting("ms-boxscore-turnover-control", "Controlo de Posse & Erros Boxscore", "Contexto avançado", "Métrica de erros/perdas ausente no boxscore."));
+    }
+  } else {
+    votes.push(makeWaiting("ms-boxscore-turnover-control", "Controlo de Posse & Erros Boxscore", "Contexto avançado", "Boxscore indisponível pré-abertura do Raio-X."));
+  }
+
+  if (telemetry.comparisonsCount > 0) {
+    const sRow = summary?.teamStats.find((s) => /fg%|field goal|lançamento|shots on goal|remates à baliza/i.test(s.name));
+    const hVal = parseNumLocal(sRow?.home);
+    const aVal = parseNumLocal(sRow?.away);
+    if (hVal !== null && aVal !== null) {
+      const diff = hVal - aVal;
+      const v = gateMultiSportLiveSide(diff >= 4 ? "home" : diff <= -4 ? "away" : "neutro");
+      votes.push(makeExec("ms-boxscore-shooting-efficiency", "Eficácia de Lançamento / Finalização", "Contexto avançado", v, v === "neutro" ? 0.5 : 0.65, `${sRow?.name}: ${hVal} vs ${aVal}.`));
+    } else {
+      votes.push(makeWaiting("ms-boxscore-shooting-efficiency", "Eficácia de Lançamento / Finalização", "Contexto avançado", "Eficiência de finalização ausente no boxscore."));
+    }
+  } else {
+    votes.push(makeWaiting("ms-boxscore-shooting-efficiency", "Eficácia de Lançamento / Finalização", "Contexto avançado", "Aguarda telemetria boxscore."));
+  }
+
+  // 6. Ritmo live & risco (+5)
+  if (event.phase === "in" && liveScoreGap !== null) {
+    const safeMargin = Math.max(2, Math.round(blowoutLimit * 0.6));
+    const v: "home" | "away" | "neutro" =
+      liveScoreGap >= safeMargin ? "home" : liveScoreGap <= -safeMargin ? "away" : "neutro";
+    votes.push(makeExec("ms-live-score-cushion-lock", "Proteção de Vantagem Segura ao Vivo", "Ritmo live & risco", v, v === "neutro" ? 0.5 : 0.84, `Margem ao vivo: ${liveScoreH}–${liveScoreA} (limiar proteção ${safeMargin}).`));
+  } else {
+    votes.push(makeWaiting("ms-live-score-cushion-lock", "Proteção de Vantagem Segura ao Vivo", "Ritmo live & risco", "Ativa apenas com o evento em direto."));
+  }
+
+  if (event.phase === "in" && event.linescores && event.linescores.home.length >= 2 && liveScoreGap !== null) {
+    const v: "home" | "away" | "neutro" =
+      liveScoreGap >= 3 ? "home" : liveScoreGap <= -3 ? "away" : "neutro";
+    votes.push(makeExec("ms-live-clock-pressure", "Pressão do Relógio & Parciais Finais", "Ritmo live & risco", v, v === "neutro" ? 0.5 : 0.68, `${event.linescores.home.length} parciais decorridos · diferença ${liveScoreGap >= 0 ? "+" : ""}${liveScoreGap}.`));
+  } else {
+    votes.push(makeWaiting("ms-live-clock-pressure", "Pressão do Relógio & Parciais Finais", "Ritmo live & risco", "Ativo a partir do 2.º período/set em direto."));
+  }
+
+  if (event.phase === "in" && liveScoreGap !== null) {
+    const impossibleGap = Math.abs(liveScoreGap) >= blowoutLimit;
+    const v: "home" | "away" | "neutro" = impossibleGap ? (liveScoreGap > 0 ? "home" : "away") : "neutro";
+    votes.push(makeExec("ms-live-comeback-trap-guard", "Veto Anti-Armadilha de Reviravolta", "Ritmo live & risco", v, impossibleGap ? 0.86 : 0.5, impossibleGap ? `Diferença ${liveScoreH}–${liveScoreA} supera limite de reviravolta (${blowoutLimit}).` : "Diferença competitiva sem veto de blowout."));
+  } else {
+    votes.push(makeWaiting("ms-live-comeback-trap-guard", "Veto Anti-Armadilha de Reviravolta", "Ritmo live & risco", "Monitorização live inativa antes do apito inicial."));
+  }
+
+  if (modelProbHome !== null && hasRecords) {
+    const pMax = Math.max(modelProbHome, 1 - modelProbHome);
+    const minG = Math.min(hGames, aGames);
+    const ok = minG >= 12 && pMax >= 0.58 && (!hasOdds || qualityGate.pass);
+    const side = modelProbHome >= 0.5 ? "home" : "away";
+    votes.push(makeExec("ms-calibration-maturity-audit", "Auditoria de Maturidade & Limiar de Edge", "Ritmo live & risco", ok ? side : "neutro", ok ? clamp(pMax, 0.58, 0.86) : 0.45, `Amostra mín. ${minG}j · convicção ${pctStr(pMax)} · ${ok ? "aprovado" : "em retenção"}.`));
+  } else {
+    votes.push(makeWaiting("ms-calibration-maturity-audit", "Auditoria de Maturidade & Limiar de Edge", "Ritmo live & risco", "Requer registos e probabilidade de modelo."));
+  }
+
+  {
+    const famMap = new Map<string, { home: number; away: number }>();
+    for (const v of votes) {
+      if (v.status !== "executed" || (v.vote !== "home" && v.vote !== "away")) continue;
+      const cur = famMap.get(v.family) ?? { home: 0, away: 0 };
+      cur[v.vote]++;
+      famMap.set(v.family, cur);
+    }
+    let homeFams = 0;
+    let awayFams = 0;
+    for (const counts of famMap.values()) {
+      if (counts.home > counts.away) homeFams++;
+      else if (counts.away > counts.home) awayFams++;
+    }
+    if (homeFams + awayFams < 2) {
+      votes.push(makeWaiting("ms-multi-family-quorum-guard", "Guardião de Quórum Inter-Famílias", "Ritmo live & risco", "Ainda sem ≥ 2 famílias com votos decisivos."));
+    } else {
+      const v = homeFams >= 3 && homeFams > awayFams + 1 ? "home" : awayFams >= 3 && awayFams > homeFams + 1 ? "away" : "neutro";
+      votes.push(makeExec("ms-multi-family-quorum-guard", "Guardião de Quórum Inter-Famílias", "Ritmo live & risco", v, v === "neutro" ? 0.48 : clamp(0.58 + Math.max(homeFams, awayFams) * 0.05, 0.6, 0.88), `Quórum inter-famílias: Casa ${homeFams} vs Fora ${awayFams} famílias.`));
+    }
   }
 
   return votes;
@@ -1158,4 +1512,65 @@ export function computeMultiSportAgentWeights(
   });
 
   return { agentWeights, familyWeights, stats };
+}
+
+export type MultiSportPrecisionShield = {
+  tier: "Máxima Precisão" | "Alta Precisão" | "Padrão" | "Retido";
+  topSide: "home" | "away" | null;
+  agreeingFamilies: number;
+  trapVetoes: number;
+  summary: string;
+};
+
+export function evaluateMultiSportPrecisionShield(params: {
+  votes: MultiSportAgentVote[];
+  consensus: MultiSportDecorrelatedConsensus;
+  qualityGatePass: boolean;
+}): MultiSportPrecisionShield {
+  const { votes, consensus, qualityGatePass } = params;
+  const executed = votes.filter((v) => v.status === "executed");
+  const decisive = executed.filter((v) => v.vote === "home" || v.vote === "away");
+  const agreeingFamiliesSet = new Set<string>();
+
+  if (consensus.topSide) {
+    for (const v of decisive) {
+      if (v.vote === consensus.topSide) agreeingFamiliesSet.add(v.family);
+    }
+  }
+
+  const guardIds = new Set([
+    "ms-upset-resistance",
+    "ms-kelly-risk-guard",
+    "ms-calibration-maturity-audit",
+    "ms-venue-variance-dampener",
+    "ms-power-devig-alignment",
+  ]);
+  const trapVetoes = executed.filter(
+    (v) => guardIds.has(v.id) && v.vote === "neutro" && v.confidence <= 0.48
+  ).length;
+
+  const agreeingFamilies = agreeingFamiliesSet.size;
+  let tier: MultiSportPrecisionShield["tier"] = "Padrão";
+  if (!consensus.topSide || consensus.fractured || trapVetoes >= 2) {
+    tier = "Retido";
+  } else if (
+    agreeingFamilies >= 4 &&
+    consensus.weightedConsensusPct >= 78 &&
+    trapVetoes === 0 &&
+    qualityGatePass
+  ) {
+    tier = "Máxima Precisão";
+  } else if (agreeingFamilies >= 3 && consensus.weightedConsensusPct >= 70 && trapVetoes <= 1) {
+    tier = "Alta Precisão";
+  }
+
+  return {
+    tier,
+    topSide: consensus.topSide,
+    agreeingFamilies,
+    trapVetoes,
+    summary: consensus.topSide
+      ? `Escudo Multidesporto ${tier}: ${agreeingFamilies} famílias (${consensus.weightedConsensusPct.toFixed(0)}%), ${trapVetoes} veto(s).`
+      : "Escudo Multidesporto sem lado dominante.",
+  };
 }

@@ -284,3 +284,159 @@ test("buildHighAccuracyCorePicks matches ESPN O/U bookOdds and applies weather/i
   assert.ok(over15.cautions.some((c) => /Clima adverso/i.test(c)));
 });
 
+test("high-accuracy & decision-engine reject recent-form, low-consensus traps and shrink O/U / clean-sheet divergence", async () => {
+  const { buildDecisionScan } = await import("./decision-engine.ts");
+  const trapRecent: MatchView = {
+    ...baseMatch,
+    id: "m-trap-recent",
+    modelSource: "recent-form",
+    historicalMatches: 4,
+  };
+  const trapConsensus: MatchView = {
+    ...baseMatch,
+    id: "m-trap-cons",
+    historicalMatches: 35,
+  };
+
+  const scan = buildDecisionScan([trapRecent, trapConsensus], {
+    now: Date.parse("2099-01-01T00:00:00Z"),
+    tipsterMode: true,
+    minimumOdds: 1.4,
+    startingProbability: 72,
+    minimumProbability: 50,
+    minimumEdge: 0.02,
+    minimumExpectedValue: 0.02,
+    consensusMap: { "m-trap-cons": 0.52 },
+  });
+  for (const c of scan.candidates) {
+    assert.notEqual(c.action, "apostar");
+    assert.equal(c.recommendedStakePct, 0);
+  }
+
+  // O/U 2.5 book contradiction + dangerous L5 visitor vs "Casa sem sofrer"
+  const ouMismatch: MatchView = {
+    ...baseMatch,
+    id: "m-ou-mismatch",
+    markets: [
+      { name: "Over 2,5", probability: 0.78, group: "Total de golos" },
+      { name: "Casa sem sofrer", probability: 0.77, group: "Golos por equipa" },
+    ],
+  };
+  const core = buildHighAccuracyCorePicks([ouMismatch], {
+    now: Date.parse("2026-01-01T00:00:00Z"),
+    maxPerMatch: 4,
+    agentContexts: {
+      "m-ou-mismatch": {
+        eventId: "m-ou-mismatch",
+        leagueId: "por.1",
+        fetchedAt: "2026-01-01T00:00:00Z",
+        standings: null,
+        lastFive: {
+          homeGames: 5,
+          homeGoalsFor: 9,
+          homeGoalsAgainst: 6,
+          awayGames: 5,
+          awayGoalsFor: 8,
+          awayGoalsAgainst: 5,
+        },
+        lineMovement: {
+          provider: "ESPN",
+          openHomeOdds: null,
+          closeHomeOdds: null,
+          openDrawOdds: null,
+          closeDrawOdds: null,
+          openAwayOdds: null,
+          closeAwayOdds: null,
+          overUnderLine: 2.5,
+          overOdds: 2.15,
+          underOdds: 1.72,
+          spreadLine: null,
+        },
+        availability: null,
+        seasonStats: null,
+      },
+    },
+  });
+  // Both Over 2,5 (book says ~44% vs 78% model -> shrunk <74%) and Casa sem sofrer (away L5 scores 1.6/g -> shrunk <74%) get filtered out
+  assert.equal(core.picks.length, 0);
+});
+
+test("precisionMetaByMatch blocks trap matches in Core picks and dampens vs boosts Scanner quality", () => {
+  const storage = new MemStorage();
+  const blockedCore = buildHighAccuracyCorePicks([baseMatch], {
+    now: Date.parse("2026-01-01T00:00:00Z"),
+    precisionMetaByMatch: {
+      "m-101": {
+        tier: "Bloqueado",
+        topOutcome: "1",
+        agreeingFamilies: 1,
+        totalFamiliesWithVote: 5,
+        decisiveRatio: 0.45,
+        trapVetoes: 2,
+        vetoReasons: ["Divergência forte vs fecho", "Risco de empate elevado"],
+        summary: "Bloqueado por 2 vetos anti-armadilha.",
+      },
+    },
+  });
+  assert.equal(blockedCore.picks.length, 0);
+
+  const eliteCore = buildHighAccuracyCorePicks([baseMatch], {
+    now: Date.parse("2026-01-01T00:00:00Z"),
+    precisionMetaByMatch: {
+      "m-101": {
+        tier: "Máxima Precisão",
+        topOutcome: "1",
+        agreeingFamilies: 5,
+        totalFamiliesWithVote: 6,
+        decisiveRatio: 0.85,
+        trapVetoes: 0,
+        vetoReasons: [],
+        summary: "Quórum 5/6 famílias em 1.",
+      },
+    },
+  });
+  assert.ok(eliteCore.picks.length >= 1);
+  assert.equal(eliteCore.picks[0].precisionTier, "Máxima Precisão");
+
+  const scannerBlocked = enhanceDecisionCandidates([baseCandidate], {
+    matches: [baseMatch],
+    storage,
+    precisionMetaByMatch: {
+      "m-101": {
+        tier: "Bloqueado",
+        topOutcome: "1",
+        agreeingFamilies: 1,
+        totalFamiliesWithVote: 5,
+        decisiveRatio: 0.4,
+        trapVetoes: 3,
+        vetoReasons: ["Veto A", "Veto B", "Veto C"],
+        summary: "Armadilha múltipla.",
+      },
+    },
+  });
+  assert.equal(scannerBlocked[0].adjustedStakePct, 0);
+  assert.equal(scannerBlocked[0].action, "ignorar");
+  assert.equal(scannerBlocked[0].precisionTier, "Bloqueado");
+
+  const scannerElite = enhanceDecisionCandidates([baseCandidate], {
+    matches: [baseMatch],
+    storage,
+    precisionMetaByMatch: {
+      "m-101": {
+        tier: "Máxima Precisão",
+        topOutcome: "1",
+        agreeingFamilies: 5,
+        totalFamiliesWithVote: 6,
+        decisiveRatio: 0.85,
+        trapVetoes: 0,
+        vetoReasons: [],
+        summary: "Quórum 5/6.",
+      },
+    },
+  });
+  assert.equal(scannerElite[0].precisionTier, "Máxima Precisão");
+  assert.ok(scannerElite[0].qualityScore > scannerBlocked[0].qualityScore);
+});
+
+
+

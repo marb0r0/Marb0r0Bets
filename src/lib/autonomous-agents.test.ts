@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AUTONOMOUS_RUNTIME_SPECS } from "./autonomous-agents.ts";
+import {
+  AUTONOMOUS_RUNTIME_SPECS,
+  evaluatePrecisionMetaConsensus,
+} from "./autonomous-agents.ts";
 import { RUNTIME_AGENT_REGISTRY, auditRuntimeAgents } from "./agents.ts";
 import { runLiveMatchAgents, runMatchAgents, type MatchAgentContext } from "./agent-engine.ts";
 import { computeMarketConsensus, type MatchDetail, type MatchView } from "./football.ts";
@@ -44,16 +47,16 @@ const makeMatch = (over: Partial<MatchView> = {}): MatchView => {
   return { ...m, consensus: over.consensus ?? computeMarketConsensus(m) };
 };
 
-test("autonomous specialists add at least 50 unique conditional runtime agents with 1:1 registry parity", () => {
-  assert.ok(AUTONOMOUS_RUNTIME_SPECS.length >= 50);
-  assert.equal(AUTONOMOUS_RUNTIME_SPECS.length, 56);
+test("autonomous specialists add 128 unique conditional runtime agents with 1:1 registry parity", () => {
+  assert.ok(AUTONOMOUS_RUNTIME_SPECS.length >= 120);
+  assert.equal(AUTONOMOUS_RUNTIME_SPECS.length, 128);
   const preCount = AUTONOMOUS_RUNTIME_SPECS.filter((s) => s.phase === "pregame").length;
   const liveCount = AUTONOMOUS_RUNTIME_SPECS.filter((s) => s.phase === "live").length;
-  assert.equal(preCount, 36);
-  assert.equal(liveCount, 20);
+  assert.equal(preCount, 80);
+  assert.equal(liveCount, 48);
 
   const audit = auditRuntimeAgents();
-  assert.equal(audit.total, 93);
+  assert.equal(audit.total, 165);
   assert.deepEqual(audit.duplicateIds, []);
   assert.equal(audit.conditionalExecution, true);
 
@@ -66,7 +69,7 @@ test("autonomous specialists add at least 50 unique conditional runtime agents w
 test("autonomous pre-match agents stay waiting without fabricated context and execute cleanly with real ESPN context", () => {
   const match = makeMatch();
   const bareReport = runMatchAgents(match, null);
-  assert.equal(bareReport.agentConsensus.totalAgents, 61);
+  assert.equal(bareReport.agentConsensus.totalAgents, 105);
 
   const standingsVoteBare = bareReport.agentConsensus.votes.find((v) => v.id === "auto-ppg-pace-gap");
   const lineupVoteBare = bareReport.agentConsensus.votes.find((v) => v.id === "auto-formation-tempo-bias");
@@ -146,8 +149,8 @@ test("autonomous pre-match agents stay waiting without fabricated context and ex
   };
 
   const richReport = runMatchAgents(match, fullContext);
-  assert.equal(richReport.agentConsensus.totalAgents, 61);
-  assert.ok(richReport.agentConsensus.executedAgents >= 52);
+  assert.equal(richReport.agentConsensus.totalAgents, 105);
+  assert.ok(richReport.agentConsensus.executedAgents >= 78);
   assert.equal(richReport.agentConsensus.topOutcome, "1");
   assert.ok(richReport.agentConsensus.meetsThreshold75);
   assert.ok(richReport.probabilities);
@@ -157,9 +160,24 @@ test("autonomous pre-match agents stay waiting without fabricated context and ex
   assert.ok(Math.abs(richReport.probabilities.home - (match.consensus?.home ?? 0)) <= 0.045);
   assert.ok(richReport.rawModelProbabilities);
   assert.ok(Math.abs(richReport.rawModelProbabilities.home - 0.72) < 1e-9);
+
+  const meta = evaluatePrecisionMetaConsensus({
+    votes: richReport.agentConsensus.votes,
+    decorrelatedConsensus: {
+      topOutcome: richReport.agentConsensus.topOutcome,
+      weightedConsensusPct: richReport.agentConsensus.consensusPct,
+      decisiveFamiliesCount: 6,
+    },
+    reliabilityTotal: richReport.reliabilityScore,
+    marketGapWarning: false,
+  });
+  assert.ok(meta.agreeingFamilies >= 5);
+  assert.equal(meta.trapVetoes, 0);
+  assert.ok(meta.tier === "Máxima Precisão" || meta.tier === "Alta Precisão");
+  assert.ok(richReport.precisionMeta && richReport.precisionMeta.agreeingFamilies >= 5);
 });
 
-test("autonomous live agents run conditionally across 32 votes and obey VAR freeze abstention", () => {
+test("autonomous live agents run conditionally across 60 votes and obey VAR freeze abstention", () => {
   const liveMatch = makeMatch({
     id: "auto-live-1",
     phase: "in",
@@ -201,15 +219,15 @@ test("autonomous live agents run conditionally across 32 votes and obey VAR free
   };
 
   const liveReport = runLiveMatchAgents(liveMatch, detail);
-  assert.equal(liveReport.totalAgents, 32);
-  assert.equal(liveReport.votes.length, 32);
-  assert.ok(liveReport.executedAgents >= 24);
+  assert.equal(liveReport.totalAgents, 60);
+  assert.equal(liveReport.votes.length, 60);
+  assert.ok(liveReport.executedAgents >= 46);
   assert.equal(liveReport.consensus.topOutcome, "1");
   assert.ok(liveReport.forecast);
   const s = liveReport.forecast.probabilities.home + liveReport.forecast.probabilities.draw + liveReport.forecast.probabilities.away;
   assert.ok(Math.abs(s - 1) < 1e-6);
 
-  // Verify VAR freeze neutralizes autonomous directional votes
+  // Verify VAR freeze neutralizes autonomous directional votes across all live agents
   const varDetail: MatchDetail = {
     ...detail,
     timeline: [
@@ -219,6 +237,15 @@ test("autonomous live agents run conditionally across 32 votes and obey VAR free
   };
   const frozenReport = runLiveMatchAgents(liveMatch, varDetail);
   assert.equal(frozenReport.supervisor.decision, "abster");
-  const autoXgRes = frozenReport.votes.find((v) => v.id === "auto-live-xg-residual");
-  assert.equal(autoXgRes?.vote, "neutro");
+  for (const id of [
+    "auto-live-xg-residual",
+    "auto-live-xg-per-shot",
+    "auto-live-poisson-remaining-win",
+    "auto-live-minute-maturity-gate",
+    "auto-live-clock-desync-shield",
+  ]) {
+    const v = frozenReport.votes.find((item) => item.id === id);
+    assert.ok(v, `missing live vote ${id}`);
+    assert.equal(v.vote, "neutro", `${id} must abstain under VAR freeze`);
+  }
 });

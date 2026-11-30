@@ -130,3 +130,24 @@ test("finds past pending dates and settles matching finished multi-sport events 
   assert.equal(batchResult.records[0].result, "home");
 });
 
+test("captures all 58 multi-sport agent votes in forecast snapshot without 32-vote truncation", () => {
+  const votes58 = Array.from({ length: 58 }, (_, i) => ({
+    id: `agent-${i + 1}`,
+    family: `Familia ${(i % 6) + 1}`,
+    vote: (i % 4 === 0 ? "away" : "home") as "home" | "away",
+    confidence: 0.65,
+  }));
+  const snapshot = createMultiSportForecastSnapshot({
+    id: "snapshot-58",
+    event,
+    modelVersion: "log5-pyth-58agents-v3",
+    probabilityHome: 0.64,
+    probabilityAway: 0.36,
+    forecastAt: "2026-12-10T18:00:00.000Z",
+    agentVotesSummary: votes58,
+  });
+  assert.ok(snapshot);
+  assert.equal(snapshot.agentVotesSummary?.length, 58);
+});
+
+

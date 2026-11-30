@@ -1,15 +1,32 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  acceptCurrentProposal,
+  autoSettleChallengeEntries,
   buildChallengeProposal,
   computeStakeUnits,
+  evaluateProposalFairStats,
   kellyFraction,
   jointProbabilityFromLegs,
+  loadChallengeHistory,
+  loadChallengeState,
   MIN_CHALLENGE_LEGS,
   MIN_CONSENSUS,
+  setCurrentProposal,
+  startChallenge,
   type ChallengeLeg,
   type RawChallengeCandidate,
 } from "./challenge-1m.ts";
+
+class MemStorage {
+  private map = new Map<string, string>();
+  getItem(k: string) {
+    return this.map.get(k) ?? null;
+  }
+  setItem(k: string, v: string) {
+    this.map.set(k, v);
+  }
+}
 
 function makeCandidates(count: number, consensus = 0.92, odds = 1.15): RawChallengeCandidate[] {
   return Array.from({ length: count }, (_, i) => ({
@@ -114,8 +131,8 @@ describe("buildChallengeProposal (>=90% consensus, >=10 teams)", () => {
   });
 });
 
-describe("jointProbabilityFromLegs", () => {
-  it("multiplies leg probs", () => {
+describe("jointProbabilityFromLegs & fair stats & auto-settle", () => {
+  it("multiplies leg probs and computes fair combined odds + EV", () => {
     const legs: ChallengeLeg[] = [
       {
         id: "1",
@@ -143,5 +160,86 @@ describe("jointProbabilityFromLegs", () => {
       },
     ];
     assert.ok(Math.abs(jointProbabilityFromLegs(legs) - 0.81) < 1e-9);
+    const stats = evaluateProposalFairStats({
+      id: "p1",
+      kind: "multipla",
+      legs,
+      combinedOdds: 2.1,
+      minConsensus: 0.91,
+      avgConsensus: 0.915,
+      generatedAt: new Date().toISOString(),
+      rationale: "test",
+    });
+    assert.ok(stats.fairCombinedOdds !== null && Math.abs(stats.fairCombinedOdds - 1.23) < 0.02);
+    assert.ok(stats.expectedValue !== null && stats.expectedValue > 0.7);
+  });
+
+  it("auto-settles won with partial void-adjusted odds, lost immediately, and leaves pending open", () => {
+    const storage = new MemStorage();
+    startChallenge(storage, { stakeMode: "allin" });
+    const pool = makeCandidates(10, 0.92, 1.15);
+    const prop = buildChallengeProposal(pool, { seed: 1, minLegs: 10, maxLegs: 10 })!;
+    setCurrentProposal(storage, prop, "ok");
+    acceptCurrentProposal(storage);
+
+    const pendingRes = autoSettleChallengeEntries(storage, {
+      matches: [],
+      multiSportEvents: [],
+    });
+    assert.equal(pendingRes.settledCount, 0);
+
+    // Finish all legs: football 1X wins on draw, basketball ML ties -> void on 1 leg, wins on rest
+    const matches = prop.legs
+      .filter((l) => l.sport === "football")
+      .map((l) => ({
+        id: l.matchId,
+        home: l.selection,
+        away: "Rival",
+        kickoff: "2026-11-30T19:00:00Z",
+        phase: "post" as const,
+        homeScore: 1,
+        awayScore: 1,
+      }));
+    const msEvents = prop.legs
+      .filter((l) => l.sport !== "football")
+      .map((l, idx) => ({
+        id: l.matchId,
+        sport: l.sport,
+        home: l.selection,
+        away: "Rival",
+        start: "2026-11-30T20:00:00Z",
+        phase: "post" as const,
+        homeScore: idx === 0 ? "90" : "102",
+        awayScore: idx === 0 ? "90" : "95",
+      }));
+
+    const wonRes = autoSettleChallengeEntries(storage, { matches, multiSportEvents: msEvents });
+    assert.equal(wonRes.settledCount, 1);
+    assert.equal(wonRes.won, 1);
+    const settledHist = loadChallengeHistory(storage);
+    assert.equal(settledHist[0].status, "won");
+    // 1 voided leg (1.15) means effective odds is 1.15^9 instead of 1.15^10
+    assert.ok(settledHist[0].proposal.combinedOdds < prop.combinedOdds);
+    assert.ok(loadChallengeState(storage).bankUnits > 1);
+
+    // Next round: 1 lost football leg immediately marks entry as lost
+    const prop2 = buildChallengeProposal(pool, { seed: 2, minLegs: 10, maxLegs: 10 })!;
+    setCurrentProposal(storage, prop2, "p2");
+    acceptCurrentProposal(storage);
+    const lostMatches = [
+      {
+        id: prop2.legs.find((l) => l.sport === "football")!.matchId,
+        home: "Equipa1A",
+        away: "Equipa1B",
+        kickoff: "2026-12-01T19:00:00Z",
+        phase: "post" as const,
+        homeScore: 0,
+        awayScore: 2,
+      },
+    ];
+    const lostRes = autoSettleChallengeEntries(storage, { matches: lostMatches });
+    assert.equal(lostRes.settledCount, 1);
+    assert.equal(lostRes.lost, 1);
   });
 });
+

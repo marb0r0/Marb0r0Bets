@@ -31,8 +31,10 @@ import {
 import {
   buildAutonomousLiveAgents,
   buildAutonomousPreMatchAgents,
+  evaluatePrecisionMetaConsensus,
   refineLiveProbabilitiesWithAutonomousAgents,
   refinePreMatchProbabilitiesWithAutonomousAgents,
+  type PrecisionMetaConsensus,
 } from "./autonomous-agents.ts";
 
 export type AgentFinding = {
@@ -337,6 +339,7 @@ export type MatchAgentReport = {
   evolutionDiagnostics?: MatchEvolutionDiagnostics;
   trustDiagnostics?: AgentTrustDiagnostics;
   preMatchStudy?: PreMatchMultiMarketStudy | null;
+  precisionMeta?: PrecisionMetaConsensus;
 };
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
@@ -1735,6 +1738,11 @@ export function runMatchAgents(
   const topModelCode: "1" | "X" | "2" | null = rawModelProbabilities
     ? pickMaxCode(rawModelProbabilities.home, rawModelProbabilities.draw, rawModelProbabilities.away)
     : null;
+  const drawPlausiblePre = Boolean(
+    probabilities &&
+      probabilities.draw >= 0.27 &&
+      Math.abs(match.homeXg - match.awayXg) <= 0.28
+  );
 
   // 12-agent multi-domain voting council for transparent >75% agent consensus detection
   const agentVotes: AgentConsensusVote[] = [
@@ -1774,14 +1782,15 @@ export function runMatchAgents(
         };
       }
       const diff = formHomeStats.weightedFormScore - formAwayStats.weightedFormScore;
-      const vote: "1" | "X" | "2" = diff >= 0.08 ? "1" : diff <= -0.08 ? "2" : "X";
+      const vote: "1" | "X" | "2" | "neutro" =
+        diff >= 0.08 ? "1" : diff <= -0.08 ? "2" : drawPlausiblePre && Math.abs(diff) <= 0.04 ? "X" : "neutro";
       return {
         id: "weighted-form",
         agent: "Forma Ponderada (PPG)",
         family: "Forma e contexto",
         status: "executed" as const,
         vote,
-        confidence: Math.min(0.9, 0.45 + Math.abs(diff) * 0.6),
+        confidence: vote === "neutro" ? 0.48 : Math.min(0.9, 0.45 + Math.abs(diff) * 0.6),
         reason: `Momento recente casa ${(formHomeStats.weightedFormScore * 100).toFixed(0)}% vs fora ${(formAwayStats.weightedFormScore * 100).toFixed(0)}%.`,
       };
     })(),
@@ -1798,14 +1807,15 @@ export function runMatchAgents(
         };
       }
       const xgGap = match.homeXg - match.awayXg;
-      const vote: "1" | "X" | "2" = xgGap >= 0.25 ? "1" : xgGap <= -0.25 ? "2" : "X";
+      const vote: "1" | "X" | "2" | "neutro" =
+        xgGap >= 0.25 ? "1" : xgGap <= -0.25 ? "2" : drawPlausiblePre && Math.abs(xgGap) <= 0.14 ? "X" : "neutro";
       return {
         id: "xg-diff",
         agent: "Diferencial xG (Ataque/Defesa)",
         family: "Modelo de golos",
         status: "executed" as const,
         vote,
-        confidence: Math.min(0.92, 0.45 + Math.abs(xgGap) * 0.22),
+        confidence: vote === "neutro" ? 0.48 : Math.min(0.92, 0.45 + Math.abs(xgGap) * 0.22),
         reason: `xG ${match.homeXg.toFixed(2)} – ${match.awayXg.toFixed(2)} (dif. ${xgGap >= 0 ? "+" : ""}${xgGap.toFixed(2)}).`,
       };
     })(),
@@ -1901,7 +1911,7 @@ export function runMatchAgents(
           reason: "Tabela ESPN Summary ainda não carregada.",
         };
       }
-      const rankGap = st.awayRank - st.homeRank + 2;
+      const rankGap = st.awayRank - st.homeRank;
       const hasPpg =
         st.homePoints !== null &&
         st.awayPoints !== null &&
@@ -1912,18 +1922,18 @@ export function runMatchAgents(
       const homePpg = hasPpg ? st.homePoints! / st.homePlayed! : null;
       const awayPpg = hasPpg ? st.awayPoints! / st.awayPlayed! : null;
       const ppgGap = homePpg !== null && awayPpg !== null ? homePpg - awayPpg : null;
-      // Blend raw rank edge with PPG edge (neutralizing uneven games played)
+      // Blend raw rank edge with PPG edge (neutralizing uneven games played, without static home offset)
       const compositeGap =
-        ppgGap !== null ? rankGap * 0.6 + (ppgGap * 12 + 1.5) * 0.4 : rankGap;
-      const vote: "1" | "X" | "2" =
-        compositeGap >= 3.6 ? "1" : compositeGap <= -3.6 ? "2" : "X";
+        ppgGap !== null ? rankGap * 0.55 + (ppgGap * 14) * 0.45 : rankGap;
+      const vote: "1" | "X" | "2" | "neutro" =
+        compositeGap >= 3.0 ? "1" : compositeGap <= -3.0 ? "2" : "neutro";
       return {
         id: "standings",
         agent: "Classificação Oficial (Tabela)",
         family: "Tática e alinhamentos",
         status: "executed" as const,
         vote,
-        confidence: Math.min(0.88, 0.46 + Math.abs(compositeGap) * 0.025),
+        confidence: vote === "neutro" ? 0.48 : Math.min(0.88, 0.46 + Math.abs(compositeGap) * 0.025),
         reason:
           homePpg !== null && awayPpg !== null
             ? `#${st.homeRank} (${homePpg.toFixed(2)} pts/j) vs #${st.awayRank} (${awayPpg.toFixed(2)} pts/j).`
@@ -1962,16 +1972,16 @@ export function runMatchAgents(
           : null;
       const net =
         seasonDiff !== null
-          ? (hGd - aGd) * 0.72 + seasonDiff * 0.28 + 0.15
-          : hGd - aGd + 0.15;
-      const vote: "1" | "X" | "2" = net >= 0.32 ? "1" : net <= -0.32 ? "2" : "X";
+          ? (hGd - aGd) * 0.72 + seasonDiff * 0.28
+          : hGd - aGd;
+      const vote: "1" | "X" | "2" | "neutro" = net >= 0.35 ? "1" : net <= -0.35 ? "2" : "neutro";
       return {
         id: "last-five-goals",
         agent: "Golos Reais (Últimos 5)",
         family: "Forma e contexto",
         status: "executed" as const,
         vote,
-        confidence: Math.min(0.85, 0.46 + Math.abs(net) * 0.16),
+        confidence: vote === "neutro" ? 0.48 : Math.min(0.85, 0.46 + Math.abs(net) * 0.16),
         reason: `Saldo últimos 5j: Casa ${l5.homeGoalsFor}:${l5.homeGoalsAgainst} vs Fora ${l5.awayGoalsFor}:${l5.awayGoalsAgainst}.`,
       };
     })(),
@@ -2068,7 +2078,14 @@ export function runMatchAgents(
           reason: "Incoerência estrutural nos mercados.",
         };
       }
-      const vote: "1" | "X" | "2" = entropyRatio >= 0.96 ? "X" : topModelCode;
+      const topP =
+        topModelCode === "1"
+          ? probabilities!.home
+          : topModelCode === "X"
+            ? probabilities!.draw
+            : probabilities!.away;
+      const vote: "1" | "X" | "2" | "neutro" =
+        entropyRatio >= 0.94 || topP < 0.43 ? "neutro" : topModelCode;
       return {
         id: "coherence-entropy",
         agent: "Coerência & Entropia 1X2",
@@ -2091,7 +2108,7 @@ export function runMatchAgents(
           reason: "Aguardar distribuição válida.",
         };
       }
-      if (marketGapWarning || reliabilityTotal < 45) {
+      if (marketGapWarning || reliabilityTotal < 62 || !hasHistoricalStrength || shortTeamSample || targetMarketDegraded) {
         return {
           id: "calibration-audit",
           agent: "Auditoria & Calibração",
@@ -2101,7 +2118,9 @@ export function runMatchAgents(
           confidence: 0,
           reason: marketGapWarning
             ? "Veto preventivo por divergência ≥ 20 p.p. vs mercado."
-            : `Fiabilidade insuficiente (${reliabilityTotal}/100) para voto decisivo.`,
+            : !hasHistoricalStrength || shortTeamSample
+              ? "Sem amostra histórica suficiente para confirmação direcional."
+              : `Fiabilidade insuficiente (${reliabilityTotal}/100) para voto decisivo.`,
         };
       }
       return {
@@ -2306,6 +2325,12 @@ export function runMatchAgents(
     resolvedFamilyWeights,
     resolvedAgentWeights
   );
+  const precisionMeta = evaluatePrecisionMetaConsensus({
+    votes: allVotes,
+    decorrelatedConsensus,
+    reliabilityTotal,
+    marketGapWarning,
+  });
 
   const autonomousPreRefinement =
     probabilities && forecastAvailable
@@ -2438,7 +2463,9 @@ export function runMatchAgents(
     return (open - close) / open;
   })();
   const opBestSteamAgainst = opBestSteamMovePct <= -0.05;
-  const opBestSevereSteamAgainst = opBestSteamMovePct <= -0.08 && Boolean(opBest && opBest.edge < 0.06);
+  const opBestSevereSteamAgainst =
+    opBestSteamMovePct <= -0.09 ||
+    (opBestSteamMovePct <= -0.06 && Boolean(opBest && opBest.edge < 0.08));
   const opBestInjuryAgainst = Boolean(
     opBest &&
       context?.availability &&
@@ -2447,6 +2474,14 @@ export function runMatchAgents(
         (opBest.key === "away" &&
           context.availability.awayInjuries - context.availability.homeInjuries >= 3))
   );
+  const opConsensusFracturedBlock =
+    decorrelatedConsensus.fractured &&
+    decorrelatedConsensus.weightedConsensusPct < 60 &&
+    Boolean(opBest && opBest.edge < 0.07);
+  const opInjuryUnconfirmedBlock =
+    opBestInjuryAgainst &&
+    evoResult.diagnostics.lineupRecalc.status !== "executed" &&
+    Boolean(opBest && opBest.edge < 0.06);
   const opBestFatigueAgainst = Boolean(
     opBest &&
       ((opBest.key === "home" && restHomeUnder72 && !restAwayUnder72) ||
@@ -2520,6 +2555,10 @@ export function runMatchAgents(
       const dispScale = Math.max(0.65, 1 / (1 + (avgModelTvd - 0.08) * 3));
       adjustedOpKelly *= dispScale;
       opProtectiveAdjustments.push(`Stake ×${dispScale.toFixed(2)} por dispersão inter-modelos`);
+    }
+    if (precisionMeta.trapVetoes >= 2 && opBest && opBest.edge < 0.06) {
+      adjustedOpKelly *= 0.72;
+      opProtectiveAdjustments.push(`Stake ×0,72 por ${precisionMeta.trapVetoes} vetos anti-armadilha`);
     }
   }
   const opBestKelly = opTargetMarketDegraded
@@ -2685,7 +2724,17 @@ export function runMatchAgents(
         caution: opCaution,
       };
     }
-  } else if (opValue && opBest && opBest.odds && opBest.odds > 1.4 && !marketGapWarning && !opBestSevereSteamAgainst && !opTargetMarketDegraded) {
+  } else if (
+    opValue &&
+    opBest &&
+    opBest.odds &&
+    opBest.odds > 1.4 &&
+    !marketGapWarning &&
+    !opBestSevereSteamAgainst &&
+    !opTargetMarketDegraded &&
+    !opConsensusFracturedBlock &&
+    !opInjuryUnconfirmedBlock
+  ) {
     const code = outcomeCode(opBest.key);
     const consProb = match.consensus
       ? opBest.key === "home"
@@ -2710,6 +2759,7 @@ export function runMatchAgents(
       stakePct: Number((opBestKelly * 100).toFixed(1)),
       reasons: [
         ...(meetsThreshold75 ? [agentConsensus.summary] : []),
+        precisionMeta.summary,
         `Valor matemático (+EV): odd ${opBest.odds.toFixed(2)} oferece EV +${(opBest.ev! * 100).toFixed(1)}% (modelo ${pct(opBest.probability)} vs mercado justo ${pct(operationalFair[opBest.key])}, margem +${(opBest.edge * 100).toFixed(1)} p.p.).`,
         ...contextReasons,
         `Gestão de banca: fração ¼-Kelly de ${(opBestKelly * 100).toFixed(1)}% · Fiabilidade dos agentes ${reliabilityTotal}/100 (${reliabilityBreakdown.grade}).`,
@@ -3706,6 +3756,7 @@ export function runMatchAgents(
     evolutionDiagnostics: evoResult.diagnostics,
     trustDiagnostics,
     preMatchStudy,
+    precisionMeta,
   };
 }
 
@@ -3954,6 +4005,24 @@ export function runLiveMatchAgents(
 
   const pick1X2 = (h: number, d: number, a: number): "1" | "X" | "2" =>
     h >= d && h >= a ? "1" : d >= a ? "X" : "2";
+  const scoreDiff = fc ? fc.score.home - fc.score.away : 0;
+  const canVoteLiveWin = (side: "1" | "2"): boolean => {
+    if (!fc || fc.varFreezeAlert || fc.scoreReconciled === false) return false;
+    if (side === "1") {
+      if (scoreDiff <= -2) return false;
+      if (fc.minute >= 60 && scoreDiff < 0 && fc.probabilities.home < 0.18) return false;
+      return fc.probabilities.home >= 0.14;
+    }
+    if (scoreDiff >= 2) return false;
+    if (fc.minute >= 60 && scoreDiff > 0 && fc.probabilities.away < 0.18) return false;
+    return fc.probabilities.away >= 0.14;
+  };
+  const gateLiveVote = (v: "1" | "X" | "2" | "neutro"): "1" | "X" | "2" | "neutro" => {
+    if (!fc || fc.varFreezeAlert || fc.scoreReconciled === false) return "neutro";
+    if (v === "1" || v === "2") return canVoteLiveWin(v) ? v : "neutro";
+    if (v === "X" && Math.abs(scoreDiff) >= 2 && fc.probabilities.draw < 0.18) return "neutro";
+    return v;
+  };
 
   const votes: AgentConsensusVote[] = [
     (() => {
@@ -3971,7 +4040,11 @@ export function runLiveMatchAgents(
       const pCode = pick1X2(match.modelRaw.home, match.modelRaw.draw, match.modelRaw.away);
       const xgDiff = match.homeXg - match.awayXg;
       const st = _context?.standings;
-      const priorVote: "1" | "X" | "2" = Math.abs(xgDiff) < 0.2 ? "X" : pCode;
+      const priorRaw: "1" | "X" | "2" | "neutro" =
+        Math.abs(xgDiff) < 0.2 ? (match.modelRaw.draw >= 0.27 ? "X" : "neutro") : pCode;
+      const stalePre =
+        Boolean(fc && fc.minute >= 60 && ((scoreDiff >= 2 && priorRaw !== "1") || (scoreDiff <= -2 && priorRaw !== "2")));
+      const priorVote = stalePre ? ("neutro" as const) : fc ? gateLiveVote(priorRaw) : priorRaw;
       const rankAdvantageHome =
         st?.homeRank != null && st?.awayRank != null ? st.awayRank - st.homeRank : 0;
       const alignedWithTable =
@@ -3985,7 +4058,7 @@ export function runLiveMatchAgents(
         family: "Modelo de golos",
         status: "executed" as const,
         vote: priorVote,
-        confidence: Math.min(0.84, (hasHist ? 0.72 : 0.52) + (alignedWithTable ? 0.04 : 0)),
+        confidence: priorVote === "neutro" ? 0.45 : Math.min(0.84, (hasHist ? 0.72 : 0.52) + (alignedWithTable ? 0.04 : 0)),
         reason: hasHist
           ? `Base histórica (${match.historicalMatches}j): xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}${tableStr}.`
           : `Base de forma recente: xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}${tableStr}.`,
@@ -4006,7 +4079,15 @@ export function runLiveMatchAgents(
       const pair = tel.liveXg ?? tel.shotsOnTarget ?? tel.totalShots!;
       const scale = tel.liveXg ? 1 : tel.shotsOnTarget ? 0.3 : 0.1;
       const diff = (pair.home - pair.away) * scale;
-      const vote: "1" | "X" | "2" = diff >= 0.35 ? "1" : diff <= -0.35 ? "2" : "X";
+      const vote = gateLiveVote(
+        diff >= 0.35
+          ? "1"
+          : diff <= -0.35
+            ? "2"
+            : scoreDiff === 0 && fc.probabilities.draw >= 0.27 && Math.abs(diff) <= 0.14
+              ? "X"
+              : "neutro"
+      );
       const label = tel.liveXg
         ? `xG ${pair.home.toFixed(2)}–${pair.away.toFixed(2)}`
         : tel.shotsOnTarget
@@ -4018,7 +4099,7 @@ export function runLiveMatchAgents(
         family: "Ritmo live",
         status: "executed" as const,
         vote,
-        confidence: Math.min(0.9, (tel.liveXg ? 0.62 : 0.54) + Math.min(0.26, Math.abs(diff) * 0.22)),
+        confidence: vote === "neutro" ? 0.48 : Math.min(0.9, (tel.liveXg ? 0.62 : 0.54) + Math.min(0.26, Math.abs(diff) * 0.22)),
         reason: `${label} ao min. ${fc.minute}'.`,
       };
     })(),
@@ -4043,8 +4124,9 @@ export function runLiveMatchAgents(
             ? -0.9
             : 0;
       const pressureScore = cornerGap * 0.65 + possGap * 0.5 + recentMomShift;
-      const vote: "1" | "X" | "2" | "neutro" =
-        pressureScore >= 2.2 ? "1" : pressureScore <= -2.2 ? "2" : "neutro";
+      const vote = gateLiveVote(
+        pressureScore >= 2.2 ? "1" : pressureScore <= -2.2 ? "2" : "neutro"
+      );
       return {
         id: "live-pressure",
         agent: "Pressão Territorial & Cantos",
@@ -4107,7 +4189,7 @@ export function runLiveMatchAgents(
           agent: "Disciplina & Risco 2.º Amarelo",
           family: "Jogadores e disponibilidade",
           status: "executed" as const,
-          vote: "2" as const,
+          vote: gateLiveVote("2"),
           confidence: 0.76,
           reason: "Superioridade numérica do visitante por expulsão da casa.",
         };
@@ -4118,7 +4200,7 @@ export function runLiveMatchAgents(
           agent: "Disciplina & Risco 2.º Amarelo",
           family: "Jogadores e disponibilidade",
           status: "executed" as const,
-          vote: "1" as const,
+          vote: gateLiveVote("1"),
           confidence: 0.76,
           reason: "Superioridade numérica da casa por expulsão do visitante.",
         };
@@ -4129,7 +4211,7 @@ export function runLiveMatchAgents(
           agent: "Disciplina & Risco 2.º Amarelo",
           family: "Jogadores e disponibilidade",
           status: "executed" as const,
-          vote: "2" as const,
+          vote: gateLiveVote("2"),
           confidence: 0.6,
           reason: `${riskH} titulares da casa amarelados em campo (risco 2.º amarelo).`,
         };
@@ -4140,7 +4222,7 @@ export function runLiveMatchAgents(
           agent: "Disciplina & Risco 2.º Amarelo",
           family: "Jogadores e disponibilidade",
           status: "executed" as const,
-          vote: "1" as const,
+          vote: gateLiveVote("1"),
           confidence: 0.6,
           reason: `${riskA} titulares do visitante amarelados em campo (risco 2.º amarelo).`,
         };
@@ -4172,11 +4254,7 @@ export function runLiveMatchAgents(
       }
       const subPushHome = fc.liveFactors?.some((f) => f.includes("Subs ofensivas casa"));
       const subPushAway = fc.liveFactors?.some((f) => f.includes("Subs ofensivas fora"));
-      const vote: "1" | "X" | "2" | "neutro" = subPushHome
-        ? "1"
-        : subPushAway
-          ? "2"
-          : "neutro";
+      const vote = gateLiveVote(subPushHome ? "1" : subPushAway ? "2" : "neutro");
       return {
         id: "live-tactics-subs",
         agent: "Substituições Táticas & Banco",
@@ -4203,21 +4281,22 @@ export function runLiveMatchAgents(
       }
       const ng = fc.nextGoal;
       const leaderCode = pick1X2(fc.probabilities.home, fc.probabilities.draw, fc.probabilities.away);
-      const nextVote: "1" | "X" | "2" =
+      const nextVote = gateLiveVote(
         ng.drawNone >= 0.52
           ? leaderCode
           : ng.home >= ng.away + 0.08
             ? "1"
             : ng.away >= ng.home + 0.08
               ? "2"
-              : "X";
+              : "neutro"
+      );
       return {
         id: "live-next-goal",
         agent: "Modelo de Próximo Golo (Hazard)",
         family: "Modelo de golos",
         status: "executed" as const,
         vote: nextVote,
-        confidence: Math.max(0.55, Math.min(0.88, Math.max(ng.home, ng.away, ng.drawNone))),
+        confidence: nextVote === "neutro" ? 0.5 : Math.max(0.55, Math.min(0.88, Math.max(ng.home, ng.away, ng.drawNone))),
         reason: `Próx. golo: Casa ${pct(ng.home)} · Sem golo ${pct(ng.drawNone)} · Fora ${pct(ng.away)}.`,
       };
     })(),
@@ -4277,8 +4356,7 @@ export function runLiveMatchAgents(
       const hQual = tel.liveXg ? tel.liveXg.home / hShots : (tel.shotsOnTarget?.home ?? 0) / hShots;
       const aQual = tel.liveXg ? tel.liveXg.away / aShots : (tel.shotsOnTarget?.away ?? 0) / aShots;
       const effDiff = (tel.shotsOnTarget ? (tel.shotsOnTarget.home - tel.shotsOnTarget.away) * 0.14 : 0) + (hQual - aQual);
-      const vote: "1" | "X" | "2" | "neutro" =
-        effDiff >= 0.25 ? "1" : effDiff <= -0.25 ? "2" : "neutro";
+      const vote = gateLiveVote(effDiff >= 0.25 ? "1" : effDiff <= -0.25 ? "2" : "neutro");
       return {
         id: "live-shots-efficiency",
         agent: "Eficiência de Remates & Perigo Real",
@@ -4306,14 +4384,15 @@ export function runLiveMatchAgents(
       const remTotal = fc.remainingXg.home + fc.remainingXg.away;
       const goalGap = fc.remainingXg.home - fc.remainingXg.away;
       const over05Rem = fc.remainingMarkets?.over05Remaining ?? 0.5;
-      const vote: "1" | "X" | "2" | "neutro" =
+      const vote = gateLiveVote(
         over05Rem <= 0.42 && fc.score.home === fc.score.away
           ? "X"
           : goalGap >= 0.35 && remTotal >= 1.05
             ? "1"
             : goalGap <= -0.35 && remTotal >= 1.05
               ? "2"
-              : "neutro";
+              : "neutro"
+      );
       return {
         id: "live-goals-window",
         agent: "Especialista de Totais & Janela de Golos",
@@ -4339,7 +4418,7 @@ export function runLiveMatchAgents(
       const cH = tel.corners?.home ?? 0;
       const cA = tel.corners?.away ?? 0;
       const cDiff = cH - cA;
-      const vote: "1" | "X" | "2" | "neutro" = cDiff >= 3 ? "1" : cDiff <= -3 ? "2" : "neutro";
+      const vote = gateLiveVote(cDiff >= 3 ? "1" : cDiff <= -3 ? "2" : "neutro");
       return {
         id: "live-setpiece-corners",
         agent: "Bolas Paradas & Pressão de Cantos",

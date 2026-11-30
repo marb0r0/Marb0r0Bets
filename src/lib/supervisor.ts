@@ -348,8 +348,13 @@ export function superviseForecast(input: SupervisorInput): SupervisorResult {
 
   const maxObs = Math.max(...reliableMarkets.map((m) => m.observations));
   const bestBrier = Math.min(...reliableMarkets.map((m) => m.brier));
-  const stakeCap =
+  let stakeCap =
     maxObs >= 60 && bestBrier <= 0.17 ? 3 : maxObs >= 40 ? 2 : 1.5;
+  let confidenceReason = `Validado historicamente em ${reliableMarkets.length} mercado(s) (melhor Brier ${bestBrier.toFixed(3)}).`;
+  if (disagreementGap !== null && disagreementGap >= 0.14) {
+    stakeCap = Math.min(stakeCap, 1);
+    confidenceReason += ` Divergência moderada de ${(disagreementGap * 100).toFixed(1)} p.p. vs mercado — teto reduzido para 1%.`;
+  }
 
   return {
     decision: "acompanhar",
@@ -363,7 +368,7 @@ export function superviseForecast(input: SupervisorInput): SupervisorResult {
     disagreementSeverity,
     totalVariationDistance,
     recommendedMaxStakePct: stakeCap,
-    confidenceReason: `Validado historicamente em ${reliableMarkets.length} mercado(s) (melhor Brier ${bestBrier.toFixed(3)}).`,
+    confidenceReason,
     auditChecklist,
     reliableMarkets,
     insufficientMarkets,

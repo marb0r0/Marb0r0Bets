@@ -44,6 +44,7 @@ import {
   type AgentLearningState,
   type DailyAgentPredictionRecord,
 } from "../lib/agent-learning";
+import type { PrecisionMetaConsensus } from "../lib/autonomous-agents";
 import { superviseForecast } from "../lib/supervisor";
 import { buildDailyBriefingAiContext } from "../lib/ai-copilot";
 import { buildHighAccuracyCorePicks } from "../lib/high-accuracy";
@@ -290,12 +291,16 @@ export default function OverviewPage({
 
   const matchById = useMemo(() => new Map(matches.map((m) => [m.id, m])), [matches]);
 
-  const consensusMap = useMemo(() => {
+  const { consensusMap, precisionMetaByMatch } = useMemo(() => {
     const map: Record<string, number> = {};
+    const precision: Record<string, PrecisionMetaConsensus> = {};
     for (const d of agentDecisions) {
       map[d.report.matchId] = d.report.agentConsensus.consensusPct / 100;
+      if (d.report.precisionMeta) {
+        precision[d.report.matchId] = d.report.precisionMeta;
+      }
     }
-    return map;
+    return { consensusMap: map, precisionMetaByMatch: precision };
   }, [agentDecisions]);
 
   const councilById = useMemo(() => {
@@ -322,11 +327,12 @@ export default function OverviewPage({
         agentContexts,
         closingLines,
         consensusMap,
+        precisionMetaByMatch,
         minProbability: 0.74,
         minHistoricalMatches: 20,
         maxPerMatch: 1,
       }),
-    [matches, forecastRecords, agentContexts, closingLines, consensusMap]
+    [matches, forecastRecords, agentContexts, closingLines, consensusMap, precisionMetaByMatch]
   );
 
   const featuredMatches = useMemo(() => {
@@ -364,6 +370,7 @@ export default function OverviewPage({
     [topLiveOpportunities, actionableVerdicts, consensus75Verdicts, topPreMatchOpportunities]
   );
   const spotlightCouncil = spotlight ? councilById.get(spotlight.matchId) ?? null : null;
+  const spotlightPrecision = spotlight ? precisionMetaByMatch[spotlight.matchId] ?? null : null;
 
   const [coreEliteOnly, setCoreEliteOnly] = useState(false);
   const [deskTab, setDeskTab] = useState<DeskTab>("verdicts");
@@ -523,6 +530,14 @@ export default function OverviewPage({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>Piso ≥{pct(spotlightCouncil.certaintyFloorProb)}</span>
+                {spotlightPrecision && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className={spotlightPrecision.tier === "Bloqueado" ? "text-danger" : undefined}>
+                      {spotlightPrecision.tier}
+                    </span>
+                  </>
+                )}
               </div>
             )}
 
@@ -802,6 +817,7 @@ export default function OverviewPage({
                     <div className="verdict-card-foot">
                       <span className="muted-inline">
                         Supervisor: {supervisor.decision} · {report.activeModules} módulos
+                        {report.precisionMeta ? ` · ${report.precisionMeta.tier}` : ""}
                       </span>
                       <div className="card-foot-actions">
                         {onInspectMatch && match && (
@@ -1073,6 +1089,7 @@ export default function OverviewPage({
                       <span>Neutros/Esp.: {ac.breakdown.neutro + (ac.totalAgents - ac.executedAgents)}</span>
                       {modelProb !== null && <span>Modelo: {pct(modelProb)}</span>}
                       <span>Fiab.: {report.reliabilityScore}/100</span>
+                      {report.precisionMeta && <span>{report.precisionMeta.tier}</span>}
                     </div>
 
                     <p className="card-body-text">
@@ -1288,7 +1305,14 @@ export default function OverviewPage({
                             <strong className={pick.tier.startsWith("Elite") ? "text-positive" : ""}>
                               {pick.tier}
                             </strong>
-                            <small>{pick.historicalMatches}j liga</small>
+                            <small>
+                              {pick.historicalMatches}j liga
+                              {pick.precisionTier === "Máxima Precisão"
+                                ? " · Máx. Precisão"
+                                : pick.precisionTier === "Alta Precisão"
+                                  ? " · Alta Precisão"
+                                  : ""}
+                            </small>
                           </td>
                           <td>
                             <strong>{pick.match}</strong>

@@ -6,6 +6,7 @@ import {
   computeMultiSportAgentWeights,
   computePythagoreanWinPct,
   decorrelateMultiSportVotes,
+  evaluateMultiSportPrecisionShield,
   pythagoreanExponentForSport,
 } from "./multi-sport-agents.ts";
 import { evaluateMultiSportEvent } from "./multi-sport.ts";
@@ -13,16 +14,16 @@ import { applySportQualityGate } from "./multi-sport-gates.ts";
 import { computeMultiSportConfidenceBuckets } from "./multi-sport-calibration.ts";
 import { createMultiSportForecastSnapshot } from "./multi-sport-ledger.ts";
 
-test("MULTI_SPORT_AGENT_SPECS registers 30 autonomous agents (6 core + 24 specialized) across 6 families", () => {
-  assert.equal(MULTI_SPORT_AGENT_SPECS.length, 30);
+test("MULTI_SPORT_AGENT_SPECS registers 58 autonomous agents (6 core + 52 specialized) across 6 families", () => {
+  assert.equal(MULTI_SPORT_AGENT_SPECS.length, 58);
   const core = MULTI_SPORT_AGENT_SPECS.filter((a) => a.kind === "core");
   const specialized = MULTI_SPORT_AGENT_SPECS.filter((a) => a.kind === "specialized");
   assert.equal(core.length, 6);
-  assert.equal(specialized.length, 24);
+  assert.equal(specialized.length, 52);
   const families = new Set(MULTI_SPORT_AGENT_SPECS.map((a) => a.family));
   assert.equal(families.size, 6);
   const ids = new Set(MULTI_SPORT_AGENT_SPECS.map((a) => a.id));
-  assert.equal(ids.size, 30);
+  assert.equal(ids.size, 58);
 });
 
 test("computes sport-calibrated Pythagorean expectations", () => {
@@ -147,7 +148,7 @@ test("applies expanded sport quality gates for hockey, nfl, mlb, and mma", () =>
   assert.ok(nflWithCautions.cautions.length >= 3);
 });
 
-test("analyzes ESPN boxscore telemetry and populates 30-agent fullCouncil with Grand Slam BO5 Markov", () => {
+test("analyzes ESPN boxscore telemetry and populates 58-agent fullCouncil with Grand Slam BO5 Markov", () => {
   const tele = analyzeMultiSportTelemetry({
     status: "available",
     eventId: "nhl-t1",
@@ -180,13 +181,20 @@ test("analyzes ESPN boxscore telemetry and populates 30-agent fullCouncil with G
   });
   assert.ok(gsAnalysis);
   assert.equal(gsAnalysis.agentCouncil?.length, 6);
-  assert.equal(gsAnalysis.specializedCouncil?.length, 24);
-  assert.equal(gsAnalysis.fullCouncil?.length, 30);
+  assert.equal(gsAnalysis.specializedCouncil?.length, 52);
+  assert.equal(gsAnalysis.fullCouncil?.length, 58);
   assert.ok(gsAnalysis.markovSets && gsAnalysis.markovSets.expectedSets > 3.2);
   assert.ok(gsAnalysis.reliabilityBreakdown && ["A+", "A", "B", "C"].includes(gsAnalysis.reliabilityBreakdown.grade));
   assert.equal(gsAnalysis.validationStatus, "unvalidated");
   assert.equal(gsAnalysis.bestPlay, null);
   assert.equal(gsAnalysis.kellyFraction, 0);
+
+  const shield = evaluateMultiSportPrecisionShield({
+    votes: gsAnalysis.fullCouncil!,
+    consensus: gsAnalysis.decorrelatedConsensus!,
+    qualityGatePass: gsAnalysis.qualityGate?.pass ?? false,
+  });
+  assert.ok(["Máxima Precisão", "Alta Precisão", "Padrão", "Retido"].includes(shield.tier));
 });
 
 test("unlocks validated recommendation only when validationReport.eligible is true", () => {
@@ -224,3 +232,66 @@ test("unlocks validated recommendation only when validationReport.eligible is tr
   assert.ok(validated.kellyFraction > 0 && validated.kellyFraction <= 0.05);
   assert.equal(validated.supervisor?.decision, "Prosseguir (Validado)");
 });
+
+test("multi-sport agents avoid home underdog bias, audit-agent double counting, and live blowout false signals", () => {
+  // 1) Home underdog vs strong away favorite -> ms-home-court, ms-sample-reliability, ms-vig-audit stay neutro
+  const roadFav = evaluateMultiSportEvent({
+    id: "nba-road-fav",
+    sport: "basketball",
+    competition: "NBA",
+    espnSport: "basketball",
+    espnSlug: "nba",
+    start: "2026-11-26T23:00:00Z",
+    phase: "pre",
+    detail: "Agendado",
+    home: "Detroit Pistons",
+    away: "Boston Celtics",
+    homeRecord: "5-16",
+    awayRecord: "18-3",
+    odds: { provider: "DraftKings", homeOdds: 3.1, awayOdds: 1.38 },
+  });
+  assert.ok(roadFav?.specializedCouncil);
+  for (const id of ["ms-home-court", "ms-sample-reliability", "ms-vig-audit"]) {
+    const v = roadFav.specializedCouncil.find((a) => a.id === id);
+    assert.ok(v, `missing ${id}`);
+    assert.equal(v.vote, "neutro", `${id} must vote neutro on road favorite / audit`);
+  }
+
+  // 2) Live blowout (-24 pts in Q4) where trailing home wins Q4 32-24 in garbage time
+  const blowoutNba = evaluateMultiSportEvent(
+    {
+      id: "nba-blowout",
+      sport: "basketball",
+      competition: "NBA",
+      espnSport: "basketball",
+      espnSlug: "nba",
+      start: "2026-11-26T23:00:00Z",
+      phase: "in",
+      detail: "Q4 02:10",
+      home: "Charlotte Hornets",
+      away: "Boston Celtics",
+      homeScore: "92",
+      awayScore: "116",
+      homeRecord: "6-14",
+      awayRecord: "17-3",
+      linescores: { home: ["18", "20", "22", "32"], away: ["30", "32", "30", "24"] },
+    },
+    {
+      summary: {
+        status: "available",
+        eventId: "nba-blowout",
+        teamStats: [{ name: "FG%", home: "51.0%", away: "46.0%" }],
+        injuries: [],
+        predictor: null,
+        seasonSeriesSummary: null,
+        lineMovement: null,
+      },
+    }
+  );
+  assert.ok(blowoutNba?.specializedCouncil);
+  assert.equal(blowoutNba.specializedCouncil.find((a) => a.id === "ms-live-momentum")?.vote, "neutro");
+  assert.equal(blowoutNba.specializedCouncil.find((a) => a.id === "ms-live-boxscore-edge")?.vote, "neutro");
+  assert.equal(blowoutNba.specializedCouncil.find((a) => a.id === "ms-boxscore-shooting-efficiency")?.vote, "neutro");
+  assert.equal(blowoutNba.specializedCouncil.find((a) => a.id === "ms-live-comeback-trap-guard")?.vote, "away");
+});
+

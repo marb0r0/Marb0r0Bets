@@ -10,10 +10,13 @@ import {
   analyzeMultiSportTelemetry,
   computePythagoreanWinPct,
   decorrelateMultiSportVotes,
+  evaluateMultiSportPrecisionShield,
   evaluateSpecializedMultiSportAgents,
   type MultiSportDecorrelatedConsensus,
+  type MultiSportPrecisionShield,
   type TelemetrySummaryResult,
 } from "./multi-sport-agents.ts";
+export type { MultiSportPrecisionShield };
 
 export type OtherSport =
   | "basketball"
@@ -153,6 +156,7 @@ export type MultiSportAnalysis = {
   fullCouncil?: MultiSportAgentVote[];
   consensusHomePct?: number | null;
   decorrelatedConsensus?: MultiSportDecorrelatedConsensus | null;
+  precisionShield?: MultiSportPrecisionShield | null;
   qualityGate?: SportGateResult | null;
   supervisor?: MultiSportSupervisorDecision | null;
   telemetrySummary?: TelemetrySummaryResult | null;
@@ -474,6 +478,35 @@ function americanOddsToDecimal(raw: unknown): number | null {
   return n > 0 ? 1 + n / 100 : 1 + 100 / Math.abs(n);
 }
 
+function powerDeVigBinary(
+  oddsA: number,
+  oddsB: number
+): { pA: number; pB: number; overround: number } | null {
+  if (!Number.isFinite(oddsA) || !Number.isFinite(oddsB) || oddsA <= 1 || oddsB <= 1) {
+    return null;
+  }
+  const qA = 1 / oddsA;
+  const qB = 1 / oddsB;
+  const overround = qA + qB;
+  if (!Number.isFinite(overround) || overround < 1 || overround > 1.2) return null;
+  if (overround <= 1.0005) {
+    return { pA: qA / overround, pB: qB / overround, overround };
+  }
+  let lo = 1;
+  let hi = 8;
+  for (let i = 0; i < 32; i++) {
+    const mid = (lo + hi) * 0.5;
+    const sum = Math.pow(qA, mid) + Math.pow(qB, mid);
+    if (sum > 1) lo = mid;
+    else hi = mid;
+  }
+  const k = (lo + hi) * 0.5;
+  const pA = Math.pow(qA, k);
+  const pB = Math.pow(qB, k);
+  const norm = pA + pB;
+  return { pA: pA / norm, pB: pB / norm, overround };
+}
+
 function parseOdds(
   comp: NonNullable<RawEvent["competitions"]>[number] | undefined
 ): MultiSportOdds | null {
@@ -489,13 +522,11 @@ function parseOdds(
   let fairAway: number | null = null;
   let overround: number | null = null;
   if (homeOdds && awayOdds && homeOdds > 1 && awayOdds > 1) {
-    const ih = 1 / homeOdds;
-    const ia = 1 / awayOdds;
-    const sum = ih + ia;
-    if (sum >= 1 && sum <= 1.2) {
-      overround = sum;
-      fairHome = ih / sum;
-      fairAway = ia / sum;
+    const devig = powerDeVigBinary(homeOdds, awayOdds);
+    if (devig) {
+      overround = devig.overround;
+      fairHome = devig.pA;
+      fairAway = devig.pB;
     }
   }
   const overUnder =
@@ -673,6 +704,8 @@ export function evaluateMultiSportEvent(
     homeOddsRaw > 1 &&
     awayOddsRaw > 1
       ? (() => {
+          const devig = powerDeVigBinary(homeOddsRaw, awayOddsRaw);
+          if (devig) return { home: devig.pA, away: devig.pB };
           const ih = 1 / homeOddsRaw;
           const ia = 1 / awayOddsRaw;
           const sum = ih + ia;
@@ -791,7 +824,7 @@ export function evaluateMultiSportEvent(
     const denom = pA + pB - 2 * pA * pB;
     const log5 = denom > 0 ? (pA - pA * pB) / denom : 0.5;
     const sampleWeight =
-      Math.min(hGames, aGames) / (Math.min(hGames, aGames) + 10);
+      Math.min(hGames, aGames) / (Math.min(hGames, aGames) + 14);
     let blendedHome = 0.5 + (log5 - 0.5) * sampleWeight;
 
     if (pythagoreanProbHome !== null && expectedMarginHome !== null) {
@@ -1344,13 +1377,19 @@ export function evaluateMultiSportEvent(
     kellyFraction = exploratoryEdge.quarterKelly;
   }
 
+  const precisionShield = evaluateMultiSportPrecisionShield({
+    votes: fullCouncil,
+    consensus: decorrelatedConsensus,
+    qualityGatePass: finalGate.pass,
+  });
+
   const supervisor: MultiSportSupervisorDecision = (() => {
     if (isValidatedEligible && exploratoryEdge) {
       return {
         decision: "Prosseguir (Validado)",
         actionableForBetting: true,
         cautions: finalGate.cautions,
-        reason: `Modelo validado out-of-sample supera o mercado: ${exploratoryEdge.selection} com edge +${pctFmt(exploratoryEdge.edge)} e consenso decorrelacionado ${decorrelatedConsensus.weightedConsensusPct.toFixed(0)}%.`,
+        reason: `Modelo validado out-of-sample supera o mercado: ${exploratoryEdge.selection} com edge +${pctFmt(exploratoryEdge.edge)} e consenso decorrelacionado ${decorrelatedConsensus.weightedConsensusPct.toFixed(0)}% (${precisionShield.tier}).`,
       };
     }
     if (!hasRecords && !hasOdds) {
@@ -1377,12 +1416,13 @@ export function evaluateMultiSportEvent(
       actionableForBetting: false,
       cautions: [
         "Modalidade em calibração histórica out-of-sample antes de ativar recomendações automáticas.",
+        ...(precisionShield.trapVetoes > 0 ? [`${precisionShield.summary}`] : []),
         ...finalGate.cautions,
       ],
       reason:
         exploratoryEdge && exploratoryEdge.edge >= 0.03
-          ? `Leitura exploratória favorável a ${exploratoryEdge.selection} (+${pctFmt(exploratoryEdge.edge)} vs justa; consenso ${decorrelatedConsensus.weightedConsensusPct.toFixed(0)}%), retida para calibração.`
-          : `Consenso decorrelacionado de ${decorrelatedConsensus.weightedConsensusPct.toFixed(0)}% (${decorrelatedConsensus.executedAgents}/${decorrelatedConsensus.totalAgents} agentes ativos) em validação.`,
+          ? `Leitura exploratória favorável a ${exploratoryEdge.selection} (+${pctFmt(exploratoryEdge.edge)} vs justa; consenso ${decorrelatedConsensus.weightedConsensusPct.toFixed(0)}%, ${precisionShield.tier}), retida para calibração.`
+          : `Consenso decorrelacionado de ${decorrelatedConsensus.weightedConsensusPct.toFixed(0)}% (${decorrelatedConsensus.executedAgents}/${decorrelatedConsensus.totalAgents} agentes ativos · ${precisionShield.tier}) em validação.`,
     };
   })();
 
@@ -1586,6 +1626,7 @@ export function evaluateMultiSportEvent(
     fullCouncil,
     consensusHomePct,
     decorrelatedConsensus,
+    precisionShield,
     qualityGate: finalGate,
     supervisor,
     telemetrySummary: telemetry.comparisonsCount > 0 ? telemetry : null,

@@ -8,7 +8,7 @@ import {
 } from "./tipster-engine.ts";
 import { applyQualityGate } from "./agent-quality.ts";
 import { supervisorTvdVeto } from "./agent-evolution.ts";
-import { minEdgeForOdds } from "./evolution-agents.ts";
+import { minEdgeForOdds, shinFairProbabilities } from "./evolution-agents.ts";
 
 export type DecisionCandidate = {
   matchId: string;
@@ -132,7 +132,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
       missingOddsCount++;
       continue;
     }
-    const prices = [match.odds.home, match.odds.draw, match.odds.away];
+    const prices: [number, number, number] = [match.odds.home, match.odds.draw, match.odds.away];
     if (prices.some(price => !isOdds(price))) {
       invalidPriceCount++;
       continue;
@@ -143,7 +143,8 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
       invalidPriceCount++;
       continue;
     }
-    const fair = implied.map(value => value / overround);
+    const shin = shinFairProbabilities(prices);
+    const fair = [shin.home, shin.draw, shin.away];
     const modelProbs = {
       home: match.markets.find(item => item.group === "Resultado" && item.name === "1")?.probability ?? fair[0],
       draw: match.markets.find(item => item.group === "Resultado" && item.name === "X")?.probability ?? fair[1],
@@ -241,6 +242,34 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
 
       if (tipsterMode && graded.grade === "C") continue;
 
+      let finalAction = graded.action;
+      let finalStakePct = graded.stakePct;
+      const extraCautions: string[] = [];
+
+      if (tipsterMode && candidate.modelBasis === "recent-form" && candidate.historicalMatches < 8) {
+        if (finalAction === "apostar" || finalAction === "stake_reduzido") {
+          finalAction = "observar";
+          finalStakePct = 0;
+        }
+        extraCautions.push("Base apenas em forma recente (<8 jogos oficiais): manter em observação sem apostar.");
+      }
+
+      if (consensus !== null && consensus < 0.60) {
+        if (finalAction === "apostar" || finalAction === "stake_reduzido") {
+          finalAction = "observar";
+          finalStakePct = 0;
+        }
+        extraCautions.push(`Consenso dos agentes (${(consensus * 100).toFixed(0)}%) abaixo de 60%: risco de leitura fragmentada.`);
+      }
+
+      if (candidate.edge >= 0.16 && candidate.historicalMatches < 30) {
+        if (finalAction === "apostar") {
+          finalAction = "stake_reduzido";
+          finalStakePct = Math.min(finalStakePct, 0.008);
+        }
+        extraCautions.push("Edge extremo (>16 p.p.) com amostra <30j: risco de informação omitida no preço.");
+      }
+
       gradeCounts[graded.grade]++;
 
       selected.push({
@@ -259,10 +288,10 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         modelBasis: candidate.modelBasis,
         historicalMatches: candidate.historicalMatches,
         grade: graded.grade,
-        recommendedStakePct: graded.stakePct,
-        action: graded.action,
+        recommendedStakePct: finalStakePct,
+        action: finalAction,
         reasons: graded.reasons,
-        cautions: [...graded.cautions, ...candidate.supervisorCautions],
+        cautions: [...graded.cautions, ...candidate.supervisorCautions, ...extraCautions],
       });
     }
 
