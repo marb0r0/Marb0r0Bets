@@ -113,11 +113,11 @@ test("buildPhaseOperationalBoard accounts for all 120 specialists across 8 phase
   assert.equal(board.liveBriefs.length,1);
   assert.equal(board.liveBriefs[0].phaseId,"first-half");
   assert.ok(board.liveBriefs[0].forecast.liveFactors?.some((f)=>f.includes("Expulsão fora")));
-  assert.ok(board.liveBriefs[0].liveReport.votes.length===60);
+  assert.ok(board.liveBriefs[0].liveReport.votes.length===66);
   assert.ok(board.activeSpecialists>0&&board.activeSpecialists<=120);
 });
 
-test("105-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
+test("115-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
   const strongContext={
     eventId:"1",leagueId:"por.1",fetchedAt:"2099-01-01T12:00:00Z",
     standings:{homeRank:1,homePoints:52,homePlayed:20,homeDiff:"+32",awayRank:15,awayPoints:14,awayPlayed:20,awayDiff:"-21"},
@@ -127,7 +127,7 @@ test("105-agent consensus detects >75% agreement even without odds and rejects s
     seasonStats:{homeGoals:"45",homeConceded:"10",awayGoals:"12",awayConceded:"35"}
   };
   const strongNoOdds=runMatchAgents(withMarketConsensus({...base,odds:null}),strongContext);
-  assert.equal(strongNoOdds.agentConsensus.totalAgents,105);
+  assert.equal(strongNoOdds.agentConsensus.totalAgents,115);
   assert.equal(strongNoOdds.agentConsensus.meetsThreshold75,true);
   assert.ok(strongNoOdds.agentConsensus.consensusPct>75);
   assert.equal(strongNoOdds.agentConsensus.topOutcome,"1");
@@ -227,7 +227,7 @@ test("runLiveMatchAgents enforces VAR freeze / desync vetoes and allows mature l
     status:"available",
     updatedAt:"2025-01-01T16:05:00Z",
   });
-  assert.equal(good.votes.length,60);
+  assert.equal(good.votes.length,66);
   assert.equal(good.supervisor.decision,"acompanhar");
   assert.ok(good.reliabilityScore>=72);
   assert.ok(good.fairLiveMarkets.some((m)=>m.name==="Mais 0,5 golos restantes"));
@@ -686,7 +686,7 @@ test("preMatchStudy evaluates all open markets including ESPN Over/Under +EV and
     seasonStats: null,
   };
   const report = runMatchAgents(richMatch, ctx);
-  assert.equal(report.agentConsensus.totalAgents, 105);
+  assert.equal(report.agentConsensus.totalAgents, 115);
   assert.ok(report.agentConsensus.votes.some((v) => v.id === "goals-totals-master"));
   assert.ok(report.agentConsensus.votes.some((v) => v.id === "btts-clean-sheet"));
   assert.ok(report.agentConsensus.votes.some((v) => v.id === "handicap-dnb-specialist"));
@@ -908,6 +908,71 @@ test("recalculatePreMatchFromLineup applies low-block penalty and avoids double-
   // Low-block 5-defender + 2-attacker lowers xG more than 4-3-3, while confirmed XI only applies attenuated injury penalty (-0.02 instead of -0.06)
   assert.ok(resLowBlock.adjustedHomeXg < resBalanced.adjustedHomeXg);
   assert.ok(resBalanced.adjustedHomeXg >= base.homeXg * 0.975);
+});
+
+test("preMatchStudy and liveStudy incorporate empirical agentStats backing and expose live Jogador a marcar", async () => {
+  const { emptyAgentLearningState } = await import("./agent-learning.ts");
+  const richMatch = withMarketConsensus({
+    ...base,
+    id: "study-stats-1",
+    homeXg: 2.35,
+    awayXg: 0.72,
+    model: { home: 0.74, draw: 0.16, away: 0.1, over25: 0.61, btts: 0.45 },
+    modelRaw: { home: 0.74, draw: 0.16, away: 0.1 },
+    odds: { home: 1.55, draw: 4.3, away: 6.2 },
+  });
+  const ctx: MatchAgentContext = {
+    eventId: richMatch.id,
+    leagueId: "por.1",
+    fetchedAt: "2099-01-01T12:00:00Z",
+    standings: { homeRank: 1, homePoints: 50, homePlayed: 20, homeDiff: "+28", awayRank: 14, awayPoints: 18, awayPlayed: 20, awayDiff: "-14" },
+    lastFive: { homeGames: 5, homeGoalsFor: 13, homeGoalsAgainst: 3, awayGames: 5, awayGoalsFor: 4, awayGoalsAgainst: 10 },
+    lineMovement: { provider: "DraftKings", openHomeOdds: 1.65, closeHomeOdds: 1.55, openDrawOdds: 4.1, closeDrawOdds: 4.3, openAwayOdds: 5.5, closeAwayOdds: 6.2, overUnderLine: 2.5, overOdds: 1.85, underOdds: 1.98, spreadLine: "-1.0" },
+    availability: { homeRosterCount: 22, awayRosterCount: 20, homeInjuries: 0, awayInjuries: 2, injuryNames: [] },
+    lineups: {
+      home: {
+        team: "Casa",
+        formation: "4-3-3",
+        starters: [
+          { id: "gk", name: "GR", jersey: "1", position: "GK", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "st", name: "Matador 9", jersey: "9", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+        ],
+        substitutes: [],
+      },
+      away: {
+        team: "Fora",
+        formation: "4-4-2",
+        starters: [{ id: "agk", name: "GR2", jersey: "1", position: "GK", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 }],
+        substitutes: [],
+      },
+    },
+    seasonStats: { homeGoals: "45", homeConceded: "14", awayGoals: "18", awayConceded: "32" },
+  };
+  const learning = emptyAgentLearningState();
+  for (const agentId of ["poisson-core", "xg-balance", "auto-ppg-pace-gap", "auto-handicap-spread-value"]) {
+    learning.agentStats[`pre:${agentId}`] = {
+      key: `pre:${agentId}`,
+      id: agentId,
+      agent: agentId,
+      family: "Modelo de golos",
+      phase: "pre",
+      resolved: 25,
+      wins: 21,
+      losses: 4,
+      hitRate: 0.84,
+      avgConfidence: 0.72,
+      brier: 0.14,
+      calibrationGapPp: 2.0,
+      learnedWeight: 1.15,
+      status: "reforçado",
+    };
+  }
+  const rep = runMatchAgents(richMatch, ctx, null, { learningState: learning });
+  const opps = rep.preMatchStudy?.topOpportunities ?? [];
+  assert.ok(opps.length > 0);
+  const withBacking = opps.find((o) => (o.supportingAgentsCount ?? 0) > 0 && o.supportingAgentHitRate !== null);
+  assert.ok(withBacking, "expected at least one preMatchStudy opportunity with empirical supportingAgentHitRate");
+  assert.ok((withBacking!.supportingAgentHitRate ?? 0) >= 0.7);
 });
 
 

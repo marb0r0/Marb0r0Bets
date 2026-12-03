@@ -1,6 +1,7 @@
 import type { LiveForecast, MatchDetail, MatchView, TeamLineup } from "./football.ts";
 import type { AgentLearningState } from "./agent-learning.ts";
 import type { MatchEvolutionDiagnostics } from "./evolution-agents.ts";
+import type { MatchPropsForecast } from "./props-markets.ts";
 import type {
   AgentConsensusVote,
   FormMomentum,
@@ -57,10 +58,10 @@ const executedVote = (
   reason,
 });
 
-/** Canonical inventory of all 128 autonomous runtime specialists (80 pre-match + 48 live). */
+/** Canonical inventory of all 144 autonomous runtime specialists (90 pre-match + 54 live). */
 export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
-  // Pre-match (80 across 7 domains)
-  // 1. Modelo de golos (18)
+  // Pre-match (90 across 7 domains)
+  // 1. Modelo de golos (20)
   { id: "auto-poisson-share", name: "Quota Ofensiva Poisson (Casa/Fora)", phase: "pregame", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-xpts-alignment", name: "Expectativa de Pontos (xPTS)", phase: "pregame", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-blowout-margin", name: "Risco de Diferença >= 2 Golos", phase: "pregame", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -79,6 +80,8 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-zip-draw-inflation", name: "Inflação Zero-Inflated (ZIP) de Empates", phase: "pregame", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-first-goal-leverage", name: "Vantagem de Primeiro Golo Esperado", phase: "pregame", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-variance-coefficient-golos", name: "Controlo de Variância & Dispersão Weibull", phase: "pregame", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-corners-setpiece-pace", name: "Cantos & Pressão de Flanco", phase: "pregame", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-sot-finishing-volume", name: "Volume & Enquadramento de Remates", phase: "pregame", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
   // 2. Forma e contexto (15)
   { id: "auto-form-momentum-slope", name: "Inclinação Recente da Forma (3j vs 5j)", phase: "pregame", family: "Forma e contexto", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -96,6 +99,7 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-clean-sheet-l5-trend", name: "Disciplina Defensiva Últimos 5 Jogos", phase: "pregame", family: "Forma e contexto", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-rest-recovery-edge", name: "Diferencial de Recuperação (<72h vs Descanso)", phase: "pregame", family: "Forma e contexto", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-h2h-derby-stability", name: "Estabilidade Histórica H2H & Clássicos", phase: "pregame", family: "Forma e contexto", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-corner-differential-pressure", name: "Assimetria de Cantos Pró/Contra", phase: "pregame", family: "Forma e contexto", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
   // 3. Mercados e preços (13)
   { id: "auto-vig-health", name: "Auditoria de Liquidez e Margem", phase: "pregame", family: "Mercados e preços", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -111,8 +115,10 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-fair-draw-compression", name: "Compressão de Preço do Empate Justo", phase: "pregame", family: "Mercados e preços", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-spread-implied-dominance", name: "Dominância Implícita do Handicap Asiático", phase: "pregame", family: "Mercados e preços", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-steam-persistence-check", name: "Confirmação Unidirecional de Linha", phase: "pregame", family: "Mercados e preços", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-double-chance-draw-shield", name: "Escudo de Dupla Hipótese 1X/X2", phase: "pregame", family: "Mercados e preços", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-handicap-spread-value", name: "Leitura de Spread & Handicap Asiático", phase: "pregame", family: "Mercados e preços", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
-  // 4. Tática e alinhamentos (11)
+  // 4. Tática e alinhamentos (13)
   { id: "auto-ppg-pace-gap", name: "Ritmo de Pontuação da Época (PPG Tabela)", phase: "pregame", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-table-tier-gap", name: "Separação de Escalões na Tabela", phase: "pregame", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-standings-gd-trend", name: "Tendência Líquida de Saldo na Liga", phase: "pregame", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -124,8 +130,10 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-tactical-motivation-stakes", name: "Urgência Competitiva & Objetivos de Tabela", phase: "pregame", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-two-leg-tie-context", name: "Gestão de Eliminatória em 2.ª Mão", phase: "pregame", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-weather-goal-drag", name: "Atrito Meteorológico na Produção de Golos", phase: "pregame", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-cards-discipline-tension", name: "Índice de Disciplina & Cartões", phase: "pregame", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-card-referee-derby-multiplier", name: "Multiplicador de Tensão & Dérbi em Cartões", phase: "pregame", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
-  // 5. Jogadores e disponibilidade (8)
+  // 5. Jogadores e disponibilidade (9)
   { id: "auto-injury-severity-ratio", name: "Rácio de Baixas Médicas (Casa/Fora)", phase: "pregame", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-lineup-attack-delta", name: "Impacto Ofensivo do Onze Confirmado", phase: "pregame", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-bench-impact-depth", name: "Qualidade de Opções no Banco", phase: "pregame", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -134,6 +142,7 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-injury-market-divergence", name: "Cruzamento Baixas Clínicas vs Preço", phase: "pregame", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-squad-depth-resilience", name: "Resiliência do Banco sob Desgaste", phase: "pregame", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-finishing-regression-guard", name: "Guarda de Regressão de Finalização", phase: "pregame", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-goalscorer-xg-concentration", name: "Concentração de xG nos Marcadores", phase: "pregame", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
   // 6. Risco e decisão (8)
   { id: "auto-tail-edge-guard", name: "Controlo de Risco de Cauda & Odd Mínima", phase: "pregame", family: "Risco e decisão", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -145,7 +154,7 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-entropy-precision-gate", name: "Porta de Entropia de Shannon (Clareza)", phase: "pregame", family: "Risco e decisão", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-kelly-fraction-stability", name: "Estabilidade Fracional de Banca", phase: "pregame", family: "Risco e decisão", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
-  // 7. Aprendizagem e validação (7)
+  // 7. Aprendizagem e validação (9)
   { id: "auto-brier-league-guard", name: "Guarda Histórica de Brier na Liga", phase: "pregame", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-multi-model-quorum", name: "Quórum Inter-Modelos (DC × Elo × ZIP × Shin)", phase: "pregame", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-league-market-brier-check", name: "Verificação de Calibração Liga × Mercado", phase: "pregame", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -153,9 +162,11 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-temperature-scaling-guard", name: "Supervisor de Escala de Temperatura", phase: "pregame", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-specialist-weight-alignment", name: "Alinhamento com Pesos Reforçados", phase: "pregame", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-anti-trap-meta-supervisor", name: "Meta-Supervisor Anti-Armadilha", phase: "pregame", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-agent-stats-family-router", name: "Roteador por Estatística Empírica das Famílias", phase: "pregame", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-specialist-brier-selector", name: "Seletor Calibrado de Especialistas Multi-Mercado", phase: "pregame", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
-  // Live (48 across 6 domains)
-  // 1. Ritmo live (16)
+  // Live (54 across 6 domains)
+  // 1. Ritmo live (18)
   { id: "auto-live-xg-residual", name: "Diferencial xG vs Marcador (Regressão)", phase: "live", family: "Ritmo live", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-shot-volume", name: "Volume Bruto de Finalização Live", phase: "live", family: "Ritmo live", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-sot-precision", name: "Precisão de Enquadramento à Baliza", phase: "live", family: "Ritmo live", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -172,8 +183,10 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-live-second-half-pressure", name: "Pressão Acumulada na 2.ª Parte", phase: "live", family: "Ritmo live", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-redcard-man-advantage", name: "Assimetria Numérica (Expulsões)", phase: "live", family: "Ritmo live", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-keeper-workload", name: "Carga Defensiva & Defesa de Guarda-Redes", phase: "live", family: "Ritmo live", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-live-corners-velocity", name: "Cadência Real de Cantos Live", phase: "live", family: "Ritmo live", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-live-sot-conversion-gap", name: "Qualidade & Eficiência de Remates Enquadrados", phase: "live", family: "Ritmo live", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
-  // 2. Modelo de golos (10)
+  // 2. Modelo de golos (11)
   { id: "auto-live-bayesian-shrinkage", name: "Ponderação Bayesiana Prior vs Live", phase: "live", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-over-remaining", name: "Taxa de Golo Restante (+0,5 Golos)", phase: "live", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-projected-margin", name: "Projeção Final de Margem (xG Projetado)", phase: "live", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -184,6 +197,7 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-live-draw-decay-clock", name: "Decaimento Temporal do Empate ao Vivo", phase: "live", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-variance-band-margin", name: "Banda de Variância & Consolidação de Vantagem", phase: "live", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-pre-live-convergence", name: "Convergência Modelo Pré-Jogo × Tempo Real", phase: "live", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-live-handicap-margin-hold", name: "Sustentação de Handicap & Margem Live", phase: "live", family: "Modelo de golos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
   // 3. Tática e alinhamentos (9)
   { id: "auto-live-halftime-shift", name: "Ajuste Tático Pós-Intervalo / 2.ª Parte", phase: "live", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -196,11 +210,13 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-live-chasing-open-space", name: "Espaço Aberto em Transição (Perseguidor)", phase: "live", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-discipline-card-trap", name: "Armadilha Disciplinar & Risco de 2.º Amarelo", phase: "live", family: "Tática e alinhamentos", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
-  // 4. Jogadores e disponibilidade (4)
+  // 4. Jogadores e disponibilidade (6)
   { id: "auto-live-foul-aggression", name: "Intensidade de Faltas & Pressão Física", phase: "live", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-sub-offensive-delta", name: "Impacto das Substituições Ativas", phase: "live", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-goalscorer-on-pitch", name: "Presença de Finalizadores em Campo", phase: "live", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-disciplinary-suspension-risk", name: "Risco de Inferioridade Numérica Iminente", phase: "live", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-live-cards-escalation", name: "Escalada Disciplinar & Faltas em Direto", phase: "live", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-live-scorer-threat-active", name: "Ameaça Ativa dos Marcadores em Campo", phase: "live", family: "Jogadores e disponibilidade", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
   // 5. Risco e decisão (6)
   { id: "auto-live-stoppage-volatility", name: "Risco de Descontos & Variância Tardia", phase: "live", family: "Risco e decisão", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
@@ -210,10 +226,11 @@ export const AUTONOMOUS_RUNTIME_SPECS: AutonomousRegistryEntry[] = [
   { id: "auto-live-anti-trap-comeback-veto", name: "Veto Anti-Armadilha de Reviravolta Improvável", phase: "live", family: "Risco e decisão", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-clock-desync-shield", name: "Escudo de Integridade Cronómetro/VAR", phase: "live", family: "Risco e decisão", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 
-  // 6. Aprendizagem e validação (3)
+  // 6. Aprendizagem e validação (4)
   { id: "auto-live-category-calibrator", name: "Calibrador de Regime Live Aprendido", phase: "live", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-window-regime-check", name: "Auditoria de Janela Temporal Live", phase: "live", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
   { id: "auto-live-prematch-bias-carryover", name: "Transição de Calibração Pré-Jogo → Live", phase: "live", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
+  { id: "auto-live-agent-stats-gate", name: "Filtro Empírico por Taxa de Acerto Live dos Agentes", phase: "live", family: "Aprendizagem e validação", source: "src/lib/autonomous-agents.ts", execution: "conditional" },
 ];
 
 function parseGoalDiffString(val: string | null | undefined): number | null {
@@ -262,10 +279,11 @@ export type AutonomousPreMatchInputs = {
   reliability: ReliabilityBreakdown;
   evoDiagnostics: MatchEvolutionDiagnostics;
   learningState?: AgentLearningState | null;
+  propsForecast?: MatchPropsForecast | null;
 };
 
 /**
- * Evaluates 36 autonomous conditional pre-match quantitative agents.
+ * Evaluates 90 autonomous conditional pre-match quantitative agents.
  * Every agent operates strictly on real verified signals and emits `waiting`
  * when its required data source is unavailable.
  */
@@ -289,6 +307,7 @@ export function buildAutonomousPreMatchAgents(
     reliability,
     evoDiagnostics,
     learningState,
+    propsForecast,
   } = input;
 
   const over25Prob =
@@ -1332,6 +1351,179 @@ export function buildAutonomousPreMatchAgents(
     votes.push(executedVote("auto-anti-trap-meta-supervisor", "Meta-Supervisor Anti-Armadilha", "Aprendizagem e validação", trapFree ? topC : "neutro", trapFree ? clamp(0.58 + ratio * 0.25, 0.58, 0.88) : 0.42, `Meta-quórum ${aligned}/${decisiveSoFar.length} (${(ratio * 100).toFixed(0)}%) · fiabilidade ${reliability.total}/100.`));
   }
 
+  // ── Expansão +10 Especialistas Multi-Mercado & Estatísticas (Total Pré = 90) ──
+
+  // #81 auto-corners-setpiece-pace
+  if (
+    !propsForecast?.corners?.available ||
+    propsForecast.corners.expectedHome === null ||
+    propsForecast.corners.expectedAway === null ||
+    propsForecast.corners.expectedTotal === null
+  ) {
+    votes.push(waitingVote("auto-corners-setpiece-pace", "Cantos & Pressão de Flanco", "Modelo de golos", "Sem base histórica/xG suficiente para cantos."));
+  } else {
+    const c = propsForecast.corners;
+    const hExp = c.expectedHome!;
+    const aExp = c.expectedAway!;
+    const tExp = c.expectedTotal!;
+    const diff = hExp - aExp;
+    const vote: "1" | "X" | "2" | "neutro" = diff >= 1.6 ? "1" : diff <= -1.6 ? "2" : "neutro";
+    votes.push(executedVote("auto-corners-setpiece-pace", "Cantos & Pressão de Flanco", "Modelo de golos", vote, vote === "neutro" ? 0.49 : clamp(0.54 + Math.abs(diff) * 0.05, 0.54, 0.8), `Cantos esp. ${tExp.toFixed(1)} (${hExp.toFixed(1)}–${aExp.toFixed(1)}).`));
+  }
+
+  // #82 auto-sot-finishing-volume
+  if (
+    !propsForecast?.shotsOnTarget?.available ||
+    propsForecast.shotsOnTarget.expectedHome === null ||
+    propsForecast.shotsOnTarget.expectedAway === null ||
+    propsForecast.shotsOnTarget.expectedTotal === null
+  ) {
+    votes.push(waitingVote("auto-sot-finishing-volume", "Volume & Enquadramento de Remates", "Modelo de golos", "Sem projeção de remates enquadrados disponível."));
+  } else {
+    const sot = propsForecast.shotsOnTarget;
+    const hExp = sot.expectedHome!;
+    const aExp = sot.expectedAway!;
+    const tExp = sot.expectedTotal!;
+    const diff = hExp - aExp;
+    const vote: "1" | "X" | "2" | "neutro" = diff >= 1.2 ? "1" : diff <= -1.2 ? "2" : "neutro";
+    votes.push(executedVote("auto-sot-finishing-volume", "Volume & Enquadramento de Remates", "Modelo de golos", vote, vote === "neutro" ? 0.49 : clamp(0.54 + Math.abs(diff) * 0.06, 0.54, 0.82), `Remates enq. esp. ${tExp.toFixed(1)} (${hExp.toFixed(1)}–${aExp.toFixed(1)}).`));
+  }
+
+  // #83 auto-corner-differential-pressure
+  const cornerSampleGames = propsForecast?.corners
+    ? Math.min(propsForecast.corners.sampleMatches.home, propsForecast.corners.sampleMatches.away)
+    : 0;
+  if (
+    !propsForecast?.corners?.available ||
+    propsForecast.corners.expectedHome === null ||
+    propsForecast.corners.expectedAway === null ||
+    propsForecast.corners.expectedTotal === null ||
+    cornerSampleGames < 3
+  ) {
+    votes.push(waitingVote("auto-corner-differential-pressure", "Assimetria de Cantos Pró/Contra", "Forma e contexto", "Requer ≥ 3 jogos por equipa com registo real de cantos."));
+  } else {
+    const c = propsForecast.corners;
+    const diff = c.expectedHome! - c.expectedAway!;
+    const tExp = c.expectedTotal!;
+    const vote: "1" | "X" | "2" | "neutro" = diff >= 1.4 && tExp >= 8.2 ? "1" : diff <= -1.4 && tExp >= 8.2 ? "2" : "neutro";
+    votes.push(executedVote("auto-corner-differential-pressure", "Assimetria de Cantos Pró/Contra", "Forma e contexto", vote, vote === "neutro" ? 0.49 : 0.61, `Pressão de cantos (${c.sampleMatches.home}+${c.sampleMatches.away}j reais): dif. ${diff >= 0 ? "+" : ""}${diff.toFixed(1)}.`));
+  }
+
+  // #84 auto-double-chance-draw-shield
+  if (!forecastAvailable || !effectiveProbs) {
+    votes.push(waitingVote("auto-double-chance-draw-shield", "Escudo de Dupla Hipótese 1X/X2", "Mercados e preços", "Sem probabilidades 1X2 para blindagem."));
+  } else {
+    const p1X = effectiveProbs.home + effectiveProbs.draw;
+    const pX2 = effectiveProbs.away + effectiveProbs.draw;
+    const vote: "1" | "X" | "2" | "neutro" =
+      effectiveProbs.home >= 0.65 && p1X >= 0.84
+        ? "1"
+        : effectiveProbs.away >= 0.65 && pX2 >= 0.84
+          ? "2"
+          : "neutro";
+    const bestSide = p1X >= pX2 ? `1X (${pct(p1X)})` : `X2 (${pct(pX2)})`;
+    votes.push(executedVote("auto-double-chance-draw-shield", "Escudo de Dupla Hipótese 1X/X2", "Mercados e preços", vote, vote === "neutro" ? 0.5 : clamp(Math.max(p1X, pX2) * 0.85, 0.58, 0.84), `Proteção dupla hipótese líder: ${bestSide}.`));
+  }
+
+  // #85 auto-handicap-spread-value
+  if (!forecastAvailable || !effectiveProbs) {
+    votes.push(waitingVote("auto-handicap-spread-value", "Leitura de Spread & Handicap Asiático", "Mercados e preços", "Sem xG pré-jogo para estimar spread asiático."));
+  } else {
+    const xgDiff = match.homeXg - match.awayXg;
+    const dnbHome = effectiveProbs.home / Math.max(0.01, effectiveProbs.home + effectiveProbs.away);
+    const dnbAway = 1 - dnbHome;
+    const vote: "1" | "X" | "2" | "neutro" =
+      xgDiff >= 0.72 && effectiveProbs.home >= 0.56
+        ? "1"
+        : xgDiff <= -0.72 && effectiveProbs.away >= 0.56
+          ? "2"
+          : "neutro";
+    votes.push(executedVote("auto-handicap-spread-value", "Leitura de Spread & Handicap Asiático", "Mercados e preços", vote, vote === "neutro" ? 0.49 : clamp(0.54 + Math.abs(xgDiff) * 0.14, 0.55, 0.84), `DNB Casa ${pct(dnbHome)} / Fora ${pct(dnbAway)} · dif. xG ${xgDiff >= 0 ? "+" : ""}${xgDiff.toFixed(2)}.`));
+  }
+
+  // #86 auto-cards-discipline-tension
+  if (
+    !propsForecast?.cards?.available ||
+    propsForecast.cards.expectedHome === null ||
+    propsForecast.cards.expectedAway === null ||
+    propsForecast.cards.expectedTotal === null
+  ) {
+    votes.push(waitingVote("auto-cards-discipline-tension", "Índice de Disciplina & Cartões", "Tática e alinhamentos", "Sem projeção disciplinar disponível."));
+  } else {
+    const cd = propsForecast.cards;
+    const hExp = cd.expectedHome!;
+    const aExp = cd.expectedAway!;
+    const tExp = cd.expectedTotal!;
+    const highTension = tExp >= 4.9;
+    const topC = effectiveProbs ? pick1X2(effectiveProbs.home, effectiveProbs.draw, effectiveProbs.away) : "neutro";
+    const vote: "1" | "X" | "2" | "neutro" = highTension || topC === "neutro" ? "neutro" : topC === "X" && !drawPlausiblePre ? "neutro" : topC;
+    votes.push(executedVote("auto-cards-discipline-tension", "Índice de Disciplina & Cartões", "Tática e alinhamentos", vote, highTension ? 0.44 : 0.56, `Cartões esp. ${tExp.toFixed(1)} (${hExp.toFixed(1)}–${aExp.toFixed(1)})${highTension ? " · tensão alta" : ""}.`));
+  }
+
+  // #87 auto-card-referee-derby-multiplier
+  const cardSampleGames = propsForecast?.cards
+    ? Math.min(propsForecast.cards.sampleMatches.home, propsForecast.cards.sampleMatches.away)
+    : 0;
+  if (
+    !propsForecast?.cards?.available ||
+    propsForecast.cards.expectedTotal === null ||
+    (!evoDiagnostics.derby.isDerby && cardSampleGames < 3)
+  ) {
+    votes.push(waitingVote("auto-card-referee-derby-multiplier", "Multiplicador de Tensão & Dérbi em Cartões", "Tática e alinhamentos", "Requer contexto de dérbi ou ≥ 3 jogos com cartões."));
+  } else {
+    const tExp = propsForecast.cards.expectedTotal!;
+    const chaosCards = evoDiagnostics.derby.isDerby && tExp >= 4.7;
+    const vote: "1" | "X" | "2" | "neutro" = chaosCards && drawPlausiblePre ? "X" : "neutro";
+    votes.push(executedVote("auto-card-referee-derby-multiplier", "Multiplicador de Tensão & Dérbi em Cartões", "Tática e alinhamentos", vote, chaosCards ? 0.56 : 0.5, `${evoDiagnostics.derby.isDerby ? "Dérbi · " : ""}tensão disciplinar ${tExp.toFixed(1)} amarelos.`));
+  }
+
+  // #88 auto-goalscorer-xg-concentration
+  const scorerPlayers = propsForecast?.goalscorers?.players ?? [];
+  if (!propsForecast?.goalscorers?.available || scorerPlayers.length === 0) {
+    votes.push(waitingVote("auto-goalscorer-xg-concentration", "Concentração de xG nos Marcadores", "Jogadores e disponibilidade", "Sem líderes/marcadores publicados no jogo."));
+  } else {
+    const homeSum = scorerPlayers.filter((p) => p.playerInfo?.side === "home").slice(0, 2).reduce((s, p) => s + p.probability, 0);
+    const awaySum = scorerPlayers.filter((p) => p.playerInfo?.side === "away").slice(0, 2).reduce((s, p) => s + p.probability, 0);
+    const gap = homeSum - awaySum;
+    const vote: "1" | "X" | "2" | "neutro" = gap >= 0.16 ? "1" : gap <= -0.16 ? "2" : "neutro";
+    const topName = scorerPlayers[0] ? `${scorerPlayers[0].selection} (${pct(scorerPlayers[0].probability)})` : "—";
+    votes.push(executedVote("auto-goalscorer-xg-concentration", "Concentração de xG nos Marcadores", "Jogadores e disponibilidade", vote, vote === "neutro" ? 0.5 : clamp(0.55 + Math.abs(gap) * 0.4, 0.55, 0.8), `Principal marcador: ${topName} · dif. top-2 ${gap >= 0 ? "+" : ""}${(gap * 100).toFixed(0)} p.p.`));
+  }
+
+  // #89 auto-agent-stats-family-router
+  if (!forecastAvailable || !effectiveProbs || !learningState || learningState.preSettledCount < 5 || Object.keys(learningState.agentStats).length === 0) {
+    votes.push(waitingVote("auto-agent-stats-family-router", "Roteador por Estatística Empírica das Famílias", "Aprendizagem e validação", "Requer ≥ 5 jogos pré-jogo liquidados com estatísticas por agente."));
+  } else {
+    const topC = pick1X2(effectiveProbs.home, effectiveProbs.draw, effectiveProbs.away);
+    const alignedStats = votes
+      .filter((v) => v.status === "executed" && v.vote === topC)
+      .map((v) => learningState.agentStats[`pre:${v.id}`])
+      .filter((st): st is NonNullable<typeof st> => Boolean(st && st.resolved >= 3));
+    if (alignedStats.length === 0) {
+      votes.push(executedVote("auto-agent-stats-family-router", "Roteador por Estatística Empírica das Famílias", "Aprendizagem e validação", "neutro", 0.5, "Sem amostra mínima (≥3j) nos agentes alinhados neste jogo."));
+    } else {
+      const avgHit = alignedStats.reduce((s, st) => s + st.hitRate, 0) / alignedStats.length;
+      const avgBrier = alignedStats.reduce((s, st) => s + st.brier, 0) / alignedStats.length;
+      const veto = avgHit < 0.45 || avgBrier > 0.27;
+      const strong = !veto && alignedStats.length >= 3 && avgHit >= 0.58 && avgBrier <= 0.225;
+      votes.push(executedVote("auto-agent-stats-family-router", "Roteador por Estatística Empírica das Famílias", "Aprendizagem e validação", veto ? "neutro" : strong && !(topC === "X" && !drawPlausiblePre) ? topC : "neutro", veto ? 0.41 : strong ? clamp(0.56 + (avgHit - 0.5) * 0.6, 0.56, 0.86) : 0.5, `${alignedStats.length} agentes em ${topC}: acerto médio ${(avgHit * 100).toFixed(0)}%, Brier ${avgBrier.toFixed(3)}.`));
+    }
+  }
+
+  // #90 auto-specialist-brier-selector
+  if (!forecastAvailable || !effectiveProbs || !learningState || Object.keys(learningState.marketSpecialistStats).length === 0) {
+    votes.push(waitingVote("auto-specialist-brier-selector", "Seletor Calibrado de Especialistas Multi-Mercado", "Aprendizagem e validação", "Sem histórico liquidado de especialistas multi-mercado."));
+  } else {
+    const allSpecs = Object.values(learningState.marketSpecialistStats).filter((s) => s.phase === "pre");
+    const leagueSpecs = allSpecs.filter((s) => s.league === match.league);
+    const pool = leagueSpecs.length > 0 ? leagueSpecs : allSpecs;
+    const validated = pool.filter((s) => s.status === "validada").length;
+    const degraded = pool.filter((s) => s.status === "degradada").length;
+    const topC = pick1X2(effectiveProbs.home, effectiveProbs.draw, effectiveProbs.away);
+    const ok = pool.length > 0 && degraded <= validated && !(topC === "X" && !drawPlausiblePre);
+    votes.push(executedVote("auto-specialist-brier-selector", "Seletor Calibrado de Especialistas Multi-Mercado", "Aprendizagem e validação", ok && validated >= 1 ? topC : "neutro", degraded > validated ? 0.43 : validated >= 1 ? 0.65 : 0.51, `Especialistas ${leagueSpecs.length > 0 ? match.league : "globais"}: ${validated} validados / ${degraded} degradados.`));
+  }
+
   return votes;
 }
 
@@ -1343,17 +1535,18 @@ export type AutonomousLiveInputs = {
   hasHist: boolean;
   hasForm: boolean;
   learningState?: AgentLearningState | null;
+  livePropsForecast?: MatchPropsForecast | null;
 };
 
 /**
- * Evaluates 20 autonomous conditional live quantitative agents.
+ * Evaluates 54 autonomous conditional live quantitative agents.
  * Strictly checks telemetry presence (`tel.*`, `recentMomentum`, `lineups`, `timeline`)
  * and returns `waiting` whenever live feeds have not yet published a signal.
  */
 export function buildAutonomousLiveAgents(
   input: AutonomousLiveInputs
 ): AgentConsensusVote[] {
-  const { match, fc, detail, hasHist, hasForm, learningState } = input;
+  const { match, fc, detail, hasHist, hasForm, learningState, livePropsForecast } = input;
   const tel = fc?.telemetrySummary;
   const votes: AgentConsensusVote[] = [];
 
@@ -2001,6 +2194,88 @@ export function buildAutonomousLiveAgents(
     votes.push(executedVote("auto-live-prematch-bias-carryover", "Transição de Calibração Pré-Jogo → Live", "Aprendizagem e validação", vote, overconfident ? 0.42 : 0.62, overconfident ? `Pré-jogo sobreconfiante em ${match.league} (${leader}): exige cautela ao vivo.` : `Transição pré→live saudável em ${match.league} (${leader}).`));
   }
 
+  // ── Expansão +6 Especialistas Live Multi-Mercado (Total Live = 54) ───────
+
+  // #49 auto-live-corners-velocity
+  if (!fc || !tel?.hasCorners || !tel.corners || fc.minute < 10) {
+    votes.push(waitingVote("auto-live-corners-velocity", "Cadência Real de Cantos Live", "Ritmo live", "Requer cantos ao vivo e ≥ 10' de jogo."));
+  } else {
+    const cDiff = tel.corners.home - tel.corners.away;
+    const totalCorners = tel.corners.home + tel.corners.away;
+    const cRate = totalCorners / Math.max(10, fc.minute);
+    const vote = gateLiveVote(cDiff >= 3 ? "1" : cDiff <= -3 ? "2" : "neutro");
+    const liveCornerTotal = livePropsForecast?.corners?.available ? livePropsForecast.corners.expectedTotal : null;
+    votes.push(executedVote("auto-live-corners-velocity", "Cadência Real de Cantos Live", "Ritmo live", vote, vote === "neutro" ? 0.49 : clamp(0.55 + Math.abs(cDiff) * 0.04, 0.55, 0.82), `Cantos ${tel.corners.home}–${tel.corners.away} (${(cRate * 90).toFixed(1)}/90')${liveCornerTotal !== null ? ` · esp. ${liveCornerTotal.toFixed(1)}` : ""}.`));
+  }
+
+  // #50 auto-live-sot-conversion-gap
+  if (!fc || !tel?.hasShotsOnTarget || !tel.shotsOnTarget) {
+    votes.push(waitingVote("auto-live-sot-conversion-gap", "Qualidade & Eficiência de Remates Enquadrados", "Ritmo live", "Sem remates enquadrados ao vivo."));
+  } else {
+    const sotDiff = tel.shotsOnTarget.home - tel.shotsOnTarget.away;
+    const vote = gateLiveVote(sotDiff >= 3 ? "1" : sotDiff <= -3 ? "2" : "neutro");
+    votes.push(executedVote("auto-live-sot-conversion-gap", "Qualidade & Eficiência de Remates Enquadrados", "Ritmo live", vote, vote === "neutro" ? 0.49 : clamp(0.56 + Math.abs(sotDiff) * 0.04, 0.56, 0.85), `Remates enq. ${tel.shotsOnTarget.home}–${tel.shotsOnTarget.away}.`));
+  }
+
+  // #51 auto-live-handicap-margin-hold
+  if (!fc || fc.minute < 20) {
+    votes.push(waitingVote("auto-live-handicap-margin-hold", "Sustentação de Handicap & Margem Live", "Modelo de golos", "Requer ≥ 20' de jogo e modelo live."));
+  } else {
+    const remDiff = fc.remainingXg.home - fc.remainingXg.away;
+    const vote = gateLiveVote(
+      scoreDiff >= 1 && remDiff >= -0.25
+        ? "1"
+        : scoreDiff <= -1 && remDiff <= 0.25
+          ? "2"
+          : scoreDiff === 0 && Math.abs(remDiff) >= 0.45
+            ? remDiff > 0 ? "1" : "2"
+            : "neutro"
+    );
+    votes.push(executedVote("auto-live-handicap-margin-hold", "Sustentação de Handicap & Margem Live", "Modelo de golos", vote, vote === "neutro" ? 0.49 : 0.63, `Margem ${scoreDiff >= 0 ? "+" : ""}${scoreDiff} · xG restante dif. ${remDiff >= 0 ? "+" : ""}${remDiff.toFixed(2)}.`));
+  }
+
+  // #52 auto-live-cards-escalation
+  if (!fc || (!tel?.hasFouls && !fc.secondYellowRisk)) {
+    votes.push(waitingVote("auto-live-cards-escalation", "Escalada Disciplinar & Faltas em Direto", "Jogadores e disponibilidade", "Sem registo live de faltas nem amarelos."));
+  } else {
+    const hWarn = fc.secondYellowRisk?.home ?? 0;
+    const aWarn = fc.secondYellowRisk?.away ?? 0;
+    const wDiff = aWarn - hWarn;
+    const vote = gateLiveVote(wDiff >= 2 ? "1" : wDiff <= -2 ? "2" : "neutro");
+    votes.push(executedVote("auto-live-cards-escalation", "Escalada Disciplinar & Faltas em Direto", "Jogadores e disponibilidade", vote, vote === "neutro" ? 0.5 : 0.59, `Amarelados em campo: ${hWarn} casa vs ${aWarn} fora.`));
+  }
+
+  // #53 auto-live-scorer-threat-active
+  const liveScorerPlayers = livePropsForecast?.goalscorers?.players ?? [];
+  if (!fc || !livePropsForecast?.goalscorers?.available || liveScorerPlayers.length === 0) {
+    votes.push(waitingVote("auto-live-scorer-threat-active", "Ameaça Ativa dos Marcadores em Campo", "Jogadores e disponibilidade", "Sem dados ativos de marcadores no feed live."));
+  } else {
+    const topH = liveScorerPlayers.filter((c) => c.playerInfo?.side === "home")[0]?.probability ?? 0;
+    const topA = liveScorerPlayers.filter((c) => c.playerInfo?.side === "away")[0]?.probability ?? 0;
+    const gap = topH - topA;
+    const vote = gateLiveVote(gap >= 0.14 ? "1" : gap <= -0.14 ? "2" : "neutro");
+    votes.push(executedVote("auto-live-scorer-threat-active", "Ameaça Ativa dos Marcadores em Campo", "Jogadores e disponibilidade", vote, vote === "neutro" ? 0.5 : 0.6, `Top marcador ativo: ${liveScorerPlayers[0]?.selection ?? "—"} (${pct(liveScorerPlayers[0]?.probability ?? 0)}).`));
+  }
+
+  // #54 auto-live-agent-stats-gate
+  if (!fc || !learningState || learningState.liveSettledCount < 4 || Object.keys(learningState.agentStats).length === 0) {
+    votes.push(waitingVote("auto-live-agent-stats-gate", "Filtro Empírico por Taxa de Acerto Live dos Agentes", "Aprendizagem e validação", "Requer ≥ 4 sinais live liquidados com estatística por agente."));
+  } else {
+    const leader = pick1X2(fc.probabilities.home, fc.probabilities.draw, fc.probabilities.away);
+    const aligned = votes
+      .filter((v) => v.status === "executed" && v.vote === leader)
+      .map((v) => learningState.agentStats[`live:${v.id}`])
+      .filter((st): st is NonNullable<typeof st> => Boolean(st && st.resolved >= 2));
+    if (aligned.length === 0) {
+      votes.push(executedVote("auto-live-agent-stats-gate", "Filtro Empírico por Taxa de Acerto Live dos Agentes", "Aprendizagem e validação", "neutro", 0.5, "Sem histórico live suficiente nos agentes concordantes."));
+    } else {
+      const avgHit = aligned.reduce((s, st) => s + st.hitRate, 0) / aligned.length;
+      const veto = avgHit < 0.45;
+      const endorse = !veto && avgHit >= 0.58 && aligned.length >= 2;
+      votes.push(executedVote("auto-live-agent-stats-gate", "Filtro Empírico por Taxa de Acerto Live dos Agentes", "Aprendizagem e validação", veto ? "neutro" : endorse ? gateLiveVote(leader) : "neutro", veto ? 0.41 : endorse ? 0.68 : 0.5, `Histórico live dos concordantes (${aligned.length}): acerto ${(avgHit * 100).toFixed(0)}%.`));
+    }
+  }
+
   return votes;
 }
 
@@ -2024,8 +2299,10 @@ const TRAP_GUARD_AGENT_IDS = new Set([
   "auto-league-market-brier-check",
   "auto-anti-trap-meta-supervisor",
   "auto-injury-market-divergence",
+  "auto-agent-stats-family-router",
   "auto-live-anti-trap-comeback-veto",
   "auto-live-clock-desync-shield",
+  "auto-live-agent-stats-gate",
 ]);
 
 /**

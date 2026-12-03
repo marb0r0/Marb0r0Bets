@@ -320,6 +320,11 @@ export default function OverviewPage({
     return map;
   }, [agentDecisions, liveMatches, liveReportById, agentContexts]);
 
+  const reportsByMatchId = useMemo(
+    () => Object.fromEntries(agentDecisions.map((d) => [d.report.matchId, d.report])),
+    [agentDecisions]
+  );
+
   const highAccuracyScan = useMemo(
     () =>
       buildHighAccuracyCorePicks(matches, {
@@ -328,11 +333,13 @@ export default function OverviewPage({
         closingLines,
         consensusMap,
         precisionMetaByMatch,
+        reportsByMatchId,
+        learningState: agentLearningState,
         minProbability: 0.74,
         minHistoricalMatches: 20,
         maxPerMatch: 1,
       }),
-    [matches, forecastRecords, agentContexts, closingLines, consensusMap, precisionMetaByMatch]
+    [matches, forecastRecords, agentContexts, closingLines, consensusMap, precisionMetaByMatch, reportsByMatchId, agentLearningState]
   );
 
   const featuredMatches = useMemo(() => {
@@ -457,7 +464,7 @@ export default function OverviewPage({
               disabled={historyDetailSyncing || historyBootstrapping || !matches.length}
             >
               <Database size={15} className={historyDetailSyncing ? "spin" : ""} />
-              {historyDetailSyncing ? "Cantos/cartões…" : "Cantos e cartões"}
+              {historyDetailSyncing ? "A sincronizar stats…" : "Cantos, remates e cartões"}
             </button>
             <button
               type="button"
@@ -1206,7 +1213,7 @@ export default function OverviewPage({
                             <Crosshair size={13} /> Raio-X
                           </button>
                         )}
-                        {item.match && item.bestPick.bookOdds !== null && (
+                        {item.match && oddRef !== null && (
                           <button
                             type="button"
                             className={inSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
@@ -1218,13 +1225,18 @@ export default function OverviewPage({
                                 league: item.report.league,
                                 market: item.bestPick.market,
                                 selection: item.bestPick.selection,
-                                odds: item.bestPick.bookOdds!,
+                                odds: oddRef,
+                                oddsSource: item.bestPick.bookOdds !== null ? "book" : "fair",
                                 probability: item.bestPick.probability,
                               })
                             }
                           >
                             <Ticket size={13} />
-                            {inSlip ? "No Boletim" : `@ ${item.bestPick.bookOdds.toFixed(2)}`}
+                            {inSlip
+                              ? "No Boletim"
+                              : item.bestPick.bookOdds !== null
+                                ? `@ ${oddRef.toFixed(2)}`
+                                : `Justa @${oddRef.toFixed(2)}`}
                           </button>
                         )}
                       </div>

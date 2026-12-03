@@ -34,6 +34,14 @@ import { buildLiveMatchAiContext, buildPreMatchAiContext } from "../lib/ai-copil
 import AgentCouncilPanel from "./AgentCouncilPanel";
 import AICopilotCard from "./AICopilotCard";
 import LiveValueCalculator from "./LiveValueCalculator";
+import { loadHistoricalResults } from "../lib/historical-ledger";
+import {
+  buildMatchPropsForecast,
+  loadMatchScorerAndTeamEvidence,
+  type MatchScorerAndTeamEvidence,
+  type PropCategorySection,
+  type PropLineMarket,
+} from "../lib/props-markets";
 import { pct, type ForecastRecord, type SlipPick } from "../types";
 import {
   calculateForecastMetrics,
@@ -78,6 +86,11 @@ export default function MatchXRayModal({
   const [tab, setTab] = useState<XRayTab>("matrix");
   const [detailState, setDetailState] = useState<{ matchId: string; data: MatchDetail } | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [propEvidence, setPropEvidence] = useState<{
+    matchId: string;
+    data: MatchScorerAndTeamEvidence | null;
+  } | null>(null);
+  const [loadingPropsEvidence, setLoadingPropsEvidence] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [submittingStake, setSubmittingStake] = useState(false);
   const [stateTick, setStateTick] = useState(0);
@@ -91,6 +104,7 @@ export default function MatchXRayModal({
     setSubmittingStake(false);
     setTab("matrix");
     setDetailState(null);
+    setPropEvidence(null);
     setAgentVoteFilter("all");
     setAgentFamilyFilter("all");
   }, [m?.id]);
@@ -137,6 +151,24 @@ export default function MatchXRayModal({
 
   const activeDetail =
     externalDetail ?? (detailState && detailState.matchId === matchId ? detailState.data : null);
+
+  const homeName = m?.home ?? null;
+  const awayName = m?.away ?? null;
+  useEffect(() => {
+    if (!matchId || !leagueId || !homeName || !awayName) return;
+    let active = true;
+    setLoadingPropsEvidence(true);
+    void loadMatchScorerAndTeamEvidence(leagueId, homeName, awayName)
+      .then((data) => {
+        if (active) setPropEvidence({ matchId, data });
+      })
+      .finally(() => {
+        if (active) setLoadingPropsEvidence(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [matchId, leagueId, homeName, awayName]);
 
   const matrix = useMemo(() => {
     if (!m) return [];
@@ -245,6 +277,39 @@ export default function MatchXRayModal({
     () => (m && liveReport ? synthesizeLiveCouncil(m, liveReport) : null),
     [m, liveReport]
   );
+
+  const xrayPropsForecast = useMemo(() => {
+    if (!m) return null;
+    const historicalResults =
+      typeof window === "undefined" ? [] : loadHistoricalResults(window.localStorage);
+    const activeEvidence =
+      propEvidence && propEvidence.matchId === m.id ? propEvidence.data : null;
+    return buildMatchPropsForecast({
+      match: m,
+      historicalResults,
+      adjustedXg:
+        agentReport?.preMatchStudy?.adjustedXg ??
+        (liveForecast ? liveForecast.remainingXg : { home: m.homeXg, away: m.awayXg }),
+      lineups: activeDetail?.lineups ?? context?.lineups ?? null,
+      liveDetail: activeDetail,
+      scorerLeaders: context?.scorerLeaders ?? null,
+      standings: context?.standings
+        ? {
+            homeRank: context.standings.homeRank,
+            awayRank: context.standings.awayRank,
+          }
+        : null,
+      isDerby: agentReport?.evolutionDiagnostics?.derby?.isDerby,
+      evidence: activeEvidence,
+    });
+  }, [m, propEvidence, agentReport, liveForecast, activeDetail, context, stateTick]);
+
+  const propLinesCount = xrayPropsForecast
+    ? xrayPropsForecast.corners.lines.length +
+      xrayPropsForecast.shotsOnTarget.lines.length +
+      xrayPropsForecast.cards.lines.length +
+      xrayPropsForecast.goalscorers.players.length
+    : 0;
 
   useEffect(() => {
     if (!m) {
@@ -471,7 +536,7 @@ export default function MatchXRayModal({
             className={tab === "markets" ? "seg-tab active" : "seg-tab"}
             onClick={() => setTab("markets")}
           >
-            Mercados ({m.markets.length})
+            Mercados ({m.markets.length + propLinesCount})
           </button>
         </div>
 
@@ -855,26 +920,56 @@ export default function MatchXRayModal({
                   <p className="muted-inline">{liveReport.liveStudy.tacticalState}</p>
                   {liveReport.liveStudy.topOpportunities.length > 0 ? (
                     <div className="signal-list">
-                      {liveReport.liveStudy.topOpportunities.map((opp, idx) => (
-                        <div className="signal-row" key={opp.id}>
-                          <div className="signal-main">
-                            <strong className={idx === 0 ? "text-positive" : undefined}>
-                              {idx === 0 ? "★ Melhor prognóstico: " : ""}{opp.market} — {opp.selection}
-                            </strong>
-                            <span>
-                              {opp.category} · {opp.thesis}
-                            </span>
+                      {liveReport.liveStudy.topOpportunities.map((opp, idx) => {
+                        const liveSlipId = `${m.id}:live:${opp.id}`;
+                        const liveInSlip = slip.some((s) => s.id === liveSlipId);
+                        return (
+                          <div className="signal-row" key={opp.id}>
+                            <div className="signal-main">
+                              <strong className={idx === 0 ? "text-positive" : undefined}>
+                                {idx === 0 ? "★ Melhor prognóstico: " : ""}{opp.market} — {opp.selection}
+                              </strong>
+                              <span>
+                                {opp.category} · {opp.thesis}
+                              </span>
+                            </div>
+                            <div className="signal-nums">
+                              <b className={idx === 0 ? "text-positive" : undefined}>
+                                {pct(opp.probability)} {opp.fairOdds ? `(@${opp.fairOdds.toFixed(2)})` : ""}
+                              </b>
+                              <span>
+                                {opp.confidenceLabel} ({opp.studyScore}/100) · Δ {opp.liveShiftPp >= 0 ? "+" : ""}{opp.liveShiftPp.toFixed(1)} p.p.
+                                {opp.supportingAgentsCount ? ` · ${opp.supportingAgentsCount} ag.` : ""}
+                                {opp.supportingAgentHitRate !== null && opp.supportingAgentHitRate !== undefined
+                                  ? ` (${Math.round(opp.supportingAgentHitRate * 100)}% acerto)`
+                                  : ""}
+                              </span>
+                              {opp.fairOdds !== null && (
+                                <button
+                                  type="button"
+                                  className={liveInSlip ? "secondary-btn xray-trigger-btn mt-xs" : "primary-btn xray-trigger-btn mt-xs"}
+                                  onClick={() =>
+                                    togglePick({
+                                      id: liveSlipId,
+                                      matchId: m.id,
+                                      match: `${m.home} vs ${m.away}`,
+                                      league: m.league,
+                                      market: opp.market,
+                                      selection: opp.selection,
+                                      odds: opp.fairOdds!,
+                                      oddsSource: "fair",
+                                      probability: opp.probability,
+                                    })
+                                  }
+                                >
+                                  <Ticket size={12} />
+                                  {liveInSlip ? "No Boletim" : `Justa @${opp.fairOdds.toFixed(2)}`}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                          <div className="signal-nums">
-                            <b className={idx === 0 ? "text-positive" : undefined}>
-                              {pct(opp.probability)} {opp.fairOdds ? `@${opp.fairOdds.toFixed(2)}` : ""}
-                            </b>
-                            <span>
-                              {opp.confidenceLabel} ({opp.studyScore}/100) · Δ {opp.liveShiftPp >= 0 ? "+" : ""}{opp.liveShiftPp.toFixed(1)} p.p.
-                            </span>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <p className="text-warning">{liveReport.liveStudy.blockedReason ?? liveReport.liveStudy.studySummary}</p>
@@ -1074,6 +1169,8 @@ export default function MatchXRayModal({
                     {agentReport.preMatchStudy.topOpportunities.map((opp, idx) => {
                       const oppSlipId = `${m.id}:pre:${opp.id}`;
                       const oppInSlip = slip.some((s) => s.id === oppSlipId);
+                      const effectiveOdd = opp.bookOdds ?? opp.fairOdds;
+                      const oddSource: "book" | "fair" = opp.bookOdds !== null ? "book" : "fair";
                       return (
                         <div className="signal-row" key={`xray-pre-${opp.id}`}>
                           <div className="signal-main">
@@ -1087,13 +1184,17 @@ export default function MatchXRayModal({
                           <div className="signal-nums">
                             <b className={idx === 0 ? "text-positive" : undefined}>
                               {pct(opp.probability)}
-                              {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (@${opp.fairOdds.toFixed(2)})` : ""}
+                              {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (justa @${opp.fairOdds.toFixed(2)})` : ""}
                             </b>
                             <span>
                               {opp.confidenceLabel} ({opp.studyScore}/100)
                               {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
+                              {opp.supportingAgentsCount ? ` · ${opp.supportingAgentsCount} ag.` : ""}
+                              {opp.supportingAgentHitRate !== null && opp.supportingAgentHitRate !== undefined
+                                ? ` (${Math.round(opp.supportingAgentHitRate * 100)}% acerto)`
+                                : ""}
                             </span>
-                            {opp.bookOdds !== null && (
+                            {effectiveOdd !== null && (
                               <button
                                 type="button"
                                 className={oppInSlip ? "secondary-btn xray-trigger-btn mt-xs" : "primary-btn xray-trigger-btn mt-xs"}
@@ -1105,13 +1206,18 @@ export default function MatchXRayModal({
                                     league: m.league,
                                     market: opp.market,
                                     selection: opp.selection,
-                                    odds: opp.bookOdds!,
+                                    odds: effectiveOdd,
+                                    oddsSource: oddSource,
                                     probability: opp.probability,
                                   })
                                 }
                               >
                                 <Ticket size={12} />
-                                {oppInSlip ? "No Boletim" : `@ ${opp.bookOdds.toFixed(2)}`}
+                                {oppInSlip
+                                  ? "No Boletim"
+                                  : oddSource === "book"
+                                    ? `@ ${effectiveOdd.toFixed(2)}`
+                                    : `Justa @${effectiveOdd.toFixed(2)}`}
                               </button>
                             )}
                           </div>
@@ -1351,22 +1457,179 @@ export default function MatchXRayModal({
           )}
 
           {tab === "markets" && (
-            <div className="market-groups-grid">
-              {Array.from(new Set(m.markets.map((x) => x.group))).map((group) => (
-                <div className="market-group-box" key={group}>
-                  <h4>{group}</h4>
-                  <div className="market-kv-list">
-                    {m.markets
-                      .filter((x) => x.group === group)
-                      .map((item) => (
-                        <div className="market-kv" key={item.name}>
-                          <span>{item.name}</span>
-                          <b>{pct(item.probability)}</b>
+            <div className="stack-lg">
+              {xrayPropsForecast && (
+                <div className="subpanel-box">
+                  <div className="clean-card-head">
+                    <h4>
+                      Mercados Especiais (Cantos · Remates Enq. · Cartões · Jogador a Marcar)
+                    </h4>
+                    <span className="muted-inline">
+                      {loadingPropsEvidence
+                        ? "A carregar plantel e médias época ESPN…"
+                        : `Estado: ${xrayPropsForecast.status} · Odds justas editáveis no Boletim`}
+                    </span>
+                  </div>
+
+                  <div className="props-xray-grid">
+                    {(
+                      [
+                        { title: "Cantos", section: xrayPropsForecast.corners },
+                        { title: "Remates enquadrados", section: xrayPropsForecast.shotsOnTarget },
+                        { title: "Cartões amarelos", section: xrayPropsForecast.cards },
+                      ] as Array<{ title: string; section: PropCategorySection }>
+                    ).map(({ title, section }) => (
+                      <div className="props-section-card" key={title}>
+                        <div className="clean-card-head">
+                          <strong>{title}</strong>
+                          {section.available && section.expectedTotal !== null && (
+                            <span className="muted-inline mono-num">
+                              Esp. {section.expectedHome?.toFixed(1)} – {section.expectedAway?.toFixed(1)} (Total{" "}
+                              {section.expectedTotal.toFixed(1)})
+                              {section.currentHome !== undefined
+                                ? ` · Atual ${section.currentHome}–${section.currentAway ?? 0}`
+                                : ""}
+                            </span>
+                          )}
                         </div>
-                      ))}
+                        <small className="muted-inline">{section.note}</small>
+                        {!section.available ? (
+                          <p className="muted-inline mt-xs">
+                            Sem linhas disponíveis sem amostra real ESPN.
+                          </p>
+                        ) : (
+                          <div className="props-lines-list">
+                            {section.lines.slice(0, 8).map((line: PropLineMarket) => {
+                              const propSlipId = `${m.id}:prop:${line.id}`;
+                              const inSlip = slip.some((s) => s.id === propSlipId);
+                              return (
+                                <div className="props-line-row" key={line.id}>
+                                  <div className="props-line-meta">
+                                    <span>{line.market}</span>
+                                    <small className="mono-num">
+                                      {pct(line.probability)} · justa @{line.fairOdds.toFixed(2)}
+                                    </small>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className={inSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
+                                    onClick={() =>
+                                      togglePick({
+                                        id: propSlipId,
+                                        matchId: m.id,
+                                        match: `${m.home} vs ${m.away}`,
+                                        league: m.league,
+                                        market: line.market,
+                                        selection: line.selection,
+                                        odds: line.fairOdds,
+                                        oddsSource: "fair",
+                                        probability: line.probability,
+                                        sport: "football",
+                                      })
+                                    }
+                                  >
+                                    <Ticket size={12} />
+                                    {inSlip ? "No Boletim" : `+ Boletim @${line.fairOdds.toFixed(2)}`}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+
+                    <div className="props-section-card">
+                      <div className="clean-card-head">
+                        <strong>Jogador a marcar</strong>
+                        <span className="muted-inline mono-num">
+                          xG {xrayPropsForecast.goalscorers.homeTeamXg.toFixed(2)} –{" "}
+                          {xrayPropsForecast.goalscorers.awayTeamXg.toFixed(2)}
+                        </span>
+                      </div>
+                      <small className="muted-inline">{xrayPropsForecast.goalscorers.note}</small>
+                      {!xrayPropsForecast.goalscorers.available ? (
+                        <p className="muted-inline mt-xs">
+                          {loadingPropsEvidence
+                            ? "A consultar plantéis e golos individuais reais na ESPN…"
+                            : xrayPropsForecast.goalscorers.note}
+                        </p>
+                      ) : (
+                        <div className="props-lines-list">
+                          {xrayPropsForecast.goalscorers.players.slice(0, 10).map((line) => {
+                            const propSlipId = `${m.id}:prop:${line.id}`;
+                            const inSlip = slip.some((s) => s.id === propSlipId);
+                            const pi = line.playerInfo;
+                            const metaBits = [
+                              pi?.team,
+                              pi?.position,
+                              pi?.starter ? "Titular" : "Plantel",
+                              pi?.seasonGoals !== undefined && pi?.seasonApps
+                                ? `${pi.seasonGoals}g/${pi.seasonApps}j`
+                                : pi?.seasonGoals !== undefined
+                                  ? `${pi.seasonGoals}g`
+                                  : null,
+                            ].filter(Boolean);
+                            return (
+                              <div className="props-line-row" key={line.id}>
+                                <div className="props-line-meta">
+                                  <span>
+                                    {line.selection}
+                                    {pi?.scoredLive ? " (Já marcou)" : ""}
+                                  </span>
+                                  <small className="mono-num">
+                                    {metaBits.join(" · ")} · {pct(line.probability)} · justa @
+                                    {line.fairOdds.toFixed(2)}
+                                  </small>
+                                </div>
+                                <button
+                                  type="button"
+                                  className={inSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
+                                  onClick={() =>
+                                    togglePick({
+                                      id: propSlipId,
+                                      matchId: m.id,
+                                      match: `${m.home} vs ${m.away}`,
+                                      league: m.league,
+                                      market: line.market,
+                                      selection: line.selection,
+                                      odds: line.fairOdds,
+                                      oddsSource: "fair",
+                                      probability: line.probability,
+                                      sport: "football",
+                                    })
+                                  }
+                                >
+                                  <Ticket size={12} />
+                                  {inSlip ? "No Boletim" : `+ Boletim @${line.fairOdds.toFixed(2)}`}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
-              ))}
+              )}
+
+              <div className="market-groups-grid">
+                {Array.from(new Set(m.markets.map((x) => x.group))).map((group) => (
+                  <div className="market-group-box" key={group}>
+                    <h4>{group}</h4>
+                    <div className="market-kv-list">
+                      {m.markets
+                        .filter((x) => x.group === group)
+                        .map((item) => (
+                          <div className="market-kv" key={item.name}>
+                            <span>{item.name}</span>
+                            <b>{pct(item.probability)}</b>
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

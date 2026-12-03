@@ -3,6 +3,7 @@ import { buildFamilyReliabilityMap } from "./agent-family-stats.ts";
 import { applyTemperatureScaling, fitTemperatureScaling } from "./evolution-agents.ts";
 import type { MatchDetail, MatchView } from "./football.ts";
 import { resolveLiveMarketOutcome, resolveLiveMinuteWindow } from "./live-ledger.ts";
+import { evaluatePropMarketOutcome } from "./props-markets.ts";
 
 export const AGENT_AUDIT_LEDGER_KEY = "marb0ro-bets:agent-audit-ledger:v1";
 export const AGENT_LEARNING_STATE_KEY = "marb0ro-bets:agent-learning-state:v1";
@@ -595,6 +596,11 @@ const SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS = new Set([
   "Vence a zero",
   "Handicap europeu",
   "Handicap asiático",
+  "Cantos",
+  "Cartões",
+  "Cartoes",
+  "Remates enquadrados",
+  "Marcadores",
 ]);
 
 function parseSpecialistThreshold(market: string): { direction: "over" | "under"; line: number } | null {
@@ -623,32 +629,70 @@ function readFinalStatisticPair(
   return { home, away };
 }
 
-/** Resolve only explicit full-time statistics; never infer cards or corners from unrelated events. */
+/** Resolve only explicit full-time statistics; never infer cards, shots, scorers or corners from unrelated events. */
 function resolveCornerOrCardSpecialistOutcome(
   group: string,
   market: string,
   detail: MatchDetail | undefined,
+  specialist?: string,
 ): boolean | null {
+  if (!detail || detail.status !== "available") return null;
   const normalizedGroup = group.trim().toLowerCase();
   const threshold = parseSpecialistThreshold(market);
-  if (!threshold) return null;
+  if (threshold) {
+    let acceptedNames: string[] | null = null;
+    if (normalizedGroup === "cantos") {
+      acceptedNames = ["Corner Kicks", "Won Corners", "Corners", "Cantos"];
+    } else if (
+      normalizedGroup === "cartões amarelos" ||
+      normalizedGroup === "cartoes amarelos" ||
+      normalizedGroup === "cartões" ||
+      normalizedGroup === "cartoes"
+    ) {
+      acceptedNames = ["Yellow Cards", "Yellow Card", "Cartões amarelos"];
+    } else if (normalizedGroup === "cartões vermelhos" || normalizedGroup === "cartoes vermelhos") {
+      acceptedNames = ["Red Cards", "Red Card", "Cartões vermelhos"];
+    } else if (normalizedGroup === "remates enquadrados") {
+      acceptedNames = ["Shots on Target", "Shots on Goal", "Remates enquadrados"];
+    }
+    if (!acceptedNames) return null;
 
-  let acceptedNames: string[] | null = null;
-  if (normalizedGroup === "cantos") {
-    acceptedNames = ["Corner Kicks", "Won Corners", "Corners"];
-  } else if (normalizedGroup === "cartões amarelos" || normalizedGroup === "cartoes amarelos") {
-    acceptedNames = ["Yellow Cards", "Yellow Card"];
-  } else if (normalizedGroup === "cartões vermelhos" || normalizedGroup === "cartoes vermelhos") {
-    acceptedNames = ["Red Cards", "Red Card"];
+    const pair = readFinalStatisticPair(detail, acceptedNames);
+    if (!pair) return null;
+    const total = pair.home + pair.away;
+    // A whole-number line can push; boolean outcomes cannot represent a push, so leave it unresolved.
+    if (total === threshold.line) return null;
+    return threshold.direction === "over" ? total > threshold.line : total < threshold.line;
   }
-  if (!acceptedNames) return null;
 
-  const pair = readFinalStatisticPair(detail, acceptedNames);
-  if (!pair) return null;
-  const total = pair.home + pair.away;
-  // A whole-number line can push; boolean outcomes cannot represent a push, so leave it unresolved.
-  if (total === threshold.line) return null;
-  return threshold.direction === "over" ? total > threshold.line : total < threshold.line;
+  // Handle descriptive prop market strings ("Cantos Over 8,5", "Remates Enq. Over 7,5", "Cartões Over 3,5", "Jogador a marcar: ...")
+  const lineMatch = market.match(/(\d+(?:[.,]\d+)?)/);
+  const propLine = lineMatch ? Number(lineMatch[1].replace(",", ".")) : null;
+  if (propLine !== null && Number.isFinite(propLine) && Math.abs(propLine - Math.round(propLine)) < 1e-9) {
+    // Guard against pushing on integer prop lines when evaluatePropMarketOutcome uses strict inequalities
+    const lowerMarket = market.trim().toLowerCase();
+    const pair =
+      normalizedGroup === "cantos" || lowerMarket.includes("cantos")
+        ? readFinalStatisticPair(detail, ["Corner Kicks", "Won Corners", "Corners", "Cantos"])
+        : normalizedGroup === "remates enquadrados" || lowerMarket.includes("remat") || lowerMarket.includes("rem. enq")
+          ? readFinalStatisticPair(detail, ["Shots on Target", "Shots on Goal", "Remates enquadrados"])
+          : normalizedGroup.startsWith("cart") || lowerMarket.includes("cart")
+            ? readFinalStatisticPair(detail, ["Yellow Cards", "Yellow Card", "Cartões amarelos"])
+            : null;
+    if (pair) {
+      const targetVal = lowerMarket.startsWith("casa ")
+        ? pair.home
+        : lowerMarket.startsWith("fora ")
+          ? pair.away
+          : pair.home + pair.away;
+      if (targetVal === propLine) return null;
+    }
+  }
+
+  const propVerdict = evaluatePropMarketOutcome(market, { detail }, specialist);
+  if (propVerdict === "won") return true;
+  if (propVerdict === "lost") return false;
+  return null;
 }
 
 function resolvePreMatchOutcome(market: string, fh: number, fa: number): boolean | null {
@@ -659,7 +703,13 @@ function resolvePreMatchOutcome(market: string, fh: number, fa: number): boolean
   if (m === "1X") return fh >= fa;
   if (m === "X2") return fa >= fh;
   if (m === "12") return fh !== fa;
-  return null;
+  return (
+    resolvePreMatchSpecialistOutcome("Handicap asiático", market, fh, fa) ??
+    resolvePreMatchSpecialistOutcome("Handicap europeu", market, fh, fa) ??
+    resolvePreMatchSpecialistOutcome("Total de golos", market, fh, fa) ??
+    resolvePreMatchSpecialistOutcome("Ambas marcam", market, fh, fa) ??
+    resolvePreMatchSpecialistOutcome("Golos por equipa", market, fh, fa)
+  );
 }
 
 function resolvePreMatchSpecialistOutcome(
@@ -670,6 +720,14 @@ function resolvePreMatchSpecialistOutcome(
 ): boolean | null {
   const normalizedGroup = group.trim().toLowerCase();
   const label = market.trim().toLowerCase();
+  if (normalizedGroup === "dupla hipótese" || normalizedGroup === "dupla hipotese") {
+    const basic = resolvePreMatchOutcome(market, fh, fa);
+    if (basic !== null) return basic;
+    const incl = label.match(/^(casa|fora|home|away)\s*\+\s*1\s*\(incl\.\s*empate\)$/i);
+    if (incl) {
+      return /^(casa|home)$/i.test(incl[1]) ? fh >= fa : fa >= fh;
+    }
+  }
   if (normalizedGroup === "golos por equipa") {
     const teamMarket = market.trim().match(/^(casa|fora)\s+(over|under)\s+(\d+(?:[.,]\d+)?)$/i);
     if (!teamMarket) return null;
@@ -702,8 +760,10 @@ function resolvePreMatchSpecialistOutcome(
       : (isHome ? fh > fa && fa === 0 : fa > fh && fh === 0);
     return yes ? achieved : !achieved;
   }
-  if (normalizedGroup === "handicap asiático" || normalizedGroup === "asian handicap") {
-    const handicap = label.match(/^(casa|fora|home|away)\s*\(\s*([+-]?\d+(?:[.,]\d+)?)\s*\)$/i);
+  if (normalizedGroup === "handicap asiático" || normalizedGroup === "handicap asiatico" || normalizedGroup === "asian handicap") {
+    const handicap =
+      label.match(/^(casa|fora|home|away)\s*\(\s*([+-]?\d+(?:[.,]\d+)?)\s*\)$/i) ??
+      label.match(/^(casa|fora|home|away)\s+([+-]?\d+(?:[.,]\d+)?)\s*\(\s*(?:dnb|ah)\s*\)$/i);
     if (!handicap) return null;
     const line = Number(handicap[2].replace(",", "."));
     if (!Number.isFinite(line) || Math.abs(line) > 20) return null;
@@ -716,10 +776,14 @@ function resolvePreMatchSpecialistOutcome(
     return isHome ? adjustedHome > fa : adjustedHome < fa;
   }
   if (normalizedGroup === "handicap europeu") {
+    const incl = label.match(/^(casa|fora|home|away)\s*\+\s*1\s*\(incl\.\s*empate\)$/i);
+    if (incl) {
+      return /^(casa|home)$/i.test(incl[1]) ? fh >= fa : fa >= fh;
+    }
     const handicap = label.match(/^(1|x|2|casa|empate|fora)\s*\(\s*([+-]?\d+(?:[.,]\d+)?)\s*\)$/i);
     if (!handicap) return null;
     const line = Number(handicap[2].replace(",", "."));
-    if (!Number.isFinite(line) || Math.abs(line) > 20) return null;
+    if (!Number.isFinite(line) || Math.abs(line) > 20 || !Number.isInteger(line)) return null;
     const adjustedHome = fh + line;
     const result = adjustedHome > fa ? "1" : adjustedHome === fa ? "x" : "2";
     const selection = /^(1|casa)$/i.test(handicap[1]) ? "1"
@@ -795,14 +859,28 @@ export function settleAgentAuditLedger(
     }
 
     settledCount++;
+    const isPropGroup = (grp: string) =>
+      [
+        "Cantos",
+        "Cartões amarelos",
+        "Cartões vermelhos",
+        "Cartoes amarelos",
+        "Cartoes vermelhos",
+        "Cartões",
+        "Cartoes",
+        "Remates enquadrados",
+        "Marcadores",
+      ].includes(grp.trim());
+
     const specialistForecasts = rec.specialistForecasts?.map((forecast) => ({
       ...forecast,
-      outcome: ["Cantos", "Cartões amarelos", "Cartões vermelhos", "Cartoes amarelos", "Cartoes vermelhos"].includes(forecast.group.trim())
-        ? resolveCornerOrCardSpecialistOutcome(forecast.group, forecast.market, detail)
+      outcome: isPropGroup(forecast.group)
+        ? resolveCornerOrCardSpecialistOutcome(forecast.group, forecast.market, detail, forecast.specialist)
         : forecast.group.split(" / ").some((group) => SUPPORTED_SPECIALIST_SETTLEMENT_GROUPS.has(group))
           ? rec.phase === "pre"
-            ? resolvePreMatchSpecialistOutcome(forecast.group.split(" / ")[0], forecast.market, fh, fa)
-              ?? resolvePreMatchOutcome(forecast.market, fh, fa)
+            ? (forecast.group === "Resultado" || forecast.group === "Resultado 1X2"
+                ? resolvePreMatchOutcome(forecast.market, fh, fa)
+                : resolvePreMatchSpecialistOutcome(forecast.group.split(" / ")[0], forecast.market, fh, fa))
             : resolveLiveMarketOutcome(
                 forecast.market,
                 { home: fh, away: fa },

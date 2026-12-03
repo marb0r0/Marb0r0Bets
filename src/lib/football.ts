@@ -1237,6 +1237,32 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
         }];
       }).sort((a,b)=>(a.minuteNum??999)-(b.minuteNum??999));
 
+      const goalTimeline = timeline.filter(ev => ev.type === "goal");
+      if (goalTimeline.length && (homeLineup || awayLineup)) {
+        const reconcileGoals = (lineup: TeamLineup | null, sideTag: "home" | "away") => {
+          if (!lineup) return;
+          const allPlayers = [...lineup.starters, ...lineup.substitutes];
+          for (const ev of goalTimeline) {
+            if (ev.side && ev.side !== sideTag) continue;
+            if (/own goal|auto-?golo/i.test(ev.text)) continue;
+            const lowerText = ev.text.toLowerCase();
+            for (const player of allPlayers) {
+              if (player.goals > 0) continue;
+              const pName = player.name.trim().toLowerCase();
+              if (!pName) continue;
+              const parts = pName.split(/\s+/);
+              const lastName = parts[parts.length - 1] ?? "";
+              if (lowerText.includes(pName) || (lastName.length >= 4 && new RegExp(`\\b${lastName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(ev.text))) {
+                player.goals = 1;
+                break;
+              }
+            }
+          }
+        };
+        reconcileGoals(homeLineup, "home");
+        reconcileGoals(awayLineup, "away");
+      }
+
       const hasLineups=Boolean(homeLineup?.starters.length||awayLineup?.starters.length);
       const value:MatchDetail={statistics,timeline,lineups:{home:homeLineup,away:awayLineup},status:statistics.length||timeline.length||hasLineups?"available":"partial",updatedAt:new Date().toISOString()};
       detailCache.set(key,{expires:Date.now()+(phase==="in"?25000:180000),value});return value;

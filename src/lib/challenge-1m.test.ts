@@ -12,7 +12,9 @@ import {
   loadChallengeState,
   MIN_CHALLENGE_LEGS,
   MIN_CONSENSUS,
+  resolveChallengeLegOutcome,
   setCurrentProposal,
+  settleChallengeEntry,
   startChallenge,
   type ChallengeLeg,
   type RawChallengeCandidate,
@@ -240,6 +242,83 @@ describe("jointProbabilityFromLegs & fair stats & auto-settle", () => {
     const lostRes = autoSettleChallengeEntries(storage, { matches: lostMatches });
     assert.equal(lostRes.settledCount, 1);
     assert.equal(lostRes.lost, 1);
+  });
+
+  it("settles concurrent Kelly entries incrementally without overwriting prior PnL and guards concurrent all-in", () => {
+    const storage = new MemStorage();
+    const initial = startChallenge(storage, { stakeMode: "kelly" });
+    const startBank = initial.bankUnits;
+    const pool = makeCandidates(10, 0.93, 1.15);
+    const prop1 = buildChallengeProposal(pool, { seed: 10, minLegs: 10, maxLegs: 10 })!;
+    const prop2 = buildChallengeProposal(pool, { seed: 20, minLegs: 10, maxLegs: 10 })!;
+
+    setCurrentProposal(storage, prop1, "p1");
+    const acc1 = acceptCurrentProposal(storage);
+    assert.ok(acc1.entry);
+
+    setCurrentProposal(storage, prop2, "p2");
+    const acc2 = acceptCurrentProposal(storage);
+    assert.ok(acc2.entry);
+
+    const s1 = settleChallengeEntry(storage, acc1.entry!.id, "won");
+    const gain1 = acc1.entry!.stakeUnits * (acc1.entry!.proposal.combinedOdds - 1);
+    assert.ok(Math.abs(s1.bankUnits - (startBank + gain1)) < 1e-6);
+
+    const s2 = settleChallengeEntry(storage, acc2.entry!.id, "lost");
+    assert.ok(Math.abs(s2.bankUnits - (startBank + gain1 - acc2.entry!.stakeUnits)) < 1e-6);
+
+    // Concurrent void on a 3rd entry must not revert bankUnits to bankBefore
+    const prop3 = buildChallengeProposal(pool, { seed: 30, minLegs: 10, maxLegs: 10 })!;
+    setCurrentProposal(storage, prop3, "p3");
+    const acc3 = acceptCurrentProposal(storage);
+    const s3 = settleChallengeEntry(storage, acc3.entry!.id, "void");
+    assert.ok(Math.abs(s3.bankUnits - s2.bankUnits) < 1e-6);
+
+    // All-in guard: cannot accept second open all-in while first is still accepted
+    const storageAllin = new MemStorage();
+    startChallenge(storageAllin, { stakeMode: "allin" });
+    setCurrentProposal(storageAllin, prop1, "a1");
+    const firstAllin = acceptCurrentProposal(storageAllin);
+    assert.ok(firstAllin.entry);
+    setCurrentProposal(storageAllin, prop2, "a2");
+    const blockedAllin = acceptCurrentProposal(storageAllin);
+    assert.equal(blockedAllin.entry, null);
+  });
+
+  it("resolves DNB void and (ESPN) suffixed markets on challenge football legs", () => {
+    const legDnb: ChallengeLeg = {
+      id: "dnb-1",
+      sport: "football",
+      matchId: "m-dnb",
+      match: "Porto vs Benfica",
+      league: "Liga Portugal",
+      market: "Casa 0.0 (DNB)",
+      selection: "Porto",
+      odds: 1.5,
+      consensusPct: 0.91,
+      probability: 0.72,
+    };
+    const legEspn: ChallengeLeg = {
+      ...legDnb,
+      id: "espn-1",
+      market: "Over 1,5 (ESPN)",
+      selection: "Mais de 1,5",
+    };
+    const sources = {
+      matches: [
+        {
+          id: "m-dnb",
+          home: "Porto",
+          away: "Benfica",
+          kickoff: "2026-12-01T20:00:00Z",
+          phase: "post" as const,
+          homeScore: 1,
+          awayScore: 1,
+        },
+      ],
+    };
+    assert.equal(resolveChallengeLegOutcome(legDnb, sources), "void");
+    assert.equal(resolveChallengeLegOutcome(legEspn, sources), "won");
   });
 });
 

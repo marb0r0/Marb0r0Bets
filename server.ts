@@ -8,7 +8,7 @@ import multiSportHandler from "./api/multi-sport.ts";
 import multiSportLiveHandler from "./api/multi-sport-live.ts";
 import { AiServiceError, runAiAnalysis } from "./server/ai.ts";
 import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, SESSION_COOKIE, sessionCookieOptions } from "./server/auth.ts";
-import { applyBankrollPlacement, BankrollPlacementError } from "./server/bankroll-placement.ts";
+import { applyBankrollPlacement, BankrollPlacementError, preserveCommittedBankroll } from "./server/bankroll-placement.ts";
 import { applyBankrollSettlement, BankrollSettlementError } from "./server/bankroll-settlement.ts";
 
 function readArg(flag: string): string | undefined {
@@ -196,6 +196,12 @@ type WorkspaceState = {
   oddsSnapshots: Array<Record<string, unknown>>;
   bankroll: Record<string, unknown> | null;
   bankrollBets: Array<Record<string, unknown>>;
+  challengeState: Record<string, unknown> | null;
+  challengeHistory: Array<Record<string, unknown>>;
+  slip: Array<Record<string, unknown>>;
+  slipUpdatedAt: string | null;
+  stake: number | null;
+  stakeUpdatedAt: string | null;
   updatedAt: string;
 };
 
@@ -210,6 +216,12 @@ const defaultState = (): WorkspaceState => ({
   oddsSnapshots: [],
   bankroll: null,
   bankrollBets: [],
+  challengeState: null,
+  challengeHistory: [],
+  slip: [],
+  slipUpdatedAt: null,
+  stake: null,
+  stakeUpdatedAt: null,
   updatedAt: new Date().toISOString(),
 });
 
@@ -484,39 +496,97 @@ async function startServer() {
   app.post("/api/state", (req: Request, res: Response) => {
     if (!ensureWorkspaceAccess(req, res, true)) return;
     const body = (req.body ?? {}) as Partial<WorkspaceState>;
-    workspaceState = {
-      betLedger: mergeById(workspaceState.betLedger, body.betLedger, "id", 20000),
-      tipJournal: mergeById(workspaceState.tipJournal, body.tipJournal, "id", 5000),
-      forecastRecords: mergeById(workspaceState.forecastRecords, body.forecastRecords, "id", 2000),
-      liveForecastRecords: mergeById(workspaceState.liveForecastRecords ?? [], body.liveForecastRecords, "id", 3000),
-      multiSportForecastRecords: mergeById(workspaceState.multiSportForecastRecords ?? [], body.multiSportForecastRecords, "id", 10000),
-      agentAuditRecords: mergeById(workspaceState.agentAuditRecords ?? [], body.agentAuditRecords, "id", 4000),
+    const prevWorkspaceState = workspaceState;
+    const nextWorkspaceState: WorkspaceState = {
+      betLedger: mergeById(prevWorkspaceState.betLedger, body.betLedger, "id", 20000),
+      tipJournal: mergeById(prevWorkspaceState.tipJournal, body.tipJournal, "id", 5000),
+      forecastRecords: mergeById(prevWorkspaceState.forecastRecords, body.forecastRecords, "id", 2000),
+      liveForecastRecords: mergeById(prevWorkspaceState.liveForecastRecords ?? [], body.liveForecastRecords, "id", 3000),
+      multiSportForecastRecords: mergeById(prevWorkspaceState.multiSportForecastRecords ?? [], body.multiSportForecastRecords, "id", 10000),
+      agentAuditRecords: mergeById(prevWorkspaceState.agentAuditRecords ?? [], body.agentAuditRecords, "id", 4000),
       agentLearningState:
         body.agentLearningState && typeof body.agentLearningState === "object"
           ? (() => {
               const incomingTime = Date.parse(String((body.agentLearningState as Record<string, unknown>).updatedAt ?? ""));
-              const currentTime = Date.parse(String(workspaceState.agentLearningState?.updatedAt ?? ""));
-              if (!workspaceState.agentLearningState || !Number.isFinite(currentTime) || incomingTime >= currentTime) {
+              const currentTime = Date.parse(String(prevWorkspaceState.agentLearningState?.updatedAt ?? ""));
+              if (!prevWorkspaceState.agentLearningState || !Number.isFinite(currentTime) || incomingTime >= currentTime) {
                 return body.agentLearningState as Record<string, unknown>;
               }
-              return workspaceState.agentLearningState;
+              return prevWorkspaceState.agentLearningState;
             })()
-          : workspaceState.agentLearningState,
-      oddsSnapshots: mergeById(workspaceState.oddsSnapshots, body.oddsSnapshots, "matchId", 2000),
+          : prevWorkspaceState.agentLearningState,
+      oddsSnapshots: mergeById(prevWorkspaceState.oddsSnapshots, body.oddsSnapshots, "matchId", 2000),
       bankroll:
         body.bankroll && typeof body.bankroll === "object"
           ? (() => {
               const incomingTime = Date.parse(String((body.bankroll as Record<string, unknown>).updatedAt ?? ""));
-              const currentTime = Date.parse(String(workspaceState.bankroll?.updatedAt ?? ""));
-              if (!workspaceState.bankroll || !Number.isFinite(currentTime) || incomingTime >= currentTime) {
+              const currentTime = Date.parse(String(prevWorkspaceState.bankroll?.updatedAt ?? ""));
+              if (!prevWorkspaceState.bankroll || !Number.isFinite(currentTime) || incomingTime >= currentTime) {
                 return body.bankroll as Record<string, unknown>;
               }
-              return workspaceState.bankroll;
+              return prevWorkspaceState.bankroll;
             })()
-          : workspaceState.bankroll,
-      bankrollBets: mergeById(workspaceState.bankrollBets, body.bankrollBets, "id", 5000),
+          : prevWorkspaceState.bankroll,
+      bankrollBets: mergeById(prevWorkspaceState.bankrollBets, body.bankrollBets, "id", 5000),
+      challengeState:
+        body.challengeState && typeof body.challengeState === "object"
+          ? (() => {
+              const incomingTime = Date.parse(String((body.challengeState as Record<string, unknown>).updatedAt ?? ""));
+              const currentTime = Date.parse(String(prevWorkspaceState.challengeState?.updatedAt ?? ""));
+              if (!prevWorkspaceState.challengeState || !Number.isFinite(currentTime) || incomingTime >= currentTime) {
+                return body.challengeState as Record<string, unknown>;
+              }
+              return prevWorkspaceState.challengeState;
+            })()
+          : prevWorkspaceState.challengeState,
+      challengeHistory: mergeById(prevWorkspaceState.challengeHistory ?? [], body.challengeHistory, "id", 500),
+      ...(() => {
+        if (!Array.isArray(body.slip)) {
+          return {
+            slip: prevWorkspaceState.slip ?? [],
+            slipUpdatedAt: prevWorkspaceState.slipUpdatedAt ?? null,
+          };
+        }
+        const incomingTime = Date.parse(String(body.slipUpdatedAt ?? ""));
+        const currentTime = Date.parse(String(prevWorkspaceState.slipUpdatedAt ?? ""));
+        if (!prevWorkspaceState.slipUpdatedAt || !Number.isFinite(currentTime) || (Number.isFinite(incomingTime) && incomingTime >= currentTime)) {
+          return {
+            slip: body.slip.slice(0, 40) as Array<Record<string, unknown>>,
+            slipUpdatedAt: typeof body.slipUpdatedAt === "string" ? body.slipUpdatedAt : new Date().toISOString(),
+          };
+        }
+        return {
+          slip: prevWorkspaceState.slip ?? [],
+          slipUpdatedAt: prevWorkspaceState.slipUpdatedAt ?? null,
+        };
+      })(),
+      ...(() => {
+        if (typeof body.stake !== "number" || !Number.isFinite(body.stake) || body.stake <= 0) {
+          return {
+            stake: prevWorkspaceState.stake ?? null,
+            stakeUpdatedAt: prevWorkspaceState.stakeUpdatedAt ?? null,
+          };
+        }
+        const incomingTime = Date.parse(String(body.stakeUpdatedAt ?? ""));
+        const currentTime = Date.parse(String(prevWorkspaceState.stakeUpdatedAt ?? ""));
+        if (
+          !prevWorkspaceState.stakeUpdatedAt ||
+          !Number.isFinite(currentTime) ||
+          (Number.isFinite(incomingTime) && incomingTime >= currentTime)
+        ) {
+          return {
+            stake: body.stake,
+            stakeUpdatedAt: typeof body.stakeUpdatedAt === "string" ? body.stakeUpdatedAt : new Date().toISOString(),
+          };
+        }
+        return {
+          stake: prevWorkspaceState.stake ?? null,
+          stakeUpdatedAt: prevWorkspaceState.stakeUpdatedAt ?? null,
+        };
+      })(),
       updatedAt: new Date().toISOString(),
     };
+    workspaceState = preserveCommittedBankroll(prevWorkspaceState, nextWorkspaceState) as WorkspaceState;
     writeJsonFile("state-store.json", workspaceState);
     res.status(200).json(workspaceState);
   });
@@ -673,6 +743,8 @@ async function startServer() {
         liveForecastRecords: workspaceState.liveForecastRecords?.length ?? 0,
         multiSportForecastRecords: workspaceState.multiSportForecastRecords?.length ?? 0,
         agentAuditRecords: workspaceState.agentAuditRecords?.length ?? 0,
+        challengeHistory: workspaceState.challengeHistory?.length ?? 0,
+        slip: workspaceState.slip?.length ?? 0,
       },
       updatedAt: workspaceState.updatedAt,
       serverTime: new Date().toISOString(),

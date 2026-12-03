@@ -938,4 +938,69 @@ test("closes live multi-market specialist loop and builds chronological evolutio
   assert.equal(series[1].resolved, 11);
 });
 
+test("settleAgentAuditLedger settles DNB, AH, Double Chance, Corners, SoT, Cards and Goalscorer specialists with strict available-detail guard", () => {
+  const ko = "2026-04-01T19:00:00Z";
+  const pre = makePreMatch("spec-settle-1", ko, { home: "Sporting", away: "Braga" });
+
+  const captured = upsertPreMatchAgentPrediction([], {
+    match: pre,
+    market: "Casa 0.0 (DNB)",
+    selection: "Sporting 0.0",
+    probability: 0.78,
+    action: "observar",
+    reliabilityScore: 76,
+    votes: [{ id: "auto-handicap-spread-value", agent: "AH", family: "Mercado e liquidez", status: "executed", vote: "1", confidence: 0.72 }],
+    specialistForecasts: [
+      { specialist: "DNB", group: "Handicap asiático", market: "Casa 0.0 (DNB)", probability: 0.78 },
+      { specialist: "AH", group: "Handicap asiático", market: "Fora -1.0 (AH)", probability: 0.45 },
+      { specialist: "DC", group: "Dupla hipótese", market: "Casa +1 (incl. empate)", probability: 0.88 },
+      { specialist: "EH", group: "Handicap europeu", market: "Casa -1", probability: 0.62 },
+      { specialist: "Cantos", group: "Cantos", market: "Cantos Over 8,5", probability: 0.76 },
+      { specialist: "Remates", group: "Remates enquadrados", market: "Remates Enq. Over 7,5", probability: 0.74 },
+      { specialist: "Cartões", group: "Cartões", market: "Cartões Over 3,5", probability: 0.72 },
+      { specialist: "Marcador", group: "Marcadores", market: "Jogador a marcar: Gyokeres", probability: 0.56 },
+    ],
+  });
+
+  const finished = makePreMatch("spec-settle-1", ko, {
+    home: "Sporting",
+    away: "Braga",
+    phase: "post",
+    homeScore: 2,
+    awayScore: 1,
+  });
+
+  const partialDetail: MatchDetail = {
+    status: "partial",
+    updatedAt: ko,
+    statistics: [
+      { name: "Corner Kicks", home: "6", away: "4", category: "Cantos" },
+      { name: "Shots on Target", home: "6", away: "3", category: "Remates" },
+      { name: "Yellow Cards", home: "2", away: "3", category: "Disciplina" },
+    ],
+    timeline: [{ id: "g1", clock: "40'", minuteNum: 40, text: "Goal! Gyokeres", team: "Sporting", side: "home", type: "goal" }],
+    lineups: { home: null, away: null },
+  };
+
+  // Partial detail settles score-based specialists but leaves corners/SoT/cards/scorer unresolved
+  const partialRes = settleAgentAuditLedger(captured.records, [finished], { [finished.id]: partialDetail });
+  let rec = partialRes.records[0];
+  assert.equal(rec.status, "won");
+  assert.deepEqual(
+    rec.specialistForecasts?.map((s) => s.outcome),
+    [true, false, true, null, null, null, null, null],
+  );
+
+  // Full available detail settles corners, SoT, cards, and goalscorer deterministically
+  const fullRes = settleAgentAuditLedger(captured.records, [finished], {
+    [finished.id]: { ...partialDetail, status: "available" },
+  });
+  rec = fullRes.records[0];
+  assert.deepEqual(
+    rec.specialistForecasts?.map((s) => s.outcome),
+    [true, false, true, null, true, true, true, true],
+  );
+});
+
+
 

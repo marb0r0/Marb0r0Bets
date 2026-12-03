@@ -1,4 +1,5 @@
-import type { MatchAgentContext } from "./agent-engine.ts";
+import type { MatchAgentContext, MatchAgentReport } from "./agent-engine.ts";
+import type { AgentLearningState } from "./agent-learning.ts";
 import {
   calibrateProbability,
   injuryLineupPrior,
@@ -427,6 +428,9 @@ export type HighAccuracyCorePick = {
   precisionTier?: PrecisionMetaConsensus["tier"];
   trapVetoes?: number;
   steamStatus: "favor" | "contra" | "neutro";
+  supportingAgentsCount?: number;
+  supportingAgentHitRate?: number | null;
+  category?: string;
   rationale: string[];
   cautions: string[];
 };
@@ -442,12 +446,17 @@ export type HighAccuracyScanResult = {
 const CORE_MARKETS = [
   "1X",
   "X2",
+  "12",
   "Casa +1 (incl. empate)",
   "Fora +1 (incl. empate)",
+  "Casa 0.0 (DNB)",
+  "Fora 0.0 (DNB)",
   "Over 1,5",
   "Over 2,5",
+  "Under 2,5",
   "Under 3,5",
   "BTTS — Sim",
+  "BTTS — Não",
   "Casa over 0,5",
   "Fora over 0,5",
   "Casa sem sofrer",
@@ -464,6 +473,8 @@ export function buildHighAccuracyCorePicks(
     closingLines?: Record<string, ClosingLineItem>;
     consensusMap?: Record<string, number>;
     precisionMetaByMatch?: Record<string, PrecisionMetaConsensus>;
+    reportsByMatchId?: Record<string, MatchAgentReport | undefined>;
+    learningState?: AgentLearningState | null;
     now?: number;
     minProbability?: number;
     minHistoricalMatches?: number;
@@ -627,6 +638,11 @@ export function buildHighAccuracyCorePicks(
           steamStatus = "contra";
           cautions.push("Steam contra equipa visitante — validar alinhamentos.");
         }
+      } else if (mktName === "12") {
+        selection = `${match.home} ou ${match.away}`;
+        prob = match.consensus
+          ? match.consensus.home + match.consensus.away
+          : modelProb;
       } else if (mktName === "1") {
         selection = `Vitória ${match.home}`;
         prob = match.consensus ? match.consensus.home : modelProb;
@@ -648,7 +664,7 @@ export function buildHighAccuracyCorePicks(
           rationale.push(steamAway.reason);
         }
       } else {
-        // Goals / team goals markets derived from Dixon–Coles matrix
+        // Goals / team goals / DNB markets derived from Dixon–Coles matrix
         const lStat = leagueMarketStats.get(`${match.league}::${mktName}`);
         const gStat = globalMarketStats.get(mktName);
         if (lStat && lStat.n >= 15) {
@@ -675,7 +691,11 @@ export function buildHighAccuracyCorePicks(
                     ? `${match.home} +1 (incl. empate)`
                     : mktName === "Fora +1 (incl. empate)"
                       ? `${match.away} +1 (incl. empate)`
-                      : mktName;
+                      : mktName === "Casa 0.0 (DNB)"
+                        ? `${match.home} 0.0 (Empate anula)`
+                        : mktName === "Fora 0.0 (DNB)"
+                          ? `${match.away} 0.0 (Empate anula)`
+                          : mktName;
       }
 
       if (prob === null || !Number.isFinite(prob)) continue;
@@ -693,7 +713,7 @@ export function buildHighAccuracyCorePicks(
           prob *= 0.975;
           contextScoreAdj -= 3;
           cautions.push("Clima adverso (chuva/vento) pode travar produção de golos.");
-        } else if (mktName === "Under 3,5") {
+        } else if (mktName === "Under 3,5" || mktName === "Under 2,5" || mktName === "BTTS — Não") {
           prob = Math.min(0.95, prob + 0.008);
           contextScoreAdj += 2;
           rationale.push("Clima adverso favorece contenção de golos.");
@@ -704,12 +724,14 @@ export function buildHighAccuracyCorePicks(
         mktName === "1" ||
         mktName === "1X" ||
         mktName === "Casa +1 (incl. empate)" ||
+        mktName === "Casa 0.0 (DNB)" ||
         mktName === "Casa over 0,5" ||
         mktName === "Casa sem sofrer";
       const isAwayFavorableMkt =
         mktName === "2" ||
         mktName === "X2" ||
         mktName === "Fora +1 (incl. empate)" ||
+        mktName === "Fora 0.0 (DNB)" ||
         mktName === "Fora over 0,5" ||
         mktName === "Fora sem sofrer";
 
@@ -858,6 +880,60 @@ export function buildHighAccuracyCorePicks(
         );
       }
 
+      const matchReport = options.reportsByMatchId?.[match.id];
+      const learning = options.learningState ?? null;
+      let supportingAgentsCount: number | undefined;
+      let supportingAgentHitRate: number | null = null;
+      let learningBoost = 0;
+
+      if (matchReport?.agentConsensus?.votes?.length && learning?.agentStats) {
+        const targetVote = isHomeFavorableMkt ? "1" : isAwayFavorableMkt ? "2" : null;
+        if (targetVote) {
+          const supporters = matchReport.agentConsensus.votes.filter(
+            (v) => v.status === "executed" && v.vote === targetVote
+          );
+          supportingAgentsCount = supporters.length;
+          let hits = 0;
+          let total = 0;
+          for (const v of supporters) {
+            const st = learning.agentStats[`pre:${v.id}`];
+            if (st && st.resolved >= 5) {
+              hits += st.wins;
+              total += st.resolved;
+            }
+          }
+          if (total >= 15) {
+            supportingAgentHitRate = Number((hits / total).toFixed(4));
+            if (supportingAgentHitRate >= 0.62) {
+              learningBoost += 3;
+              rationale.push(
+                `${supporters.length} agentes em suporte (${Math.round(supportingAgentHitRate * 100)}% acerto histórico).`
+              );
+            } else if (supportingAgentHitRate < 0.45) {
+              learningBoost -= 4;
+              cautions.push(
+                `Taxa histórica dos agentes de suporte baixa (${Math.round(supportingAgentHitRate * 100)}%).`
+              );
+            }
+          }
+        }
+      }
+      if (learning?.marketSpecialistStats) {
+        const specStats = Object.values(learning.marketSpecialistStats).find(
+          (s) => s.phase === "pre" && (s.league === match.league || !s.league) && s.market === mktName
+        );
+        if (specStats && specStats.resolved >= 12) {
+          const empSpec = specStats.hitRate;
+          if (empSpec >= 0.7) {
+            learningBoost += 2;
+            rationale.push(`Especialista ${mktName} com ${(empSpec * 100).toFixed(0)}% em ${specStats.resolved} registos.`);
+          } else if (empSpec < 0.52) {
+            learningBoost -= 4;
+            cautions.push(`Acerto empírico de ${mktName} em ${(empSpec * 100).toFixed(0)}% (${specStats.resolved}j).`);
+          }
+        }
+      }
+
       const agreement = match.consensus?.marketAgreement ?? null;
       const wilsonBoost = leagueMarketWilson !== null ? leagueMarketWilson * 8 : 4;
       const steamAdj = steamStatus === "favor" ? 5 : steamStatus === "contra" ? -10 : 0;
@@ -880,7 +956,8 @@ export function buildHighAccuracyCorePicks(
               steamAdj +
               contextScoreAdj +
               evBoost +
-              precisionBoost
+              precisionBoost +
+              learningBoost
           )
         )
       );
@@ -907,8 +984,113 @@ export function buildHighAccuracyCorePicks(
         precisionTier: precisionMeta?.tier,
         trapVetoes: precisionMeta?.trapVetoes,
         steamStatus,
+        supportingAgentsCount,
+        supportingAgentHitRate,
         rationale: rationale.slice(0, 3),
         cautions,
+      });
+    }
+
+    // Surface high-confidence multi-market specialist & prop opportunities from preMatchStudy (AH/DNB, Corners, SoT, Cards, Scorers)
+    const studyOpps = options.reportsByMatchId?.[match.id]?.preMatchStudy?.topOpportunities ?? [];
+    for (const opp of studyOpps) {
+      if (opp.probability < minProbability) continue;
+      if (degradedSet.has(`${match.league}::${opp.market}`)) {
+        degradedExcludedCount++;
+        continue;
+      }
+      if (
+        matchPicks.some(
+          (p) =>
+            p.market === opp.market ||
+            (p.market === opp.selection && p.selection === opp.selection)
+        )
+      ) {
+        continue;
+      }
+      const isPropCat =
+        opp.category === "Cantos" ||
+        opp.category === "Remates enquadrados" ||
+        opp.category === "Cartões" ||
+        opp.category === "Jogador a marcar";
+      if (isPropCat && opp.studyScore < 64) continue;
+
+      const statRow =
+        leagueMarketStats.get(`${match.league}::${opp.market}`) ?? globalMarketStats.get(opp.market);
+      const leagueMarketSample = statRow?.n ?? 0;
+      const leagueMarketHitRate = statRow && statRow.n > 0 ? statRow.wins / statRow.n : null;
+      const leagueMarketWilson =
+        statRow && statRow.n > 0 ? wilsonLowerBound(statRow.wins, statRow.n) : null;
+      if (
+        leagueMarketSample >= 20 &&
+        leagueMarketHitRate !== null &&
+        leagueMarketHitRate < 0.62
+      ) {
+        continue;
+      }
+
+      const oppCautions = [...opp.cautionFlags];
+      if (opp.supportingAgentHitRate !== null && opp.supportingAgentHitRate !== undefined && opp.supportingAgentHitRate < 0.45) {
+        continue;
+      }
+
+      const oppRationale = [
+        opp.thesis,
+        ...opp.backingFactors,
+      ].filter(Boolean);
+      if (
+        opp.supportingAgentsCount &&
+        opp.supportingAgentsCount > 0 &&
+        opp.supportingAgentHitRate !== null &&
+        opp.supportingAgentHitRate !== undefined
+      ) {
+        oppRationale.push(
+          `${opp.supportingAgentsCount} agentes (${Math.round(opp.supportingAgentHitRate * 100)}% acerto empírico).`
+        );
+      }
+
+      const agreement = match.consensus?.marketAgreement ?? null;
+      const precisionBonus =
+        precisionMeta?.tier === "Máxima Precisão"
+          ? 3
+          : precisionMeta?.tier === "Alta Precisão"
+            ? 1
+            : 0;
+      const conf = Math.max(
+        0,
+        Math.min(
+          100,
+          Math.round(opp.studyScore * 0.65 + opp.probability * 35 + precisionBonus)
+        )
+      );
+
+      matchPicks.push({
+        id: `${match.id}:study:${opp.id}`,
+        matchId: match.id,
+        match: `${match.home} vs ${match.away}`,
+        league: match.league,
+        kickoff: match.kickoff,
+        market: opp.market,
+        selection: opp.selection,
+        tier: opp.probability >= 0.8 ? "Elite ≥80%" : "Alta ≥74%",
+        probability: Number(opp.probability.toFixed(4)),
+        fairOdds: opp.fairOdds ?? Number((1 / Math.max(0.05, opp.probability)).toFixed(2)),
+        bookOdds: opp.bookOdds,
+        bookEdge: opp.expectedValue,
+        modelAgreement: agreement,
+        historicalMatches: match.historicalMatches,
+        leagueMarketHitRate,
+        leagueMarketWilson,
+        leagueMarketSample,
+        confidenceScore: conf,
+        precisionTier: precisionMeta?.tier,
+        trapVetoes: precisionMeta?.trapVetoes,
+        steamStatus: "neutro",
+        supportingAgentsCount: opp.supportingAgentsCount,
+        supportingAgentHitRate: opp.supportingAgentHitRate ?? null,
+        category: opp.category,
+        rationale: oppRationale.slice(0, 3),
+        cautions: oppCautions,
       });
     }
 

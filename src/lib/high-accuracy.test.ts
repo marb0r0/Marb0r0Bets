@@ -438,5 +438,72 @@ test("precisionMetaByMatch blocks trap matches in Core picks and dampens vs boos
   assert.ok(scannerElite[0].qualityScore > scannerBlocked[0].qualityScore);
 });
 
+test("buildHighAccuracyCorePicks surfaces multi-market preMatchStudy picks backed by empirical agentStats", async () => {
+  const { runMatchAgents } = await import("./agent-engine.ts");
+  const { emptyAgentLearningState } = await import("./agent-learning.ts");
+  const learning = emptyAgentLearningState();
+  for (const agentId of ["poisson-core", "xg-balance", "auto-ppg-pace-gap"]) {
+    learning.agentStats[`pre:${agentId}`] = {
+      key: `pre:${agentId}`,
+      id: agentId,
+      agent: agentId,
+      family: "Modelo de golos",
+      phase: "pre",
+      resolved: 25,
+      wins: 22,
+      losses: 3,
+      hitRate: 0.88,
+      avgConfidence: 0.74,
+      brier: 0.13,
+      calibrationGapPp: 1.5,
+      learnedWeight: 1.15,
+      status: "reforçado",
+    };
+  }
+  const rep = runMatchAgents(baseMatch, null, null, { learningState: learning });
+  // Inject a high-confidence corners opportunity to confirm Scanner surfaces multi-market props cleanly
+  const reportWithProp = {
+    ...rep,
+    preMatchStudy: rep.preMatchStudy
+      ? {
+          ...rep.preMatchStudy,
+          topOpportunities: [
+            {
+              id: "prop-corners-85",
+              category: "Cantos" as const,
+              market: "Cantos Over 8,5",
+              selection: "Mais de 8,5 cantos",
+              probability: 0.84,
+              fairOdds: 1.19,
+              bookOdds: null,
+              expectedValue: null,
+              studyScore: 86,
+              confidenceLabel: "Muito forte" as const,
+              thesis: "Volume ofensivo elevado projeta ≥9 cantos.",
+              backingFactors: ["82% acerto em cantos"],
+              cautionFlags: [],
+              supportingAgentsCount: 12,
+              supportingAgentHitRate: 0.78,
+            },
+            ...rep.preMatchStudy.topOpportunities,
+          ],
+        }
+      : undefined,
+  };
+
+  const scan = buildHighAccuracyCorePicks([baseMatch], {
+    now: Date.parse("2026-01-01T00:00:00Z"),
+    maxPerMatch: 3,
+    reportsByMatchId: { [baseMatch.id]: reportWithProp },
+    learningState: learning,
+  });
+  const cornerPick = scan.picks.find((p) => p.market === "Cantos Over 8,5");
+  assert.ok(cornerPick, "expected Cantos Over 8,5 multi-market pick in Core scan");
+  assert.equal(cornerPick.supportingAgentsCount, 12);
+  assert.equal(cornerPick.supportingAgentHitRate, 0.78);
+  assert.equal(cornerPick.tier, "Elite ≥80%");
+});
+
+
 
 

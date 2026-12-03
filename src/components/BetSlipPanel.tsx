@@ -34,6 +34,58 @@ function extractSideKey(pick: SlipPick): "1" | "X" | "2" | null {
   return null;
 }
 
+function SlipOddInput({
+  pick,
+  onCommit,
+}: {
+  pick: SlipPick;
+  onCommit: (nextOdd: number) => void;
+}) {
+  const [draft, setDraft] = useState(() => pick.odds.toFixed(2));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(pick.odds.toFixed(2));
+    }
+  }, [pick.odds, focused]);
+
+  const commitDraft = (raw: string) => {
+    const parsed = Number(raw.replace(",", "."));
+    if (Number.isFinite(parsed) && parsed >= 1.01 && parsed <= 500) {
+      onCommit(Number(parsed.toFixed(2)));
+      return true;
+    }
+    return false;
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      className="slip-odd-input mono-num"
+      aria-label={`Odd para ${pick.market}`}
+      title="Clica para ajustar à odd real da tua casa de apostas"
+      value={draft}
+      onFocus={() => setFocused(true)}
+      onChange={(e) => {
+        const val = e.target.value;
+        setDraft(val);
+        const parsed = Number(val.replace(",", "."));
+        if (Number.isFinite(parsed) && parsed >= 1.01 && parsed <= 500) {
+          onCommit(Number(parsed.toFixed(2)));
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        if (!commitDraft(draft)) {
+          setDraft(pick.odds.toFixed(2));
+        }
+      }}
+    />
+  );
+}
+
 function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
   const [stateTick, setStateTick] = useState(0);
 
@@ -119,7 +171,8 @@ async function registerSlipSelection(
   if (picks.length === 1) {
     const pick = picks[0];
     const m = stats.firstMatch;
-    const marketCode = stats.firstSide ?? extractSideKey(pick) ?? pick.market;
+    const sideKey = stats.firstSide ?? extractSideKey(pick);
+    const marketCode = sideKey ?? pick.market;
     const prob = stats.firstProb ?? pick.probability ?? Math.min(0.95, Math.max(0.05, 1 / pick.odds));
     const edge = stats.firstEdge ?? prob - 1 / pick.odds;
     const ev = prob * pick.odds - 1;
@@ -133,7 +186,7 @@ async function registerSlipSelection(
       historicalMatches: m?.historicalMatches ?? 0,
       modelBasis: m?.modelSource,
     });
-    const tipId = `tip:${pick.matchId}:${marketCode}`;
+    const tipId = `tip:${pick.matchId}:${sideKey ?? pick.id}`;
     const journalEntry = {
       id: tipId,
       matchId: pick.matchId,
@@ -305,13 +358,27 @@ export function BetSlipPanel({
                   <strong>{p.match}</strong>
                   <span className="mono-num">
                     {p.league} · {p.market}
+                    {p.selection && !p.market.includes(p.selection) ? ` (${p.selection})` : ""}
+                    {p.oddsSource === "fair" ? " · Odd justa" : ""}
                     {probability !== null ? ` · Mod ${(probability * 100).toFixed(1)}%` : ""}
                     {singleEv !== null
                       ? ` · EV ${singleEv >= 0 ? "+" : ""}${(singleEv * 100).toFixed(1)}%`
                       : ""}
                   </span>
                 </div>
-                <strong className="mono-num slip-odd">{p.odds.toFixed(2)}</strong>
+                <SlipOddInput
+                  pick={p}
+                  onCommit={(nextOdd) => {
+                    setFeedback(null);
+                    setPicks((current) =>
+                      current.map((item) =>
+                        item.id === p.id
+                          ? { ...item, odds: nextOdd, oddsSource: "book" }
+                          : item
+                      )
+                    );
+                  }}
+                />
                 <button
                   type="button"
                   className="icon-ghost-btn"
@@ -596,10 +663,24 @@ export function BetSlipDrawer({
                       <strong>{p.match}</strong>
                       <span className="mono-num">
                         {p.market}
+                        {p.selection && !p.market.includes(p.selection) ? ` (${p.selection})` : ""}
+                        {p.oddsSource === "fair" ? " · Justa" : ""}
                         {probability !== null ? ` · ${(probability * 100).toFixed(0)}%` : ""}
                       </span>
                     </div>
-                    <strong className="mono-num slip-odd">{p.odds.toFixed(2)}</strong>
+                    <SlipOddInput
+                      pick={p}
+                      onCommit={(nextOdd) => {
+                        setFeedback(null);
+                        setPicks((current) =>
+                          current.map((item) =>
+                            item.id === p.id
+                              ? { ...item, odds: nextOdd, oddsSource: "book" }
+                              : item
+                          )
+                        );
+                      }}
+                    />
                     <button
                       type="button"
                       className="icon-ghost-btn"

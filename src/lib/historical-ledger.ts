@@ -53,6 +53,8 @@ export function validateHistoricalResult(value: unknown): StoredHistoricalResult
     ["homeCorners", "awayCorners"],
     ["homeYellowCards", "awayYellowCards"],
     ["homeRedCards", "awayRedCards"],
+    ["homeShotsOnTarget", "awayShotsOnTarget"],
+    ["homeTotalShots", "awayTotalShots"],
   ] as const;
   const optionalStats: Record<string, number> = {};
   for (const [homeKey, awayKey] of optionalPairs) {
@@ -143,7 +145,18 @@ export function mergeHistoricalResults(
       duplicates++;
       const current = merged[existingIndex];
       const enriched = { ...current } as StoredHistoricalResult;
-      for (const key of ["homeCorners", "awayCorners", "homeYellowCards", "awayYellowCards", "homeRedCards", "awayRedCards"] as const) {
+      for (const key of [
+        "homeCorners",
+        "awayCorners",
+        "homeYellowCards",
+        "awayYellowCards",
+        "homeRedCards",
+        "awayRedCards",
+        "homeShotsOnTarget",
+        "awayShotsOnTarget",
+        "homeTotalShots",
+        "awayTotalShots",
+      ] as const) {
         if (enriched[key] === undefined && row[key] !== undefined) enriched[key] = row[key];
       }
       merged[existingIndex] = enriched;

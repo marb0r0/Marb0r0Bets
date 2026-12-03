@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PiggyBank, ShieldAlert, Wallet, TrendingDown } from "lucide-react";
 import {
+  computeSettledUnitPreview,
   getExposureStatus,
   loadBankroll,
   rebalanceSettledUnit,
@@ -38,8 +39,8 @@ export default function BankrollPanel() {
   }, [snap]);
 
   const settledUnit = useMemo(() => {
-    if (typeof window === "undefined") return null;
-    return rebalanceSettledUnit(window.localStorage, 0.01);
+    if (!snap) return null;
+    return computeSettledUnitPreview(snap, 0.01);
   }, [snap]);
 
   const save = () => {
@@ -59,6 +60,8 @@ export default function BankrollPanel() {
   const handleRebalance = () => {
     setErr("");
     const res = rebalanceSettledUnit(window.localStorage, 0.01);
+    setSnap(loadBankroll(window.localStorage));
+    window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
     setMsg(
       `Unidade reequilibrada sobre saldo fechado (${euro.format(res.closedBankroll)}): 1u = ${euro.format(res.unitEuro)}.`
     );

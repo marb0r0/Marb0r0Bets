@@ -2360,6 +2360,24 @@ input[type="range"] {
   color: var(--accent);
 }
 
+.slip-odd-input {
+  width: 68px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.slip-odd-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 .slip-calc-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -3376,6 +3394,8 @@ input[type="range"] {
 .xray-trigger-btn {
   padding: 6px 10px;
   font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 /* PWA & Offline */
@@ -5584,6 +5604,64 @@ input[type="range"] {
   cursor: not-allowed;
 }
 
+/* Mercados Especiais (Cantos, Remates enquadrados, Cartões, Jogador a marcar) */
+.props-xray-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
 
+.props-section-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+}
 
+.props-lines-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 
+.props-line-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.02);
+  min-width: 0;
+}
+
+.props-line-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.props-line-meta span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.props-line-meta small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 780px) {
+  .props-xray-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

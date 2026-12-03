@@ -158,7 +158,16 @@ function findTeamStatistic(team: SummaryTeam | undefined, acceptedNames: string[
 
 function extractHistoricalDisciplineAndCorners(payload: SummaryPayload): Pick<
   import("./team-strength.ts").HistoricalMatchResult,
-  "homeCorners" | "awayCorners" | "homeYellowCards" | "awayYellowCards" | "homeRedCards" | "awayRedCards"
+  | "homeCorners"
+  | "awayCorners"
+  | "homeYellowCards"
+  | "awayYellowCards"
+  | "homeRedCards"
+  | "awayRedCards"
+  | "homeShotsOnTarget"
+  | "awayShotsOnTarget"
+  | "homeTotalShots"
+  | "awayTotalShots"
 > {
   const teams = payload.boxscore?.teams ?? [];
   const home = teams.find(team => team.homeAway === "home") ?? teams[0];
@@ -168,6 +177,8 @@ function extractHistoricalDisciplineAndCorners(payload: SummaryPayload): Pick<
     { keys: ["homeCorners", "awayCorners"], names: ["cornerkicks", "woncorners", "corners"] },
     { keys: ["homeYellowCards", "awayYellowCards"], names: ["yellowcards", "yellowcard"] },
     { keys: ["homeRedCards", "awayRedCards"], names: ["redcards", "redcard"] },
+    { keys: ["homeShotsOnTarget", "awayShotsOnTarget"], names: ["shotsontarget", "shotsongoal", "ontargetscoringattempts"] },
+    { keys: ["homeTotalShots", "awayTotalShots"], names: ["totalshots", "shots", "shotattempts"] },
   ] as const;
   for (const pair of pairs) {
     const homeValue = findTeamStatistic(home, [...pair.names]);
@@ -241,8 +252,21 @@ export async function syncEspnHistoricalMatchStatistics(
         const before = loadHistoricalResults(storage).find(item => historicalResultId(item) === historicalResultId(row));
         mergeHistoricalResults(storage, [row]);
         const after = loadHistoricalResults(storage).find(item => historicalResultId(item) === historicalResultId(row));
-        if (after && (["homeCorners", "awayCorners", "homeYellowCards", "awayYellowCards", "homeRedCards", "awayRedCards"] as const)
-          .some(key => before?.[key] === undefined && after[key] !== undefined)) enrichedMatches++;
+        if (
+          after &&
+          ([
+            "homeCorners",
+            "awayCorners",
+            "homeYellowCards",
+            "awayYellowCards",
+            "homeRedCards",
+            "awayRedCards",
+            "homeShotsOnTarget",
+            "awayShotsOnTarget",
+            "homeTotalShots",
+            "awayTotalShots",
+          ] as const).some(key => before?.[key] === undefined && after[key] !== undefined)
+        ) enrichedMatches++;
       } catch {
         failedEvents.push(eventId);
       }

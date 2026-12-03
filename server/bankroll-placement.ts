@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { TIPSTER_STRICT } from "../src/lib/tipster-engine.ts";
+import { mergeById } from "./workspace.ts";
 
 export class BankrollPlacementError extends Error {
   code: string;
@@ -118,12 +119,48 @@ export function preserveCommittedBankroll(
   next: Record<string, any>,
 ): Record<string, any> {
   const snapshot = current.bankroll;
-  if (snapshot && typeof snapshot === "object"
-    && (typeof snapshot.serverAtomicPlacementId === "string" || typeof snapshot.serverAtomicSettlementId === "string")) {
-    next.bankroll = snapshot;
-    next.bankrollBets = Array.isArray(current.bankrollBets) ? current.bankrollBets : [];
-    next.betLedger = Array.isArray(current.betLedger) ? current.betLedger : [];
-    next.tipJournal = Array.isArray(current.tipJournal) ? current.tipJournal : [];
+  if (
+    snapshot &&
+    typeof snapshot === "object" &&
+    (typeof snapshot.serverAtomicPlacementId === "string" ||
+      typeof snapshot.serverAtomicSettlementId === "string")
+  ) {
+    const incoming = next.bankroll;
+    const incomingObj = incoming && typeof incoming === "object" ? incoming : null;
+    const placementMatch =
+      typeof snapshot.serverAtomicPlacementId !== "string" ||
+      incomingObj?.serverAtomicPlacementId === snapshot.serverAtomicPlacementId ||
+      incomingObj?.lastPlacementId === snapshot.serverAtomicPlacementId;
+    const settlementMatch =
+      typeof snapshot.serverAtomicSettlementId !== "string" ||
+      incomingObj?.serverAtomicSettlementId === snapshot.serverAtomicSettlementId ||
+      incomingObj?.lastSettlementId === snapshot.serverAtomicSettlementId;
+    const currentTime = Date.parse(String(snapshot.updatedAt ?? ""));
+    const incomingTime = Date.parse(String(incomingObj?.updatedAt ?? ""));
+    const isNewerWithSameLineage =
+      Boolean(incomingObj) &&
+      placementMatch &&
+      settlementMatch &&
+      Number.isFinite(incomingTime) &&
+      (!Number.isFinite(currentTime) || incomingTime > currentTime);
+
+    if (isNewerWithSameLineage && incomingObj) {
+      next.bankroll = {
+        ...incomingObj,
+        ...(typeof snapshot.serverAtomicPlacementId === "string"
+          ? { serverAtomicPlacementId: snapshot.serverAtomicPlacementId }
+          : {}),
+        ...(typeof snapshot.serverAtomicSettlementId === "string"
+          ? { serverAtomicSettlementId: snapshot.serverAtomicSettlementId }
+          : {}),
+      };
+    } else {
+      next.bankroll = snapshot;
+    }
+
+    next.bankrollBets = mergeById(next.bankrollBets, current.bankrollBets, "id", 5000);
+    next.betLedger = mergeById(next.betLedger, current.betLedger, "id", 20000);
+    next.tipJournal = mergeById(next.tipJournal, current.tipJournal, "id", 5000);
   }
   return next;
 }

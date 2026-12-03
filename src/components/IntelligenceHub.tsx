@@ -1,4 +1,4 @@
-import { useMemo, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { BrainCircuit, ChartNoAxesCombined, CheckCircle2, Database, Download, RefreshCw, Search, ShieldCheck, Sparkles, Upload, XCircle } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
@@ -2209,6 +2209,17 @@ function HistoricalDatabaseView() {
 
   const refresh = () => setRecords(loadHistoricalResults(window.localStorage));
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const syncBus = () => setRecords(loadHistoricalResults(window.localStorage));
+    window.addEventListener("marb0ro:state-updated", syncBus);
+    window.addEventListener("marb0ro:hydrated", syncBus);
+    return () => {
+      window.removeEventListener("marb0ro:state-updated", syncBus);
+      window.removeEventListener("marb0ro:hydrated", syncBus);
+    };
+  }, []);
+
   const handleSync = async () => {
     setBusy(true);
     setMessage("");
@@ -2220,6 +2231,7 @@ function HistoricalDatabaseView() {
         syncEnd
       );
       refresh();
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       setMessage(
         `ESPN: ${report.imported} novos resultados, ${report.duplicates} duplicados, ${report.successfulDays}/${report.requestedDays} dias consultados. Total guardado: ${report.total}.`
       );
@@ -2238,6 +2250,7 @@ function HistoricalDatabaseView() {
     try {
       const report = importHistoricalResults(window.localStorage, json);
       refresh();
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       setJson("");
       setMessage(
         `Importação concluída: ${report.imported} novos, ${report.duplicates} duplicados, ${report.invalid} inválidos. Total: ${report.total}.`

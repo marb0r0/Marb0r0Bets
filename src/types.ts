@@ -19,6 +19,7 @@ export type SlipPick = {
   selection: string;
   odds: number;
   probability?: number;
+  oddsSource?: "book" | "fair";
   sport?: string;
 };
 

@@ -374,6 +374,16 @@ export default function DecisionScanner({
     sessionTick,
   ]);
 
+  const reportById = useMemo(
+    () => new Map(agentReports.map((r) => [r.matchId, r])),
+    [agentReports]
+  );
+
+  const reportsByMatchId = useMemo(
+    () => Object.fromEntries(agentReports.map((r) => [r.matchId, r])),
+    [agentReports]
+  );
+
   const highAccuracyScan = useMemo(
     () =>
       buildHighAccuracyCorePicks(matches, {
@@ -382,16 +392,13 @@ export default function DecisionScanner({
         closingLines,
         consensusMap,
         precisionMetaByMatch: precisionMetaMap,
+        reportsByMatchId,
+        learningState: agentLearningState,
         minProbability: 0.74,
         minHistoricalMatches: 20,
-        maxPerMatch: 1,
+        maxPerMatch: 2,
       }),
-    [matches, records, contexts, closingLines, consensusMap, precisionMetaMap]
-  );
-
-  const reportById = useMemo(
-    () => new Map(agentReports.map((r) => [r.matchId, r])),
-    [agentReports]
+    [matches, records, contexts, closingLines, consensusMap, precisionMetaMap, reportsByMatchId, agentLearningState]
   );
 
   useEffect(() => {
@@ -960,7 +967,10 @@ export default function DecisionScanner({
                         </td>
                         <td>
                           <strong>{pick.market}</strong>
-                          <small>{pick.selection}</small>
+                          <small>
+                            {pick.selection}
+                            {pick.category ? ` · ${pick.category}` : ""}
+                          </small>
                         </td>
                         <td className="mono-num num-col">
                           <strong className="text-positive">{percent(pick.probability)}</strong>
@@ -987,6 +997,14 @@ export default function DecisionScanner({
                         </td>
                         <td className="mono-num num-col">
                           <strong>{pick.confidenceScore}</strong>
+                          {pick.supportingAgentsCount !== undefined && pick.supportingAgentsCount > 0 && (
+                            <small>
+                              {pick.supportingAgentsCount} ag.
+                              {pick.supportingAgentHitRate !== null && pick.supportingAgentHitRate !== undefined
+                                ? ` · ${Math.round(pick.supportingAgentHitRate * 100)}%`
+                                : ""}
+                            </small>
+                          )}
                         </td>
                         <td>
                           <div className="toolbar-actions">

@@ -10,6 +10,7 @@ import {
   Search,
   ShieldCheck,
   Table2,
+  Ticket,
   Trophy,
   Users,
 } from "lucide-react";
@@ -38,6 +39,14 @@ import {
   type SuperiorAgentSynthesis,
 } from "../lib/agent-intelligence";
 import type { AgentLearningState } from "../lib/agent-learning";
+import { loadHistoricalResults } from "../lib/historical-ledger";
+import {
+  buildMatchPropsForecast,
+  loadMatchScorerAndTeamEvidence,
+  type MatchScorerAndTeamEvidence,
+  type PropCategorySection,
+  type PropLineMarket,
+} from "../lib/props-markets";
 import LiveValueCalculator from "./LiveValueCalculator";
 import {
   LeagueBoardView,
@@ -657,6 +666,8 @@ export function MatchCard({
   );
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [propEvidence, setPropEvidence] = useState<MatchScorerAndTeamEvidence | null>(null);
+  const [loadingPropsEvidence, setLoadingPropsEvidence] = useState(false);
 
   const activeDetail = useMemo(() => {
     if (!detail) return externalDetail;
@@ -687,6 +698,37 @@ export function MatchCard({
         : null),
     [precomputedReport, m, context, activeDetail, learningState]
   );
+
+  const cardPropsForecast = useMemo(() => {
+    if (!expanded) return agentReport?.propsForecast ?? liveReport?.propsForecast ?? null;
+    const historicalResults =
+      typeof window === "undefined" ? [] : loadHistoricalResults(window.localStorage);
+    return buildMatchPropsForecast({
+      match: m,
+      historicalResults,
+      adjustedXg:
+        agentReport?.preMatchStudy?.adjustedXg ??
+        (liveForecast ? liveForecast.remainingXg : { home: m.homeXg, away: m.awayXg }),
+      lineups: activeDetail?.lineups ?? context?.lineups ?? null,
+      liveDetail: activeDetail,
+      scorerLeaders: context?.scorerLeaders ?? null,
+      standings: context?.standings
+        ? {
+            homeRank: context.standings.homeRank,
+            awayRank: context.standings.awayRank,
+          }
+        : null,
+      isDerby: agentReport?.evolutionDiagnostics?.derby?.isDerby,
+      evidence: propEvidence,
+    });
+  }, [expanded, m, agentReport, liveReport, liveForecast, activeDetail, context, propEvidence]);
+
+  const cardPropLinesCount = cardPropsForecast
+    ? cardPropsForecast.corners.lines.length +
+      cardPropsForecast.shotsOnTarget.lines.length +
+      cardPropsForecast.cards.lines.length +
+      cardPropsForecast.goalscorers.players.length
+    : 0;
 
   // Auto-load live match details on mount for Starting XI & live events even before expanding
   useEffect(() => {
@@ -720,6 +762,22 @@ export function MatchCard({
       active = false;
     };
   }, [expanded, activeDetail, m.id, m.leagueId, m.phase]);
+
+  useEffect(() => {
+    if (!expanded || detailTab !== "markets" || propEvidence) return;
+    let active = true;
+    setLoadingPropsEvidence(true);
+    void loadMatchScorerAndTeamEvidence(m.leagueId, m.home, m.away)
+      .then((data) => {
+        if (active) setPropEvidence(data);
+      })
+      .finally(() => {
+        if (active) setLoadingPropsEvidence(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [expanded, detailTab, propEvidence, m.leagueId, m.home, m.away]);
 
   const kickoffTime = new Date(m.kickoff).toLocaleTimeString("pt-PT", {
     hour: "2-digit",
@@ -1094,7 +1152,7 @@ export function MatchCard({
               className={detailTab === "markets" ? "drawer-tab active" : "drawer-tab"}
               onClick={() => setDetailTab("markets")}
             >
-              Mercados calculados ({m.markets.length})
+              Mercados calculados ({m.markets.length + cardPropLinesCount})
             </button>
           </div>
 
@@ -1115,26 +1173,53 @@ export function MatchCard({
                   <p className="muted-inline">{liveReport.liveStudy.tacticalState}</p>
                   {liveReport.liveStudy.topOpportunities.length > 0 ? (
                     <div className="signal-list">
-                      {liveReport.liveStudy.topOpportunities.map((opp, idx) => (
-                        <div className="signal-row" key={opp.id}>
-                          <div className="signal-main">
-                            <strong className={idx === 0 ? "text-positive" : undefined}>
-                              {idx === 0 ? "★ " : ""}{opp.market} — {opp.selection}
-                            </strong>
-                            <span>
-                              {opp.category} · {opp.thesis}
-                            </span>
+                      {liveReport.liveStudy.topOpportunities.map((opp, idx) => {
+                        const liveSlipId = `${m.id}:live:${opp.id}`;
+                        const liveInSlip = slip.some((s) => s.id === liveSlipId);
+                        return (
+                          <div className="signal-row" key={opp.id}>
+                            <div className="signal-main">
+                              <strong className={idx === 0 ? "text-positive" : undefined}>
+                                {idx === 0 ? "★ " : ""}{opp.market} — {opp.selection}
+                              </strong>
+                              <span>
+                                {opp.category} · {opp.thesis}
+                              </span>
+                            </div>
+                            <div className="signal-nums">
+                              <b className={idx === 0 ? "text-positive" : undefined}>
+                                {pct(opp.probability)} {opp.fairOdds ? `(justa @${opp.fairOdds.toFixed(2)})` : ""}
+                              </b>
+                              <span>
+                                Score {opp.studyScore}/100 · Δ {opp.liveShiftPp >= 0 ? "+" : ""}{opp.liveShiftPp.toFixed(1)} p.p.
+                              </span>
+                              {opp.fairOdds !== null && (
+                                <button
+                                  type="button"
+                                  className={liveInSlip ? "secondary-btn signal-slip-btn" : "primary-btn signal-slip-btn"}
+                                  onClick={() =>
+                                    togglePick({
+                                      id: liveSlipId,
+                                      matchId: m.id,
+                                      match: `${m.home} vs ${m.away}`,
+                                      league: m.league,
+                                      market: opp.market,
+                                      selection: opp.selection,
+                                      odds: opp.fairOdds!,
+                                      oddsSource: "fair",
+                                      probability: opp.probability,
+                                      sport: "football",
+                                    })
+                                  }
+                                >
+                                  <Ticket size={12} />
+                                  {liveInSlip ? "No Boletim" : `Justa @${opp.fairOdds.toFixed(2)}`}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                          <div className="signal-nums">
-                            <b className={idx === 0 ? "text-positive" : undefined}>
-                              {pct(opp.probability)} {opp.fairOdds ? `(@${opp.fairOdds.toFixed(2)})` : ""}
-                            </b>
-                            <span>
-                              Score {opp.studyScore}/100 · Δ {opp.liveShiftPp >= 0 ? "+" : ""}{opp.liveShiftPp.toFixed(1)} p.p.
-                            </span>
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   ) : (
                     <p className="text-warning">{liveReport.liveStudy.blockedReason ?? liveReport.liveStudy.studySummary}</p>
@@ -1206,6 +1291,8 @@ export function MatchCard({
                     {agentReport.preMatchStudy.topOpportunities.map((opp, idx) => {
                       const slipId = `${m.id}:pre:${opp.id}`;
                       const inSlip = slip.some((s) => s.id === slipId);
+                      const effectiveOdd = opp.bookOdds ?? opp.fairOdds;
+                      const oddSource: "book" | "fair" = opp.bookOdds !== null ? "book" : "fair";
                       return (
                         <div className="signal-row" key={opp.id}>
                           <div className="signal-main">
@@ -1223,7 +1310,7 @@ export function MatchCard({
                               Score {opp.studyScore}/100 ({opp.confidenceLabel})
                               {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
                             </span>
-                            {opp.bookOdds !== null && (
+                            {effectiveOdd !== null && (
                               <button
                                 type="button"
                                 className={inSlip ? "secondary-btn signal-slip-btn" : "primary-btn signal-slip-btn"}
@@ -1233,15 +1320,21 @@ export function MatchCard({
                                     matchId: m.id,
                                     match: `${m.home} vs ${m.away}`,
                                     league: m.league,
-                                    market: `${opp.market} · ${opp.selection}`,
+                                    market: opp.market,
                                     selection: opp.selection,
-                                    odds: opp.bookOdds!,
+                                    odds: effectiveOdd,
+                                    oddsSource: oddSource,
                                     probability: opp.probability,
                                     sport: "football",
                                   })
                                 }
                               >
-                                {inSlip ? "No Boletim" : `Boletim @${opp.bookOdds.toFixed(2)}`}
+                                <Ticket size={12} />
+                                {inSlip
+                                  ? "No Boletim"
+                                  : oddSource === "book"
+                                    ? `Boletim @${effectiveOdd.toFixed(2)}`
+                                    : `Justa @${effectiveOdd.toFixed(2)}`}
                               </button>
                             )}
                           </div>
@@ -1251,6 +1344,141 @@ export function MatchCard({
                   </div>
                 </div>
               )}
+
+              {cardPropsForecast && (
+                <div className="subpanel-box">
+                  <div className="clean-card-head">
+                    <h4>
+                      Mercados Especiais (Cantos · Remates Enq. · Cartões · Jogador a Marcar)
+                    </h4>
+                    <span className="muted-inline">
+                      {loadingPropsEvidence
+                        ? "A carregar plantel e médias ESPN…"
+                        : "Odds justas (editáveis no Boletim)"}
+                    </span>
+                  </div>
+                  <div className="props-xray-grid">
+                    {(
+                      [
+                        { title: "Cantos", section: cardPropsForecast.corners },
+                        { title: "Remates enquadrados", section: cardPropsForecast.shotsOnTarget },
+                        { title: "Cartões amarelos", section: cardPropsForecast.cards },
+                      ] as Array<{ title: string; section: PropCategorySection }>
+                    ).map(({ title, section }) => (
+                      <div className="props-section-card" key={`card-${title}`}>
+                        <div className="clean-card-head">
+                          <strong>{title}</strong>
+                          {section.available && section.expectedTotal !== null && (
+                            <span className="muted-inline mono-num">
+                              Esp. {section.expectedHome?.toFixed(1)}–{section.expectedAway?.toFixed(1)} ({section.expectedTotal.toFixed(1)})
+                            </span>
+                          )}
+                        </div>
+                        {!section.available ? (
+                          <small className="muted-inline">{section.note}</small>
+                        ) : (
+                          <div className="props-lines-list">
+                            {section.lines.slice(0, 4).map((line: PropLineMarket) => {
+                              const propSlipId = `${m.id}:prop:${line.id}`;
+                              const inSlip = slip.some((s) => s.id === propSlipId);
+                              return (
+                                <div className="props-line-row" key={`card-line-${line.id}`}>
+                                  <div className="props-line-meta">
+                                    <span>{line.market}</span>
+                                    <small className="mono-num">
+                                      {pct(line.probability)} · justa @{line.fairOdds.toFixed(2)}
+                                    </small>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className={inSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
+                                    onClick={() =>
+                                      togglePick({
+                                        id: propSlipId,
+                                        matchId: m.id,
+                                        match: `${m.home} vs ${m.away}`,
+                                        league: m.league,
+                                        market: line.market,
+                                        selection: line.selection,
+                                        odds: line.fairOdds,
+                                        oddsSource: "fair",
+                                        probability: line.probability,
+                                        sport: "football",
+                                      })
+                                    }
+                                  >
+                                    {inSlip ? "No Boletim" : `+ @${line.fairOdds.toFixed(2)}`}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+
+                    <div className="props-section-card">
+                      <div className="clean-card-head">
+                        <strong>Jogador a marcar</strong>
+                        {onInspectMatch && (
+                          <button
+                            type="button"
+                            className="link-btn compact-link-btn"
+                            onClick={() => onInspectMatch(m.id)}
+                          >
+                            Ver todos no Raio-X
+                          </button>
+                        )}
+                      </div>
+                      {!cardPropsForecast.goalscorers.available ? (
+                        <small className="muted-inline">
+                          {loadingPropsEvidence
+                            ? "A consultar plantéis e golos reais ESPN…"
+                            : cardPropsForecast.goalscorers.note}
+                        </small>
+                      ) : (
+                        <div className="props-lines-list">
+                          {cardPropsForecast.goalscorers.players.slice(0, 5).map((line) => {
+                            const propSlipId = `${m.id}:prop:${line.id}`;
+                            const inSlip = slip.some((s) => s.id === propSlipId);
+                            return (
+                              <div className="props-line-row" key={`card-sc-${line.id}`}>
+                                <div className="props-line-meta">
+                                  <span>{line.selection}</span>
+                                  <small className="mono-num">
+                                    {line.playerInfo?.team} · {pct(line.probability)} · justa @{line.fairOdds.toFixed(2)}
+                                  </small>
+                                </div>
+                                <button
+                                  type="button"
+                                  className={inSlip ? "secondary-btn xray-trigger-btn" : "primary-btn xray-trigger-btn"}
+                                  onClick={() =>
+                                    togglePick({
+                                      id: propSlipId,
+                                      matchId: m.id,
+                                      match: `${m.home} vs ${m.away}`,
+                                      league: m.league,
+                                      market: line.market,
+                                      selection: line.selection,
+                                      odds: line.fairOdds,
+                                      oddsSource: "fair",
+                                      probability: line.probability,
+                                      sport: "football",
+                                    })
+                                  }
+                                >
+                                  {inSlip ? "No Boletim" : `+ @${line.fairOdds.toFixed(2)}`}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <p className="drawer-note">
                 {m.modelSource === "historical-strength"
                   ? `Estimativa baseada em ${m.historicalMatches} resultados anteriores da mesma competição, com força ofensiva/defensiva e fator casa/fora.`

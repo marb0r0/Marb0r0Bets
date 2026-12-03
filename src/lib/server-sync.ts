@@ -29,8 +29,21 @@ import {
   type AgentLearningState,
   type DailyAgentPredictionRecord,
 } from "./agent-learning.ts";
+import {
+  CHALLENGE_1M_HISTORY_KEY,
+  CHALLENGE_1M_KEY,
+  loadChallengeHistory,
+  loadChallengeState,
+  saveChallengeHistory,
+  saveChallengeState,
+  type ChallengeEntry,
+  type ChallengeState,
+} from "./challenge-1m.ts";
+import { SLIP_KEY, STAKE_KEY } from "./app-storage.ts";
 
 export const FORECAST_LEDGER_KEY = "marb0ro-bets:forecast-ledger:v1";
+export const SLIP_UPDATED_AT_KEY = "marb0ro-bets:slip-updated-at:v1";
+export const STAKE_UPDATED_AT_KEY = "marb0ro-bets:stake-updated-at:v1";
 
 export type ClosingLineItem = {
   matchId: string;
@@ -55,6 +68,12 @@ type ServerWorkspaceState = {
   oddsSnapshots?: OddsSnapshot[];
   bankroll?: Record<string, unknown> | null;
   bankrollBets?: unknown[];
+  challengeState?: ChallengeState | null;
+  challengeHistory?: ChallengeEntry[];
+  slip?: unknown[];
+  slipUpdatedAt?: string | null;
+  stake?: number | null;
+  stakeUpdatedAt?: string | null;
   updatedAt?: string;
 };
 
@@ -156,6 +175,7 @@ export async function hydrateFromServer(storage: Storage): Promise<{
     saveBankrollBets(storage, mergedBankrollBets);
 
     if (remote.bankroll && typeof remote.bankroll === "object") {
+      const hasLocalBank = Boolean(storage.getItem(BANKROLL_KEY));
       const localBank = loadBankroll(storage);
       const remoteTime = Date.parse(String(remote.bankroll.updatedAt ?? ""));
       const localTime = Date.parse(localBank.updatedAt);
@@ -163,13 +183,17 @@ export async function hydrateFromServer(storage: Storage): Promise<{
       if (
         Number.isFinite(remoteAmt) &&
         remoteAmt > 0 &&
-        (!Number.isFinite(localTime) || (Number.isFinite(remoteTime) && remoteTime > localTime))
+        (!hasLocalBank || !Number.isFinite(localTime) || (Number.isFinite(remoteTime) && remoteTime > localTime))
       ) {
-        saveBankroll(storage, {
-          ...localBank,
-          ...(remote.bankroll as Record<string, unknown>),
-          bankroll: remoteAmt,
-        });
+        saveBankroll(
+          storage,
+          {
+            ...localBank,
+            ...(remote.bankroll as Record<string, unknown>),
+            bankroll: remoteAmt,
+          },
+          { preserveUpdatedAt: true }
+        );
       }
     }
 
@@ -218,6 +242,61 @@ export async function hydrateFromServer(storage: Storage): Promise<{
       if (!Number.isFinite(localTime) || (Number.isFinite(remoteTime) && remoteTime > localTime)) {
         mergedLearningState = remote.agentLearningState;
         saveAgentLearningState(storage, mergedLearningState);
+      }
+    }
+
+    // Sync Challenge 1 -> 1 milhão state & history
+    const localChallengeState = loadChallengeState(storage);
+    if (remote.challengeState && typeof remote.challengeState === "object") {
+      const hasLocalChallenge = Boolean(storage.getItem(CHALLENGE_1M_KEY));
+      const remoteChTime = Date.parse(String(remote.challengeState.updatedAt ?? ""));
+      const localChTime = Date.parse(String(localChallengeState.updatedAt ?? ""));
+      if (!hasLocalChallenge || !Number.isFinite(localChTime) || (Number.isFinite(remoteChTime) && remoteChTime > localChTime)) {
+        saveChallengeState(storage, remote.challengeState);
+      }
+    }
+    const mergedChallengeHistory = mergeArrayById(
+      loadChallengeHistory(storage) as Array<ChallengeEntry & Record<string, unknown>>,
+      remote.challengeHistory,
+      "id"
+    ).slice(-500) as ChallengeEntry[];
+    saveChallengeHistory(storage, mergedChallengeHistory);
+
+    // Sync Boletim slip & stake
+    let localSlip: unknown[] = [];
+    try {
+      const rawSlip = storage.getItem(SLIP_KEY);
+      localSlip = rawSlip ? (JSON.parse(rawSlip) as unknown[]) : [];
+      if (!Array.isArray(localSlip)) localSlip = [];
+    } catch {
+      localSlip = [];
+    }
+    if (Array.isArray(remote.slip)) {
+      const localSlipTime = Date.parse(storage.getItem(SLIP_UPDATED_AT_KEY) ?? "");
+      const remoteSlipTime = Date.parse(String(remote.slipUpdatedAt ?? ""));
+      const shouldAdoptRemoteSlip =
+        (localSlip.length === 0 && remote.slip.length > 0 && !Number.isFinite(localSlipTime)) ||
+        (Number.isFinite(remoteSlipTime) && (!Number.isFinite(localSlipTime) || remoteSlipTime > localSlipTime));
+      if (shouldAdoptRemoteSlip) {
+        storage.setItem(SLIP_KEY, JSON.stringify(remote.slip.slice(0, 40)));
+        if (typeof remote.slipUpdatedAt === "string") {
+          storage.setItem(SLIP_UPDATED_AT_KEY, remote.slipUpdatedAt);
+        }
+      }
+    }
+    if (typeof remote.stake === "number" && Number.isFinite(remote.stake) && remote.stake > 0) {
+      const hasLocalStake = Boolean(storage.getItem(STAKE_KEY));
+      const localStakeTime = Date.parse(storage.getItem(STAKE_UPDATED_AT_KEY) ?? "");
+      const remoteStakeTime = Date.parse(String(remote.stakeUpdatedAt ?? ""));
+      const shouldAdoptRemoteStake =
+        !hasLocalStake ||
+        (Number.isFinite(remoteStakeTime) &&
+          (!Number.isFinite(localStakeTime) || remoteStakeTime > localStakeTime));
+      if (shouldAdoptRemoteStake) {
+        storage.setItem(STAKE_KEY, String(remote.stake));
+        if (typeof remote.stakeUpdatedAt === "string") {
+          storage.setItem(STAKE_UPDATED_AT_KEY, remote.stakeUpdatedAt);
+        }
       }
     }
 
@@ -286,6 +365,19 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
     const agentLearningState = storage.getItem(AGENT_LEARNING_STATE_KEY)
       ? loadAgentLearningState(storage)
       : null;
+    const challengeState = storage.getItem(CHALLENGE_1M_KEY) ? loadChallengeState(storage) : null;
+    const challengeHistory = loadChallengeHistory(storage).slice(-500);
+    let slip: unknown[] = [];
+    try {
+      const parsedSlip = JSON.parse(storage.getItem(SLIP_KEY) ?? "[]");
+      if (Array.isArray(parsedSlip)) slip = parsedSlip.slice(0, 40);
+    } catch {
+      slip = [];
+    }
+    const slipUpdatedAt = storage.getItem(SLIP_UPDATED_AT_KEY) ?? null;
+    const rawStake = Number(storage.getItem(STAKE_KEY) ?? "");
+    const stake = Number.isFinite(rawStake) && rawStake > 0 ? rawStake : null;
+    const stakeUpdatedAt = storage.getItem(STAKE_UPDATED_AT_KEY) ?? null;
 
     const payload: Record<string, unknown> = {
       betLedger: loadBetLedger(storage),
@@ -300,8 +392,15 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
       agentAuditRecords,
       agentLearningState,
       oddsSnapshots: Array.isArray(oddsSnapshots) ? oddsSnapshots.slice(-2000) : [],
+      challengeState,
+      challengeHistory,
+      slip,
+      slipUpdatedAt,
+      stake,
+      stakeUpdatedAt,
     };
     void AGENT_AUDIT_LEDGER_KEY;
+    void CHALLENGE_1M_HISTORY_KEY;
 
     const shrinkable = [
       "multiSportForecastRecords",

@@ -87,11 +87,14 @@ const SportsHub = lazy(() => import("./components/SportsHub"));
 const Challenge1to1M = lazy(() => import("./components/Challenge1to1M"));
 const TeamHub = lazy(() => import("./components/TeamHub"));
 import { safeStorageSetItem } from "./lib/timeout-signal";
+import { loadTipJournal } from "./lib/tip-journal";
 import {
   applyClosingLinesToLedgers,
   fetchClosingLinesMap,
   hydrateFromServer,
   pushStateToServer,
+  SLIP_UPDATED_AT_KEY,
+  STAKE_UPDATED_AT_KEY,
   trackBoardClosingLines,
   type ClosingLineItem,
 } from "./lib/server-sync";
@@ -147,13 +150,41 @@ export default function App() {
   const [stake, setStake] = useState<number>(() =>
     typeof window === "undefined" ? 10 : readStake()
   );
+  const slipRef = useRef(slip);
+  slipRef.current = slip;
+  const stakeRef = useRef(stake);
+  stakeRef.current = stake;
+  const slipMountRef = useRef(false);
+  const suppressSlipSyncRef = useRef(false);
   useEffect(() => {
     if (typeof window === "undefined") return;
     safeStorageSetItem(window.localStorage, SLIP_KEY, JSON.stringify(slip));
+    if (!slipMountRef.current) {
+      slipMountRef.current = true;
+      return;
+    }
+    if (suppressSlipSyncRef.current) {
+      suppressSlipSyncRef.current = false;
+      return;
+    }
+    safeStorageSetItem(window.localStorage, SLIP_UPDATED_AT_KEY, new Date().toISOString());
+    if (authState === "authenticated") scheduleServerPush();
   }, [slip]);
+  const stakeMountRef = useRef(false);
+  const suppressStakeSyncRef = useRef(false);
   useEffect(() => {
     if (typeof window === "undefined") return;
     safeStorageSetItem(window.localStorage, STAKE_KEY, String(stake));
+    if (!stakeMountRef.current) {
+      stakeMountRef.current = true;
+      return;
+    }
+    if (suppressStakeSyncRef.current) {
+      suppressStakeSyncRef.current = false;
+      return;
+    }
+    safeStorageSetItem(window.localStorage, STAKE_UPDATED_AT_KEY, new Date().toISOString());
+    if (authState === "authenticated") scheduleServerPush();
   }, [stake]);
   const [forecastRecords, setForecastRecords] = useState<ForecastRecord[]>(() =>
     typeof window === "undefined" ? [] : readForecasts()
@@ -273,6 +304,17 @@ export default function App() {
       } else if (res.agentLearningState.settledCount > 0) {
         setAgentLearningState(res.agentLearningState);
       }
+      const nextSlip = readSlip();
+      if (JSON.stringify(nextSlip) !== JSON.stringify(slipRef.current)) {
+        suppressSlipSyncRef.current = true;
+        setSlip(nextSlip);
+      }
+      const nextStake = readStake();
+      if (nextStake !== stakeRef.current) {
+        suppressStakeSyncRef.current = true;
+        setStake(nextStake);
+      }
+      setHistoryCount(loadHistoricalResults(window.localStorage).length);
       window.dispatchEvent(new CustomEvent("marb0ro:hydrated"));
     });
     void fetchClosingLinesMap().then((map) => {
@@ -568,10 +610,10 @@ export default function App() {
       }
       const leagues = [...leagueCounts.entries()]
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 2)
+        .slice(0, 4)
         .map(([leagueId]) => leagueId);
       const endDate = new Date().toISOString().slice(0, 10);
-      const startDate = new Date(Date.now() - 13 * 86_400_000).toISOString().slice(0, 10);
+      const startDate = new Date(Date.now() - 14 * 86_400_000).toISOString().slice(0, 10);
       let checked = 0;
       let enriched = 0;
       for (const leagueId of leagues) {
@@ -580,17 +622,20 @@ export default function App() {
           leagueId,
           startDate,
           endDate,
-          { maxMatches: 20 }
+          { maxMatches: 25 }
         );
         checked += report.checkedMatches;
         enriched += report.enrichedMatches;
       }
       setHistoryCount(loadHistoricalResults(window.localStorage).length);
       applyLocalHistoryToCurrentBoard();
+      if (enriched > 0) {
+        window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+      }
       setHistoryDetailStatus(
         enriched > 0
-          ? `${enriched} jogo(s) enriquecido(s) com cantos/cartões; ${checked} verificado(s).`
-          : `Foram verificados ${checked} jogo(s); a ESPN não forneceu novos pares completos de cantos/cartões.`
+          ? `${enriched} jogo(s) enriquecido(s) com cantos, remates enquadrados e cartões (${checked} verificados).`
+          : `Foram verificados ${checked} jogo(s); a ESPN não forneceu novos pares completos de cantos/remates/cartões.`
       );
     } catch {
       setHistoryDetailStatus("Não foi possível sincronizar as estatísticas detalhadas.");
@@ -701,15 +746,65 @@ export default function App() {
         });
     }
     const historicalResults = loadHistoricalResults(window.localStorage);
-    void autoSettleTipsFromMatchesOnServer(
-      window.localStorage,
-      matches,
-      historicalResults
-    ).then((settledReport) => {
+    const pendingTips = loadTipJournal(window.localStorage).filter(
+      (t) => !t.outcome || t.outcome === "pending"
+    );
+    const resolvedForPendingTips =
+      historicalResults.length && pendingTips.length
+        ? resolveFinishedMatchesWithHistory(
+            matches,
+            historicalResults,
+            pendingTips.map((t) => ({
+              matchId: t.matchId,
+              league: t.league,
+              match: t.match,
+              kickoff: t.kickoff,
+            }))
+          )
+        : matches;
+    const settleMatches = resolvedForPendingTips.filter((m) => m.phase === "post");
+    const needPostDetails = pendingTips.length
+      ? settleMatches.filter(
+          (m) =>
+            Boolean(m.leagueId) &&
+            pendingTips.some(
+              (t) =>
+                t.matchId === m.id &&
+                /^(Cantos|Casa Cantos|Fora Cantos|Remates|Casa Rem\.|Fora Rem\.|Casa Remates|Fora Remates|Cart[õo]es|Casa Cart[õo]es|Fora Cart[õo]es|Jogador a marcar(?::|$))/i.test(
+                  t.market.trim()
+                )
+            ) &&
+            (!liveDetails[m.id] || liveDetails[m.id].status === "unavailable")
+        )
+      : [];
+
+    void (async () => {
+      let mergedDetails = liveDetails;
+      if (needPostDetails.length > 0) {
+        const fetchedDetails = await Promise.all(
+          needPostDetails
+            .slice(0, 8)
+            .map(async (m) => [m.id, await loadMatchDetails(m.leagueId, m.id, "post")] as const)
+        );
+        const added: Record<string, MatchDetail> = {};
+        for (const [id, det] of fetchedDetails) {
+          if (det.status !== "unavailable") added[id] = det;
+        }
+        if (Object.keys(added).length > 0) {
+          mergedDetails = { ...liveDetails, ...added };
+          setLiveDetails((prev) => ({ ...prev, ...added }));
+        }
+      }
+      const settledReport = await autoSettleTipsFromMatchesOnServer(
+        window.localStorage,
+        matches,
+        historicalResults,
+        mergedDetails
+      );
       if (settledReport.settled > 0) {
         window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       }
-    });
+    })();
   }, [matches, authState]);
 
   useEffect(() => {
@@ -985,14 +1080,38 @@ export default function App() {
             confidence: v.confidence,
             status: v.status,
           })),
-          specialistForecasts: rep.marketSpecialists
-            .filter((specialist) => specialist.status === "executed")
-            .flatMap((specialist) => specialist.markets.map((market) => ({
-              specialist: specialist.specialist,
-              group: specialist.group,
-              market: market.name,
-              probability: market.probability,
-            }))),
+          specialistForecasts: (() => {
+            const baseSpecs = rep.marketSpecialists
+              .filter((specialist) => specialist.status === "executed")
+              .flatMap((specialist) =>
+                specialist.markets.map((market) => ({
+                  specialist: specialist.specialist,
+                  group: specialist.group,
+                  market: market.name,
+                  probability: market.probability,
+                }))
+              );
+            const seen = new Set(baseSpecs.map((s) => `${s.group}:${s.market}`));
+            const mapStudyGroup = (cat: string, marketName: string) => {
+              if (cat === "Handicap") {
+                return /\((?:DNB|AH)\)/i.test(marketName) ? "Handicap asiático" : /\(incl\.\s*empate\)/i.test(marketName) ? "Dupla hipótese" : "Handicap europeu";
+              }
+              return cat;
+            };
+            for (const opp of rep.preMatchStudy?.topOpportunities ?? []) {
+              const group = mapStudyGroup(opp.category, opp.market);
+              const key = `${group}:${opp.market}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              baseSpecs.push({
+                specialist: `Estudo Pré-Jogo · ${opp.category}`,
+                group,
+                market: opp.market,
+                probability: opp.probability,
+              });
+            }
+            return baseSpecs;
+          })(),
           contextFlags: {
             injuryDiff: injDiff,
             shortSample: Boolean(rep.evolutionDiagnostics?.shortSample?.needsShrinkage),

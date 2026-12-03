@@ -454,6 +454,16 @@ export function acceptCurrentProposal(storage: SimpleStorage): {
   if (!state.currentProposal) {
     return { state, entry: null, message: "Não há proposta para aceitar." };
   }
+  if (
+    state.stakeMode === "allin" &&
+    loadChallengeHistory(storage).some((e) => e.status === "accepted" && e.stakeMode === "allin")
+  ) {
+    return {
+      state,
+      entry: null,
+      message: "Já tens uma entrada all-in aberta. Liquida-a primeiro antes de aceitar outra.",
+    };
+  }
   if (state.bankUnits <= 0) {
     return {
       state: saveChallengeState(storage, {
@@ -542,17 +552,14 @@ export function settleChallengeEntry(
   let bank = state.bankUnits;
 
   if (outcome === "void") {
-    bank = bankBefore > 0 ? bankBefore : state.bankUnits;
+    bank = mode === "allin" ? (state.bankUnits > 0 ? state.bankUnits : bankBefore) : state.bankUnits;
   } else if (mode === "allin") {
     bank = outcome === "won" ? stake * appliedOdds : 0;
   } else {
-    // Kelly: banca atual deve refletir bankBefore ± resultado do stake
-    // (entradas abertas não descontam a banca até liquidar)
-    if (outcome === "won") {
-      bank = bankBefore - stake + stake * appliedOdds;
-    } else {
-      bank = Math.max(0, bankBefore - stake);
-    }
+    // Kelly: aplicar apenas o P&L incremental sobre state.bankUnits atual
+    // para que múltiplas entradas concorrentes não sobrescrevam o saldo umas das outras.
+    const pnl = outcome === "won" ? stake * (appliedOdds - 1) : -stake;
+    bank = Math.max(0, state.bankUnits + pnl);
   }
 
   const reached = bank >= state.target;
@@ -656,7 +663,11 @@ function evaluateFootballScoreForMarket(
   homeGoals: number,
   awayGoals: number
 ): ChallengeLegStatus {
-  const clean = market.trim();
+  const clean = market
+    .trim()
+    .replace(/\s*·.*$/, "")
+    .replace(/\s*\(ESPN\)\s*$/i, "")
+    .trim();
   const total = homeGoals + awayGoals;
   const bothScored = homeGoals > 0 && awayGoals > 0;
   const upper = clean.toUpperCase();
@@ -667,6 +678,21 @@ function evaluateFootballScoreForMarket(
   if (upper === "1X") return homeGoals >= awayGoals ? "won" : "lost";
   if (upper === "X2") return awayGoals >= homeGoals ? "won" : "lost";
   if (upper === "12") return homeGoals !== awayGoals ? "won" : "lost";
+  if (/^Casa\s*(?:0\.0\s*)?\(?DNB\)?$/i.test(clean)) {
+    return homeGoals > awayGoals ? "won" : homeGoals === awayGoals ? "void" : "lost";
+  }
+  if (/^Fora\s*(?:0\.0\s*)?\(?DNB\)?$/i.test(clean)) {
+    return awayGoals > homeGoals ? "won" : homeGoals === awayGoals ? "void" : "lost";
+  }
+  const ahMatch = clean.match(/^(Casa|Fora)\s*([+-]\d+(?:[.,]\d+)?)\s*\(?AH\)?$/i);
+  if (ahMatch) {
+    const line = Number(ahMatch[2].replace(",", "."));
+    if (Number.isFinite(line)) {
+      const margin = (ahMatch[1].toLowerCase() === "casa" ? homeGoals - awayGoals : awayGoals - homeGoals) + line;
+      if (Math.abs(margin) < 1e-6) return "void";
+      return margin > 0 ? "won" : "lost";
+    }
+  }
 
   const ouMatch = clean.match(/^(Over|Under)\s+(\d+(?:[.,]\d+)?)/i);
   if (ouMatch) {
@@ -682,8 +708,12 @@ function evaluateFootballScoreForMarket(
   if (/^Fora\s*\+1\b/i.test(clean)) return awayGoals >= homeGoals ? "won" : "lost";
   if (/^Casa over 0[.,]5$/i.test(clean)) return homeGoals >= 1 ? "won" : "lost";
   if (/^Fora over 0[.,]5$/i.test(clean)) return awayGoals >= 1 ? "won" : "lost";
+  if (/^Casa over 1[.,]5$/i.test(clean)) return homeGoals >= 2 ? "won" : "lost";
+  if (/^Fora over 1[.,]5$/i.test(clean)) return awayGoals >= 2 ? "won" : "lost";
   if (/^Casa sem sofrer$/i.test(clean)) return awayGoals === 0 ? "won" : "lost";
   if (/^Fora sem sofrer$/i.test(clean)) return homeGoals === 0 ? "won" : "lost";
+  if (/^Casa vence sem sofrer$/i.test(clean)) return homeGoals > awayGoals && awayGoals === 0 ? "won" : "lost";
+  if (/^Fora vence sem sofrer$/i.test(clean)) return awayGoals > homeGoals && homeGoals === 0 ? "won" : "lost";
   return "pending";
 }
 

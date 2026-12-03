@@ -34,6 +34,12 @@ export type HistoricalTeamStats = {
   yellowCardMatches: number;
   redCards: number;
   redCardMatches: number;
+  shotsOnTargetFor: number;
+  shotsOnTargetAgainst: number;
+  shotsOnTargetMatches: number;
+  totalShotsFor: number;
+  totalShotsAgainst: number;
+  totalShotsMatches: number;
   recentForm: Array<"W" | "D" | "L">;
   lastMatch: string;
 };
@@ -85,6 +91,8 @@ export function buildHistoricalTeamTable(
         awayWins: 0, awayDraws: 0, awayLosses: 0, homeGoalsFor: 0, homeGoalsAgainst: 0,
         awayGoalsFor: 0, awayGoalsAgainst: 0, cleanSheets: 0, failedToScore: 0,
         cornersFor: 0, cornersAgainst: 0, cornerMatches: 0, yellowCards: 0, yellowCardMatches: 0, redCards: 0, redCardMatches: 0,
+        shotsOnTargetFor: 0, shotsOnTargetAgainst: 0, shotsOnTargetMatches: 0,
+        totalShotsFor: 0, totalShotsAgainst: 0, totalShotsMatches: 0,
         form: [], latest: 0
       };
       teams.set(id, stats);
@@ -120,6 +128,20 @@ export function buildHistoricalTeamTable(
     if (typeof homeRedCards === "number" && typeof awayRedCards === "number" && validCountPair(homeRedCards, awayRedCards)) {
       home.redCards += homeRedCards; away.redCards += awayRedCards;
       home.redCardMatches++; away.redCardMatches++;
+    }
+    const homeSot = match.homeShotsOnTarget;
+    const awaySot = match.awayShotsOnTarget;
+    if (typeof homeSot === "number" && typeof awaySot === "number" && validCountPair(homeSot, awaySot)) {
+      home.shotsOnTargetFor += homeSot; home.shotsOnTargetAgainst += awaySot;
+      away.shotsOnTargetFor += awaySot; away.shotsOnTargetAgainst += homeSot;
+      home.shotsOnTargetMatches++; away.shotsOnTargetMatches++;
+    }
+    const homeShots = match.homeTotalShots;
+    const awayShots = match.awayTotalShots;
+    if (typeof homeShots === "number" && typeof awayShots === "number" && validCountPair(homeShots, awayShots)) {
+      home.totalShotsFor += homeShots; home.totalShotsAgainst += awayShots;
+      away.totalShotsFor += awayShots; away.totalShotsAgainst += homeShots;
+      home.totalShotsMatches++; away.totalShotsMatches++;
     }
 
     if (match.awayGoals === 0) home.cleanSheets++;
@@ -165,6 +187,8 @@ export function buildHistoricalTeamTable(
     cornersFor: stats.cornersFor, cornersAgainst: stats.cornersAgainst, cornerMatches: stats.cornerMatches,
     yellowCards: stats.yellowCards, yellowCardMatches: stats.yellowCardMatches,
     redCards: stats.redCards, redCardMatches: stats.redCardMatches,
+    shotsOnTargetFor: stats.shotsOnTargetFor, shotsOnTargetAgainst: stats.shotsOnTargetAgainst, shotsOnTargetMatches: stats.shotsOnTargetMatches,
+    totalShotsFor: stats.totalShotsFor, totalShotsAgainst: stats.totalShotsAgainst, totalShotsMatches: stats.totalShotsMatches,
     recentForm: stats.form.slice(-5),
     lastMatch: new Date(stats.latest).toISOString()
   })).sort((a, b) =>
@@ -324,6 +348,11 @@ export function buildHistoricalTelemetryForecast(
   const expectedYellowCards = cardsReady
     ? home.yellowCards / home.yellowCardMatches + away.yellowCards / away.yellowCardMatches
     : null;
+  const sotReady = home.shotsOnTargetMatches >= minMatches && away.shotsOnTargetMatches >= minMatches;
+  const expectedShotsOnTarget = sotReady
+    ? (home.shotsOnTargetFor / home.shotsOnTargetMatches + away.shotsOnTargetAgainst / away.shotsOnTargetMatches
+      + away.shotsOnTargetFor / away.shotsOnTargetMatches + home.shotsOnTargetAgainst / home.shotsOnTargetMatches) / 2
+    : null;
   const cornersOver = expectedCorners === null ? null : Object.fromEntries(
     [7.5, 8.5, 9.5, 10.5].map(line => [String(line), poissonOverProbability(expectedCorners, line)])
   );
@@ -336,6 +365,101 @@ export function buildHistoricalTelemetryForecast(
     sample,
     expectedCorners: expectedCorners === null ? null : Number(expectedCorners.toFixed(2)),
     expectedYellowCards: expectedYellowCards === null ? null : Number(expectedYellowCards.toFixed(2)),
-    cornersOver, yellowCardsOver
+    cornersOver, yellowCardsOver,
+    ...(expectedShotsOnTarget !== null ? { expectedShotsOnTarget: Number(expectedShotsOnTarget.toFixed(2)) } : {}),
+  };
+}
+
+export type FixtureTelemetryProfile = {
+  homeCornersFor: number | null;
+  homeCornersAgainst: number | null;
+  awayCornersFor: number | null;
+  awayCornersAgainst: number | null;
+  cornerSample: { home: number; away: number };
+  homeSotFor: number | null;
+  homeSotAgainst: number | null;
+  awaySotFor: number | null;
+  awaySotAgainst: number | null;
+  sotSample: { home: number; away: number };
+  homeYellowAvg: number | null;
+  awayYellowAvg: number | null;
+  cardSample: { home: number; away: number };
+  leagueAvgCorners: number | null;
+  leagueAvgSot: number | null;
+  leagueAvgYellows: number | null;
+};
+
+/**
+ * Extracts prior same-league corners, shots-on-target, and yellow card averages for a fixture
+ * plus league-wide empirical baselines for Empirical-Bayes shrinkage.
+ */
+export function buildFixtureTelemetryProfile(
+  records: HistoricalMatchResult[],
+  fixture: { leagueId: string; home: string; away: string; kickoff: string }
+): FixtureTelemetryProfile {
+  const empty: FixtureTelemetryProfile = {
+    homeCornersFor: null,
+    homeCornersAgainst: null,
+    awayCornersFor: null,
+    awayCornersAgainst: null,
+    cornerSample: { home: 0, away: 0 },
+    homeSotFor: null,
+    homeSotAgainst: null,
+    awaySotFor: null,
+    awaySotAgainst: null,
+    sotSample: { home: 0, away: 0 },
+    homeYellowAvg: null,
+    awayYellowAvg: null,
+    cardSample: { home: 0, away: 0 },
+    leagueAvgCorners: null,
+    leagueAvgSot: null,
+    leagueAvgYellows: null,
+  };
+  if (!fixture || !fixture.leagueId?.trim() || !fixture.home?.trim() || !fixture.away?.trim()) return empty;
+  const fixtureMs = Date.parse(fixture.kickoff);
+  const prior = records
+    .filter(isValid)
+    .filter(row => row.leagueId === fixture.leagueId && (!Number.isFinite(fixtureMs) || Date.parse(row.kickoff) < fixtureMs));
+  if (!prior.length) return empty;
+
+  const table = buildHistoricalTeamTable(prior, fixture.leagueId);
+  const home = table.find(row => key(row.team) === key(fixture.home));
+  const away = table.find(row => key(row.team) === key(fixture.away));
+
+  let lgCornerSum = 0, lgCornerN = 0;
+  let lgSotSum = 0, lgSotN = 0;
+  let lgYellowSum = 0, lgYellowN = 0;
+  for (const r of prior) {
+    if (typeof r.homeCorners === "number" && typeof r.awayCorners === "number" && validCountPair(r.homeCorners, r.awayCorners)) {
+      lgCornerSum += r.homeCorners + r.awayCorners;
+      lgCornerN++;
+    }
+    if (typeof r.homeShotsOnTarget === "number" && typeof r.awayShotsOnTarget === "number" && validCountPair(r.homeShotsOnTarget, r.awayShotsOnTarget)) {
+      lgSotSum += r.homeShotsOnTarget + r.awayShotsOnTarget;
+      lgSotN++;
+    }
+    if (typeof r.homeYellowCards === "number" && typeof r.awayYellowCards === "number" && validCountPair(r.homeYellowCards, r.awayYellowCards)) {
+      lgYellowSum += r.homeYellowCards + r.awayYellowCards;
+      lgYellowN++;
+    }
+  }
+
+  return {
+    homeCornersFor: home && home.cornerMatches > 0 ? home.cornersFor / home.cornerMatches : null,
+    homeCornersAgainst: home && home.cornerMatches > 0 ? home.cornersAgainst / home.cornerMatches : null,
+    awayCornersFor: away && away.cornerMatches > 0 ? away.cornersFor / away.cornerMatches : null,
+    awayCornersAgainst: away && away.cornerMatches > 0 ? away.cornersAgainst / away.cornerMatches : null,
+    cornerSample: { home: home?.cornerMatches ?? 0, away: away?.cornerMatches ?? 0 },
+    homeSotFor: home && home.shotsOnTargetMatches > 0 ? home.shotsOnTargetFor / home.shotsOnTargetMatches : null,
+    homeSotAgainst: home && home.shotsOnTargetMatches > 0 ? home.shotsOnTargetAgainst / home.shotsOnTargetMatches : null,
+    awaySotFor: away && away.shotsOnTargetMatches > 0 ? away.shotsOnTargetFor / away.shotsOnTargetMatches : null,
+    awaySotAgainst: away && away.shotsOnTargetMatches > 0 ? away.shotsOnTargetAgainst / away.shotsOnTargetMatches : null,
+    sotSample: { home: home?.shotsOnTargetMatches ?? 0, away: away?.shotsOnTargetMatches ?? 0 },
+    homeYellowAvg: home && home.yellowCardMatches > 0 ? home.yellowCards / home.yellowCardMatches : null,
+    awayYellowAvg: away && away.yellowCardMatches > 0 ? away.yellowCards / away.yellowCardMatches : null,
+    cardSample: { home: home?.yellowCardMatches ?? 0, away: away?.yellowCardMatches ?? 0 },
+    leagueAvgCorners: lgCornerN > 0 ? lgCornerSum / lgCornerN : null,
+    leagueAvgSot: lgSotN > 0 ? lgSotSum / lgSotN : null,
+    leagueAvgYellows: lgYellowN > 0 ? lgYellowSum / lgYellowN : null,
   };
 }

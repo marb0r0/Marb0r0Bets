@@ -434,7 +434,7 @@ test("runMatchAgents integrates all 25 council agents cleanly without circular i
     ],
   };
   const report = runMatchAgents(match, null, null, { historicalResults: [] });
-  assert.equal(report.agentConsensus.totalAgents, 105);
+  assert.equal(report.agentConsensus.totalAgents, 115);
   assert.ok(report.decorrelatedConsensus);
   assert.ok(report.evolutionDiagnostics);
   assert.ok(estimateZeroInflationProb([], "por.1", match.kickoff) >= 0);

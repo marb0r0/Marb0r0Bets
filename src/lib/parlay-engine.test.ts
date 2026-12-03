@@ -163,5 +163,26 @@ describe("evaluateParlaySlip", () => {
     assert.equal(res.legs[1].probability, 0.82);
     assert.ok(res.parlayEv !== null);
   });
+
+  it("strips trailing (ESPN) metadata when matching MatchView.markets", () => {
+    const m = fakeMatch({
+      id: "m-espn",
+      markets: [{ name: "Over 2,5", probability: 0.68, group: "Total de golos" }],
+    });
+    const picks: SlipPick[] = [
+      {
+        id: "m-espn:o25",
+        matchId: "m-espn",
+        match: "Benfica vs Braga",
+        league: "Primeira Liga",
+        market: "Over 2,5 (ESPN)",
+        selection: "Mais de 2,5 golos",
+        odds: 1.85,
+      },
+    ];
+    const res = evaluateParlaySlip(picks, [m], { bankroll: 1000 });
+    assert.equal(res.allProbabilitiesKnown, true);
+    assert.equal(res.legs[0].probability, 0.68);
+  });
 });
 

@@ -46,6 +46,7 @@ import {
   runAgentsForBoard,
   type MatchAgentContext,
 } from "../lib/agent-engine";
+import { loadAgentLearningState } from "../lib/agent-learning";
 import { refineEngineConsensusPct } from "../lib/agent-quality";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
 import { loadHistoricalResults } from "../lib/historical-ledger";
@@ -380,7 +381,10 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
               })
             );
 
-            const reports = runAgentsForBoard(matches, contexts);
+            const learningState = loadAgentLearningState(window.localStorage);
+            const reports = runAgentsForBoard(matches, contexts, undefined, {
+              learningState,
+            });
             for (const r of reports) {
               reportsByMatchId.set(r.matchId, r);
               const isPrecisionBlocked =
@@ -452,6 +456,24 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
             }
             if (!Number.isFinite(odds) || odds <= 1.01) continue;
 
+            const modelSideProb =
+              outcome === "1"
+                ? m.modelRaw.home
+                : outcome === "2"
+                  ? m.modelRaw.away
+                  : m.modelRaw.draw;
+            const fairMarketProb = m.consensus?.fairMarket
+              ? outcome === "1"
+                ? m.consensus.fairMarket.home
+                : outcome === "2"
+                  ? m.consensus.fairMarket.away
+                  : m.consensus.fairMarket.draw
+              : null;
+            const calibratedProb =
+              fairMarketProb !== null && fairMarketProb > 0.02 && fairMarketProb < 0.98
+                ? Math.min(0.98, Math.max(0.05, 0.55 * modelSideProb + 0.45 * fairMarketProb))
+                : Math.min(0.98, Math.max(0.05, modelSideProb > 0 ? modelSideProb : consensus));
+
             upsertMatchCandidate({
               id: `fb:${m.id}:${market}`,
               sport: "football",
@@ -462,9 +484,43 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
               selection,
               odds,
               consensusPct: consensus,
-              probability: consensus,
+              probability: calibratedProb,
               kickoff: m.kickoff,
             });
+
+            // Explorar também mercados multi-mercado (DNB, Handicaps AH, Dupla hipótese, Golos, BTTS) validados por estudo e estatística dos agentes
+            for (const opp of r.preMatchStudy?.topOpportunities ?? []) {
+              const settleable =
+                /^(?:1X|X2|12|Over 1,5|Over 2,5|Under 3,5|BTTS\s*[—-]\s*(?:Sim|N[ãa]o)|Casa over [01],5|Fora over [01],5|Casa sem sofrer|Fora sem sofrer|Casa \+1 \(incl\. empate\)|Fora \+1 \(incl\. empate\)|Casa 0\.0 \(DNB\)|Fora 0\.0 \(DNB\)|(?:Casa|Fora)\s*[+-]\d+(?:[.,]\d+)?\s*\(AH\))$/i.test(
+                  opp.market.trim()
+                );
+              if (!settleable) continue;
+              if (opp.probability < 0.86) continue;
+              if (
+                opp.supportingAgentHitRate !== null &&
+                opp.supportingAgentHitRate !== undefined &&
+                opp.supportingAgentHitRate < 0.56
+              ) {
+                continue;
+              }
+              const oppOdd = opp.bookOdds ?? opp.fairOdds;
+              if (!oppOdd || !Number.isFinite(oppOdd) || oppOdd < 1.03) continue;
+              const oppConsensus = Math.max(consensus, opp.probability);
+              if (oppConsensus < MIN_CONSENSUS) continue;
+              upsertMatchCandidate({
+                id: `fb:${m.id}:study:${opp.id}`,
+                sport: "football",
+                matchId: m.id,
+                match: `${m.home} vs ${m.away}`,
+                league: m.league,
+                market: opp.market,
+                selection: opp.selection,
+                odds: oppOdd,
+                consensusPct: oppConsensus,
+                probability: opp.probability,
+                kickoff: m.kickoff,
+              });
+            }
           }
         }
       } catch {
@@ -506,20 +562,50 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     };
 
     try {
-      const hasOpenEntries = loadChallengeHistory(window.localStorage).some(
+      const openEntries = loadChallengeHistory(window.localStorage).filter(
         (h) => h.status === "accepted"
       );
-      if (hasOpenEntries) {
-        await scanDay(dateOffset - 1, true);
+      const visitedOffsets = new Set<number>();
+      const pastScoreOffsets = new Set<number>();
+      const futureScoreOffsets = new Set<number>();
+      if (openEntries.length > 0) {
+        pastScoreOffsets.add(dateOffset - 1);
+        const nowDayMs = new Date().setHours(0, 0, 0, 0);
+        for (const entry of openEntries) {
+          for (const leg of entry.proposal.legs) {
+            if (!leg.kickoff) continue;
+            const kMs = Date.parse(leg.kickoff);
+            if (!Number.isFinite(kMs)) continue;
+            const legDayMs = new Date(kMs).setHours(0, 0, 0, 0);
+            const diffDays = Math.round((legDayMs - nowDayMs) / 86_400_000);
+            if (diffDays < dateOffset && diffDays >= -6) {
+              pastScoreOffsets.add(diffDays);
+            } else if (diffDays >= dateOffset && diffDays <= 3) {
+              futureScoreOffsets.add(diffDays);
+            }
+          }
+        }
+      }
+      for (const settleOffset of pastScoreOffsets) {
+        await scanDay(settleOffset, true);
+        visitedOffsets.add(settleOffset);
       }
 
       const daysToScan = [dateOffset, dateOffset + 1, dateOffset + 2, dateOffset + 3];
       let scannedDays = 0;
       for (const offset of daysToScan) {
         await scanDay(offset, false);
+        visitedOffsets.add(offset);
         scannedDays++;
         const currentCount = filterHighConsensus([...bestByMatchId.values()], MIN_CONSENSUS).length;
         if (currentCount >= 22) break;
+      }
+
+      for (const settleOffset of futureScoreOffsets) {
+        if (!visitedOffsets.has(settleOffset)) {
+          await scanDay(settleOffset, true);
+          visitedOffsets.add(settleOffset);
+        }
       }
 
       let historicalResults: ChallengeSettlementSources["historicalResults"] = [];

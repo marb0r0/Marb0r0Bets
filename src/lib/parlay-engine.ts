@@ -48,7 +48,9 @@ function extractSideKey(pick: SlipPick): "1" | "X" | "2" | null {
 function extractMarketNameCandidate(pick: SlipPick): string {
   const raw = pick.market.trim();
   const sepIdx = raw.indexOf("·");
-  const head = (sepIdx >= 0 ? raw.slice(0, sepIdx) : raw).trim();
+  const head = (sepIdx >= 0 ? raw.slice(0, sepIdx) : raw)
+    .replace(/\s*\(ESPN\)\s*$/i, "")
+    .trim();
   if (head) return head;
   const parts = pick.id.split(":");
   return parts[parts.length - 1] ?? "";
@@ -74,10 +76,11 @@ export function evaluateParlaySlip(
     const m = matchById.get(pick.matchId);
     const side = extractSideKey(pick);
     const marketName = extractMarketNameCandidate(pick);
+    const cleanFullMarket = pick.market.replace(/\s*\(ESPN\)\s*$/i, "").trim().toLowerCase();
     const matchedMarket = m?.markets?.find(
       (mk) =>
         mk.name.toLowerCase() === marketName.toLowerCase() ||
-        mk.name.toLowerCase() === pick.market.trim().toLowerCase()
+        mk.name.toLowerCase() === cleanFullMarket
     );
     let prob: number | null = null;
     let fairOdds: number | null = null;

@@ -22,6 +22,10 @@ export type BankrollSnapshot = {
   lastSettlementId?: string;
   /** Idempotency marker for the single pending stake-placement journal. */
   lastPlacementId?: string;
+  /** Server-side atomic placement marker preserved across local saves. */
+  serverAtomicPlacementId?: string;
+  /** Server-side atomic settlement marker preserved across local saves. */
+  serverAtomicSettlementId?: string;
 };
 
 export type BankrollBet = {
@@ -280,15 +284,25 @@ export function loadBankroll(storage: SimpleStorage): BankrollSnapshot {
       updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
       lastSettlementId: typeof parsed.lastSettlementId === "string" ? parsed.lastSettlementId : undefined,
       lastPlacementId: typeof parsed.lastPlacementId === "string" ? parsed.lastPlacementId : undefined,
+      serverAtomicPlacementId: typeof parsed.serverAtomicPlacementId === "string" ? parsed.serverAtomicPlacementId : undefined,
+      serverAtomicSettlementId: typeof parsed.serverAtomicSettlementId === "string" ? parsed.serverAtomicSettlementId : undefined,
     };
   } catch {
     return defaultBankroll();
   }
 }
 
-export function saveBankroll(storage: SimpleStorage, snap: BankrollSnapshot): BankrollSnapshot {
+export function saveBankroll(
+  storage: SimpleStorage,
+  snap: BankrollSnapshot,
+  options?: { preserveUpdatedAt?: boolean }
+): BankrollSnapshot {
   const bankroll = Math.max(0, snap.bankroll);
   const peakBankroll = Math.max(bankroll, Number(snap.peakBankroll) || bankroll);
+  const updatedAt =
+    options?.preserveUpdatedAt && typeof snap.updatedAt === "string" && snap.updatedAt.trim().length > 0
+      ? snap.updatedAt
+      : new Date().toISOString();
   const normalized: BankrollSnapshot = {
     bankroll,
     peakBankroll,
@@ -297,9 +311,11 @@ export function saveBankroll(storage: SimpleStorage, snap: BankrollSnapshot): Ba
     weeklyStaked: snap.weeklyWeek === weekKey() ? Math.max(0, snap.weeklyStaked ?? 0) : 0,
     weeklyWeek: weekKey(),
     openExposure: Math.max(0, snap.openExposure),
-    updatedAt: new Date().toISOString(),
+    updatedAt,
     lastSettlementId: snap.lastSettlementId,
     lastPlacementId: snap.lastPlacementId,
+    serverAtomicPlacementId: snap.serverAtomicPlacementId,
+    serverAtomicSettlementId: snap.serverAtomicSettlementId,
   };
   try {
     storage.setItem(BANKROLL_KEY, JSON.stringify(normalized));
@@ -627,6 +643,27 @@ export function getExposureStatus(
   };
 }
 
+/** Pure calculation of 1u over closed/settled bankroll without mutating storage. */
+export function computeSettledUnitPreview(
+  snap: BankrollSnapshot,
+  unitPct = 0.01
+): {
+  closedBankroll: number;
+  openExposure: number;
+  unitEuro: number;
+  unitPct: number;
+} {
+  const closedBankroll = Math.max(0, Number((snap.bankroll - snap.openExposure).toFixed(2)));
+  const safePct = Math.max(0.002, Math.min(0.03, unitPct));
+  const unitEuro = Number((closedBankroll * safePct).toFixed(2));
+  return {
+    closedBankroll,
+    openExposure: snap.openExposure,
+    unitEuro,
+    unitPct: safePct,
+  };
+}
+
 /** #60 Rebalances base unit size strictly from closed/settled bankroll (excluding open exposure & intraday peaks). */
 export function rebalanceSettledUnit(
   storage: SimpleStorage,
@@ -639,18 +676,14 @@ export function rebalanceSettledUnit(
   rebalancedAt: string;
 } {
   const snap = loadBankroll(storage);
-  const closedBankroll = Math.max(0, Number((snap.bankroll - snap.openExposure).toFixed(2)));
-  const safePct = Math.max(0.002, Math.min(0.03, unitPct));
-  const unitEuro = Number((closedBankroll * safePct).toFixed(2));
+  const preview = computeSettledUnitPreview(snap, unitPct);
   const updated = saveBankroll(storage, {
     ...snap,
-    peakBankroll: Math.max(snap.bankroll, closedBankroll),
+    peakBankroll: Math.max(snap.bankroll, preview.closedBankroll),
   });
   return {
-    closedBankroll,
+    ...preview,
     openExposure: updated.openExposure,
-    unitEuro,
-    unitPct: safePct,
     rebalancedAt: updated.updatedAt,
   };
 }

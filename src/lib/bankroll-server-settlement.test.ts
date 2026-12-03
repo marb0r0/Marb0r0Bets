@@ -50,3 +50,25 @@ test("stale browser sync cannot revert server-settled bankroll, bets, ledger or 
   assert.equal(next.betLedger[0].status, "lost");
   assert.equal(next.tipJournal[0].outcome, "lost");
 });
+
+test("preserveCommittedBankroll allows newer manual bankroll update with matching atomic lineage and keeps client tips", () => {
+  const settled = applyBankrollSettlement(workspace(), { input: { betId: "settle-1", outcome: "won" } });
+  const next = {
+    bankroll: {
+      ...settled.payload.bankroll,
+      bankroll: 1500,
+      peakBankroll: 1500,
+      updatedAt: "2099-01-01T00:00:00.000Z",
+    },
+    bankrollBets: [{ id: "settle-1", tipId: "tip-1", stake: 10, odds: 2.5, status: "open" }],
+    betLedger: [],
+    tipJournal: [{ id: "tip-new", odds: 1.9, outcome: "pending" }],
+  };
+  preserveCommittedBankroll(settled.payload, next);
+  assert.equal(next.bankroll.bankroll, 1500);
+  assert.equal(next.bankroll.serverAtomicSettlementId, "settle-1");
+  assert.equal(next.bankrollBets[0].status, "won");
+  assert.equal(next.tipJournal.length, 2);
+  assert.equal(next.tipJournal.find((t: any) => t.id === "tip-1").outcome, "won");
+  assert.equal(next.tipJournal.find((t: any) => t.id === "tip-new").outcome, "pending");
+});

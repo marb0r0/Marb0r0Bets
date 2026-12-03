@@ -36,6 +36,11 @@ import {
   refinePreMatchProbabilitiesWithAutonomousAgents,
   type PrecisionMetaConsensus,
 } from "./autonomous-agents.ts";
+import {
+  buildMatchPropsForecast,
+  type MatchPropsForecast,
+  type PropLeaderEntry,
+} from "./props-markets.ts";
 
 export type AgentFinding = {
   agent: string;
@@ -202,6 +207,7 @@ export type MatchAgentContext = {
     condition: string | null;
     isRainOrWind?: boolean;
   } | null;
+  scorerLeaders?: PropLeaderEntry[] | null;
 };
 
 export type CalibrationSnapshot = {
@@ -241,7 +247,11 @@ export type PreMatchMarketCategory =
   | "Total de golos"
   | "Ambas marcam"
   | "Golos por equipa"
-  | "Baliza inviolada";
+  | "Baliza inviolada"
+  | "Cantos"
+  | "Remates enquadrados"
+  | "Cartões"
+  | "Jogador a marcar";
 
 export type PreMatchMarketOpportunity = {
   id: string;
@@ -260,6 +270,8 @@ export type PreMatchMarketOpportunity = {
   thesis: string;
   backingFactors: string[];
   cautionFlags: string[];
+  supportingAgentsCount?: number;
+  supportingAgentHitRate?: number | null;
 };
 
 export type PreMatchMultiMarketStudy = {
@@ -339,6 +351,7 @@ export type MatchAgentReport = {
   evolutionDiagnostics?: MatchEvolutionDiagnostics;
   trustDiagnostics?: AgentTrustDiagnostics;
   preMatchStudy?: PreMatchMultiMarketStudy | null;
+  propsForecast?: MatchPropsForecast | null;
   precisionMeta?: PrecisionMetaConsensus;
 };
 
@@ -1005,6 +1018,30 @@ export async function loadMatchAgentContext(
       }
     }
 
+    // 7. Team goalscorer leaders from ESPN summary (when published)
+    const scorerLeaders: PropLeaderEntry[] = [];
+    const leadersArr: any[] = Array.isArray(raw.leaders) ? raw.leaders : [];
+    for (const teamBlock of leadersArr) {
+      const side = matchSide(teamBlock?.team);
+      if (!side) continue;
+      const cats: any[] = Array.isArray(teamBlock?.leaders) ? teamBlock.leaders : [];
+      const goalCat =
+        cats.find((c) => /goal|scor|golo|marcador/i.test(String(c?.name ?? c?.displayName ?? ""))) ??
+        cats[0];
+      const entries: any[] = Array.isArray(goalCat?.leaders) ? goalCat.leaders : [];
+      for (const entry of entries.slice(0, 4)) {
+        const name = String(entry?.athlete?.displayName ?? entry?.athlete?.shortName ?? "").trim();
+        const goalsVal = Number(entry?.value ?? String(entry?.displayValue ?? "").match(/\d+/)?.[0] ?? NaN);
+        if (!name || !Number.isFinite(goalsVal) || goalsVal <= 0) continue;
+        scorerLeaders.push({
+          side,
+          name,
+          goals: Math.round(goalsVal),
+          appearances: null,
+        });
+      }
+    }
+
     const result: MatchAgentContext = {
       eventId,
       leagueId,
@@ -1016,6 +1053,7 @@ export async function loadMatchAgentContext(
       lineups,
       seasonStats,
       weather,
+      scorerLeaders: scorerLeaders.length ? scorerLeaders : null,
     };
     const cacheTtlMs = hasOfficialLineups ? 180_000 : 60_000;
     contextCache.set(key, { expires: Date.now() + cacheTtlMs, value: result });
@@ -2280,6 +2318,42 @@ export function runMatchAgents(
     })(),
   ];
 
+  const propBaseH =
+    evoResult.diagnostics.lineupRecalc.status === "executed"
+      ? evoResult.diagnostics.lineupRecalc.adjustedHomeXg
+      : match.homeXg;
+  const propBaseA =
+    evoResult.diagnostics.lineupRecalc.status === "executed"
+      ? evoResult.diagnostics.lineupRecalc.adjustedAwayXg
+      : match.awayXg;
+  const propRegH = (evoResult.diagnostics.finishingRegression?.regressionXgShiftHome ?? 0) * 0.3;
+  const propRegA = (evoResult.diagnostics.finishingRegression?.regressionXgShiftAway ?? 0) * 0.3;
+  const propWMult = evoResult.diagnostics.weather.totalGoalsMultiplier;
+  const propAdjH = Math.max(0.18, Math.min(6, (propBaseH + propRegH) * propWMult));
+  const propAdjA = Math.max(0.15, Math.min(6, (propBaseA + propRegA) * propWMult));
+
+  let resolvedHistoryForProps: HistoricalMatchResult[] = options?.historicalResults ?? [];
+  if (!resolvedHistoryForProps.length && typeof window !== "undefined") {
+    try {
+      resolvedHistoryForProps = loadHistoricalResults(window.localStorage);
+    } catch {
+      resolvedHistoryForProps = [];
+    }
+  }
+
+  const propsForecast: MatchPropsForecast | null = buildMatchPropsForecast({
+    match,
+    historicalResults: resolvedHistoryForProps,
+    adjustedXg: { home: propAdjH, away: propAdjA },
+    lineups: options?.liveDetail?.lineups ?? context?.lineups ?? null,
+    liveDetail: options?.liveDetail ?? null,
+    scorerLeaders: context?.scorerLeaders ?? null,
+    standings: context?.standings
+      ? { homeRank: context.standings.homeRank, awayRank: context.standings.awayRank }
+      : null,
+    isDerby: evoResult.diagnostics.derby.isDerby,
+  });
+
   const autonomousPreVotes = buildAutonomousPreMatchAgents({
     match,
     context,
@@ -2298,6 +2372,7 @@ export function runMatchAgents(
     reliability: reliabilityBreakdown,
     evoDiagnostics: evoResult.diagnostics,
     learningState: resolvedLearning,
+    propsForecast,
   });
 
   const allVotes: AgentConsensusVote[] = [
@@ -2950,19 +3025,9 @@ export function runMatchAgents(
       };
     }
 
-    const baseH =
-      evoResult.diagnostics.lineupRecalc.status === "executed"
-        ? evoResult.diagnostics.lineupRecalc.adjustedHomeXg
-        : match.homeXg;
-    const baseA =
-      evoResult.diagnostics.lineupRecalc.status === "executed"
-        ? evoResult.diagnostics.lineupRecalc.adjustedAwayXg
-        : match.awayXg;
-    const regH = (evoResult.diagnostics.finishingRegression?.regressionXgShiftHome ?? 0) * 0.3;
-    const regA = (evoResult.diagnostics.finishingRegression?.regressionXgShiftAway ?? 0) * 0.3;
-    const wMult = evoResult.diagnostics.weather.totalGoalsMultiplier;
-    const adjH = Math.max(0.18, Math.min(6, (baseH + regH) * wMult));
-    const adjA = Math.max(0.15, Math.min(6, (baseA + regA) * wMult));
+    const adjH = propAdjH;
+    const adjA = propAdjA;
+    const wMult = propWMult;
     const adjTotal = adjH + adjA;
     const adjMatrix = scoreMatrix(adjH, adjA, -0.1, 10);
     const adjMarkets = calculateMarketProbabilities(adjMatrix);
@@ -3040,6 +3105,78 @@ export function runMatchAgents(
       return (open - close) / open >= 0.04;
     };
 
+    const computePreAgentStatsBacking = (
+      category: PreMatchMarketCategory,
+      eqKey: string,
+      marketName: string,
+    ): { delta: number; alignedCount: number; avgHitRate: number | null; tag: string | null } => {
+      const executed = allVotes.filter((v) => v.status === "executed");
+      const wantHome = eqKey.includes("home") || eqKey.includes("dnb-home") || eqKey.includes("ah-home") || /^Casa\b/i.test(marketName);
+      const wantAway = eqKey.includes("away") || eqKey.includes("dnb-away") || eqKey.includes("ah-away") || /^Fora\b/i.test(marketName);
+      const specialistIdsByCat: Record<PreMatchMarketCategory, Set<string>> = {
+        "Resultado": new Set(["auto-multi-model-quorum", "auto-consensus-convergence-audit", "auto-agent-stats-family-router"]),
+        "Dupla hipótese": new Set(["auto-double-chance-draw-shield", "auto-double-chance-safety", "auto-loss-resistance-index"]),
+        "Handicap asiático": new Set(["handicap-dnb-specialist", "auto-handicap-spread-value", "auto-spread-implied-dominance", "auto-skellam-win-margin"]),
+        "Handicap europeu": new Set(["handicap-dnb-specialist", "auto-handicap-spread-value", "auto-blowout-margin"]),
+        "Total de golos": new Set(["goals-totals-master", "auto-multi-market-goals-bias", "auto-ou-implied-tempo", "auto-scoring-floor", "auto-dixon-coles-lowscore"]),
+        "Ambas marcam": new Set(["btts-clean-sheet", "auto-both-score-chaos-guard", "auto-home-clean-sheet-shield"]),
+        "Golos por equipa": new Set(["goals-totals-master", "auto-scoring-floor", "auto-attack-defense-mismatch"]),
+        "Baliza inviolada": new Set(["btts-clean-sheet", "auto-home-clean-sheet-shield", "auto-clean-sheet-l5-trend"]),
+        "Cantos": new Set(["auto-corners-setpiece-pace", "auto-corner-differential-pressure"]),
+        "Remates enquadrados": new Set(["auto-sot-finishing-volume", "xg-diff", "auto-attack-defense-mismatch"]),
+        "Cartões": new Set(["auto-cards-discipline-tension", "auto-card-referee-derby-multiplier"]),
+        "Jogador a marcar": new Set(["auto-goalscorer-xg-concentration", "auto-lineup-xg-recalc-delta", "auto-finishing-regression-guard", "availability"]),
+      };
+      const catSpecSet = specialistIdsByCat[category] ?? new Set<string>();
+      const aligned = executed.filter((v) => {
+        if (catSpecSet.has(v.id)) {
+          if (wantHome) return v.vote === "1" || v.vote === "neutro";
+          if (wantAway) return v.vote === "2" || v.vote === "neutro";
+          return true;
+        }
+        if (category === "Dupla hipótese") {
+          if (marketName === "1X") return v.vote === "1" || v.vote === "X";
+          if (marketName === "X2") return v.vote === "2" || v.vote === "X";
+          if (marketName === "12") return v.vote === "1" || v.vote === "2";
+        }
+        if (wantHome) return v.vote === "1";
+        if (wantAway) return v.vote === "2";
+        return false;
+      });
+      if (!aligned.length) {
+        return { delta: 0, alignedCount: 0, avgHitRate: null, tag: null };
+      }
+      const statEntries = aligned
+        .map((v) => ({
+          vote: v,
+          stat: resolvedLearning?.agentStats?.[`pre:${v.id}`],
+          weight: resolvedLearning?.agentWeightsPre?.[v.id] ?? 1,
+          famWeight: resolvedLearning?.familyWeightsPre?.[(v.family || "geral").toLowerCase()] ?? 1,
+        }));
+      const empirical = statEntries.filter((e) => e.stat && e.stat.resolved >= 3);
+      let delta = 0;
+      let avgHitRate: number | null = null;
+      if (empirical.length > 0) {
+        const wSum = empirical.reduce((s, e) => s + Math.min(1, (e.stat!.resolved) / 10), 0) || 1;
+        const hitWeighted = empirical.reduce((s, e) => s + e.stat!.hitRate * Math.min(1, e.stat!.resolved / 10), 0) / wSum;
+        const brierWeighted = empirical.reduce((s, e) => s + e.stat!.brier * Math.min(1, e.stat!.resolved / 10), 0) / wSum;
+        avgHitRate = Number(hitWeighted.toFixed(4));
+        const brierScoreDelta = (0.225 - brierWeighted) * 42;
+        const hitScoreDelta = (hitWeighted - 0.52) * 28;
+        delta = Math.max(-7, Math.min(7, Math.round(brierScoreDelta * 0.55 + hitScoreDelta * 0.45)));
+      } else {
+        const avgCombinedW = statEntries.reduce((s, e) => s + e.weight * 0.6 + e.famWeight * 0.4, 0) / statEntries.length;
+        delta = Math.max(-3, Math.min(3, Math.round((avgCombinedW - 1) * 14)));
+      }
+      const tag =
+        avgHitRate !== null
+          ? `Agentes ${aligned.length} (${(avgHitRate * 100).toFixed(0)}% acerto empírico)`
+          : aligned.length >= 4
+            ? `${aligned.length} agentes alinhados`
+            : null;
+      return { delta, alignedCount: aligned.length, avgHitRate, tag };
+    };
+
     const pushCand = (cfg: {
       id: string;
       market: string;
@@ -3052,6 +3189,7 @@ export function runMatchAgents(
       conflictKey: string;
       specificity?: number;
       evidenceBonus?: number;
+      minProbability?: number;
       thesis: string;
       backingFactors: string[];
       cautionFlags?: string[];
@@ -3077,9 +3215,11 @@ export function runMatchAgents(
       const specDelta = validatedSpecialists.length
         ? Math.max(-6, Math.min(6, Math.round((avgSpecWeight - 1) * 45)))
         : 0;
+      const agentStatsBacking = computePreAgentStatsBacking(cfg.category, cfg.eqKey, cfg.market);
 
       const prob = Math.max(0.01, Math.min(0.95, cfg.probability * calBiasMult));
-      if (!Number.isFinite(prob) || prob < 0.44 || prob > 0.89) return;
+      const minProb = cfg.minProbability ?? 0.44;
+      if (!Number.isFinite(prob) || prob < minProb || prob > 0.89) return;
       const edge =
         cfg.marketImpliedProbability !== null ? prob - cfg.marketImpliedProbability : null;
       const expectedValue = cfg.bookOdds !== null ? prob * cfg.bookOdds - 1 : null;
@@ -3138,7 +3278,8 @@ export function runMatchAgents(
               (cfg.evidenceBonus ?? 0) +
               consensusSideAlign +
               trustPts +
-              specDelta -
+              specDelta +
+              agentStatsBacking.delta -
               trapPenalty
           )
         )
@@ -3170,12 +3311,16 @@ export function runMatchAgents(
         thesis: cfg.thesis,
         backingFactors: [
           ...cfg.backingFactors,
+          ...(agentStatsBacking.tag ? [agentStatsBacking.tag] : []),
           ...(specDelta >= 2 ? [`Especialista validado (+${specDelta} pts)`] : []),
         ].slice(0, 4),
         cautionFlags: [
           ...(cfg.cautionFlags ?? []),
           ...(lmBias?.status === "sobreconfiante" ? [`Calibração histórica em cautela (${cfg.market})`] : []),
+          ...(agentStatsBacking.delta <= -4 ? ["Agentes desta categoria com acerto recente abaixo do ideal"] : []),
         ].slice(0, 3),
+        supportingAgentsCount: agentStatsBacking.alignedCount,
+        supportingAgentHitRate: agentStatsBacking.avgHitRate,
         eqKey: cfg.eqKey,
         conflictKey: cfg.conflictKey,
       });
@@ -3627,6 +3772,34 @@ export function runMatchAgents(
       });
     }
 
+    // Props markets: Corners, Shots on Target, Yellow Cards & Goalscorer (strict real ESPN telemetry)
+    if (propsForecast) {
+      for (const prop of propsForecast.allHighlights) {
+        const isScorer = prop.category === "Jogador a marcar";
+        if (!isScorer && prop.probability < 0.58) continue;
+        if (isScorer && prop.probability < 0.34) continue;
+        pushCand({
+          id: `pre-prop-${prop.id}`,
+          market: prop.market,
+          selection: prop.selection,
+          category: prop.category,
+          probability: prop.probability,
+          bookOdds: null,
+          marketImpliedProbability: null,
+          eqKey: `prop-${prop.category}-${prop.scope}`,
+          conflictKey:
+            prop.category === "Jogador a marcar"
+              ? `prop-scorer-${prop.playerInfo?.side ?? "x"}`
+              : `prop-${prop.category}-${prop.scope}`,
+          specificity: isScorer ? 9 : 10,
+          minProbability: isScorer ? 0.34 : 0.58,
+          evidenceBonus: prop.probability >= 0.68 ? 4 : 1,
+          thesis: `${prop.selection} · média projetada ${prop.expectedValueMean.toFixed(2)} (${prop.basis}).`,
+          backingFactors: [prop.basis, `Justa @${prop.fairOdds.toFixed(2)}`],
+        });
+      }
+    }
+
     const sorted = candidates
       .slice()
       .sort((a, b) => b.studyScore - a.studyScore || (b.expectedValue ?? -1) - (a.expectedValue ?? -1) || b.probability - a.probability);
@@ -3756,6 +3929,7 @@ export function runMatchAgents(
     evolutionDiagnostics: evoResult.diagnostics,
     trustDiagnostics,
     preMatchStudy,
+    propsForecast,
     precisionMeta,
   };
 }
@@ -3911,7 +4085,11 @@ export type LiveMarketCategory =
   | "Baliza inviolada"
   | "Handicap europeu"
   | "Restante do jogo"
-  | "Próximo golo";
+  | "Próximo golo"
+  | "Cantos"
+  | "Remates enquadrados"
+  | "Cartões"
+  | "Jogador a marcar";
 
 export type LiveMarketOpportunity = {
   id: string;
@@ -3926,6 +4104,8 @@ export type LiveMarketOpportunity = {
   confidenceLabel: "Forte" | "Consistente" | "Moderado";
   thesis: string;
   backingFactors: string[];
+  supportingAgentsCount?: number;
+  supportingAgentHitRate?: number | null;
 };
 
 export type LiveMatchStudy = {
@@ -3958,6 +4138,7 @@ export type LiveMatchAgentReport = {
   reliabilityScore: number;
   supervisor: LiveSupervisorDecision;
   liveStudy: LiveMatchStudy | null;
+  propsForecast?: MatchPropsForecast | null;
   fairLiveMarkets: Array<{
     name: string;
     probability: number;
@@ -4023,6 +4204,26 @@ export function runLiveMatchAgents(
     if (v === "X" && Math.abs(scoreDiff) >= 2 && fc.probabilities.draw < 0.18) return "neutro";
     return v;
   };
+
+  let liveHistForProps: HistoricalMatchResult[] = [];
+  if (typeof window !== "undefined") {
+    try {
+      liveHistForProps = loadHistoricalResults(window.localStorage);
+    } catch {
+      liveHistForProps = [];
+    }
+  }
+  const livePropsForecast: MatchPropsForecast | null = buildMatchPropsForecast({
+    match,
+    historicalResults: liveHistForProps,
+    adjustedXg: fc ? fc.remainingXg : null,
+    lineups: detail?.lineups ?? _context?.lineups ?? null,
+    liveDetail: detail ?? null,
+    scorerLeaders: _context?.scorerLeaders ?? null,
+    standings: _context?.standings
+      ? { homeRank: _context.standings.homeRank, awayRank: _context.standings.awayRank }
+      : null,
+  });
 
   const votes: AgentConsensusVote[] = [
     (() => {
@@ -4468,6 +4669,7 @@ export function runLiveMatchAgents(
       hasHist,
       hasForm,
       learningState: resolvedLearning,
+      livePropsForecast,
     }),
   ];
 
@@ -4710,6 +4912,53 @@ export function runLiveMatchAgents(
     const sideVotesLeader =
       consensus.topOutcome && consensus.weightedConsensusPct >= 55 ? consensus.topOutcome : null;
 
+    const computeLiveAgentStatsBacking = (
+      category: LiveMarketCategory,
+      eqKey: string,
+      marketName: string,
+    ): { delta: number; alignedCount: number; avgHitRate: number | null; tag: string | null } => {
+      const executed = votes.filter((v) => v.status === "executed");
+      const wantHome = eqKey.includes("-1") || eqKey.includes("home") || eqKey.includes("h1") || /^Casa\b/i.test(marketName);
+      const wantAway = eqKey.includes("-2") || eqKey.includes("away") || eqKey.includes("a1") || /^Fora\b/i.test(marketName);
+      const liveSpecByCat: Partial<Record<LiveMarketCategory, Set<string>>> = {
+        "Cantos": new Set(["auto-live-corners-velocity", "live-setpiece-corners", "auto-live-box-pressure", "auto-live-danger-ratio"]),
+        "Remates enquadrados": new Set(["auto-live-sot-conversion-gap", "auto-live-sot-precision", "auto-live-shot-volume"]),
+        "Cartões": new Set(["auto-live-cards-escalation", "auto-live-discipline-card-trap", "auto-live-foul-aggression", "auto-live-disciplinary-suspension-risk"]),
+        "Jogador a marcar": new Set(["auto-live-scorer-threat-active", "auto-live-goalscorer-on-pitch", "auto-live-sub-offensive-delta"]),
+        "Handicap europeu": new Set(["auto-live-handicap-margin-hold", "auto-live-cushion-lock", "auto-live-projected-margin"]),
+        "Dupla hipótese": new Set(["auto-live-draw-decay-clock", "auto-live-clean-sheet-hold", "auto-live-cushion-lock"]),
+      };
+      const catSet = liveSpecByCat[category];
+      const aligned = executed.filter((v) => {
+        if (catSet?.has(v.id)) {
+          if (wantHome) return v.vote === "1" || v.vote === "neutro";
+          if (wantAway) return v.vote === "2" || v.vote === "neutro";
+          return true;
+        }
+        if (wantHome) return v.vote === "1";
+        if (wantAway) return v.vote === "2";
+        return v.id === "auto-live-agent-stats-gate" || v.id === "auto-live-category-calibrator";
+      });
+      if (!aligned.length) return { delta: 0, alignedCount: 0, avgHitRate: null, tag: null };
+      const emp = aligned
+        .map((v) => resolvedLearning?.agentStats?.[`live:${v.id}`])
+        .filter((st): st is NonNullable<typeof st> => Boolean(st && st.resolved >= 2));
+      let delta = 0;
+      let avgHitRate: number | null = null;
+      if (emp.length > 0) {
+        const hit = emp.reduce((s, st) => s + st.hitRate, 0) / emp.length;
+        avgHitRate = Number(hit.toFixed(4));
+        delta = Math.max(-6, Math.min(6, Math.round((hit - 0.52) * 32)));
+      }
+      const tag =
+        avgHitRate !== null
+          ? `Agentes live ${aligned.length} (${(avgHitRate * 100).toFixed(0)}% acerto)`
+          : aligned.length >= 3
+            ? `${aligned.length} agentes live alinhados`
+            : null;
+      return { delta, alignedCount: aligned.length, avgHitRate, tag };
+    };
+
     const addCandidate = (
       list: CandidateInternal[],
       cfg: {
@@ -4722,6 +4971,7 @@ export function runLiveMatchAgents(
         eqKey: string;
         conflictKey: string;
         specificity?: number;
+        minProbability?: number;
         thesis: string;
         backingFactors: string[];
         evidenceBonus?: number;
@@ -4740,13 +4990,15 @@ export function runLiveMatchAgents(
       const bestValidatedSpec = liveSpecStats
         .filter((stat) => stat.status === "validada")
         .sort((a, b) => b.learnedWeight - a.learnedWeight)[0];
+      const agentStatsBacking = computeLiveAgentStatsBacking(cfg.category, cfg.eqKey, cfg.market);
       const combinedMult =
         (catBias ? catBias.probMultiplier : 1) *
         (lmBias && (lmBias.status === "sobreconfiante" || lmBias.status === "subavaliado")
           ? lmBias.probMultiplier
           : 1);
       const p = cfg.probability * combinedMult;
-      if (!Number.isFinite(p) || p < 0.42 || p > 0.89) return;
+      const minProb = cfg.minProbability ?? 0.42;
+      if (!Number.isFinite(p) || p < minProb || p > 0.89) return;
       const shift = p - cfg.baselineProbability;
       // Sweet spot around 0.56-0.78 balances strong hit likelihood with meaningful non-trivial pricing
       const convictionPts =
@@ -4779,6 +5031,7 @@ export function runLiveMatchAgents(
         maturityPts +
         learnedCatAdj +
         learnedSpecAdj +
+        agentStatsBacking.delta +
         lateGoalFreezeAdj -
         degradationPenalty;
       const studyScore = Math.max(20, Math.min(98, Math.round(totalRaw)));
@@ -4810,9 +5063,12 @@ export function runLiveMatchAgents(
         thesis: cfg.thesis,
         backingFactors: [
           ...cfg.backingFactors,
+          ...(agentStatsBacking.tag ? [agentStatsBacking.tag] : []),
           ...(isDegradedCat ? [`Categoria ${cfg.category} em cautela live`] : []),
           ...learnedTag,
         ].slice(0, 4),
+        supportingAgentsCount: agentStatsBacking.alignedCount,
+        supportingAgentHitRate: agentStatsBacking.avgHitRate,
         eqKey: cfg.eqKey,
         conflictKey: cfg.conflictKey,
       });
@@ -5335,6 +5591,34 @@ export function runLiveMatchAgents(
       }
     }
 
+    // 8. Live Props Markets (Cantos, Remates enquadrados, Cartões, Jogador a marcar)
+    if (livePropsForecast) {
+      for (const prop of livePropsForecast.allHighlights) {
+        const isScorer = prop.category === "Jogador a marcar";
+        if (prop.settledLive) continue;
+        if (!isScorer && prop.probability < 0.6) continue;
+        if (isScorer && prop.probability < 0.42) continue;
+        addCandidate(candidates, {
+          id: `live-prop-${prop.id}`,
+          market: prop.market,
+          selection: prop.selection,
+          category: prop.category,
+          probability: prop.probability,
+          baselineProbability: isScorer ? 0.35 : 0.52,
+          eqKey: `live-prop-${prop.category}-${prop.scope}`,
+          conflictKey: isScorer ? `live-prop-scorer-${prop.playerInfo?.side ?? "x"}` : `live-prop-${prop.category}-${prop.scope}`,
+          specificity: isScorer ? 9 : 10,
+          minProbability: isScorer ? 0.42 : 0.6,
+          evidenceBonus: prop.probability >= 0.68 ? 5 : 2,
+          thesis: `${prop.selection} em ritmo ao vivo (${prop.basis}).`,
+          backingFactors: [
+            prop.basis,
+            ...(prop.liveProgress ? [`Atual ${prop.liveProgress.current} -> Proj. ${prop.liveProgress.projectedTotal}`] : []),
+          ],
+        });
+      }
+    }
+
     const sorted = candidates
       .slice()
       .sort((x, y) => y.studyScore - x.studyScore || y.liveShiftPp - x.liveShiftPp || y.probability - x.probability);
@@ -5466,6 +5750,7 @@ export function runLiveMatchAgents(
     reliabilityScore: reliabilityTotal,
     supervisor,
     liveStudy,
+    propsForecast: livePropsForecast,
     fairLiveMarkets,
   };
 }
