@@ -3064,7 +3064,7 @@ function DailyAgentReportView({
                 <div className="evolution-legend-row mono-num">
                   <span className="text-positive">Acerto (%)</span>
                   <span className="muted-inline">·</span>
-                  <span style={{ color: "#7dc5dd" }}>Brier Score</span>
+                  <span className="legend-brier">Brier Score</span>
                 </div>
               </div>
               <div className="chart-area-wrap-sm">

@@ -139,14 +139,29 @@ export default function SportsHub({
   const autoEnrichedEventIdsRef = useRef<Set<string>>(new Set());
   const crossDaySettledDatesRef = useRef<Set<string>>(new Set());
 
+  const boardDateOffsetRef = useRef<number | null>(null);
   const refresh = async (force = false) => {
     const seq = ++requestSeqRef.current;
+    const requestedOffset = dateOffset;
     force ? setRefreshing(true) : setLoading(true);
     try {
-      const next = await loadMultiSportBoard(dateOffset, force, {
+      const next = await loadMultiSportBoard(requestedOffset, force, {
         includeExpandedSports: true,
       });
-      if (seq === requestSeqRef.current) setBoard(next);
+      if (seq !== requestSeqRef.current) return;
+      setBoard((prev) => {
+        if (
+          prev &&
+          boardDateOffsetRef.current === requestedOffset &&
+          prev.events.length > 0 &&
+          next.events.length === 0 &&
+          next.status === "unavailable"
+        ) {
+          return { ...prev, status: "partial" };
+        }
+        boardDateOffsetRef.current = requestedOffset;
+        return next;
+      });
     } finally {
       if (seq === requestSeqRef.current) {
         setLoading(false);
@@ -314,7 +329,7 @@ export default function SportsHub({
         (event.analysis.basis.startsWith("Baseline exploratório Log5") ||
           event.analysis.basis.startsWith("Modelo exploratório Log5"))
       ) {
-        const modelVersion = "log5-pyth-58agents-v3";
+        const modelVersion = "log5-pyth-70agents-v4";
         const votesSummary = (event.analysis.fullCouncil ?? event.analysis.agentCouncil ?? [])
           .filter((v): v is typeof v & { vote: "home" | "away" } => v.status === "executed" && (v.vote === "home" || v.vote === "away"))
           .map((v) => ({

@@ -1,6 +1,12 @@
 import { estimateHistoricalTeamStrength, type HistoricalMatchResult } from "./team-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
+import {
+  fetchSoccerSummaryRaw,
+  isSharedEspnRateLimited,
+  noteSharedEspnBlocked,
+  resetSharedEspnCacheForTests,
+} from "./espn-cache.ts";
 
 export type Phase = "pre" | "in" | "post";
 export type MarketOdds = { home: number; draw: number; away: number } | null;
@@ -93,7 +99,26 @@ type EspnEvent = {
 type EspnScoreboard = {events?:EspnEvent[]};
 const cache = new Map<string,{expires:number;board:Board}>();
 const inflight=new Map<string,Promise<Board>>();
-const LIVE_TTL=45_000, IDLE_TTL=120_000;
+const lastGoodByDate=new Map<string,{savedAt:number;board:Board}>();
+const unsupportedLeagueUntil=new Map<string,number>();
+let espnBlockedUntil=0;
+const LIVE_TTL=60_000, IDLE_TTL=180_000;
+const BOARD_SNAPSHOT_PREFIX="marb0ro-bets:board-snapshot:v1:";
+const UNSUPPORTED_TTL_MS=12*60*60_000;
+const RATE_LIMIT_COOLDOWN_MS=90_000;
+const MAX_STALE_SNAPSHOT_MS=12*60*60_000;
+export function isEspnRateLimited(){return Date.now()<espnBlockedUntil||isSharedEspnRateLimited();}
+export function noteEspnBlocked(ms=RATE_LIMIT_COOLDOWN_MS){espnBlockedUntil=Math.max(espnBlockedUntil,Date.now()+ms);noteSharedEspnBlocked(ms);}
+export function resetFootballBoardCacheForTests(){
+  cache.clear();
+  inflight.clear();
+  lastGoodByDate.clear();
+  unsupportedLeagueUntil.clear();
+  detailCache.clear();
+  detailRequests.clear();
+  espnBlockedUntil=0;
+  resetSharedEspnCacheForTests();
+}
 function poisson(k:number,lambda:number){let p=Math.exp(-lambda);for(let i=1;i<=k;i++)p*=lambda/i;return p;}
 export function scoreMatrix(homeXg:number,awayXg:number,rho=-0.1,max=10){
   if(!Number.isFinite(homeXg)||!Number.isFinite(awayXg)||homeXg<0||awayXg<0||homeXg>15||awayXg>15)throw new RangeError("xG deve estar entre 0 e 15.");
@@ -951,25 +976,179 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
     modelSource:"recent-form",historicalMatches:0};
   return applyHistoricalStrengthToMatch(mapped, history);
 }
-function dateKey(offset:number){const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Lisbon",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));const d=new Date(Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day)+offset));return d.getUTCFullYear()+String(d.getUTCMonth()+1).padStart(2,"0")+String(d.getUTCDate()).padStart(2,"0");}
-async function fetchOne(competition:Competition,date:string,history:HistoricalMatchResult[]):Promise<{matches:MatchView[];ok:boolean}>{
+export function footballDateKey(offset:number){const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Lisbon",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));const d=new Date(Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day)+offset));return d.getUTCFullYear()+String(d.getUTCMonth()+1).padStart(2,"0")+String(d.getUTCDate()).padStart(2,"0");}
+function dateKey(offset:number){return footballDateKey(offset);}
+function isBrowserHttp(){
+  return typeof window!=="undefined"&&typeof window.location?.origin==="string"&&/^https?:\/\//i.test(window.location.origin);
+}
+function snapshotKey(date:string){return BOARD_SNAPSHOT_PREFIX+date;}
+function readBoardSnapshot(date:string,history:HistoricalMatchResult[],maxAgeMs=MAX_STALE_SNAPSHOT_MS):{board:Board;ageMs:number}|null{
+  const mem=lastGoodByDate.get(date);
+  if(mem&&mem.board.matches.length>0&&Date.now()-mem.savedAt<=maxAgeMs){
+    const matches=history.length>0?mem.board.matches.map(m=>applyHistoricalStrengthToMatch(m,history)):mem.board.matches;
+    return {board:{...mem.board,matches,fromCache:true},ageMs:Date.now()-mem.savedAt};
+  }
+  if(typeof window==="undefined")return null;
   try{
-    const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${competition.id}/scoreboard?dates=${date}`;
-    const response=await fetch(url,{headers:{accept:"application/json"},signal:timeoutSignal(7000)});
-    if(!response.ok)return {matches:[],ok:false};
-    const payload=await response.json() as EspnScoreboard;
-    return {matches:(payload.events??[]).map(e=>mapEvent(e,competition,history)).filter((m):m is MatchView=>Boolean(m)),ok:true};
-  }catch{return {matches:[],ok:false};}
+    const raw=window.localStorage.getItem(snapshotKey(date));
+    if(!raw)return null;
+    const parsed=JSON.parse(raw) as {savedAt?:number;board?:Board};
+    if(!parsed||typeof parsed.savedAt!=="number"||!parsed.board||!Array.isArray(parsed.board.matches)||parsed.board.matches.length===0)return null;
+    const ageMs=Date.now()-parsed.savedAt;
+    if(!Number.isFinite(ageMs)||ageMs<0||ageMs>maxAgeMs)return null;
+    const matches=history.length>0?parsed.board.matches.map(m=>applyHistoricalStrengthToMatch(m,history)):parsed.board.matches;
+    const hydrated:Board={...parsed.board,matches,fromCache:true};
+    lastGoodByDate.set(date,{savedAt:parsed.savedAt,board:hydrated});
+    return {board:hydrated,ageMs};
+  }catch{
+    return null;
+  }
+}
+function persistBoardSnapshot(date:string,board:Board){
+  if(!board.matches.length)return;
+  const savedAt=Date.now();
+  lastGoodByDate.set(date,{savedAt,board});
+  if(typeof window==="undefined")return;
+  try{
+    const targetKey=snapshotKey(date);
+    window.localStorage.setItem(targetKey,JSON.stringify({savedAt,board}));
+    const keys:string[]=[];
+    for(let i=0;i<window.localStorage.length;i++){
+      const k=window.localStorage.key(i);
+      if(k&&k.startsWith(BOARD_SNAPSHOT_PREFIX)&&k!==targetKey)keys.push(k);
+    }
+    if(keys.length>3){
+      keys.sort();
+      for(const oldKey of keys.slice(0,keys.length-3)){
+        window.localStorage.removeItem(oldKey);
+      }
+    }
+  }catch{
+    // Ignore quota errors on restricted WebViews
+  }
+}
+function rehydrateBoardWithHistory(board:Board,history:HistoricalMatchResult[],fromCacheOverride?:boolean):Board{
+  const matches=history.length>0?board.matches.map(m=>applyHistoricalStrengthToMatch(m,history)):board.matches;
+  return {
+    ...board,
+    matches,
+    fromCache:fromCacheOverride??board.fromCache,
+  };
+}
+const pause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
+async function fetchOne(
+  competition:Competition,
+  date:string,
+  history:HistoricalMatchResult[],
+  rateState?:{rateLimitHits:number;aborted:boolean}
+):Promise<{matches:MatchView[];ok:boolean;rateLimited?:boolean;unsupported?:boolean}>{
+  const skipExp=unsupportedLeagueUntil.get(competition.id);
+  if(skipExp&&skipExp>Date.now())return {matches:[],ok:true,unsupported:true};
+  if(rateState?.aborted)return {matches:[],ok:false,rateLimited:true};
+  const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${competition.id}/scoreboard?dates=${date}`;
+  const attempts=2;
+  for(let attempt=0;attempt<attempts;attempt++){
+    if(rateState?.aborted)return {matches:[],ok:false,rateLimited:true};
+    try{
+      const response=await fetch(url,{headers:{accept:"application/json"},signal:timeoutSignal(8500)});
+      if(response.status===400||response.status===404){
+        unsupportedLeagueUntil.set(competition.id,Date.now()+UNSUPPORTED_TTL_MS);
+        return {matches:[],ok:true,unsupported:true};
+      }
+      if(response.status===403||response.status===429){
+        if(rateState){
+          rateState.rateLimitHits++;
+          if(rateState.rateLimitHits>=3){
+            rateState.aborted=true;
+            noteEspnBlocked();
+          }
+        }
+        if(response.status===429&&attempt===0&&!(rateState?.aborted)){
+          await pause(280);
+          continue;
+        }
+        return {matches:[],ok:false,rateLimited:true};
+      }
+      if(!response.ok){
+        if(response.status>=500&&attempt===0){
+          await pause(180);
+          continue;
+        }
+        return {matches:[],ok:false};
+      }
+      const payload=await response.json() as EspnScoreboard;
+      return {matches:(payload.events??[]).map(e=>mapEvent(e,competition,history)).filter((m):m is MatchView=>Boolean(m)),ok:true};
+    }catch{
+      if(attempt===0&&!(rateState?.aborted)){
+        await pause(150);
+        continue;
+      }
+      return {matches:[],ok:false};
+    }
+  }
+  return {matches:[],ok:false};
+}
+/** Fetch raw ESPN football board directly for a YYYYMMDD date string (safe for both Node server proxy and unit tests). */
+export async function fetchFootballBoardByDateDirect(
+  date:string,
+  history:HistoricalMatchResult[]=[]
+):Promise<Board>{
+  if(isEspnRateLimited()){
+    const cached=lastGoodByDate.get(date);
+    if(cached&&cached.board.matches.length>0){
+      return rehydrateBoardWithHistory({...cached.board,feedStatus:"partial"},history,true);
+    }
+    return {
+      generatedAt:new Date().toISOString(),
+      matches:[],
+      source:"ESPN public scoreboard · Poisson/Dixon–Coles · histórico por equipa quando elegível",
+      feedStatus:"unavailable",
+      failedLeagues:COMPETITIONS.map(c=>c.name),
+      fromCache:false,
+    };
+  }
+  let next=0;
+  const results=new Array<Awaited<ReturnType<typeof fetchOne>>>(COMPETITIONS.length);
+  const rateState={rateLimitHits:0,aborted:false};
+  const workerCount=Math.min(6,COMPETITIONS.length);
+  const worker=async()=>{
+    while(next<COMPETITIONS.length){
+      if(rateState.aborted){
+        const i=next++;
+        results[i]={matches:[],ok:false,rateLimited:true};
+        continue;
+      }
+      const i=next++;
+      results[i]=await fetchOne(COMPETITIONS[i],date,history,rateState);
+    }
+  };
+  await Promise.all(Array.from({length:workerCount},worker));
+  const matches=results.flatMap(x=>x.matches).sort((a,b)=>{
+    const rank=(p:Phase)=>p==="in"?0:p==="pre"?1:2;return rank(a.phase)-rank(b.phase)||a.kickoff.localeCompare(b.kickoff);
+  });
+  const failedLeagues=results.flatMap((x,i)=>x.ok?[]:[COMPETITIONS[i].name]);
+  const anySupportedSucceeded=results.some(x=>x.ok&&!x.unsupported);
+  const feedStatus:Board["feedStatus"]=!anySupportedSucceeded?"unavailable":failedLeagues.length?"partial":matches.length?"available":"empty";
+  return {
+    generatedAt:new Date().toISOString(),
+    matches,
+    source:"ESPN public scoreboard · Poisson/Dixon–Coles · histórico por equipa quando elegível",
+    feedStatus,
+    failedLeagues,
+    fromCache:false,
+  };
 }
 /** Refresh only competitions that currently contain live matches, keeping the 10-second live poll lightweight. */
 export async function refreshLiveMatches(current:MatchView[]):Promise<MatchView[]> {
+  if(isEspnRateLimited())return [];
   const liveLeagueIds=[...new Set(current.filter(match=>match.phase==="in").map(match=>match.leagueId))];
   if(!liveLeagueIds.length)return [];
   const history=readHistoricalForecastResults();
   const date=dateKey(0);
+  const rateState={rateLimitHits:0,aborted:false};
   const results=await Promise.all(liveLeagueIds.map(id=>{
     const competition=COMPETITIONS.find(item=>item.id===id);
-    return competition?fetchOne(competition,date,history):Promise.resolve({matches:[],ok:false});
+    return competition?fetchOne(competition,date,history,rateState):Promise.resolve({matches:[],ok:false});
   }));
   return results.flatMap(result=>result.matches);
 }
@@ -980,18 +1159,67 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
   const cacheKey=date+":"+historyFingerprint;
   const hit=cache.get(cacheKey);
   if(!force&&hit&&hit.expires>Date.now())return {...hit.board,fromCache:true};
+  if(!force&&isBrowserHttp()){
+    const snap=readBoardSnapshot(date,history,90_000);
+    if(snap){
+      const ttl=snap.board.matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL;
+      cache.set(cacheKey,{expires:Date.now()+Math.max(15_000,ttl-snap.ageMs),board:snap.board});
+      return snap.board;
+    }
+  }
   const pending=inflight.get(cacheKey);if(pending&&!force)return pending;
-  const request=(async()=>{
-    let next=0;const results=new Array<Awaited<ReturnType<typeof fetchOne>>>(COMPETITIONS.length);
-    const worker=async()=>{while(next<COMPETITIONS.length){const i=next++;results[i]=await fetchOne(COMPETITIONS[i],date,history);}};
-    await Promise.all(Array.from({length:14},worker));
-    const matches=results.flatMap(x=>x.matches).sort((a,b)=>{
-      const rank=(p:Phase)=>p==="in"?0:p==="pre"?1:2;return rank(a.phase)-rank(b.phase)||a.kickoff.localeCompare(b.kickoff);
-    });
-    const failedLeagues=results.flatMap((x,i)=>x.ok?[]:[COMPETITIONS[i].name]);
-    const feedStatus:Board["feedStatus"]=failedLeagues.length===COMPETITIONS.length?"unavailable":failedLeagues.length?"partial":matches.length?"available":"empty";
-    const board:Board={generatedAt:new Date().toISOString(),matches,source:"ESPN public scoreboard · Poisson/Dixon–Coles · histórico por equipa quando elegível",feedStatus,failedLeagues,fromCache:false};
-    cache.set(cacheKey,{expires:Date.now()+(matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL),board});return board;
+  const request=(async():Promise<Board>=>{
+    let serverStaleBoard:Board|null=null;
+    if(isBrowserHttp()){
+      try{
+        const resp=await fetch(`/api/football-board?date=${encodeURIComponent(date)}${force?"&force=1":""}`,{
+          headers:{accept:"application/json"},
+          signal:timeoutSignal(16_000),
+        });
+        if(resp.ok){
+          const payload=await resp.json() as Board&{stale?:boolean};
+          if(payload&&Array.isArray(payload.matches)){
+            const hydrated=rehydrateBoardWithHistory(payload,history);
+            if(!payload.stale&&(hydrated.matches.length>0||hydrated.feedStatus==="empty")){
+              if(hydrated.matches.length>0)persistBoardSnapshot(date,hydrated);
+              cache.set(cacheKey,{expires:Date.now()+(hydrated.matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL),board:hydrated});
+              return hydrated;
+            }
+            if(hydrated.matches.length>0){
+              serverStaleBoard={...hydrated,fromCache:true,feedStatus:"partial" as const};
+            }
+          }
+        }
+      }catch{
+        // Fall through seamlessly to direct ESPN fetch or local fallback
+      }
+    }
+
+    const directBoard=await fetchFootballBoardByDateDirect(date,history);
+    if(directBoard.matches.length>0){
+      persistBoardSnapshot(date,directBoard);
+      cache.set(cacheKey,{expires:Date.now()+(directBoard.matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL),board:directBoard});
+      return directBoard;
+    }
+
+    if(directBoard.feedStatus==="empty"){
+      cache.set(cacheKey,{expires:Date.now()+IDLE_TTL,board:directBoard});
+      return directBoard;
+    }
+
+    // Upstream failed or was rate-limited: never poison the cache with empty results; return best real cached board available.
+    if(serverStaleBoard){
+      persistBoardSnapshot(date,serverStaleBoard);
+      return serverStaleBoard;
+    }
+    if(hit&&hit.board.matches.length>0){
+      return rehydrateBoardWithHistory({...hit.board,feedStatus:"partial" as const},history,true);
+    }
+    const backup=readBoardSnapshot(date,history,MAX_STALE_SNAPSHOT_MS);
+    if(backup){
+      return {...backup.board,feedStatus:"partial" as const,fromCache:true};
+    }
+    return directBoard;
   })().finally(()=>{inflight.delete(cacheKey);});
   inflight.set(cacheKey,request);
   return request;
@@ -1166,13 +1394,12 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
   if(!/^\d+$/.test(eventId)||!COMPETITIONS.some(c=>c.id===leagueId))return empty("unavailable");
   const key=leagueId+":"+eventId,hit=detailCache.get(key);
   if(hit&&hit.expires>Date.now())return hit.value;
+  if(isEspnRateLimited())return hit?.value??empty("unavailable");
   const pending=detailRequests.get(key);if(pending)return pending;
   const request=(async()=>{
     try{
-      const url=`https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueId}/summary?event=${encodeURIComponent(eventId)}`;
-      const response=await fetch(url,{headers:{accept:"application/json"},signal:timeoutSignal(7500)});
-      if(!response.ok)throw new Error("ESPN summary unavailable");
-      const payload=record(await response.json()),box=record(payload?.boxscore),teams=array(box?.teams).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
+      const rawSummary=await fetchSoccerSummaryRaw(leagueId,eventId,phase);
+      const payload=record(rawSummary),box=record(payload?.boxscore),teams=array(box?.teams).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
       const headerComp=record(array(record(payload?.header)?.competitions)[0]);
       const competitors=array(headerComp?.competitors).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));
       const homeComp=competitors.find(c=>c.homeAway==="home")??competitors[0];
@@ -1264,8 +1491,10 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
       }
 
       const hasLineups=Boolean(homeLineup?.starters.length||awayLineup?.starters.length);
+      const headerState=String(record(record(headerComp?.status)?.type)?.state??"");
+      const ttlMs=headerState==="post"||phase==="post"?24*60*60_000:phase==="in"?25_000:hasLineups?10*60_000:180_000;
       const value:MatchDetail={statistics,timeline,lineups:{home:homeLineup,away:awayLineup},status:statistics.length||timeline.length||hasLineups?"available":"partial",updatedAt:new Date().toISOString()};
-      detailCache.set(key,{expires:Date.now()+(phase==="in"?25000:180000),value});return value;
+      detailCache.set(key,{expires:Date.now()+ttlMs,value});return value;
     }catch{return hit?.value??empty("unavailable");}
   })().finally(()=>detailRequests.delete(key));
   detailRequests.set(key,request);return request;

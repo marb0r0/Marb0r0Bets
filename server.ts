@@ -10,6 +10,8 @@ import { AiServiceError, runAiAnalysis } from "./server/ai.ts";
 import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, SESSION_COOKIE, sessionCookieOptions } from "./server/auth.ts";
 import { applyBankrollPlacement, BankrollPlacementError, preserveCommittedBankroll } from "./server/bankroll-placement.ts";
 import { applyBankrollSettlement, BankrollSettlementError } from "./server/bankroll-settlement.ts";
+import { fetchEspnJsonWithServerCache, isServerEspnRateLimited, isValidDateYyyymmdd, isValidSlug, registerEspnProxyRoutes } from "./server/espn-proxy.ts";
+import { fetchFootballBoardByDateDirect, type Board } from "./src/lib/football.ts";
 
 function readArg(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -315,6 +317,7 @@ function extractEspnOdds(comp: Record<string, unknown>): { home: number; draw: n
 }
 
 async function pollClosingLinesOnce() {
+  if (isServerEspnRateLimited()) return;
   const now = Date.now();
   const due = Array.from(closingStore.values()).filter((entry) => {
     if (entry.lockedAt) return false;
@@ -328,6 +331,7 @@ async function pollClosingLinesOnce() {
   const byLeagueDate = new Map<string, { leagueId: string; dateStr: string; items: TrackedOddsEntry[] }>();
   for (const item of due) {
     const dateStr = item.kickoff.slice(0, 10).replace(/-/g, "");
+    if (!isValidSlug(item.leagueId) || !isValidDateYyyymmdd(dateStr)) continue;
     const bucketKey = `${item.leagueId}|${dateStr}`;
     const bucket = byLeagueDate.get(bucketKey) ?? { leagueId: item.leagueId, dateStr, items: [] };
     bucket.items.push(item);
@@ -336,11 +340,17 @@ async function pollClosingLinesOnce() {
 
   let changed = false;
   for (const { leagueId, dateStr, items } of byLeagueDate.values()) {
+    if (isServerEspnRateLimited()) break;
     try {
-      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${dateStr}`;
-      const resp = await fetch(url, { signal: AbortSignal.timeout(8000) });
-      if (!resp.ok) continue;
-      const json = (await resp.json()) as { events?: Array<Record<string, unknown>> };
+      const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${encodeURIComponent(dateStr)}`;
+      const res = await fetchEspnJsonWithServerCache({
+        cacheKey: `soccer:scoreboard:${leagueId}:${dateStr}`,
+        targetUrl: url,
+        ttlMs: 45_000,
+        staleTtlMs: 30 * 60_000,
+      });
+      if (res.status !== 200 || !res.body || typeof res.body !== "object") continue;
+      const json = res.body as { events?: Array<Record<string, unknown>> };
       const events = Array.isArray(json.events) ? json.events : [];
       const eventById = new Map(events.map((e) => [String(e.id), e]));
 
@@ -430,6 +440,86 @@ async function startServer() {
     }
     void runWithServerCache("multi-sport-live", 30 * 60 * 1000, multiSportLiveHandler, req, res);
   });
+
+  type CachedFootballBoardEntry = {
+    board: Board;
+    fetchedAt: number;
+    expiresAt: number;
+  };
+  const footballBoardCache = new Map<string, CachedFootballBoardEntry>(
+    Object.entries(readJsonFile<Record<string, CachedFootballBoardEntry>>("football-boards.json", {}))
+  );
+  const footballBoardInflight = new Map<string, Promise<{ status: number; payload: Board & { stale?: boolean } }>>();
+
+  function persistFootballBoardCache() {
+    const cutoff = Date.now() - 12 * 60 * 60_000;
+    const valid = [...footballBoardCache.entries()]
+      .filter(([, entry]) => entry.board.matches.length > 0 && entry.fetchedAt >= cutoff)
+      .sort((a, b) => b[1].fetchedAt - a[1].fetchedAt)
+      .slice(0, 6);
+    writeJsonFile("football-boards.json", Object.fromEntries(valid));
+  }
+
+  app.get("/api/football-board", async (req: Request, res: Response) => {
+    const rawDate = String(req.query.date ?? "").trim();
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate.replace(/-/g, "") : rawDate;
+    const force = req.query.force === "1" || req.query.force === "true";
+    if (!isValidDateYyyymmdd(date)) {
+      res.status(400).json({ error: "invalid_date" });
+      return;
+    }
+
+    const now = Date.now();
+    const existing = footballBoardCache.get(date);
+    const minForceGap = 20_000;
+    if (existing && ((!force && existing.expiresAt > now) || (force && now - existing.fetchedAt < minForceGap))) {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Cache", "HIT");
+      res.status(200).json({ ...existing.board, fromCache: true, stale: false });
+      return;
+    }
+
+    let pending = footballBoardInflight.get(date);
+    if (!pending) {
+      pending = (async () => {
+        const fresh = await fetchFootballBoardByDateDirect(date, []);
+        const ts = Date.now();
+        if (fresh.matches.length > 0 || fresh.feedStatus === "empty") {
+          const ttl = fresh.matches.some((m) => m.phase === "in") ? 60_000 : 180_000;
+          if (fresh.matches.length > 0) {
+            footballBoardCache.set(date, { board: fresh, fetchedAt: ts, expiresAt: ts + ttl });
+            persistFootballBoardCache();
+          } else if (!existing || ts - existing.fetchedAt > 12 * 60 * 60_000) {
+            footballBoardCache.set(date, { board: fresh, fetchedAt: ts, expiresAt: ts + ttl });
+          }
+          return { status: 200, payload: { ...fresh, stale: false } };
+        }
+        const staleHit = footballBoardCache.get(date);
+        if (staleHit && staleHit.board.matches.length > 0 && ts - staleHit.fetchedAt <= 12 * 60 * 60_000) {
+          return {
+            status: 200,
+            payload: {
+              ...staleHit.board,
+              fromCache: true,
+              stale: true,
+              feedStatus: "partial" as const,
+            },
+          };
+        }
+        return { status: 503, payload: { ...fresh, stale: false } };
+      })().finally(() => {
+        footballBoardInflight.delete(date);
+      });
+      footballBoardInflight.set(date, pending);
+    }
+
+    const result = await pending;
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Cache", result.payload.stale ? "STALE" : "MISS");
+    res.status(result.status).json(result.payload);
+  });
+
+  registerEspnProxyRoutes(app);
 
   const ensureWorkspaceAccess = (req: Request, res: Response, checkOrigin = false) => {
     if (!isAuthConfigured()) return true;

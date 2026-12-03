@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowRight,
   ArrowUpRight,
+  Award,
   BrainCircuit,
   CheckCircle2,
   Crosshair,
@@ -488,7 +489,7 @@ export default function OverviewPage({
           <div className="hero-spotlight">
             <div className="hero-summary-head">
               <span className="spotlight-tag mono-num">
-                ★ {spotlight.tag}
+                <Award size={12} /> {spotlight.tag}
               </span>
               <span className="muted-label mono-num">
                 {spotlight.league} · {spotlight.kickoffOrClock}

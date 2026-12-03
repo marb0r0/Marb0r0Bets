@@ -2,7 +2,9 @@ import {
   calculateLiveForecast,
   calculateMarketProbabilities,
   COMPETITIONS,
+  isEspnRateLimited,
   isFullTimeMarketSettled,
+  noteEspnBlocked,
   scoreMatrix,
   type LineupPlayer,
   type LiveForecast,
@@ -22,7 +24,7 @@ import {
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import { buildFamilyReliabilityMap } from "./agent-family-stats.ts";
-import { timeoutSignal } from "./timeout-signal.ts";
+import { fetchSoccerSummaryRaw } from "./espn-cache.ts";
 import {
   applyLearnedCalibration,
   loadAgentLearningState,
@@ -370,6 +372,7 @@ const SPECIALIST_GROUPS = [
     specialist: "Especialista 1X2 e dupla hipótese",
     groups: ["Resultado", "Dupla hipótese"],
     names: ["1", "X", "2", "1X", "12", "X2"],
+    kind: "poisson",
   },
   {
     specialist: "Especialista de totais de golos",
@@ -389,11 +392,13 @@ const SPECIALIST_GROUPS = [
       "2–3 golos",
       "4+ golos",
     ],
+    kind: "poisson",
   },
   {
     specialist: "Especialista BTTS",
     groups: ["Ambas marcam"],
     names: ["BTTS — Sim", "BTTS — Não"],
+    kind: "poisson",
   },
   {
     specialist: "Especialista de golos por equipa",
@@ -404,6 +409,7 @@ const SPECIALIST_GROUPS = [
       "Fora over 0,5",
       "Fora over 1,5",
     ],
+    kind: "poisson",
   },
   {
     specialist: "Especialista de baliza inviolada",
@@ -414,6 +420,7 @@ const SPECIALIST_GROUPS = [
       "Casa vence sem sofrer",
       "Fora vence sem sofrer",
     ],
+    kind: "poisson",
   },
   {
     specialist: "Especialista de handicaps",
@@ -424,6 +431,59 @@ const SPECIALIST_GROUPS = [
       "Fora +1 (incl. empate)",
       "Fora -1",
     ],
+    kind: "poisson",
+  },
+  {
+    specialist: "Especialista de handicap asiático & DNB",
+    groups: ["Handicap asiático"],
+    names: [
+      "Casa 0.0 (DNB)",
+      "Fora 0.0 (DNB)",
+      "Casa -1.0",
+      "Casa +1.0",
+      "Fora -1.0",
+      "Fora +1.0",
+    ],
+    kind: "asian-handicap",
+  },
+  {
+    specialist: "Especialista de cantos",
+    groups: ["Cantos"],
+    names: [
+      "Cantos Over 8,5",
+      "Cantos Over 9,5",
+      "Cantos Over 10,5",
+      "Cantos Under 9,5",
+    ],
+    kind: "corners",
+  },
+  {
+    specialist: "Especialista de remates enquadrados",
+    groups: ["Remates enquadrados"],
+    names: [
+      "Remates enq. Over 7,5",
+      "Remates enq. Over 8,5",
+      "Remates enq. Over 9,5",
+      "Remates enq. Under 8,5",
+    ],
+    kind: "shotsOnTarget",
+  },
+  {
+    specialist: "Especialista de cartões e disciplina",
+    groups: ["Cartões"],
+    names: [
+      "Cartões Over 3,5",
+      "Cartões Over 4,5",
+      "Cartões Over 5,5",
+      "Cartões Under 4,5",
+    ],
+    kind: "cards",
+  },
+  {
+    specialist: "Especialista de marcadores (Anytime)",
+    groups: ["Jogador a marcar"],
+    names: [] as string[],
+    kind: "goalscorers",
   },
 ] as const;
 
@@ -563,7 +623,9 @@ function specialistFindings(
   match: MatchView,
   forecastAvailable: boolean,
   learning: AgentLearningState | null,
-  context?: MatchAgentContext | null
+  context?: MatchAgentContext | null,
+  asianHandicaps?: MatchEvolutionDiagnostics["asianHandicaps"],
+  propsForecast?: MatchPropsForecast | null
 ): MarketSpecialistFinding[] {
   const availableMarkets = match.markets ?? [];
   const lm = context?.lineMovement;
@@ -572,15 +634,79 @@ function specialistFindings(
       ? ` Linha mercado ${lm.overUnderLine} (O ${lm.overOdds.toFixed(2)} / U ${lm.underOdds.toFixed(2)}).`
       : "";
   return SPECIALIST_GROUPS.map((group) => {
-    const markets = availableMarkets
-      .filter(
-        (x) =>
-          (group.names as readonly string[]).includes(x.name) &&
-          Number.isFinite(x.probability) &&
-          x.probability >= 0 &&
-          x.probability <= 1
-      )
-      .map((x) => ({ name: x.name, probability: x.probability }));
+    let markets: Array<{ name: string; probability: number }> = [];
+    let blockedReason = "Mercados não fornecidos pelo motor para este jogo.";
+    let sourceDesc = "Probabilidades calculadas pelo modelo comum Poisson/Dixon–Coles e validadas quanto a coerência estrutural.";
+
+    if (group.kind === "poisson") {
+      markets = availableMarkets
+        .filter(
+          (x) =>
+            (group.names as readonly string[]).includes(x.name) &&
+            Number.isFinite(x.probability) &&
+            x.probability >= 0 &&
+            x.probability <= 1
+        )
+        .map((x) => ({ name: x.name, probability: x.probability }));
+    } else if (group.kind === "asian-handicap") {
+      const ahs = asianHandicaps ?? [];
+      markets = ahs
+        .filter(
+          (a) =>
+            (group.names as readonly string[]).includes(a.line) &&
+            Number.isFinite(a.effectiveProb) &&
+            a.effectiveProb >= 0 &&
+            a.effectiveProb <= 1
+        )
+        .map((a) => ({ name: a.line, probability: Number(a.effectiveProb.toFixed(4)) }));
+      blockedReason = "Sem probabilidades de matriz para projetar linhas asiáticas DNB e handicaps.";
+      sourceDesc = "Probabilidades efetivas de handicap asiático (com ajuste de reembolso em linhas inteiras).";
+    } else if (group.kind === "corners") {
+      const sec = propsForecast?.corners;
+      if (sec?.available && sec.lines.length > 0) {
+        markets = sec.lines
+          .filter((m) => Number.isFinite(m.probability) && m.probability >= 0 && m.probability <= 1)
+          .slice(0, 4)
+          .map((m) => ({ name: m.selection, probability: Number(m.probability.toFixed(4)) }));
+        sourceDesc = `Modelo de cantos calibrado com jogos históricos ESPN (${sec.sampleMatches.home}+${sec.sampleMatches.away} jogos reais · esp. ${sec.expectedTotal?.toFixed(1) ?? "—"}).`;
+      } else {
+        blockedReason = "Sem histórico mínimo de cantos ESPN para calcular linhas Over/Under com precisão.";
+      }
+    } else if (group.kind === "shotsOnTarget") {
+      const sec = propsForecast?.shotsOnTarget;
+      if (sec?.available && sec.lines.length > 0) {
+        markets = sec.lines
+          .filter((m) => Number.isFinite(m.probability) && m.probability >= 0 && m.probability <= 1)
+          .slice(0, 4)
+          .map((m) => ({ name: m.selection, probability: Number(m.probability.toFixed(4)) }));
+        sourceDesc = `Modelo de remates enquadrados alimentado por estatísticas reais ESPN (${sec.sampleMatches.home}+${sec.sampleMatches.away} jogos · esp. ${sec.expectedTotal?.toFixed(1) ?? "—"}).`;
+      } else {
+        blockedReason = "Sem histórico mínimo de remates enquadrados ESPN para validar linhas.";
+      }
+    } else if (group.kind === "cards") {
+      const sec = propsForecast?.cards;
+      if (sec?.available && sec.lines.length > 0) {
+        markets = sec.lines
+          .filter((m) => Number.isFinite(m.probability) && m.probability >= 0 && m.probability <= 1)
+          .slice(0, 4)
+          .map((m) => ({ name: m.selection, probability: Number(m.probability.toFixed(4)) }));
+        sourceDesc = `Modelo disciplinar de cartões alimentado por histórico ESPN (${sec.sampleMatches.home}+${sec.sampleMatches.away} jogos · esp. ${sec.expectedTotal?.toFixed(1) ?? "—"}).`;
+      } else {
+        blockedReason = "Sem histórico mínimo de cartões ESPN para validar linhas disciplinares.";
+      }
+    } else if (group.kind === "goalscorers") {
+      const sec = propsForecast?.goalscorers;
+      if (sec?.available && sec.players.length > 0) {
+        markets = sec.players
+          .filter((p) => Number.isFinite(p.probability) && p.probability > 0 && p.probability <= 1)
+          .slice(0, 4)
+          .map((p) => ({ name: p.selection, probability: Number(p.probability.toFixed(4)) }));
+        sourceDesc = `Projeção de marcador a qualquer momento (Poisson individual de xG e onzes/líderes ESPN).`;
+      } else {
+        blockedReason = "Aguardar onze oficial ou líderes de golos ESPN publicados para calcular marcadores.";
+      }
+    }
+
     const status = forecastAvailable && markets.length > 0 ? "executed" : "blocked";
     // Use this specialist's own settled forecasts for each exact market.
     // The smallest market sample is the limiting sample; summing lines would
@@ -620,10 +746,10 @@ function specialistFindings(
       learnedWeight,
       note:
         (status === "executed"
-          ? "Probabilidades calculadas pelo modelo comum Poisson/Dixon–Coles e validadas quanto a coerência estrutural."
+          ? sourceDesc
           : !forecastAvailable
             ? "Bloqueado: amostra histórica/forma insuficiente para validar o prognóstico."
-            : "Mercados não fornecidos pelo motor para este jogo.") +
+            : blockedReason) +
         extraLineNote +
         calibrationNote,
     };
@@ -643,6 +769,12 @@ const contextCache = new Map<
   string,
   { expires: number; value: MatchAgentContext }
 >();
+const contextInflight = new Map<string, Promise<MatchAgentContext | null>>();
+
+export function resetAgentContextCacheForTests(): void {
+  contextCache.clear();
+  contextInflight.clear();
+}
 
 /** Fetches real ESPN match summary details (standings, last 5 games, line movement, rosters/injuries) for deep agent reasoning. */
 export async function loadMatchAgentContext(
@@ -655,15 +787,14 @@ export async function loadMatchAgentContext(
   const key = `${leagueId}:${eventId}`;
   const cached = contextCache.get(key);
   if (cached && cached.expires > Date.now()) return cached.value;
+  if (isEspnRateLimited()) return cached?.value ?? null;
 
-  try {
-    const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${leagueId}/summary?event=${encodeURIComponent(eventId)}`;
-    const response = await fetch(url, {
-      headers: { accept: "application/json" },
-      signal: timeoutSignal(9000),
-    });
-    if (!response.ok) return null;
-    const raw = (await response.json()) as Record<string, any>;
+  const pending = contextInflight.get(key);
+  if (pending) return pending;
+
+  const task = (async (): Promise<MatchAgentContext | null> => {
+    try {
+      const raw = (await fetchSoccerSummaryRaw(leagueId, eventId, "pre")) as Record<string, any>;
 
     // Header teams for ID/name matching
     const competitors: any[] = raw.header?.competitions?.[0]?.competitors ?? [];
@@ -1055,12 +1186,26 @@ export async function loadMatchAgentContext(
       weather,
       scorerLeaders: scorerLeaders.length ? scorerLeaders : null,
     };
-    const cacheTtlMs = hasOfficialLineups ? 180_000 : 60_000;
+    const rawState = raw.header?.competitions?.[0]?.status?.type?.state;
+    const cacheTtlMs =
+      rawState === "post"
+        ? 24 * 60 * 60_000
+        : rawState === "in"
+          ? 30_000
+          : hasOfficialLineups
+            ? 10 * 60_000
+            : 180_000;
     contextCache.set(key, { expires: Date.now() + cacheTtlMs, value: result });
     return result;
   } catch {
-    return null;
+    return cached?.value ?? null;
   }
+  })().finally(() => {
+    contextInflight.delete(key);
+  });
+
+  contextInflight.set(key, task);
+  return task;
 }
 
 export type RunMatchAgentsOptions = {
@@ -1550,7 +1695,50 @@ export function runMatchAgents(
           : "Baixa",
   };
 
-  const marketSpecialists = specialistFindings(match, forecastAvailable, resolvedLearning, context);
+  const propBaseH =
+    evoResult.diagnostics.lineupRecalc.status === "executed"
+      ? evoResult.diagnostics.lineupRecalc.adjustedHomeXg
+      : match.homeXg;
+  const propBaseA =
+    evoResult.diagnostics.lineupRecalc.status === "executed"
+      ? evoResult.diagnostics.lineupRecalc.adjustedAwayXg
+      : match.awayXg;
+  const propRegH = (evoResult.diagnostics.finishingRegression?.regressionXgShiftHome ?? 0) * 0.3;
+  const propRegA = (evoResult.diagnostics.finishingRegression?.regressionXgShiftAway ?? 0) * 0.3;
+  const propWMult = evoResult.diagnostics.weather.totalGoalsMultiplier;
+  const propAdjH = Math.max(0.18, Math.min(6, (propBaseH + propRegH) * propWMult));
+  const propAdjA = Math.max(0.15, Math.min(6, (propBaseA + propRegA) * propWMult));
+
+  let resolvedHistoryForProps: HistoricalMatchResult[] = options?.historicalResults ?? [];
+  if (!resolvedHistoryForProps.length && typeof window !== "undefined") {
+    try {
+      resolvedHistoryForProps = loadHistoricalResults(window.localStorage);
+    } catch {
+      resolvedHistoryForProps = [];
+    }
+  }
+
+  const propsForecast: MatchPropsForecast | null = buildMatchPropsForecast({
+    match,
+    historicalResults: resolvedHistoryForProps,
+    adjustedXg: { home: propAdjH, away: propAdjA },
+    lineups: options?.liveDetail?.lineups ?? context?.lineups ?? null,
+    liveDetail: options?.liveDetail ?? null,
+    scorerLeaders: context?.scorerLeaders ?? null,
+    standings: context?.standings
+      ? { homeRank: context.standings.homeRank, awayRank: context.standings.awayRank }
+      : null,
+    isDerby: evoResult.diagnostics.derby.isDerby,
+  });
+
+  const marketSpecialists = specialistFindings(
+    match,
+    forecastAvailable,
+    resolvedLearning,
+    context,
+    evoResult.diagnostics.asianHandicaps,
+    propsForecast
+  );
   const over25Market =
     match.markets?.find((m) => m.name === "Over 2,5")?.probability ?? null;
   const bttsMarket =
@@ -2318,41 +2506,6 @@ export function runMatchAgents(
     })(),
   ];
 
-  const propBaseH =
-    evoResult.diagnostics.lineupRecalc.status === "executed"
-      ? evoResult.diagnostics.lineupRecalc.adjustedHomeXg
-      : match.homeXg;
-  const propBaseA =
-    evoResult.diagnostics.lineupRecalc.status === "executed"
-      ? evoResult.diagnostics.lineupRecalc.adjustedAwayXg
-      : match.awayXg;
-  const propRegH = (evoResult.diagnostics.finishingRegression?.regressionXgShiftHome ?? 0) * 0.3;
-  const propRegA = (evoResult.diagnostics.finishingRegression?.regressionXgShiftAway ?? 0) * 0.3;
-  const propWMult = evoResult.diagnostics.weather.totalGoalsMultiplier;
-  const propAdjH = Math.max(0.18, Math.min(6, (propBaseH + propRegH) * propWMult));
-  const propAdjA = Math.max(0.15, Math.min(6, (propBaseA + propRegA) * propWMult));
-
-  let resolvedHistoryForProps: HistoricalMatchResult[] = options?.historicalResults ?? [];
-  if (!resolvedHistoryForProps.length && typeof window !== "undefined") {
-    try {
-      resolvedHistoryForProps = loadHistoricalResults(window.localStorage);
-    } catch {
-      resolvedHistoryForProps = [];
-    }
-  }
-
-  const propsForecast: MatchPropsForecast | null = buildMatchPropsForecast({
-    match,
-    historicalResults: resolvedHistoryForProps,
-    adjustedXg: { home: propAdjH, away: propAdjA },
-    lineups: options?.liveDetail?.lineups ?? context?.lineups ?? null,
-    liveDetail: options?.liveDetail ?? null,
-    scorerLeaders: context?.scorerLeaders ?? null,
-    standings: context?.standings
-      ? { homeRank: context.standings.homeRank, awayRank: context.standings.awayRank }
-      : null,
-    isDerby: evoResult.diagnostics.derby.isDerby,
-  });
 
   const autonomousPreVotes = buildAutonomousPreMatchAgents({
     match,
@@ -3114,18 +3267,18 @@ export function runMatchAgents(
       const wantHome = eqKey.includes("home") || eqKey.includes("dnb-home") || eqKey.includes("ah-home") || /^Casa\b/i.test(marketName);
       const wantAway = eqKey.includes("away") || eqKey.includes("dnb-away") || eqKey.includes("ah-away") || /^Fora\b/i.test(marketName);
       const specialistIdsByCat: Record<PreMatchMarketCategory, Set<string>> = {
-        "Resultado": new Set(["auto-multi-model-quorum", "auto-consensus-convergence-audit", "auto-agent-stats-family-router"]),
+        "Resultado": new Set(["auto-multi-model-quorum", "auto-consensus-convergence-audit", "auto-agent-stats-family-router", "auto-espn-total-line-ev"]),
         "Dupla hipótese": new Set(["auto-double-chance-draw-shield", "auto-double-chance-safety", "auto-loss-resistance-index"]),
-        "Handicap asiático": new Set(["handicap-dnb-specialist", "auto-handicap-spread-value", "auto-spread-implied-dominance", "auto-skellam-win-margin"]),
-        "Handicap europeu": new Set(["handicap-dnb-specialist", "auto-handicap-spread-value", "auto-blowout-margin"]),
-        "Total de golos": new Set(["goals-totals-master", "auto-multi-market-goals-bias", "auto-ou-implied-tempo", "auto-scoring-floor", "auto-dixon-coles-lowscore"]),
-        "Ambas marcam": new Set(["btts-clean-sheet", "auto-both-score-chaos-guard", "auto-home-clean-sheet-shield"]),
-        "Golos por equipa": new Set(["goals-totals-master", "auto-scoring-floor", "auto-attack-defense-mismatch"]),
-        "Baliza inviolada": new Set(["btts-clean-sheet", "auto-home-clean-sheet-shield", "auto-clean-sheet-l5-trend"]),
-        "Cantos": new Set(["auto-corners-setpiece-pace", "auto-corner-differential-pressure"]),
-        "Remates enquadrados": new Set(["auto-sot-finishing-volume", "xg-diff", "auto-attack-defense-mismatch"]),
-        "Cartões": new Set(["auto-cards-discipline-tension", "auto-card-referee-derby-multiplier"]),
-        "Jogador a marcar": new Set(["auto-goalscorer-xg-concentration", "auto-lineup-xg-recalc-delta", "auto-finishing-regression-guard", "availability"]),
+        "Handicap asiático": new Set(["handicap-dnb-specialist", "auto-handicap-spread-value", "auto-asian-ah-quarter-split", "auto-spread-implied-dominance", "auto-skellam-win-margin"]),
+        "Handicap europeu": new Set(["handicap-dnb-specialist", "auto-handicap-spread-value", "auto-european-handicap-ceiling", "auto-blowout-margin"]),
+        "Total de golos": new Set(["goals-totals-master", "auto-multi-market-goals-bias", "auto-ou-implied-tempo", "auto-espn-total-line-ev", "auto-scoring-floor", "auto-dixon-coles-lowscore"]),
+        "Ambas marcam": new Set(["btts-clean-sheet", "auto-btts-symmetry-profile", "auto-both-score-chaos-guard", "auto-home-clean-sheet-shield"]),
+        "Golos por equipa": new Set(["goals-totals-master", "auto-team-total-over15-edge", "auto-scoring-floor", "auto-attack-defense-mismatch"]),
+        "Baliza inviolada": new Set(["btts-clean-sheet", "auto-win-to-nil-specialist", "auto-home-clean-sheet-shield", "auto-clean-sheet-l5-trend"]),
+        "Cantos": new Set(["auto-corners-setpiece-pace", "auto-corner-differential-pressure", "auto-corners-line-over-under"]),
+        "Remates enquadrados": new Set(["auto-sot-finishing-volume", "auto-sot-efficiency-edge", "xg-diff", "auto-attack-defense-mismatch"]),
+        "Cartões": new Set(["auto-cards-discipline-tension", "auto-card-referee-derby-multiplier", "auto-cards-foul-aggression-pre"]),
+        "Jogador a marcar": new Set(["auto-goalscorer-xg-concentration", "auto-scorer-anytime-value", "auto-lineup-xg-recalc-delta", "auto-finishing-regression-guard", "availability"]),
       };
       const catSpecSet = specialistIdsByCat[category] ?? new Set<string>();
       const aligned = executed.filter((v) => {
@@ -4921,12 +5074,14 @@ export function runLiveMatchAgents(
       const wantHome = eqKey.includes("-1") || eqKey.includes("home") || eqKey.includes("h1") || /^Casa\b/i.test(marketName);
       const wantAway = eqKey.includes("-2") || eqKey.includes("away") || eqKey.includes("a1") || /^Fora\b/i.test(marketName);
       const liveSpecByCat: Partial<Record<LiveMarketCategory, Set<string>>> = {
-        "Cantos": new Set(["auto-live-corners-velocity", "live-setpiece-corners", "auto-live-box-pressure", "auto-live-danger-ratio"]),
+        "Total de golos": new Set(["live-goals-window", "auto-live-over-remaining", "auto-live-over15-rem-pace", "auto-live-btts-remaining-window"]),
+        "Ambas marcam": new Set(["live-btts-cleansheet", "auto-live-btts-remaining-window", "auto-live-clean-sheet-hold"]),
+        "Cantos": new Set(["auto-live-corners-velocity", "auto-live-corners-race-advantage", "live-setpiece-corners", "auto-live-box-pressure", "auto-live-danger-ratio"]),
         "Remates enquadrados": new Set(["auto-live-sot-conversion-gap", "auto-live-sot-precision", "auto-live-shot-volume"]),
-        "Cartões": new Set(["auto-live-cards-escalation", "auto-live-discipline-card-trap", "auto-live-foul-aggression", "auto-live-disciplinary-suspension-risk"]),
+        "Cartões": new Set(["auto-live-cards-escalation", "auto-live-cards-over-threshold", "auto-live-discipline-card-trap", "auto-live-foul-aggression", "auto-live-disciplinary-suspension-risk"]),
         "Jogador a marcar": new Set(["auto-live-scorer-threat-active", "auto-live-goalscorer-on-pitch", "auto-live-sub-offensive-delta"]),
-        "Handicap europeu": new Set(["auto-live-handicap-margin-hold", "auto-live-cushion-lock", "auto-live-projected-margin"]),
-        "Dupla hipótese": new Set(["auto-live-draw-decay-clock", "auto-live-clean-sheet-hold", "auto-live-cushion-lock"]),
+        "Handicap europeu": new Set(["auto-live-handicap-margin-hold", "auto-live-asian-handicap-cover", "auto-live-cushion-lock", "auto-live-projected-margin"]),
+        "Dupla hipótese": new Set(["auto-live-draw-decay-clock", "auto-live-clean-sheet-hold", "auto-live-asian-handicap-cover", "auto-live-cushion-lock"]),
       };
       const catSet = liveSpecByCat[category];
       const aligned = executed.filter((v) => {

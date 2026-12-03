@@ -130,24 +130,42 @@ test("finds past pending dates and settles matching finished multi-sport events 
   assert.equal(batchResult.records[0].result, "home");
 });
 
-test("captures all 58 multi-sport agent votes in forecast snapshot without 32-vote truncation", () => {
-  const votes58 = Array.from({ length: 58 }, (_, i) => ({
+test("captures all 70 multi-sport agent votes (and up to 120) in forecast snapshot without truncation", () => {
+  const votes70 = Array.from({ length: 70 }, (_, i) => ({
     id: `agent-${i + 1}`,
     family: `Familia ${(i % 6) + 1}`,
     vote: (i % 4 === 0 ? "away" : "home") as "home" | "away",
     confidence: 0.65,
   }));
   const snapshot = createMultiSportForecastSnapshot({
-    id: "snapshot-58",
+    id: "snapshot-70",
     event,
-    modelVersion: "log5-pyth-58agents-v3",
+    modelVersion: "log5-pyth-70agents-v4",
     probabilityHome: 0.64,
     probabilityAway: 0.36,
     forecastAt: "2026-12-10T18:00:00.000Z",
-    agentVotesSummary: votes58,
+    agentVotesSummary: votes70,
   });
   assert.ok(snapshot);
-  assert.equal(snapshot.agentVotesSummary?.length, 58);
+  assert.equal(snapshot.agentVotesSummary?.length, 70);
+
+  const votes100 = Array.from({ length: 100 }, (_, i) => ({
+    id: `agent-extra-${i + 1}`,
+    family: `Familia ${(i % 6) + 1}`,
+    vote: (i % 3 === 0 ? "away" : "home") as "home" | "away",
+    confidence: 0.64,
+  }));
+  const snapshot100 = createMultiSportForecastSnapshot({
+    id: "snapshot-100",
+    event,
+    modelVersion: "log5-pyth-70agents-v4",
+    probabilityHome: 0.64,
+    probabilityAway: 0.36,
+    forecastAt: "2026-12-10T18:00:00.000Z",
+    agentVotesSummary: votes100,
+  });
+  assert.ok(snapshot100);
+  assert.equal(snapshot100.agentVotesSummary?.length, 100);
 });
 
 

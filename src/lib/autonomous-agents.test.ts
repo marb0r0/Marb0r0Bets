@@ -6,7 +6,7 @@ import {
 } from "./autonomous-agents.ts";
 import { RUNTIME_AGENT_REGISTRY, auditRuntimeAgents } from "./agents.ts";
 import { runLiveMatchAgents, runMatchAgents, type MatchAgentContext } from "./agent-engine.ts";
-import { computeMarketConsensus, type MatchDetail, type MatchView } from "./football.ts";
+import { calculateMarketProbabilities, computeMarketConsensus, scoreMatrix, type MatchDetail, type MatchView } from "./football.ts";
 
 const makeMatch = (over: Partial<MatchView> = {}): MatchView => {
   const m: MatchView = {
@@ -47,16 +47,16 @@ const makeMatch = (over: Partial<MatchView> = {}): MatchView => {
   return { ...m, consensus: over.consensus ?? computeMarketConsensus(m) };
 };
 
-test("autonomous specialists add 144 unique conditional runtime agents with 1:1 registry parity", () => {
-  assert.ok(AUTONOMOUS_RUNTIME_SPECS.length >= 140);
-  assert.equal(AUTONOMOUS_RUNTIME_SPECS.length, 144);
+test("autonomous specialists add 158 unique conditional runtime agents with 1:1 registry parity", () => {
+  assert.ok(AUTONOMOUS_RUNTIME_SPECS.length >= 158);
+  assert.equal(AUTONOMOUS_RUNTIME_SPECS.length, 158);
   const preCount = AUTONOMOUS_RUNTIME_SPECS.filter((s) => s.phase === "pregame").length;
   const liveCount = AUTONOMOUS_RUNTIME_SPECS.filter((s) => s.phase === "live").length;
-  assert.equal(preCount, 90);
-  assert.equal(liveCount, 54);
+  assert.equal(preCount, 100);
+  assert.equal(liveCount, 58);
 
   const audit = auditRuntimeAgents();
-  assert.equal(audit.total, 181);
+  assert.equal(audit.total, 195);
   assert.deepEqual(audit.duplicateIds, []);
   assert.equal(audit.conditionalExecution, true);
 
@@ -69,7 +69,7 @@ test("autonomous specialists add 144 unique conditional runtime agents with 1:1 
 test("autonomous pre-match agents stay waiting without fabricated context and execute cleanly with real ESPN context", () => {
   const match = makeMatch();
   const bareReport = runMatchAgents(match, null);
-  assert.equal(bareReport.agentConsensus.totalAgents, 115);
+  assert.equal(bareReport.agentConsensus.totalAgents, 125);
 
   const standingsVoteBare = bareReport.agentConsensus.votes.find((v) => v.id === "auto-ppg-pace-gap");
   const lineupVoteBare = bareReport.agentConsensus.votes.find((v) => v.id === "auto-formation-tempo-bias");
@@ -149,8 +149,8 @@ test("autonomous pre-match agents stay waiting without fabricated context and ex
   };
 
   const richReport = runMatchAgents(match, fullContext);
-  assert.equal(richReport.agentConsensus.totalAgents, 115);
-  assert.ok(richReport.agentConsensus.executedAgents >= 82);
+  assert.equal(richReport.agentConsensus.totalAgents, 125);
+  assert.ok(richReport.agentConsensus.executedAgents >= 88);
   assert.equal(richReport.agentConsensus.topOutcome, "1");
   assert.ok(richReport.agentConsensus.meetsThreshold75);
   assert.ok(richReport.probabilities);
@@ -177,7 +177,7 @@ test("autonomous pre-match agents stay waiting without fabricated context and ex
   assert.ok(richReport.precisionMeta && richReport.precisionMeta.agreeingFamilies >= 5);
 });
 
-test("autonomous live agents run conditionally across 66 votes and obey VAR freeze abstention", () => {
+test("autonomous live agents run conditionally across 70 votes and obey VAR freeze abstention", () => {
   const liveMatch = makeMatch({
     id: "auto-live-1",
     phase: "in",
@@ -219,9 +219,9 @@ test("autonomous live agents run conditionally across 66 votes and obey VAR free
   };
 
   const liveReport = runLiveMatchAgents(liveMatch, detail);
-  assert.equal(liveReport.totalAgents, 66);
-  assert.equal(liveReport.votes.length, 66);
-  assert.ok(liveReport.executedAgents >= 50);
+  assert.equal(liveReport.totalAgents, 70);
+  assert.equal(liveReport.votes.length, 70);
+  assert.ok(liveReport.executedAgents >= 54);
   assert.equal(liveReport.consensus.topOutcome, "1");
   assert.ok(liveReport.forecast);
   const s = liveReport.forecast.probabilities.home + liveReport.forecast.probabilities.draw + liveReport.forecast.probabilities.away;
@@ -252,7 +252,10 @@ test("autonomous live agents run conditionally across 66 votes and obey VAR free
 
 test("16 new multi-market & agent-stats specialists stay waiting without props/learning telemetry and execute cleanly when present", async () => {
   const { emptyAgentLearningState } = await import("./agent-learning.ts");
-  const match = makeMatch({ id: "auto-multi-1" });
+  const match = makeMatch({
+    id: "auto-multi-1",
+    markets: calculateMarketProbabilities(scoreMatrix(2.1, 0.7)),
+  });
   const barePre = runMatchAgents(match, null);
   for (const id of [
     "auto-corners-setpiece-pace",
@@ -261,6 +264,11 @@ test("16 new multi-market & agent-stats specialists stay waiting without props/l
     "auto-goalscorer-xg-concentration",
     "auto-agent-stats-family-router",
     "auto-specialist-brier-selector",
+    "auto-corners-line-over-under",
+    "auto-sot-efficiency-edge",
+    "auto-cards-foul-aggression-pre",
+    "auto-scorer-anytime-value",
+    "auto-espn-total-line-ev",
   ]) {
     const v = barePre.agentConsensus.votes.find((item) => item.id === id);
     assert.equal(v?.status, "waiting", `${id} must wait when telemetry is absent`);
@@ -403,6 +411,16 @@ test("16 new multi-market & agent-stats specialists stay waiting without props/l
     "auto-goalscorer-xg-concentration",
     "auto-agent-stats-family-router",
     "auto-specialist-brier-selector",
+    "auto-asian-ah-quarter-split",
+    "auto-european-handicap-ceiling",
+    "auto-team-total-over15-edge",
+    "auto-win-to-nil-specialist",
+    "auto-btts-symmetry-profile",
+    "auto-espn-total-line-ev",
+    "auto-corners-line-over-under",
+    "auto-sot-efficiency-edge",
+    "auto-cards-foul-aggression-pre",
+    "auto-scorer-anytime-value",
   ]) {
     const v = richPre.agentConsensus.votes.find((item) => item.id === id);
     assert.equal(v?.status, "executed", `${id} should execute with real props & learning telemetry`);
@@ -457,6 +475,10 @@ test("16 new multi-market & agent-stats specialists stay waiting without props/l
     "auto-live-cards-escalation",
     "auto-live-scorer-threat-active",
     "auto-live-agent-stats-gate",
+    "auto-live-btts-remaining-window",
+    "auto-live-asian-handicap-cover",
+    "auto-live-corners-race-advantage",
+    "auto-live-cards-over-threshold",
   ]) {
     const v = richLive.votes.find((item) => item.id === id);
     assert.equal(v?.status, "executed", `${id} should execute in live report with props & agent stats`);

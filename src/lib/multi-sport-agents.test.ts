@@ -14,16 +14,16 @@ import { applySportQualityGate } from "./multi-sport-gates.ts";
 import { computeMultiSportConfidenceBuckets } from "./multi-sport-calibration.ts";
 import { createMultiSportForecastSnapshot } from "./multi-sport-ledger.ts";
 
-test("MULTI_SPORT_AGENT_SPECS registers 58 autonomous agents (6 core + 52 specialized) across 6 families", () => {
-  assert.equal(MULTI_SPORT_AGENT_SPECS.length, 58);
+test("MULTI_SPORT_AGENT_SPECS registers 70 autonomous agents (6 core + 64 specialized) across 6 families", () => {
+  assert.equal(MULTI_SPORT_AGENT_SPECS.length, 70);
   const core = MULTI_SPORT_AGENT_SPECS.filter((a) => a.kind === "core");
   const specialized = MULTI_SPORT_AGENT_SPECS.filter((a) => a.kind === "specialized");
   assert.equal(core.length, 6);
-  assert.equal(specialized.length, 52);
+  assert.equal(specialized.length, 64);
   const families = new Set(MULTI_SPORT_AGENT_SPECS.map((a) => a.family));
   assert.equal(families.size, 6);
   const ids = new Set(MULTI_SPORT_AGENT_SPECS.map((a) => a.id));
-  assert.equal(ids.size, 58);
+  assert.equal(ids.size, 70);
 });
 
 test("computes sport-calibrated Pythagorean expectations", () => {
@@ -148,7 +148,7 @@ test("applies expanded sport quality gates for hockey, nfl, mlb, and mma", () =>
   assert.ok(nflWithCautions.cautions.length >= 3);
 });
 
-test("analyzes ESPN boxscore telemetry and populates 58-agent fullCouncil with Grand Slam BO5 Markov", () => {
+test("analyzes ESPN boxscore telemetry and populates 70-agent fullCouncil with Grand Slam BO5 Markov", () => {
   const tele = analyzeMultiSportTelemetry({
     status: "available",
     eventId: "nhl-t1",
@@ -181,8 +181,12 @@ test("analyzes ESPN boxscore telemetry and populates 58-agent fullCouncil with G
   });
   assert.ok(gsAnalysis);
   assert.equal(gsAnalysis.agentCouncil?.length, 6);
-  assert.equal(gsAnalysis.specializedCouncil?.length, 52);
-  assert.equal(gsAnalysis.fullCouncil?.length, 58);
+  assert.equal(gsAnalysis.specializedCouncil?.length, 64);
+  assert.equal(gsAnalysis.fullCouncil?.length, 70);
+  // Pre-match live & spread agents remain waiting when spread/live inputs are absent
+  assert.equal(gsAnalysis.specializedCouncil?.find((a) => a.id === "ms-live-totals-pace-projection")?.status, "waiting");
+  assert.equal(gsAnalysis.specializedCouncil?.find((a) => a.id === "ms-underdog-plus-spread-shield")?.status, "waiting");
+  assert.equal(gsAnalysis.specializedCouncil?.find((a) => a.id === "ms-home-away-split-pressure")?.status, "executed");
   assert.ok(gsAnalysis.markovSets && gsAnalysis.markovSets.expectedSets > 3.2);
   assert.ok(gsAnalysis.reliabilityBreakdown && ["A+", "A", "B", "C"].includes(gsAnalysis.reliabilityBreakdown.grade));
   assert.equal(gsAnalysis.validationStatus, "unvalidated");
@@ -293,5 +297,8 @@ test("multi-sport agents avoid home underdog bias, audit-agent double counting, 
   assert.equal(blowoutNba.specializedCouncil.find((a) => a.id === "ms-live-boxscore-edge")?.vote, "neutro");
   assert.equal(blowoutNba.specializedCouncil.find((a) => a.id === "ms-boxscore-shooting-efficiency")?.vote, "neutro");
   assert.equal(blowoutNba.specializedCouncil.find((a) => a.id === "ms-live-comeback-trap-guard")?.vote, "away");
+  assert.equal(blowoutNba.specializedCouncil.find((a) => a.id === "ms-quarter-period-consistency")?.status, "executed");
+  assert.equal(blowoutNba.specializedCouncil.find((a) => a.id === "ms-live-totals-pace-projection")?.status, "executed");
+  assert.notEqual(blowoutNba.specializedCouncil.find((a) => a.id === "ms-live-totals-pace-projection")?.vote, "home");
 });
 

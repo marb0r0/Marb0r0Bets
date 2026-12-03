@@ -86,6 +86,56 @@ function SlipOddInput({
   );
 }
 
+function SlipStakeInput({
+  id,
+  value,
+  onCommit,
+}: {
+  id: string;
+  value: number;
+  onCommit: (nextStake: number) => void;
+}) {
+  const [draft, setDraft] = useState(() => (value > 0 ? String(value) : ""));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(value > 0 ? String(value) : "");
+    }
+  }, [value, focused]);
+
+  return (
+    <input
+      id={id}
+      type="text"
+      inputMode="decimal"
+      className="mono-num"
+      value={draft}
+      placeholder="10.00"
+      onFocus={() => setFocused(true)}
+      onChange={(e) => {
+        const val = e.target.value;
+        setDraft(val);
+        const parsed = Number(val.replace(",", "."));
+        if (Number.isFinite(parsed) && parsed > 0 && parsed <= 10000) {
+          onCommit(Number(parsed.toFixed(2)));
+        }
+      }}
+      onBlur={() => {
+        setFocused(false);
+        const parsed = Number(draft.replace(",", "."));
+        if (Number.isFinite(parsed) && parsed > 0 && parsed <= 10000) {
+          const clean = Number(parsed.toFixed(2));
+          onCommit(clean);
+          setDraft(String(clean));
+        } else {
+          setDraft(value > 0 ? String(value) : "");
+        }
+      }}
+    />
+  );
+}
+
 function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
   const [stateTick, setStateTick] = useState(0);
 
@@ -309,8 +359,7 @@ export function BetSlipPanel({
         const ta = document.createElement("textarea");
         ta.value = text;
         ta.setAttribute("readonly", "");
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
+        ta.className = "sr-only-copy";
         document.body.appendChild(ta);
         ta.select();
         ok = document.execCommand("copy");
@@ -397,16 +446,12 @@ export function BetSlipPanel({
           <div className="slip-calc-grid">
             <div className="field-col">
               <label htmlFor="slip-stake">Stake (€)</label>
-              <input
+              <SlipStakeInput
                 id="slip-stake"
-                type="number"
-                min="0.01"
-                max="10000"
-                step="0.5"
                 value={stake}
-                onChange={(e) => {
+                onCommit={(nextStake) => {
                   setFeedback(null);
-                  setStake(Math.max(0, Number(e.target.value)));
+                  setStake(nextStake);
                 }}
               />
             </div>
@@ -749,16 +794,12 @@ export function BetSlipDrawer({
                   </button>
                 )}
               </div>
-              <input
+              <SlipStakeInput
                 id="drawer-stake"
-                type="number"
-                min="0.01"
-                max="10000"
-                step="0.5"
                 value={stake}
-                onChange={(e) => {
+                onCommit={(nextStake) => {
                   setFeedback(null);
-                  setStake(Math.max(0, Number(e.target.value)));
+                  setStake(nextStake);
                 }}
               />
             </div>

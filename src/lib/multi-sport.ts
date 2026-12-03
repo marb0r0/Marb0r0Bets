@@ -1,5 +1,6 @@
 import { tennisMarkovMatchWin } from "./evolution-agents.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
+import { fetchCachedEspnJson, resetSharedEspnCacheForTests } from "./espn-cache.ts";
 import {
   isMultiSportRecommendationEligible,
   type MultiSportCalibrationAdjustment,
@@ -376,15 +377,32 @@ type Payload = { events?: RawEvent[] };
 type ProviderResult = { events: MultiSportEvent[]; ok: boolean; name: string };
 
 const cache = new Map<string, { expires: number; board: MultiSportBoard }>();
+const boardInflight = new Map<string, Promise<MultiSportBoard>>();
+const lastGoodMultiSport = new Map<string, { savedAt: number; board: MultiSportBoard }>();
+const MS_SNAPSHOT_PREFIX = "marb0ro-bets:ms-board:v1:";
 const standingsCache = new Map<
   string,
   { expires: number; value: MultiSportStandings }
 >();
+const standingsInflight = new Map<string, Promise<MultiSportStandings>>();
 const summaryCache = new Map<
   string,
   { expires: number; value: MultiSportEventSummary }
 >();
+const summaryInflight = new Map<string, Promise<MultiSportEventSummary>>();
 const missingKeyNegativeCache = new Map<string, number>();
+
+export function resetMultiSportCacheForTests(): void {
+  cache.clear();
+  boardInflight.clear();
+  lastGoodMultiSport.clear();
+  standingsCache.clear();
+  standingsInflight.clear();
+  summaryCache.clear();
+  summaryInflight.clear();
+  missingKeyNegativeCache.clear();
+  resetSharedEspnCacheForTests();
+}
 
 const SPORT_LABELS_PT: Record<OtherSport, string> = {
   basketball: "Basquetebol",
@@ -2264,20 +2282,51 @@ export function normalizeCs2Upcoming(input: unknown): MultiSportEvent[] {
 
 async function fetchCompetition(
   config: EspnCompetitionConfig,
-  date: string
+  date: string,
+  force = false
 ): Promise<ProviderResult> {
+  const yyyymmdd = date.replace(/-/g, "");
+  const directUrl =
+    "https://site.api.espn.com/apis/site/v2/sports/" +
+    config.espnSport +
+    "/" +
+    config.slug +
+    "/scoreboard?dates=" +
+    yyyymmdd;
+  const proxyPath =
+    "/api/espn/multi-sport/scoreboard?espnSport=" +
+    encodeURIComponent(config.espnSport) +
+    "&slug=" +
+    encodeURIComponent(config.slug) +
+    "&date=" +
+    encodeURIComponent(yyyymmdd);
   try {
-    const response = await fetch(
-      "https://site.api.espn.com/apis/site/v2/sports/" +
-        config.espnSport +
-        "/" +
-        config.slug +
-        "/scoreboard?dates=" +
-        date.replace(/-/g, ""),
-      { headers: { accept: "application/json" }, signal: timeoutSignal(7500) }
-    );
-    if (!response.ok) return { events: [], ok: false, name: config.name };
-    const payload = (await response.json()) as Payload;
+    const payload = await fetchCachedEspnJson<Payload>({
+      cacheKey: `ms:scoreboard:${config.espnSport}:${config.slug}:${yyyymmdd}`,
+      ttlMs: 90_000,
+      staleTtlMs: 12 * 60 * 60_000,
+      persist: false,
+      proxyPath,
+      directUrl,
+      timeoutMs: 8000,
+      force,
+      dynamicTtl: (raw) => {
+        const rawEvents = raw.events ?? [];
+        const hasLive = rawEvents.some((ev) => {
+          const st = ev.status?.type?.state ?? ev.competitions?.[0]?.status?.type?.state;
+          return st === "in";
+        });
+        const allPost =
+          rawEvents.length > 0 &&
+          rawEvents.every((ev) => {
+            const st = ev.status?.type?.state ?? ev.competitions?.[0]?.status?.type?.state;
+            return st === "post";
+          });
+        if (allPost) return { ttlMs: 6 * 60 * 60_000, staleTtlMs: 24 * 60 * 60_000, persist: true };
+        if (hasLive) return { ttlMs: 30_000, staleTtlMs: 5 * 60_000, persist: false };
+        return { ttlMs: 90_000, staleTtlMs: 12 * 60 * 60_000, persist: false };
+      },
+    });
     return {
       events: (payload.events ?? [])
         .map((event) => mapEvent(event, config))
@@ -2285,8 +2334,54 @@ async function fetchCompetition(
       ok: true,
       name: config.name,
     };
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (/estado (400|404)\b/.test(msg)) {
+      return { events: [], ok: true, name: config.name };
+    }
     return { events: [], ok: false, name: config.name };
+  }
+}
+
+function persistMultiSportSnapshot(cacheKey: string, board: MultiSportBoard) {
+  if (!board.events.length) return;
+  const savedAt = Date.now();
+  lastGoodMultiSport.set(cacheKey, { savedAt, board });
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      MS_SNAPSHOT_PREFIX + cacheKey,
+      JSON.stringify({ savedAt, board })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readMultiSportSnapshot(cacheKey: string, maxAgeMs = 12 * 60 * 60_000): MultiSportBoard | null {
+  const mem = lastGoodMultiSport.get(cacheKey);
+  if (mem && mem.board.events.length > 0 && Date.now() - mem.savedAt <= maxAgeMs) {
+    return mem.board;
+  }
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(MS_SNAPSHOT_PREFIX + cacheKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: number; board?: MultiSportBoard };
+    if (
+      !parsed ||
+      typeof parsed.savedAt !== "number" ||
+      !parsed.board ||
+      !Array.isArray(parsed.board.events) ||
+      parsed.board.events.length === 0 ||
+      Date.now() - parsed.savedAt > maxAgeMs
+    ) {
+      return null;
+    }
+    lastGoodMultiSport.set(cacheKey, { savedAt: parsed.savedAt, board: parsed.board });
+    return parsed.board;
+  } catch {
+    return null;
   }
 }
 
@@ -2336,54 +2431,82 @@ export async function loadMultiSportBoard(
   const hit = cache.get(cacheKey);
   if (!force && hit && hit.expires > Date.now()) return hit.board;
 
-  const espnList = expanded
-    ? [...CORE_COMPETITIONS, ...EXPANDED_COMPETITIONS]
-    : CORE_COMPETITIONS;
+  const pending = boardInflight.get(cacheKey);
+  if (pending && !force) return pending;
 
-  const results = await Promise.all([
-    ...espnList.map((config) => fetchCompetition(config, date)),
-    fetchProvider(
-      "/api/multi-sport?sport=handball&date=" + date,
-      "Andebol · chave gratuita"
-    ),
-    fetchProvider(
-      "/api/multi-sport?sport=futsal&date=" + date,
-      "Futsal · chave gratuita"
-    ),
-    fetchProvider(
-      "/api/multi-sport-live",
-      "Resultados em direto · chave gratuita"
-    ),
-    fetchProvider("/api/cs2", "CS2 · chave gratuita"),
-  ]);
+  const task = (async (): Promise<MultiSportBoard> => {
+    const espnList = expanded
+      ? [...CORE_COMPETITIONS, ...EXPANDED_COMPETITIONS]
+      : CORE_COMPETITIONS;
 
-  const byId = new Map<string, MultiSportEvent>();
-  for (const result of results) {
-    for (const event of result.events) byId.set(event.id, event);
-  }
-  const events = [...byId.values()].sort((a, b) => {
-    const rank = (p: MultiSportEvent["phase"]) =>
-      p === "in" ? 0 : p === "pre" ? 1 : 2;
-    return rank(a.phase) - rank(b.phase) || a.start.localeCompare(b.start);
+    const results = await Promise.all([
+      ...espnList.map((config) => fetchCompetition(config, date, force)),
+      fetchProvider(
+        "/api/multi-sport?sport=handball&date=" + date,
+        "Andebol · chave gratuita"
+      ),
+      fetchProvider(
+        "/api/multi-sport?sport=futsal&date=" + date,
+        "Futsal · chave gratuita"
+      ),
+      fetchProvider(
+        "/api/multi-sport-live",
+        "Resultados em direto · chave gratuita"
+      ),
+      fetchProvider("/api/cs2", "CS2 · chave gratuita"),
+    ]);
+
+    const byId = new Map<string, MultiSportEvent>();
+    for (const result of results) {
+      for (const event of result.events) byId.set(event.id, event);
+    }
+    const events = [...byId.values()].sort((a, b) => {
+      const rank = (p: MultiSportEvent["phase"]) =>
+        p === "in" ? 0 : p === "pre" ? 1 : 2;
+      return rank(a.phase) - rank(b.phase) || a.start.localeCompare(b.start);
+    });
+    const failedCompetitions = results.filter((x) => !x.ok).map((x) => x.name);
+    const status: MultiSportBoard["status"] =
+      failedCompetitions.length === results.length
+        ? "unavailable"
+        : failedCompetitions.length
+          ? "partial"
+          : events.length
+            ? "available"
+            : "empty";
+    const board: MultiSportBoard = {
+      events,
+      failedCompetitions,
+      status,
+      generatedAt: new Date().toISOString(),
+    };
+
+    if (events.length > 0) {
+      persistMultiSportSnapshot(cacheKey, board);
+      const ttl = events.some((e) => e.phase === "in") ? 30_000 : 90_000;
+      cache.set(cacheKey, { expires: Date.now() + ttl, board });
+      return board;
+    }
+
+    if (status === "empty") {
+      cache.set(cacheKey, { expires: Date.now() + 90_000, board });
+      return board;
+    }
+
+    // Upstream failed: never overwrite healthy cache with empty; preserve last real board for this date
+    const fallback = hit?.board.events.length
+      ? hit.board
+      : readMultiSportSnapshot(cacheKey);
+    if (fallback && fallback.events.length > 0) {
+      return { ...fallback, status: "partial" };
+    }
+    return board;
+  })().finally(() => {
+    boardInflight.delete(cacheKey);
   });
-  const failedCompetitions = results.filter((x) => !x.ok).map((x) => x.name);
-  const status: MultiSportBoard["status"] =
-    failedCompetitions.length === results.length
-      ? "unavailable"
-      : failedCompetitions.length
-        ? "partial"
-        : events.length
-          ? "available"
-          : "empty";
-  const board = {
-    events,
-    failedCompetitions,
-    status,
-    generatedAt: new Date().toISOString(),
-  };
-  const ttl = events.some((e) => e.phase === "in") ? 20_000 : 60_000;
-  cache.set(cacheKey, { expires: Date.now() + ttl, board });
-  return board;
+
+  boardInflight.set(cacheKey, task);
+  return task;
 }
 
 export async function loadMultiSportEventsForDateStr(
@@ -2413,6 +2536,9 @@ export async function loadMultiSportStandings(
   const hit = standingsCache.get(key);
   if (hit && hit.expires > Date.now()) return hit.value;
 
+  const pending = standingsInflight.get(key);
+  if (pending) return pending;
+
   const leagueMeta = MULTI_SPORT_STANDINGS_LEAGUES.find(
     (l) => l.espnSport === espnSport && l.slug === slug
   );
@@ -2425,82 +2551,93 @@ export async function loadMultiSportStandings(
     status: "unavailable",
   };
 
-  try {
-    const response = await fetch(
-      `https://site.api.espn.com/apis/v2/sports/${espnSport}/${slug}/standings`,
-      { headers: { accept: "application/json" }, signal: timeoutSignal(7500) }
-    );
-    if (!response.ok) return fallback;
-    const raw = (await response.json()) as Record<string, any>;
-    const children: any[] = Array.isArray(raw.children)
-      ? raw.children
-      : raw.standings
-        ? [{ name: leagueMeta?.name ?? "Tabela", standings: raw.standings }]
-        : [];
+  const task = (async (): Promise<MultiSportStandings> => {
+    try {
+      const raw = await fetchCachedEspnJson<Record<string, any>>({
+        cacheKey: `ms:standings:${espnSport}:${slug}`,
+        ttlMs: 30 * 60_000,
+        staleTtlMs: 24 * 60 * 60_000,
+        persist: true,
+        proxyPath: `/api/espn/multi-sport/standings?espnSport=${encodeURIComponent(espnSport)}&slug=${encodeURIComponent(slug)}`,
+        directUrl: `https://site.api.espn.com/apis/v2/sports/${espnSport}/${slug}/standings`,
+        timeoutMs: 7500,
+      });
+      const children: any[] = Array.isArray(raw.children)
+        ? raw.children
+        : raw.standings
+          ? [{ name: leagueMeta?.name ?? "Tabela", standings: raw.standings }]
+          : [];
 
-    const groups: MultiSportStandingsGroup[] = children.map((group) => {
-      const entriesRaw: any[] = group?.standings?.entries ?? [];
-      const entries: MultiSportStandingEntry[] = entriesRaw.map((entry, idx) => {
-        const stats: any[] = Array.isArray(entry.stats) ? entry.stats : [];
-        const getVal = (names: string[]) => {
-          const item = stats.find(
-            (s) =>
-              names.includes(String(s.name ?? "")) ||
-              names.includes(String(s.shortDisplayName ?? ""))
-          );
-          return item?.displayValue !== undefined
-            ? String(item.displayValue)
-            : item?.value !== undefined
-              ? String(item.value)
-              : null;
-        };
-        const getNum = (names: string[]) => {
-          const s = getVal(names);
-          if (s === null) return null;
-          const n = Number(s.replace(/[^0-9.\-]/g, ""));
-          return Number.isFinite(n) ? n : null;
-        };
+      const groups: MultiSportStandingsGroup[] = children.map((group) => {
+        const entriesRaw: any[] = group?.standings?.entries ?? [];
+        const entries: MultiSportStandingEntry[] = entriesRaw.map((entry, idx) => {
+          const stats: any[] = Array.isArray(entry.stats) ? entry.stats : [];
+          const getVal = (names: string[]) => {
+            const item = stats.find(
+              (s) =>
+                names.includes(String(s.name ?? "")) ||
+                names.includes(String(s.shortDisplayName ?? ""))
+            );
+            return item?.displayValue !== undefined
+              ? String(item.displayValue)
+              : item?.value !== undefined
+                ? String(item.value)
+                : null;
+          };
+          const getNum = (names: string[]) => {
+            const s = getVal(names);
+            if (s === null) return null;
+            const n = Number(s.replace(/[^0-9.\-]/g, ""));
+            return Number.isFinite(n) ? n : null;
+          };
+          return {
+            rank: getNum(["playoffSeed", "rank"]) ?? idx + 1,
+            team: String(entry.team?.displayName ?? "Equipa"),
+            abbreviation: String(entry.team?.abbreviation ?? ""),
+            wins: getNum(["wins"]),
+            losses: getNum(["losses"]),
+            winPct: getNum(["winPercent", "leagueWinPercent"]),
+            avgFor: getVal(["avgPointsFor", "pointsFor"]),
+            avgAgainst: getVal(["avgPointsAgainst", "pointsAgainst"]),
+            differential: getVal(["differential", "pointDifferential"]),
+            streak: getVal(["streak"]),
+          };
+        });
+        entries.sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999));
         return {
-          rank: getNum(["playoffSeed", "rank"]) ?? idx + 1,
-          team: String(entry.team?.displayName ?? "Equipa"),
-          abbreviation: String(entry.team?.abbreviation ?? ""),
-          wins: getNum(["wins"]),
-          losses: getNum(["losses"]),
-          winPct: getNum(["winPercent", "leagueWinPercent"]),
-          avgFor: getVal(["avgPointsFor", "pointsFor"]),
-          avgAgainst: getVal(["avgPointsAgainst", "pointsAgainst"]),
-          differential: getVal(["differential", "pointDifferential"]),
-          streak: getVal(["streak"]),
+          name: String(group.name ?? group.shortName ?? "Classificação"),
+          entries,
         };
       });
-      entries.sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999));
-      return {
-        name: String(group.name ?? group.shortName ?? "Classificação"),
-        entries,
-      };
-    });
 
-    const value: MultiSportStandings = {
-      sport,
-      espnSport,
-      slug,
-      leagueName: leagueMeta?.name ?? slug.toUpperCase(),
-      groups: groups.filter((g) => g.entries.length > 0),
-      status: groups.some((g) => g.entries.length > 0)
-        ? "available"
-        : "unavailable",
-    };
-    standingsCache.set(key, { expires: Date.now() + 180_000, value });
-    return value;
-  } catch {
-    return fallback;
-  }
+      const value: MultiSportStandings = {
+        sport,
+        espnSport,
+        slug,
+        leagueName: leagueMeta?.name ?? slug.toUpperCase(),
+        groups: groups.filter((g) => g.entries.length > 0),
+        status: groups.some((g) => g.entries.length > 0)
+          ? "available"
+          : "unavailable",
+      };
+      standingsCache.set(key, { expires: Date.now() + 30 * 60_000, value });
+      return value;
+    } catch {
+      return hit?.value ?? fallback;
+    }
+  })().finally(() => {
+    standingsInflight.delete(key);
+  });
+
+  standingsInflight.set(key, task);
+  return task;
 }
 
 export async function loadMultiSportEventSummary(
   espnSport: string,
   slug: string,
-  eventId: string
+  eventId: string,
+  phaseHint: "pre" | "in" | "post" = "pre"
 ): Promise<MultiSportEventSummary> {
   const key = `${espnSport}:${slug}:${eventId}`;
   const hit = summaryCache.get(key);
@@ -2518,107 +2655,129 @@ export async function loadMultiSportEventSummary(
 
   if (!/^\d+$/.test(eventId)) return empty;
 
-  try {
-    const url = `https://site.api.espn.com/apis/site/v2/sports/${espnSport}/${slug}/summary?event=${encodeURIComponent(eventId)}`;
-    const response = await fetch(url, {
-      headers: { accept: "application/json" },
-      signal: timeoutSignal(7500),
-    });
-    if (!response.ok) return empty;
-    const raw = (await response.json()) as Record<string, any>;
+  const pending = summaryInflight.get(key);
+  if (pending) return pending;
 
-    const boxTeams: any[] = Array.isArray(raw.boxscore?.teams)
-      ? raw.boxscore.teams
-      : [];
-    const teamStats: Array<{ name: string; home: string; away: string }> = [];
-    if (boxTeams.length >= 2) {
-      const home =
-        boxTeams.find((t) => t.homeAway === "home") ?? boxTeams[0];
-      const away =
-        boxTeams.find((t) => t.homeAway === "away") ?? boxTeams[1];
-      const mapStats = (t: any) => {
-        const m = new Map<string, { label: string; value: string }>();
-        for (const s of t?.statistics ?? []) {
-          const k = String(s.name ?? s.label ?? "");
-          const val = s.displayValue ?? s.value;
-          if (k && val !== undefined && val !== null) {
-            m.set(k, {
-              label: translateMultiSportStatName(String(s.label ?? s.displayName ?? k)),
-              value: String(val),
+  const task = (async (): Promise<MultiSportEventSummary> => {
+    try {
+      const defaultTtl = phaseHint === "post" ? 24 * 60 * 60_000 : phaseHint === "in" ? 30_000 : 180_000;
+      const defaultStale = phaseHint === "post" ? 72 * 60 * 60_000 : phaseHint === "in" ? 180_000 : 6 * 60 * 60_000;
+      const raw = await fetchCachedEspnJson<Record<string, any>>({
+        cacheKey: `ms:summary:${espnSport}:${slug}:${eventId}`,
+        ttlMs: defaultTtl,
+        staleTtlMs: defaultStale,
+        persist: phaseHint === "post",
+        proxyPath: `/api/espn/multi-sport/summary?espnSport=${encodeURIComponent(espnSport)}&slug=${encodeURIComponent(slug)}&eventId=${encodeURIComponent(eventId)}&phase=${encodeURIComponent(phaseHint)}`,
+        directUrl: `https://site.api.espn.com/apis/site/v2/sports/${espnSport}/${slug}/summary?event=${encodeURIComponent(eventId)}`,
+        timeoutMs: 7500,
+        dynamicTtl: (payload) => {
+          const st = payload.header?.competitions?.[0]?.status?.type?.state;
+          if (st === "post") return { ttlMs: 24 * 60 * 60_000, staleTtlMs: 72 * 60 * 60_000, persist: true };
+          if (st === "in") return { ttlMs: 30_000, staleTtlMs: 180_000, persist: false };
+          return { ttlMs: 180_000, staleTtlMs: 6 * 60 * 60_000, persist: false };
+        },
+      });
+
+      const boxTeams: any[] = Array.isArray(raw.boxscore?.teams)
+        ? raw.boxscore.teams
+        : [];
+      const teamStats: Array<{ name: string; home: string; away: string }> = [];
+      if (boxTeams.length >= 2) {
+        const home =
+          boxTeams.find((t) => t.homeAway === "home") ?? boxTeams[0];
+        const away =
+          boxTeams.find((t) => t.homeAway === "away") ?? boxTeams[1];
+        const mapStats = (t: any) => {
+          const m = new Map<string, { label: string; value: string }>();
+          for (const s of t?.statistics ?? []) {
+            const k = String(s.name ?? s.label ?? "");
+            const val = s.displayValue ?? s.value;
+            if (k && val !== undefined && val !== null) {
+              m.set(k, {
+                label: translateMultiSportStatName(String(s.label ?? s.displayName ?? k)),
+                value: String(val),
+              });
+            }
+          }
+          return m;
+        };
+        const hs = mapStats(home);
+        const as = mapStats(away);
+        for (const [k, hItem] of hs) {
+          const aItem = as.get(k);
+          if (aItem) {
+            teamStats.push({
+              name: hItem.label,
+              home: hItem.value,
+              away: aItem.value,
             });
           }
         }
-        return m;
-      };
-      const hs = mapStats(home);
-      const as = mapStats(away);
-      for (const [k, hItem] of hs) {
-        const aItem = as.get(k);
-        if (aItem) {
-          teamStats.push({
-            name: hItem.label,
-            home: hItem.value,
-            away: aItem.value,
-          });
-        }
       }
-    }
 
-    const injuries: MultiSportEventSummary["injuries"] = (
-      Array.isArray(raw.injuries) ? raw.injuries : []
-    )
-      .map((team: any) => ({
-        team: String(team.team?.displayName ?? "Equipa"),
-        items: (team.injuries ?? []).slice(0, 6).map((i: any) => ({
-          player: String(i.athlete?.displayName ?? "Jogador"),
-          status: translateInjuryStatus(String(i.status ?? "Em dúvida")),
-        })),
-      }))
-      .filter((g) => g.items.length > 0);
+      const injuries: MultiSportEventSummary["injuries"] = (
+        Array.isArray(raw.injuries) ? raw.injuries : []
+      )
+        .map((team: any) => ({
+          team: String(team.team?.displayName ?? "Equipa"),
+          items: (team.injuries ?? []).slice(0, 6).map((i: any) => ({
+            player: String(i.athlete?.displayName ?? "Jogador"),
+            status: translateInjuryStatus(String(i.status ?? "Em dúvida")),
+          })),
+        }))
+        .filter((g) => g.items.length > 0);
 
-    const pick = raw.pickcenter?.[0];
-    const lineMovement: MultiSportEventSummary["lineMovement"] = pick
-      ? {
-          provider: pick.provider?.name ?? null,
-          spreadOpen: pick.pointSpread?.home?.open?.line ?? null,
-          spreadClose: pick.pointSpread?.home?.close?.line ?? null,
-          totalOpen: pick.total?.over?.open?.line ?? null,
-          totalClose: pick.total?.over?.close?.line ?? null,
-          mlHomeOpen: pick.moneyline?.home?.open?.odds ?? null,
-          mlHomeClose: pick.moneyline?.home?.close?.odds ?? null,
-          mlAwayOpen: pick.moneyline?.away?.open?.odds ?? null,
-          mlAwayClose: pick.moneyline?.away?.close?.odds ?? null,
-        }
-      : null;
-
-    const predHome = Number(raw.predictor?.homeTeam?.gameProjection);
-    const predAway = Number(raw.predictor?.awayTeam?.gameProjection);
-    const predictor =
-      Number.isFinite(predHome) && Number.isFinite(predAway)
-        ? { homePct: predHome, awayPct: predAway }
+      const pick = raw.pickcenter?.[0];
+      const lineMovement: MultiSportEventSummary["lineMovement"] = pick
+        ? {
+            provider: pick.provider?.name ?? null,
+            spreadOpen: pick.pointSpread?.home?.open?.line ?? null,
+            spreadClose: pick.pointSpread?.home?.close?.line ?? null,
+            totalOpen: pick.total?.over?.open?.line ?? null,
+            totalClose: pick.total?.over?.close?.line ?? null,
+            mlHomeOpen: pick.moneyline?.home?.open?.odds ?? null,
+            mlHomeClose: pick.moneyline?.home?.close?.odds ?? null,
+            mlAwayOpen: pick.moneyline?.away?.open?.odds ?? null,
+            mlAwayClose: pick.moneyline?.away?.close?.odds ?? null,
+          }
         : null;
 
-    const seriesTitle =
-      raw.seasonseries?.[0]?.summary ?? raw.seasonseries?.[0]?.title ?? null;
+      const predHome = Number(raw.predictor?.homeTeam?.gameProjection);
+      const predAway = Number(raw.predictor?.awayTeam?.gameProjection);
+      const predictor =
+        Number.isFinite(predHome) && Number.isFinite(predAway)
+          ? { homePct: predHome, awayPct: predAway }
+          : null;
 
-    const value: MultiSportEventSummary = {
-      eventId,
-      teamStats: teamStats.slice(0, 12),
-      injuries,
-      lineMovement,
-      predictor,
-      seasonSeriesSummary:
-        typeof seriesTitle === "string" ? seriesTitle : null,
-      status:
-        teamStats.length || injuries.length || lineMovement || predictor
-          ? "available"
-          : "partial",
-    };
-    summaryCache.set(key, { expires: Date.now() + 90_000, value });
-    return value;
-  } catch {
-    return empty;
-  }
+      const seriesTitle =
+        raw.seasonseries?.[0]?.summary ?? raw.seasonseries?.[0]?.title ?? null;
+
+      const value: MultiSportEventSummary = {
+        eventId,
+        teamStats: teamStats.slice(0, 12),
+        injuries,
+        lineMovement,
+        predictor,
+        seasonSeriesSummary:
+          typeof seriesTitle === "string" ? seriesTitle : null,
+        status:
+          teamStats.length || injuries.length || lineMovement || predictor
+            ? "available"
+            : "partial",
+      };
+      const st = raw.header?.competitions?.[0]?.status?.type?.state;
+      const ttl = st === "post" || phaseHint === "post" ? 24 * 60 * 60_000 : st === "in" || phaseHint === "in" ? 30_000 : 180_000;
+      summaryCache.set(key, { expires: Date.now() + ttl, value });
+      return value;
+    } catch {
+      return hit?.value ?? empty;
+    }
+  })().finally(() => {
+    summaryInflight.delete(key);
+  });
+
+  summaryInflight.set(key, task);
+  return task;
 }
 
 export const MULTI_SPORT_FEED_COVERAGE = [

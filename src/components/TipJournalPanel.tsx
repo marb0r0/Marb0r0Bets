@@ -279,7 +279,7 @@ export default function TipJournalPanel() {
                           {e.postMortem ? (
                             <small>{e.postMortem}</small>
                           ) : e.outcome === "lost" ? (
-                            <div>
+                            <div className="journal-pm-inline">
                               <input
                                 type="text"
                                 placeholder="Análise pós-jogo"
@@ -292,6 +292,7 @@ export default function TipJournalPanel() {
                                 type="button"
                                 className="secondary-btn"
                                 onClick={() => savePm(e.id)}
+                                disabled={!pmDraft[e.id]?.trim()}
                               >
                                 Guardar
                               </button>

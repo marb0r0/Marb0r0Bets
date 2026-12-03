@@ -106,7 +106,15 @@ test("eligible confirmed historical strength can support forecasts when ESPN for
   assert.equal(report.historicalMatches, 24);
   assert.equal(report.confidence, "baixa");
   assert.ok(report.dataQuality.some(x => x.includes("resultados confirmados")));
-  assert.ok(report.marketSpecialists.every(x => x.status === "executed"));
+  assert.equal(report.marketSpecialists.length, 11);
+  const propsSpecialistNames = new Set([
+    "Especialista de cantos",
+    "Especialista de remates enquadrados",
+    "Especialista de cartões e disciplina",
+    "Especialista de marcadores (Anytime)",
+  ]);
+  assert.ok(report.marketSpecialists.filter(x => !propsSpecialistNames.has(x.specialist)).every(x => x.status === "executed"));
+  assert.ok(report.marketSpecialists.filter(x => propsSpecialistNames.has(x.specialist)).every(x => x.status === "blocked"));
   const withoutHistory = runMatchAgents({ ...base, modelSource: "recent-form", historicalMatches: 0 });
   assert.equal(withoutHistory.forecastAvailable, false);
 });
@@ -160,10 +168,40 @@ test("market specialists run only with sufficient data and audit probability coh
     modelRaw: { home: .6, draw: .2, away: .2 }, markets, odds: null, book: null
   };
   const report = runMatchAgents(base);
-  assert.equal(report.marketSpecialists.length, 6);
-  assert.ok(report.marketSpecialists.every(x => x.status === "executed" && x.markets.length > 0));
+  assert.equal(report.marketSpecialists.length, 11);
+  const propsNames = new Set([
+    "Especialista de cantos",
+    "Especialista de remates enquadrados",
+    "Especialista de cartões e disciplina",
+    "Especialista de marcadores (Anytime)",
+  ]);
+  assert.ok(report.marketSpecialists.filter(x => !propsNames.has(x.specialist)).every(x => x.status === "executed" && x.markets.length > 0));
+  assert.ok(report.marketSpecialists.filter(x => propsNames.has(x.specialist)).every(x => x.status === "blocked"));
   assert.equal(report.marketAudit.status, "coherent");
   assert.ok(report.marketAudit.checks >= 7);
+
+  const propsHistory = [
+    { leagueId: "por.1", kickoff: "2098-12-01T18:00:00Z", home: "Casa", away: "Outro1", homeGoals: 2, awayGoals: 1, homeCorners: 7, awayCorners: 3, homeShotsOnTarget: 6, awayShotsOnTarget: 2, homeYellowCards: 2, awayYellowCards: 2 },
+    { leagueId: "por.1", kickoff: "2098-12-08T18:00:00Z", home: "Casa", away: "Outro2", homeGoals: 2, awayGoals: 0, homeCorners: 6, awayCorners: 4, homeShotsOnTarget: 5, awayShotsOnTarget: 3, homeYellowCards: 1, awayYellowCards: 3 },
+    { leagueId: "por.1", kickoff: "2098-12-15T18:00:00Z", home: "Casa", away: "Outro3", homeGoals: 3, awayGoals: 1, homeCorners: 8, awayCorners: 3, homeShotsOnTarget: 7, awayShotsOnTarget: 2, homeYellowCards: 2, awayYellowCards: 2 },
+    { leagueId: "por.1", kickoff: "2098-12-02T18:00:00Z", home: "Outro4", away: "Fora", homeGoals: 1, awayGoals: 1, homeCorners: 5, awayCorners: 4, homeShotsOnTarget: 4, awayShotsOnTarget: 3, homeYellowCards: 2, awayYellowCards: 2 },
+    { leagueId: "por.1", kickoff: "2098-12-09T18:00:00Z", home: "Outro5", away: "Fora", homeGoals: 2, awayGoals: 0, homeCorners: 6, awayCorners: 3, homeShotsOnTarget: 5, awayShotsOnTarget: 2, homeYellowCards: 1, awayYellowCards: 3 },
+    { leagueId: "por.1", kickoff: "2098-12-16T18:00:00Z", home: "Outro6", away: "Fora", homeGoals: 1, awayGoals: 0, homeCorners: 5, awayCorners: 2, homeShotsOnTarget: 4, awayShotsOnTarget: 2, homeYellowCards: 2, awayYellowCards: 2 },
+  ];
+  const fullContext = {
+    eventId: "specialists-1",
+    leagueId: "por.1",
+    fetchedAt: "2099-11-16T12:00:00Z",
+    standings: null,
+    lastFive: null,
+    lineMovement: null,
+    availability: null,
+    seasonStats: null,
+    scorerLeaders: [{ side: "home", name: "Matador 9", goals: 11, appearances: 16 }],
+  };
+  const enrichedReport = runMatchAgents(base, fullContext, null, { historicalResults: propsHistory });
+  assert.ok(enrichedReport.marketSpecialists.every(x => x.status === "executed" && x.markets.length > 0));
+
   const blocked = runMatchAgents({ ...base, formHome: "W", formAway: "L" });
   assert.ok(blocked.marketSpecialists.every(x => x.status === "blocked"));
 });

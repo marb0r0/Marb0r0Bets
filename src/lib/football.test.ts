@@ -1,6 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildValueRows, computeMarketConsensus, extractLiveTelemetrySnapshot, statisticCategory, type MatchView } from "./football.ts";
+import {
+  buildValueRows,
+  computeMarketConsensus,
+  extractLiveTelemetrySnapshot,
+  loadBoard,
+  resetFootballBoardCacheForTests,
+  statisticCategory,
+  type MatchView,
+} from "./football.ts";
 
 const fixture = (historicalMatches: number): MatchView => {
   const base: MatchView = {
@@ -71,4 +79,87 @@ test("does not invent disciplinary or corner telemetry when the feed omits those
     ],
   };
   assert.equal(extractLiveTelemetrySnapshot(detail, 30), null);
+});
+
+test("loadBoard retries transient failures and preserves last real matches instead of returning empty on forced failure", async () => {
+  const originalFetch = globalThis.fetch;
+  resetFootballBoardCacheForTests();
+  try {
+    const porAttempts = new Map<string, number>();
+    let failAll = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (failAll) {
+        return new Response("Rate limited", { status: 503 });
+      }
+      if (url.includes("/soccer/por.1/")) {
+        const count = (porAttempts.get(url) ?? 0) + 1;
+        porAttempts.set(url, count);
+        if (count === 1) {
+          return new Response("Temporary upstream error", { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            events: [
+              {
+                id: "999001",
+                date: "2099-01-01T20:00Z",
+                status: { type: { state: "pre", shortDetail: "20:00" } },
+                competitions: [
+                  {
+                    competitors: [
+                      { homeAway: "home", form: "WWWWW", team: { displayName: "Benfica", abbreviation: "SLB" } },
+                      { homeAway: "away", form: "LLLLL", team: { displayName: "Arouca", abbreviation: "ARO" } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify({ events: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const firstBoard = await loadBoard(0, true);
+    assert.equal(firstBoard.matches.length, 1);
+    assert.equal(firstBoard.matches[0]?.home, "Benfica");
+    assert.equal(firstBoard.feedStatus, "available");
+
+    // Simulate forced refresh during an ESPN outage/block: must keep real matches rather than wiping to []
+    failAll = true;
+    const outageBoard = await loadBoard(0, true);
+    assert.equal(outageBoard.matches.length, 1);
+    assert.equal(outageBoard.matches[0]?.home, "Benfica");
+    assert.equal(outageBoard.fromCache, true);
+    assert.equal(outageBoard.feedStatus, "partial");
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetFootballBoardCacheForTests();
+  }
+});
+
+test("loadBoard marks feedStatus unavailable when all supported leagues fail (even if unsupported slugs returned 400)", async () => {
+  const originalFetch = globalThis.fetch;
+  resetFootballBoardCacheForTests();
+  try {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/soccer/por.2/")) {
+        return new Response("Bad Request", { status: 400 });
+      }
+      return new Response("Access Denied", { status: 403 });
+    }) as typeof fetch;
+
+    const board = await loadBoard(0, true);
+    assert.equal(board.matches.length, 0);
+    assert.equal(board.feedStatus, "unavailable");
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetFootballBoardCacheForTests();
+  }
 });

@@ -113,11 +113,11 @@ test("buildPhaseOperationalBoard accounts for all 120 specialists across 8 phase
   assert.equal(board.liveBriefs.length,1);
   assert.equal(board.liveBriefs[0].phaseId,"first-half");
   assert.ok(board.liveBriefs[0].forecast.liveFactors?.some((f)=>f.includes("Expulsão fora")));
-  assert.ok(board.liveBriefs[0].liveReport.votes.length===66);
+  assert.ok(board.liveBriefs[0].liveReport.votes.length===70);
   assert.ok(board.activeSpecialists>0&&board.activeSpecialists<=120);
 });
 
-test("115-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
+test("125-agent consensus detects >75% agreement even without odds and rejects split votes",()=>{
   const strongContext={
     eventId:"1",leagueId:"por.1",fetchedAt:"2099-01-01T12:00:00Z",
     standings:{homeRank:1,homePoints:52,homePlayed:20,homeDiff:"+32",awayRank:15,awayPoints:14,awayPlayed:20,awayDiff:"-21"},
@@ -127,7 +127,7 @@ test("115-agent consensus detects >75% agreement even without odds and rejects s
     seasonStats:{homeGoals:"45",homeConceded:"10",awayGoals:"12",awayConceded:"35"}
   };
   const strongNoOdds=runMatchAgents(withMarketConsensus({...base,odds:null}),strongContext);
-  assert.equal(strongNoOdds.agentConsensus.totalAgents,115);
+  assert.equal(strongNoOdds.agentConsensus.totalAgents,125);
   assert.equal(strongNoOdds.agentConsensus.meetsThreshold75,true);
   assert.ok(strongNoOdds.agentConsensus.consensusPct>75);
   assert.equal(strongNoOdds.agentConsensus.topOutcome,"1");
@@ -227,7 +227,7 @@ test("runLiveMatchAgents enforces VAR freeze / desync vetoes and allows mature l
     status:"available",
     updatedAt:"2025-01-01T16:05:00Z",
   });
-  assert.equal(good.votes.length,66);
+  assert.equal(good.votes.length,70);
   assert.equal(good.supervisor.decision,"acompanhar");
   assert.ok(good.reliabilityScore>=72);
   assert.ok(good.fairLiveMarkets.some((m)=>m.name==="Mais 0,5 golos restantes"));
@@ -686,7 +686,7 @@ test("preMatchStudy evaluates all open markets including ESPN Over/Under +EV and
     seasonStats: null,
   };
   const report = runMatchAgents(richMatch, ctx);
-  assert.equal(report.agentConsensus.totalAgents, 115);
+  assert.equal(report.agentConsensus.totalAgents, 125);
   assert.ok(report.agentConsensus.votes.some((v) => v.id === "goals-totals-master"));
   assert.ok(report.agentConsensus.votes.some((v) => v.id === "btts-clean-sheet"));
   assert.ok(report.agentConsensus.votes.some((v) => v.id === "handicap-dnb-specialist"));

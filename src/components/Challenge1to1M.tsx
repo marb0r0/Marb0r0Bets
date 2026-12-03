@@ -40,7 +40,7 @@ import {
   type RawChallengeCandidate,
   type StakeMode,
 } from "../lib/challenge-1m";
-import { loadBoard, type MatchView } from "../lib/football";
+import { isEspnRateLimited, loadBoard, type MatchView } from "../lib/football";
 import {
   loadMatchAgentContext,
   runAgentsForBoard,
@@ -316,7 +316,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     []
   );
 
-  const collectCandidates = useCallback(async () => {
+  const collectCandidates = useCallback(async (forceRefresh = false) => {
     if (typeof window === "undefined") return [] as RawChallengeCandidate[];
     setLoading(true);
     setPoolInfo("A recolher jogos, filtrar armadilhas e liquidar pendentes…");
@@ -346,10 +346,14 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       familyReliability = {};
     }
 
-    const scanDay = async (offset: number, collectOnlyScores = false) => {
+    const scanDay = async (offset: number, collectOnlyScores = false): Promise<"ok" | "unavailable"> => {
+      let footballStatus: "ok" | "unavailable" = "ok";
       // 1) Futebol — mercados (1, 2, 1X, X2) com probabilidade/consenso ≥90% + escudo anti-armadilha
       try {
-        const board = await loadBoard(offset, offset === dateOffset);
+        const board = await loadBoard(offset, forceRefresh && offset === dateOffset);
+        if (board.feedStatus === "unavailable" && board.matches.length === 0) {
+          footballStatus = "unavailable";
+        }
         const allBoardMatches: MatchView[] = board?.matches ?? [];
         for (const m of allBoardMatches) {
           scoreMatches.set(m.id, {
@@ -559,6 +563,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       } catch {
         /* multi-sport opcional */
       }
+      return footballStatus;
     };
 
     try {
@@ -587,6 +592,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
         }
       }
       for (const settleOffset of pastScoreOffsets) {
+        if (isEspnRateLimited()) break;
         await scanDay(settleOffset, true);
         visitedOffsets.add(settleOffset);
       }
@@ -594,15 +600,16 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       const daysToScan = [dateOffset, dateOffset + 1, dateOffset + 2, dateOffset + 3];
       let scannedDays = 0;
       for (const offset of daysToScan) {
-        await scanDay(offset, false);
+        if (isEspnRateLimited()) break;
+        const status = await scanDay(offset, false);
         visitedOffsets.add(offset);
         scannedDays++;
         const currentCount = filterHighConsensus([...bestByMatchId.values()], MIN_CONSENSUS).length;
-        if (currentCount >= 22) break;
+        if (currentCount >= 22 || status === "unavailable") break;
       }
 
       for (const settleOffset of futureScoreOffsets) {
-        if (!visitedOffsets.has(settleOffset)) {
+        if (!visitedOffsets.has(settleOffset) && !isEspnRateLimited()) {
           await scanDay(settleOffset, true);
           visitedOffsets.add(settleOffset);
         }
@@ -890,7 +897,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
               <button
                 type="button"
                 className="secondary-btn"
-                onClick={() => void collectCandidates()}
+                onClick={() => void collectCandidates(true)}
                 disabled={loading}
               >
                 Atualizar pool

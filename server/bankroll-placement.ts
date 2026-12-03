@@ -154,13 +154,21 @@ export function preserveCommittedBankroll(
           ? { serverAtomicSettlementId: snapshot.serverAtomicSettlementId }
           : {}),
       };
+      next.bankrollBets = mergeById(next.bankrollBets, current.bankrollBets, "id", 5000);
+      next.betLedger = mergeById(next.betLedger, current.betLedger, "id", 20000);
+      next.tipJournal = mergeById(next.tipJournal, current.tipJournal, "id", 5000);
     } else {
       next.bankroll = snapshot;
+      if (Array.isArray(current.bankrollBets)) {
+        next.bankrollBets = current.bankrollBets;
+      }
+      if (Array.isArray(current.betLedger)) {
+        next.betLedger = mergeById(next.betLedger, current.betLedger, "id", 20000);
+      }
+      if (Array.isArray(current.tipJournal)) {
+        next.tipJournal = mergeById(next.tipJournal, current.tipJournal, "id", 5000);
+      }
     }
-
-    next.bankrollBets = mergeById(next.bankrollBets, current.bankrollBets, "id", 5000);
-    next.betLedger = mergeById(next.betLedger, current.betLedger, "id", 20000);
-    next.tipJournal = mergeById(next.tipJournal, current.tipJournal, "id", 5000);
   }
   return next;
 }

@@ -1,4 +1,6 @@
 import { historicalResultId, loadHistoricalResults, mergeHistoricalResults, type HistoricalImportReport, type KeyValueStorage } from "./historical-ledger.ts";
+import { isEspnRateLimited, noteEspnBlocked } from "./football.ts";
+import { fetchSoccerSummaryRaw } from "./espn-cache.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
 
 type ScoreboardCompetitor = {
@@ -99,12 +101,18 @@ export async function syncEspnHistoricalResults(
   const failedDays: string[] = [];
   let successfulDays = 0;
   for (const day of days) {
+    if (isEspnRateLimited()) { failedDays.push(day); continue; }
     try {
       const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${day.replace(/-/g, "")}`;
       const response = await fetcher(url, {
         headers: { accept: "application/json" },
         signal: timeoutSignal(10000)
       });
+      if (response.status === 403 || response.status === 429) {
+        noteEspnBlocked();
+        failedDays.push(day);
+        break;
+      }
       if (!response.ok) { failedDays.push(day); continue; }
       const payload = await response.json() as ScoreboardPayload;
       results.push(...completedResults(payload, leagueId));
@@ -217,6 +225,10 @@ export async function syncEspnHistoricalMatchStatistics(
   let enrichedMatches = 0;
 
   for (const day of days) {
+    if (!options.fetcher && isEspnRateLimited()) {
+      failedDays.push(day);
+      continue;
+    }
     let payload: ScoreboardPayload;
     try {
       const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${day.replace(/-/g, "")}`;
@@ -224,6 +236,11 @@ export async function syncEspnHistoricalMatchStatistics(
         headers: { accept: "application/json" },
         signal: timeoutSignal(10000)
       });
+      if (response.status === 403 || response.status === 429) {
+        noteEspnBlocked();
+        failedDays.push(day);
+        break;
+      }
       if (!response.ok) { failedDays.push(day); continue; }
       payload = await response.json() as ScoreboardPayload;
       successfulDays++;
@@ -234,18 +251,29 @@ export async function syncEspnHistoricalMatchStatistics(
 
     for (const event of payload.events ?? []) {
       if (checkedMatches >= maxMatches) break;
+      if (!options.fetcher && isEspnRateLimited()) break;
       const eventId = typeof event.id === "string" ? event.id : "";
       const base = completedResults({ events: [event] }, leagueId)[0];
       if (!/^\d+$/.test(eventId) || !base) continue;
       checkedMatches++;
       try {
-        const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/summary?event=${encodeURIComponent(eventId)}`;
-        const response = await fetcher(url, {
-          headers: { accept: "application/json" },
-          signal: timeoutSignal(10000)
-        });
-        if (!response.ok) { failedEvents.push(eventId); continue; }
-        const summary = await response.json() as SummaryPayload;
+        let summary: SummaryPayload;
+        if (options.fetcher) {
+          const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/summary?event=${encodeURIComponent(eventId)}`;
+          const response = await fetcher(url, {
+            headers: { accept: "application/json" },
+            signal: timeoutSignal(10000)
+          });
+          if (response.status === 403 || response.status === 429) {
+            noteEspnBlocked();
+            failedEvents.push(eventId);
+            break;
+          }
+          if (!response.ok) { failedEvents.push(eventId); continue; }
+          summary = await response.json() as SummaryPayload;
+        } else {
+          summary = await fetchSoccerSummaryRaw(leagueId, eventId, "post") as SummaryPayload;
+        }
         const stats = extractHistoricalDisciplineAndCorners(summary);
         if (Object.keys(stats).length === 0) continue;
         const row = { ...base, ...stats, source: "ESPN public scoreboard + summary" };
@@ -368,6 +396,7 @@ export async function bootstrapActiveLeaguesHistory(
   let finalTotal = existing.length;
 
   for (const [leagueId] of due.slice(0, maxLeaguesPerRun)) {
+    if (isEspnRateLimited()) break;
     try {
       const report = await syncEspnHistoricalResults(storage, leagueId, startDate, endDate, fetcher);
       syncedLeagues.push(leagueId);

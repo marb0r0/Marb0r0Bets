@@ -1,5 +1,9 @@
 import { normalizePlayerKey } from "./evolution-agents.ts";
-import { timeoutSignal } from "./timeout-signal.ts";
+import {
+  fetchCachedEspnJson,
+  fetchSoccerSummaryRaw,
+  resetSharedEspnCacheForTests,
+} from "./espn-cache.ts";
 
 export { normalizePlayerKey };
 
@@ -42,6 +46,15 @@ export type CompetitionStandings = {
 export type TeamDataResult<T> = { items: T[]; source: string; warning: string | null };
 type Json = Record<string, unknown>;
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer";
+const teamSeasonCache = new Map<string, { expires: number; value: TeamSeasonStatistics }>();
+const teamSeasonInflight = new Map<string, Promise<TeamSeasonStatistics>>();
+
+export function resetTeamDataCacheForTests(): void {
+  teamSeasonCache.clear();
+  teamSeasonInflight.clear();
+  resetSharedEspnCacheForTests();
+}
+
 function object(value: unknown): Json | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Json : null;
 }
@@ -50,11 +63,6 @@ function str(value: unknown): string {
 }
 function firstString(...values: unknown[]): string {
   return values.map(str).find(value => value.trim()) ?? "";
-}
-async function getJson(url: string): Promise<Json> {
-  const response = await fetch(url, { headers: { accept: "application/json" }, signal: timeoutSignal(12000) });
-  if (!response.ok) throw new Error("A ESPN respondeu com o estado " + response.status + ".");
-  return await response.json() as Json;
 }
 function unwrapTeam(value: unknown): Json | null {
   const row = object(value);
@@ -74,7 +82,15 @@ function teamFrom(value: unknown): CompetitionTeam | null {
 }
 export async function fetchCompetitionTeams(leagueId: string): Promise<TeamDataResult<CompetitionTeam>> {
   if (!/^[a-z0-9.]+$/i.test(leagueId)) throw new TypeError("Identificador de competição inválido.");
-  const payload = await getJson(`${ESPN}/${leagueId}/teams?limit=1000`);
+  const payload = await fetchCachedEspnJson<Json>({
+    cacheKey: `soccer:teams:${leagueId}`,
+    ttlMs: 12 * 60 * 60_000,
+    staleTtlMs: 72 * 60 * 60_000,
+    persist: true,
+    proxyPath: `/api/espn/soccer/teams?leagueId=${encodeURIComponent(leagueId)}`,
+    directUrl: `${ESPN}/${leagueId}/teams?limit=1000`,
+    timeoutMs: 12_000,
+  });
   const sports = Array.isArray(payload.sports) ? payload.sports : [];
   const leagues = sports.flatMap(sport => {
     const row = object(sport);
@@ -122,7 +138,16 @@ export async function fetchCompetitionStandings(leagueId: string, season?: numbe
   if (!/^[a-z0-9.]+$/i.test(leagueId)) throw new TypeError("Identificador de competição inválido.");
   if (season !== undefined && (!Number.isInteger(season) || season < 1900 || season > 2200)) throw new TypeError("Época inválida.");
   const query = season === undefined ? "" : "?season=" + season;
-  const payload = await getJson(`https://site.api.espn.com/apis/v2/sports/soccer/${leagueId}/standings${query}`);
+  const proxyQuery = `leagueId=${encodeURIComponent(leagueId)}${season !== undefined ? `&season=${season}` : ""}`;
+  const payload = await fetchCachedEspnJson<Json>({
+    cacheKey: `soccer:standings:${leagueId}:${season ?? "current"}`,
+    ttlMs: 30 * 60_000,
+    staleTtlMs: 24 * 60 * 60_000,
+    persist: true,
+    proxyPath: `/api/espn/soccer/standings?${proxyQuery}`,
+    directUrl: `https://site.api.espn.com/apis/v2/sports/soccer/${leagueId}/standings${query}`,
+    timeoutMs: 12_000,
+  });
   const output: CompetitionStanding[] = [];
   parseStandingEntries(payload, firstString(object(payload.season)?.displayName), output);
   const unique = [...new Map(output.map(row => [row.group+"|"+row.teamId,row])).values()];
@@ -172,7 +197,15 @@ function athleteFrom(value: unknown): SquadPlayer | null {
 }
 export async function fetchTeamSquad(leagueId: string, teamId: string): Promise<TeamDataResult<SquadPlayer>> {
   if (!/^[a-z0-9.]+$/i.test(leagueId) || !/^[0-9]+$/.test(teamId)) throw new TypeError("Equipa ou competição inválida.");
-  const payload = await getJson(`${ESPN}/${leagueId}/teams/${teamId}/roster`);
+  const payload = await fetchCachedEspnJson<Json>({
+    cacheKey: `soccer:roster:${leagueId}:${teamId}`,
+    ttlMs: 6 * 60 * 60_000,
+    staleTtlMs: 48 * 60 * 60_000,
+    persist: true,
+    proxyPath: `/api/espn/soccer/roster?leagueId=${encodeURIComponent(leagueId)}&teamId=${encodeURIComponent(teamId)}`,
+    directUrl: `${ESPN}/${leagueId}/teams/${teamId}/roster`,
+    timeoutMs: 12_000,
+  });
   const athletes = Array.isArray(payload.athletes) ? payload.athletes : [];
   const groups = Array.isArray(payload.groups) ? payload.groups : [];
   const grouped = groups.flatMap(group => {
@@ -229,7 +262,15 @@ export async function fetchPlayerStatistics(leagueId: string, athleteId: string)
     throw new TypeError("Identificador de jogador ou competição inválido.");
   }
   const url = `https://sports.core.api.espn.com/v2/sports/soccer/leagues/${leagueId}/athletes/${athleteId}/statistics`;
-  const payload = await getJson(url);
+  const payload = await fetchCachedEspnJson<Json>({
+    cacheKey: `soccer:player-stats:${leagueId}:${athleteId}`,
+    ttlMs: 6 * 60 * 60_000,
+    staleTtlMs: 48 * 60 * 60_000,
+    persist: true,
+    proxyPath: `/api/espn/soccer/player-stats?leagueId=${encodeURIComponent(leagueId)}&athleteId=${encodeURIComponent(athleteId)}`,
+    directUrl: url,
+    timeoutMs: 12_000,
+  });
   const output: PlayerStatistic[] = [];
   collectPlayerStats(payload, "Geral", output);
   const unique = [...new Map(output.map(item => [item.category+"|"+item.name,item])).values()];
@@ -264,7 +305,7 @@ function eventId(value: unknown): string {
   return str(row?.id);
 }
 async function fetchSummaryStatistics(leagueId: string, id: string, teamId: string): Promise<Array<{ name: string; category: string; value: number; unit: string }>> {
-  const payload = await getJson(`${ESPN}/${leagueId}/summary?event=${encodeURIComponent(id)}`);
+  const payload = await fetchSoccerSummaryRaw(leagueId, id, "post");
   const boxscore = object(payload.boxscore);
   const teams = Array.isArray(boxscore?.teams) ? boxscore.teams : [];
   const selected = teams.map(object).find(team => str(object(team?.team)?.id) === teamId);
@@ -293,37 +334,64 @@ export async function fetchTeamSeasonStatistics(leagueId: string, teamId: string
   if (!Number.isInteger(season) || season < 1900 || season > 2200 || !Number.isInteger(limit) || limit < 1 || limit > 20) {
     throw new TypeError("Época ou limite de jogos inválido.");
   }
-  const payload = await getJson(`${ESPN}/${leagueId}/teams/${teamId}/schedule?season=${season}`);
-  const rawEvents = Array.isArray(payload.events) ? payload.events : [];
-  const events = rawEvents.filter(eventIsFinished).filter(event => /^[0-9]+$/.test(eventId(event)))
-    .sort((a,b) => str(object(b)?.date).localeCompare(str(object(a)?.date))).slice(0, limit);
-  const totals = new Map<string,{name:string;category:string;sum:number;unit:string;matches:number}>();
-  let matchesSampled = 0;
-  let cursor = 0;
-  const workers = Array.from({length:3}, async () => {
-    while (cursor < events.length) {
-      const event = events[cursor++];
-      try {
-        const stats = await fetchSummaryStatistics(leagueId,eventId(event),teamId);
-        if (!stats.length) continue;
-        matchesSampled++;
-        for (const stat of stats) {
-          const key = stat.name.toLowerCase();
-          const current = totals.get(key) ?? {name:stat.name,category:stat.category,sum:0,unit:stat.unit,matches:0};
-          if (current.unit !== stat.unit) continue;
-          current.sum += stat.value;
-          current.matches++;
-          totals.set(key,current);
-        }
-      } catch { /* A partida sem resumo estatístico não entra na amostra. */ }
+  const seasonKey = `${leagueId}:${teamId}:${season}:${limit}`;
+  const cachedSeason = teamSeasonCache.get(seasonKey);
+  if (cachedSeason && cachedSeason.expires > Date.now()) {
+    return cachedSeason.value;
+  }
+  const pendingSeason = teamSeasonInflight.get(seasonKey);
+  if (pendingSeason) return pendingSeason;
+
+  const task = (async (): Promise<TeamSeasonStatistics> => {
+    const payload = await fetchCachedEspnJson<Json>({
+      cacheKey: `soccer:schedule:${leagueId}:${teamId}:${season}`,
+      ttlMs: 20 * 60_000,
+      staleTtlMs: 12 * 60 * 60_000,
+      persist: true,
+      proxyPath: `/api/espn/soccer/schedule?leagueId=${encodeURIComponent(leagueId)}&teamId=${encodeURIComponent(teamId)}&season=${season}`,
+      directUrl: `${ESPN}/${leagueId}/teams/${teamId}/schedule?season=${season}`,
+      timeoutMs: 12_000,
+    });
+    const rawEvents = Array.isArray(payload.events) ? payload.events : [];
+    const events = rawEvents.filter(eventIsFinished).filter(event => /^[0-9]+$/.test(eventId(event)))
+      .sort((a,b) => str(object(b)?.date).localeCompare(str(object(a)?.date))).slice(0, limit);
+    const totals = new Map<string,{name:string;category:string;sum:number;unit:string;matches:number}>();
+    let matchesSampled = 0;
+    let cursor = 0;
+    const workers = Array.from({length:3}, async () => {
+      while (cursor < events.length) {
+        const event = events[cursor++];
+        try {
+          const stats = await fetchSummaryStatistics(leagueId,eventId(event),teamId);
+          if (!stats.length) continue;
+          matchesSampled++;
+          for (const stat of stats) {
+            const key = stat.name.toLowerCase();
+            const current = totals.get(key) ?? {name:stat.name,category:stat.category,sum:0,unit:stat.unit,matches:0};
+            if (current.unit !== stat.unit) continue;
+            current.sum += stat.value;
+            current.matches++;
+            totals.set(key,current);
+          }
+        } catch { /* A partida sem resumo estatístico não entra na amostra. */ }
+      }
+    });
+    await Promise.all(workers);
+    const items = [...totals.values()].filter(item => item.matches > 0).map(item => ({
+      name:item.name,category:item.category,average:Number((item.sum/item.matches).toFixed(2)),unit:item.unit,matches:item.matches
+    })).sort((a,b)=>a.category.localeCompare(b.category)||a.name.localeCompare(b.name));
+    const result: TeamSeasonStatistics = {
+      items,matchesSampled,season,source:"ESPN · média por jogo concluído",
+      warning:items.length ? null : "A ESPN não disponibilizou estatísticas de jogo para esta equipa nesta época."
+    };
+    if (matchesSampled > 0) {
+      teamSeasonCache.set(seasonKey, { expires: Date.now() + 30 * 60_000, value: result });
     }
+    return result;
+  })().finally(() => {
+    teamSeasonInflight.delete(seasonKey);
   });
-  await Promise.all(workers);
-  const items = [...totals.values()].filter(item => item.matches > 0).map(item => ({
-    name:item.name,category:item.category,average:Number((item.sum/item.matches).toFixed(2)),unit:item.unit,matches:item.matches
-  })).sort((a,b)=>a.category.localeCompare(b.category)||a.name.localeCompare(b.name));
-  return {
-    items,matchesSampled,season,source:"ESPN · média por jogo concluído",
-    warning:items.length ? null : "A ESPN não disponibilizou estatísticas de jogo para esta equipa nesta época."
-  };
+
+  teamSeasonInflight.set(seasonKey, task);
+  return task;
 }

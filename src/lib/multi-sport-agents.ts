@@ -23,7 +23,7 @@ export type MultiSportAgentSpec = {
   description: string;
 };
 
-/** 58-agent canonical inventory: 6 core family heads + 52 conditional autonomous specialists. */
+/** 70-agent canonical inventory: 6 core family heads + 64 conditional autonomous specialists. */
 export const MULTI_SPORT_AGENT_SPECS: MultiSportAgentSpec[] = [
   // 6 Core Family Anchors (preserved in analysis.agentCouncil)
   { id: "ms-strength", name: "Rating Estrutural (Log5 & Diferencial)", family: "Força estrutural", kind: "core", description: "Combina Log5 oficial com diferencial de pontos/golos ajustado." },
@@ -33,8 +33,8 @@ export const MULTI_SPORT_AGENT_SPECS: MultiSportAgentSpec[] = [
   { id: "ms-line-injuries", name: "Predictor ESPN, Linha & Baixas", family: "Contexto avançado", kind: "core", description: "Integra BPI/FPI, boletim clínico e movimento de abertura→fecho." },
   { id: "ms-live-clutch", name: "Leitura Tática & Parciais", family: "Ritmo live & risco", kind: "core", description: "Recalibra probabilidade ao vivo com marcador, parciais e tempo." },
 
-  // 52 Specialized Autonomous Agents across 6 independent families
-  // 1. Força estrutural (+9)
+  // 64 Specialized Autonomous Agents across 6 independent families
+  // 1. Força estrutural (+11)
   { id: "ms-pythagorean", name: "Expectativa Pitagórica da Modalidade", family: "Força estrutural", kind: "specialized", description: "Aplica expoente Pitagórico específico (NBA 13.9, NHL 2.15, MLB 1.83, NFL 2.37)." },
   { id: "ms-home-court", name: "Fator Casa / Pista Específico", family: "Força estrutural", kind: "specialized", description: "Quantifica vantagem de anfitrião ajustada à variância da modalidade." },
   { id: "ms-margin-power", name: "Potência de Margem Esperada", family: "Força estrutural", kind: "specialized", description: "Mede separação líquida esperada de pontos/golos por posse ou jogo." },
@@ -44,8 +44,10 @@ export const MULTI_SPORT_AGENT_SPECS: MultiSportAgentSpec[] = [
   { id: "ms-defense-suppression-rank", name: "Contenção Defensiva Relativa (Média Sofrida)", family: "Força estrutural", kind: "specialized", description: "Mede capacidade de limitar pontos/golos adversários por jogo." },
   { id: "ms-net-rating-consistency", name: "Consistência de Rating Líquido", family: "Força estrutural", kind: "specialized", description: "Cruza Log5 e Pitagórico para validar solidez estrutural sem desvios." },
   { id: "ms-venue-variance-dampener", name: "Amortecedor de Variância da Modalidade", family: "Força estrutural", kind: "specialized", description: "Filtra favoritismos frágeis em modalidades de alta variância (NHL/MLB)." },
+  { id: "ms-alternate-spread-power", name: "Handicap Alternativo & Margem de Domínio", family: "Força estrutural", kind: "specialized", description: "Valida potencial de cobertura em linhas alternativas (-1.5 / spread estendido)." },
+  { id: "ms-underdog-plus-spread-shield", name: "Proteção Underdog +Handicap (Cobertura)", family: "Força estrutural", kind: "specialized", description: "Avalia resistência do underdog para proteger linha positiva de handicap." },
 
-  // 2. Forma e contexto (+9)
+  // 2. Forma e contexto (+11)
   { id: "ms-streak-momentum", name: "Inércia de Série (Vitórias/Derrotas)", family: "Forma e contexto", kind: "specialized", description: "Deteta assimetria de sequências recentes (ex. W5 vs L3)." },
   { id: "ms-seed-gap", name: "Assimetria de Ranking / Seed Oficial", family: "Forma e contexto", kind: "specialized", description: "Avalia fosso competitivo entre classificações de conferência ou ranking." },
   { id: "ms-offense-defense-fit", name: "Encaixe Ataque Casa vs Defesa Fora", family: "Forma e contexto", kind: "specialized", description: "Cruza média ofensiva própria contra média defensiva consentida pelo rival." },
@@ -55,8 +57,10 @@ export const MULTI_SPORT_AGENT_SPECS: MultiSportAgentSpec[] = [
   { id: "ms-differential-per-game-fit", name: "Saldo Líquido por Jogo (Net PPG)", family: "Forma e contexto", kind: "specialized", description: "Quantifica diferença de saldo médio por encontro entre os dois contendores." },
   { id: "ms-clutch-record-resilience", name: "Solidez de Favorito sob Pressão", family: "Forma e contexto", kind: "specialized", description: "Audita se o lado dominante mantém aproveitamento sólido (>60%)." },
   { id: "ms-matchup-style-polarity", name: "Polaridade Ataque Forte vs Defesa Frágil", family: "Forma e contexto", kind: "specialized", description: "Deteta desequilíbrios táticos onde um ataque eficiente enfrenta defesa permissiva." },
+  { id: "ms-home-away-split-pressure", name: "Pressão Casa vs Deslocação", family: "Forma e contexto", kind: "specialized", description: "Pondera diferencial oficial de vitórias ajustado ao contexto anfitrião/visitante." },
+  { id: "ms-high-leverage-favorite-lock", name: "Favorito Estrutural de Alta Convicção", family: "Forma e contexto", kind: "specialized", description: "Exige tripla convergência entre ranking, Pitagórico e registo V-D." },
 
-  // 3. Mercados e preços (+9)
+  // 3. Mercados e preços (+11)
   { id: "ms-vig-audit", name: "Auditoria de Margem (Overround)", family: "Mercados e preços", kind: "specialized", description: "Verifica eficiência de preço do operador antes de qualquer sinal de valor." },
   { id: "ms-ml-steam", name: "Steam Moneyline (Abertura → Fecho)", family: "Mercados e preços", kind: "specialized", description: "Rastreia fluxo de capital inteligente entre abertura e fecho sem margem." },
   { id: "ms-spread-cover-fit", name: "Cobertura de Handicap vs Margem", family: "Mercados e preços", kind: "specialized", description: "Testa probabilidade logística de cobrir a linha de spread publicada." },
@@ -66,8 +70,10 @@ export const MULTI_SPORT_AGENT_SPECS: MultiSportAgentSpec[] = [
   { id: "ms-ev-after-vig-filter", name: "Filtro Líquido de EV Pós-Margem", family: "Mercados e preços", kind: "specialized", description: "Valida se o valor esperado líquido compensa a comissão do operador." },
   { id: "ms-steam-spread-convergence", name: "Convergência Steam Moneyline × Handicap", family: "Mercados e preços", kind: "specialized", description: "Confirma movimento simultâneo a favor do mesmo lado nos dois mercados." },
   { id: "ms-favorite-price-efficiency", name: "Eficiência de Preço em Favoritos Claros", family: "Mercados e preços", kind: "specialized", description: "Evita cotações demasiado comprimidas ou sobrevalorizadas sem margem." },
+  { id: "ms-team-total-implied-edge", name: "Assimetria Totais por Equipa vs Linha", family: "Mercados e preços", kind: "specialized", description: "Compara produção individual implícita com metade da linha O/U publicada." },
+  { id: "ms-spread-clv-efficiency", name: "Eficiência de Fecho & Cobertura CLV", family: "Mercados e preços", kind: "specialized", description: "Valida alinhamento entre fluxo CLV em Moneyline e probabilidade de spread." },
 
-  // 4. Modelo de totais (+8)
+  // 4. Modelo de totais (+10)
   { id: "ms-pace-projection", name: "Projeção de Ritmo Total", family: "Modelo de totais", kind: "specialized", description: "Estima pontuação total combinada e desvio-padrão da modalidade." },
   { id: "ms-totals-steam", name: "Steam na Linha de Totais (O/U)", family: "Modelo de totais", kind: "specialized", description: "Monitoriza deslocação da linha Mais/Menos face à abertura." },
   { id: "ms-team-totals-split", name: "Cisão Ofensiva (Totais por Equipa)", family: "Modelo de totais", kind: "specialized", description: "Decompõe projeção individual Casa vs Fora para medir domínio." },
@@ -76,8 +82,10 @@ export const MULTI_SPORT_AGENT_SPECS: MultiSportAgentSpec[] = [
   { id: "ms-defensive-under-anchor", name: "Âncora Defensiva de Baixa Pontuação", family: "Modelo de totais", kind: "specialized", description: "Em jogos de ritmo lento/Under, favorece o bloco mais sólido." },
   { id: "ms-scoring-balance-skew", name: "Assimetria dos Totais Implícitos (O/U × ML)", family: "Modelo de totais", kind: "specialized", description: "Cruza cotações totais implícitas com o diferencial esperado de vitória." },
   { id: "ms-first-half-trend", name: "Arranque Inicial dos Primeiros Parciais", family: "Modelo de totais", kind: "specialized", description: "Mede vantagem acumulada logo nos primeiros quartos/innings/sets." },
+  { id: "ms-totals-over-under-conviction", name: "Convicção Direcional Totais (Over/Under)", family: "Modelo de totais", kind: "specialized", description: "Quantifica afastamento entre total projetado e linha oficial de mercado." },
+  { id: "ms-quarter-period-consistency", name: "Consistência Multi-Parcial (Estabilidade)", family: "Modelo de totais", kind: "specialized", description: "Mede quantos quartos/períodos/sets cada lado venceu de forma consistente." },
 
-  // 5. Contexto avançado (+8)
+  // 5. Contexto avançado (+10)
   { id: "ms-espn-predictor", name: "Alinhamento Predictor (BPI / FPI)", family: "Contexto avançado", kind: "specialized", description: "Valida convergência entre modelo próprio e projeção oficial ESPN." },
   { id: "ms-injury-impact", name: "Severidade Clínica Ponderada", family: "Contexto avançado", kind: "specialized", description: "Pondera ausências confirmadas vs jogadores questionáveis ou dia a dia." },
   { id: "ms-season-series", name: "Histórico de Confronto na Época", family: "Contexto avançado", kind: "specialized", description: "Incorpora vantagem psicológica e encaixe da série sazonal." },
@@ -86,8 +94,10 @@ export const MULTI_SPORT_AGENT_SPECS: MultiSportAgentSpec[] = [
   { id: "ms-clinical-lineup-delta", name: "Vantagem Clínica Líquida (Sem Baixas)", family: "Contexto avançado", kind: "specialized", description: "Confirma estabilidade de rotação quando um lado sofre baixas mínimas." },
   { id: "ms-boxscore-turnover-control", name: "Controlo de Posse & Erros Boxscore", family: "Contexto avançado", kind: "specialized", description: "Avalia proteção de posse, perdas de bola e disciplina técnica." },
   { id: "ms-boxscore-shooting-efficiency", name: "Eficácia de Lançamento / Finalização", family: "Contexto avançado", kind: "specialized", description: "Compara eficácia de campo, remates à baliza ou conversão ofensiva." },
+  { id: "ms-totals-boxscore-pace-fit", name: "Encaixe de Ritmo & Eficiência Boxscore", family: "Contexto avançado", kind: "specialized", description: "Cruza eficiência boxscore real com projeção de totais face à linha O/U." },
+  { id: "ms-rotation-depth-totals-impact", name: "Impacto Clínico na Rotação & Totais", family: "Contexto avançado", kind: "specialized", description: "Mede peso de baixas confirmadas (Out) na profundidade e ritmo da partida." },
 
-  // 6. Ritmo live & risco (+9)
+  // 6. Ritmo live & risco (+11)
   { id: "ms-live-momentum", name: "Inércia do Parcial Recente", family: "Ritmo live & risco", kind: "specialized", description: "Mede aceleração de marcador no último quarto/período face ao início." },
   { id: "ms-live-boxscore-edge", name: "Domínio Estatístico ao Vivo", family: "Ritmo live & risco", kind: "specialized", description: "Deteta superioridade real em lançamentos, remates ou posse eficiente." },
   { id: "ms-live-late-physics", name: "Física de Reta Final", family: "Ritmo live & risco", kind: "specialized", description: "Modela baliza aberta (NHL), faltas táticas (NBA) e tie-breaks (Ténis)." },
@@ -97,6 +107,8 @@ export const MULTI_SPORT_AGENT_SPECS: MultiSportAgentSpec[] = [
   { id: "ms-live-comeback-trap-guard", name: "Veto Anti-Armadilha de Reviravolta", family: "Ritmo live & risco", kind: "specialized", description: "Bloqueia sinais de recuperação estatisticamente improváveis em desvantagem ampla." },
   { id: "ms-calibration-maturity-audit", name: "Auditoria de Maturidade & Limiar de Edge", family: "Ritmo live & risco", kind: "specialized", description: "Verifica se amostra + edge + consenso superam o patamar anti-erro." },
   { id: "ms-multi-family-quorum-guard", name: "Guardião de Quórum Inter-Famílias", family: "Ritmo live & risco", kind: "specialized", description: "Exige concordância em ≥ 3 famílias distintas antes de reforçar convicção." },
+  { id: "ms-live-totals-pace-projection", name: "Projeção Live de Ritmo & Totais Restantes", family: "Ritmo live & risco", kind: "specialized", description: "Ajusta controlo de jogo ao vivo pelo ritmo de pontuação e leitura tática." },
+  { id: "ms-live-spread-cover-hold", name: "Sustentação ao Vivo da Cobertura de Spread", family: "Ritmo live & risco", kind: "specialized", description: "Compara margem atual ao vivo contra expectativa pré-jogo de cobertura handicap." },
 ];
 
 const clamp = (v: number, lo: number, hi: number): number =>
@@ -1310,6 +1322,355 @@ export function evaluateSpecializedMultiSportAgents(
       const v = homeFams >= 3 && homeFams > awayFams + 1 ? "home" : awayFams >= 3 && awayFams > homeFams + 1 ? "away" : "neutro";
       votes.push(makeExec("ms-multi-family-quorum-guard", "Guardião de Quórum Inter-Famílias", "Ritmo live & risco", v, v === "neutro" ? 0.48 : clamp(0.58 + Math.max(homeFams, awayFams) * 0.05, 0.6, 0.88), `Quórum inter-famílias: Casa ${homeFams} vs Fora ${awayFams} famílias.`));
     }
+  }
+
+  // ── Expansão +12 Agentes de Mercado (64 especializados + 6 core = 70) ──
+
+  // 1. Força estrutural (+2)
+  if (expectedMarginHome !== null && modelProbHome !== null) {
+    const altThr = event.sport === "basketball" ? 6.0 : event.sport === "american-football" ? 6.5 : 1.15;
+    const altVote = expectedMarginHome >= altThr ? "home" : expectedMarginHome <= -altThr ? "away" : "neutro";
+    votes.push(
+      makeExec(
+        "ms-alternate-spread-power",
+        "Handicap Alternativo & Margem de Domínio",
+        "Força estrutural",
+        altVote,
+        altVote === "neutro" ? 0.49 : clamp(0.58 + Math.abs(expectedMarginHome) / (altThr * 2.8), 0.58, 0.85),
+        `Margem projetada ${expectedMarginHome >= 0 ? "+" : ""}${expectedMarginHome.toFixed(1)} vs limiar handicap alternativo (±${altThr.toFixed(1)}).`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-alternate-spread-power",
+        "Handicap Alternativo & Margem de Domínio",
+        "Força estrutural",
+        "Requer margem esperada e probabilidade de modelo para handicap alternativo."
+      )
+    );
+  }
+
+  if (spreadCoverHomeProb !== null && expectedMarginHome !== null && event.odds?.details) {
+    const coverDog =
+      expectedMarginHome < 0 && spreadCoverHomeProb >= 0.56
+        ? "home"
+        : expectedMarginHome > 0 && 1 - spreadCoverHomeProb >= 0.56
+          ? "away"
+          : "neutro";
+    votes.push(
+      makeExec(
+        "ms-underdog-plus-spread-shield",
+        "Proteção Underdog +Handicap (Cobertura)",
+        "Força estrutural",
+        coverDog,
+        coverDog === "neutro" ? 0.48 : clamp(Math.max(spreadCoverHomeProb, 1 - spreadCoverHomeProb), 0.56, 0.82),
+        coverDog === "neutro"
+          ? `Spread ${event.odds.details}: sem assimetria clara de cobertura para o underdog.`
+          : `Underdog (${coverDog === "home" ? event.home : event.away}) apresenta cobertura favorável face à linha ${event.odds.details}.`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-underdog-plus-spread-shield",
+        "Proteção Underdog +Handicap (Cobertura)",
+        "Força estrutural",
+        "Requer linha de handicap publicada e margem esperada."
+      )
+    );
+  }
+
+  // 2. Forma e contexto (+2)
+  if (hasRecords && hPct !== null && aPct !== null) {
+    const venueAdj = isIndividual ? 0 : 0.03;
+    const splitEdge = hPct - aPct + venueAdj;
+    const v = splitEdge >= 0.1 ? "home" : splitEdge <= -0.1 ? "away" : "neutro";
+    votes.push(
+      makeExec(
+        "ms-home-away-split-pressure",
+        "Pressão Casa vs Deslocação",
+        "Forma e contexto",
+        v,
+        v === "neutro" ? 0.49 : clamp(0.54 + Math.abs(splitEdge) * 0.65, 0.55, 0.84),
+        `Diferencial Casa/Fora ajustado: Casa ${pctStr(hPct)} vs Fora ${pctStr(aPct)} (bónus pista +${(venueAdj * 100).toFixed(0)} pp).`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-home-away-split-pressure",
+        "Pressão Casa vs Deslocação",
+        "Forma e contexto",
+        "Requer registos V-D oficiais válidos em ambos os lados."
+      )
+    );
+  }
+
+  if (pythHomeProb !== null && hPct !== null && aPct !== null && rH !== null && rA !== null) {
+    const homeTriple = pythHomeProb >= 0.58 && hPct - aPct >= 0.1 && rA - rH >= 3;
+    const awayTriple = pythHomeProb <= 0.42 && aPct - hPct >= 0.1 && rH - rA >= 3;
+    const v = homeTriple ? "home" : awayTriple ? "away" : "neutro";
+    votes.push(
+      makeExec(
+        "ms-high-leverage-favorite-lock",
+        "Favorito Estrutural de Alta Convicção",
+        "Forma e contexto",
+        v,
+        v === "neutro" ? 0.48 : clamp(Math.max(pythHomeProb, 1 - pythHomeProb) + 0.04, 0.62, 0.87),
+        v === "neutro"
+          ? `Sem tripla convergência simultânea (Pitagórico ${pctStr(pythHomeProb)} · #${rH} vs #${rA}).`
+          : `Tripla validação confirmada: Pitagórico (${pctStr(pythHomeProb)}), V-D (${pctStr(hPct)} vs ${pctStr(aPct)}) e ranking (#${rH} vs #${rA}).`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-high-leverage-favorite-lock",
+        "Favorito Estrutural de Alta Convicção",
+        "Forma e contexto",
+        "Requer Pitagórico, registos V-D e rankings simultâneos."
+      )
+    );
+  }
+
+  // 3. Mercados e preços (+2)
+  if (projectedTotal !== null && expectedMarginHome !== null && ouLine !== null) {
+    const halfOu = ouLine / 2;
+    const impH = (projectedTotal + expectedMarginHome) / 2;
+    const impA = (projectedTotal - expectedMarginHome) / 2;
+    const deltaH = impH - halfOu;
+    const deltaA = impA - halfOu;
+    const thr = event.sport === "basketball" ? 3.0 : event.sport === "american-football" ? 2.5 : 0.45;
+    const v = deltaH - deltaA >= thr ? "home" : deltaA - deltaH >= thr ? "away" : "neutro";
+    votes.push(
+      makeExec(
+        "ms-team-total-implied-edge",
+        "Assimetria Totais por Equipa vs Linha",
+        "Mercados e preços",
+        v,
+        v === "neutro" ? 0.49 : clamp(0.56 + Math.abs(deltaH - deltaA) / (thr * 3), 0.56, 0.83),
+        `Totais implícitos vs O/U (${halfOu.toFixed(1)}): Casa ${impH.toFixed(1)} vs Fora ${impA.toFixed(1)}.`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-team-total-implied-edge",
+        "Assimetria Totais por Equipa vs Linha",
+        "Mercados e preços",
+        "Requer linha O/U publicada, projeção total e margem esperada."
+      )
+    );
+  }
+
+  if (spreadCoverHomeProb !== null && mlSteamHomePp !== null && hasOdds) {
+    const alignedHome = mlSteamHomePp >= 1.5 && spreadCoverHomeProb >= 0.54;
+    const alignedAway = mlSteamHomePp <= -1.5 && spreadCoverHomeProb <= 0.46;
+    const v = alignedHome ? "home" : alignedAway ? "away" : "neutro";
+    votes.push(
+      makeExec(
+        "ms-spread-clv-efficiency",
+        "Eficiência de Fecho & Cobertura CLV",
+        "Mercados e preços",
+        v,
+        v === "neutro" ? 0.48 : clamp(0.57 + Math.abs(mlSteamHomePp) * 0.02, 0.58, 0.84),
+        `Fluxo CLV (${mlSteamHomePp >= 0 ? "+" : ""}${mlSteamHomePp.toFixed(1)} pp) × cobertura spread (${pctStr(spreadCoverHomeProb)}).`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-spread-clv-efficiency",
+        "Eficiência de Fecho & Cobertura CLV",
+        "Mercados e preços",
+        "Requer histórico abertura→fecho de Moneyline e linha de spread."
+      )
+    );
+  }
+
+  // 4. Modelo de totais (+2)
+  if (projectedTotal !== null && ouLine !== null && overProbModel !== null && expectedMarginHome !== null) {
+    const edgeOu = overProbModel - 0.5;
+    const clearPace = Math.abs(edgeOu) >= 0.06;
+    const thrMargin = event.sport === "basketball" ? 2.5 : event.sport === "american-football" ? 2.5 : 0.35;
+    const v =
+      clearPace && Math.abs(expectedMarginHome) >= thrMargin
+        ? expectedMarginHome > 0
+          ? "home"
+          : "away"
+        : "neutro";
+    votes.push(
+      makeExec(
+        "ms-totals-over-under-conviction",
+        "Convicção Direcional Totais (Over/Under)",
+        "Modelo de totais",
+        v,
+        clearPace ? clamp(Math.max(overProbModel, 1 - overProbModel), 0.56, 0.83) : 0.49,
+        `${overProbModel >= 0.5 ? `Over ${ouLine}` : `Under ${ouLine}`} a ${pctStr(Math.max(overProbModel, 1 - overProbModel))} (projeção ${projectedTotal}).`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-totals-over-under-conviction",
+        "Convicção Direcional Totais (Over/Under)",
+        "Modelo de totais",
+        "Requer projeção total, linha O/U e margem esperada."
+      )
+    );
+  }
+
+  if (event.linescores && event.linescores.home.length >= 2 && event.linescores.away.length >= 2) {
+    const hArr = event.linescores.home.map((x) => Number(x)).filter(Number.isFinite);
+    const aArr = event.linescores.away.map((x) => Number(x)).filter(Number.isFinite);
+    const periods = Math.min(hArr.length, aArr.length);
+    if (periods >= 2) {
+      let hWins = 0;
+      let aWins = 0;
+      for (let i = 0; i < periods; i++) {
+        if (hArr[i] > aArr[i]) hWins++;
+        else if (aArr[i] > hArr[i]) aWins++;
+      }
+      const rawV = hWins >= aWins + 2 || (periods === 2 && hWins === 2) ? "home" : aWins >= hWins + 2 || (periods === 2 && aWins === 2) ? "away" : "neutro";
+      const v = event.phase === "in" ? gateMultiSportLiveSide(rawV) : rawV;
+      votes.push(
+        makeExec(
+          "ms-quarter-period-consistency",
+          "Consistência Multi-Parcial (Estabilidade)",
+          "Modelo de totais",
+          v,
+          v === "neutro" ? 0.49 : clamp(0.58 + Math.abs(hWins - aWins) * 0.06, 0.58, 0.82),
+          `Parciais ganhos em ${periods} períodos: Casa ${hWins} vs Fora ${aWins}.`
+        )
+      );
+    } else {
+      votes.push(
+        makeWaiting(
+          "ms-quarter-period-consistency",
+          "Consistência Multi-Parcial (Estabilidade)",
+          "Modelo de totais",
+          "Parciais insuficientes para medir consistência."
+        )
+      );
+    }
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-quarter-period-consistency",
+        "Consistência Multi-Parcial (Estabilidade)",
+        "Modelo de totais",
+        "Aguarda ≥ 2 parciais oficiais."
+      )
+    );
+  }
+
+  // 5. Contexto avançado (+2)
+  if (telemetry.comparisonsCount > 0 && projectedTotal !== null && ouLine !== null) {
+    const rawV = telemetry.netHomeEdge >= 0.018 ? "home" : telemetry.netHomeEdge <= -0.018 ? "away" : "neutro";
+    const v = event.phase === "in" ? gateMultiSportLiveSide(rawV) : rawV;
+    votes.push(
+      makeExec(
+        "ms-totals-boxscore-pace-fit",
+        "Encaixe de Ritmo & Eficiência Boxscore",
+        "Contexto avançado",
+        v,
+        v === "neutro" ? 0.5 : clamp(0.55 + Math.abs(telemetry.netHomeEdge) * 3.2, 0.56, 0.82),
+        `Boxscore (${telemetry.comparisonsCount} métricas, Δ ${(telemetry.netHomeEdge * 100).toFixed(1)}%) × ritmo ${projectedTotal}/${ouLine}.`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-totals-boxscore-pace-fit",
+        "Encaixe de Ritmo & Eficiência Boxscore",
+        "Contexto avançado",
+        "Requer telemetria boxscore e linha O/U para cruzar ritmo."
+      )
+    );
+  }
+
+  if (summary && summary.injuries.length > 0 && projectedTotal !== null) {
+    const norm = (s: string) => s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+    const hOut = (summary.injuries.find((g) => norm(g.team) === norm(event.home))?.items ?? []).filter((i) =>
+      /fora|out|susp|lesion/i.test(i.status)
+    ).length;
+    const aOut = (summary.injuries.find((g) => norm(g.team) === norm(event.away))?.items ?? []).filter((i) =>
+      /fora|out|susp|lesion/i.test(i.status)
+    ).length;
+    const gap = aOut - hOut;
+    const v = gap >= 2 ? "home" : gap <= -2 ? "away" : "neutro";
+    votes.push(
+      makeExec(
+        "ms-rotation-depth-totals-impact",
+        "Impacto Clínico na Rotação & Totais",
+        "Contexto avançado",
+        v,
+        v === "neutro" ? 0.5 : clamp(0.56 + Math.abs(gap) * 0.045, 0.56, 0.79),
+        `Baixas confirmadas (Out): Casa ${hOut} vs Fora ${aOut} (projeção total ${projectedTotal}).`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-rotation-depth-totals-impact",
+        "Impacto Clínico na Rotação & Totais",
+        "Contexto avançado",
+        "Requer boletim clínico com ausências e projeção de ritmo."
+      )
+    );
+  }
+
+  // 6. Ritmo live & risco (+2)
+  if (event.phase === "in" && liveScoreGap !== null && liveStudy !== null) {
+    const rawSide = liveScoreGap >= 3 ? "home" : liveScoreGap <= -3 ? "away" : "neutro";
+    const v = gateMultiSportLiveSide(rawSide);
+    votes.push(
+      makeExec(
+        "ms-live-totals-pace-projection",
+        "Projeção Live de Ritmo & Totais Restantes",
+        "Ritmo live & risco",
+        v,
+        v === "neutro" ? 0.5 : clamp(0.58 + Math.min(Math.abs(liveScoreGap) / Math.max(1, blowoutLimit), 0.24), 0.58, 0.84),
+        `Ritmo ao vivo (${liveScoreH}–${liveScoreA}): ${liveStudy.stateSummary}`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-live-totals-pace-projection",
+        "Projeção Live de Ritmo & Totais Restantes",
+        "Ritmo live & risco",
+        "Ativa apenas com o evento em direto."
+      )
+    );
+  }
+
+  if (event.phase === "in" && liveScoreGap !== null && spreadCoverHomeProb !== null) {
+    const preSide = spreadCoverHomeProb >= 0.55 ? "home" : spreadCoverHomeProb <= 0.45 ? "away" : "neutro";
+    const liveLeader = liveScoreGap > 0 ? "home" : liveScoreGap < 0 ? "away" : "neutro";
+    const aligned = preSide !== "neutro" && preSide === liveLeader && Math.abs(liveScoreGap) >= 2;
+    const rawV = aligned ? preSide : Math.abs(liveScoreGap) >= Math.max(4, Math.round(blowoutLimit * 0.5)) ? liveLeader : "neutro";
+    const v = gateMultiSportLiveSide(rawV);
+    votes.push(
+      makeExec(
+        "ms-live-spread-cover-hold",
+        "Sustentação ao Vivo da Cobertura de Spread",
+        "Ritmo live & risco",
+        v,
+        v === "neutro" ? 0.5 : 0.67,
+        `Marcador ${liveScoreH}–${liveScoreA} vs cobertura pré-jogo (${pctStr(spreadCoverHomeProb)} Casa).`
+      )
+    );
+  } else {
+    votes.push(
+      makeWaiting(
+        "ms-live-spread-cover-hold",
+        "Sustentação ao Vivo da Cobertura de Spread",
+        "Ritmo live & risco",
+        "Ativa ao vivo quando existe linha pré-jogo de spread."
+      )
+    );
   }
 
   return votes;

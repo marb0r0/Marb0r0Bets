@@ -58,11 +58,13 @@ import { findBestEligiblePick, pct, type SlipPick } from "../types";
 
 type MatchCenterProps = {
   matches: MatchView[];
+  totalBoardMatches?: number;
   highlightedTeams: Record<string, string>;
   loading: boolean;
   statusLabel: string;
   refreshing: boolean;
   refresh: () => void;
+  onNextDay?: () => void;
   agentContexts?: Record<string, MatchAgentContext | null>;
   liveDetails?: Record<string, MatchDetail>;
   livePrevTelemetry?: Record<string, LiveTelemetrySnapshot>;
@@ -98,11 +100,13 @@ const EVENT_TYPE_LABEL: Record<MatchTimelineEventType, string> = {
 
 export default function MatchCenter({
   matches,
+  totalBoardMatches,
   highlightedTeams,
   loading,
   statusLabel,
   refreshing,
   refresh,
+  onNextDay,
   agentContexts,
   liveDetails,
   livePrevTelemetry,
@@ -136,6 +140,18 @@ export default function MatchCenter({
     () => Array.from(new Set(matches.map((m) => m.league))).sort((a, b) => a.localeCompare(b)),
     [matches]
   );
+
+  useEffect(() => {
+    if (league !== "all" && matches.length > 0 && !leagues.includes(league)) {
+      setLeague("all");
+    }
+  }, [league, leagues, matches.length]);
+
+  useEffect(() => {
+    if (phase !== "all" && matches.length > 0 && !matches.some((m) => m.phase === phase)) {
+      setPhase("all");
+    }
+  }, [phase, matches]);
 
   const preReportById = useMemo(() => {
     const map = new Map<string, MatchAgentReport>();
@@ -441,7 +457,52 @@ export default function MatchCenter({
         </div>
       ) : !visible.length ? (
         <div className="empty-box">
-          Não existem jogos que correspondam aos filtros selecionados.
+          <div className="stack-sm">
+            <span>
+              {(totalBoardMatches ?? matches.length) > 0
+                ? `Não existem jogos visíveis com os filtros atuais (${totalBoardMatches ?? matches.length} jogos carregados no dia).`
+                : "Sem jogos disponíveis para esta data neste momento."}
+            </span>
+            <div className="card-foot-actions">
+              {(phase !== "all" ||
+                league !== "all" ||
+                Boolean(searchQuery.trim()) ||
+                onlyWithOdds ||
+                onlyConfluence ||
+                onlyConsensus75 ||
+                onlyEliteConviction) && (
+                <button
+                  type="button"
+                  className="primary-btn"
+                  onClick={() => {
+                    setPhase("all");
+                    setLeague("all");
+                    onSearchChange("");
+                    setOnlyWithOdds(false);
+                    setOnlyConfluence(false);
+                    setOnlyConsensus75(false);
+                    setOnlyEliteConviction(false);
+                  }}
+                >
+                  Limpar filtros
+                </button>
+              )}
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={refresh}
+                disabled={refreshing}
+              >
+                <RefreshCw size={14} className={refreshing ? "spin" : ""} />
+                {refreshing ? "A atualizar…" : "Atualizar agora"}
+              </button>
+              {(totalBoardMatches ?? matches.length) === 0 && onNextDay && (
+                <button type="button" className="secondary-btn" onClick={onNextDay}>
+                  Ver dia seguinte
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       ) : (
         <>
@@ -1180,7 +1241,8 @@ export function MatchCard({
                           <div className="signal-row" key={opp.id}>
                             <div className="signal-main">
                               <strong className={idx === 0 ? "text-positive" : undefined}>
-                                {idx === 0 ? "★ " : ""}{opp.market} — {opp.selection}
+                                {idx === 0 && <span className="lead-pick-tag">Destaque</span>}
+                                {opp.market} — {opp.selection}
                               </strong>
                               <span>
                                 {opp.category} · {opp.thesis}
@@ -1297,7 +1359,8 @@ export function MatchCard({
                         <div className="signal-row" key={opp.id}>
                           <div className="signal-main">
                             <strong className={idx === 0 ? "text-positive" : undefined}>
-                              {idx === 0 ? "★ " : ""}{opp.market} — {opp.selection}
+                              {idx === 0 && <span className="lead-pick-tag">Destaque</span>}
+                              {opp.market} — {opp.selection}
                             </strong>
                             <span>{opp.category} · {opp.thesis}</span>
                           </div>

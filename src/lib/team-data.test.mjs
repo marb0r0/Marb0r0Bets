@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fetchCompetitionTeams, fetchCompetitionStandings, fetchTeamSquad, fetchPlayerStatistics, fetchTeamSeasonStatistics } from "./team-data.ts";
+import {
+  fetchCompetitionTeams,
+  fetchCompetitionStandings,
+  fetchTeamSquad,
+  fetchPlayerStatistics,
+  fetchTeamSeasonStatistics,
+  resetTeamDataCacheForTests,
+} from "./team-data.ts";
+
+test.beforeEach(() => {
+  resetTeamDataCacheForTests();
+});
 
 test("loads and normalizes ESPN competition teams", async () => {
   const previous = globalThis.fetch;
@@ -145,4 +156,34 @@ test("aggregates team statistics only from completed matches with available summ
 test("rejects invalid team-season statistic parameters", async () => {
   await assert.rejects(()=>fetchTeamSeasonStatistics("por.1","bad",2026),/inválida/);
   await assert.rejects(()=>fetchTeamSeasonStatistics("por.1","101",2026,0),/inválido/);
+});
+
+test("reuses fresh competition team cache and coalesces concurrent requests", async () => {
+  const previous = globalThis.fetch;
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount++;
+    await new Promise((r) => setTimeout(r, 15));
+    return new Response(
+      JSON.stringify({
+        sports: [{ leagues: [{ teams: [{ team: { id: "101", displayName: "Clube Cache" } }] }] }],
+      }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  };
+  try {
+    const [r1, r2] = await Promise.all([
+      fetchCompetitionTeams("por.1"),
+      fetchCompetitionTeams("por.1"),
+    ]);
+    assert.equal(fetchCount, 1);
+    assert.equal(r1.items[0].name, "Clube Cache");
+    assert.equal(r2.items[0].name, "Clube Cache");
+
+    const r3 = await fetchCompetitionTeams("por.1");
+    assert.equal(fetchCount, 1);
+    assert.equal(r3.items[0].name, "Clube Cache");
+  } finally {
+    globalThis.fetch = previous;
+  }
 });
