@@ -1004,13 +1004,52 @@ function readBoardSnapshot(date:string,history:HistoricalMatchResult[],maxAgeMs=
     return null;
   }
 }
+export function mergeBoardWithFallback(fresh:Board,fallback:Board|null|undefined):Board{
+  if(!fallback||!Array.isArray(fallback.matches)||fallback.matches.length===0){
+    return fresh;
+  }
+  if(fresh.feedStatus==="available"&&fresh.failedLeagues.length===0){
+    return fresh;
+  }
+  const failedSet=new Set(fresh.failedLeagues);
+  const freshById=new Map(fresh.matches.map(m=>[m.id,m]));
+  const preserveAll=fresh.feedStatus==="unavailable"||fresh.matches.length===0;
+  const merged=[...fresh.matches];
+  for(const prev of fallback.matches){
+    if(freshById.has(prev.id))continue;
+    if(preserveAll||failedSet.has(prev.league)){
+      merged.push(prev);
+    }
+  }
+  merged.sort((a,b)=>{
+    const rank=(p:Phase)=>p==="in"?0:p==="pre"?1:2;
+    return rank(a.phase)-rank(b.phase)||a.kickoff.localeCompare(b.kickoff);
+  });
+  return {
+    ...fresh,
+    matches:merged,
+    feedStatus:merged.length>0?"partial":fresh.feedStatus,
+    fromCache:fresh.matches.length===0?true:fresh.fromCache,
+  };
+}
 function persistBoardSnapshot(date:string,board:Board){
   if(!board.matches.length)return;
+  if(board.feedStatus==="partial"&&board.failedLeagues.length>=40&&board.matches.length<5){
+    const prev=lastGoodByDate.get(date);
+    if(prev&&prev.board.matches.length>board.matches.length)return;
+  }
   const savedAt=Date.now();
   lastGoodByDate.set(date,{savedAt,board});
   if(typeof window==="undefined")return;
   try{
     const targetKey=snapshotKey(date);
+    const existingRaw=window.localStorage.getItem(targetKey);
+    if(existingRaw&&board.feedStatus==="partial"){
+      const existingParsed=JSON.parse(existingRaw) as {board?:Board};
+      if(existingParsed?.board?.matches?.length&&existingParsed.board.matches.length>board.matches.length){
+        return;
+      }
+    }
     window.localStorage.setItem(targetKey,JSON.stringify({savedAt,board}));
     const keys:string[]=[];
     for(let i=0;i<window.localStorage.length;i++){
@@ -1110,7 +1149,7 @@ export async function fetchFootballBoardByDateDirect(
   let next=0;
   const results=new Array<Awaited<ReturnType<typeof fetchOne>>>(COMPETITIONS.length);
   const rateState={rateLimitHits:0,aborted:false};
-  const workerCount=Math.min(6,COMPETITIONS.length);
+  const workerCount=Math.min(4,COMPETITIONS.length);
   const worker=async()=>{
     while(next<COMPETITIONS.length){
       if(rateState.aborted){
@@ -1120,6 +1159,9 @@ export async function fetchFootballBoardByDateDirect(
       }
       const i=next++;
       results[i]=await fetchOne(COMPETITIONS[i],date,history,rateState);
+      if(!rateState.aborted&&next<COMPETITIONS.length){
+        await pause(15);
+      }
     }
   };
   await Promise.all(Array.from({length:workerCount},worker));
@@ -1129,7 +1171,7 @@ export async function fetchFootballBoardByDateDirect(
   const failedLeagues=results.flatMap((x,i)=>x.ok?[]:[COMPETITIONS[i].name]);
   const anySupportedSucceeded=results.some(x=>x.ok&&!x.unsupported);
   const feedStatus:Board["feedStatus"]=!anySupportedSucceeded?"unavailable":failedLeagues.length?"partial":matches.length?"available":"empty";
-  return {
+  const rawBoard:Board={
     generatedAt:new Date().toISOString(),
     matches,
     source:"ESPN public scoreboard · Poisson/Dixon–Coles · histórico por equipa quando elegível",
@@ -1137,6 +1179,13 @@ export async function fetchFootballBoardByDateDirect(
     failedLeagues,
     fromCache:false,
   };
+  if(failedLeagues.length>0){
+    const prev=lastGoodByDate.get(date);
+    if(prev&&prev.board.matches.length>0){
+      return rehydrateBoardWithHistory(mergeBoardWithFallback(rawBoard,prev.board),history);
+    }
+  }
+  return rawBoard;
 }
 /** Refresh only competitions that currently contain live matches, keeping the 10-second live poll lightweight. */
 export async function refreshLiveMatches(current:MatchView[]):Promise<MatchView[]> {
@@ -1161,7 +1210,7 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
   if(!force&&hit&&hit.expires>Date.now())return {...hit.board,fromCache:true};
   if(!force&&isBrowserHttp()){
     const snap=readBoardSnapshot(date,history,90_000);
-    if(snap){
+    if(snap&&snap.board.feedStatus==="available"&&snap.board.failedLeagues.length===0){
       const ttl=snap.board.matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL;
       cache.set(cacheKey,{expires:Date.now()+Math.max(15_000,ttl-snap.ageMs),board:snap.board});
       return snap.board;
@@ -1169,24 +1218,30 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
   }
   const pending=inflight.get(cacheKey);if(pending&&!force)return pending;
   const request=(async():Promise<Board>=>{
+    const localBackup=readBoardSnapshot(date,history,MAX_STALE_SNAPSHOT_MS)?.board??hit?.board??null;
     let serverStaleBoard:Board|null=null;
     if(isBrowserHttp()){
       try{
         const resp=await fetch(`/api/football-board?date=${encodeURIComponent(date)}${force?"&force=1":""}`,{
           headers:{accept:"application/json"},
-          signal:timeoutSignal(16_000),
+          signal:timeoutSignal(32_000),
         });
         if(resp.ok){
           const payload=await resp.json() as Board&{stale?:boolean};
           if(payload&&Array.isArray(payload.matches)){
             const hydrated=rehydrateBoardWithHistory(payload,history);
-            if(!payload.stale&&(hydrated.matches.length>0||hydrated.feedStatus==="empty")){
-              if(hydrated.matches.length>0)persistBoardSnapshot(date,hydrated);
-              cache.set(cacheKey,{expires:Date.now()+(hydrated.matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL),board:hydrated});
-              return hydrated;
+            const fallback=serverStaleBoard??localBackup;
+            const resolved=hydrated.feedStatus==="partial"||hydrated.failedLeagues.length>0
+              ?mergeBoardWithFallback(hydrated,fallback)
+              :hydrated;
+            if(!payload.stale&&(resolved.matches.length>0||resolved.feedStatus==="empty")){
+              if(resolved.matches.length>0)persistBoardSnapshot(date,resolved);
+              const ttl=resolved.feedStatus==="partial"?25_000:resolved.matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL;
+              cache.set(cacheKey,{expires:Date.now()+ttl,board:resolved});
+              return resolved;
             }
-            if(hydrated.matches.length>0){
-              serverStaleBoard={...hydrated,fromCache:true,feedStatus:"partial" as const};
+            if(resolved.matches.length>0){
+              serverStaleBoard={...resolved,fromCache:true,feedStatus:"partial" as const};
             }
           }
         }
@@ -1196,30 +1251,29 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
     }
 
     const directBoard=await fetchFootballBoardByDateDirect(date,history);
-    if(directBoard.matches.length>0){
-      persistBoardSnapshot(date,directBoard);
-      cache.set(cacheKey,{expires:Date.now()+(directBoard.matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL),board:directBoard});
-      return directBoard;
+    const bestBackup=serverStaleBoard??localBackup;
+    const mergedDirect=directBoard.feedStatus==="partial"||directBoard.failedLeagues.length>0
+      ?mergeBoardWithFallback(directBoard,bestBackup)
+      :directBoard;
+    if(mergedDirect.matches.length>0){
+      persistBoardSnapshot(date,mergedDirect);
+      const ttl=mergedDirect.feedStatus==="partial"?25_000:mergedDirect.matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL;
+      cache.set(cacheKey,{expires:Date.now()+ttl,board:mergedDirect});
+      return mergedDirect;
     }
 
-    if(directBoard.feedStatus==="empty"){
-      cache.set(cacheKey,{expires:Date.now()+IDLE_TTL,board:directBoard});
-      return directBoard;
+    if(mergedDirect.feedStatus==="empty"){
+      cache.set(cacheKey,{expires:Date.now()+IDLE_TTL,board:mergedDirect});
+      return mergedDirect;
     }
 
     // Upstream failed or was rate-limited: never poison the cache with empty results; return best real cached board available.
-    if(serverStaleBoard){
-      persistBoardSnapshot(date,serverStaleBoard);
-      return serverStaleBoard;
+    if(bestBackup&&bestBackup.matches.length>0){
+      const restored=rehydrateBoardWithHistory({...bestBackup,feedStatus:"partial" as const},history,true);
+      persistBoardSnapshot(date,restored);
+      return restored;
     }
-    if(hit&&hit.board.matches.length>0){
-      return rehydrateBoardWithHistory({...hit.board,feedStatus:"partial" as const},history,true);
-    }
-    const backup=readBoardSnapshot(date,history,MAX_STALE_SNAPSHOT_MS);
-    if(backup){
-      return {...backup.board,feedStatus:"partial" as const,fromCache:true};
-    }
-    return directBoard;
+    return mergedDirect;
   })().finally(()=>{inflight.delete(cacheKey);});
   inflight.set(cacheKey,request);
   return request;

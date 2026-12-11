@@ -163,3 +163,82 @@ test("loadBoard marks feedStatus unavailable when all supported leagues fail (ev
     resetFootballBoardCacheForTests();
   }
 });
+
+test("loadBoard preserves matches from failed leagues when a partial refresh hits rate limiting after 1 match", async () => {
+  const originalFetch = globalThis.fetch;
+  resetFootballBoardCacheForTests();
+  try {
+    let partialBlock = false;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/soccer/por.1/")) {
+        return new Response(
+          JSON.stringify({
+            events: [
+              {
+                id: "999101",
+                date: "2099-01-01T18:00Z",
+                status: { type: { state: "pre", shortDetail: "18:00" } },
+                competitions: [
+                  {
+                    competitors: [
+                      { homeAway: "home", form: "WWWWW", team: { displayName: "Sporting CP", abbreviation: "SCP" } },
+                      { homeAway: "away", form: "LLLLL", team: { displayName: "Estoril", abbreviation: "EST" } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url.includes("/soccer/eng.1/")) {
+        if (partialBlock) {
+          return new Response("Access Denied", { status: 403 });
+        }
+        return new Response(
+          JSON.stringify({
+            events: [
+              {
+                id: "999102",
+                date: "2099-01-01T20:00Z",
+                status: { type: { state: "pre", shortDetail: "20:00" } },
+                competitions: [
+                  {
+                    competitors: [
+                      { homeAway: "home", form: "WWWWW", team: { displayName: "Arsenal", abbreviation: "ARS" } },
+                      { homeAway: "away", form: "DDDDD", team: { displayName: "Chelsea", abbreviation: "CHE" } },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (partialBlock) {
+        return new Response("Access Denied", { status: 403 });
+      }
+      return new Response(JSON.stringify({ events: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const full = await loadBoard(0, true);
+    assert.equal(full.matches.length, 2);
+    assert.equal(full.feedStatus, "available");
+
+    partialBlock = true;
+    const partial = await loadBoard(0, true);
+    assert.equal(partial.matches.length, 2);
+    assert.equal(partial.feedStatus, "partial");
+    assert.ok(partial.matches.some((m) => m.home === "Sporting CP"));
+    assert.ok(partial.matches.some((m) => m.home === "Arsenal"));
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetFootballBoardCacheForTests();
+  }
+});

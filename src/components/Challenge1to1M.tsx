@@ -374,16 +374,19 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
           const reportsByMatchId = new Map<string, ReturnType<typeof runAgentsForBoard>[number]>();
 
           try {
-            const sample = matches.filter((m) => m.odds).slice(0, 20);
-            await Promise.all(
-              sample.map(async (m) => {
-                try {
-                  contexts[m.id] = await loadMatchAgentContext(m.leagueId, m.id);
-                } catch {
-                  contexts[m.id] = null;
-                }
-              })
-            );
+            const sample = matches.filter((m) => m.odds).slice(0, 12);
+            for (let idx = 0; idx < sample.length; idx += 4) {
+              const chunk = sample.slice(idx, idx + 4);
+              await Promise.all(
+                chunk.map(async (m) => {
+                  try {
+                    contexts[m.id] = await loadMatchAgentContext(m.leagueId, m.id);
+                  } catch {
+                    contexts[m.id] = null;
+                  }
+                })
+              );
+            }
 
             const learningState = loadAgentLearningState(window.localStorage);
             const reports = runAgentsForBoard(matches, contexts, undefined, {
@@ -601,6 +604,9 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       let scannedDays = 0;
       for (const offset of daysToScan) {
         if (isEspnRateLimited()) break;
+        if (scannedDays > 0) {
+          await new Promise((resolve) => window.setTimeout(resolve, 150));
+        }
         const status = await scanDay(offset, false);
         visitedOffsets.add(offset);
         scannedDays++;

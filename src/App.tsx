@@ -11,11 +11,12 @@ import {
   LogOut,
   Menu,
   RefreshCw,
+  Rocket,
   Search,
+  Sparkles,
   Target,
   Ticket,
   Trophy,
-  Rocket,
   Wallet,
   X,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
   extractLiveTelemetrySnapshot,
   loadBoard,
   loadMatchDetails,
+  mergeBoardWithFallback,
   parseLiveMinute,
   refreshLiveMatches,
   type Board,
@@ -85,6 +87,7 @@ const BetPerformance = lazy(() => import("./components/BetPerformance"));
 const IntelligenceHub = lazy(() => import("./components/IntelligenceHub"));
 const SimulatorPanel = lazy(() => import("./components/SimulatorPanel"));
 const SportsHub = lazy(() => import("./components/SportsHub"));
+const SlotsBetclic = lazy(() => import("./components/SlotsBetclic"));
 const Challenge1to1M = lazy(() => import("./components/Challenge1to1M"));
 const TeamHub = lazy(() => import("./components/TeamHub"));
 import { safeStorageSetItem } from "./lib/timeout-signal";
@@ -118,6 +121,7 @@ const NAV_GROUPS: Array<{
     items: [
       { label: "Equipas e ligas", icon: Trophy },
       { label: "Outras modalidades", icon: Activity },
+      { label: "Slots Betclic", icon: Sparkles },
     ],
   },
   {
@@ -218,6 +222,7 @@ export default function App() {
   const lastPreAuditSigRef = useRef("");
   const bootstrapInFlightRef = useRef(false);
   const bootstrappedOffsetsRef = useRef<Set<number>>(new Set());
+  const partialRetryAtRef = useRef<Record<number, number>>({});
   const autoEnrichedKeysRef = useRef<Set<string>>(new Set());
   const imminentLineupRefreshRef = useRef<Record<string, number>>({});
   const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
@@ -395,20 +400,20 @@ export default function App() {
           existing &&
           boardDateOffsetRef.current === requestedOffset &&
           existing.matches.length > 0 &&
-          data.matches.length === 0 &&
-          (data.feedStatus === "unavailable" || data.failedLeagues.length > 0)
+          (data.feedStatus === "unavailable" ||
+            data.feedStatus === "partial" ||
+            data.failedLeagues.length > 0)
         ) {
-          preservedExisting = true;
-          return {
-            ...existing,
-            fromCache: true,
-            feedStatus: "partial",
-          };
+          const merged = mergeBoardWithFallback(data, existing);
+          if (merged.matches.length > data.matches.length) {
+            preservedExisting = true;
+          }
+          return merged;
         }
         boardDateOffsetRef.current = requestedOffset;
         return data;
       });
-      if (preservedExisting) {
+      if (preservedExisting && data.matches.length === 0) {
         setError("ESPN temporariamente indisponível — a manter os últimos jogos reais carregados.");
       } else if (data.feedStatus === "unavailable" && data.matches.length === 0) {
         setError("Não foi possível contactar a ESPN neste momento.");
@@ -430,6 +435,26 @@ export default function App() {
     const timer = window.setInterval(() => void refresh(false, true), 60_000);
     return () => window.clearInterval(timer);
   }, [dateOffset]);
+
+  useEffect(() => {
+    if (
+      !board ||
+      loading ||
+      refreshing ||
+      board.feedStatus !== "partial" ||
+      board.failedLeagues.length === 0
+    ) {
+      return;
+    }
+    const now = Date.now();
+    const lastAttempt = partialRetryAtRef.current[dateOffset] ?? 0;
+    if (now - lastAttempt < 45_000) return;
+    partialRetryAtRef.current[dateOffset] = now;
+    const timer = window.setTimeout(() => {
+      void refresh(true, true);
+    }, 15_000);
+    return () => window.clearTimeout(timer);
+  }, [board?.feedStatus, board?.failedLeagues.length, dateOffset, loading, refreshing]);
 
   const matches = board?.matches ?? [];
   useEffect(() => {
@@ -685,8 +710,8 @@ export default function App() {
   };
 
   const loadContextsInBatches = async (list: MatchView[]) => {
-    for (let i = 0; i < list.length; i += 8) {
-      const chunk = list.slice(i, i + 8);
+    for (let i = 0; i < list.length; i += 4) {
+      const chunk = list.slice(i, i + 4);
       const results = await Promise.all(
         chunk.map(async (m) => [m.id, await loadMatchAgentContext(m.leagueId, m.id)] as const)
       );
@@ -695,6 +720,9 @@ export default function App() {
         for (const [id, ctx] of results) next[id] = ctx;
         return next;
       });
+      if (i + 4 < list.length) {
+        await new Promise((resolve) => window.setTimeout(resolve, 120));
+      }
     }
   };
 
@@ -1772,6 +1800,14 @@ export default function App() {
             </AppErrorBoundary>
           )}
 
+          {page === "Slots Betclic" && (
+            <AppErrorBoundary resetKey={page} sectionLabel="Slots Betclic">
+              <Suspense fallback={<PanelSkeleton label="A carregar monitor de slots Betclic…" />}>
+                <SlotsBetclic onStateMutated={scheduleServerPush} />
+              </Suspense>
+            </AppErrorBoundary>
+          )}
+
           {page === "1 a 1 milhão" && (
             <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Desafio 1 a 1 milhão">
               <Suspense fallback={<PanelSkeleton label="A carregar desafio 1 a 1 milhão…" />}>
@@ -1945,6 +1981,7 @@ export default function App() {
             mobileNavOpen ||
             page === "Equipas e ligas" ||
             page === "Outras modalidades" ||
+            page === "Slots Betclic" ||
             page === "1 a 1 milhão" ||
             page === "As minhas apostas"
               ? "mobile-nav-btn active"

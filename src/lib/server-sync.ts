@@ -40,6 +40,7 @@ import {
   type ChallengeState,
 } from "./challenge-1m.ts";
 import { SLIP_KEY, STAKE_KEY } from "./app-storage.ts";
+import { loadSlotSessions, mergeSlotSessions, saveSlotSessions, type SlotSessionStats } from "./betclic-slots.ts";
 
 export const FORECAST_LEDGER_KEY = "marb0ro-bets:forecast-ledger:v1";
 export const SLIP_UPDATED_AT_KEY = "marb0ro-bets:slip-updated-at:v1";
@@ -70,6 +71,7 @@ type ServerWorkspaceState = {
   bankrollBets?: unknown[];
   challengeState?: ChallengeState | null;
   challengeHistory?: ChallengeEntry[];
+  slotSessions?: Record<string, SlotSessionStats>;
   slip?: unknown[];
   slipUpdatedAt?: string | null;
   stake?: number | null;
@@ -262,6 +264,9 @@ export async function hydrateFromServer(storage: Storage): Promise<{
     ).slice(-500) as ChallengeEntry[];
     saveChallengeHistory(storage, mergedChallengeHistory);
 
+    const mergedSlotSessions = mergeSlotSessions(loadSlotSessions(storage), remote.slotSessions);
+    saveSlotSessions(storage, mergedSlotSessions);
+
     // Sync Boletim slip & stake
     let localSlip: unknown[] = [];
     try {
@@ -394,6 +399,7 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
       oddsSnapshots: Array.isArray(oddsSnapshots) ? oddsSnapshots.slice(-2000) : [],
       challengeState,
       challengeHistory,
+      slotSessions: loadSlotSessions(storage),
       slip,
       slipUpdatedAt,
       stake,

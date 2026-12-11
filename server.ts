@@ -11,7 +11,8 @@ import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigur
 import { applyBankrollPlacement, BankrollPlacementError, preserveCommittedBankroll } from "./server/bankroll-placement.ts";
 import { applyBankrollSettlement, BankrollSettlementError } from "./server/bankroll-settlement.ts";
 import { fetchEspnJsonWithServerCache, isServerEspnRateLimited, isValidDateYyyymmdd, isValidSlug, registerEspnProxyRoutes } from "./server/espn-proxy.ts";
-import { fetchFootballBoardByDateDirect, type Board } from "./src/lib/football.ts";
+import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
+import { BETCLIC_PT_SLOTS, mergeSlotSessions, type BetclicProbeStatus, type SlotSessionStats } from "./src/lib/betclic-slots.ts";
 
 function readArg(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -200,6 +201,7 @@ type WorkspaceState = {
   bankrollBets: Array<Record<string, unknown>>;
   challengeState: Record<string, unknown> | null;
   challengeHistory: Array<Record<string, unknown>>;
+  slotSessions: Record<string, SlotSessionStats>;
   slip: Array<Record<string, unknown>>;
   slipUpdatedAt: string | null;
   stake: number | null;
@@ -220,6 +222,7 @@ const defaultState = (): WorkspaceState => ({
   bankrollBets: [],
   challengeState: null,
   challengeHistory: [],
+  slotSessions: {},
   slip: [],
   slipUpdatedAt: null,
   stake: null,
@@ -471,7 +474,10 @@ async function startServer() {
 
     const now = Date.now();
     const existing = footballBoardCache.get(date);
-    const minForceGap = 20_000;
+    const existingIsPartial = Boolean(
+      existing && (existing.board.feedStatus === "partial" || existing.board.failedLeagues.length > 0)
+    );
+    const minForceGap = existingIsPartial ? 5_000 : 20_000;
     if (existing && ((!force && existing.expiresAt > now) || (force && now - existing.fetchedAt < minForceGap))) {
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("X-Cache", "HIT");
@@ -484,15 +490,37 @@ async function startServer() {
       pending = (async () => {
         const fresh = await fetchFootballBoardByDateDirect(date, []);
         const ts = Date.now();
-        if (fresh.matches.length > 0 || fresh.feedStatus === "empty") {
-          const ttl = fresh.matches.some((m) => m.phase === "in") ? 60_000 : 180_000;
-          if (fresh.matches.length > 0) {
-            footballBoardCache.set(date, { board: fresh, fetchedAt: ts, expiresAt: ts + ttl });
-            persistFootballBoardCache();
-          } else if (!existing || ts - existing.fetchedAt > 12 * 60 * 60_000) {
-            footballBoardCache.set(date, { board: fresh, fetchedAt: ts, expiresAt: ts + ttl });
+        const prior = footballBoardCache.get(date);
+        const merged = mergeBoardWithFallback(fresh, prior?.board ?? null);
+        if (merged.matches.length > 0 || merged.feedStatus === "empty") {
+          const isPartial = merged.feedStatus === "partial" || merged.failedLeagues.length > 0;
+          const ttl = isPartial
+            ? 25_000
+            : merged.matches.some((m) => m.phase === "in")
+              ? 60_000
+              : 180_000;
+          const severelyTruncated = fresh.failedLeagues.length >= 40 && fresh.matches.length < 5;
+          const keepsCoverage =
+            !prior ||
+            !isPartial ||
+            merged.matches.length >= prior.board.matches.length ||
+            ts - prior.fetchedAt > 12 * 60 * 60_000;
+          if (merged.matches.length > 0 && keepsCoverage) {
+            footballBoardCache.set(date, { board: merged, fetchedAt: ts, expiresAt: ts + ttl });
+            if (!severelyTruncated) {
+              persistFootballBoardCache();
+            }
+          } else if (merged.feedStatus === "empty" && (!prior || ts - prior.fetchedAt > 12 * 60 * 60_000)) {
+            footballBoardCache.set(date, { board: merged, fetchedAt: ts, expiresAt: ts + ttl });
           }
-          return { status: 200, payload: { ...fresh, stale: false } };
+          return {
+            status: 200,
+            payload: {
+              ...merged,
+              fromCache: fresh.matches.length === 0 && merged.matches.length > 0 ? true : merged.fromCache,
+              stale: false,
+            },
+          };
         }
         const staleHit = footballBoardCache.get(date);
         if (staleHit && staleHit.board.matches.length > 0 && ts - staleHit.fetchedAt <= 12 * 60 * 60_000) {
@@ -520,6 +548,51 @@ async function startServer() {
   });
 
   registerEspnProxyRoutes(app);
+
+  let cachedBetclicProbe: { status: BetclicProbeStatus; expiresAt: number } | null = null;
+  app.get("/api/betclic-slots", async (req: Request, res: Response) => {
+    res.setHeader("Cache-Control", "no-store");
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const now = Date.now();
+    if (forceRefresh || !cachedBetclicProbe || cachedBetclicProbe.expiresAt <= now) {
+      let probe: BetclicProbeStatus;
+      try {
+        const resp = await fetch("https://www.betclic.pt/casino", {
+          method: "HEAD",
+          headers: { "User-Agent": "Mozilla/5.0" },
+          signal: AbortSignal.timeout(4000),
+        });
+        if (resp.ok) {
+          probe = {
+            checkedAt: new Date().toISOString(),
+            betclicLiveFeed: "available",
+            httpStatus: resp.status,
+            note: "Ligação pública betclic.pt/casino alcançada, sem feed de RNG em tempo real (SRIJ).",
+          };
+        } else {
+          probe = {
+            checkedAt: new Date().toISOString(),
+            betclicLiveFeed: resp.status === 403 ? "blocked_403" : "unreachable",
+            httpStatus: resp.status,
+            note: `betclic.pt/casino devolveu HTTP ${resp.status} (CloudFront/SRIJ) — catálogo e probabilidades calculados com matemática certificada dos fornecedores.`,
+          };
+        }
+      } catch {
+        probe = {
+          checkedAt: new Date().toISOString(),
+          betclicLiveFeed: "unreachable",
+          httpStatus: null,
+          note: "betclic.pt/casino indisponível para consulta automática — probabilidades baseadas em frequência matemática certificada.",
+        };
+      }
+      cachedBetclicProbe = { status: probe, expiresAt: now + 60_000 };
+    }
+    return res.status(200).json({
+      serverNow: new Date().toISOString(),
+      probe: cachedBetclicProbe.status,
+      slots: BETCLIC_PT_SLOTS,
+    });
+  });
 
   const ensureWorkspaceAccess = (req: Request, res: Response, checkOrigin = false) => {
     if (!isAuthConfigured()) return true;
@@ -630,6 +703,7 @@ async function startServer() {
             })()
           : prevWorkspaceState.challengeState,
       challengeHistory: mergeById(prevWorkspaceState.challengeHistory ?? [], body.challengeHistory, "id", 500),
+      slotSessions: mergeSlotSessions(prevWorkspaceState.slotSessions ?? {}, body.slotSessions),
       ...(() => {
         if (!Array.isArray(body.slip)) {
           return {

@@ -25,6 +25,21 @@ function mergeWorkspace(current, body) {
       next[key] = !previous || !Number.isFinite(previousTime) || (Number.isFinite(incomingTime) && incomingTime >= previousTime) ? incoming : previous;
     } else next[key] = previous ?? null;
   }
+  if (body.slotSessions && typeof body.slotSessions === "object" && !Array.isArray(body.slotSessions)) {
+    const mergedSlots = { ...(current.slotSessions && typeof current.slotSessions === "object" ? current.slotSessions : {}) };
+    for (const [slotId, val] of Object.entries(body.slotSessions)) {
+      if (!val || typeof val !== "object") continue;
+      const prev = mergedSlots[slotId];
+      const inTime = Date.parse(String(val.lastUpdatedAt || ""));
+      const prevTime = Date.parse(String(prev?.lastUpdatedAt || ""));
+      if (!prev || (!Number.isFinite(prevTime) && Number.isFinite(inTime)) || (Number.isFinite(inTime) && inTime >= prevTime)) {
+        mergedSlots[slotId] = val;
+      }
+    }
+    next.slotSessions = mergedSlots;
+  } else {
+    next.slotSessions = current.slotSessions ?? {};
+  }
   preserveCommittedBankroll(current, next);
   next.updatedAt = new Date().toISOString();
   return next;

@@ -56,6 +56,14 @@ import {
   type SuperiorAgentSynthesis,
 } from "../lib/agent-intelligence";
 import type { ClosingLineItem } from "../lib/server-sync";
+import {
+  BETCLIC_PT_SLOTS,
+  formatSlotProbabilityPct,
+  loadSlotFavorites,
+  loadSlotRtpOverrides,
+  loadSlotSessions,
+} from "../lib/betclic-slots";
+import { evaluateSlotAgentCouncil } from "../lib/slot-agents";
 import AICopilotCard from "./AICopilotCard";
 import LiveValueCalculator from "./LiveValueCalculator";
 import { MatchCard } from "./MatchCenter";
@@ -1615,6 +1623,54 @@ export default function OverviewPage({
               })
             }
           />
+
+          <section className="panel">
+            <div className="panel-head">
+              <div>
+                <span className="eyebrow">Consenso Slots · Betclic Portugal</span>
+                <h3>Melhor Slot Agora (56 Agentes)</h3>
+              </div>
+              <button type="button" className="link-btn" onClick={() => setPage("Slots Betclic")}>
+                Abrir painel <Sparkles size={15} />
+              </button>
+            </div>
+            {(() => {
+              const council = evaluateSlotAgentCouncil(BETCLIC_PT_SLOTS, {
+                strategy: "balanced",
+                betPerSpin: 0.4,
+                sessionBudget: 20,
+                rtpOverrides:
+                  typeof window === "undefined" ? {} : loadSlotRtpOverrides(window.localStorage),
+                sessions:
+                  typeof window === "undefined" ? {} : loadSlotSessions(window.localStorage),
+                favorites:
+                  typeof window === "undefined" ? [] : loadSlotFavorites(window.localStorage),
+              });
+              const top = council.topPick;
+              if (!top) return null;
+              return (
+                <div className="overview-slots-top">
+                  <div className="overview-slots-row">
+                    <div>
+                      <strong>{top.slot.name}</strong>
+                      <div className="muted-label">
+                        {top.slot.provider} · Vol. {top.slot.volatility} · RTP{" "}
+                        {top.effectiveRtp.toFixed(2).replace(".", ",")}%
+                      </div>
+                    </div>
+                    <strong className="mono-num text-positive">
+                      {top.consensusScore.toFixed(1)}/100
+                    </strong>
+                  </div>
+                  <p className="muted-label mono-num">
+                    {council.activeVotingAgents}/{council.totalAgents} agentes ativos ({top.voteCount} votos #1) · Prob. bónus/spin{" "}
+                    {formatSlotProbabilityPct(top.metrics.perSpinProbability, 2)} ·{" "}
+                    {formatSlotProbabilityPct(top.metrics.budgetBonusWithBaseProbability, 1)} em €20
+                  </p>
+                </div>
+              );
+            })()}
+          </section>
 
           <section className="panel">
             <div className="panel-head">

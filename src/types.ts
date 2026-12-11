@@ -6,6 +6,7 @@ export type Page =
   | "Scanner e simulador"
   | "Equipas e ligas"
   | "Outras modalidades"
+  | "Slots Betclic"
   | "Modelos e auditoria"
   | "As minhas apostas"
   | "1 a 1 milhão";

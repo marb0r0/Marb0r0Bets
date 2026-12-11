@@ -275,6 +275,25 @@ export default function MatchCenter({
     [counts.in, matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, agentLearningState]
   );
 
+  const boardTotal = totalBoardMatches ?? matches.length;
+  const hasActiveFilters =
+    phase !== "all" ||
+    league !== "all" ||
+    Boolean(searchQuery.trim()) ||
+    onlyWithOdds ||
+    onlyConfluence ||
+    onlyConsensus75 ||
+    onlyEliteConviction;
+  const resetAllFilters = () => {
+    setPhase("all");
+    setLeague("all");
+    onSearchChange("");
+    setOnlyWithOdds(false);
+    setOnlyConfluence(false);
+    setOnlyConsensus75(false);
+    setOnlyEliteConviction(false);
+  };
+
   return (
     <section className="panel">
       <div className="panel-head">
@@ -286,7 +305,16 @@ export default function MatchCenter({
           </p>
         </div>
         <div className="toolbar-actions">
-          <span className="status-text">{statusLabel} · {matches.length} jogos</span>
+          <span className="status-text">
+            {hasActiveFilters && visible.length !== boardTotal
+              ? `${statusLabel} · ${visible.length} de ${boardTotal} jogos (filtrado)`
+              : `${statusLabel} · ${boardTotal} jogos`}
+          </span>
+          {hasActiveFilters && (
+            <button type="button" className="ghost-btn" onClick={resetAllFilters}>
+              Limpar filtros
+            </button>
+          )}
           <button type="button" className="secondary-btn" onClick={refresh} disabled={refreshing}>
             <RefreshCw size={14} className={refreshing ? "spin" : ""} />
             {refreshing ? "A atualizar…" : "Atualizar"}

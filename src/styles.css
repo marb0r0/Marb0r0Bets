@@ -5742,3 +5742,1121 @@ textarea:focus-visible {
   }
 }
 
+/* ── Slots Betclic ──────────────────────────────────────────────────────── */
+.slots-notice-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.slots-notice-body {
+  flex: 1 1 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.slots-notice-body strong {
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+.slots-panel-head {
+  flex-wrap: wrap;
+}
+
+.slots-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.slot-control-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.slot-control-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.slot-control-field input,
+.slot-control-field select,
+.slots-secondary-filters select {
+  height: 38px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.slot-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text-muted);
+}
+
+.slot-search-box input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  outline: none;
+}
+
+.slot-inline-presets {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slot-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.slot-preset-btn {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.slot-preset-btn:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.slot-preset-btn.active {
+  background: rgba(184, 233, 148, 0.14);
+  border-color: var(--line-strong);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.slots-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.slots-filter-tabs {
+  margin-bottom: 0;
+}
+
+.slots-secondary-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.slots-view-toggle {
+  margin-bottom: 0;
+  margin-left: auto;
+}
+
+.slot-check-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.slot-check-toggle input {
+  accent-color: var(--accent);
+}
+
+.slots-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.slot-card {
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.slot-card.is-selected {
+  border-color: var(--line-strong);
+}
+
+.slot-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.slot-card-head h3 {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.slot-meta-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.slot-feature-desc {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.slot-bonus-panel {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.slot-bonus-primary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.slot-bonus-label {
+  display: block;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.slot-bonus-pct {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.slot-bonus-ratio {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.slot-live-meter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.slot-progress-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(146, 188, 154, 0.14);
+  overflow: hidden;
+}
+
+.slot-progress-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: var(--accent-strong);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.slot-window-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.slot-window-metrics small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-subtle);
+}
+
+.slot-window-metrics strong {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.slot-session-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+.slot-session-summary {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.slot-session-actions,
+.slot-table-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.slot-session-actions .secondary-btn,
+.slot-session-actions .primary-btn,
+.slot-session-actions .ghost-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.slots-empty-state {
+  padding: 36px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.slots-empty-state p {
+  max-width: 52ch;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.slot-detail-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.slot-detail-strip > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.slot-detail-strip small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.slot-detail-strip strong {
+  font-size: 15px;
+}
+
+.slot-detail-strip span {
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.slots-rec-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.slots-rec-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.slots-rec-card:hover {
+  background: var(--surface-raised);
+  border-color: var(--line-strong);
+}
+
+.slots-rec-card small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.slots-rec-card strong {
+  font-size: 15px;
+  font-family: var(--font-display);
+  color: var(--text);
+}
+
+.slots-rec-card span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.slot-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.slot-provider-monogram {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.slot-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.icon-mini-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+}
+
+.icon-mini-btn:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.icon-mini-btn.is-active {
+  background: rgba(184, 233, 148, 0.14);
+  border-color: var(--line-strong);
+  color: var(--accent);
+}
+
+.slot-sub-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.slot-bonus-payout-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.slot-bonus-payout-row input {
+  width: 138px;
+  height: 32px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: var(--font-mono);
+}
+
+.slot-bonus-payout-row .primary-btn,
+.slot-bonus-payout-row .ghost-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.slot-mc-panel {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.slot-mc-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.slot-mc-summary > div {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.slot-mc-summary small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.slot-mc-summary strong {
+  font-size: 18px;
+}
+
+.slot-mc-buckets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+}
+
+.slot-mc-bucket-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slot-mc-bucket-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.slots-top-subtabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.slots-map-readout {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: right;
+}
+
+.slots-map-readout strong {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.slots-map-readout span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.slots-map-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.slots-scatter-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.slots-map-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.slots-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.slots-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  display: inline-block;
+}
+
+.slot-rtp-profile-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 230px;
+}
+
+.slot-rtp-profile-box label {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.slot-rtp-profile-box select {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  font-family: var(--font-mono);
+}
+
+.slots-rng-bench {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.slots-rng-reels {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.slot-reel-cell {
+  min-height: 58px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-subtle);
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.slot-reel-cell.is-win {
+  border-color: rgba(146, 188, 154, 0.35);
+  color: var(--text);
+}
+
+.slot-reel-cell.is-scatter {
+  border-color: rgba(234, 185, 103, 0.45);
+  background: rgba(234, 185, 103, 0.08);
+  color: var(--warning);
+}
+
+.slot-reel-cell.is-bonus {
+  border-color: var(--accent);
+  background: rgba(184, 233, 148, 0.14);
+  color: var(--accent);
+}
+
+.slots-rng-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slots-rng-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.slots-rng-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.slots-rng-stats small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.slots-rng-stats strong {
+  font-size: 17px;
+}
+
+.slots-rollover-inputs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.slot-rollover-stat {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.slots-notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.slots-ranking-strategy-row,
+.slots-quick-rank-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.slots-ranking-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.slots-ranking-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1.45fr) minmax(0, 1.35fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.slots-ranking-row.is-top {
+  border-color: rgba(184, 233, 148, 0.45);
+  background: rgba(184, 233, 148, 0.05);
+}
+
+.slots-ranking-row.is-selected {
+  border-color: var(--line-strong);
+}
+
+.slots-rank-index {
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.slots-ranking-row.is-top .slots-rank-index {
+  background: rgba(184, 233, 148, 0.16);
+  border-color: var(--accent);
+}
+
+.slots-rank-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.slots-rank-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slots-rank-title-line strong {
+  font-size: 14.5px;
+  color: var(--text);
+}
+
+.slots-rank-reason {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.slots-rank-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.slots-rank-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.slots-rank-metrics small {
+  font-size: 11px;
+  color: var(--text-subtle);
+}
+
+.slots-rank-metrics strong {
+  font-size: 13.5px;
+}
+
+.slots-rank-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.slots-rank-actions .secondary-btn {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.slots-ranking-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slots-council-verdict {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(184, 233, 148, 0.42);
+  background: rgba(184, 233, 148, 0.05);
+}
+
+.slots-council-verdict > div {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.slots-council-verdict strong {
+  font-size: 16px;
+}
+
+.slots-families-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.slots-family-card {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.slots-family-card:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-raised);
+}
+
+.slots-family-card.is-selected {
+  border-color: var(--accent);
+  background: rgba(184, 233, 148, 0.08);
+}
+
+.slots-family-head,
+.slots-family-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.slots-family-card strong {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.slots-agent-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.slots-agent-filters input[type="search"] {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  min-width: 210px;
+}
+
+.slots-session-plan {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.slots-plan-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14.5px;
+  margin-bottom: 4px;
+}
+
+.slots-plan-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.slots-plan-stages {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.slots-plan-stage {
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.slots-plan-stage:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-raised);
+}
+
+.slots-plan-stage.is-selected {
+  border-color: var(--accent);
+  background: rgba(184, 233, 148, 0.08);
+}
+
+.slots-plan-stage-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.slots-plan-stage strong {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.slots-companion-bar {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.slots-companion-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.slots-companion-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  flex-wrap: wrap;
+}
+
+.slots-companion-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.slot-inline-rtp-select {
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.overview-slots-top {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.overview-slots-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+@media (max-width: 1120px) {
+  .slots-controls-grid,
+  .slot-detail-strip,
+  .slot-mc-summary,
+  .slots-rng-stats,
+  .slots-rollover-inputs,
+  .slots-council-verdict,
+  .slots-families-grid,
+  .slots-plan-stages {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .slots-ranking-row {
+    grid-template-columns: 40px minmax(0, 1fr);
+  }
+  .slots-rank-metrics {
+    grid-column: 1 / -1;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  .slots-rank-actions {
+    grid-column: 1 / -1;
+  }
+  .slots-rec-strip {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 860px) {
+  .slots-grid,
+  .slots-controls-grid,
+  .slot-detail-strip,
+  .slot-mc-summary,
+  .slot-mc-buckets,
+  .slots-rng-stats,
+  .slots-rollover-inputs,
+  .slots-council-verdict,
+  .slots-families-grid,
+  .slots-plan-stages {
+    grid-template-columns: 1fr;
+  }
+  .slots-rank-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .slots-rng-reels {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .slot-reel-cell {
+    min-height: 46px;
+    font-size: 10.5px;
+  }
+  .slots-map-readout {
+    text-align: left;
+  }
+  .slots-view-toggle {
+    margin-left: 0;
+  }
+}
+
+
+
+
+
+
+
