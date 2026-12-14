@@ -5,6 +5,10 @@
  * - reliabilityFromScore mais conservador em amostras pequenas
  * - buildFamilyReliabilityMap para pesos dinâmicos por família
  * - quality gate com thresholds históricos mais claros
+ *
+ * Melhorias 2026-12:
+ * - applyQualityGate alinhado a docs/FORECAST_QUALITY_GATES.md
+ *   (≥30 jogos, edge residual ≥4%, EV ≥2%)
  */
 
 export type OutcomeSide = "home" | "draw" | "away";
@@ -43,6 +47,20 @@ export type BlendResult = {
 };
 
 const SIDE_KEYS: OutcomeSide[] = ["home", "draw", "away"];
+
+/** Limiares alinhados a docs/FORECAST_QUALITY_GATES.md */
+export const QUALITY_GATE_THRESHOLDS = {
+  /** Amostra mínima de jogos históricos da liga para tip "apostar". */
+  minHistoricalMatches: 30,
+  /** Edge residual mínimo após shrinkage (prob calibrada − mercado justo). */
+  minEdge: 0.04,
+  /** EV mínimo na probabilidade operacional. */
+  minExpectedValue: 0.02,
+  /** Consenso abaixo deste valor gera cautela (não bloqueia sozinho). */
+  cautionConsensusPct: 0.55,
+  /** Consenso forte. */
+  strongConsensusPct: 0.72,
+} as const;
 
 function clamp01(x: number): number {
   if (!Number.isFinite(x)) return 0;
@@ -267,6 +285,8 @@ export type QualityGateResult = {
 export function applyQualityGate(input: QualityGateInput): QualityGateResult {
   const reasons: string[] = [];
   const cautions: string[] = [];
+  const T = QUALITY_GATE_THRESHOLDS;
+
   if (input.supervisorDecision === "abster") {
     return {
       pass: false,
@@ -275,6 +295,7 @@ export function applyQualityGate(input: QualityGateInput): QualityGateResult {
       cautions: ["Supervisor recomenda abstenção — não emitir tip."],
     };
   }
+
   const adjusted = shrinkProbability(
     input.probability,
     input.marketFairProb,
@@ -285,30 +306,53 @@ export function applyQualityGate(input: QualityGateInput): QualityGateResult {
       `Probabilidade ajustada ${(input.probability * 100).toFixed(1)}% → ${(adjusted * 100).toFixed(1)}% (shrinkage).`
     );
   }
+
   let edge = input.edge;
   if (input.marketFairProb !== null) edge = adjusted - input.marketFairProb;
 
-  // Edge mínimo após shrinkage — mantém 4% para compatibilidade com testes existentes
-  if (edge < 0.04) {
+  // P0: amostra histórica insuficiente → não passa (docs: ≥30 jogos da liga)
+  if (input.historicalMatches < T.minHistoricalMatches) {
     return {
       pass: false,
       adjustedProbability: adjusted,
       reasons,
-      cautions: [...cautions, "Edge residual < 4% após ajuste — sem valor suficiente."],
+      cautions: [
+        ...cautions,
+        `Histórico local ${input.historicalMatches} < ${T.minHistoricalMatches} jogos — amostra insuficiente para tip "apostar".`,
+      ],
     };
   }
 
-  if (input.consensusPct !== null && input.consensusPct < 0.55) {
-    cautions.push("Consenso de agentes abaixo de 55% — elevar cautela.");
+  // Edge residual após shrinkage
+  if (edge < T.minEdge) {
+    return {
+      pass: false,
+      adjustedProbability: adjusted,
+      reasons,
+      cautions: [
+        ...cautions,
+        `Edge residual < ${(T.minEdge * 100).toFixed(0)}% após ajuste — sem valor suficiente.`,
+      ],
+    };
   }
 
-  // Thresholds históricos mais explícitos
-  if (input.historicalMatches < 12) {
-    cautions.push("Histórico local < 12 jogos — amostra frágil.");
-  } else if (input.historicalMatches < 20) {
-    cautions.push("Histórico local 12–19 jogos — confiança moderada-baixa.");
-  } else if (input.historicalMatches < 30) {
-    cautions.push("Histórico local 20–29 jogos — preferível ≥30 para tipster estrito.");
+  // EV mínimo operacional
+  if (!Number.isFinite(input.expectedValue) || input.expectedValue < T.minExpectedValue) {
+    return {
+      pass: false,
+      adjustedProbability: adjusted,
+      reasons,
+      cautions: [
+        ...cautions,
+        `EV ${(Number.isFinite(input.expectedValue) ? (input.expectedValue * 100).toFixed(1) : "n/d")}% < ${(T.minExpectedValue * 100).toFixed(0)}% — sem valor esperado suficiente.`,
+      ],
+    };
+  }
+
+  if (input.consensusPct !== null && input.consensusPct < T.cautionConsensusPct) {
+    cautions.push(
+      `Consenso de agentes abaixo de ${(T.cautionConsensusPct * 100).toFixed(0)}% — elevar cautela.`
+    );
   }
 
   if (input.supervisorDecision === "observar") {
@@ -316,12 +360,11 @@ export function applyQualityGate(input: QualityGateInput): QualityGateResult {
   }
 
   reasons.push(`Edge ${(edge * 100).toFixed(1)}% com probabilidade calibrada.`);
-  if (input.consensusPct !== null && input.consensusPct >= 0.72) {
+  reasons.push(`EV ${(input.expectedValue * 100).toFixed(1)}%.`);
+  if (input.consensusPct !== null && input.consensusPct >= T.strongConsensusPct) {
     reasons.push(`Consenso agentes ${(input.consensusPct * 100).toFixed(0)}%.`);
   }
-  if (input.historicalMatches >= 30) {
-    reasons.push(`Amostra histórica sólida (${input.historicalMatches} jogos).`);
-  }
+  reasons.push(`Amostra histórica sólida (${input.historicalMatches} jogos).`);
 
   return { pass: true, adjustedProbability: adjusted, reasons, cautions };
 }
@@ -357,7 +400,7 @@ export function reliabilityFromScore(input: {
   }
   if (typeof input.brier === "number" && Number.isFinite(input.brier)) {
     // Brier ~0.22–0.24 bom para 1X2; >0.30 fraco
-    const brierScore = clamp01((0.30 - input.brier) / 0.14);
+    const brierScore = clamp01((0.3 - input.brier) / 0.14);
     score = 0.45 * score + 0.55 * (0.28 + 0.52 * brierScore);
   }
 
