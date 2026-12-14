@@ -49,11 +49,11 @@ Itens ainda **Em evolução** com impacto Alto no catálogo de 100 ideias:
 
 | # | Item | Notas |
 |---|------|-------|
-| P2.1 | Closing capture em 100% dos jogos com tip | `live-side-effects` + tick do scanner |
+| P2.1 | Closing capture em 100% dos jogos com tip | `ensureClosingForOpenTips` + `runClosingCaptureTick` |
 | P2.2 | Notificações: A+/A, consenso ≥75%, golos | Já parcialmente; completar toggles e dedupe |
 | P2.3 | Ajuste Poisson live por vermelho + ritmo de remates | Já implementado; validar edge cases |
-| P2.4 | Portfolio Kelly correlacionado | Limites por hora/competição |
-| P2.5 | Equity curve + drawdown no painel Desempenho | Export CSV + visualização |
+| P2.4 | Portfolio Kelly correlacionado | `portfolio-risk.ts` — liga / hora / decay |
+| P2.5 | Equity curve + drawdown no painel Desempenho | `equity-curve.ts` — métricas puras + UI existente |
 
 **Critério de saída P2:** CLV médio positivo em janela rolling de 30 dias (ou abstenção explícita se amostra insuficiente).
 
@@ -78,7 +78,7 @@ Seguir `docs/MULTISPORT_VALIDATION.md`:
 |------------|------|--------|
 | Alta | Partir `App.tsx` (~75k) em hooks + rotas | Manutenção, HMR, testes |
 | Alta | Partir `IntelligenceHub.tsx` (~150k) e `MatchXRayModal.tsx` (~75k) | Idem |
-| Média | Lazy-load de painéis pesados (Challenge, Slots, Simulator) | Tempo de arranque |
+| Média | Lazy-load de painéis pesados (Challenge,Slots, Simulator) | Tempo de arranque |
 | Média | Estados de loading/erro unificados por feed | Confiança do utilizador |
 | Média | Persistência multi-dispositivo (#100) | Já em Neon; completar sync preferências |
 | Baixa | Command palette e atalhos | Produtividade |
@@ -90,25 +90,26 @@ Seguir `docs/MULTISPORT_VALIDATION.md`:
 
 ## Sequência de sprints (sugerida)
 
-### Sprint 1 (agora) — Fundação
-- [x] Este documento de priorização
-- [ ] Inventário de cobertura CLV e quality gates (teste de regressão)
-- [ ] Reforço de testes nos gates de `apostar`
-- [ ] Checklist de cobertura de dados por liga no scanner
+### Sprint 1 — Fundação
+- [x] Documento de priorização
+- [x] Quality gates alinhados + testes
 
 ### Sprint 2 — Mercado e edge
-- [ ] Consenso multi-casas / dispersão (ideias 35–36)
-- [ ] Painel CLV + export no Desempenho (fechar gaps)
-- [ ] Notificações deduplicadas (tips A+/A + consenso)
+- [x] Consenso multi-casas / dispersão (35–36)
+- [x] CLV coverage no relatório + export
 
 ### Sprint 3 — Modelo futebol
-- [ ] npxG vs xG (ideia 5)
-- [ ] Dependência do guarda-redes (ideia 14)
+- [x] npxG vs xG (ideia 5) — módulo `xg-adjustments`
+- [x] Dependência do guarda-redes (ideia 14)
+- [x] Multi-book no decision-engine
 - [ ] xT / último terço (ideia 6) se dados permitirem
 
 ### Sprint 4 — Live e risco
-- [ ] Closing capture 100%
-- [ ] Portfolio limits + equity curve
+- [x] Closing capture para tips abertas (`ensureClosingForOpenTips`)
+- [x] Portfolio limits (liga / hora / correlação)
+- [x] Equity curve + max drawdown (lib pura)
+- [ ] Ligar `evaluatePortfolioRisk` ao `placeTipStake` na UI
+- [ ] Chamar `runClosingCaptureTick` no loop do scanner
 
 ### Sprint 5 — Arquitetura UI
 - [ ] Extrair App.tsx → rotas/hooks
