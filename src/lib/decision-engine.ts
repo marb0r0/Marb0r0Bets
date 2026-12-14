@@ -9,6 +9,12 @@ import {
 import { applyQualityGate } from "./agent-quality.ts";
 import { supervisorTvdVeto } from "./agent-evolution.ts";
 import { minEdgeForOdds, shinFairProbabilities } from "./evolution-agents.ts";
+import {
+  buildMultiBookConsensus,
+  isOddsOutOfLine,
+  type BookOdds1x2,
+  type MultiBookConsensus,
+} from "./multi-book-odds.ts";
 
 export type DecisionCandidate = {
   matchId: string;
@@ -57,10 +63,20 @@ export type DecisionScanOptions = {
   tipsterConfig?: TipsterConfig;
   leagueRoiMap?: Record<string, { roi: number; sample: number }>;
   consensusMap?: Record<string, number>;
+  /** Cotações multi-casas por matchId (ideias #35/#36). */
+  booksByMatch?: Record<string, BookOdds1x2[]>;
+  /** Se true e multi-book disponível, rejeita odds short vs consenso. */
+  requireNonShortOdds?: boolean;
 };
 
 const isProbability = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1;
 const isOdds = (value: number) => Number.isFinite(value) && value > 1;
+
+function marketToSide(market: "1" | "X" | "2"): "home" | "draw" | "away" {
+  if (market === "1") return "home";
+  if (market === "X") return "draw";
+  return "away";
+}
 
 export function buildDecisionScan(matches: MatchView[], options: DecisionScanOptions = {}): DecisionScan {
   const tipsterMode = options.tipsterMode !== false;
@@ -125,6 +141,8 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
     modelBasis: "historical-strength" | "recent-form";
     historicalMatches: number;
     supervisorCautions: string[];
+    multiBookNote?: string;
+    lineDirection?: "long" | "short" | "inline";
   }> = [];
 
   for (const match of preMatch) {
@@ -143,8 +161,18 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
       invalidPriceCount++;
       continue;
     }
+
+    const books = options.booksByMatch?.[match.id];
+    let multi: MultiBookConsensus | null = null;
+    if (books && books.length >= 2) {
+      multi = buildMultiBookConsensus(books);
+    }
+
     const shin = shinFairProbabilities(prices);
-    const fair = [shin.home, shin.draw, shin.away];
+    // Preferir mercado justo multi-casas quando disponível
+    const fair = multi
+      ? [multi.fair.home, multi.fair.draw, multi.fair.away]
+      : [shin.home, shin.draw, shin.away];
     const modelProbs = {
       home: match.markets.find(item => item.group === "Resultado" && item.name === "1")?.probability ?? fair[0],
       draw: match.markets.find(item => item.group === "Resultado" && item.name === "X")?.probability ?? fair[1],
@@ -170,6 +198,25 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
 
     for (const option of optionsByMarket) {
       if (!isOdds(option.odds) || option.odds <= minimumOdds || option.odds > maxOdds || option.probability === undefined || !isProbability(option.probability)) continue;
+
+      let lineDirection: "long" | "short" | "inline" = "inline";
+      const multiCautions: string[] = [];
+      if (multi && multi.bookCount >= 2) {
+        const side = marketToSide(option.market);
+        const line = isOddsOutOfLine(multi, side, option.odds, { minZ: 0.85, minAbsProb: 0.03 });
+        lineDirection = line.direction;
+        if (line.direction === "short") {
+          multiCautions.push(
+            `Odd short vs consenso multi-casas (${multi.bookCount} livros) — preço pior que o mercado.`
+          );
+          if (options.requireNonShortOdds !== false && tipsterMode) {
+            // Tipster: não emite valor em linha curta
+            continue;
+          }
+        } else if (line.direction === "long") {
+          multiCautions.push(`Odd long vs consenso (${multi.bookCount} livros) — possível ineficiência de preço.`);
+        }
+      }
 
       const gate = applyQualityGate({
         probability: option.probability,
@@ -205,7 +252,9 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         expectedValue,
         modelBasis: match.modelSource,
         historicalMatches: match.historicalMatches,
-        supervisorCautions: [...supervisor.reasons, ...gate.cautions],
+        supervisorCautions: [...supervisor.reasons, ...gate.cautions, ...multiCautions],
+        multiBookNote: multi?.note,
+        lineDirection,
       });
     }
   }
@@ -245,6 +294,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
       let finalAction = graded.action;
       let finalStakePct = graded.stakePct;
       const extraCautions: string[] = [];
+      const extraReasons: string[] = [];
 
       if (tipsterMode && candidate.modelBasis === "recent-form" && candidate.historicalMatches < 8) {
         if (finalAction === "apostar" || finalAction === "stake_reduzido") {
@@ -270,6 +320,19 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         extraCautions.push("Edge extremo (>16 p.p.) com amostra <30j: risco de informação omitida no preço.");
       }
 
+      if (candidate.lineDirection === "short") {
+        if (finalAction === "apostar") {
+          finalAction = "stake_reduzido";
+          finalStakePct = Math.min(finalStakePct, 0.006);
+        }
+        extraCautions.push("Linha short vs multi-casas: stake reduzido.");
+      } else if (candidate.lineDirection === "long") {
+        extraReasons.push("Preço long face ao consenso multi-casas.");
+      }
+      if (candidate.multiBookNote) {
+        extraReasons.push(candidate.multiBookNote);
+      }
+
       gradeCounts[graded.grade]++;
 
       selected.push({
@@ -290,7 +353,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         grade: graded.grade,
         recommendedStakePct: finalStakePct,
         action: finalAction,
-        reasons: graded.reasons,
+        reasons: [...graded.reasons, ...extraReasons],
         cautions: [...graded.cautions, ...candidate.supervisorCautions, ...extraCautions],
       });
     }
