@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildClvReport,
   buildPerformanceExportRows,
+  computeClvCoverage,
   enrichBetsWithLocalClv,
   summarizeLedger,
 } from "./bet-ledger-clv.ts";
@@ -65,6 +66,35 @@ test("buildClvReport computes average and positive rate", () => {
   assert.ok(report.positiveClvRate !== null);
   assert.ok(report.byGrade.length >= 1);
   assert.equal(report.recent20.count, 2);
+  assert.equal(report.coverage.coverageRate, 1);
+  assert.equal(report.coverage.missingClv, 0);
+});
+
+test("computeClvCoverage reports missing rate", () => {
+  const mixed: BetRecord[] = [
+    ...sample,
+    {
+      id: "3",
+      matchId: "m3",
+      match: "E vs F",
+      league: "Liga",
+      market: "2",
+      selection: "F",
+      capturedAt: "2026-01-03T10:00:00Z",
+      kickoff: "2026-01-03T18:00:00Z",
+      probability: 0.4,
+      odds: 2.5,
+      stake: 5,
+      status: "pending",
+      grade: "B",
+    },
+  ];
+  const cov = computeClvCoverage(mixed);
+  assert.equal(cov.totalBets, 3);
+  assert.equal(cov.withClv, 2);
+  assert.equal(cov.missingClv, 1);
+  assert.ok(Math.abs(cov.coverageRate - 2 / 3) < 1e-9);
+  assert.ok(cov.missingMatchIds.includes("m3"));
 });
 
 test("buildPerformanceExportRows includes pnl", () => {
@@ -80,6 +110,7 @@ test("summarizeLedger returns metrics + clv + rows", () => {
   assert.equal(summary.metrics.lost, 1);
   assert.equal(summary.clv.totalWithClv, 2);
   assert.equal(summary.exportRows.length, 2);
+  assert.equal(summary.clv.coverage.coverageRate, 1);
 });
 
 test("enrichBetsWithLocalClv fills missing clv from local closing", () => {
