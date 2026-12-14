@@ -6,12 +6,16 @@ import {
   computeCumulativeBonusProbability,
   computeRolloverAnalysis,
   computeSessionZScore,
+  computeSlotBonusForecast,
   computeSlotBonusMetrics,
+  computeSlotFidelityAudit,
+  computeSlotSessionRiskMetrics,
   formatDurationCompact,
   formatSlotProbabilityPct,
   getSlotRtpProfiles,
   mergeSlotSessions,
   rankSlotsForCurrentMoment,
+  reclockSlotBonusForecast,
   runSlotMonteCarlo,
   spinsForTargetProbability,
   type SlotSessionStats,
@@ -22,8 +26,12 @@ import {
   SLOT_AGENT_DEFINITIONS,
 } from "./slot-agents.ts";
 
-test("BETCLIC_PT_SLOTS catalog has at least 33 unique entries with valid RTP/bonus ranges", () => {
-  assert.ok(BETCLIC_PT_SLOTS.length >= 33);
+test("BETCLIC_PT_SLOTS catalog has 110+ unique entries across 12 studios including 18+ Natal slots", () => {
+  assert.ok(BETCLIC_PT_SLOTS.length >= 110, `expected >=110 slots, got ${BETCLIC_PT_SLOTS.length}`);
+  const providers = new Set(BETCLIC_PT_SLOTS.map((s) => s.provider));
+  assert.equal(providers.size, 12, `expected 12 studios, got ${providers.size}`);
+  const natalSlots = BETCLIC_PT_SLOTS.filter((s) => s.seasonalTag === "Natal");
+  assert.ok(natalSlots.length >= 18, `expected >=18 Natal slots, got ${natalSlots.length}`);
   const seen = new Set<string>();
   for (const slot of BETCLIC_PT_SLOTS) {
     assert.ok(slot.id.length > 0);
@@ -58,7 +66,7 @@ test("spinsForTargetProbability returns accurate spin thresholds and scales mono
 
 test("computeSlotBonusMetrics doubles per-spin bonus odds when Ante Bet is active and supported", () => {
   const gates1000 = BETCLIC_PT_SLOTS.find((s) => s.id === "gates-of-olympus-1000");
-  assert.ok(gates1000);
+  if (!gates1000) throw new Error("Expected gates-of-olympus-1000 in catalog");
 
   const normal = computeSlotBonusMetrics(gates1000, {
     anteBetActive: false,
@@ -84,11 +92,46 @@ test("computeSlotBonusMetrics doubles per-spin bonus odds when Ante Bet is activ
   assert.ok(normal.budgetBonusWithBaseProbability > normal.budgetBonusProbability);
   assert.equal(normal.liveCadenceSpins, 30);
   assert.ok(ante.liveElapsedBonusProbability > normal.liveElapsedBonusProbability);
+  assert.ok(normal.next60sProbability > 0 && normal.next5mProbability > normal.next60sProbability);
+  assert.ok(ante.expectedBonusesPerHour > normal.expectedBonusesPerHour);
+  assert.ok(ante.expectedHourlyLossEur > normal.expectedHourlyLossEur);
+
+  const loweredRtp = computeSlotBonusMetrics(gates1000, {
+    betPerSpin: 0.4,
+    spinCadenceSeconds: 3,
+    rtpOverride: 94.5,
+  });
+  assert.ok(loweredRtp.expectedHourlyLossEur > normal.expectedHourlyLossEur);
+
+  assert.ok(normal.spinsFor25Pct < normal.spinsFor50Pct);
+  assert.ok(normal.spinsFor90Pct < normal.spinsFor95Pct);
+  assert.ok(normal.next15mProbability > normal.next5mProbability);
+  assert.ok(normal.next200SpinsProbability > normal.next100SpinsProbability);
+  assert.ok(
+    normal.confidenceInterval95.lowerPct < normal.perSpinProbability * 100 &&
+      normal.confidenceInterval95.upperPct > normal.perSpinProbability * 100
+  );
+  assert.ok(normal.certaintyScore >= 45 && normal.certaintyScore <= 98);
+
+  const withEmpiricalSample = computeSlotBonusMetrics(gates1000, {
+    betPerSpin: 0.4,
+    session: {
+      slotId: gates1000.id,
+      spins: 240,
+      bonuses: 3,
+      spinsSinceLastBonus: 18,
+      totalWagered: 96,
+      totalBonusReturned: 60,
+      lastUpdatedAt: "2026-12-11T12:00:00.000Z",
+    },
+  });
+  assert.ok(withEmpiricalSample.posteriorPerSpinProbability > normal.perSpinProbability);
+  assert.ok(withEmpiricalSample.certaintyScore > normal.certaintyScore);
 });
 
 test("runSlotMonteCarlo simulates deterministic distribution with reproducible bucket counts", () => {
   const blood = BETCLIC_PT_SLOTS.find((s) => s.id === "blood-suckers");
-  assert.ok(blood);
+  if (!blood) throw new Error("Expected blood-suckers in catalog");
   let seed = 42;
   const deterministicRng = () => {
     seed = (seed * 1664525 + 1013904223) % 4294967296;
@@ -152,7 +195,7 @@ test("getSlotRtpProfiles returns valid provider-configured RTP steps", () => {
   const pragmatic = BETCLIC_PT_SLOTS.find((s) => s.id === "gates-of-olympus-1000");
   const hacksaw = BETCLIC_PT_SLOTS.find((s) => s.provider === "Hacksaw Gaming");
   const amusnet = BETCLIC_PT_SLOTS.find((s) => s.provider === "Amusnet");
-  assert.ok(pragmatic && hacksaw && amusnet);
+  if (!pragmatic || !hacksaw || !amusnet) throw new Error("Expected studio entries in catalog");
 
   const pProf = getSlotRtpProfiles(pragmatic);
   const hProf = getSlotRtpProfiles(hacksaw);
@@ -167,7 +210,7 @@ test("getSlotRtpProfiles returns valid provider-configured RTP steps", () => {
 
 test("computeRolloverAnalysis computes wagering, theoretical loss, and EV accurately", () => {
   const blood = BETCLIC_PT_SLOTS.find((s) => s.id === "blood-suckers");
-  assert.ok(blood);
+  if (!blood) throw new Error("Expected blood-suckers in catalog");
   const ev = computeRolloverAnalysis(blood, {
     bonusAmount: 40,
     rolloverMultiplier: 25,
@@ -243,8 +286,8 @@ test("rankSlotsForCurrentMoment ranks all slots cleanly and reflects strategy & 
   assert.ok(highCeiling[0].slot.maxWinMultiplier >= 5000);
 });
 
-test("evaluateSlotAgentCouncil executes 56 specialist agents (>50 active) across 7 families", () => {
-  assert.equal(SLOT_AGENT_DEFINITIONS.length, 56);
+test("evaluateSlotAgentCouncil executes 128 specialist agents across 16 families with certainty metrics", () => {
+  assert.equal(SLOT_AGENT_DEFINITIONS.length, 128);
 
   const baseline = evaluateSlotAgentCouncil(BETCLIC_PT_SLOTS, {
     strategy: "balanced",
@@ -252,13 +295,18 @@ test("evaluateSlotAgentCouncil executes 56 specialist agents (>50 active) across
     sessionBudget: 20,
     elapsedSeconds: 30,
     spinCadenceSeconds: 3,
+    nowMs: Date.UTC(2026, 11, 14, 15, 0, 0),
   });
 
-  assert.equal(baseline.totalAgents, 56);
-  assert.ok(baseline.activeVotingAgents >= 51, `expected >50 active agents, got ${baseline.activeVotingAgents}`);
-  assert.equal(baseline.familySummaries.length, 7);
+  assert.equal(baseline.totalAgents, 128);
+  assert.ok(baseline.activeVotingAgents >= 122, `expected >=122 active agents, got ${baseline.activeVotingAgents}`);
+  assert.equal(baseline.familySummaries.length, 16);
+  assert.ok(baseline.certaintyIndexPct >= 50 && baseline.certaintyIndexPct <= 99);
   assert.ok(baseline.topPick !== null);
   assert.equal(baseline.ranking[0].rank, 1);
+  assert.ok(baseline.ranking[0].familyMajorityCount >= 1);
+  assert.ok(baseline.ranking[0].forecast.eta.bestWindowClockLabel.length >= 5);
+  assert.ok(baseline.ranking[0].forecast.quantity.expectedBonusesInBudget > 0);
 
   const withEmpirical = evaluateSlotAgentCouncil(BETCLIC_PT_SLOTS, {
     strategy: "fast-bonus",
@@ -267,6 +315,7 @@ test("evaluateSlotAgentCouncil executes 56 specialist agents (>50 active) across
     sessionBudget: 50,
     elapsedSeconds: 90,
     spinCadenceSeconds: 3,
+    nowMs: Date.UTC(2026, 11, 14, 15, 0, 0),
     sessions: {
       "blood-suckers": {
         slotId: "blood-suckers",
@@ -280,7 +329,7 @@ test("evaluateSlotAgentCouncil executes 56 specialist agents (>50 active) across
     },
   });
 
-  assert.equal(withEmpirical.activeVotingAgents, 56);
+  assert.equal(withEmpirical.activeVotingAgents, 128);
   assert.equal(withEmpirical.abstainingAgents, 0);
 
   const plan = buildMultiSlotSessionPlan(withEmpirical.ranking, {
@@ -289,11 +338,22 @@ test("evaluateSlotAgentCouncil executes 56 specialist agents (>50 active) across
     anteBetActive: true,
     spinCadenceSeconds: 3,
   });
-  assert.ok(plan);
+  if (!plan) throw new Error("Expected non-null multi-slot session plan");
   assert.equal(plan.stages.length, 3);
   const sumBudget = plan.stages.reduce((acc, s) => acc + s.allocatedBudget, 0);
   assert.equal(sumBudget, 100);
   assert.ok(plan.combinedBonusProbability > 0.7 && plan.combinedBonusProbability <= 0.999);
+
+  const natalOnly = BETCLIC_PT_SLOTS.filter((s) => s.seasonalTag === "Natal");
+  const natalCouncil = evaluateSlotAgentCouncil(natalOnly, {
+    strategy: "balanced",
+    betPerSpin: 0.4,
+    sessionBudget: 30,
+    elapsedSeconds: 45,
+    spinCadenceSeconds: 3,
+  });
+  assert.equal(natalCouncil.ranking.length, natalOnly.length);
+  assert.ok(natalCouncil.topPick?.slot.seasonalTag === "Natal");
 });
 
 test("formatSlotProbabilityPct and formatDurationCompact format values cleanly", () => {
@@ -303,6 +363,192 @@ test("formatSlotProbabilityPct and formatDurationCompact format values cleanly",
   assert.equal(formatDurationCompact(3661), "1:01:01");
 });
 
+test("computeSlotSessionRiskMetrics evaluates risk of ruin, safe bet presets, and stop/target levels", () => {
+  const highVolSlot = BETCLIC_PT_SLOTS.find((s) => s.volatility === "Extrema") ?? BETCLIC_PT_SLOTS[0];
 
+  const smallBank = computeSlotSessionRiskMetrics(highVolSlot, {
+    betPerSpin: 1.5,
+    sessionBudget: 15,
+  });
+  const deepBank = computeSlotSessionRiskMetrics(highVolSlot, {
+    betPerSpin: 0.2,
+    sessionBudget: 120,
+  });
 
+  assert.equal(smallBank.slotId, highVolSlot.id);
+  assert.ok(smallBank.riskOfRuinSessionPct > deepBank.riskOfRuinSessionPct);
+  assert.ok(smallBank.riskOfRuin20SpinsPct > 0);
+  assert.equal(deepBank.riskOfRuin20SpinsPct, 0);
+  assert.ok(deepBank.maxSafeBetPerSpinEur >= smallBank.maxSafeBetPerSpinEur);
+  assert.ok(smallBank.maxSafeBetPerSpinEur >= 0.1);
+  assert.ok(deepBank.recommendedStopLossEur > 0 && deepBank.recommendedStopLossEur <= 120);
+  assert.ok(deepBank.recommendedTakeProfitEur > 120);
+  assert.equal(deepBank.bankrollHealthLabel, "Confortável");
+});
 
+test("computeSlotBonusForecast computes monotonic clock ETAs, cycle status, and Poisson bonus counts", () => {
+  const gates = BETCLIC_PT_SLOTS.find((s) => s.id === "gates-of-olympus-1000") ?? BETCLIC_PT_SLOTS[0];
+  const baseNow = Date.UTC(2026, 11, 14, 15, 0, 0);
+
+  const initial = computeSlotBonusForecast(gates, {
+    betPerSpin: 0.4,
+    sessionBudget: 50,
+    elapsedSeconds: 0,
+    spinCadenceSeconds: 3,
+    nowMs: baseNow,
+  });
+
+  assert.ok(initial.eta.medianEtaSeconds <= initial.eta.meanEtaSeconds);
+  assert.ok(initial.eta.meanEtaSeconds <= initial.eta.likelyWindowEndSeconds);
+  assert.ok(initial.eta.likelyWindowEndSeconds <= initial.eta.p90EtaSeconds);
+  assert.match(initial.eta.medianEtaClock, /^\d{2}:\d{2}$/);
+  assert.match(initial.eta.p90EtaClock, /^\d{2}:\d{2}$/);
+  assert.ok(initial.eta.next30mProbability > initial.eta.next10mProbability);
+
+  assert.equal(initial.cycle.cycleProgressPct, 0);
+  assert.equal(initial.cycle.statusTone, "neutral");
+
+  assert.ok(initial.quantity.expectedBonusesInBudget > 0);
+  assert.ok(
+    Math.abs(initial.quantity.probZeroBonuses + initial.quantity.probAtLeast1Bonus - 1) <= 0.001
+  );
+  assert.ok(initial.quantity.probAtLeast1Bonus >= initial.quantity.probAtLeast2Bonuses);
+  assert.ok(initial.quantity.probAtLeast2Bonuses >= initial.quantity.probAtLeast3Bonuses);
+  assert.ok(initial.quantity.estimatedBonusAvgMult >= 12);
+  assert.ok(initial.quantity.estimatedBonusTotalEur > 0);
+
+  const shifted = reclockSlotBonusForecast(initial, baseNow + 60 * 60 * 1000);
+  assert.notEqual(shifted.eta.medianEtaClock, initial.eta.medianEtaClock);
+
+  const midCycleSpins = Math.ceil(gates.bonusFrequencySpins * 0.65);
+  const activeCycle = computeSlotBonusForecast(gates, {
+    betPerSpin: 0.4,
+    sessionBudget: 50,
+    spinCadenceSeconds: 3,
+    nowMs: baseNow,
+    session: {
+      slotId: gates.id,
+      spins: midCycleSpins,
+      bonuses: 0,
+      spinsSinceLastBonus: midCycleSpins,
+      totalWagered: Number((midCycleSpins * 0.4).toFixed(2)),
+      totalBonusReturned: 0,
+      lastUpdatedAt: "2026-12-14T15:00:00.000Z",
+    },
+  });
+  assert.ok(activeCycle.cycle.cycleProgressPct >= 50);
+  assert.equal(activeCycle.cycle.statusTone, "positive");
+  assert.equal(activeCycle.cycle.cycleSource, "sessão real");
+  assert.ok(activeCycle.cycle.spinsRemainingToMean < initial.cycle.spinsRemainingToMean);
+
+  const droughtSpins = Math.ceil(gates.bonusFrequencySpins * 0.95);
+  const droughtCycle = computeSlotBonusForecast(gates, {
+    betPerSpin: 0.4,
+    sessionBudget: 50,
+    spinCadenceSeconds: 3,
+    nowMs: baseNow,
+    session: {
+      slotId: gates.id,
+      spins: droughtSpins,
+      bonuses: 0,
+      spinsSinceLastBonus: droughtSpins,
+      totalWagered: Number((droughtSpins * 0.4).toFixed(2)),
+      totalBonusReturned: 0,
+      lastUpdatedAt: "2026-12-14T15:00:00.000Z",
+    },
+  });
+  assert.ok(droughtCycle.cycle.cycleProgressPct >= 90);
+  assert.equal(droughtCycle.cycle.statusTone, "warning");
+});
+
+test("runSlotMonteCarlo conserves target RTP across high-RTP and frequent-respin slots", () => {
+  const blood = BETCLIC_PT_SLOTS.find((s) => s.id === "blood-suckers");
+  const starburst = BETCLIC_PT_SLOTS.find((s) => s.id === "starburst");
+  if (!blood || !starburst) throw new Error("Expected blood-suckers and starburst in catalog");
+
+  const makeRng = (initial: number) => {
+    let s = initial >>> 0;
+    return () => {
+      s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+  };
+
+  const bloodMc = runSlotMonteCarlo(blood, {
+    betPerSpin: 0.4,
+    sessionBudget: 40,
+    trials: 3000,
+    rng: makeRng(1337),
+  });
+  const starburstMc = runSlotMonteCarlo(starburst, {
+    betPerSpin: 0.4,
+    sessionBudget: 40,
+    trials: 3000,
+    rng: makeRng(4242),
+  });
+
+  assert.ok(
+    Math.abs(bloodMc.simulatedRtpPct - blood.rtpDefault) < 3.5,
+    `blood-suckers simulatedRtpPct ${bloodMc.simulatedRtpPct} drifted from ${blood.rtpDefault}`
+  );
+  assert.ok(
+    Math.abs(starburstMc.simulatedRtpPct - starburst.rtpDefault) < 3.5,
+    `starburst simulatedRtpPct ${starburstMc.simulatedRtpPct} drifted from ${starburst.rtpDefault}`
+  );
+});
+
+test("computeSlotFidelityAudit quantifies source basis, (i) RTP confirmation, and 95% spin bounds", () => {
+  const gates = BETCLIC_PT_SLOTS.find((s) => s.id === "gates-of-olympus-1000");
+  const amusnet = BETCLIC_PT_SLOTS.find((s) => s.provider === "Amusnet");
+  const trackerSlot = BETCLIC_PT_SLOTS.find(
+    (s) => s.dataBasis === "Amostra agregada de trackers"
+  );
+  if (!gates || !amusnet || !trackerSlot) throw new Error("Expected fidelity audit fixture slots");
+
+  const singleRtpAudit = computeSlotFidelityAudit(amusnet, {
+    betPerSpin: 0.4,
+    spinCadenceSeconds: 3,
+  });
+  assert.equal(singleRtpAudit.isSingleRtpStudio, true);
+  assert.equal(singleRtpAudit.rtpStatusLabel, "RTP fixo (perfil único)");
+
+  const unconfirmed = computeSlotFidelityAudit(gates, {
+    betPerSpin: 0.4,
+    spinCadenceSeconds: 3,
+  });
+  assert.equal(unconfirmed.isSingleRtpStudio, false);
+  assert.equal(unconfirmed.rtpConfirmed, false);
+  assert.equal(unconfirmed.frequencyUncertaintyPct, 6);
+  assert.ok(unconfirmed.minPossibleRtp < unconfirmed.maxPossibleRtp);
+  assert.ok(unconfirmed.worstCaseHourlyLossEur > 0);
+  assert.ok(
+    unconfirmed.meanSpinsConfidenceLow <= gates.bonusFrequencySpins &&
+      unconfirmed.meanSpinsConfidenceHigh >= gates.bonusFrequencySpins
+  );
+
+  const confirmedWithSample = computeSlotFidelityAudit(gates, {
+    betPerSpin: 0.4,
+    spinCadenceSeconds: 3,
+    rtpOverride: 96.5,
+    session: {
+      slotId: gates.id,
+      spins: 120,
+      bonuses: 1,
+      spinsSinceLastBonus: 20,
+      totalWagered: 48,
+      totalBonusReturned: 30,
+      lastUpdatedAt: "2026-12-14T15:00:00.000Z",
+    },
+  });
+  assert.equal(confirmedWithSample.rtpConfirmed, true);
+  assert.ok(confirmedWithSample.fidelityScore > unconfirmed.fidelityScore);
+  assert.ok(confirmedWithSample.frequencyUncertaintyPct < unconfirmed.frequencyUncertaintyPct);
+
+  const trackerAudit = computeSlotFidelityAudit(trackerSlot, {
+    betPerSpin: 0.4,
+    spinCadenceSeconds: 3,
+  });
+  assert.equal(trackerAudit.dataSourceLabel, "Amostra agregada de trackers");
+  assert.equal(trackerAudit.frequencyUncertaintyPct, 18);
+  assert.ok(trackerAudit.fidelityScore < confirmedWithSample.fidelityScore);
+});

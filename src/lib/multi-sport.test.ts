@@ -131,16 +131,15 @@ test("builds sport-specific multi-market liveStudy for live NBA, ATP tennis, and
 test("enriches evaluateMultiSportEvent with standings, summary, 6-agent council, and preMatchStudy while preserving unvalidated gates",()=>{
  const analysis=evaluateMultiSportEvent(
   {
-   id:"nba-enr",sport:"basketball",sportLabel:"Basquetebol",league:"NBA",leagueId:"nba",
-   kickoff:"2026-11-24T00:00:00Z",phase:"pre",detail:"Agendado",
+   id:"nba-enr",sport:"basketball",competition:"NBA",espnSport:"basketball",espnSlug:"nba",
+   start:"2026-11-24T00:00:00Z",phase:"pre",detail:"Agendado",
    home:"Boston Celtics",away:"Miami Heat",homeScore:null,awayScore:null,
-   homeRecord:"15-3",awayRecord:"8-9",homeLinescores:[],awayLinescores:[],
-   odds:{provider:"DraftKings",homeOdds:1.45,awayOdds:2.85,overUnder:224.5,details:"BOS -5.5"},
-   source:"espn"
+   homeRecord:"15-3",awayRecord:"8-9",linescores:{home:[],away:[]},
+   odds:{provider:"DraftKings",homeOdds:1.45,awayOdds:2.85,overUnder:224.5,details:"BOS -5.5",fairHome:0.66,fairAway:0.34,overround:1.04}
   },
   {
    standings:{
-    status:"available",sport:"basketball",league:"nba",groups:[{
+    status:"available",sport:"basketball",espnSport:"basketball",slug:"nba",leagueName:"NBA",groups:[{
      name:"Eastern",
      entries:[
       {team:"Boston Celtics",abbreviation:"BOS",rank:1,wins:15,losses:3,winPct:0.833,avgFor:"119.5",avgAgainst:"107.0",differential:"+12.5",streak:"W5"},
@@ -149,11 +148,12 @@ test("enriches evaluateMultiSportEvent with standings, summary, 6-agent council,
     }]
    },
    summary:{
-    status:"available",sport:"basketball",league:"nba",eventId:"nba-enr",
+    status:"available",eventId:"nba-enr",
     teamStats:[{name:"Field Goal %",home:"49%",away:"45%"}],
-    injuries:[{team:"Miami Heat",items:[{player:"Starter A",position:"G",status:"Out",detail:"Knee"}]}],
+    injuries:[{team:"Miami Heat",items:[{player:"Starter A",status:"Out"}]}],
     predictor:{homePct:72.0,awayPct:28.0},
-    lineMovement:{provider:"DraftKings",overUnderOpen:222.5,overUnderClose:224.5,spreadOpen:"-4.5",spreadClose:"-5.5"}
+    seasonSeriesSummary:null,
+    lineMovement:{provider:"DraftKings",spreadOpen:"-4.5",spreadClose:"-5.5",totalOpen:"222.5",totalClose:"224.5",mlHomeOpen:null,mlHomeClose:null,mlAwayOpen:null,mlAwayClose:null}
    }
   }
  );
@@ -179,7 +179,7 @@ test("enriches live multi-sport analysis with summary teamStats efficiency while
    start:"2026-11-25T00:00:00Z",phase:"in",detail:"Q2 04:00",
    home:"Boston Celtics",away:"Miami Heat",homeScore:"62",awayScore:"59",
    homeRecord:"11-7",awayRecord:"10-8",linescores:{home:["30","32"],away:["29","30"]},
-   odds:{provider:"DraftKings",homeOdds:1.75,awayOdds:2.10,overUnder:220.5,details:"BOS -2.5",fairHome:0.55,fairAway:0.45}
+   odds:{provider:"DraftKings",homeOdds:1.75,awayOdds:2.10,overUnder:220.5,details:"BOS -2.5",fairHome:0.55,fairAway:0.45,overround:1.05}
   },
   {
    summary:{
@@ -205,7 +205,7 @@ test("detects NHL empty-net late surge, NBA clutch fouling, and live spread/hand
     start:"2026-11-25T00:00:00Z",phase:"in",detail:"P3 01:30",
     home:"Toronto Maple Leafs",away:"Boston Bruins",homeScore:"3",awayScore:"2",
     homeRecord:"15-5",awayRecord:"13-7",linescores:{home:["1","1","1"],away:["0","1","1"]},
-    odds:{provider:"DraftKings",homeOdds:1.7,awayOdds:2.2,overUnder:5.5,details:"TOR -1.5",fairHome:0.56,fairAway:0.44}
+    odds:{provider:"DraftKings",homeOdds:1.7,awayOdds:2.2,overUnder:5.5,details:"TOR -1.5",fairHome:0.56,fairAway:0.44,overround:1.04}
   });
   assert.ok(nhlLate?.liveStudy);
   assert.ok(nhlLate.liveStudy.topOpportunities.some(o=>o.note.includes("baliza aberta")));
@@ -215,7 +215,7 @@ test("detects NHL empty-net late surge, NBA clutch fouling, and live spread/hand
     start:"2026-11-25T00:00:00Z",phase:"in",detail:"Q4 02:30",
     home:"Boston Celtics",away:"Miami Heat",homeScore:"104",awayScore:"101",
     homeRecord:"15-3",awayRecord:"11-7",linescores:{home:["28","26","25","25"],away:["24","27","26","24"]},
-    odds:{provider:"DraftKings",homeOdds:1.65,awayOdds:2.3,overUnder:214.5,details:"BOS -4.5",fairHome:0.58,fairAway:0.42}
+    odds:{provider:"DraftKings",homeOdds:1.65,awayOdds:2.3,overUnder:214.5,details:"BOS -4.5",fairHome:0.58,fairAway:0.42,overround:1.04}
   });
   assert.ok(nbaClutch?.liveStudy);
   assert.ok(nbaClutch.liveStudy.topOpportunities.some(o=>o.note.includes("faltas táticas")));

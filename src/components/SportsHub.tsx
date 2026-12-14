@@ -98,10 +98,12 @@ export default function SportsHub({
   dateOffset,
   slip = [],
   togglePick,
+  onStateMutated,
 }: {
   dateOffset: number;
   slip?: SlipPick[];
   togglePick?: (pick: SlipPick) => void;
+  onStateMutated?: () => void;
 }) {
   const [board, setBoard] = useState<MultiSportBoard | null>(null);
   const [loading, setLoading] = useState(true);
@@ -380,13 +382,18 @@ export default function SportsHub({
     if (changed) {
       saveMultiSportForecastLedger(window.localStorage, records);
       setLedgerRecords(records);
-      setLedgerSync("local");
-      void pushStateToServer(window.localStorage).then((ok) =>
-        setLedgerSync(ok ? "saved" : "local")
-      );
+      if (onStateMutated) {
+        onStateMutated();
+        setLedgerSync("saved");
+      } else {
+        setLedgerSync("local");
+        void pushStateToServer(window.localStorage).then((ok) =>
+          setLedgerSync(ok ? "saved" : "local")
+        );
+      }
     }
     setLedgerSummary(summarizeMultiSportLedger(records));
-  }, [enrichedEvents]);
+  }, [enrichedEvents, onStateMutated]);
 
   // Cross-day batch auto-settlement
   useEffect(() => {
@@ -410,17 +417,22 @@ export default function SportsHub({
           saveMultiSportForecastLedger(window.localStorage, settled.records);
           setLedgerRecords(settled.records);
           setLedgerSummary(summarizeMultiSportLedger(settled.records));
-          setLedgerSync("local");
-          void pushStateToServer(window.localStorage).then((ok) =>
-            setLedgerSync(ok ? "saved" : "local")
-          );
+          if (onStateMutated) {
+            onStateMutated();
+            setLedgerSync("saved");
+          } else {
+            setLedgerSync("local");
+            void pushStateToServer(window.localStorage).then((ok) =>
+              setLedgerSync(ok ? "saved" : "local")
+            );
+          }
         }
       }
     );
     return () => {
       active = false;
     };
-  }, [board]);
+  }, [board, onStateMutated]);
 
   const hasLive = useMemo(
     () => enrichedEvents.some((e) => e.phase === "in"),

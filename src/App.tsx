@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   BrainCircuit,
@@ -102,6 +102,7 @@ import {
   trackBoardClosingLines,
   type ClosingLineItem,
 } from "./lib/server-sync";
+import { FORECAST_KEY, SLIP_KEY, STAKE_KEY, readForecasts, readSlip, readStake } from "./lib/app-storage";
 import type { ForecastRecord, Page, SlipPick } from "./types";
 
 const NAV_GROUPS: Array<{
@@ -134,11 +135,12 @@ const NAV_GROUPS: Array<{
   },
 ];
 
-import { FORECAST_KEY, SLIP_KEY, STAKE_KEY, readForecasts, readSlip, readStake } from "./lib/app-storage";
-
 export default function App() {
   const [page, setPage] = useState<Page>("Visão geral");
+  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
   const [authState, setAuthState] = useState<"checking" | "locked" | "unconfigured" | "authenticated">("checking");
+  const authStateRef = useRef(authState);
+  authStateRef.current = authState;
   const [authEnabled, setAuthEnabled] = useState(true);
   const [intelligenceTab, setIntelligenceTab] = useState<HubTab>("decisions");
   const [scannerTab, setScannerTab] = useState<"scanner" | "simulator">("scanner");
@@ -161,6 +163,22 @@ export default function App() {
   stakeRef.current = stake;
   const slipMountRef = useRef(false);
   const suppressSlipSyncRef = useRef(false);
+  const syncTimerRef = useRef<number | null>(null);
+  const syncGenRef = useRef(0);
+  const [syncStatus, setSyncStatus] = useState<"syncing" | "synced" | "error">("syncing");
+  const scheduleServerPush = useCallback(() => {
+    if (typeof window === "undefined") return;
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    const gen = ++syncGenRef.current;
+    setSyncStatus("syncing");
+    syncTimerRef.current = window.setTimeout(() => {
+      void pushStateToServer(window.localStorage).then((synced) => {
+        if (gen !== syncGenRef.current) return;
+        setSyncStatus(synced ? "synced" : "error");
+      });
+    }, 1200);
+  }, []);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
     safeStorageSetItem(window.localStorage, SLIP_KEY, JSON.stringify(slip));
@@ -173,8 +191,8 @@ export default function App() {
       return;
     }
     safeStorageSetItem(window.localStorage, SLIP_UPDATED_AT_KEY, new Date().toISOString());
-    if (authState === "authenticated") scheduleServerPush();
-  }, [slip]);
+    if (authStateRef.current === "authenticated") scheduleServerPush();
+  }, [slip, scheduleServerPush]);
   const stakeMountRef = useRef(false);
   const suppressStakeSyncRef = useRef(false);
   useEffect(() => {
@@ -189,8 +207,8 @@ export default function App() {
       return;
     }
     safeStorageSetItem(window.localStorage, STAKE_UPDATED_AT_KEY, new Date().toISOString());
-    if (authState === "authenticated") scheduleServerPush();
-  }, [stake]);
+    if (authStateRef.current === "authenticated") scheduleServerPush();
+  }, [stake, scheduleServerPush]);
   const [forecastRecords, setForecastRecords] = useState<ForecastRecord[]>(() =>
     typeof window === "undefined" ? [] : readForecasts()
   );
@@ -211,6 +229,8 @@ export default function App() {
       ? recomputeAgentLearningState([], [])
       : loadAgentLearningState(window.localStorage)
   );
+  const agentLearningStateRef = useRef(agentLearningState);
+  agentLearningStateRef.current = agentLearningState;
   const degradedLiveCategories = useMemo(
     () => summarizeLiveLedger(liveForecastRecords).degradedCategories,
     [liveForecastRecords]
@@ -249,14 +269,13 @@ export default function App() {
   const [agentLoadingIds, setAgentLoadingIds] = useState<Record<string, boolean>>({});
   const [agentBatchBusy, setAgentBatchBusy] = useState(false);
   const [liveDetails, setLiveDetails] = useState<Record<string, MatchDetail>>({});
+  const liveDetailsRef = useRef<Record<string, MatchDetail>>({});
+  liveDetailsRef.current = liveDetails;
   const liveDetailsFetchedAtRef = useRef<Record<string, number>>({});
   const liveTelemetryRingRef = useRef<Record<string, LiveTelemetrySnapshot[]>>({});
   const [livePrevTelemetry, setLivePrevTelemetry] = useState<Record<string, LiveTelemetrySnapshot>>({});
   const [inspectedMatchId, setInspectedMatchId] = useState<string | null>(null);
   const [closingLines, setClosingLines] = useState<Record<string, ClosingLineItem>>({});
-  const syncTimerRef = useRef<number | null>(null);
-  const syncGenRef = useRef(0);
-  const [syncStatus, setSyncStatus] = useState<"syncing" | "synced" | "error">("syncing");
 
   useEffect(() => {
     let active = true;
@@ -275,19 +294,6 @@ export default function App() {
     } finally {
       setAuthState("locked");
     }
-  };
-
-  const scheduleServerPush = () => {
-    if (typeof window === "undefined") return;
-    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-    const gen = ++syncGenRef.current;
-    setSyncStatus("syncing");
-    syncTimerRef.current = window.setTimeout(() => {
-      void pushStateToServer(window.localStorage).then((synced) => {
-        if (gen !== syncGenRef.current) return;
-        setSyncStatus(synced ? "synced" : "error");
-      });
-    }, 1200);
   };
 
   useEffect(() => {
@@ -834,12 +840,12 @@ export default function App() {
                   t.market.trim()
                 )
             ) &&
-            (!liveDetails[m.id] || liveDetails[m.id].status === "unavailable")
+            (!liveDetailsRef.current[m.id] || liveDetailsRef.current[m.id].status === "unavailable")
         )
       : [];
 
     void (async () => {
-      let mergedDetails = liveDetails;
+      let mergedDetails = liveDetailsRef.current;
       if (needPostDetails.length > 0) {
         const fetchedDetails = await Promise.all(
           needPostDetails
@@ -851,7 +857,7 @@ export default function App() {
           if (det.status !== "unavailable") added[id] = det;
         }
         if (Object.keys(added).length > 0) {
-          mergedDetails = { ...liveDetails, ...added };
+          mergedDetails = { ...liveDetailsRef.current, ...added };
           setLiveDetails((prev) => ({ ...prev, ...added }));
         }
       }
@@ -1081,6 +1087,8 @@ export default function App() {
 
     const calibrationSnapshot = buildCalibrationSnapshot(forecastRecords);
 
+    const learningSnapshot = agentLearningStateRef.current;
+
     // Skip full 61-agent pre-match board scan on pure 10s live score ticks when pre-match inputs are unchanged
     const preAuditSig =
       matches
@@ -1090,13 +1098,13 @@ export default function App() {
             `${m.id}:${m.modelSource}:${m.historicalMatches}:${m.odds?.home ?? ""}:${m.odds?.draw ?? ""}:${m.odds?.away ?? ""}:${agentContexts[m.id]?.fetchedAt ?? ""}`
         )
         .join("|") +
-      `#${calibrationSnapshot.observations}:${agentLearningState.settledCount}`;
+      `#${calibrationSnapshot.observations}:${learningSnapshot.settledCount}`;
 
     if (preAuditSig !== lastPreAuditSigRef.current) {
       lastPreAuditSigRef.current = preAuditSig;
       const preReports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot, {
         liveDetails,
-        learningState: agentLearningState,
+        learningState: learningSnapshot,
       });
       const matchById = new Map(matches.map((m) => [m.id, m]));
       for (const rep of preReports) {
@@ -1197,7 +1205,7 @@ export default function App() {
       const report = runLiveMatchAgents(m, det, agentContexts[m.id] ?? null, undefined, {
         previousTelemetry: livePrevTelemetry[m.id] ?? null,
         degradedLiveCategories,
-        learningState: agentLearningState,
+        learningState: learningSnapshot,
       });
       const fc = report.forecast;
       const study = report.liveStudy;
@@ -1795,7 +1803,12 @@ export default function App() {
           {page === "Outras modalidades" && (
             <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Outras modalidades">
               <Suspense fallback={<PanelSkeleton label="A carregar modalidades e mercados…" />}>
-                <SportsHub dateOffset={dateOffset} slip={slip} togglePick={togglePick} />
+                <SportsHub
+                  dateOffset={dateOffset}
+                  slip={slip}
+                  togglePick={togglePick}
+                  onStateMutated={scheduleServerPush}
+                />
               </Suspense>
             </AppErrorBoundary>
           )}
@@ -1803,7 +1816,11 @@ export default function App() {
           {page === "Slots Betclic" && (
             <AppErrorBoundary resetKey={page} sectionLabel="Slots Betclic">
               <Suspense fallback={<PanelSkeleton label="A carregar monitor de slots Betclic…" />}>
-                <SlotsBetclic onStateMutated={scheduleServerPush} />
+                <SlotsBetclic
+                  initialSlotId={selectedSlotId}
+                  onConsumeInitialSlot={() => setSelectedSlotId(null)}
+                  onStateMutated={scheduleServerPush}
+                />
               </Suspense>
             </AppErrorBoundary>
           )}
@@ -1938,6 +1955,10 @@ export default function App() {
         slipCount={slip.length}
         onSelectPage={(nextPage) => setPage(nextPage)}
         onInspectMatch={(matchId) => setInspectedMatchId(matchId)}
+        onOpenSlot={(slotId) => {
+          setSelectedSlotId(slotId);
+          setPage("Slots Betclic");
+        }}
         onFilterMatches={(nextQuery) => {
           setQuery(nextQuery);
           setPage("Jogos e mercados");

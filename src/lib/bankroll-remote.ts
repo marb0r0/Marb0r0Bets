@@ -8,7 +8,7 @@ import {
   type PlaceTipStakeInput,
   type SimpleStorage,
 } from "./bankroll.ts";
-import { recordBet } from "./bet-ledger.ts";
+import { loadBetLedger, recordBet, saveBetLedger } from "./bet-ledger.ts";
 import { TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
 
 export type ServerPlacementResult =
@@ -118,7 +118,6 @@ export async function settleTipBankrollOnServer(
     saveBankroll(storage, data.snap as BankrollSnapshot);
     saveBankrollBets(storage, localBets.map((bet) => bet.id === open.id ? data.bet : bet));
     try {
-      const { loadBetLedger, saveBetLedger } = await import("./bet-ledger.ts");
       const records = loadBetLedger(storage);
       saveBetLedger(storage, records.map((record) => record.id !== open.id ? record : {
         ...record,

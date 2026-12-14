@@ -13,6 +13,7 @@ import {
   Scale,
   Search,
   ShieldCheck,
+  Snowflake,
   Star,
   TrendingUp,
   Trophy,
@@ -22,13 +23,17 @@ import {
 import {
   BETCLIC_PT_SLOTS,
   computeCumulativeBonusProbability,
+  computeSlotBonusForecast,
   computeSlotBonusMetrics,
+  computeSlotFidelityAudit,
+  computeSlotSessionRiskMetrics,
   formatDurationCompact,
   formatSlotProbabilityPct,
   getSlotRtpProfiles,
   loadSlotFavorites,
   loadSlotRtpOverrides,
   loadSlotSessions,
+  reclockSlotBonusForecast,
   saveSlotFavorites,
   saveSlotRtpOverrides,
   saveSlotSessions,
@@ -38,10 +43,12 @@ import {
   type SlotSessionStats,
   type SlotVolatility,
 } from "../lib/betclic-slots";
+import { buildSlotsAiContext } from "../lib/ai-copilot";
 import {
   buildMultiSlotSessionPlan,
   evaluateSlotAgentCouncil,
 } from "../lib/slot-agents";
+import AICopilotCard from "./AICopilotCard";
 import {
   SlotsAgentCouncilView,
   SlotsRolloverAndHistory,
@@ -50,7 +57,14 @@ import {
 
 type ProviderFilter = "Todos" | SlotEntry["provider"];
 type VolatilityFilter = "Todas" | SlotVolatility;
-type SortMode = "moment-rank" | "bonus-prob" | "budget-fit" | "rtp" | "max-win" | "logged";
+type SortMode =
+  | "moment-rank"
+  | "certainty"
+  | "bonus-prob"
+  | "budget-fit"
+  | "rtp"
+  | "max-win"
+  | "logged";
 type ViewMode = "cards" | "table";
 type SlotsWorkspaceTab = "monitor" | "agents" | "simulator" | "rollover";
 
@@ -88,6 +102,13 @@ const PROVIDERS: ProviderFilter[] = [
   "Hacksaw Gaming",
   "NetEnt",
   "Amusnet",
+  "Relax Gaming",
+  "Push Gaming",
+  "Nolimit City",
+  "ELK Studios",
+  "Red Tiger",
+  "Big Time Gaming",
+  "Thunderkick",
 ];
 
 const VOLATILITIES: VolatilityFilter[] = [
@@ -103,8 +124,12 @@ const BET_PRESETS = [0.2, 0.4, 0.6, 1.0, 2.0];
 const BUDGET_PRESETS = [10, 20, 50, 100, 200];
 
 export default function SlotsBetclic({
+  initialSlotId = null,
+  onConsumeInitialSlot,
   onStateMutated,
 }: {
+  initialSlotId?: string | null;
+  onConsumeInitialSlot?: () => void;
   onStateMutated?: () => void;
 }) {
   const [workspaceTab, setWorkspaceTab] = useState<SlotsWorkspaceTab>("monitor");
@@ -127,7 +152,9 @@ export default function SlotsBetclic({
   const [volatilityFilter, setVolatilityFilter] = useState<VolatilityFilter>("Todas");
   const [onlyFreeSpins, setOnlyFreeSpins] = useState(false);
   const [onlyAnteBet, setOnlyAnteBet] = useState(false);
+  const [onlyChristmas, setOnlyChristmas] = useState(false);
   const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [onlyOfficialMath, setOnlyOfficialMath] = useState(false);
   const [anteBetActive, setAnteBetActive] = useState(false);
   const [betPerSpin, setBetPerSpin] = useState(0.4);
   const [sessionBudget, setSessionBudget] = useState(20);
@@ -160,6 +187,7 @@ export default function SlotsBetclic({
     cadence: 3,
     left: 3,
   });
+  const syncLeftRef = useRef(60);
 
   const fetchCatalogAndProbe = async (forceRefresh = false) => {
     setProbeLoading(true);
@@ -178,7 +206,6 @@ export default function SlotsBetclic({
           setProbe(data.probe);
         }
       }
-      setSyncCountdown(60);
     } catch {
       setProbe({
         checkedAt: new Date().toISOString(),
@@ -186,8 +213,9 @@ export default function SlotsBetclic({
         httpStatus: null,
         note: "Não foi possível contactar o servidor local para verificar a Betclic; catálogo matemático ativo.",
       });
-      setSyncCountdown(60);
     } finally {
+      syncLeftRef.current = 60;
+      setSyncCountdown(60);
       setProbeLoading(false);
     }
   };
@@ -203,13 +231,14 @@ export default function SlotsBetclic({
       if (liveRunning) {
         setElapsedSeconds((prev) => prev + 1);
       }
-      setSyncCountdown((prev) => {
-        if (prev <= 1) {
-          void fetchCatalogAndProbe(true);
-          return 60;
-        }
-        return prev - 1;
-      });
+      syncLeftRef.current -= 1;
+      if (syncLeftRef.current <= 0) {
+        syncLeftRef.current = 60;
+        setSyncCountdown(60);
+        void fetchCatalogAndProbe(true);
+      } else {
+        setSyncCountdown(syncLeftRef.current);
+      }
     }, 1000);
     return () => window.clearInterval(timer);
   }, [liveRunning]);
@@ -224,6 +253,7 @@ export default function SlotsBetclic({
       }
       return next;
     });
+    onStateMutated?.();
   };
 
   const handleSetRtpOverride = (slotId: string, rtp: number) => {
@@ -234,6 +264,7 @@ export default function SlotsBetclic({
       }
       return next;
     });
+    onStateMutated?.();
   };
 
   const toggleCompare = (slotId: string) => {
@@ -327,6 +358,40 @@ export default function SlotsBetclic({
     onStateMutated?.();
   };
 
+  const slotsRef = useRef(slots);
+  slotsRef.current = slots;
+  const recordSpinsRef = useRef(recordSpins);
+  recordSpinsRef.current = recordSpins;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleHydrated = () => {
+      setSessions(loadSlotSessions(window.localStorage));
+      setFavorites(loadSlotFavorites(window.localStorage));
+      setRtpOverrides(loadSlotRtpOverrides(window.localStorage));
+    };
+    window.addEventListener("marb0ro:hydrated", handleHydrated);
+    return () => window.removeEventListener("marb0ro:hydrated", handleHydrated);
+  }, []);
+
+  useEffect(() => {
+    if (!initialSlotId) return;
+    const exists = slots.some((s) => s.id === initialSlotId);
+    if (exists) {
+      setSelectedSlotId(initialSlotId);
+      setSearch("");
+      setProviderFilter("Todos");
+      setVolatilityFilter("Todas");
+      setOnlyFreeSpins(false);
+      setOnlyAnteBet(false);
+      setOnlyChristmas(false);
+      setOnlyFavorites(false);
+      setOnlyOfficialMath(false);
+      setWorkspaceTab("monitor");
+    }
+    onConsumeInitialSlot?.();
+  }, [initialSlotId, slots, onConsumeInitialSlot]);
+
   useEffect(() => {
     companionRef.current.active = companionActive;
     companionRef.current.slotId = selectedSlotId;
@@ -343,19 +408,44 @@ export default function SlotsBetclic({
       if (!companionRef.current.active) return;
       companionRef.current.left -= 1;
       if (companionRef.current.left <= 0) {
-        const target = slots.find((s) => s.id === companionRef.current.slotId);
+        const target = slotsRef.current.find((s) => s.id === companionRef.current.slotId);
         if (target) {
-          recordSpins(target, 1, false);
+          recordSpinsRef.current(target, 1, false);
         }
         companionRef.current.left = companionRef.current.cadence;
       }
       setCompanionCountdown(companionRef.current.left);
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [companionActive, slots, betPerSpin, anteBetActive]);
+  }, [companionActive]);
+
+  const christmasCount = useMemo(
+    () => slots.filter((slot) => slot.seasonalTag === "Natal").length,
+    [slots]
+  );
+
+  const officialMathCount = useMemo(
+    () => slots.filter((slot) => slot.dataBasis === "Matemática do fornecedor").length,
+    [slots]
+  );
+
+  const providerCounts = useMemo(() => {
+    const counts = new Map<ProviderFilter, number>();
+    counts.set("Todos", slots.length);
+    for (const slot of slots) {
+      counts.set(slot.provider, (counts.get(slot.provider) ?? 0) + 1);
+    }
+    return counts;
+  }, [slots]);
+
+  const councilPool = useMemo(() => {
+    if (!onlyChristmas) return slots;
+    const xmas = slots.filter((slot) => slot.seasonalTag === "Natal");
+    return xmas.length > 0 ? xmas : slots;
+  }, [slots, onlyChristmas]);
 
   const council = useMemo(() => {
-    return evaluateSlotAgentCouncil(slots, {
+    return evaluateSlotAgentCouncil(councilPool, {
       strategy: rankingStrategy,
       anteBetActive,
       betPerSpin,
@@ -367,7 +457,7 @@ export default function SlotsBetclic({
       favorites,
     });
   }, [
-    slots,
+    councilPool,
     rankingStrategy,
     anteBetActive,
     betPerSpin,
@@ -416,9 +506,11 @@ export default function SlotsBetclic({
         if (volatilityFilter !== "Todas" && slot.volatility !== volatilityFilter) return false;
         if (onlyFreeSpins && slot.bonusKind === "Feature / Respin") return false;
         if (onlyAnteBet && !slot.anteBetSupported) return false;
+        if (onlyChristmas && slot.seasonalTag !== "Natal") return false;
         if (onlyFavorites && !favorites.includes(slot.id)) return false;
+        if (onlyOfficialMath && slot.dataBasis !== "Matemática do fornecedor") return false;
         if (q) {
-          const hay = `${slot.name} ${slot.provider} ${slot.bonusDescription} ${slot.volatility}`.toLowerCase();
+          const hay = `${slot.name} ${slot.provider} ${slot.bonusDescription} ${slot.volatility} ${slot.seasonalTag ?? ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -438,12 +530,34 @@ export default function SlotsBetclic({
             rtpOverride: effectiveRtp,
             session,
           });
+        const forecast =
+          ranked?.forecast ??
+          computeSlotBonusForecast(slot, {
+            anteBetActive,
+            betPerSpin,
+            sessionBudget,
+            elapsedSeconds,
+            spinCadenceSeconds,
+            rtpOverride: effectiveRtp,
+            session,
+            metrics,
+          });
+        const fidelity = computeSlotFidelityAudit(slot, {
+          anteBetActive,
+          betPerSpin,
+          spinCadenceSeconds,
+          rtpOverride: rtpOverrides[slot.id],
+          session,
+          metrics,
+        });
         return {
           slot,
           effectiveRtp,
           session,
           metrics,
-          rank: ranked?.rank ?? 99,
+          forecast,
+          fidelity,
+          rank: ranked?.rank ?? slots.length,
           score: ranked?.score ?? 0,
         };
       })
@@ -455,6 +569,12 @@ export default function SlotsBetclic({
         }
         if (sortBy === "moment-rank") {
           return a.rank - b.rank;
+        }
+        if (sortBy === "certainty") {
+          return (
+            b.metrics.certaintyScore - a.metrics.certaintyScore ||
+            b.metrics.perSpinProbability - a.metrics.perSpinProbability
+          );
         }
         if (sortBy === "bonus-prob") {
           return (
@@ -489,7 +609,9 @@ export default function SlotsBetclic({
     volatilityFilter,
     onlyFreeSpins,
     onlyAnteBet,
+    onlyChristmas,
     onlyFavorites,
+    onlyOfficialMath,
     favorites,
     rtpOverrides,
     anteBetActive,
@@ -550,6 +672,96 @@ export default function SlotsBetclic({
     [slots, selectedSlotId]
   );
 
+  const selectedEffectiveRtp = rtpOverrides[selectedSlot.id] ?? selectedSlot.rtpDefault;
+  const selectedSession = sessions[selectedSlot.id] ?? null;
+  const selectedMetrics = useMemo(
+    () =>
+      rankBySlotId.get(selectedSlot.id)?.metrics ??
+      computeSlotBonusMetrics(selectedSlot, {
+        anteBetActive,
+        betPerSpin,
+        sessionBudget,
+        elapsedSeconds,
+        spinCadenceSeconds,
+        rtpOverride: selectedEffectiveRtp,
+        session: selectedSession,
+      }),
+    [
+      rankBySlotId,
+      selectedSlot,
+      anteBetActive,
+      betPerSpin,
+      sessionBudget,
+      elapsedSeconds,
+      spinCadenceSeconds,
+      selectedEffectiveRtp,
+      selectedSession,
+    ]
+  );
+
+  const selectedRisk = useMemo(
+    () =>
+      computeSlotSessionRiskMetrics(selectedSlot, {
+        anteBetActive,
+        betPerSpin,
+        sessionBudget,
+        rtpOverride: selectedEffectiveRtp,
+      }),
+    [selectedSlot, anteBetActive, betPerSpin, sessionBudget, selectedEffectiveRtp]
+  );
+
+  const selectedForecast = useMemo(
+    () =>
+      reclockSlotBonusForecast(
+        rankBySlotId.get(selectedSlot.id)?.forecast ??
+          computeSlotBonusForecast(selectedSlot, {
+            anteBetActive,
+            betPerSpin,
+            sessionBudget,
+            elapsedSeconds,
+            spinCadenceSeconds,
+            rtpOverride: selectedEffectiveRtp,
+            session: selectedSession,
+            metrics: selectedMetrics,
+          }),
+        nowMs
+      ),
+    [
+      rankBySlotId,
+      selectedSlot,
+      anteBetActive,
+      betPerSpin,
+      sessionBudget,
+      elapsedSeconds,
+      spinCadenceSeconds,
+      selectedEffectiveRtp,
+      selectedSession,
+      selectedMetrics,
+      nowMs,
+    ]
+  );
+
+  const selectedFidelity = useMemo(
+    () =>
+      computeSlotFidelityAudit(selectedSlot, {
+        anteBetActive,
+        betPerSpin,
+        spinCadenceSeconds,
+        rtpOverride: rtpOverrides[selectedSlot.id],
+        session: selectedSession,
+        metrics: selectedMetrics,
+      }),
+    [
+      selectedSlot,
+      anteBetActive,
+      betPerSpin,
+      spinCadenceSeconds,
+      rtpOverrides,
+      selectedSession,
+      selectedMetrics,
+    ]
+  );
+
   const comparedEntries = useMemo(() => {
     return compareIds
       .map((id) => {
@@ -590,7 +802,9 @@ export default function SlotsBetclic({
     volatilityFilter !== "Todas" ||
     onlyFreeSpins ||
     onlyAnteBet ||
-    onlyFavorites;
+    onlyChristmas ||
+    onlyFavorites ||
+    onlyOfficialMath;
 
   const liveClockStr = new Date(nowMs).toLocaleTimeString("pt-PT", {
     hour: "2-digit",
@@ -618,10 +832,10 @@ export default function SlotsBetclic({
               ? "A verificar ligação pública à Betclic Portugal…"
               : probe?.betclicLiveFeed === "available"
                 ? "Betclic.pt acessível (sem telemetria pública de RNG por spin)"
-                : `Betclic Portugal sem feed público de RNG (${probe?.httpStatus ? `HTTP ${probe.httpStatus}` : "bloqueado"})`}
+                : `Auditoria de Fidedignidade Betclic PT (${officialMathCount} oficiais · ${slots.length - officialMathCount} trackers)`}
           </strong>
           <span>
-            Nas slots reguladas pelo SRIJ em Portugal, cada spin usa RNG certificado independente — nenhuma hora altera a probabilidade real por jogada. Todos os cálculos, ranking e relógio abaixo atualizam ao segundo com re-verificação à Betclic a cada 60s.
+            Cada spin em slots SRIJ usa RNG certificado independente — o relógio mede apenas tempo acumulado de spins, não ciclos ocultos. Confirma o RTP real no ícone (i) de cada slot na Betclic para 100% de rigor no perfil aplicado ({probe?.httpStatus ? `Betclic HTTP ${probe.httpStatus}` : "verificação local"}).
           </span>
         </div>
         <div className="slots-notice-actions">
@@ -659,24 +873,24 @@ export default function SlotsBetclic({
           <strong>{rankedSlots[0]?.slot.name ?? "—"}</strong>
           <small className="mono-num text-positive">
             {rankedSlots[0]
-              ? `${rankedSlots[0].score.toFixed(1)}/100 · ${rankedSlots[0].voteCount} votos #1 · ${formatSlotProbabilityPct(rankedSlots[0].metrics.perSpinProbability, 2)}/sp`
+              ? `${rankedSlots[0].score.toFixed(1)}/100 · ${rankedSlots[0].voteCount} votos · Certeza ${council.certaintyIndexPct}% (${rankedSlots[0].familyMajorityCount}/${council.familySummaries.length} dep.)`
               : "Sem dados"}
           </small>
         </div>
 
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Maior prob. bónus / spin</span>
+            <span>Maior prob. bónus / hora</span>
             <TrendingUp size={15} />
           </div>
           <strong className="mono-num text-positive">
             {recommendations
-              ? formatSlotProbabilityPct(recommendations.topBonus.metrics.perSpinProbability, 2)
+              ? `${formatSlotProbabilityPct(recommendations.topBonus.metrics.perSpinProbability, 2)} · ${recommendations.topBonus.metrics.expectedBonusesPerHour.toFixed(1)}/h`
               : "—"}
           </strong>
           <small>
             {recommendations
-              ? `${recommendations.topBonus.slot.name} · 1 em ${Math.round(recommendations.topBonus.metrics.effectiveMeanSpins)} spins`
+              ? `${recommendations.topBonus.slot.name} · Próx. 5m: ${formatSlotProbabilityPct(recommendations.topBonus.metrics.next5mProbability, 1)}`
               : "Sem slots visíveis"}
           </small>
         </div>
@@ -705,11 +919,20 @@ export default function SlotsBetclic({
               Ranking em Tempo Real · Consenso de {council.totalAgents} Agentes ({liveClockStr})
             </h2>
             <p className="mono-num">
-              {council.activeVotingAgents}/{council.totalAgents} agentes ativos · Banca €{sessionBudget} ({betPerSpin.toFixed(2).replace(".", ",")}€/spin{anteBetActive ? " · Ante ativa" : ""}) ·{" "}
-              {RANKING_STRATEGIES.find((s) => s.id === rankingStrategy)?.desc}
+              {council.activeVotingAgents}/{council.totalAgents} agentes ativos · Índice de certeza {council.certaintyIndexPct}% (+{council.councilConsensusMargin.toFixed(1)} pts) ·{" "}
+              {onlyChristmas ? `Modo Especial Natal (${councilPool.length} slots)` : `Catálogo completo (${councilPool.length} slots)`} · Banca €{sessionBudget} ({betPerSpin.toFixed(2).replace(".", ",")}€/spin{anteBetActive ? " · Ante ativa" : ""})
             </p>
           </div>
           <div className="slots-ranking-head-actions">
+            <button
+              type="button"
+              className={onlyChristmas ? "toggle-btn active" : "toggle-btn"}
+              onClick={() => setOnlyChristmas((v) => !v)}
+              title={`Focar conselho dos ${council.totalAgents} agentes e catálogo nas slots de Natal da Betclic`}
+            >
+              <Snowflake size={14} />
+              <span>Especial Natal ({christmasCount})</span>
+            </button>
             <button
               type="button"
               className="secondary-btn"
@@ -748,6 +971,15 @@ export default function SlotsBetclic({
         <div className="slots-ranking-list">
           {(showFullRanking ? rankedSlots : rankedSlots.slice(0, 5)).map((item) => {
             const isComp = compareIds.includes(item.slot.id);
+            const liveForecast = reclockSlotBonusForecast(item.forecast, nowMs);
+            const cycleToneClass =
+              liveForecast.cycle.statusTone === "positive"
+                ? "text-positive"
+                : liveForecast.cycle.statusTone === "warning"
+                  ? "text-warning"
+                  : liveForecast.cycle.statusTone === "info"
+                    ? "text-info"
+                    : "";
             return (
               <div
                 key={item.slot.id}
@@ -764,9 +996,16 @@ export default function SlotsBetclic({
                 <div className="slots-rank-main">
                   <div className="slots-rank-title-line">
                     <strong>{item.slot.name}</strong>
+                    {item.slot.seasonalTag === "Natal" && (
+                      <span className="slot-natal-label">
+                        <Snowflake size={12} />
+                        <span>Natal</span>
+                      </span>
+                    )}
                     <span className="muted-label mono-num">
                       {item.slot.provider} · Vol. {item.slot.volatility} ·{" "}
-                      {item.voteCount > 0 ? `${item.voteCount}/${council.activeVotingAgents} votos #1` : item.verdictLabel}
+                      {item.voteCount > 0 ? `${item.voteCount}/${council.activeVotingAgents} votos #1` : item.verdictLabel} ·{" "}
+                      Certeza {item.certaintyPct}%
                     </span>
                   </div>
                   <p className="slots-rank-reason mono-num">{item.reason}</p>
@@ -774,22 +1013,46 @@ export default function SlotsBetclic({
 
                 <div className="slots-rank-metrics mono-num">
                   <div>
-                    <small>Consenso</small>
-                    <strong className="text-positive">{item.score.toFixed(1)}</strong>
-                  </div>
-                  <div>
-                    <small>Bónus / spin</small>
-                    <strong>{formatSlotProbabilityPct(item.metrics.perSpinProbability, 2)}</strong>
-                  </div>
-                  <div>
-                    <small>Acum. ({liveCadenceSpins} sp)</small>
+                    <small>Consenso / spin</small>
                     <strong className="text-positive">
-                      {formatSlotProbabilityPct(item.metrics.liveElapsedBonusProbability, 2)}
+                      {item.score.toFixed(1)} · {formatSlotProbabilityPct(item.metrics.perSpinProbability, 2)}
                     </strong>
+                    <span className="slot-sub-note">1 em {Math.round(item.metrics.effectiveMeanSpins)} sp</span>
                   </div>
                   <div>
-                    <small>Espera média</small>
-                    <strong>{formatDurationCompact(item.metrics.expectedSecondsToBonus)}</strong>
+                    <small>Hora mais provável</small>
+                    <strong className="text-positive">{liveForecast.eta.bestWindowClockLabel}</strong>
+                    <span className="slot-sub-note">
+                      Méd. {liveForecast.eta.meanEtaClock} · P90 {liveForecast.eta.p90EtaClock}
+                    </span>
+                  </div>
+                  <div>
+                    <small>Situação até bónus</small>
+                    <strong className={cycleToneClass}>{liveForecast.cycle.statusLabel}</strong>
+                    <span className="slot-sub-note">
+                      {liveForecast.cycle.cycleProgressPct}% · ~{liveForecast.cycle.spinsRemainingToMean} sp p/ média
+                    </span>
+                  </div>
+                  <div>
+                    <small>Qtd. prevista (€{sessionBudget})</small>
+                    <strong>
+                      {liveForecast.quantity.expectedBonusesInBudget.toFixed(1).replace(".", ",")} bónus (fx{" "}
+                      {liveForecast.quantity.likelyBonusesRangeLabel})
+                    </strong>
+                    <span className="slot-sub-note">
+                      P(≥2): {formatSlotProbabilityPct(liveForecast.quantity.probAtLeast2Bonuses, 0)} · ~
+                      {liveForecast.quantity.estimatedBonusAvgMult}x
+                    </span>
+                  </div>
+                  <div>
+                    <small>Próx. 5m / Ritmo 1h</small>
+                    <strong>
+                      {formatSlotProbabilityPct(item.metrics.next5mProbability, 1)} ·{" "}
+                      {liveForecast.quantity.expectedBonusesIn1Hour.toFixed(1).replace(".", ",")}/h
+                    </strong>
+                    <span className="slot-sub-note">
+                      Esp. {formatDurationCompact(item.metrics.expectedSecondsToBonus)}
+                    </span>
                   </div>
                 </div>
 
@@ -816,7 +1079,7 @@ export default function SlotsBetclic({
           })}
         </div>
 
-        {/* 56-Agent Diversified 3-Stage Bankroll Plan */}
+        {/* Multi-Agent Diversified 3-Stage Bankroll Plan */}
         {sessionPlan && (
           <div className="slots-session-plan">
             <div className="slots-plan-head">
@@ -884,8 +1147,8 @@ export default function SlotsBetclic({
                     1 / selectedSlot.bonusFrequencySpins;
                   const cumStreakProb = computeCumulativeBonusProbability(p, streak);
                   return s && s.spins > 0
-                    ? `Registo atual: ${s.spins} sp (${s.bonuses} bónus) · Série atual: ${streak} sp (${formatSlotProbabilityPct(cumStreakProb, 1)} prob. acumulada) · ${s.spins >= 15 ? "56/56 agentes ativos" : `faltam ${15 - s.spins} sp p/ ativar os 56 agentes`}`
-                    : `Ativa para registar 1 spin a cada ${spinCadenceSeconds}s enquanto jogas na Betclic e desbloquear todos os 56 agentes.`;
+                    ? `Registo atual: ${s.spins} sp (${s.bonuses} bónus) · Série atual: ${streak} sp (${formatSlotProbabilityPct(cumStreakProb, 1)} prob. acumulada) · ${s.spins >= 15 ? `${council.totalAgents}/${council.totalAgents} agentes ativos` : `faltam ${15 - s.spins} sp p/ ativar todos os ${council.totalAgents} agentes`}`
+                    : `Ativa para registar 1 spin a cada ${spinCadenceSeconds}s enquanto jogas na Betclic e desbloquear todos os ${council.totalAgents} agentes.`;
                 })()}
               </span>
             </div>
@@ -919,6 +1182,97 @@ export default function SlotsBetclic({
             </div>
           </div>
         )}
+
+        {/* Session Risk-of-Ruin Advisor + AI Strategy Copilot */}
+        <div className="slot-risk-advisor">
+          <div className="slot-risk-advisor-head">
+            <div>
+              <strong>
+                Gestão de Risco &amp; Ruína · {selectedSlot.name}
+              </strong>
+              <span className="muted-label mono-num">
+                Estado da banca: {selectedRisk.bankrollHealthLabel} · Custo/spin €
+                {selectedRisk.effectiveSpinCost.toFixed(2)}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => setBetPerSpin(selectedRisk.maxSafeBetPerSpinEur)}
+              disabled={Math.abs(betPerSpin - selectedRisk.maxSafeBetPerSpinEur) < 0.005}
+            >
+              <span>
+                Aplicar €{selectedRisk.maxSafeBetPerSpinEur.toFixed(2).replace(".", ",")}/spin segura
+              </span>
+            </button>
+          </div>
+          <div className="slot-risk-advisor-kpis mono-num">
+            <div>
+              <small>Bónus antes de esgotar banca</small>
+              <strong className="text-positive">
+                {formatSlotProbabilityPct(selectedRisk.probHitBonusBeforeBust, 1)}
+              </strong>
+            </div>
+            <div>
+              <small>Risco de ruína da sessão</small>
+              <strong
+                className={
+                  selectedRisk.riskOfRuinSessionPct >= 0.55 ? "text-danger" : "text-warning"
+                }
+              >
+                {formatSlotProbabilityPct(selectedRisk.riskOfRuinSessionPct, 1)}
+              </strong>
+            </div>
+            <div>
+              <small>Risco ruína ≤20 spins</small>
+              <strong>{formatSlotProbabilityPct(selectedRisk.riskOfRuin20SpinsPct, 1)}</strong>
+            </div>
+            <div>
+              <small>Stop-Loss / Take-Profit</small>
+              <strong>
+                -€{selectedRisk.recommendedStopLossEur.toFixed(2)} / +€
+                {selectedRisk.recommendedTakeProfitEur.toFixed(2)}
+              </strong>
+            </div>
+          </div>
+        </div>
+
+        <AICopilotCard
+          task="slots_strategy"
+          cacheKey={`slots:${selectedSlot.id}:${rankingStrategy}:${sessionBudget}:${betPerSpin}:${anteBetActive ? 1 : 0}`}
+          title={`Estrategista IA · ${selectedSlot.name}`}
+          subtitle="Parecer analítico sobre risco de ruína, stake por spin e disciplina de sessão sob RNG certificado."
+          ctaLabel="Analisar Estratégia"
+          questionPlaceholder="Ex.: Com esta banca devo ativar Aposta Ante ou baixar a stake?"
+          compact
+          buildContext={() =>
+            buildSlotsAiContext({
+              strategy: rankingStrategy,
+              betPerSpin,
+              sessionBudget,
+              anteBetActive,
+              spinCadenceSeconds,
+              selectedSlot,
+              selectedEffectiveRtp,
+              selectedMetrics,
+              selectedRisk,
+              selectedForecast,
+              selectedFidelity,
+              selectedSession,
+              topRanked: rankedSlots.slice(0, 5).map((r) => ({
+                rank: r.rank,
+                name: r.slot.name,
+                provider: r.slot.provider,
+                rtp: r.effectiveRtp,
+                score: r.score,
+                perSpinProbability: r.metrics.perSpinProbability,
+                budgetBonusProb: r.metrics.budgetBonusWithBaseProbability,
+                volatility: r.slot.volatility,
+              })),
+              councilCertaintyPct: council.certaintyIndexPct,
+            })
+          }
+        />
       </section>
 
       {/* Sub-view Workspace Tabs */}
@@ -975,6 +1329,8 @@ export default function SlotsBetclic({
           spinCadenceSeconds={spinCadenceSeconds}
           sessionBudget={sessionBudget}
           betPerSpin={betPerSpin}
+          anteBetActive={anteBetActive}
+          rtpOverrides={rtpOverrides}
           onSelectSlot={inspectInSimulator}
         />
       ) : workspaceTab === "simulator" ? (
@@ -1182,7 +1538,9 @@ export default function SlotsBetclic({
                     value={betPerSpin}
                     onChange={(e) => {
                       const val = Number(e.target.value);
-                      if (Number.isFinite(val) && val > 0) setBetPerSpin(val);
+                      if (Number.isFinite(val) && val > 0) {
+                        setBetPerSpin(Math.min(100, Math.max(0.1, Number(val.toFixed(2)))));
+                      }
                     }}
                   />
                   <div className="slot-preset-row">
@@ -1216,7 +1574,9 @@ export default function SlotsBetclic({
                     value={sessionBudget}
                     onChange={(e) => {
                       const val = Number(e.target.value);
-                      if (Number.isFinite(val) && val >= 1) setSessionBudget(val);
+                      if (Number.isFinite(val) && val >= 1) {
+                        setSessionBudget(Math.min(10000, Math.max(1, val)));
+                      }
                     }}
                   />
                   <div className="slot-preset-row">
@@ -1255,18 +1615,21 @@ export default function SlotsBetclic({
 
             <div className="slots-filter-bar">
               <div className="segmented-tabs slots-filter-tabs" role="tablist" aria-label="Fornecedor">
-                {PROVIDERS.map((prov) => (
-                  <button
-                    key={prov}
-                    type="button"
-                    role="tab"
-                    aria-selected={providerFilter === prov}
-                    className={providerFilter === prov ? "seg-tab active" : "seg-tab"}
-                    onClick={() => setProviderFilter(prov)}
-                  >
-                    {prov}
-                  </button>
-                ))}
+                {PROVIDERS.map((prov) => {
+                  const count = providerCounts.get(prov) ?? 0;
+                  return (
+                    <button
+                      key={prov}
+                      type="button"
+                      role="tab"
+                      aria-selected={providerFilter === prov}
+                      className={providerFilter === prov ? "seg-tab active" : "seg-tab"}
+                      onClick={() => setProviderFilter(prov)}
+                    >
+                      {prov} ({count})
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="slots-secondary-filters">
@@ -1300,10 +1663,28 @@ export default function SlotsBetclic({
                 <label className="slot-check-toggle">
                   <input
                     type="checkbox"
+                    checked={onlyChristmas}
+                    onChange={(e) => setOnlyChristmas(e.target.checked)}
+                  />
+                  <span>Só Especial Natal ({christmasCount})</span>
+                </label>
+
+                <label className="slot-check-toggle">
+                  <input
+                    type="checkbox"
                     checked={onlyFavorites}
                     onChange={(e) => setOnlyFavorites(e.target.checked)}
                   />
                   <span>Só Favoritas ({favorites.length})</span>
+                </label>
+
+                <label className="slot-check-toggle">
+                  <input
+                    type="checkbox"
+                    checked={onlyOfficialMath}
+                    onChange={(e) => setOnlyOfficialMath(e.target.checked)}
+                  />
+                  <span>Só Dados Oficiais ({officialMathCount})</span>
                 </label>
 
                 <select
@@ -1323,7 +1704,8 @@ export default function SlotsBetclic({
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as SortMode)}
                 >
-                  <option value="moment-rank">Ordenar: Ranking do Momento (Score)</option>
+                  <option value="moment-rank">Ordenar: Ranking do Momento ({council.totalAgents} Ag.)</option>
+                  <option value="certainty">Ordenar: Maior Certeza Estatística (%)</option>
                   <option value="bonus-prob">Ordenar: Maior prob. de bónus</option>
                   <option value="budget-fit">Ordenar: Melhor p/ orçamento €{sessionBudget}</option>
                   <option value="rtp">Ordenar: Maior RTP teórico</option>
@@ -1362,7 +1744,9 @@ export default function SlotsBetclic({
                       setVolatilityFilter("Todas");
                       setOnlyFreeSpins(false);
                       setOnlyAnteBet(false);
+                      setOnlyChristmas(false);
                       setOnlyFavorites(false);
+                      setOnlyOfficialMath(false);
                     }}
                   >
                     Limpar filtros
@@ -1387,7 +1771,9 @@ export default function SlotsBetclic({
                     setVolatilityFilter("Todas");
                     setOnlyFreeSpins(false);
                     setOnlyAnteBet(false);
+                    setOnlyChristmas(false);
                     setOnlyFavorites(false);
+                    setOnlyOfficialMath(false);
                   }}
                 >
                   Mostrar todas as slots
@@ -1395,8 +1781,21 @@ export default function SlotsBetclic({
               </div>
             ) : viewMode === "cards" ? (
               <div className="slots-grid">
-                {enrichedSlots.map(({ slot, effectiveRtp, session, metrics, rank, score }) => {
+                {enrichedSlots.map(({ slot, effectiveRtp, session, metrics, forecast, fidelity, rank, score }) => {
                   const anteApplied = anteBetActive && slot.anteBetSupported;
+                  const liveForecast = reclockSlotBonusForecast(forecast, nowMs);
+                  const cycleFill = Math.min(
+                    1,
+                    Math.max(0.02, liveForecast.cycle.cycleProgressPct / 100)
+                  );
+                  const cycleToneClass =
+                    liveForecast.cycle.statusTone === "positive"
+                      ? "text-positive"
+                      : liveForecast.cycle.statusTone === "warning"
+                        ? "text-warning"
+                        : liveForecast.cycle.statusTone === "info"
+                          ? "text-info"
+                          : "";
                   const progressPct = Math.min(
                     100,
                     Math.round((metrics.liveElapsedBonusProbability / 0.6321) * 100)
@@ -1425,23 +1824,51 @@ export default function SlotsBetclic({
                               <span className="muted-label mono-num">· {score.toFixed(0)} pts</span>
                             </h3>
                             <div className="slot-meta-line">
+                              {slot.seasonalTag === "Natal" && (
+                                <>
+                                  <span className="slot-natal-label">
+                                    <Snowflake size={12} />
+                                    <span>Especial Natal</span>
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                </>
+                              )}
                               <span>{slot.provider}</span>
                               <span aria-hidden="true">·</span>
                               {getSlotRtpProfiles(slot).length > 1 ? (
-                                <select
-                                  aria-label={`Perfil RTP na Betclic para ${slot.name}`}
-                                  className="slot-inline-rtp-select mono-num"
-                                  value={effectiveRtp.toFixed(2)}
-                                  onChange={(e) =>
-                                    handleSetRtpOverride(slot.id, Number(e.target.value))
-                                  }
-                                >
-                                  {getSlotRtpProfiles(slot).map((prof) => (
-                                    <option key={prof} value={prof.toFixed(2)}>
-                                      RTP {prof.toFixed(2).replace(".", ",")}%
-                                    </option>
-                                  ))}
-                                </select>
+                                <>
+                                  <select
+                                    aria-label={`Perfil RTP na Betclic para ${slot.name}`}
+                                    className="slot-inline-rtp-select mono-num"
+                                    value={effectiveRtp.toFixed(2)}
+                                    onChange={(e) =>
+                                      handleSetRtpOverride(slot.id, Number(e.target.value))
+                                    }
+                                  >
+                                    {getSlotRtpProfiles(slot).map((prof) => (
+                                      <option key={prof} value={prof.toFixed(2)}>
+                                        RTP {prof.toFixed(2).replace(".", ",")}%
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {rtpOverrides[slot.id] === undefined ? (
+                                    <button
+                                      type="button"
+                                      className="slot-confirm-rtp-btn mono-num"
+                                      onClick={() => handleSetRtpOverride(slot.id, effectiveRtp)}
+                                      title="Confirma que este RTP coincide com o menu (i) da slot na Betclic"
+                                    >
+                                      Confirmar (i)
+                                    </button>
+                                  ) : (
+                                    <span
+                                      className="slot-rtp-confirmed-mark mono-num"
+                                      title="Perfil RTP confirmado pelo utilizador na Betclic"
+                                    >
+                                      (i) ✓
+                                    </span>
+                                  )}
+                                </>
                               ) : (
                                 <span className="mono-num">
                                   RTP {effectiveRtp.toFixed(2).replace(".", ",")}%
@@ -1531,6 +1958,64 @@ export default function SlotsBetclic({
                           />
                         </div>
 
+                        {/* Projected Clock Window, Cycle Status to Bonus & Poisson Bonus Quantity */}
+                        <div className="slot-forecast-strip">
+                          <div className="slot-forecast-col">
+                            <small>Hora mais provável (Lisboa)</small>
+                            <strong className="mono-num text-positive">
+                              {liveForecast.eta.bestWindowClockLabel}
+                            </strong>
+                            <span className="slot-sub-note mono-num">
+                              Méd. {liveForecast.eta.meanEtaClock} · P90 {liveForecast.eta.p90EtaClock}
+                            </span>
+                            <span className="slot-sub-note mono-num">
+                              25% nesta janela · 75% acum. (10m: {formatSlotProbabilityPct(liveForecast.eta.next10mProbability, 0)})
+                            </span>
+                          </div>
+
+                          <div className="slot-forecast-col">
+                            <small>Situação até ao bónus</small>
+                            <strong className={cycleToneClass}>
+                              {liveForecast.cycle.statusLabel}
+                            </strong>
+                            <div
+                              className="slot-cycle-track"
+                              role="progressbar"
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={Math.min(100, liveForecast.cycle.cycleProgressPct)}
+                              aria-label={`Progresso do ciclo até bónus em ${slot.name}`}
+                            >
+                              <div
+                                className={`slot-cycle-fill is-${liveForecast.cycle.statusTone}`}
+                                style={{ transform: `scaleX(${cycleFill})` }}
+                              />
+                            </div>
+                            <span className="slot-sub-note mono-num">
+                              {liveForecast.cycle.trackedSpins} sp ({liveForecast.cycle.cycleProgressPct}%) · Faltam ~
+                              {liveForecast.cycle.spinsRemainingToMean} sp (75%: {liveForecast.cycle.spinsRemainingTo75Pct})
+                            </span>
+                          </div>
+
+                          <div className="slot-forecast-col">
+                            <small>Quantidade de bónus (€{sessionBudget})</small>
+                            <strong className="mono-num">
+                              {liveForecast.quantity.expectedBonusesInBudget.toFixed(1).replace(".", ",")} bónus (fx{" "}
+                              {liveForecast.quantity.likelyBonusesRangeLabel})
+                            </strong>
+                            <span className="slot-sub-note mono-num">
+                              P(≥1): {formatSlotProbabilityPct(liveForecast.quantity.probAtLeast1Bonus, 0)} · P(≥2):{" "}
+                              {formatSlotProbabilityPct(liveForecast.quantity.probAtLeast2Bonuses, 0)} · P(≥3):{" "}
+                              {formatSlotProbabilityPct(liveForecast.quantity.probAtLeast3Bonuses, 0)}
+                            </span>
+                            <span className="slot-sub-note mono-num">
+                              1h: {liveForecast.quantity.expectedBonusesIn1Hour.toFixed(1).replace(".", ",")} · Méd. ~
+                              {liveForecast.quantity.estimatedBonusAvgMult}x (€
+                              {liveForecast.quantity.estimatedBonusTotalEur.toFixed(0)})
+                            </span>
+                          </div>
+                        </div>
+
                         <div className="slot-window-metrics">
                           <div>
                             <small>Orçamento €{sessionBudget} (est. c/ base)</small>
@@ -1560,6 +2045,46 @@ export default function SlotsBetclic({
                               50% em {metrics.spinsFor50Pct} sp
                             </span>
                           </div>
+                        </div>
+
+                        <div className="slot-velocity-row">
+                          <div>
+                            <small>Próx. 60s / 5 min / 15m</small>
+                            <strong className="mono-num text-positive">
+                              {formatSlotProbabilityPct(metrics.next60sProbability, 1)} /{" "}
+                              {formatSlotProbabilityPct(metrics.next5mProbability, 1)} /{" "}
+                              {formatSlotProbabilityPct(metrics.next15mProbability, 0)}
+                            </strong>
+                          </div>
+                          <div>
+                            <small>Ritmo horário ({spinCadenceSeconds}s/sp)</small>
+                            <strong className="mono-num">
+                              {metrics.expectedBonusesPerHour.toFixed(1)} bónus/h
+                            </strong>
+                          </div>
+                          <div>
+                            <small>Custo teórico / hora</small>
+                            <strong className="mono-num">
+                              -€{metrics.expectedHourlyLossEur.toFixed(2)}/h
+                            </strong>
+                          </div>
+                        </div>
+
+                        <div className="slot-certainty-row mono-num">
+                          <div>
+                            <small>Fidedignidade &amp; Certeza (IC 95%)</small>
+                            <strong>
+                              {fidelity.fidelityScore}% · {fidelity.fidelityTier}
+                            </strong>
+                          </div>
+                          <span className="slot-sub-note">
+                            {fidelity.dataSourceLabel} (±{fidelity.frequencyUncertaintyPct}% → 1 em{" "}
+                            {fidelity.meanSpinsConfidenceLow}–{fidelity.meanSpinsConfidenceHigh} sp) ·{" "}
+                            {fidelity.rtpStatusLabel}
+                            {!fidelity.isSingleRtpStudio && !fidelity.rtpConfirmed
+                              ? ` · Faixa ${fidelity.minPossibleRtp.toFixed(2).replace(".", ",")}–${fidelity.maxPossibleRtp.toFixed(2).replace(".", ",")}% (-€${fidelity.worstCaseHourlyLossEur.toFixed(2)}/h pior caso)`
+                              : ""}
+                          </span>
                         </div>
                       </div>
 
@@ -1673,16 +2198,27 @@ export default function SlotsBetclic({
                       <th className="num">RTP</th>
                       <th>Volatilidade</th>
                       <th className="num">Prob. Bónus / Spin</th>
-                      <th className="num">Média Spins</th>
-                      <th className="num">Acum. ({liveCadenceSpins} sp)</th>
+                      <th className="num">Hora Provável</th>
+                      <th>Situação até Bónus</th>
+                      <th className="num">Qtd. Bónus (€{sessionBudget})</th>
+                      <th className="num">Próx. 5 min</th>
                       <th className="num">Orçamento €{sessionBudget}</th>
-                      <th className="num">Meta 75%</th>
                       <th className="num">Max Win</th>
                       <th>Ações</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {enrichedSlots.map(({ slot, effectiveRtp, session, metrics, rank, score }) => (
+                    {enrichedSlots.map(({ slot, effectiveRtp, session, metrics, forecast, fidelity, rank, score }) => {
+                      const liveForecast = reclockSlotBonusForecast(forecast, nowMs);
+                      const cycleToneClass =
+                        liveForecast.cycle.statusTone === "positive"
+                          ? "text-positive"
+                          : liveForecast.cycle.statusTone === "warning"
+                            ? "text-warning"
+                            : liveForecast.cycle.statusTone === "info"
+                              ? "text-info"
+                              : "";
+                      return (
                       <tr key={slot.id}>
                         <td className="num mono-num">
                           <strong>#{rank}</strong>
@@ -1696,27 +2232,47 @@ export default function SlotsBetclic({
                           >
                             {slot.name}
                           </button>
-                          <div className="muted-label">{slot.bonusKind}</div>
+                          <div className="muted-label">
+                            {slot.seasonalTag === "Natal" ? `Especial Natal · ${slot.bonusKind}` : slot.bonusKind}
+                          </div>
                         </td>
                         <td>{slot.provider}</td>
                         <td className="num mono-num">
                           {effectiveRtp.toFixed(2).replace(".", ",")}%
+                          {fidelity.rtpConfirmed ? " (i)✓" : fidelity.isSingleRtpStudio ? " fixo" : ""}
+                          <div className="muted-label">Fid. {fidelity.fidelityScore}%</div>
                         </td>
                         <td>{slot.volatility}</td>
                         <td className="num mono-num text-positive">
                           {formatSlotProbabilityPct(metrics.perSpinProbability, 2)}
+                          <div className="muted-label">1 / {Math.round(metrics.effectiveMeanSpins)} sp</div>
+                        </td>
+                        <td className="num mono-num text-positive">
+                          {liveForecast.eta.bestWindowClockLabel}
+                          <div className="muted-label">Méd. {liveForecast.eta.meanEtaClock}</div>
+                        </td>
+                        <td>
+                          <span className={cycleToneClass}>{liveForecast.cycle.statusLabel}</span>
+                          <div className="muted-label mono-num">
+                            {liveForecast.cycle.cycleProgressPct}% · ~{liveForecast.cycle.spinsRemainingToMean} sp
+                          </div>
                         </td>
                         <td className="num mono-num">
-                          1 / {Math.round(metrics.effectiveMeanSpins)}
+                          {liveForecast.quantity.expectedBonusesInBudget.toFixed(1).replace(".", ",")} (fx{" "}
+                          {liveForecast.quantity.likelyBonusesRangeLabel})
+                          <div className="muted-label">
+                            P(≥2) {formatSlotProbabilityPct(liveForecast.quantity.probAtLeast2Bonuses, 0)} · ~
+                            {liveForecast.quantity.estimatedBonusAvgMult}x
+                          </div>
                         </td>
-                        <td className="num mono-num">
-                          {formatSlotProbabilityPct(metrics.liveElapsedBonusProbability, 2)}
+                        <td className="num mono-num text-positive">
+                          {formatSlotProbabilityPct(metrics.next5mProbability, 1)}
+                          <div className="muted-label">
+                            {liveForecast.quantity.expectedBonusesIn1Hour.toFixed(1).replace(".", ",")}/h
+                          </div>
                         </td>
                         <td className="num mono-num">
                           {formatSlotProbabilityPct(metrics.budgetBonusWithBaseProbability, 1)}
-                        </td>
-                        <td className="num mono-num">
-                          {metrics.spinsFor75Pct} sp
                         </td>
                         <td className="num mono-num">
                           {slot.maxWinMultiplier.toLocaleString("pt-PT")}x
@@ -1748,7 +2304,8 @@ export default function SlotsBetclic({
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

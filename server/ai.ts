@@ -16,6 +16,7 @@ export const AI_TASKS = [
   "simulator_scenario",
   "team_scout",
   "daily_postmortem",
+  "slots_strategy",
 ] as const;
 
 export type AiTask = (typeof AI_TASKS)[number];
@@ -85,6 +86,7 @@ const TTL_BY_TASK: Record<AiTask, number> = {
   simulator_scenario: 10 * 60_000,
   team_scout: 12 * 60_000,
   daily_postmortem: 10 * 60_000,
+  slots_strategy: 3 * 60_000,
 };
 
 function sanitizeString(value: string, maxLen = 400): string {
@@ -214,6 +216,8 @@ const TASK_OBJECTIVES: Record<AiTask, string> = {
     "Faz o relatório de scouting da equipa selecionada: cruza classificação oficial, médias dos últimos 10 jogos, assimetria casa/fora, tendência recente de forma e comparação frente ao segundo clube (se selecionado), apontando perfis de mercado adequados e limitações de amostra.",
   daily_postmortem:
     "Faz a autópsia diária/acumulada dos prognósticos dos agentes: analisa taxa de acerto pré-jogo vs live, Brier e gap de calibração, causas-raiz dos erros dominantes, pesos aprendidos e especialistas mais/menos fiáveis, recomendando correções concretas.",
+  slots_strategy:
+    "Avalia a estratégia matemática da sessão de slots Betclic PT: analisa a slot selecionada, Top 3 do ranking de agentes, RTP efetivo, frequência de bónus, risco de ruína da banca, aposta segura por spin, Ante Bet e rollover. Regra SRIJ obrigatória: relembra sempre que cada spin é independente com RNG certificado (não existe 'máquina quente' ou memória de spins) e protege a banca com stop-loss e limites de aposta.",
 };
 
 const AI_RESPONSE_SCHEMA = {

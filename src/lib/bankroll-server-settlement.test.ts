@@ -43,7 +43,7 @@ test("replaying same settlement is idempotent and conflicting result is rejected
 
 test("stale browser sync cannot revert server-settled bankroll, bets, ledger or tip journal", () => {
   const first = applyBankrollSettlement(workspace(), { input: { betId: "settle-1", outcome: "lost" } });
-  const next = { bankroll: { bankroll: 1000, openExposure: 30 }, bankrollBets: [], betLedger: [], tipJournal: [] };
+  const next: Record<string, any> = { bankroll: { bankroll: 1000, openExposure: 30 }, bankrollBets: [], betLedger: [], tipJournal: [] };
   preserveCommittedBankroll(first.payload, next);
   assert.equal(next.bankroll.bankroll, 990);
   assert.equal(next.bankrollBets[0].status, "lost");
@@ -53,7 +53,7 @@ test("stale browser sync cannot revert server-settled bankroll, bets, ledger or 
 
 test("preserveCommittedBankroll allows newer manual bankroll update with matching atomic lineage and keeps client tips", () => {
   const settled = applyBankrollSettlement(workspace(), { input: { betId: "settle-1", outcome: "won" } });
-  const next = {
+  const next: Record<string, any> = {
     bankroll: {
       ...settled.payload.bankroll,
       bankroll: 1500,
@@ -69,6 +69,6 @@ test("preserveCommittedBankroll allows newer manual bankroll update with matchin
   assert.equal(next.bankroll.serverAtomicSettlementId, "settle-1");
   assert.equal(next.bankrollBets[0].status, "won");
   assert.equal(next.tipJournal.length, 2);
-  assert.equal(next.tipJournal.find((t: any) => t.id === "tip-1").outcome, "won");
-  assert.equal(next.tipJournal.find((t: any) => t.id === "tip-new").outcome, "pending");
+  assert.equal(next.tipJournal.find((t: any) => t.id === "tip-1")?.outcome, "won");
+  assert.equal(next.tipJournal.find((t: any) => t.id === "tip-new")?.outcome, "pending");
 });

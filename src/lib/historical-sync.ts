@@ -353,7 +353,6 @@ export async function bootstrapActiveLeaguesHistory(
   const nowMs = options.nowMs ?? Date.now();
   const fetcher = options.fetcher ?? fetch;
 
-  const { loadHistoricalResults } = await import("./historical-ledger.ts");
   const existing = loadHistoricalResults(storage);
   const counts = new Map<string, number>();
   for (const row of existing) {

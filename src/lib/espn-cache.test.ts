@@ -62,6 +62,7 @@ test("co-occurring loadMatchDetails and loadMatchAgentContext share one single-f
     ]);
     assert.equal(calls, 1);
     assert.equal(detail.status, "available");
+    if (!ctx) throw new Error("Expected MatchAgentContext to load");
     assert.equal(ctx.eventId, "999001");
 
     // Second summary call hits cache with zero extra network calls

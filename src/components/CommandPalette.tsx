@@ -16,6 +16,11 @@ import {
   Wallet,
   X,
 } from "lucide-react";
+import {
+  BETCLIC_PT_SLOTS,
+  computeSlotBonusMetrics,
+  formatSlotProbabilityPct,
+} from "../lib/betclic-slots";
 import type { MatchView } from "../lib/football";
 import type { Page } from "../types";
 
@@ -27,6 +32,14 @@ type PaletteActionItem =
       subtitle: string;
       badge: string;
       match: MatchView;
+    }
+  | {
+      kind: "slot";
+      id: string;
+      slotId: string;
+      title: string;
+      subtitle: string;
+      stat: string;
     }
   | {
       kind: "page";
@@ -63,6 +76,7 @@ export default function CommandPalette({
   slipCount,
   onSelectPage,
   onInspectMatch,
+  onOpenSlot,
   onFilterMatches,
   onRefreshFeed,
   onBootstrapHistory,
@@ -74,6 +88,7 @@ export default function CommandPalette({
   slipCount: number;
   onSelectPage: (page: Page) => void;
   onInspectMatch: (matchId: string) => void;
+  onOpenSlot?: (slotId: string) => void;
   onFilterMatches: (query: string) => void;
   onRefreshFeed: () => void;
   onBootstrapHistory: () => void;
@@ -131,6 +146,25 @@ export default function CommandPalette({
         badge: m.phase === "in" ? "DIRETO" : "RAIO-X",
         match: m,
       });
+    }
+
+    if (q.length >= 2) {
+      const matchedSlots = BETCLIC_PT_SLOTS.filter((slot) => {
+        const hay = `${slot.name} ${slot.provider} ${slot.bonusDescription} ${slot.volatility} ${slot.seasonalTag ?? ""} slot betclic`.toLowerCase();
+        return hay.includes(q);
+      }).slice(0, 6);
+
+      for (const slot of matchedSlots) {
+        const metrics = computeSlotBonusMetrics(slot);
+        out.push({
+          kind: "slot",
+          id: `slot:${slot.id}`,
+          slotId: slot.id,
+          title: slot.name,
+          subtitle: `${slot.provider}${slot.seasonalTag ? ` · ${slot.seasonalTag}` : ""} · RTP ${slot.rtpDefault.toFixed(2).replace(".", ",")}% · Vol. ${slot.volatility}`,
+          stat: `${formatSlotProbabilityPct(metrics.perSpinProbability, 2)}/sp`,
+        });
+      }
     }
 
     const matchedPages = PAGE_ENTRIES.filter(
@@ -205,6 +239,8 @@ export default function CommandPalette({
   const activateItem = (item: PaletteActionItem) => {
     if (item.kind === "match") {
       onInspectMatch(item.match.id);
+    } else if (item.kind === "slot") {
+      onOpenSlot?.(item.slotId);
     } else if (item.kind === "page") {
       onSelectPage(item.title);
     } else {
@@ -254,7 +290,7 @@ export default function CommandPalette({
                 onClose();
               }
             }}
-            placeholder="Procurar equipa, jogo para Raio-X, módulo ou ação…"
+            placeholder="Procurar equipa, jogo, slot Betclic, módulo ou ação…"
             aria-label="Pesquisa rápida"
           />
           {input && (
@@ -310,6 +346,26 @@ export default function CommandPalette({
                   </button>
                 );
               }
+              if (item.kind === "slot") {
+                return (
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    key={item.id}
+                    className={active ? "cmdk-row active" : "cmdk-row"}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => activateItem(item)}
+                  >
+                    <Sparkles size={16} className="text-positive" />
+                    <div className="cmdk-row-main">
+                      <strong>{item.title}</strong>
+                      <span>{item.subtitle}</span>
+                    </div>
+                    <span className="muted-label mono-num">{item.stat}</span>
+                  </button>
+                );
+              }
               const Icon = item.icon;
               return (
                 <button
@@ -335,7 +391,7 @@ export default function CommandPalette({
 
         <div className="cmdk-foot mono-num">
           <span>↑↓ navegar</span>
-          <span>↵ abrir Raio-X / secção</span>
+          <span>↵ abrir Raio-X / slot / secção</span>
           <span>ESC fechar</span>
         </div>
       </div>

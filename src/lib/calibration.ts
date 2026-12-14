@@ -480,3 +480,136 @@ export function buildCalibrationSnapshot(
   };
 }
 
+export type CalibrationDecompositionBin = {
+  label: string;
+  lower: number;
+  upper: number;
+  count: number;
+  meanConfidence: number;
+  accuracy: number;
+  gap: number;
+};
+
+export type CalibrationDecomposition = {
+  observations: number;
+  brierScore: number | null;
+  reliability: number | null;
+  resolution: number | null;
+  uncertainty: number | null;
+  ece: number | null;
+  mce: number | null;
+  overconfidenceBias: number | null;
+  bins: CalibrationDecompositionBin[];
+};
+
+export function computeCalibrationDecomposition(
+  records: ForecastLedgerRecord[],
+  binCount = 10
+): CalibrationDecomposition {
+  if (!Number.isInteger(binCount) || binCount < 2 || binCount > 20) {
+    throw new RangeError("Número de intervalos inválido.");
+  }
+  const resolved = resolvedRecords(records);
+  const n = resolved.length;
+  if (n === 0) {
+    return {
+      observations: 0,
+      brierScore: null,
+      reliability: null,
+      resolution: null,
+      uncertainty: null,
+      ece: null,
+      mce: null,
+      overconfidenceBias: null,
+      bins: [],
+    };
+  }
+
+  const outcomes: ForecastOutcome[] = ["home", "draw", "away"];
+  let brierTotal = 0;
+  let reliability = 0;
+  let resolution = 0;
+  let uncertainty = 0;
+
+  for (const outcome of outcomes) {
+    const baseRate = resolved.filter((r) => r.result === outcome).length / n;
+    uncertainty += baseRate * (1 - baseRate);
+
+    const kBins = Array.from({ length: binCount }, () => [] as Array<{ p: number; y: number }>);
+    for (const r of resolved) {
+      const p = r[outcome];
+      const y = r.result === outcome ? 1 : 0;
+      brierTotal += (p - y) ** 2;
+      const idx = Math.min(binCount - 1, Math.max(0, Math.floor(p * binCount)));
+      kBins[idx].push({ p, y });
+    }
+    for (const bin of kBins) {
+      if (bin.length === 0) continue;
+      const nb = bin.length;
+      const meanP = bin.reduce((s, item) => s + item.p, 0) / nb;
+      const meanY = bin.reduce((s, item) => s + item.y, 0) / nb;
+      reliability += (nb / n) * (meanP - meanY) ** 2;
+      resolution += (nb / n) * (meanY - baseRate) ** 2;
+    }
+  }
+
+  const topBins = Array.from({ length: binCount }, (_, idx) => ({
+    lower: idx / binCount,
+    upper: (idx + 1) / binCount,
+    items: [] as Array<{ conf: number; correct: number }>,
+  }));
+  let topConfSum = 0;
+  let topCorrectSum = 0;
+  for (const r of resolved) {
+    const ranked = (
+      [
+        ["home", r.home],
+        ["draw", r.draw],
+        ["away", r.away],
+      ] as [ForecastOutcome, number][]
+    ).sort((a, b) => b[1] - a[1]);
+    const [pick, conf] = ranked[0];
+    const correct = pick === r.result ? 1 : 0;
+    topConfSum += conf;
+    topCorrectSum += correct;
+    const idx = Math.min(binCount - 1, Math.max(0, Math.floor(conf * binCount)));
+    topBins[idx].items.push({ conf, correct });
+  }
+
+  let ece = 0;
+  let mce = 0;
+  const bins: CalibrationDecompositionBin[] = [];
+  for (const bin of topBins) {
+    if (bin.items.length === 0) continue;
+    const count = bin.items.length;
+    const meanConfidence = bin.items.reduce((s, x) => s + x.conf, 0) / count;
+    const accuracy = bin.items.reduce((s, x) => s + x.correct, 0) / count;
+    const gap = meanConfidence - accuracy;
+    const absGap = Math.abs(gap);
+    ece += (count / n) * absGap;
+    if (absGap > mce) mce = absGap;
+    bins.push({
+      label: `${Math.round(bin.lower * 100)}–${Math.round(bin.upper * 100)}%`,
+      lower: bin.lower,
+      upper: bin.upper,
+      count,
+      meanConfidence,
+      accuracy,
+      gap,
+    });
+  }
+
+  return {
+    observations: n,
+    brierScore: brierTotal / n,
+    reliability,
+    resolution,
+    uncertainty,
+    ece,
+    mce,
+    overconfidenceBias: (topConfSum - topCorrectSum) / n,
+    bins,
+  };
+}
+
+

@@ -11,23 +11,23 @@ function makeMatch(overrides: Partial<MatchView> = {}): MatchView {
     league: "Liga Portugal",
     kickoff: "2026-12-03T20:15:00Z",
     phase: "pre",
-    status: "Agendado",
     detail: "20:15",
     home: "Benfica",
     away: "Braga",
     homeScore: null,
     awayScore: null,
+    formHome: "WWWDW",
+    formAway: "WLDWW",
     homeXg: 1.85,
     awayXg: 1.05,
     modelSource: "historical-strength",
     historicalMatches: 12,
+    model: { home: 0.56, draw: 0.24, away: 0.20, over25: 0.54, btts: 0.50 },
     modelRaw: { home: 0.56, draw: 0.24, away: 0.20 },
     markets: [],
     odds: { home: 1.72, draw: 3.7, away: 4.9 },
     book: "ESPN",
     consensus: null,
-    bestPick: null,
-    eligiblePicks: [],
     ...overrides,
   };
 }
@@ -35,7 +35,6 @@ function makeMatch(overrides: Partial<MatchView> = {}): MatchView {
 function makeHistoricalTelemetry(): HistoricalMatchResult[] {
   return [
     {
-      id: "h1",
       leagueId: "por.1",
       kickoff: "2026-11-10T20:00:00Z",
       home: "Benfica",
@@ -50,7 +49,6 @@ function makeHistoricalTelemetry(): HistoricalMatchResult[] {
       awayYellowCards: 3,
     },
     {
-      id: "h2",
       leagueId: "por.1",
       kickoff: "2026-11-18T20:00:00Z",
       home: "Benfica",
@@ -65,7 +63,6 @@ function makeHistoricalTelemetry(): HistoricalMatchResult[] {
       awayYellowCards: 2,
     },
     {
-      id: "h3",
       leagueId: "por.1",
       kickoff: "2026-11-12T20:00:00Z",
       home: "Estoril",
@@ -80,7 +77,6 @@ function makeHistoricalTelemetry(): HistoricalMatchResult[] {
       awayYellowCards: 3,
     },
     {
-      id: "h4",
       leagueId: "por.1",
       kickoff: "2026-11-22T20:00:00Z",
       home: "Guimaraes",
@@ -108,13 +104,13 @@ test("buildMatchPropsForecast computes corners, shots on target, cards, and goal
         team: "Benfica",
         formation: "4-3-3",
         starters: [
-          { id: "p1", name: "Vangelis Pavlidis", jersey: "14", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p2", name: "Ángel Di María", jersey: "11", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p3", name: "Orkun Kökçü", jersey: "10", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p4", name: "Fredrik Aursnes", jersey: "8", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p5", name: "António Silva", jersey: "4", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p6", name: "Nicolás Otamendi", jersey: "30", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p7", name: "Anatoliy Trubin", jersey: "1", position: "GK", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
+          { id: "p1", name: "Vangelis Pavlidis", jersey: "14", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p2", name: "Ángel Di María", jersey: "11", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p3", name: "Orkun Kökçü", jersey: "10", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p4", name: "Fredrik Aursnes", jersey: "8", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p5", name: "António Silva", jersey: "4", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p6", name: "Nicolás Otamendi", jersey: "30", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p7", name: "Anatoliy Trubin", jersey: "1", position: "GK", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
         ],
         substitutes: [],
       },
@@ -122,13 +118,13 @@ test("buildMatchPropsForecast computes corners, shots on target, cards, and goal
         team: "Braga",
         formation: "4-2-3-1",
         starters: [
-          { id: "a1", name: "Bruma", jersey: "7", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "a2", name: "Ricardo Horta", jersey: "21", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "a3", name: "Rodrigo Zalazar", jersey: "16", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "a4", name: "João Moutinho", jersey: "8", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "a5", name: "Paulo Oliveira", jersey: "15", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "a6", name: "Sikou Niakaté", jersey: "4", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "a7", name: "Matheus", jersey: "1", position: "GK", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
+          { id: "a1", name: "Bruma", jersey: "7", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "a2", name: "Ricardo Horta", jersey: "21", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "a3", name: "Rodrigo Zalazar", jersey: "16", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "a4", name: "João Moutinho", jersey: "8", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "a5", name: "Paulo Oliveira", jersey: "15", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "a6", name: "Sikou Niakaté", jersey: "4", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "a7", name: "Matheus", jersey: "1", position: "GK", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
         ],
         substitutes: [],
       },
@@ -193,8 +189,7 @@ test("buildMatchPropsForecast adapts live corners, shots on target, cards, and s
     awayScore: 0,
   });
   const liveDetail: MatchDetail = {
-    matchId: liveMatch.id,
-    status: "ok",
+    status: "available",
     updatedAt: "2026-12-03T21:15:00Z",
     statistics: [
       { category: "Geral", name: "Cantos", home: "6", away: "3" },
@@ -202,20 +197,20 @@ test("buildMatchPropsForecast adapts live corners, shots on target, cards, and s
       { category: "Disciplina", name: "Cartões amarelos", home: "1", away: "2" },
     ],
     timeline: [
-      { id: "g1", clock: "34'", type: "goal", team: "Benfica", text: "Golo! Vangelis Pavlidis (Benfica)" },
+      { id: "g1", clock: "34'", minuteNum: 34, type: "goal", team: "Benfica", side: "home", text: "Golo! Vangelis Pavlidis (Benfica)" },
     ],
     lineups: {
       home: {
         team: "Benfica",
         formation: "4-3-3",
         starters: [
-          { id: "p1", name: "Vangelis Pavlidis", jersey: "14", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 1 },
-          { id: "p2", name: "Ángel Di María", jersey: "11", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p3", name: "Orkun Kökçü", jersey: "10", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p4", name: "Fredrik Aursnes", jersey: "8", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p5", name: "António Silva", jersey: "4", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p6", name: "Nicolás Otamendi", jersey: "30", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
-          { id: "p7", name: "Anatoliy Trubin", jersey: "1", position: "GK", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
+          { id: "p1", name: "Vangelis Pavlidis", jersey: "14", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 1 },
+          { id: "p2", name: "Ángel Di María", jersey: "11", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p3", name: "Orkun Kökçü", jersey: "10", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p4", name: "Fredrik Aursnes", jersey: "8", position: "MF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p5", name: "António Silva", jersey: "4", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p6", name: "Nicolás Otamendi", jersey: "30", position: "DF", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
+          { id: "p7", name: "Anatoliy Trubin", jersey: "1", position: "GK", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
         ],
         substitutes: [],
       },
@@ -241,8 +236,7 @@ test("buildMatchPropsForecast adapts live corners, shots on target, cards, and s
 
 test("evaluatePropMarketOutcome evaluates finished corners, shots on target, cards, and goalscorers accurately", () => {
   const detail: MatchDetail = {
-    matchId: "m-post",
-    status: "ok",
+    status: "available",
     updatedAt: "2026-12-03T22:15:00Z",
     statistics: [
       { category: "Geral", name: "Cantos", home: "7", away: "3" },
@@ -250,15 +244,15 @@ test("evaluatePropMarketOutcome evaluates finished corners, shots on target, car
       { category: "Disciplina", name: "Cartões amarelos", home: "2", away: "3" },
     ],
     timeline: [
-      { id: "g1", clock: "22'", type: "goal", team: "Benfica", text: "Golo! Vangelis Pavlidis (Benfica)" },
+      { id: "g1", clock: "22'", minuteNum: 22, type: "goal", team: "Benfica", side: "home", text: "Golo! Vangelis Pavlidis (Benfica)" },
     ],
     lineups: {
       home: {
         team: "Benfica",
         formation: "4-3-3",
         starters: [
-          { id: "p1", name: "Vangelis Pavlidis", jersey: "14", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 1 },
-          { id: "p2", name: "Ángel Di María", jersey: "11", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCards: 0, redCards: 0, goals: 0 },
+          { id: "p1", name: "Vangelis Pavlidis", jersey: "14", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 1 },
+          { id: "p2", name: "Ángel Di María", jersey: "11", position: "FW", starter: true, subbedIn: false, subbedOut: false, yellowCard: false, redCard: false, goals: 0 },
         ],
         substitutes: [],
       },

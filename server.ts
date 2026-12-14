@@ -12,7 +12,14 @@ import { applyBankrollPlacement, BankrollPlacementError, preserveCommittedBankro
 import { applyBankrollSettlement, BankrollSettlementError } from "./server/bankroll-settlement.ts";
 import { fetchEspnJsonWithServerCache, isServerEspnRateLimited, isValidDateYyyymmdd, isValidSlug, registerEspnProxyRoutes } from "./server/espn-proxy.ts";
 import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
-import { BETCLIC_PT_SLOTS, mergeSlotSessions, type BetclicProbeStatus, type SlotSessionStats } from "./src/lib/betclic-slots.ts";
+import {
+  BETCLIC_PT_SLOTS,
+  mergeSlotSessions,
+  sanitizeSlotFavorites,
+  sanitizeSlotRtpOverrides,
+  type BetclicProbeStatus,
+  type SlotSessionStats,
+} from "./src/lib/betclic-slots.ts";
 
 function readArg(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -202,6 +209,10 @@ type WorkspaceState = {
   challengeState: Record<string, unknown> | null;
   challengeHistory: Array<Record<string, unknown>>;
   slotSessions: Record<string, SlotSessionStats>;
+  slotFavorites: string[];
+  slotFavoritesUpdatedAt: string | null;
+  slotRtpOverrides: Record<string, number>;
+  slotRtpOverridesUpdatedAt: string | null;
   slip: Array<Record<string, unknown>>;
   slipUpdatedAt: string | null;
   stake: number | null;
@@ -223,6 +234,10 @@ const defaultState = (): WorkspaceState => ({
   challengeState: null,
   challengeHistory: [],
   slotSessions: {},
+  slotFavorites: [],
+  slotFavoritesUpdatedAt: null,
+  slotRtpOverrides: {},
+  slotRtpOverridesUpdatedAt: null,
   slip: [],
   slipUpdatedAt: null,
   stake: null,
@@ -705,6 +720,60 @@ async function startServer() {
       challengeHistory: mergeById(prevWorkspaceState.challengeHistory ?? [], body.challengeHistory, "id", 500),
       slotSessions: mergeSlotSessions(prevWorkspaceState.slotSessions ?? {}, body.slotSessions),
       ...(() => {
+        if (!Array.isArray(body.slotFavorites)) {
+          return {
+            slotFavorites: prevWorkspaceState.slotFavorites ?? [],
+            slotFavoritesUpdatedAt: prevWorkspaceState.slotFavoritesUpdatedAt ?? null,
+          };
+        }
+        const incomingTime = Date.parse(String(body.slotFavoritesUpdatedAt ?? ""));
+        const currentTime = Date.parse(String(prevWorkspaceState.slotFavoritesUpdatedAt ?? ""));
+        if (
+          !prevWorkspaceState.slotFavoritesUpdatedAt ||
+          !Number.isFinite(currentTime) ||
+          (Number.isFinite(incomingTime) && incomingTime >= currentTime)
+        ) {
+          return {
+            slotFavorites: sanitizeSlotFavorites(body.slotFavorites),
+            slotFavoritesUpdatedAt:
+              typeof body.slotFavoritesUpdatedAt === "string"
+                ? body.slotFavoritesUpdatedAt
+                : new Date().toISOString(),
+          };
+        }
+        return {
+          slotFavorites: prevWorkspaceState.slotFavorites ?? [],
+          slotFavoritesUpdatedAt: prevWorkspaceState.slotFavoritesUpdatedAt ?? null,
+        };
+      })(),
+      ...(() => {
+        if (!body.slotRtpOverrides || typeof body.slotRtpOverrides !== "object" || Array.isArray(body.slotRtpOverrides)) {
+          return {
+            slotRtpOverrides: prevWorkspaceState.slotRtpOverrides ?? {},
+            slotRtpOverridesUpdatedAt: prevWorkspaceState.slotRtpOverridesUpdatedAt ?? null,
+          };
+        }
+        const incomingTime = Date.parse(String(body.slotRtpOverridesUpdatedAt ?? ""));
+        const currentTime = Date.parse(String(prevWorkspaceState.slotRtpOverridesUpdatedAt ?? ""));
+        if (
+          !prevWorkspaceState.slotRtpOverridesUpdatedAt ||
+          !Number.isFinite(currentTime) ||
+          (Number.isFinite(incomingTime) && incomingTime >= currentTime)
+        ) {
+          return {
+            slotRtpOverrides: sanitizeSlotRtpOverrides(body.slotRtpOverrides),
+            slotRtpOverridesUpdatedAt:
+              typeof body.slotRtpOverridesUpdatedAt === "string"
+                ? body.slotRtpOverridesUpdatedAt
+                : new Date().toISOString(),
+          };
+        }
+        return {
+          slotRtpOverrides: prevWorkspaceState.slotRtpOverrides ?? {},
+          slotRtpOverridesUpdatedAt: prevWorkspaceState.slotRtpOverridesUpdatedAt ?? null,
+        };
+      })(),
+      ...(() => {
         if (!Array.isArray(body.slip)) {
           return {
             slip: prevWorkspaceState.slip ?? [],
@@ -908,6 +977,8 @@ async function startServer() {
         multiSportForecastRecords: workspaceState.multiSportForecastRecords?.length ?? 0,
         agentAuditRecords: workspaceState.agentAuditRecords?.length ?? 0,
         challengeHistory: workspaceState.challengeHistory?.length ?? 0,
+        slotSessions: Object.keys(workspaceState.slotSessions ?? {}).length,
+        slotFavorites: workspaceState.slotFavorites?.length ?? 0,
         slip: workspaceState.slip?.length ?? 0,
       },
       updatedAt: workspaceState.updatedAt,

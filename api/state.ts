@@ -8,22 +8,44 @@ const limits = {
   betLedger: 20000, tipJournal: 5000, forecastRecords: 2000,
   liveForecastRecords: 3000, multiSportForecastRecords: 10000,
   agentAuditRecords: 4000, oddsSnapshots: 2000, bankrollBets: 5000,
+  challengeHistory: 500,
 };
 
+function mergeTimestampedObject(current, body, key) {
+  const incoming = body[key];
+  const previous = current[key];
+  if (incoming && typeof incoming === "object" && !Array.isArray(incoming)) {
+    const incomingTime = Date.parse(String(incoming.updatedAt || ""));
+    const previousTime = Date.parse(String(previous?.updatedAt || ""));
+    return !previous || !Number.isFinite(previousTime) || (Number.isFinite(incomingTime) && incomingTime >= previousTime)
+      ? incoming
+      : previous;
+  }
+  return previous ?? null;
+}
+
+function mergeTimestampedField(current, body, valueKey, timeKey, isValid, sanitize) {
+  if (!isValid(body[valueKey])) {
+    return { [valueKey]: current[valueKey] ?? null, [timeKey]: current[timeKey] ?? null };
+  }
+  const incomingTime = Date.parse(String(body[timeKey] || ""));
+  const currentTime = Date.parse(String(current[timeKey] || ""));
+  if (!current[timeKey] || !Number.isFinite(currentTime) || (Number.isFinite(incomingTime) && incomingTime >= currentTime)) {
+    return {
+      [valueKey]: sanitize(body[valueKey]),
+      [timeKey]: typeof body[timeKey] === "string" ? body[timeKey] : new Date().toISOString(),
+    };
+  }
+  return { [valueKey]: current[valueKey] ?? null, [timeKey]: current[timeKey] ?? null };
+}
 
 function mergeWorkspace(current, body) {
   const next = {};
   for (const [key, limit] of Object.entries(limits)) {
     next[key] = mergeById(current[key], body[key], key === "oddsSnapshots" ? "matchId" : "id", limit);
   }
-  for (const key of ["agentLearningState", "bankroll"]) {
-    const incoming = body[key];
-    const previous = current[key];
-    if (incoming && typeof incoming === "object" && !Array.isArray(incoming)) {
-      const incomingTime = Date.parse(String(incoming.updatedAt || ""));
-      const previousTime = Date.parse(String(previous?.updatedAt || ""));
-      next[key] = !previous || !Number.isFinite(previousTime) || (Number.isFinite(incomingTime) && incomingTime >= previousTime) ? incoming : previous;
-    } else next[key] = previous ?? null;
+  for (const key of ["agentLearningState", "bankroll", "challengeState"]) {
+    next[key] = mergeTimestampedObject(current, body, key);
   }
   if (body.slotSessions && typeof body.slotSessions === "object" && !Array.isArray(body.slotSessions)) {
     const mergedSlots = { ...(current.slotSessions && typeof current.slotSessions === "object" ? current.slotSessions : {}) };
@@ -40,6 +62,55 @@ function mergeWorkspace(current, body) {
   } else {
     next.slotSessions = current.slotSessions ?? {};
   }
+
+  Object.assign(
+    next,
+    mergeTimestampedField(
+      current,
+      body,
+      "slotFavorites",
+      "slotFavoritesUpdatedAt",
+      Array.isArray,
+      (v) => Array.from(new Set(v.filter((x) => typeof x === "string" && x.trim().length > 0))).slice(0, 200)
+    ),
+    mergeTimestampedField(
+      current,
+      body,
+      "slotRtpOverrides",
+      "slotRtpOverridesUpdatedAt",
+      (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v),
+      (v) => {
+        const out = {};
+        for (const [k, rawVal] of Object.entries(v)) {
+          const n = Number(rawVal);
+          if (typeof k === "string" && k.trim() && Number.isFinite(n) && n >= 80 && n <= 99.5) {
+            out[k] = Number(n.toFixed(2));
+          }
+        }
+        return out;
+      }
+    ),
+    mergeTimestampedField(
+      current,
+      body,
+      "slip",
+      "slipUpdatedAt",
+      Array.isArray,
+      (v) => v.slice(0, 40)
+    ),
+    mergeTimestampedField(
+      current,
+      body,
+      "stake",
+      "stakeUpdatedAt",
+      (v) => typeof v === "number" && Number.isFinite(v) && v > 0,
+      (v) => v
+    )
+  );
+  if (!Array.isArray(next.slip)) next.slip = current.slip ?? [];
+  if (!Array.isArray(next.slotFavorites)) next.slotFavorites = current.slotFavorites ?? [];
+  if (!next.slotRtpOverrides || typeof next.slotRtpOverrides !== "object") next.slotRtpOverrides = current.slotRtpOverrides ?? {};
+
   preserveCommittedBankroll(current, next);
   next.updatedAt = new Date().toISOString();
   return next;

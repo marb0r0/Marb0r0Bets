@@ -40,7 +40,20 @@ import {
   type ChallengeState,
 } from "./challenge-1m.ts";
 import { SLIP_KEY, STAKE_KEY } from "./app-storage.ts";
-import { loadSlotSessions, mergeSlotSessions, saveSlotSessions, type SlotSessionStats } from "./betclic-slots.ts";
+import {
+  SLOT_FAVORITES_UPDATED_AT_KEY,
+  SLOT_RTP_OVERRIDES_UPDATED_AT_KEY,
+  loadSlotFavorites,
+  loadSlotRtpOverrides,
+  loadSlotSessions,
+  mergeSlotSessions,
+  sanitizeSlotFavorites,
+  sanitizeSlotRtpOverrides,
+  saveSlotFavorites,
+  saveSlotRtpOverrides,
+  saveSlotSessions,
+  type SlotSessionStats,
+} from "./betclic-slots.ts";
 
 export const FORECAST_LEDGER_KEY = "marb0ro-bets:forecast-ledger:v1";
 export const SLIP_UPDATED_AT_KEY = "marb0ro-bets:slip-updated-at:v1";
@@ -72,6 +85,10 @@ type ServerWorkspaceState = {
   challengeState?: ChallengeState | null;
   challengeHistory?: ChallengeEntry[];
   slotSessions?: Record<string, SlotSessionStats>;
+  slotFavorites?: string[];
+  slotFavoritesUpdatedAt?: string | null;
+  slotRtpOverrides?: Record<string, number>;
+  slotRtpOverridesUpdatedAt?: string | null;
   slip?: unknown[];
   slipUpdatedAt?: string | null;
   stake?: number | null;
@@ -267,6 +284,42 @@ export async function hydrateFromServer(storage: Storage): Promise<{
     const mergedSlotSessions = mergeSlotSessions(loadSlotSessions(storage), remote.slotSessions);
     saveSlotSessions(storage, mergedSlotSessions);
 
+    const localSlotFavs = loadSlotFavorites(storage);
+    if (Array.isArray(remote.slotFavorites)) {
+      const sanitizedRemoteFavs = sanitizeSlotFavorites(remote.slotFavorites);
+      const localFavTime = Date.parse(storage.getItem(SLOT_FAVORITES_UPDATED_AT_KEY) ?? "");
+      const remoteFavTime = Date.parse(String(remote.slotFavoritesUpdatedAt ?? ""));
+      const shouldAdoptRemoteFavs =
+        (localSlotFavs.length === 0 && sanitizedRemoteFavs.length > 0 && !Number.isFinite(localFavTime)) ||
+        (Number.isFinite(remoteFavTime) && (!Number.isFinite(localFavTime) || remoteFavTime > localFavTime));
+      if (shouldAdoptRemoteFavs) {
+        saveSlotFavorites(
+          storage,
+          sanitizedRemoteFavs,
+          typeof remote.slotFavoritesUpdatedAt === "string" ? remote.slotFavoritesUpdatedAt : undefined
+        );
+      }
+    }
+
+    const localRtpOverrides = loadSlotRtpOverrides(storage);
+    if (remote.slotRtpOverrides && typeof remote.slotRtpOverrides === "object" && !Array.isArray(remote.slotRtpOverrides)) {
+      const sanitizedRemoteRtp = sanitizeSlotRtpOverrides(remote.slotRtpOverrides);
+      const localRtpTime = Date.parse(storage.getItem(SLOT_RTP_OVERRIDES_UPDATED_AT_KEY) ?? "");
+      const remoteRtpTime = Date.parse(String(remote.slotRtpOverridesUpdatedAt ?? ""));
+      const shouldAdoptRemoteRtp =
+        (Object.keys(localRtpOverrides).length === 0 &&
+          Object.keys(sanitizedRemoteRtp).length > 0 &&
+          !Number.isFinite(localRtpTime)) ||
+        (Number.isFinite(remoteRtpTime) && (!Number.isFinite(localRtpTime) || remoteRtpTime > localRtpTime));
+      if (shouldAdoptRemoteRtp) {
+        saveSlotRtpOverrides(
+          storage,
+          sanitizedRemoteRtp,
+          typeof remote.slotRtpOverridesUpdatedAt === "string" ? remote.slotRtpOverridesUpdatedAt : undefined
+        );
+      }
+    }
+
     // Sync Boletim slip & stake
     let localSlip: unknown[] = [];
     try {
@@ -400,6 +453,10 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
       challengeState,
       challengeHistory,
       slotSessions: loadSlotSessions(storage),
+      slotFavorites: loadSlotFavorites(storage),
+      slotFavoritesUpdatedAt: storage.getItem(SLOT_FAVORITES_UPDATED_AT_KEY) ?? null,
+      slotRtpOverrides: loadSlotRtpOverrides(storage),
+      slotRtpOverridesUpdatedAt: storage.getItem(SLOT_RTP_OVERRIDES_UPDATED_AT_KEY) ?? null,
       slip,
       slipUpdatedAt,
       stake,

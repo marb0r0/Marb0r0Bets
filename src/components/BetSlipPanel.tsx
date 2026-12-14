@@ -8,6 +8,7 @@ import { simulatePortfolioDrawdown } from "../lib/evolution-agents";
 import type { MatchView } from "../lib/football";
 import { buildBetSlipAiContext } from "../lib/ai-copilot";
 import { evaluateParlaySlip, formatSlipAuditText } from "../lib/parlay-engine";
+import { optimizeSimultaneousPortfolio } from "../lib/portfolio-optimizer";
 import { addTipEntry } from "../lib/tip-journal";
 import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
 import AICopilotCard from "./AICopilotCard";
@@ -182,6 +183,24 @@ function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
     });
     const drawdownSim = simLegs.length > 0 ? simulatePortfolioDrawdown(simLegs, 600, 100, 42) : null;
     const hasClusterPenalty = parlay.warnings.length > 0;
+    const portfolioOpt = optimizeSimultaneousPortfolio(
+      parlay.legs.map((leg) => {
+        const matchObj = matchById.get(leg.pick.matchId);
+        return {
+          id: leg.pick.id,
+          matchId: leg.pick.matchId,
+          league: leg.pick.league,
+          kickoff: matchObj?.kickoff,
+          label: `${leg.pick.match} · ${leg.pick.selection}`,
+          probability: leg.probability ?? Math.min(0.92, Math.max(0.08, leg.impliedProb)),
+          odds: leg.pick.odds,
+        };
+      }),
+      {
+        maxSingleStakePct: TIPSTER_STRICT.maxStakePct,
+        maxTotalExposurePct: 0.1,
+      }
+    );
 
     return {
       exposure,
@@ -197,6 +216,7 @@ function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
       firstEdge,
       drawdownSim,
       hasClusterPenalty,
+      portfolioOpt,
     };
   }, [picks, matches, stateTick]);
 }
@@ -539,6 +559,49 @@ export function BetSlipPanel({
                   {(stats.drawdownSim.medianEndBankrollPct * 100).toFixed(0)}%
                 </strong>
               </span>
+            </div>
+          )}
+
+          {stats.portfolioOpt.allocations.length > 0 && (
+            <div className="quant-portfolio-card">
+              <div className="quant-portfolio-head">
+                <strong>Alocação Simultânea Kelly (Covariância)</strong>
+                <span className="muted-inline mono-num">
+                  N_eff {stats.portfolioOpt.effectiveIndependentBets.toFixed(1)}/{stats.portfolioOpt.allocations.length}
+                </span>
+              </div>
+              <div className="quant-portfolio-kpis">
+                <div>
+                  <span>Exposição ótima</span>
+                  <strong className="mono-num">
+                    {(stats.portfolioOpt.totalStakePct * 100).toFixed(2)}%
+                    {stats.exposure && stats.portfolioOpt.totalStakePct > 0
+                      ? ` (${euro.format(stats.portfolioOpt.totalStakePct * stats.exposure.bankroll)})`
+                      : ""}
+                  </strong>
+                </div>
+                <div>
+                  <span>Sharpe / Cresc. esp.</span>
+                  <strong className="mono-num text-positive">
+                    {stats.portfolioOpt.sharpeRatio.toFixed(2)} · +{(stats.portfolioOpt.expectedGrowthPct * 100).toFixed(2)}%
+                  </strong>
+                </div>
+                <div>
+                  <span>Risco de ruína (−25%)</span>
+                  <strong className="mono-num">
+                    {(stats.portfolioOpt.analyticalRiskOfRuin25Pct * 100).toFixed(1)}%
+                  </strong>
+                </div>
+                <div>
+                  <span>Volatilidade σ</span>
+                  <strong className="mono-num">
+                    {(stats.portfolioOpt.portfolioStdDevPct * 100).toFixed(2)}%
+                  </strong>
+                </div>
+              </div>
+              {stats.portfolioOpt.concentrationWarning && (
+                <small className="muted-inline">{stats.portfolioOpt.concentrationWarning}</small>
+              )}
             </div>
           )}
 

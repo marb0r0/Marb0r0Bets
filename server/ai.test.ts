@@ -186,7 +186,18 @@ test("validateAiAnalyzeRequest and runAiAnalysis support new tasks and isolate c
     { generate: mockGenerate, sleep: async () => {} }
   );
 
+  const slotsReq = validateAiAnalyzeRequest({
+    task: "slots_strategy",
+    context: {
+      selectedSlot: { name: "Blood Suckers", rtp: 98.0, bonusProbPerSpin: 0.011 },
+      budgetEur: 50,
+      betPerSpinEur: 0.4,
+    },
+  });
+  assert.equal(slotsReq.task, "slots_strategy");
+
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /Porque falharam os jogos live\?/);
 });
+
 

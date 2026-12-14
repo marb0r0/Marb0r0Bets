@@ -467,7 +467,7 @@ test("16 new multi-market & agent-stats specialists stay waiting without props/l
     learnedWeight: 1.15,
     status: "reforçado",
   };
-  const richLive = runLiveMatchAgents(liveMatch, liveDetail, richContext, undefined, { learningState, historicalResults });
+  const richLive = runLiveMatchAgents(liveMatch, liveDetail, richContext, undefined, { learningState });
   for (const id of [
     "auto-live-corners-velocity",
     "auto-live-sot-conversion-gap",

@@ -62,6 +62,7 @@ import {
   loadSlotFavorites,
   loadSlotRtpOverrides,
   loadSlotSessions,
+  reclockSlotBonusForecast,
 } from "../lib/betclic-slots";
 import { evaluateSlotAgentCouncil } from "../lib/slot-agents";
 import AICopilotCard from "./AICopilotCard";
@@ -247,6 +248,45 @@ export default function OverviewPage({
             b.report.reliabilityScore - a.report.reliabilityScore
         ),
     [agentDecisions]
+  );
+
+  const [slotSyncTick, setSlotSyncTick] = useState(0);
+  const [slotNowMs, setSlotNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const bump = () => setSlotSyncTick((t) => t + 1);
+    window.addEventListener("marb0ro:hydrated", bump);
+    const timer = window.setInterval(() => setSlotNowMs(Date.now()), 15_000);
+    return () => {
+      window.removeEventListener("marb0ro:hydrated", bump);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const slotCouncil = useMemo(
+    () =>
+      evaluateSlotAgentCouncil(BETCLIC_PT_SLOTS, {
+        strategy: "balanced",
+        betPerSpin: 0.4,
+        sessionBudget: 20,
+        nowMs: slotNowMs,
+        rtpOverrides:
+          typeof window === "undefined" ? {} : loadSlotRtpOverrides(window.localStorage),
+        sessions:
+          typeof window === "undefined" ? {} : loadSlotSessions(window.localStorage),
+        favorites:
+          typeof window === "undefined" ? [] : loadSlotFavorites(window.localStorage),
+      }),
+    [slotSyncTick, slotNowMs]
+  );
+
+  const slotTopForecast = useMemo(
+    () =>
+      slotCouncil.topPick
+        ? reclockSlotBonusForecast(slotCouncil.topPick.forecast, slotNowMs)
+        : null,
+    [slotCouncil.topPick, slotNowMs]
   );
 
   const topPreMatchOpportunities = useMemo(
@@ -1628,48 +1668,53 @@ export default function OverviewPage({
             <div className="panel-head">
               <div>
                 <span className="eyebrow">Consenso Slots · Betclic Portugal</span>
-                <h3>Melhor Slot Agora (56 Agentes)</h3>
+                <h3>Melhor Slot Agora ({slotCouncil.totalAgents} Agentes)</h3>
               </div>
               <button type="button" className="link-btn" onClick={() => setPage("Slots Betclic")}>
                 Abrir painel <Sparkles size={15} />
               </button>
             </div>
-            {(() => {
-              const council = evaluateSlotAgentCouncil(BETCLIC_PT_SLOTS, {
-                strategy: "balanced",
-                betPerSpin: 0.4,
-                sessionBudget: 20,
-                rtpOverrides:
-                  typeof window === "undefined" ? {} : loadSlotRtpOverrides(window.localStorage),
-                sessions:
-                  typeof window === "undefined" ? {} : loadSlotSessions(window.localStorage),
-                favorites:
-                  typeof window === "undefined" ? [] : loadSlotFavorites(window.localStorage),
-              });
-              const top = council.topPick;
-              if (!top) return null;
-              return (
-                <div className="overview-slots-top">
-                  <div className="overview-slots-row">
-                    <div>
-                      <strong>{top.slot.name}</strong>
-                      <div className="muted-label">
-                        {top.slot.provider} · Vol. {top.slot.volatility} · RTP{" "}
-                        {top.effectiveRtp.toFixed(2).replace(".", ",")}%
-                      </div>
+            {slotCouncil.topPick && (
+              <div className="overview-slots-top">
+                <div className="overview-slots-row">
+                  <div>
+                    <strong>{slotCouncil.topPick.slot.name}</strong>
+                    <div className="muted-label">
+                      {slotCouncil.topPick.slot.provider} · Vol.{" "}
+                      {slotCouncil.topPick.slot.volatility} · RTP{" "}
+                      {slotCouncil.topPick.effectiveRtp.toFixed(2).replace(".", ",")}%
                     </div>
-                    <strong className="mono-num text-positive">
-                      {top.consensusScore.toFixed(1)}/100
-                    </strong>
                   </div>
-                  <p className="muted-label mono-num">
-                    {council.activeVotingAgents}/{council.totalAgents} agentes ativos ({top.voteCount} votos #1) · Prob. bónus/spin{" "}
-                    {formatSlotProbabilityPct(top.metrics.perSpinProbability, 2)} ·{" "}
-                    {formatSlotProbabilityPct(top.metrics.budgetBonusWithBaseProbability, 1)} em €20
-                  </p>
+                  <strong className="mono-num text-positive">
+                    {slotCouncil.topPick.consensusScore.toFixed(1)}/100
+                  </strong>
                 </div>
-              );
-            })()}
+                <p className="muted-label mono-num">
+                  {slotCouncil.activeVotingAgents}/{slotCouncil.totalAgents} agentes ativos · Certeza{" "}
+                  {slotCouncil.certaintyIndexPct}% ({slotCouncil.topPick.voteCount} votos #1) ·{" "}
+                  {formatSlotProbabilityPct(
+                    slotCouncil.topPick.metrics.perSpinProbability,
+                    2
+                  )}/sp ·{" "}
+                  {formatSlotProbabilityPct(
+                    slotCouncil.topPick.metrics.budgetBonusWithBaseProbability,
+                    1
+                  )}{" "}
+                  em €20
+                </p>
+                {slotTopForecast && (
+                  <p className="muted-label mono-num">
+                    Hora provável: {slotTopForecast.eta.bestWindowClockLabel} (méd.{" "}
+                    {slotTopForecast.eta.meanEtaClock}) ·{" "}
+                    {slotTopForecast.cycle.statusLabel} ·{" "}
+                    {slotTopForecast.quantity.expectedBonusesInBudget
+                      .toFixed(1)
+                      .replace(".", ",")}{" "}
+                    bónus prev. (fx {slotTopForecast.quantity.likelyBonusesRangeLabel})
+                  </p>
+                )}
+              </div>
+            )}
           </section>
 
           <section className="panel">

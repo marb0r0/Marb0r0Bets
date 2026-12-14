@@ -1,14 +1,23 @@
 export type SlotVolatility = "Baixa" | "Média" | "Média-Alta" | "Alta" | "Extrema";
 
+export type SlotProvider =
+  | "Pragmatic Play"
+  | "Play'n GO"
+  | "Hacksaw Gaming"
+  | "NetEnt"
+  | "Amusnet"
+  | "Relax Gaming"
+  | "Push Gaming"
+  | "Nolimit City"
+  | "ELK Studios"
+  | "Red Tiger"
+  | "Big Time Gaming"
+  | "Thunderkick";
+
 export type SlotEntry = {
   id: string;
   name: string;
-  provider:
-    | "Pragmatic Play"
-    | "Hacksaw Gaming"
-    | "Play'n GO"
-    | "NetEnt"
-    | "Amusnet";
+  provider: SlotProvider;
   rtpDefault: number; // percentage e.g. 96.50
   rtpRangeNote: string;
   volatility: SlotVolatility;
@@ -22,6 +31,7 @@ export type SlotEntry = {
   anteBetMultiplier?: number; // e.g. 2.0 (doubles bonus probability)
   dataBasis: "Matemática do fornecedor" | "Amostra agregada de trackers";
   notes: string;
+  seasonalTag?: "Natal";
 };
 
 export type SlotSessionStats = {
@@ -45,15 +55,32 @@ export type SlotProbabilityBreakdown = {
   next25SpinsProbability: number;
   next50SpinsProbability: number;
   next100SpinsProbability: number;
+  next200SpinsProbability: number;
+  next60sProbability: number;
+  next5mProbability: number;
+  next15mProbability: number;
+  expectedBonusesPerHour: number;
+  expectedHourlyLossEur: number;
+  spinsFor25Pct: number;
   spinsFor50Pct: number;
   spinsFor75Pct: number;
   spinsFor90Pct: number;
+  spinsFor95Pct: number;
   recommendedBudget50Pct: number;
   recommendedBudget75Pct: number;
   liveCadenceSpins: number;
   liveElapsedBonusProbability: number;
   expectedSecondsToBonus: number;
   empiricalRate: number | null;
+  posteriorPerSpinProbability: number;
+  confidenceInterval95: {
+    lowerPct: number;
+    upperPct: number;
+    marginPct: number;
+  };
+  certaintyScore: number;
+  certaintyLabel: "Alta Certeza" | "Certeza Sólida" | "Certeza Moderada" | "Alta Variância";
+  certaintySummary: string;
 };
 
 export type SlotMonteCarloResult = {
@@ -66,12 +93,33 @@ export type SlotMonteCarloResult = {
   medianSpinsToBonus: number | null;
   p90SpinsToBonus: number | null;
   avgBonusesPerSession: number;
+  simulatedRtpPct: number;
   buckets: {
     fast: number; // <= 50 spins
     medium: number; // 51..150 spins
     long: number; // 151..300 spins
     veryLongOrNone: number; // > 300 or no bonus before bust
   };
+};
+
+export type SlotFidelityAudit = {
+  slotId: string;
+  fidelityScore: number; // 0..100
+  fidelityTier: "Máxima (Oficial + RTP Confirmado)" | "Alta (Dados Oficiais)" | "Sólida (Trackers + RTP Confirmado)" | "Moderada (Estimativa & RTP Variável)";
+  dataSourceLabel: SlotEntry["dataBasis"];
+  frequencyUncertaintyPct: number;
+  meanSpinsConfidenceLow: number;
+  meanSpinsConfidenceHigh: number;
+  rtpConfirmed: boolean;
+  isSingleRtpStudio: boolean;
+  rtpStatusLabel: string;
+  minPossibleRtp: number;
+  maxPossibleRtp: number;
+  effectiveRtp: number;
+  worstCaseHourlyLossEur: number;
+  empiricalSpins: number;
+  empiricalSampleLabel: string;
+  truthStatement: string;
 };
 
 export type SlotRolloverAnalysis = {
@@ -109,9 +157,73 @@ export type BetclicProbeStatus = {
   note: string;
 };
 
+export type SlotSessionRiskMetrics = {
+  slotId: string;
+  sessionBudget: number;
+  effectiveSpinCost: number;
+  probHitBonusBeforeBust: number;
+  riskOfRuin20SpinsPct: number;
+  riskOfRuinSessionPct: number;
+  maxSafeBetPerSpinEur: number;
+  recommendedStopLossEur: number;
+  recommendedTakeProfitEur: number;
+  bankrollHealthLabel: "Confortável" | "Moderado" | "Risco Elevado" | "Subcapitalizado";
+};
+
+export type SlotCycleTone = "positive" | "info" | "warning" | "neutral";
+
+export type SlotBonusForecast = {
+  slotId: string;
+  eta: {
+    medianEtaSeconds: number;
+    meanEtaSeconds: number;
+    likelyWindowEndSeconds: number;
+    p90EtaSeconds: number;
+    medianEtaClock: string;
+    meanEtaClock: string;
+    likelyWindowEndClock: string;
+    p90EtaClock: string;
+    bestWindowClockLabel: string;
+    next10mProbability: number;
+    next30mProbability: number;
+  };
+  cycle: {
+    trackedSpins: number;
+    cycleSource: "sessão real" | "ritmo ao segundo";
+    cycleProgressPct: number;
+    cumulativeProbReached: number;
+    spinsRemainingTo50Pct: number;
+    spinsRemainingToMean: number;
+    spinsRemainingTo75Pct: number;
+    spinsRemainingTo90Pct: number;
+    secondsRemainingTo75Pct: number;
+    zScore: number | null;
+    statusLabel: string;
+    statusTone: SlotCycleTone;
+    statusDetail: string;
+  };
+  quantity: {
+    expectedBonusesInBudget: number;
+    likelyBonusesMin: number;
+    likelyBonusesMax: number;
+    likelyBonusesRangeLabel: string;
+    probZeroBonuses: number;
+    probAtLeast1Bonus: number;
+    probAtLeast2Bonuses: number;
+    probAtLeast3Bonuses: number;
+    expectedBonusesIn1Hour: number;
+    expectedBonusesIn2Hours: number;
+    estimatedBonusAvgMult: number;
+    estimatedBonusTotalEur: number;
+    quantitySummary: string;
+  };
+};
+
 export const SLOT_SESSIONS_STORAGE_KEY = "marb0ro-bets:betclic-slot-sessions:v1";
 export const SLOT_FAVORITES_STORAGE_KEY = "marb0ro-bets:betclic-slot-favorites:v1";
+export const SLOT_FAVORITES_UPDATED_AT_KEY = "marb0ro-bets:betclic-slot-favorites-updated-at:v1";
 export const SLOT_RTP_OVERRIDES_STORAGE_KEY = "marb0ro-bets:betclic-slot-rtp-overrides:v1";
+export const SLOT_RTP_OVERRIDES_UPDATED_AT_KEY = "marb0ro-bets:betclic-slot-rtp-overrides-updated-at:v1";
 
 export const BETCLIC_PT_SLOTS: SlotEntry[] = [
   {
@@ -662,6 +774,1446 @@ export const BETCLIC_PT_SLOTS: SlotEntry[] = [
     dataBasis: "Amostra agregada de trackers",
     notes: "Até 200.704 linhas Megaways; entrada exigente mas grande potencial em cascatas no bónus.",
   },
+  // Especial Natal & Clássicos Betclic Portugal
+  {
+    id: "sweet-bonanza-xmas",
+    name: "Sweet Bonanza Xmas",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.48,
+    rtpRangeNote: "Configurável entre ~94,50% e 96,48%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 21100,
+    hitFrequencyPct: 42.9,
+    bonusFrequencySpins: 198,
+    bonusKind: "Free Spins",
+    bonusDescription: "10 Free Spins nevadas (4+ Chupa-Chups) com bombas multiplicadoras até 100x",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.25,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Edição de Natal da Sweet Bonanza; com Aposta Ante (+25%) duplica a frequência de entrada para ~1 em 99 spins.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "christmas-big-bass-bonanza",
+    name: "Christmas Big Bass Bonanza",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.71,
+    rtpRangeNote: "Configurável entre ~94,62% e 96,71%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 2100,
+    hitFrequencyPct: 13.6,
+    bonusFrequencySpins: 182,
+    bonusKind: "Free Spins",
+    bonusDescription: "10–20 Free Spins com Pai Natal Pescador a recolher valores festivos",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Versão natalícia do clássico Big Bass com RTP máximo de 96,71% e recolha progressiva de multiplicadores.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "bigger-bass-blizzard",
+    name: "Bigger Bass Blizzard - Christmas Catch",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.08,
+    rtpRangeNote: "Configurável entre ~94,07% e 96,08%",
+    volatility: "Alta",
+    maxWinMultiplier: 4000,
+    hitFrequencyPct: 13.9,
+    bonusFrequencySpins: 137,
+    bonusKind: "Free Spins",
+    bonusDescription: "10–20 Free Spins no gelo (3–5 Scatters) com pesca de peixes até 4.000x",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.5,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Uma das slots de Natal com melhor cadência de bónus (~1 em 137 spins; ~1 em 69 com Ante).",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "big-bass-christmas-bash",
+    name: "Big Bass Christmas Bash",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.71,
+    rtpRangeNote: "Configurável entre ~94,60% e 96,71%",
+    volatility: "Alta",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 13.7,
+    bonusFrequencySpins: 113,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins festivas com pré-modificadores de neve e dinamite",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.5,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Motor da Big Bass Splash em versão Natal; cadência muito forte de ~1 em 113 spins.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "gates-of-olympus-xmas-1000",
+    name: "Gates of Olympus Xmas 1000",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.5,
+    rtpRangeNote: "Configurável entre ~94,50% e 96,50%",
+    volatility: "Extrema",
+    maxWinMultiplier: 15000,
+    hitFrequencyPct: 28.5,
+    bonusFrequencySpins: 448,
+    bonusKind: "Free Spins",
+    bonusDescription: "15 Free Spins com Zeus Natalício e orbes multiplicadores até 1.000x",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.25,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Destaque sazonais de dezembro na Betclic; Ante Bet reduz espera média para ~1 em 224 spins.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "sugar-rush-xmas",
+    name: "Sugar Rush Xmas",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.5,
+    rtpRangeNote: "Configurável entre ~94,50% e 96,50%",
+    volatility: "Alta",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 34.5,
+    bonusFrequencySpins: 323,
+    bonusKind: "Free Spins",
+    bonusDescription: "10–30 Free Spins em grelha 7x7 gelada com casas multiplicadoras até 128x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Versão invernal da Sugar Rush com cluster pays e multiplicadores persistentes durante todo o bónus.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "starlight-christmas",
+    name: "Starlight Christmas",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.5,
+    rtpRangeNote: "Configurável entre ~94,50% e 96,50%",
+    volatility: "Alta",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 28.9,
+    bonusFrequencySpins: 185,
+    bonusKind: "Free Spins",
+    bonusDescription: "15 Free Spins festivas (4+ Gatos) com multiplicadores acumulados até 500x",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.25,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Equivalente natalício de Starlight Princess; excelente equilíbrio para caçar bónus com Ante Bet (~1/93).",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "santas-great-gifts",
+    name: "Santa's Great Gifts",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.25,
+    rtpRangeNote: "Configurável entre ~94,24% e 96,25%",
+    volatility: "Extrema",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 30.5,
+    bonusFrequencySpins: 248,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins progressivas de 4 níveis com presentes multiplicadores até 100x",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.25,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Recolha de presentes sobe o nível mínimo dos multiplicadores ao longo do bónus.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "ding-dong-christmas-bells",
+    name: "Ding Dong Christmas Bells",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.05,
+    rtpRangeNote: "Configurável entre ~94,00% e 96,05%",
+    volatility: "Alta",
+    maxWinMultiplier: 2100,
+    hitFrequencyPct: 22.5,
+    bonusFrequencySpins: 132,
+    bonusKind: "Free Spins",
+    bonusDescription: "10 Free Spins ativadas por Sinos da árvore de Natal que permanecem ativos",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Os sinos ativados acima dos rolos podem disparar Free Spins aleatoriamente ou na sequência.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "moon-princess-christmas-kingdom",
+    name: "Moon Princess Christmas Kingdom",
+    provider: "Play'n GO",
+    rtpDefault: 96.2,
+    rtpRangeNote: "Configurável entre ~91,20% e 96,20%",
+    volatility: "Alta",
+    maxWinMultiplier: 15000,
+    hitFrequencyPct: 27.0,
+    bonusFrequencySpins: 192,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins (até 150) após limpeza de grelha natalícia com azevinho multiplicador",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Edição de Natal da saga Moon Princess com teto até 15.000x a aposta.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "holiday-spirits",
+    name: "Holiday Spirits",
+    provider: "Play'n GO",
+    rtpDefault: 96.29,
+    rtpRangeNote: "Configurável entre ~94,25% e 96,29%",
+    volatility: "Média",
+    maxWinMultiplier: 1600,
+    hitFrequencyPct: 24.8,
+    bonusFrequencySpins: 58,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Win Spins dos Fantasmas do Natal (Passado, Presente, Futuro) + Relógio 10x",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Slot 3x3 temática inspirada em Scrooge com ativações muito frequentes de Win Spins.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "xmas-magic",
+    name: "Xmas Magic",
+    provider: "Play'n GO",
+    rtpDefault: 96.5,
+    rtpRangeNote: "Configurável entre ~94,50% e 96,50%",
+    volatility: "Alta",
+    maxWinMultiplier: 4000,
+    hitFrequencyPct: 25.5,
+    bonusFrequencySpins: 146,
+    bonusKind: "Free Spins",
+    bonusDescription: "10 Free Spins (3+ Pais Natais) com 2 Wilds empilhados garantidos por ronda",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "50 linhas clássicas Play'n GO com acumulação de Wilds empilhados no bónus de Natal.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "secrets-of-christmas",
+    name: "Secrets of Christmas",
+    provider: "NetEnt",
+    rtpDefault: 96.72,
+    rtpRangeNote: "RTP padrão NetEnt 96,72%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 1425,
+    hitFrequencyPct: 29.3,
+    bonusFrequencySpins: 135,
+    bonusKind: "Bonus Pick / Free Spins",
+    bonusDescription: "Escolha de presentes pré-bónus + 10 Free Spins com Wilds extras e multiplicadores",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Clássico natalício NetEnt com RTP elevado (96,72%) e escolha interativa de extras antes das rondas grátis.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "aloha-christmas",
+    name: "Aloha! Christmas",
+    provider: "NetEnt",
+    rtpDefault: 96.0,
+    rtpRangeNote: "RTP padrão NetEnt 96,00%",
+    volatility: "Média",
+    maxWinMultiplier: 3000,
+    hitFrequencyPct: 31.0,
+    bonusFrequencySpins: 118,
+    bonusKind: "Bonus Pick / Free Spins",
+    bonusDescription: "Tiki Bar Free Spins (6 ou 10 rondas c/ multiplicadores) + Mystery Wilds",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Cluster Pays natalício de volatilidade média ideal para sessões mais prolongadas.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "reactoonz",
+    name: "Reactoonz",
+    provider: "Play'n GO",
+    rtpDefault: 96.51,
+    rtpRangeNote: "Configurável entre ~94,51% e 96,51%",
+    volatility: "Alta",
+    maxWinMultiplier: 4570,
+    hitFrequencyPct: 52.0,
+    bonusFrequencySpins: 165,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Carga Quantum até Gargantoon 3x3 Wild em grelha 7x7 em cascata",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Um dos títulos Play'n GO mais jogados na Betclic PT; altíssimo acerto base (52%) ajuda a carregar o Gargantoon.",
+  },
+  {
+    id: "the-dog-house",
+    name: "The Dog House",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.51,
+    rtpRangeNote: "Configurável entre ~94,51% e 96,51%",
+    volatility: "Alta",
+    maxWinMultiplier: 6750,
+    hitFrequencyPct: 28.1,
+    bonusFrequencySpins: 175,
+    bonusKind: "Free Spins",
+    bonusDescription: "9–27 Free Spins com Sticky Wilds multiplicadores 2x/3x nos rolos centrais",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Versão clássica 20 linhas; entra em bónus ligeiramente mais depressa que a versão Megaways.",
+  },
+  {
+    id: "madame-destiny-megaways",
+    name: "Madame Destiny Megaways",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.56,
+    rtpRangeNote: "Configurável entre ~94,60% e 96,56%",
+    volatility: "Extrema",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 25.8,
+    bonusFrequencySpins: 210,
+    bonusKind: "Free Spins",
+    bonusDescription: "Roda da Fortuna (spins + multiplicador até 25x) com Wilds 2x em todos os prémios",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.25,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Aposta Ante (+25%) duplica a probabilidade de ativar a roda de Free Spins (~1 em 105 spins).",
+  },
+  {
+    id: "great-rhino-megaways",
+    name: "Great Rhino Megaways",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.58,
+    rtpRangeNote: "Configurável entre ~94,68% e 96,58%",
+    volatility: "Alta",
+    maxWinMultiplier: 20000,
+    hitFrequencyPct: 28.3,
+    bonusFrequencySpins: 195,
+    bonusKind: "Free Spins",
+    bonusDescription: "Escolha de Free Spins + multiplicador progressivo ilimitado em cascatas",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.25,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Primeiro Megaways da Pragmatic na Betclic com teto até 20.000x e opção Ante Bet.",
+  },
+  {
+    id: "sugar-rush",
+    name: "Sugar Rush",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.5,
+    rtpRangeNote: "Configurável entre ~94,50% e 96,50%",
+    volatility: "Alta",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 34.5,
+    bonusFrequencySpins: 323,
+    bonusKind: "Free Spins",
+    bonusDescription: "10–30 Free Spins em cluster 7x7 com posições multiplicadoras até 128x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Versão clássica da Sugar Rush muito popular na Betclic Portugal.",
+  },
+  {
+    id: "big-bass-hold-and-spinner",
+    name: "Big Bass Hold & Spinner",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.07,
+    rtpRangeNote: "Configurável entre ~94,07% e 96,07%",
+    volatility: "Extrema",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 13.8,
+    bonusFrequencySpins: 118,
+    bonusKind: "Bonus Pick / Free Spins",
+    bonusDescription: "Free Spins do pescador OU ronda Hold & Spinner com moedas até 2.000x",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.5,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Dupla via de bónus (Moedas + Free Spins) melhora a taxa combinada de entrada especial.",
+  },
+  {
+    id: "40-super-hot",
+    name: "40 Super Hot",
+    provider: "Amusnet",
+    rtpDefault: 95.81,
+    rtpRangeNote: "RTP certificado Amusnet 95,81%",
+    volatility: "Baixa",
+    maxWinMultiplier: 1000,
+    hitFrequencyPct: 26.5,
+    bonusFrequencySpins: 82,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Jackpot Cards aleatório de 4 níveis + combinações empilhadas de 7s",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Um dos clássicos Amusnet com maior volume na Betclic PT; ritmo regular e baixa volatilidade.",
+  },
+  {
+    id: "shining-crown",
+    name: "Shining Crown",
+    provider: "Amusnet",
+    rtpDefault: 96.37,
+    rtpRangeNote: "RTP certificado Amusnet 96,37%",
+    volatility: "Média",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 25.0,
+    bonusFrequencySpins: 78,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Coroas Wild expansivas nos rolos centrais + Jackpot Cards aleatório",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "RTP sólido de 96,37% na Amusnet; Wild expansivo da coroa compensa ausência de Free Spins.",
+  },
+  {
+    id: "dork-unit",
+    name: "Dork Unit",
+    provider: "Hacksaw Gaming",
+    rtpDefault: 96.24,
+    rtpRangeNote: "Configurável entre ~92,38% e 96,24%",
+    volatility: "Média",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 33.7,
+    bonusFrequencySpins: 168,
+    bonusKind: "Bonus Pick / Free Spins",
+    bonusDescription: "Gift Bonanza Respins (3 caixas) ou Dork Spins (3 Lenço) com rolos Wild",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Slot Hacksaw de volatilidade média muito equilibrada; duas rondas bónus distintas.",
+  },
+  // Relax Gaming, Push Gaming, Nolimit City, ELK Studios, Red Tiger, Big Time Gaming, Thunderkick & Extras Betclic PT
+  {
+    id: "book-of-99",
+    name: "Book of 99",
+    provider: "Relax Gaming",
+    rtpDefault: 99.0,
+    rtpRangeNote: "RTP máximo fixo Relax Gaming 99,00% (confirmar se disponível na lobby Betclic)",
+    volatility: "Alta",
+    maxWinMultiplier: 12075,
+    hitFrequencyPct: 29.8,
+    bonusFrequencySpins: 105,
+    bonusKind: "Bonus Pick / Free Spins",
+    bonusDescription: "Free Spins (3+ Livros ou coleção garantida após 99 símbolos Wild recolhidos)",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Maior RTP teórico entre slots populares (99,00%) e barra de recolha de 99 livros garante entrada periódica.",
+  },
+  {
+    id: "money-train-2",
+    name: "Money Train 2",
+    provider: "Relax Gaming",
+    rtpDefault: 96.4,
+    rtpRangeNote: "Configurável entre ~94,00% e 96,40%",
+    volatility: "Extrema",
+    maxWinMultiplier: 50000,
+    hitFrequencyPct: 20.0,
+    bonusFrequencySpins: 245,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Money Cart Bonus com 11 símbolos especiais e teto até 50.000x",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Referência absoluta de Hold & Win em Portugal; 2 Scatters no jogo base ativam Respin multiplicador.",
+  },
+  {
+    id: "money-train-3",
+    name: "Money Train 3",
+    provider: "Relax Gaming",
+    rtpDefault: 96.1,
+    rtpRangeNote: "Configurável entre ~94,00% e 96,10%",
+    volatility: "Extrema",
+    maxWinMultiplier: 100000,
+    hitFrequencyPct: 21.5,
+    bonusFrequencySpins: 255,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Money Cart futurista com Tommy Gun Sniper, Absorber e teto 100.000x",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Sequela futurista com persistentes que mantêm o multiplicador ativo todas as rondas.",
+  },
+  {
+    id: "money-train-4",
+    name: "Money Train 4",
+    provider: "Relax Gaming",
+    rtpDefault: 96.1,
+    rtpRangeNote: "Configurável entre ~94,00% e 96,10%",
+    volatility: "Extrema",
+    maxWinMultiplier: 150000,
+    hitFrequencyPct: 20.1,
+    bonusFrequencySpins: 260,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Capítulo final Money Cart em grelha expansível até 150.000x a aposta",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Potencial máximo mais elevado da série Relax Gaming; exige banca preparada para alta variância.",
+  },
+  {
+    id: "temple-tumble",
+    name: "Temple Tumble Megaways",
+    provider: "Relax Gaming",
+    rtpDefault: 96.25,
+    rtpRangeNote: "Configurável entre ~94,00% e 96,25%",
+    volatility: "Alta",
+    maxWinMultiplier: 7767,
+    hitFrequencyPct: 24.8,
+    bonusFrequencySpins: 155,
+    bonusKind: "Free Spins",
+    bonusDescription: "6 Free Spins após limpar todos os blocos de pedra (3 modos de volatilidade)",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Cadência mais acessível que a série Money Train com escolha de multiplicadores vs spins extras.",
+  },
+  {
+    id: "iron-bank",
+    name: "Iron Bank",
+    provider: "Relax Gaming",
+    rtpDefault: 96.2,
+    rtpRangeNote: "Configurável entre ~94,00% e 96,20%",
+    volatility: "Extrema",
+    maxWinMultiplier: 49998,
+    hitFrequencyPct: 25.4,
+    bonusFrequencySpins: 228,
+    bonusKind: "Free Spins",
+    bonusDescription: "3 modos de Free Spins (Mystery Symbols, Expanding Wilds ou Multiplier Collect)",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Clássico Relax Gaming com escolha estratégica entre estabilidade e teto multiplicador.",
+  },
+  {
+    id: "razor-shark",
+    name: "Razor Shark",
+    provider: "Push Gaming",
+    rtpDefault: 96.7,
+    rtpRangeNote: "Configurável entre ~94,06% e 96,70%",
+    volatility: "Extrema",
+    maxWinMultiplier: 85475,
+    hitFrequencyPct: 25.0,
+    bonusFrequencySpins: 210,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins com Mystery Stacks Nudge & Reveal e multiplicador crescente infinito",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "RTP máximo elevado (96,70%) mas volatilidade extrema com picos via moedas douradas.",
+  },
+  {
+    id: "jammin-jars",
+    name: "Jammin' Jars",
+    provider: "Push Gaming",
+    rtpDefault: 96.83,
+    rtpRangeNote: "Configurável entre ~94,25% e 96,83%",
+    volatility: "Extrema",
+    maxWinMultiplier: 20000,
+    hitFrequencyPct: 28.0,
+    bonusFrequencySpins: 218,
+    bonusKind: "Free Spins",
+    bonusDescription: "6 Free Games (3+ Frascos Wild saltitantes com multiplicadores acumulativos)",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Grelha 8x8 cluster pays com RTP referência de 96,83% e frascos multiplicadores móveis.",
+  },
+  {
+    id: "big-bamboo",
+    name: "Big Bamboo",
+    provider: "Push Gaming",
+    rtpDefault: 96.13,
+    rtpRangeNote: "Configurável entre ~94,13% e 96,13%",
+    volatility: "Extrema",
+    maxWinMultiplier: 50000,
+    hitFrequencyPct: 22.0,
+    bonusFrequencySpins: 235,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins com conversão progressiva de símbolos e multiplicador até 10x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Golden Bamboo no jogo base pode pagar prémios instantâneos ou ativar diretamente Scatters de bónus.",
+  },
+  {
+    id: "razor-returns",
+    name: "Razor Returns",
+    provider: "Push Gaming",
+    rtpDefault: 96.55,
+    rtpRangeNote: "Configurável entre ~94,49% e 96,55%",
+    volatility: "Extrema",
+    maxWinMultiplier: 100000,
+    hitFrequencyPct: 24.6,
+    bonusFrequencySpins: 222,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins com multiplicador inicial até 25x (3–5 Torpedos) e Razor Reveal",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Evolução direta da Razor Shark com mais modificadores e limite máximo de 100.000x.",
+  },
+  {
+    id: "fat-santa",
+    name: "Fat Santa",
+    provider: "Push Gaming",
+    rtpDefault: 96.45,
+    rtpRangeNote: "Configurável entre ~94,15% e 96,45%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 6405,
+    hitFrequencyPct: 29.5,
+    bonusFrequencySpins: 152,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins onde o Pai Natal come tortas de Natal para crescer até Wild 5x5",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Clássico natalício da Push Gaming muito procurado em dezembro pela progressão visual do Pai Natal.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "mental",
+    name: "Mental",
+    provider: "Nolimit City",
+    rtpDefault: 96.08,
+    rtpRangeNote: "Configurável entre ~94,20% e 96,08%",
+    volatility: "Extrema",
+    maxWinMultiplier: 66666,
+    hitFrequencyPct: 24.2,
+    bonusFrequencySpins: 240,
+    bonusKind: "Free Spins",
+    bonusDescription: "Autopsy, Lobotomy e Mental Free Spins com Fire Frames e multiplicadores de pacientes",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Uma das slots de variância mais alta do mercado; Fire Frames dividem símbolos no jogo base.",
+  },
+  {
+    id: "san-quentin",
+    name: "San Quentin xWays",
+    provider: "Nolimit City",
+    rtpDefault: 96.03,
+    rtpRangeNote: "Configurável entre ~94,11% e 96,03%",
+    volatility: "Extrema",
+    maxWinMultiplier: 150000,
+    hitFrequencyPct: 34.3,
+    bonusFrequencySpins: 230,
+    bonusKind: "Free Spins",
+    bonusDescription: "Lockdown Spins (3–5 Guardas) com Jumping Wilds multiplicadores até 150.000x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Acerto base surpreendentemente frequente (34,3%) graças às células Enhancer de topo e fundo.",
+  },
+  {
+    id: "fire-in-the-hole",
+    name: "Fire in the Hole xBomb",
+    provider: "Nolimit City",
+    rtpDefault: 96.06,
+    rtpRangeNote: "Configurável entre ~94,11% e 96,06%",
+    volatility: "Extrema",
+    maxWinMultiplier: 60000,
+    hitFrequencyPct: 25.9,
+    bonusFrequencySpins: 205,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Lucky Wagon Spins (3–5 Scatters) com carrinhos de mineiro, dinamite e anões",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Mecânica Collapsing Mine até 46.656 formas de ganho e Hold & Win de alta tensão.",
+  },
+  {
+    id: "tombstone-rip",
+    name: "Tombstone RIP",
+    provider: "Nolimit City",
+    rtpDefault: 96.08,
+    rtpRangeNote: "Configurável entre ~94,08% e 96,08%",
+    volatility: "Extrema",
+    maxWinMultiplier: 300000,
+    hitFrequencyPct: 9.1,
+    bonusFrequencySpins: 194,
+    bonusKind: "Free Spins",
+    bonusDescription: "Hang 'em High (3 Scatters) e Boothill Free Spins com multiplicadores até 300.000x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Hit rate base baixo (9,1%) — praticamente todo o RTP concentra-se nos dois modos de bónus.",
+  },
+  {
+    id: "deadwood",
+    name: "Deadwood",
+    provider: "Nolimit City",
+    rtpDefault: 96.03,
+    rtpRangeNote: "Configurável entre ~94,14% e 96,03%",
+    volatility: "Extrema",
+    maxWinMultiplier: 13950,
+    hitFrequencyPct: 27.6,
+    bonusFrequencySpins: 188,
+    bonusKind: "Free Spins",
+    bonusDescription: "Hunter Spins ou Gunslinger Free Spins (3+ Estrelas) com xNudge Wilds",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "xNudge Wilds deslizantes aumentam +1x por posição; entrada média mais acessível da Nolimit.",
+  },
+  {
+    id: "east-coast-vs-west-coast",
+    name: "East Coast vs West Coast",
+    provider: "Nolimit City",
+    rtpDefault: 96.04,
+    rtpRangeNote: "Configurável entre ~94,00% e 96,04%",
+    volatility: "Extrema",
+    maxWinMultiplier: 30618,
+    hitFrequencyPct: 23.0,
+    bonusFrequencySpins: 214,
+    bonusKind: "Free Spins",
+    bonusDescription: "East Coast, West Coast ou Coast to Coast Free Spins com Drive-By Respins",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "2 Scatters disparam Drive-By Respin no jogo base enquanto 3+ abrem escolha de bónus.",
+  },
+  {
+    id: "pirots-2",
+    name: "Pirots 2",
+    provider: "ELK Studios",
+    rtpDefault: 94.0,
+    rtpRangeNote: "RTP padrão fixo ELK Studios 94,00%",
+    volatility: "Alta",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 24.5,
+    bonusFrequencySpins: 165,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Drops (3 Scatters) com papagaios coletores CollectR em grelha 6x6–8x8",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "A ELK utiliza perfil RTP padrão de 94,00%; mecânica CollectR muito popular na Betclic.",
+  },
+  {
+    id: "pirots-3",
+    name: "Pirots 3",
+    provider: "ELK Studios",
+    rtpDefault: 94.0,
+    rtpRangeNote: "RTP padrão fixo ELK Studios 94,00%",
+    volatility: "Alta",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 25.1,
+    bonusFrequencySpins: 162,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Drops no Oeste com duelos de papagaios, comboio e jogo de moedas",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Evolução da série Pirots com Coin Game e duelos que mantêm o ritmo entre bónus.",
+  },
+  {
+    id: "nitropolis-4",
+    name: "Nitropolis 4",
+    provider: "ELK Studios",
+    rtpDefault: 94.0,
+    rtpRangeNote: "RTP padrão fixo ELK Studios 94,00%",
+    volatility: "Extrema",
+    maxWinMultiplier: 50000,
+    hitFrequencyPct: 23.6,
+    bonusFrequencySpins: 205,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins com Nitro Reels fixos e multiplicador global até 50.000x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Expansão até 8 linhas + Nitro Reels gigantes com potencial máximo de 50.000x.",
+  },
+  {
+    id: "cygnus-2",
+    name: "Cygnus 2",
+    provider: "ELK Studios",
+    rtpDefault: 94.0,
+    rtpRangeNote: "RTP padrão fixo ELK Studios 94,00%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 50000,
+    hitFrequencyPct: 26.2,
+    bonusFrequencySpins: 175,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Drops com gravidade deslizante e pilar multiplicador até 64x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Sistema Avalanche gravitacional em colunas diagonais até 262.144 formas.",
+  },
+  {
+    id: "wild-toro-2",
+    name: "Wild Toro 2",
+    provider: "ELK Studios",
+    rtpDefault: 95.0,
+    rtpRangeNote: "RTP padrão fixo ELK Studios 95,00%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 22.1,
+    bonusFrequencySpins: 125,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Toro Goes Berzerk Respins com Walking Wilds e expansão até 8x5",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Respins frequentes sempre que o Toro encontra um Matador nos rolos.",
+  },
+  {
+    id: "taco-brothers-derailed",
+    name: "Taco Brothers Derailed",
+    provider: "ELK Studios",
+    rtpDefault: 95.0,
+    rtpRangeNote: "RTP padrão fixo ELK Studios 95,00%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 24.0,
+    bonusFrequencySpins: 160,
+    bonusKind: "Free Spins",
+    bonusDescription: "Taco Train Heist Free Spins com Walking Wilds multiplicadores",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "RTP de 95,00% na gama ELK com bónus interativo de comboio.",
+  },
+  {
+    id: "gonzos-quest-megaways",
+    name: "Gonzo's Quest Megaways",
+    provider: "Red Tiger",
+    rtpDefault: 96.0,
+    rtpRangeNote: "Configurável entre ~93,71% e 96,00%",
+    volatility: "Alta",
+    maxWinMultiplier: 21000,
+    hitFrequencyPct: 31.2,
+    bonusFrequencySpins: 170,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Falls (3+ Escudos) com Avalanche até 15x e Wilds inquebráveis",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Adaptação Megaways da Red Tiger até 117.649 formas e Earthquake aleatório no base game.",
+  },
+  {
+    id: "piggy-riches-megaways",
+    name: "Piggy Riches Megaways",
+    provider: "Red Tiger",
+    rtpDefault: 95.71,
+    rtpRangeNote: "Configurável entre ~93,71% e 95,71%",
+    volatility: "Alta",
+    maxWinMultiplier: 10474,
+    hitFrequencyPct: 28.5,
+    bonusFrequencySpins: 168,
+    bonusKind: "Free Spins",
+    bonusDescription: "Roda da Fortuna inicial (até 22 Free Spins + multiplicador até 10x)",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Mega Wilds até 7x no jogo base combinados com multiplicador progressivo no bónus.",
+  },
+  {
+    id: "777-strike",
+    name: "777 Strike",
+    provider: "Red Tiger",
+    rtpDefault: 95.8,
+    rtpRangeNote: "Configurável entre ~93,80% e 95,80%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 2830,
+    hitFrequencyPct: 25.4,
+    bonusFrequencySpins: 128,
+    bonusKind: "Free Spins",
+    bonusDescription: "7th Heaven Free Spins progressivas de 3 patamares (Wilds fixos na fase final)",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Slot clássica de 10 linhas muito popular em Portugal pela progressão até Wild Spins garantidos.",
+  },
+  {
+    id: "primate-king",
+    name: "Primate King",
+    provider: "Red Tiger",
+    rtpDefault: 95.66,
+    rtpRangeNote: "Configurável entre ~93,66% e 95,66%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 3800,
+    hitFrequencyPct: 26.0,
+    bonusFrequencySpins: 138,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Evolução progressiva de 3 níveis do Wild Gorila (Stacked + Sticky + Multiplicador)",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Recolha de moedas transforma Wilds normais em Stacked Wilds com multiplicador aleatório.",
+  },
+  {
+    id: "dynamite-riches-megaways",
+    name: "Dynamite Riches Megaways",
+    provider: "Red Tiger",
+    rtpDefault: 95.75,
+    rtpRangeNote: "Configurável entre ~93,75% e 95,75%",
+    volatility: "Alta",
+    maxWinMultiplier: 7000,
+    hitFrequencyPct: 27.8,
+    bonusFrequencySpins: 158,
+    bonusKind: "Free Spins",
+    bonusDescription: "Gold Spins (3+ Scatters) com 4 modificadores de dinamite desbloqueáveis",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Quanto mais dinamite recolhes, maior o número de modificadores ativos no base e bónus.",
+  },
+  {
+    id: "bonanza-megaways",
+    name: "Bonanza Megaways",
+    provider: "Big Time Gaming",
+    rtpDefault: 96.0,
+    rtpRangeNote: "RTP padrão Big Time Gaming 96,00%",
+    volatility: "Alta",
+    maxWinMultiplier: 26000,
+    hitFrequencyPct: 37.0,
+    bonusFrequencySpins: 340,
+    bonusKind: "Free Spins",
+    bonusDescription: "12 Free Spins (soletrar G-O-L-D) com multiplicador crescente infinito",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "A slot que popularizou o motor Megaways; base game com hit rate alto mas GOLD raro (~1/340).",
+  },
+  {
+    id: "extra-chilli-megaways",
+    name: "Extra Chilli Megaways",
+    provider: "Big Time Gaming",
+    rtpDefault: 96.82,
+    rtpRangeNote: "RTP padrão Big Time Gaming 96,82%",
+    volatility: "Alta",
+    maxWinMultiplier: 20000,
+    hitFrequencyPct: 36.2,
+    bonusFrequencySpins: 265,
+    bonusKind: "Free Spins",
+    bonusDescription: "8–24 Free Spins (H-O-T) com Roda de Gamble e multiplicador ilimitado",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "RTP acima da média (96,82%) e entrada mais frequente que a Bonanza original.",
+  },
+  {
+    id: "white-rabbit-megaways",
+    name: "White Rabbit Megaways",
+    provider: "Big Time Gaming",
+    rtpDefault: 97.72,
+    rtpRangeNote: "RTP máximo referência BTG 97,72% (confirmar no ícone i)",
+    volatility: "Alta",
+    maxWinMultiplier: 17420,
+    hitFrequencyPct: 31.8,
+    bonusFrequencySpins: 162,
+    bonusKind: "Free Spins",
+    bonusDescription: "15 Free Spins com Extending Reels até 12 símbolos por coluna (248.832 linhas)",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Um dos melhores RTPs de todo o mercado (97,72%) aliado a cadência razoável de bónus.",
+  },
+  {
+    id: "danger-high-voltage",
+    name: "Danger High Voltage",
+    provider: "Big Time Gaming",
+    rtpDefault: 95.67,
+    rtpRangeNote: "RTP padrão Big Time Gaming 95,67%",
+    volatility: "Alta",
+    maxWinMultiplier: 15746,
+    hitFrequencyPct: 28.0,
+    bonusFrequencySpins: 195,
+    bonusKind: "Free Spins",
+    bonusDescription: "Gates of Hell (Sticky Wilds) ou High Voltage Free Spins (Wilds até 66x)",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "4.096 formas de ganho e Wilds 6x em coluna inteira no jogo base.",
+  },
+  {
+    id: "1429-uncharted-seas",
+    name: "1429 Uncharted Seas",
+    provider: "Thunderkick",
+    rtpDefault: 98.6,
+    rtpRangeNote: "RTP fixo certificado Thunderkick 98,60%",
+    volatility: "Baixa",
+    maxWinMultiplier: 670,
+    hitFrequencyPct: 41.2,
+    bonusFrequencySpins: 98,
+    bonusKind: "Free Spins",
+    bonusDescription: "10 a 50 Free Spins (3–5 Bússolas) com Wilds expansivos da Serpente Marinha",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Segundo maior RTP do catálogo (98,60%) com baixa volatilidade — referência defensiva para banca.",
+  },
+  {
+    id: "esqueleto-explosivo-2",
+    name: "Esqueleto Explosivo 2",
+    provider: "Thunderkick",
+    rtpDefault: 96.13,
+    rtpRangeNote: "RTP certificado Thunderkick 96,13%",
+    volatility: "Alta",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 31.5,
+    bonusFrequencySpins: 156,
+    bonusKind: "Free Spins",
+    bonusDescription: "10–14 Free Spins com Mucho Multiplier até 64x após recolha de Explosivo Wilds",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Cascatas musicais em 99 formas com multiplicador que duplica a cada vitória consecutiva.",
+  },
+  {
+    id: "pink-elephants-2",
+    name: "Pink Elephants 2",
+    provider: "Thunderkick",
+    rtpDefault: 96.13,
+    rtpRangeNote: "RTP certificado Thunderkick 96,13%",
+    volatility: "Extrema",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 27.0,
+    bonusFrequencySpins: 184,
+    bonusKind: "Free Spins",
+    bonusDescription: "7–19 Free Spins com transformação progressiva dos 4 símbolos premium em Elefantes",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "4.096 linhas com re-triggers frequentes dentro do bónus através dos orbes.",
+  },
+  {
+    id: "midas-golden-touch",
+    name: "Midas Golden Touch",
+    provider: "Thunderkick",
+    rtpDefault: 96.1,
+    rtpRangeNote: "RTP certificado Thunderkick 96,10%",
+    volatility: "Alta",
+    maxWinMultiplier: 10100,
+    hitFrequencyPct: 26.8,
+    bonusFrequencySpins: 148,
+    bonusKind: "Free Spins",
+    bonusDescription: "10–20 Free Spins com Sticky Respin em cada combinação premiada + Wilds até 32x",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Slot 15 linhas altamente popular pela mecânica de respins pegajosos em todas as vitórias do bónus.",
+  },
+  {
+    id: "christmas-carol-megaways",
+    name: "Christmas Carol Megaways",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.5,
+    rtpRangeNote: "Configurável entre ~94,50% e 96,50%",
+    volatility: "Extrema",
+    maxWinMultiplier: 20000,
+    hitFrequencyPct: 28.3,
+    bonusFrequencySpins: 195,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins de Scrooge (até 10x multiplicador inicial) em 200.704 formas Megaways",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.25,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Versão de Natal do motor Great Rhino Megaways; com Ante Bet (+25%) entra em ~1 em 98 spins.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "bigger-bass-bonanza",
+    name: "Bigger Bass Bonanza",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.71,
+    rtpRangeNote: "Configurável entre ~94,62% e 96,71%",
+    volatility: "Alta",
+    maxWinMultiplier: 4000,
+    hitFrequencyPct: 13.9,
+    bonusFrequencySpins: 137,
+    bonusKind: "Free Spins",
+    bonusDescription: "10–20 Free Spins em grelha 5x4 com recolha de peixes até 4.000x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Mais rápida em entrada de bónus que a Big Bass Bonanza original (1/137 vs 1/182) e mesmo RTP de 96,71%.",
+  },
+  {
+    id: "big-bass-floats-my-boat",
+    name: "Big Bass Floats My Boat",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.07,
+    rtpRangeNote: "Configurável entre ~94,07% e 96,07%",
+    volatility: "Extrema",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 13.8,
+    bonusFrequencySpins: 115,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins de verão com multiplicadores crescentes fixos nas casas dos peixes",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.5,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Cadência excelente de ~1 em 115 spins (ou ~1 em 58 com Ante ativa).",
+  },
+  {
+    id: "big-bass-secrets-golden-lake",
+    name: "Big Bass Secrets of the Golden Lake",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.07,
+    rtpRangeNote: "Configurável entre ~94,07% e 96,07%",
+    volatility: "Extrema",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 13.8,
+    bonusFrequencySpins: 118,
+    bonusKind: "Bonus Pick / Free Spins",
+    bonusDescription: "Escolha de cartas pré-bónus: Free Spins clássicas ou Golden Lake só com peixes",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.5,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Versão medieval da saga Big Bass com ronda Golden Lake de alto impacto.",
+  },
+  {
+    id: "the-dog-house-multihold",
+    name: "The Dog House Multihold",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.06,
+    rtpRangeNote: "Configurável entre ~94,08% e 96,06%",
+    volatility: "Extrema",
+    maxWinMultiplier: 9000,
+    hitFrequencyPct: 26.5,
+    bonusFrequencySpins: 190,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins desbloqueando até 4 matrizes simultâneas com Sticky Wilds transferíveis",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Versão 4 grelhas da clássica Dog House com teto até 9.000x.",
+  },
+  {
+    id: "john-hunter-book-of-tut",
+    name: "John Hunter and the Book of Tut",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.5,
+    rtpRangeNote: "Configurável entre ~94,50% e 96,50%",
+    volatility: "Alta",
+    maxWinMultiplier: 5500,
+    hitFrequencyPct: 24.5,
+    bonusFrequencySpins: 162,
+    bonusKind: "Free Spins",
+    bonusDescription: "10 Free Spins (3+ Livros) com símbolo especial expansivo em todas as linhas",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Alternativa Pragmatic Play ao clássico Book of Dead com cadência ligeiramente superior.",
+  },
+  {
+    id: "wild-west-gold",
+    name: "Wild West Gold",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.51,
+    rtpRangeNote: "Configurável entre ~94,53% e 96,51%",
+    volatility: "Alta",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 25.0,
+    bonusFrequencySpins: 184,
+    bonusKind: "Free Spins",
+    bonusDescription: "8 Free Spins com Sticky Wilds multiplicadores 2x/3x/5x e re-trigger fácil por distintivos",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "40 linhas de pagamento e garantia mínima de 10x em bónus fracos.",
+  },
+  {
+    id: "mustang-gold",
+    name: "Mustang Gold",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.53,
+    rtpRangeNote: "Configurável entre ~94,50% e 96,53%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 12000,
+    hitFrequencyPct: 25.2,
+    bonusFrequencySpins: 135,
+    bonusKind: "Bonus Pick / Free Spins",
+    bonusDescription: "Free Spins (3 Fogueiras) + Jogo Jackpot Pick de Ferraduras até 1.000x Grand",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Dupla funcionalidade (Jackpot Reveal e Free Spins) melhora frequência de eventos especiais.",
+  },
+  {
+    id: "floating-dragon",
+    name: "Floating Dragon",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.71,
+    rtpRangeNote: "Configurável entre ~94,62% e 96,71%",
+    volatility: "Alta",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 18.0,
+    bonusFrequencySpins: 138,
+    bonusKind: "Bonus Pick / Free Spins",
+    bonusDescription: "Hold & Spin de moedas (3 Moedas) + Free Spins com Princesa coletora",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "RTP máximo de 96,71% e duas vias distintas de bónus (Moedas e Free Spins).",
+  },
+  {
+    id: "wisdom-of-athena",
+    name: "Wisdom of Athena",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.07,
+    rtpRangeNote: "Configurável entre ~94,05% e 96,07%",
+    volatility: "Extrema",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 28.4,
+    bonusFrequencySpins: 230,
+    bonusKind: "Free Spins",
+    bonusDescription: "10 Free Spins com linha superior desbloqueável + multiplicadores até 500x",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.25,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Estilo Gates of Olympus com linha extra bloqueada que abre em cascatas consecutivas.",
+  },
+  {
+    id: "naughty-nicks-book",
+    name: "Naughty Nick's Book",
+    provider: "Play'n GO",
+    rtpDefault: 96.28,
+    rtpRangeNote: "Configurável entre ~91,28% e 96,28%",
+    volatility: "Alta",
+    maxWinMultiplier: 7500,
+    hitFrequencyPct: 24.0,
+    bonusFrequencySpins: 168,
+    bonusKind: "Free Spins",
+    bonusDescription: "8 Free Spins natalícias (3+ Livros) abrindo 6.ª coluna extra e símbolo expansivo",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Edição de Natal irreverente da Play'n GO com mecânica 'Book of' em até 6 rolos no bónus.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "holiday-season",
+    name: "Holiday Season",
+    provider: "Play'n GO",
+    rtpDefault: 96.51,
+    rtpRangeNote: "Configurável entre ~94,51% e 96,51%",
+    volatility: "Alta",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 27.5,
+    bonusFrequencySpins: 142,
+    bonusKind: "Free Spins",
+    bonusDescription: "Win Spins de Natal/Ano Novo com prémio garantido em todas as rondas grátis",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Todas as Win Spins do bónus garantem pelo menos uma combinação vencedora.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "tome-of-madness",
+    name: "Rich Wilde and the Tome of Madness",
+    provider: "Play'n GO",
+    rtpDefault: 96.59,
+    rtpRangeNote: "Configurável entre ~94,52% e 96,59%",
+    volatility: "Alta",
+    maxWinMultiplier: 2000,
+    hitFrequencyPct: 48.0,
+    bonusFrequencySpins: 145,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Portal de 42 símbolos carrega Other World Free Round + Mega Wild Cthulhu 2x2",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Hit frequency muito elevada (48%) sustenta a banca enquanto carrega o Portal até 42 cargas.",
+  },
+  {
+    id: "moon-princess",
+    name: "Moon Princess",
+    provider: "Play'n GO",
+    rtpDefault: 96.5,
+    rtpRangeNote: "Configurável entre ~91,50% e 96,50%",
+    volatility: "Alta",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 27.0,
+    bonusFrequencySpins: 188,
+    bonusKind: "Free Spins",
+    bonusDescription: "Clear the Grid após Trinity até 20 Free Spins (Love, Star ou Storm)",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Original mais rápida e menos extrema que a Moon Princess 100.",
+  },
+  {
+    id: "reactoonz-2",
+    name: "Reactoonz 2",
+    provider: "Play'n GO",
+    rtpDefault: 96.2,
+    rtpRangeNote: "Configurável entre ~91,20% e 96,20%",
+    volatility: "Alta",
+    maxWinMultiplier: 5083,
+    hitFrequencyPct: 49.5,
+    bonusFrequencySpins: 170,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Quantometer de 4 níveis com Energoonz e Gargantoon 3x3 em grelha 7x7",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Eletric Wilds geram reações em cadeia frequentes no jogo base.",
+  },
+  {
+    id: "rise-of-merlin",
+    name: "Rise of Merlin",
+    provider: "Play'n GO",
+    rtpDefault: 96.58,
+    rtpRangeNote: "Configurável entre ~91,58% e 96,58%",
+    volatility: "Alta",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 23.0,
+    bonusFrequencySpins: 168,
+    bonusKind: "Free Spins",
+    bonusDescription: "8 Free Spins (3+ Esferas) com até 9 símbolos especiais expansivos por re-trigger",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Mesma matemática da Legacy of Dead com tema arturiano.",
+  },
+  {
+    id: "chaos-crew",
+    name: "Chaos Crew",
+    provider: "Hacksaw Gaming",
+    rtpDefault: 96.3,
+    rtpRangeNote: "Configurável entre ~92,40% e 96,30%",
+    volatility: "Extrema",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 26.8,
+    bonusFrequencySpins: 182,
+    bonusKind: "Free Spins",
+    bonusDescription: "3 Free Spins resetáveis com Cranky Cat e multiplicadores de coluna até 10.000x",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Clássico original da Hacksaw com multiplicadores acumulativos por rolo.",
+  },
+  {
+    id: "stack-em",
+    name: "Stack 'Em",
+    provider: "Hacksaw Gaming",
+    rtpDefault: 96.2,
+    rtpRangeNote: "Configurável entre ~92,20% e 96,20%",
+    volatility: "Alta",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 32.0,
+    bonusFrequencySpins: 174,
+    bonusKind: "Free Spins",
+    bonusDescription: "5 Free Spins com vidas em corações e multiplicador global crescente por vitória",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Cluster pays em 5x6 com base game ativo e reabastecimento de vidas no bónus.",
+  },
+  {
+    id: "2-wild-2-die",
+    name: "2 Wild 2 Die",
+    provider: "Hacksaw Gaming",
+    rtpDefault: 96.25,
+    rtpRangeNote: "Configurável entre ~92,15% e 96,25%",
+    volatility: "Extrema",
+    maxWinMultiplier: 15000,
+    hitFrequencyPct: 25.0,
+    bonusFrequencySpins: 195,
+    bonusKind: "Free Spins",
+    bonusDescription: "Most Wanted ou Shootin' Wild! Bonus com revólveres multiplicadores até 15.000x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Slot de faroeste da Hacksaw muito popular na Betclic pelo sistema de balas multiplicadoras.",
+  },
+  {
+    id: "fist-of-destruction",
+    name: "Fist of Destruction",
+    provider: "Hacksaw Gaming",
+    rtpDefault: 96.3,
+    rtpRangeNote: "Configurável entre ~92,38% e 96,30%",
+    volatility: "Alta",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 29.0,
+    bonusFrequencySpins: 188,
+    bonusKind: "Free Spins",
+    bonusDescription: "Throwdown e Ultimate Throwdown Bonus com Punhos Wild expansivos multiplicadores",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Duelo Red vs Blue com Wild Reels multiplicadores até 200x em cada coluna.",
+  },
+  {
+    id: "jingle-spin",
+    name: "Jingle Spin",
+    provider: "NetEnt",
+    rtpDefault: 96.48,
+    rtpRangeNote: "RTP padrão NetEnt 96,48%",
+    volatility: "Média",
+    maxWinMultiplier: 947,
+    hitFrequencyPct: 30.2,
+    bonusFrequencySpins: 105,
+    bonusKind: "Free Spins",
+    bonusDescription: "Roda do Pai Natal lança Bolas Surpresa, Spreading Wilds e até 50 Free Spins",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Clássico natalício NetEnt de volatilidade média ideal para manter saldo estável em dezembro.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "fruit-shop-christmas",
+    name: "Fruit Shop Christmas Edition",
+    provider: "NetEnt",
+    rtpDefault: 96.71,
+    rtpRangeNote: "RTP padrão NetEnt 96,71%",
+    volatility: "Baixa",
+    maxWinMultiplier: 2000,
+    hitFrequencyPct: 31.8,
+    bonusFrequencySpins: 56,
+    bonusKind: "Free Spins",
+    bonusDescription: "1–5 Free Spins sempre que formas combinação de frutos natalícios + Wild 2x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Uma das entradas mais rápidas em Free Spins de todo o Natal (~1 em 56 spins) com RTP 96,71%.",
+    seasonalTag: "Natal",
+  },
+  {
+    id: "twin-spin",
+    name: "Twin Spin",
+    provider: "NetEnt",
+    rtpDefault: 96.55,
+    rtpRangeNote: "RTP padrão NetEnt 96,55%",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 1080,
+    hitFrequencyPct: 27.8,
+    bonusFrequencySpins: 35,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Rolos gémeos sincronizados que expandem para 3, 4 ou 5 rolos idênticos",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "243 formas de ganho; funcionalidade Twin Reel ativa sincronizações de 4+ rolos com elevada cadência.",
+  },
+  {
+    id: "fruit-shop",
+    name: "Fruit Shop",
+    provider: "NetEnt",
+    rtpDefault: 96.71,
+    rtpRangeNote: "RTP padrão NetEnt 96,71%",
+    volatility: "Baixa",
+    maxWinMultiplier: 2000,
+    hitFrequencyPct: 31.8,
+    bonusFrequencySpins: 56,
+    bonusKind: "Free Spins",
+    bonusDescription: "Free Spins instantâneas em qualquer combinação de frutas (Wild multiplica 2x)",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Excelente opção para rollover e banca curta: RTP 96,71%, baixa variância e Free Spins frequentes.",
+  },
+  {
+    id: "blood-suckers-2",
+    name: "Blood Suckers II",
+    provider: "NetEnt",
+    rtpDefault: 96.94,
+    rtpRangeNote: "RTP padrão NetEnt 96,94%",
+    volatility: "Baixa",
+    maxWinMultiplier: 1298,
+    hitFrequencyPct: 40.3,
+    bonusFrequencySpins: 49,
+    bonusKind: "Bonus Pick / Free Spins",
+    bonusDescription: "Hidden Treasure Bonus Pick + 10 Blood Rose Free Spins com multiplicador 3x",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Sequela da Blood Suckers com RTP 96,94%, acerto base 40,3% e entrada média ~1 em 49 spins.",
+  },
+  {
+    id: "40-burning-hot",
+    name: "40 Burning Hot",
+    provider: "Amusnet",
+    rtpDefault: 95.93,
+    rtpRangeNote: "RTP certificado Amusnet 95,93%",
+    volatility: "Baixa",
+    maxWinMultiplier: 3000,
+    hitFrequencyPct: 25.8,
+    bonusFrequencySpins: 84,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Trevos Wild expansivos + Jackpot Cards misterioso de 4 níveis",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "40 linhas clássicas da Amusnet muito populares em casinos portugueses.",
+  },
+  {
+    id: "100-super-hot",
+    name: "100 Super Hot",
+    provider: "Amusnet",
+    rtpDefault: 95.76,
+    rtpRangeNote: "RTP certificado Amusnet 95,76%",
+    volatility: "Baixa",
+    maxWinMultiplier: 1000,
+    hitFrequencyPct: 27.2,
+    bonusFrequencySpins: 86,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "100 linhas fixas de frutas + 7s Wild e Jackpot Cards aleatório",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Versão de 100 linhas da família Super Hot com ritmo suave.",
+  },
+  {
+    id: "20-super-hot",
+    name: "20 Super Hot",
+    provider: "Amusnet",
+    rtpDefault: 95.79,
+    rtpRangeNote: "RTP certificado Amusnet 95,79%",
+    volatility: "Baixa",
+    maxWinMultiplier: 1000,
+    hitFrequencyPct: 26.0,
+    bonusFrequencySpins: 80,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "20 linhas de frutas clássicas + Jackpot Cards misterioso de 4 naipes",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Uma das slots Amusnet mais jogadas na Betclic PT com aposta mínima acessível.",
+  },
 ];
 
 export function computeCumulativeBonusProbability(perSpinProbability: number, spins: number): number {
@@ -683,7 +2235,7 @@ export function spinsForTargetProbability(perSpinProbability: number, targetProb
 
 export function getSlotRtpProfiles(slot: SlotEntry): number[] {
   const base = Number(slot.rtpDefault.toFixed(2));
-  if (slot.provider === "Amusnet") {
+  if (slot.provider === "Amusnet" || slot.provider === "ELK Studios" || slot.provider === "Thunderkick") {
     return [base];
   }
   if (slot.provider === "Hacksaw Gaming") {
@@ -750,9 +2302,11 @@ export function computeSlotBonusMetrics(
     budgetEffectiveSpinsWithBase
   );
 
+  const spinsFor25Pct = spinsForTargetProbability(perSpinProbability, 0.25);
   const spinsFor50Pct = spinsForTargetProbability(perSpinProbability, 0.5);
   const spinsFor75Pct = spinsForTargetProbability(perSpinProbability, 0.75);
   const spinsFor90Pct = spinsForTargetProbability(perSpinProbability, 0.9);
+  const spinsFor95Pct = spinsForTargetProbability(perSpinProbability, 0.95);
 
   const cadence = Number.isFinite(options.spinCadenceSeconds) && (options.spinCadenceSeconds ?? 0) > 0
     ? Number(options.spinCadenceSeconds)
@@ -764,9 +2318,80 @@ export function computeSlotBonusMetrics(
   const liveCadenceSpins = Math.floor(elapsed / cadence);
   const liveElapsedBonusProbability = computeCumulativeBonusProbability(perSpinProbability, liveCadenceSpins);
 
+  const spinsIn60s = Math.max(1, Math.floor(60 / cadence));
+  const spinsIn5m = Math.max(1, Math.floor(300 / cadence));
+  const spinsIn15m = Math.max(1, Math.floor(900 / cadence));
+  const spinsPerHour = 3600 / cadence;
+  const rtpUsed = Number.isFinite(options.rtpOverride) ? Number(options.rtpOverride) : slot.rtpDefault;
+  const houseEdge = Math.max(0, 1 - rtpUsed / 100);
+
+  const next60sProbability = computeCumulativeBonusProbability(perSpinProbability, spinsIn60s);
+  const next5mProbability = computeCumulativeBonusProbability(perSpinProbability, spinsIn5m);
+  const next15mProbability = computeCumulativeBonusProbability(perSpinProbability, spinsIn15m);
+  const expectedBonusesPerHour = Number((spinsPerHour * perSpinProbability).toFixed(2));
+  const expectedHourlyLossEur = Number((spinsPerHour * effectiveSpinCost * houseEdge).toFixed(2));
+
   const sessionSpins = options.session?.spins ?? 0;
   const sessionBonuses = options.session?.bonuses ?? 0;
   const empiricalRate = sessionSpins > 0 ? sessionBonuses / sessionSpins : null;
+
+  // Beta-Binomial conjugate Bayesian posterior around certified prior
+  const priorAlpha = 2.0;
+  const priorBeta = Math.max(2.0, effectiveMeanSpins * priorAlpha - priorAlpha);
+  const posteriorPerSpinProbability =
+    sessionSpins > 0
+      ? Math.min(1, Math.max(0.0005, (priorAlpha + sessionBonuses) / (priorAlpha + priorBeta + sessionSpins)))
+      : perSpinProbability;
+
+  // 95% Wilson Score Confidence Interval (empirical-updated when >=10 real spins exist, else data-basis theoretical bound)
+  const z95 = 1.96;
+  const effectiveSampleN =
+    sessionSpins >= 10
+      ? priorAlpha + priorBeta + sessionSpins
+      : slot.dataBasis === "Matemática do fornecedor"
+        ? Math.max(120, effectiveMeanSpins * 6)
+        : Math.max(80, effectiveMeanSpins * 2.5);
+  const denom = 1 + (z95 * z95) / effectiveSampleN;
+  const ciCenter = (posteriorPerSpinProbability + (z95 * z95) / (2 * effectiveSampleN)) / denom;
+  const ciHalf =
+    (z95 *
+      Math.sqrt(
+        (posteriorPerSpinProbability * (1 - posteriorPerSpinProbability)) / effectiveSampleN +
+          (z95 * z95) / (4 * effectiveSampleN * effectiveSampleN)
+      )) /
+    denom;
+  const lowerPct = Number((Math.max(0, ciCenter - ciHalf) * 100).toFixed(2));
+  const upperPct = Number((Math.min(1, ciCenter + ciHalf) * 100).toFixed(2));
+  const marginPct = Number(((upperPct - lowerPct) / 2).toFixed(2));
+
+  // Statistical certainty score (0..100) reflecting data quality, volatility convergence, RTP confirmation, and real sample
+  const basisPts = slot.dataBasis === "Matemática do fornecedor" ? 36 : 23;
+  const volConvergencePts: Record<SlotVolatility, number> = {
+    Baixa: 28,
+    Média: 24,
+    "Média-Alta": 19,
+    Alta: 14,
+    Extrema: 9,
+  };
+  const rtpProfiles = getSlotRtpProfiles(slot);
+  const rtpConfirmed = Number.isFinite(options.rtpOverride);
+  const rtpCertaintyPts = rtpProfiles.length === 1 ? 18 : rtpConfirmed ? 18 : rtpProfiles[0] - rtpProfiles[rtpProfiles.length - 1] >= 3.5 ? 8 : 13;
+  const samplePts = Math.min(18, Math.round(sessionSpins * 0.35));
+  const certaintyScore = Math.min(
+    98,
+    Math.max(45, basisPts + (volConvergencePts[slot.volatility] ?? 15) + rtpCertaintyPts + samplePts)
+  );
+  const certaintyLabel: SlotProbabilityBreakdown["certaintyLabel"] =
+    certaintyScore >= 82
+      ? "Alta Certeza"
+      : certaintyScore >= 70
+        ? "Certeza Sólida"
+        : certaintyScore >= 58
+          ? "Certeza Moderada"
+          : "Alta Variância";
+  const certaintySummary = `${slot.dataBasis} · IC 95% [${lowerPct.toFixed(2).replace(".", ",")}%; ${upperPct
+    .toFixed(2)
+    .replace(".", ",")}%]${sessionSpins >= 10 ? ` · Bayes ${sessionSpins} sp reais` : rtpConfirmed ? " · RTP confirmado (i)" : ""}`;
 
   return {
     effectiveMeanSpins,
@@ -779,15 +2404,32 @@ export function computeSlotBonusMetrics(
     next25SpinsProbability: computeCumulativeBonusProbability(perSpinProbability, 25),
     next50SpinsProbability: computeCumulativeBonusProbability(perSpinProbability, 50),
     next100SpinsProbability: computeCumulativeBonusProbability(perSpinProbability, 100),
+    next200SpinsProbability: computeCumulativeBonusProbability(perSpinProbability, 200),
+    next60sProbability,
+    next5mProbability,
+    next15mProbability,
+    expectedBonusesPerHour,
+    expectedHourlyLossEur,
+    spinsFor25Pct,
     spinsFor50Pct,
     spinsFor75Pct,
     spinsFor90Pct,
+    spinsFor95Pct,
     recommendedBudget50Pct: Number((spinsFor50Pct * effectiveSpinCost).toFixed(2)),
     recommendedBudget75Pct: Number((spinsFor75Pct * effectiveSpinCost).toFixed(2)),
     liveCadenceSpins,
     liveElapsedBonusProbability,
     expectedSecondsToBonus: Math.round(effectiveMeanSpins * cadence),
     empiricalRate,
+    posteriorPerSpinProbability,
+    confidenceInterval95: {
+      lowerPct,
+      upperPct,
+      marginPct,
+    },
+    certaintyScore,
+    certaintyLabel,
+    certaintySummary,
   };
 }
 
@@ -808,15 +2450,23 @@ export function runSlotMonteCarlo(
   const budget = Number.isFinite(options.sessionBudget) && (options.sessionBudget ?? 0) > 0
     ? Number(options.sessionBudget)
     : 20;
+  const effectiveRtp = Number.isFinite(options.rtpOverride)
+    ? Number(options.rtpOverride)
+    : slot.rtpDefault;
   const spinCost = metrics.effectiveSpinCost;
   const pBonus = metrics.perSpinProbability;
   const pBaseHit = Math.min(0.65, Math.max(0.08, slot.hitFrequencyPct / 100));
-  const baseShare = estimateBaseGameRetentionShare(slot, options.rtpOverride);
-  const avgWinOnBaseHit = baseShare / pBaseHit; // in multiples of stake
+  const baseShare = estimateBaseGameRetentionShare(slot, effectiveRtp);
+  const bonusRtpShare = Math.max(0.04, effectiveRtp / 100 - baseShare);
+  const bonusMeanMult = Math.max(1.5, bonusRtpShare / Math.max(0.0005, pBonus));
+  // Conditional on !bonus (prob 1 - pBonus), hitting base occurs with pBaseHit
+  const avgWinOnBaseHit = baseShare / Math.max(0.01, (1 - pBonus) * pBaseHit);
 
   let sessionsWithBonus = 0;
   let totalSpinsAll = 0;
   let totalBonusesAll = 0;
+  let totalWageredAll = 0;
+  let totalReturnedAll = 0;
   const firstBonusSpins: number[] = [];
   const buckets = { fast: 0, medium: 0, long: 0, veryLongOrNone: 0 };
 
@@ -825,23 +2475,29 @@ export function runSlotMonteCarlo(
     let spins = 0;
     let bonuses = 0;
     let firstAt: number | null = null;
-    const maxSafetySpins = Math.max(2500, metrics.budgetEffectiveSpinsWithBase * 4);
+    const maxSafetySpins = Math.max(4000, metrics.budgetEffectiveSpinsWithBase * 6);
 
     while (bank >= spinCost - 1e-9 && spins < maxSafetySpins) {
       spins += 1;
       bank -= spinCost;
+      totalWageredAll += spinCost;
 
       if (rng() < pBonus) {
         bonuses += 1;
         if (firstAt === null) firstAt = spins;
-        // Stop counting after hitting bonus if we only need survival, or continue session with modest average bonus return (~55x)
-        const bonusPayoutFactor = 18 + rng() * 68;
-        bank += spinCost * bonusPayoutFactor;
+        // Exact mean-preserving skewed bonus payout distribution: E[0.25 + 0.75 * Exp(1)] = 1.0
+        const expTail = -Math.log(Math.max(1e-6, 1 - rng()));
+        const bonusPayoutFactor = bonusMeanMult * (0.25 + 0.75 * expTail);
+        const payout = spinCost * bonusPayoutFactor;
+        bank += payout;
+        totalReturnedAll += payout;
       } else if (rng() < pBaseHit) {
-        // Skewed small/medium base payout centered on avgWinOnBaseHit
+        // Exact mean-preserving skewed base payout: E[0.4 + 1.8 * u^2] = 0.4 + 1.8/3 = 1.0
         const u = rng();
-        const payoutMult = avgWinOnBaseHit * (0.35 + 1.3 * u * u * 1.4);
-        bank += spinCost * payoutMult;
+        const payoutMult = avgWinOnBaseHit * (0.4 + 1.8 * u * u);
+        const payout = spinCost * payoutMult;
+        bank += payout;
+        totalReturnedAll += payout;
       }
     }
 
@@ -868,6 +2524,8 @@ export function runSlotMonteCarlo(
     firstBonusSpins.length > 0
       ? firstBonusSpins[Math.min(firstBonusSpins.length - 1, Math.floor(firstBonusSpins.length * 0.9))]
       : null;
+  const simulatedRtpPct =
+    totalWageredAll > 0 ? Number(((totalReturnedAll / totalWageredAll) * 100).toFixed(2)) : 0;
 
   return {
     slotId: slot.id,
@@ -879,6 +2537,7 @@ export function runSlotMonteCarlo(
     medianSpinsToBonus,
     p90SpinsToBonus,
     avgBonusesPerSession: Number((totalBonusesAll / trials).toFixed(2)),
+    simulatedRtpPct,
     buckets,
   };
 }
@@ -898,22 +2557,27 @@ export function formatDurationCompact(totalSeconds: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 }
 
+export function sanitizeSlotFavorites(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return Array.from(
+    new Set(raw.filter((x): x is string => typeof x === "string" && x.trim().length > 0))
+  ).slice(0, 200);
+}
+
 export function loadSlotFavorites(storage: Storage): string[] {
   try {
     const raw = storage.getItem(SLOT_FAVORITES_STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed)
-      ? parsed.filter((x): x is string => typeof x === "string" && x.length > 0)
-      : [];
+    return sanitizeSlotFavorites(JSON.parse(raw) as unknown);
   } catch {
     return [];
   }
 }
 
-export function saveSlotFavorites(storage: Storage, ids: string[]): void {
+export function saveSlotFavorites(storage: Storage, ids: string[], updatedAt?: string): void {
   try {
-    storage.setItem(SLOT_FAVORITES_STORAGE_KEY, JSON.stringify(Array.from(new Set(ids))));
+    storage.setItem(SLOT_FAVORITES_STORAGE_KEY, JSON.stringify(sanitizeSlotFavorites(ids)));
+    storage.setItem(SLOT_FAVORITES_UPDATED_AT_KEY, updatedAt ?? new Date().toISOString());
   } catch {
     // ignore storage errors
   }
@@ -988,26 +2652,40 @@ export function mergeSlotSessions(
   return merged;
 }
 
+export function sanitizeSlotRtpOverrides(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof k !== "string" || !k.trim()) continue;
+    const n = Number(v);
+    if (Number.isFinite(n) && n >= 80 && n <= 99.5) {
+      out[k] = Number(n.toFixed(2));
+    }
+  }
+  return out;
+}
+
 export function loadSlotRtpOverrides(storage: Storage): Record<string, number> {
   try {
     const raw = storage.getItem(SLOT_RTP_OVERRIDES_STORAGE_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, number> = {};
-    for (const [k, v] of Object.entries(parsed)) {
-      const n = Number(v);
-      if (Number.isFinite(n) && n >= 80 && n <= 99.5) out[k] = n;
-    }
-    return out;
+    return sanitizeSlotRtpOverrides(JSON.parse(raw) as unknown);
   } catch {
     return {};
   }
 }
 
-export function saveSlotRtpOverrides(storage: Storage, overrides: Record<string, number>): void {
+export function saveSlotRtpOverrides(
+  storage: Storage,
+  overrides: Record<string, number>,
+  updatedAt?: string
+): void {
   try {
-    storage.setItem(SLOT_RTP_OVERRIDES_STORAGE_KEY, JSON.stringify(overrides));
+    storage.setItem(
+      SLOT_RTP_OVERRIDES_STORAGE_KEY,
+      JSON.stringify(sanitizeSlotRtpOverrides(overrides))
+    );
+    storage.setItem(SLOT_RTP_OVERRIDES_UPDATED_AT_KEY, updatedAt ?? new Date().toISOString());
   } catch {
     // ignore storage quota errors
   }
@@ -1277,4 +2955,438 @@ export function rankSlotsForCurrentMoment(
   }));
 }
 
+const BETCLIC_BET_PRESETS_EUR = [0.1, 0.2, 0.4, 0.6, 0.8, 1.0, 1.5, 2.0, 3.0, 5.0];
 
+export function computeSlotSessionRiskMetrics(
+  slot: SlotEntry,
+  options: {
+    anteBetActive?: boolean;
+    betPerSpin?: number;
+    sessionBudget?: number;
+    rtpOverride?: number;
+  } = {}
+): SlotSessionRiskMetrics {
+  const budget =
+    Number.isFinite(options.sessionBudget) && (options.sessionBudget ?? 0) > 0
+      ? Number(options.sessionBudget)
+      : 20;
+  const bet =
+    Number.isFinite(options.betPerSpin) && (options.betPerSpin ?? 0) > 0
+      ? Number(options.betPerSpin)
+      : 0.4;
+
+  const metrics = computeSlotBonusMetrics(slot, {
+    anteBetActive: options.anteBetActive,
+    betPerSpin: bet,
+    sessionBudget: budget,
+    rtpOverride: options.rtpOverride,
+  });
+
+  const useAnte = Boolean(options.anteBetActive && slot.anteBetSupported && slot.anteBetMultiplier);
+  const costFactor = useAnte ? (slot.anteBetCostFactor ?? 1.25) : 1;
+  const baseRetention = estimateBaseGameRetentionShare(slot, options.rtpOverride);
+
+  const probHitBonusBeforeBust = Number(
+    Math.min(1, Math.max(0, metrics.budgetBonusWithBaseProbability)).toFixed(4)
+  );
+  const riskOfRuinSessionPct = Number(
+    Math.min(1, Math.max(0, 1 - probHitBonusBeforeBust)).toFixed(4)
+  );
+  const riskOfRuin20SpinsPct =
+    metrics.budgetSpins <= 20 ? riskOfRuinSessionPct : 0;
+
+  let maxSafeBetPerSpinEur = 0.1;
+  const targetEffectiveSpins = 0.65 * metrics.spinsFor50Pct;
+  for (const preset of BETCLIC_BET_PRESETS_EUR) {
+    const spinCost = preset * costFactor;
+    const strictSpins = Math.floor(budget / spinCost);
+    const effectiveSpins = Math.max(
+      strictSpins,
+      Math.round(strictSpins / (1 - baseRetention))
+    );
+    if (effectiveSpins >= targetEffectiveSpins) {
+      maxSafeBetPerSpinEur = preset;
+    }
+  }
+
+  const stopLossRatio =
+    slot.volatility === "Extrema" || slot.volatility === "Alta" ? 0.55 : 0.65;
+  const takeProfitMult =
+    slot.volatility === "Extrema" ? 2.2 : slot.volatility === "Alta" ? 1.8 : 1.5;
+
+  const bankrollHealthLabel: SlotSessionRiskMetrics["bankrollHealthLabel"] =
+    probHitBonusBeforeBust >= 0.72
+      ? "Confortável"
+      : probHitBonusBeforeBust >= 0.5
+        ? "Moderado"
+        : probHitBonusBeforeBust >= 0.3
+          ? "Risco Elevado"
+          : "Subcapitalizado";
+
+  return {
+    slotId: slot.id,
+    sessionBudget: budget,
+    effectiveSpinCost: Number(metrics.effectiveSpinCost.toFixed(2)),
+    probHitBonusBeforeBust,
+    riskOfRuin20SpinsPct,
+    riskOfRuinSessionPct,
+    maxSafeBetPerSpinEur,
+    recommendedStopLossEur: Number(Math.max(1, Math.min(budget, budget * stopLossRatio)).toFixed(2)),
+    recommendedTakeProfitEur: Number((budget * takeProfitMult).toFixed(2)),
+    bankrollHealthLabel,
+  };
+}
+
+export function formatLisbonTimeClock(epochMs: number, includeSeconds = false): string {
+  const safeMs = Number.isFinite(epochMs) ? epochMs : Date.now();
+  return new Intl.DateTimeFormat("pt-PT", {
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(includeSeconds ? { second: "2-digit" } : {}),
+    hour12: false,
+    timeZone: "Europe/Lisbon",
+  }).format(new Date(safeMs));
+}
+
+function poissonQuantile(lambda: number, targetCdf: number): number {
+  if (!Number.isFinite(lambda) || lambda <= 0) return 0;
+  let pmf = Math.exp(-lambda);
+  let cdf = pmf;
+  if (cdf >= targetCdf) return 0;
+  for (let k = 1; k <= 250; k++) {
+    pmf = (pmf * lambda) / k;
+    cdf += pmf;
+    if (cdf >= targetCdf) return k;
+  }
+  return 250;
+}
+
+export function reclockSlotBonusForecast(
+  forecast: SlotBonusForecast,
+  nowMs: number
+): SlotBonusForecast {
+  const safeNow = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const medianEtaClock = formatLisbonTimeClock(safeNow + forecast.eta.medianEtaSeconds * 1000);
+  const meanEtaClock = formatLisbonTimeClock(safeNow + forecast.eta.meanEtaSeconds * 1000);
+  const likelyWindowEndClock = formatLisbonTimeClock(
+    safeNow + forecast.eta.likelyWindowEndSeconds * 1000
+  );
+  const p90EtaClock = formatLisbonTimeClock(safeNow + forecast.eta.p90EtaSeconds * 1000);
+  const bestWindowClockLabel =
+    medianEtaClock === likelyWindowEndClock
+      ? medianEtaClock
+      : `${medianEtaClock}–${likelyWindowEndClock}`;
+
+  return {
+    ...forecast,
+    eta: {
+      ...forecast.eta,
+      medianEtaClock,
+      meanEtaClock,
+      likelyWindowEndClock,
+      p90EtaClock,
+      bestWindowClockLabel,
+    },
+  };
+}
+
+export function computeSlotBonusForecast(
+  slot: SlotEntry,
+  options: {
+    anteBetActive?: boolean;
+    betPerSpin?: number;
+    sessionBudget?: number;
+    elapsedSeconds?: number;
+    spinCadenceSeconds?: number;
+    rtpOverride?: number;
+    session?: SlotSessionStats | null;
+    nowMs?: number;
+    metrics?: SlotProbabilityBreakdown;
+  } = {}
+): SlotBonusForecast {
+  const cadence =
+    Number.isFinite(options.spinCadenceSeconds) && (options.spinCadenceSeconds ?? 0) > 0
+      ? Number(options.spinCadenceSeconds)
+      : 3;
+  const effectiveRtp = Number.isFinite(options.rtpOverride)
+    ? Number(options.rtpOverride)
+    : slot.rtpDefault;
+  const nowMs = Number.isFinite(options.nowMs) ? Number(options.nowMs) : Date.now();
+
+  const metrics =
+    options.metrics ??
+    computeSlotBonusMetrics(slot, {
+      anteBetActive: options.anteBetActive,
+      betPerSpin: options.betPerSpin,
+      sessionBudget: options.sessionBudget,
+      elapsedSeconds: options.elapsedSeconds,
+      spinCadenceSeconds: cadence,
+      rtpOverride: effectiveRtp,
+      session: options.session,
+    });
+
+  const p = metrics.perSpinProbability;
+  const meanSpins = metrics.effectiveMeanSpins;
+
+  // ETA distribution from current moment under active cadence
+  const medianEtaSeconds = Math.max(Math.round(cadence), Math.round(metrics.spinsFor50Pct * cadence));
+  const meanEtaSeconds = Math.max(medianEtaSeconds, Math.round(meanSpins * cadence));
+  const likelyWindowEndSeconds = Math.max(
+    meanEtaSeconds,
+    Math.round(metrics.spinsFor75Pct * cadence)
+  );
+  const p90EtaSeconds = Math.max(
+    likelyWindowEndSeconds,
+    Math.round(metrics.spinsFor90Pct * cadence)
+  );
+
+  const medianEtaClock = formatLisbonTimeClock(nowMs + medianEtaSeconds * 1000);
+  const meanEtaClock = formatLisbonTimeClock(nowMs + meanEtaSeconds * 1000);
+  const likelyWindowEndClock = formatLisbonTimeClock(nowMs + likelyWindowEndSeconds * 1000);
+  const p90EtaClock = formatLisbonTimeClock(nowMs + p90EtaSeconds * 1000);
+  const bestWindowClockLabel =
+    medianEtaClock === likelyWindowEndClock
+      ? medianEtaClock
+      : `${medianEtaClock}–${likelyWindowEndClock}`;
+
+  const next10mProbability = computeCumulativeBonusProbability(p, Math.max(1, Math.floor(600 / cadence)));
+  const next30mProbability = computeCumulativeBonusProbability(p, Math.max(1, Math.floor(1800 / cadence)));
+
+  // Cycle situation tracking toward bonus
+  const hasRealSession = Boolean(options.session && options.session.spins > 0);
+  const trackedSpins = hasRealSession
+    ? Math.max(0, options.session!.spinsSinceLastBonus)
+    : metrics.liveCadenceSpins;
+  const cycleSource: SlotBonusForecast["cycle"]["cycleSource"] = hasRealSession
+    ? "sessão real"
+    : "ritmo ao segundo";
+  const cycleProgressPct = Math.max(0, Math.round((trackedSpins / Math.max(1, meanSpins)) * 100));
+  const cumulativeProbReached = computeCumulativeBonusProbability(p, trackedSpins);
+  const spinsRemainingTo50Pct = Math.max(0, metrics.spinsFor50Pct - trackedSpins);
+  const spinsRemainingToMean = Math.max(0, Math.round(meanSpins) - trackedSpins);
+  const spinsRemainingTo75Pct = Math.max(0, metrics.spinsFor75Pct - trackedSpins);
+  const spinsRemainingTo90Pct = Math.max(0, metrics.spinsFor90Pct - trackedSpins);
+  const secondsRemainingTo75Pct = Math.round(spinsRemainingTo75Pct * cadence);
+  const zScore =
+    hasRealSession && options.session!.spins >= 15
+      ? computeSessionZScore(options.session!.bonuses, options.session!.spins, p)
+      : null;
+
+  let statusLabel = "Fase Inicial (0%–25%)";
+  let statusTone: SlotCycleTone = "neutral";
+  if (zScore !== null && zScore >= 1.25) {
+    statusLabel = `Ritmo Quente (+${zScore.toFixed(1)}σ)`;
+    statusTone = "positive";
+  } else if (cycleProgressPct >= 90) {
+    statusLabel = "Seca Extrema (≥90%)";
+    statusTone = "warning";
+  } else if (cycleProgressPct >= 75) {
+    statusLabel = "Zona Crítica (75%–90%)";
+    statusTone = "warning";
+  } else if (cycleProgressPct >= 50) {
+    statusLabel = "Janela Ativa (50%–75%)";
+    statusTone = "positive";
+  } else if (cycleProgressPct >= 25) {
+    statusLabel = "Em Aproximação (25%–50%)";
+    statusTone = "info";
+  }
+
+  const wildGuaranteeNote =
+    slot.id === "book-of-99" ? " · 99 Wilds garante entrada" : "";
+  const statusDetail =
+    trackedSpins > 0
+      ? `${trackedSpins} sp (${cycleSource}) · ${
+          spinsRemainingToMean > 0
+            ? `Faltam ~${spinsRemainingToMean} sp p/ média`
+            : `Ultrapassou média em +${trackedSpins - Math.round(meanSpins)} sp`
+        } · RNG ${formatSlotProbabilityPct(p, 2)}/sp${wildGuaranteeNote}`
+      : `Início de ciclo (0 sp) · Média 1 em ${Math.round(meanSpins)} sp · Meta 75%: ${metrics.spinsFor75Pct} sp${wildGuaranteeNote}`;
+
+  // Poisson bonus quantity over active bankroll & hourly horizons + analytical payout pool
+  const lambda = Math.max(0, metrics.budgetEffectiveSpinsWithBase * p);
+  const expectedBonusesInBudget = Number(lambda.toFixed(2));
+  const expNegLambda = Math.exp(-lambda);
+  const probZeroBonuses = Number(Math.min(1, Math.max(0, expNegLambda)).toFixed(4));
+  const probAtLeast1Bonus = Number(Math.min(1, Math.max(0, 1 - expNegLambda)).toFixed(4));
+  const probAtLeast2Bonuses = Number(
+    Math.min(1, Math.max(0, 1 - expNegLambda * (1 + lambda))).toFixed(4)
+  );
+  const probAtLeast3Bonuses = Number(
+    Math.min(1, Math.max(0, 1 - expNegLambda * (1 + lambda + (lambda * lambda) / 2))).toFixed(4)
+  );
+
+  const likelyBonusesMin = poissonQuantile(lambda, 0.15);
+  const likelyBonusesMax = Math.max(likelyBonusesMin, poissonQuantile(lambda, 0.85));
+  const likelyBonusesRangeLabel =
+    likelyBonusesMin === likelyBonusesMax
+      ? likelyBonusesMin === 0 && lambda >= 0.35
+        ? "0–1"
+        : `${likelyBonusesMin}`
+      : `${likelyBonusesMin}–${likelyBonusesMax}`;
+
+  const expectedBonusesIn1Hour = Number(metrics.expectedBonusesPerHour.toFixed(2));
+  const expectedBonusesIn2Hours = Number((metrics.expectedBonusesPerHour * 2).toFixed(2));
+
+  const baseShare = estimateBaseGameRetentionShare(slot, effectiveRtp);
+  const bonusRtpShare = Math.max(0.04, effectiveRtp / 100 - baseShare);
+  const estimatedBonusAvgMult = Math.round(
+    Math.min(400, Math.max(2, bonusRtpShare / Math.max(0.0005, p)))
+  );
+  const estimatedBonusTotalEur = Number(
+    (expectedBonusesInBudget * estimatedBonusAvgMult * metrics.effectiveSpinCost).toFixed(2)
+  );
+
+  const quantitySummary = `${expectedBonusesInBudget.toFixed(1).replace(".", ",")} bónus méd. na banca (faixa ${likelyBonusesRangeLabel}) · ~${estimatedBonusAvgMult}x/bónus (${expectedBonusesIn1Hour.toFixed(1).replace(".", ",")}/h)`;
+
+  return {
+    slotId: slot.id,
+    eta: {
+      medianEtaSeconds,
+      meanEtaSeconds,
+      likelyWindowEndSeconds,
+      p90EtaSeconds,
+      medianEtaClock,
+      meanEtaClock,
+      likelyWindowEndClock,
+      p90EtaClock,
+      bestWindowClockLabel,
+      next10mProbability,
+      next30mProbability,
+    },
+    cycle: {
+      trackedSpins,
+      cycleSource,
+      cycleProgressPct,
+      cumulativeProbReached,
+      spinsRemainingTo50Pct,
+      spinsRemainingToMean,
+      spinsRemainingTo75Pct,
+      spinsRemainingTo90Pct,
+      secondsRemainingTo75Pct,
+      zScore,
+      statusLabel,
+      statusTone,
+      statusDetail,
+    },
+    quantity: {
+      expectedBonusesInBudget,
+      likelyBonusesMin,
+      likelyBonusesMax,
+      likelyBonusesRangeLabel,
+      probZeroBonuses,
+      probAtLeast1Bonus,
+      probAtLeast2Bonuses,
+      probAtLeast3Bonuses,
+      expectedBonusesIn1Hour,
+      expectedBonusesIn2Hours,
+      estimatedBonusAvgMult,
+      estimatedBonusTotalEur,
+      quantitySummary,
+    },
+  };
+}
+
+export function computeSlotFidelityAudit(
+  slot: SlotEntry,
+  options: {
+    anteBetActive?: boolean;
+    betPerSpin?: number;
+    spinCadenceSeconds?: number;
+    rtpOverride?: number;
+    session?: SlotSessionStats | null;
+    metrics?: SlotProbabilityBreakdown;
+  } = {}
+): SlotFidelityAudit {
+  const cadence =
+    Number.isFinite(options.spinCadenceSeconds) && (options.spinCadenceSeconds ?? 0) > 0
+      ? Number(options.spinCadenceSeconds)
+      : 3;
+  const rtpProfiles = getSlotRtpProfiles(slot);
+  const isSingleRtpStudio = rtpProfiles.length === 1;
+  const rtpConfirmed = Number.isFinite(options.rtpOverride);
+  const effectiveRtp = rtpConfirmed ? Number(options.rtpOverride) : slot.rtpDefault;
+  const minPossibleRtp = rtpProfiles[rtpProfiles.length - 1] ?? slot.rtpDefault;
+  const maxPossibleRtp = rtpProfiles[0] ?? slot.rtpDefault;
+
+  const metrics =
+    options.metrics ??
+    computeSlotBonusMetrics(slot, {
+      anteBetActive: options.anteBetActive,
+      betPerSpin: options.betPerSpin,
+      spinCadenceSeconds: cadence,
+      rtpOverride: rtpConfirmed ? effectiveRtp : undefined,
+      session: options.session,
+    });
+
+  const empiricalSpins = options.session?.spins ?? 0;
+  const lowerProb = Math.max(0.0005, metrics.confidenceInterval95.lowerPct / 100);
+  const upperProb = Math.min(1, Math.max(lowerProb, metrics.confidenceInterval95.upperPct / 100));
+  const meanSpinsConfidenceLow = Math.max(1, Math.round(1 / upperProb));
+  const meanSpinsConfidenceHigh = Math.max(meanSpinsConfidenceLow, Math.round(1 / lowerProb));
+
+  const baseFreqUncertainty = slot.dataBasis === "Matemática do fornecedor" ? 6 : 18;
+  const sampleReduction = Math.min(8, Math.round(empiricalSpins / 40));
+  const frequencyUncertaintyPct = Math.max(3, baseFreqUncertainty - sampleReduction);
+
+  const sourcePts = slot.dataBasis === "Matemática do fornecedor" ? 50 : 32;
+  const rtpPts = isSingleRtpStudio || rtpConfirmed ? 32 : maxPossibleRtp - minPossibleRtp >= 3.5 ? 12 : 20;
+  const empPts = Math.min(18, Math.round((empiricalSpins / 120) * 18));
+  const fidelityScore = Math.min(100, Math.max(44, sourcePts + rtpPts + empPts));
+
+  const fidelityTier: SlotFidelityAudit["fidelityTier"] =
+    slot.dataBasis === "Matemática do fornecedor" && (isSingleRtpStudio || rtpConfirmed)
+      ? "Máxima (Oficial + RTP Confirmado)"
+      : slot.dataBasis === "Matemática do fornecedor"
+        ? "Alta (Dados Oficiais)"
+        : isSingleRtpStudio || rtpConfirmed
+          ? "Sólida (Trackers + RTP Confirmado)"
+          : "Moderada (Estimativa & RTP Variável)";
+
+  const rtpStatusLabel = isSingleRtpStudio
+    ? "RTP fixo (perfil único)"
+    : rtpConfirmed
+      ? "Confirmado no menu (i)"
+      : "Por confirmar no (i) na Betclic";
+
+  const worstCaseRtp = isSingleRtpStudio || rtpConfirmed ? effectiveRtp : minPossibleRtp;
+  const spinsPerHour = 3600 / cadence;
+  const worstCaseHourlyLossEur = Number(
+    (spinsPerHour * metrics.effectiveSpinCost * Math.max(0, 1 - worstCaseRtp / 100)).toFixed(2)
+  );
+
+  const empiricalSampleLabel =
+    empiricalSpins >= 100
+      ? `Calibração sólida (${empiricalSpins} sp reais)`
+      : empiricalSpins >= 15
+        ? `Bayes ativo (${empiricalSpins} sp reais)`
+        : empiricalSpins > 0
+          ? `Amostra curta (${empiricalSpins}/15 sp)`
+          : "Sem amostra real registada";
+
+  const truthStatement =
+    slot.dataBasis === "Matemática do fornecedor" && (isSingleRtpStudio || rtpConfirmed)
+      ? `Dados oficiais do estúdio e RTP confirmado (${effectiveRtp.toFixed(2).replace(".", ",")}%). Incerteza restante deve-se exclusivamente à aleatoriedade RNG certificada SRIJ.`
+      : slot.dataBasis === "Matemática do fornecedor"
+        ? `Frequência oficial do estúdio (±${frequencyUncertaintyPct}%), mas a Betclic pode usar RTP entre ${minPossibleRtp.toFixed(2).replace(".", ",")}% e ${maxPossibleRtp.toFixed(2).replace(".", ",")}%. Confirma no ícone (i) da slot.`
+        : `Frequência estimada por trackers (±${frequencyUncertaintyPct}% → 1 em ${meanSpinsConfidenceLow}–${meanSpinsConfidenceHigh} sp)${!isSingleRtpStudio && !rtpConfirmed ? ` e RTP variável (${minPossibleRtp.toFixed(2).replace(".", ",")}–${maxPossibleRtp.toFixed(2).replace(".", ",")}%)` : ""}. Regista spins reais para afinar Bayes.`;
+
+  return {
+    slotId: slot.id,
+    fidelityScore,
+    fidelityTier,
+    dataSourceLabel: slot.dataBasis,
+    frequencyUncertaintyPct,
+    meanSpinsConfidenceLow,
+    meanSpinsConfidenceHigh,
+    rtpConfirmed,
+    isSingleRtpStudio,
+    rtpStatusLabel,
+    minPossibleRtp,
+    maxPossibleRtp,
+    effectiveRtp,
+    worstCaseHourlyLossEur,
+    empiricalSpins,
+    empiricalSampleLabel,
+    truthStatement,
+  };
+}

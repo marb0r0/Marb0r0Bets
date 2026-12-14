@@ -9,7 +9,7 @@ import {
   evaluateMultiSportPrecisionShield,
   pythagoreanExponentForSport,
 } from "./multi-sport-agents.ts";
-import { evaluateMultiSportEvent } from "./multi-sport.ts";
+import { evaluateMultiSportEvent, type MultiSportAgentVote } from "./multi-sport.ts";
 import { applySportQualityGate } from "./multi-sport-gates.ts";
 import { computeMultiSportConfidenceBuckets } from "./multi-sport-calibration.ts";
 import { createMultiSportForecastSnapshot } from "./multi-sport-ledger.ts";
@@ -75,12 +75,17 @@ test("closed-loop computeMultiSportAgentWeights reinforces winning agents and pe
         detail: "Agendado",
         home: "Team H",
         away: "Team A",
+        homeScore: null,
+        awayScore: null,
         odds: {
           provider: "DraftKings",
           homeOdds: 1.72,
           awayOdds: 2.38,
+          details: null,
+          overUnder: null,
           fairHome: 0.58,
           fairAway: 0.42,
+          overround: 1.00,
         },
       },
       modelVersion: "ms-v3",
@@ -175,9 +180,11 @@ test("analyzes ESPN boxscore telemetry and populates 70-agent fullCouncil with G
     detail: "Agendado",
     home: "Carlos Alcaraz",
     away: "Jannik Sinner",
+    homeScore: null,
+    awayScore: null,
     homeRecord: "42-6",
     awayRecord: "38-9",
-    odds: { provider: "DraftKings", homeOdds: 1.68, awayOdds: 2.28, fairHome: 0.57, fairAway: 0.43 },
+    odds: { provider: "DraftKings", homeOdds: 1.68, awayOdds: 2.28, details: null, overUnder: null, fairHome: 0.57, fairAway: 0.43, overround: 1.03 },
   });
   assert.ok(gsAnalysis);
   assert.equal(gsAnalysis.agentCouncil?.length, 6);
@@ -214,9 +221,11 @@ test("unlocks validated recommendation only when validationReport.eligible is tr
       detail: "Agendado",
       home: "Boston Celtics",
       away: "Miami Heat",
+      homeScore: null,
+      awayScore: null,
       homeRecord: "18-3",
       awayRecord: "9-11",
-      odds: { provider: "DraftKings", homeOdds: 1.65, awayOdds: 2.35, overUnder: 221.5, details: "BOS -4.5", fairHome: 0.585, fairAway: 0.415 },
+      odds: { provider: "DraftKings", homeOdds: 1.65, awayOdds: 2.35, overUnder: 221.5, details: "BOS -4.5", fairHome: 0.585, fairAway: 0.415, overround: 1.03 },
     },
     {
       validationReport: {
@@ -250,15 +259,18 @@ test("multi-sport agents avoid home underdog bias, audit-agent double counting, 
     detail: "Agendado",
     home: "Detroit Pistons",
     away: "Boston Celtics",
+    homeScore: null,
+    awayScore: null,
     homeRecord: "5-16",
     awayRecord: "18-3",
-    odds: { provider: "DraftKings", homeOdds: 3.1, awayOdds: 1.38 },
+    odds: { provider: "DraftKings", homeOdds: 3.1, awayOdds: 1.38, details: null, overUnder: null, fairHome: 0.31, fairAway: 0.69, overround: 1.05 },
   });
-  assert.ok(roadFav?.specializedCouncil);
+  const specializedCouncil = roadFav?.specializedCouncil;
+  if (!specializedCouncil) throw new Error("Expected specializedCouncil");
   for (const id of ["ms-home-court", "ms-sample-reliability", "ms-vig-audit"]) {
-    const v = roadFav.specializedCouncil.find((a) => a.id === id);
-    assert.ok(v, `missing ${id}`);
-    assert.equal(v.vote, "neutro", `${id} must vote neutro on road favorite / audit`);
+    const voteEntry: MultiSportAgentVote | undefined = specializedCouncil.find((a) => a.id === id);
+    if (!voteEntry) throw new Error(`missing ${id}`);
+    assert.equal(voteEntry.vote, "neutro", `${id} must vote neutro on road favorite / audit`);
   }
 
   // 2) Live blowout (-24 pts in Q4) where trailing home wins Q4 32-24 in garbage time

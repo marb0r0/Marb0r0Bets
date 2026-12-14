@@ -7,14 +7,15 @@ import {
   runLiveMatchAgents,
   runMatchAgents,
 } from "./agent-engine.ts";
-import { computeMarketConsensus } from "./football.ts";
+import type { MatchAgentContext } from "./agent-engine.ts";
+import { computeMarketConsensus, type MatchView } from "./football.ts";
 import { decorrelateAgentVotes } from "./evolution-agents.ts";
 import { superviseForecast } from "./supervisor.ts";
 import { emptyAgentLearningState } from "./agent-learning.ts";
 import { buildHistoricalTelemetryForecast } from "./historical-team-stats.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
-const base={id:"1",league:"Liga",leagueId:"por.1",home:"Casa",away:"Fora",kickoff:"2099-01-01T18:00:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,formHome:"WWWDW",formAway:"WDDWL",model:{home:.8,draw:.1,away:.1,over25:.6,btts:.4},modelRaw:{home:.8,draw:.1,away:.1},markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.2,group:"Dupla hipótese"}],homeXg:2,awayXg:.5,odds:{home:1.5,draw:5,away:7},book:"Book",modelSource:"historical-strength",historicalMatches:30,historicalHomeMatches:15,historicalAwayMatches:15};
-const withMarketConsensus=(match:any)=>({...match,consensus:computeMarketConsensus(match)});
+const base: MatchView = {id:"1",league:"Liga",leagueId:"por.1",home:"Casa",away:"Fora",kickoff:"2099-01-01T18:00:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,formHome:"WWWDW",formAway:"WDDWL",model:{home:.8,draw:.1,away:.1,over25:.6,btts:.4},modelRaw:{home:.8,draw:.1,away:.1},markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.2,group:"Dupla hipótese"}],homeXg:2,awayXg:.5,odds:{home:1.5,draw:5,away:7},book:"Book",modelSource:"historical-strength",historicalMatches:30,historicalHomeMatches:15,historicalAwayMatches:15};
+const withMarketConsensus=(match: MatchView): MatchView =>({...match,consensus:computeMarketConsensus(match)});
 test("form-only forecasts never receive moderate confidence",()=>{const report=runMatchAgents(withMarketConsensus({...base,modelSource:"recent-form",historicalMatches:0}));assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"baixa");assert.ok(report.dataQuality.some(reason=>reason.includes("Confiança limitada")));});
 test("20 historical matches are not enough for moderate confidence",()=>{const report=runMatchAgents(withMarketConsensus({...base,historicalMatches:20}));assert.equal(report.confidence,"baixa");});
 test("moderate confidence requires at least 30 historical matches, usable odds and coherent markets",()=>{const report=runMatchAgents(withMarketConsensus(base));assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"moderada");});
@@ -88,7 +89,7 @@ test("only evidence-backed value can create a bet; consensus alone remains obser
     odds:{home:1.65,draw:4.1,away:5.5},
     markets:[{name:"1",probability:0.60,group:"Resultado"},{name:"X2",probability:0.40,group:"Dupla hipótese"}],
     consensus:{
-      home:0.59,draw:0.22,away:0.19,topOutcome:"1",topSelection:"Casa",topProbability:0.59,
+      home:0.59,draw:0.22,away:0.19,fairMarket:{home:0.59,draw:0.22,away:0.19},overround:1.03,topOutcome:"1",topSelection:"Casa",topProbability:0.59,
       marketAgreement:0.96,modelWeight:0.5,sameFavorite:true,highConfluence:true,
     },
   });
@@ -200,8 +201,8 @@ test("clamps line-steam confidence into [0,1], gates degraded league×market, an
   const degradedReport=runMatchAgents(valueMatch,bigSteamCtx,{
     observations:40,brier:0.26,logLoss:0.72,degradedMarkets:["Liga (1)"]
   });
-  assert.equal(degradedReport.trustDiagnostics.targetMarketDegraded,true);
-  assert.equal(degradedReport.trustDiagnostics.calibrationHealth,"degradada");
+  assert.equal(degradedReport.trustDiagnostics?.targetMarketDegraded,true);
+  assert.equal(degradedReport.trustDiagnostics?.calibrationHealth,"degradada");
   assert.equal(degradedReport.kellyFraction,0);
   assert.notEqual(degradedReport.recommendation.action,"apostar");
 });

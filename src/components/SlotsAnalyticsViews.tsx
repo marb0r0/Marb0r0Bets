@@ -13,10 +13,14 @@ import {
   buildSlotSessionsCsv,
   computeRolloverAnalysis,
   computeSessionZScore,
+  computeSlotBonusForecast,
   computeSlotBonusMetrics,
+  computeSlotFidelityAudit,
+  computeSlotSessionRiskMetrics,
   formatDurationCompact,
   formatSlotProbabilityPct,
   getSlotRtpProfiles,
+  reclockSlotBonusForecast,
   runSlotMonteCarlo,
   type SlotEntry,
   type SlotMonteCarloResult,
@@ -99,6 +103,51 @@ export function SlotsVarianceMapAndSimulator({
     () => rankedSlots.find((r) => r.slot.id === selectedSlot.id) ?? null,
     [rankedSlots, selectedSlot.id]
   );
+  const selectedRisk = useMemo(
+    () =>
+      computeSlotSessionRiskMetrics(selectedSlot, {
+        anteBetActive,
+        betPerSpin,
+        sessionBudget,
+        rtpOverride: selectedEffectiveRtp,
+      }),
+    [selectedSlot, anteBetActive, betPerSpin, sessionBudget, selectedEffectiveRtp]
+  );
+
+  const selectedForecast = useMemo(
+    () =>
+      computeSlotBonusForecast(selectedSlot, {
+        anteBetActive,
+        betPerSpin,
+        sessionBudget,
+        elapsedSeconds,
+        spinCadenceSeconds,
+        rtpOverride: selectedEffectiveRtp,
+        metrics: selectedMetrics,
+      }),
+    [
+      selectedSlot,
+      anteBetActive,
+      betPerSpin,
+      sessionBudget,
+      elapsedSeconds,
+      spinCadenceSeconds,
+      selectedEffectiveRtp,
+      selectedMetrics,
+    ]
+  );
+
+  const selectedFidelity = useMemo(
+    () =>
+      computeSlotFidelityAudit(selectedSlot, {
+        anteBetActive,
+        betPerSpin,
+        spinCadenceSeconds,
+        rtpOverride: rtpOverrides[selectedSlot.id],
+        metrics: selectedMetrics,
+      }),
+    [selectedSlot, anteBetActive, betPerSpin, spinCadenceSeconds, rtpOverrides, selectedMetrics]
+  );
 
   // Reset local RNG demo counters when switching slot
   useEffect(() => {
@@ -143,6 +192,21 @@ export function SlotsVarianceMapAndSimulator({
     const pBonus = selectedMetrics.perSpinProbability;
     const pBase = Math.min(0.65, Math.max(0.08, selectedSlot.hitFrequencyPct / 100));
     const cost = selectedMetrics.effectiveSpinCost;
+    const rtpFraction = Math.min(0.992, Math.max(0.85, selectedEffectiveRtp / 100));
+    const bonusShareRatio =
+      selectedSlot.volatility === "Extrema"
+        ? 0.48
+        : selectedSlot.volatility === "Alta"
+          ? 0.42
+          : selectedSlot.volatility === "Média-Alta"
+            ? 0.36
+            : selectedSlot.volatility === "Média"
+              ? 0.31
+              : 0.27;
+    const bonusRtpShare = rtpFraction * bonusShareRatio;
+    const baseRtpShare = rtpFraction - bonusRtpShare;
+    const bonusMeanMult = Math.max(1.5, bonusRtpShare / Math.max(0.0005, pBonus));
+    const avgWinOnBaseHit = baseRtpShare / Math.max(0.01, (1 - pBonus) * pBase);
 
     for (let i = 0; i < count; i++) {
       addedSpins += 1;
@@ -151,7 +215,8 @@ export function SlotsVarianceMapAndSimulator({
       if (roll < pBonus) {
         hitBonus = true;
         addedBonuses += 1;
-        const bonusMult = Number((22 + Math.random() * 88).toFixed(1));
+        const u = Math.min(0.999999, Math.random());
+        const bonusMult = Number((bonusMeanMult * (0.25 + 0.75 * -Math.log(1 - u))).toFixed(1));
         addedReturn += cost * bonusMult;
         lastOutcome = {
           spinNumber: rngSpins + addedSpins,
@@ -161,7 +226,8 @@ export function SlotsVarianceMapAndSimulator({
         };
         break;
       } else if (Math.random() < pBase) {
-        const baseMult = Number((0.4 + Math.random() * 2.2).toFixed(2));
+        const u = Math.random();
+        const baseMult = Number((avgWinOnBaseHit * (0.4 + 1.8 * u * u)).toFixed(2));
         addedReturn += cost * baseMult;
         lastOutcome = {
           spinNumber: rngSpins + addedSpins,
@@ -252,6 +318,7 @@ export function SlotsVarianceMapAndSimulator({
             <div className="slots-map-readout mono-num">
               <strong>{activeMapPoint.slot.name}</strong>
               <span>
+                {activeMapPoint.slot.seasonalTag === "Natal" ? "Especial Natal · " : ""}
                 {activeMapPoint.probPct.toFixed(2).replace(".", ",")}% / spin · RTP{" "}
                 {activeMapPoint.effectiveRtp.toFixed(2).replace(".", ",")}% · Vol.{" "}
                 {activeMapPoint.slot.volatility}
@@ -417,18 +484,121 @@ export function SlotsVarianceMapAndSimulator({
           </div>
           <div className="slot-rtp-profile-box">
             <label htmlFor="betclic-rtp-profile">Perfil RTP na Betclic (menu i)</label>
-            <select
-              id="betclic-rtp-profile"
-              value={selectedEffectiveRtp.toFixed(2)}
-              onChange={(e) => onSetRtpOverride(selectedSlot.id, Number(e.target.value))}
+            <div className="slot-rtp-profile-controls">
+              <select
+                id="betclic-rtp-profile"
+                value={selectedEffectiveRtp.toFixed(2)}
+                onChange={(e) => onSetRtpOverride(selectedSlot.id, Number(e.target.value))}
+              >
+                {rtpProfiles.map((prof) => (
+                  <option key={prof} value={prof.toFixed(2)}>
+                    {prof.toFixed(2).replace(".", ",")}%
+                    {Math.abs(prof - selectedSlot.rtpDefault) < 0.01 ? " (Máximo)" : " (Reduzido)"}
+                  </option>
+                ))}
+              </select>
+              {rtpProfiles.length > 1 &&
+                (rtpOverrides[selectedSlot.id] === undefined ? (
+                  <button
+                    type="button"
+                    className="slot-confirm-rtp-btn mono-num"
+                    onClick={() => onSetRtpOverride(selectedSlot.id, selectedEffectiveRtp)}
+                  >
+                    Confirmar (i)
+                  </button>
+                ) : (
+                  <span className="slot-rtp-confirmed-mark mono-num">(i) ✓</span>
+                ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="slot-detail-strip">
+          <div>
+            <small>Prob. próximos 60s / 5m / 15m</small>
+            <strong className="mono-num text-positive">
+              {formatSlotProbabilityPct(selectedMetrics.next60sProbability, 2)} ·{" "}
+              {formatSlotProbabilityPct(selectedMetrics.next5mProbability, 1)}
+            </strong>
+            <span>
+              15m: {formatSlotProbabilityPct(selectedMetrics.next15mProbability, 1)} ({spinCadenceSeconds}s/sp)
+            </span>
+          </div>
+          <div>
+            <small>Certeza Estatística (IC 95%)</small>
+            <strong className="mono-num text-positive">
+              {selectedMetrics.certaintyScore}% · {selectedMetrics.certaintyLabel}
+            </strong>
+            <span className="mono-num">
+              [{selectedMetrics.confidenceInterval95.lowerPct.toFixed(2).replace(".", ",")}%;{" "}
+              {selectedMetrics.confidenceInterval95.upperPct.toFixed(2).replace(".", ",")}%] · Bayes{" "}
+              {formatSlotProbabilityPct(selectedMetrics.posteriorPerSpinProbability, 2)}
+            </span>
+          </div>
+          <div>
+            <small>Limiares de entrada (25%→95%)</small>
+            <strong className="mono-num">
+              {selectedMetrics.spinsFor50Pct} / {selectedMetrics.spinsFor75Pct} / {selectedMetrics.spinsFor95Pct} sp
+            </strong>
+            <span className="mono-num">
+              25%: {selectedMetrics.spinsFor25Pct} sp · 90%: {selectedMetrics.spinsFor90Pct} sp · Média{" "}
+              {formatDurationCompact(selectedMetrics.expectedSecondsToBonus)}
+            </span>
+          </div>
+          <div>
+            <small>Ritmo &amp; Custo teórico / hora</small>
+            <strong className="mono-num">
+              {selectedMetrics.expectedBonusesPerHour.toFixed(2).replace(".", ",")} bónus/h · -€{selectedMetrics.expectedHourlyLossEur.toFixed(2)}
+            </strong>
+            <span>Margem {(100 - selectedEffectiveRtp).toFixed(2).replace(".", ",")}% (€{selectedMetrics.effectiveSpinCost.toFixed(2)}/sp)</span>
+          </div>
+          <div>
+            <small>Hora mais provável (Lisboa)</small>
+            <strong className="mono-num text-positive">
+              {selectedForecast.eta.bestWindowClockLabel}
+            </strong>
+            <span className="mono-num">
+              Média {selectedForecast.eta.meanEtaClock} · Teto P90 {selectedForecast.eta.p90EtaClock}
+            </span>
+          </div>
+          <div>
+            <small>Situação até ao bónus</small>
+            <strong
+              className={
+                selectedForecast.cycle.statusTone === "positive"
+                  ? "text-positive"
+                  : selectedForecast.cycle.statusTone === "warning"
+                    ? "text-warning"
+                    : selectedForecast.cycle.statusTone === "info"
+                      ? "text-info"
+                      : ""
+              }
             >
-              {rtpProfiles.map((prof) => (
-                <option key={prof} value={prof.toFixed(2)}>
-                  {prof.toFixed(2).replace(".", ",")}%
-                  {Math.abs(prof - selectedSlot.rtpDefault) < 0.01 ? " (Máximo)" : " (Reduzido)"}
-                </option>
-              ))}
-            </select>
+              {selectedForecast.cycle.statusLabel}
+            </strong>
+            <span className="mono-num">
+              {selectedForecast.cycle.trackedSpins} sp ({selectedForecast.cycle.cycleProgressPct}%) · Faltam ~{selectedForecast.cycle.spinsRemainingToMean} sp
+            </span>
+          </div>
+          <div>
+            <small>Qtd. bónus prevista (€{sessionBudget})</small>
+            <strong className="mono-num">
+              {selectedForecast.quantity.expectedBonusesInBudget.toFixed(1).replace(".", ",")} bónus (fx {selectedForecast.quantity.likelyBonusesRangeLabel})
+            </strong>
+            <span className="mono-num">
+              P(≥2): {formatSlotProbabilityPct(selectedForecast.quantity.probAtLeast2Bonuses, 0)} · Méd. ~{selectedForecast.quantity.estimatedBonusAvgMult}x
+            </span>
+          </div>
+          <div>
+            <small>Fidedignidade dos Dados</small>
+            <strong className="mono-num text-positive">
+              {selectedFidelity.fidelityScore}% · {selectedFidelity.fidelityTier}
+            </strong>
+            <span className="mono-num">
+              {selectedFidelity.dataSourceLabel} (±{selectedFidelity.frequencyUncertaintyPct}% → 1 em{" "}
+              {selectedFidelity.meanSpinsConfidenceLow}–{selectedFidelity.meanSpinsConfidenceHigh} sp) ·{" "}
+              {selectedFidelity.rtpStatusLabel} (pior caso -€{selectedFidelity.worstCaseHourlyLossEur.toFixed(2)}/h)
+            </span>
           </div>
         </div>
 
@@ -541,8 +711,9 @@ export function SlotsVarianceMapAndSimulator({
             <div className="subpanel-head">
               <div>
                 <h3>Simulação Monte Carlo · 2.000 Sessões com €{sessionBudget}</h3>
-                <p>
-                  Perfil aplicado: RTP {selectedEffectiveRtp.toFixed(2).replace(".", ",")}% · Probabilidade{" "}
+                <p className="mono-num">
+                  RTP Simulado {monteCarlo.simulatedRtpPct.toFixed(2).replace(".", ",")}% vs Alvo{" "}
+                  {selectedEffectiveRtp.toFixed(2).replace(".", ",")}% · Probabilidade{" "}
                   {formatSlotProbabilityPct(selectedMetrics.perSpinProbability, 2)}/spin · Tempo médio{" "}
                   {formatDurationCompact(selectedMetrics.expectedSecondsToBonus)}.
                 </p>
@@ -592,6 +763,17 @@ export function SlotsVarianceMapAndSimulator({
                   {monteCarlo.p90SpinsToBonus !== null
                     ? `${monteCarlo.p90SpinsToBonus} spins`
                     : "—"}
+                </strong>
+              </div>
+              <div>
+                <small>Risco de ruína ({selectedRisk.bankrollHealthLabel})</small>
+                <strong
+                  className={`mono-num ${
+                    selectedRisk.riskOfRuinSessionPct >= 0.55 ? "text-danger" : "text-warning"
+                  }`}
+                >
+                  {formatSlotProbabilityPct(selectedRisk.riskOfRuinSessionPct, 1)} · segura €
+                  {selectedRisk.maxSafeBetPerSpinEur.toFixed(2).replace(".", ",")}/sp
                 </strong>
               </div>
             </div>
@@ -918,6 +1100,8 @@ export function SlotsAgentCouncilView({
   spinCadenceSeconds,
   sessionBudget,
   betPerSpin,
+  anteBetActive = false,
+  rtpOverrides = {},
   onSelectSlot,
 }: {
   council: SlotAgentCouncilResult;
@@ -926,6 +1110,8 @@ export function SlotsAgentCouncilView({
   spinCadenceSeconds: number;
   sessionBudget: number;
   betPerSpin: number;
+  anteBetActive?: boolean;
+  rtpOverrides?: Record<string, number>;
   onSelectSlot: (slotId: string) => void;
 }) {
   const [familyFilter, setFamilyFilter] = useState<"Todas" | SlotAgentFamily>("Todas");
@@ -946,10 +1132,28 @@ export function SlotsAgentCouncilView({
   }, [council.votes, familyFilter, onlyActive, agentQuery]);
 
   const top = council.topPick;
+  const liveTopForecast = useMemo(
+    () => (top ? reclockSlotBonusForecast(top.forecast, Date.now()) : null),
+    [top, liveClockStr]
+  );
+  const topFidelity = useMemo(
+    () =>
+      top
+        ? computeSlotFidelityAudit(top.slot, {
+            anteBetActive,
+            betPerSpin,
+            spinCadenceSeconds,
+            rtpOverride: rtpOverrides[top.slot.id],
+            session: top.session,
+            metrics: top.metrics,
+          })
+        : null,
+    [top, anteBetActive, betPerSpin, spinCadenceSeconds, rtpOverrides]
+  );
 
   return (
     <div className="stack-lg">
-      {/* 56-Agent Executive Verdict */}
+      {/* Multi-Agent Executive Verdict */}
       <section className="panel">
         <div className="panel-head slots-panel-head">
           <div>
@@ -978,42 +1182,80 @@ export function SlotsAgentCouncilView({
             <div>
               <span className="muted-label">Escolha #1 do Conselho Agora</span>
               <strong>{top.slot.name}</strong>
-              <span className="muted-label">{top.slot.provider} · {top.verdictLabel}</span>
-            </div>
-            <div>
-              <span className="muted-label">Consenso Ponderado</span>
-              <strong className="mono-num text-positive">{top.consensusScore.toFixed(1)} / 100</strong>
-              <span className="muted-label mono-num">
-                {top.voteCount} votos diretos #1 ({top.supportPct.toFixed(1)}%)
+              <span className="muted-label">
+                {top.slot.seasonalTag === "Natal" ? "Especial Natal · " : ""}
+                {top.slot.provider} · {top.verdictLabel}
               </span>
             </div>
             <div>
-              <span className="muted-label">Prob. Bónus & RTP</span>
+              <span className="muted-label">Consenso &amp; Certeza ({council.familySummaries.length} dep.)</span>
+              <strong className="mono-num text-positive">
+                {top.consensusScore.toFixed(1)}/100 · Certeza {council.certaintyIndexPct}%
+              </strong>
+              <span className="muted-label mono-num">
+                {top.voteCount} votos #1 ({top.familyMajorityCount}/{council.familySummaries.length} famílias) · +{council.councilConsensusMargin.toFixed(1)} pts sobre #2
+              </span>
+            </div>
+            <div>
+              <span className="muted-label">Prob. Bónus, Bayes &amp; IC 95%</span>
               <strong className="mono-num">
                 {formatSlotProbabilityPct(top.metrics.perSpinProbability, 2)} / spin
               </strong>
               <span className="muted-label mono-num">
-                RTP {top.effectiveRtp.toFixed(2).replace(".", ",")}% · 1 em {Math.round(top.metrics.effectiveMeanSpins)} sp
+                IC [{top.metrics.confidenceInterval95.lowerPct.toFixed(2).replace(".", ",")}%; {top.metrics.confidenceInterval95.upperPct.toFixed(2).replace(".", ",")}%] · RTP {top.effectiveRtp.toFixed(2).replace(".", ",")}%
               </span>
             </div>
             <div>
-              <span className="muted-label">Banca €{sessionBudget} (Est.)</span>
+              <span className="muted-label">Banca €{sessionBudget} &amp; Limiares</span>
               <strong className="mono-num text-positive">
                 {formatSlotProbabilityPct(top.metrics.budgetBonusWithBaseProbability, 1)}
               </strong>
               <span className="muted-label mono-num">
-                Acum. ao seg.: {formatSlotProbabilityPct(top.metrics.liveElapsedBonusProbability, 2)}
+                50%: {top.metrics.spinsFor50Pct} sp · 90%: {top.metrics.spinsFor90Pct} sp · Acum.: {formatSlotProbabilityPct(top.metrics.liveElapsedBonusProbability, 2)}
               </span>
             </div>
+            {liveTopForecast && (
+              <div>
+                <span className="muted-label">Hora Provável (Lisboa)</span>
+                <strong className="mono-num text-positive">
+                  {liveTopForecast.eta.bestWindowClockLabel}
+                </strong>
+                <span className="muted-label mono-num">
+                  Média {liveTopForecast.eta.meanEtaClock} · P90 {liveTopForecast.eta.p90EtaClock}
+                </span>
+              </div>
+            )}
+            <div>
+              <span className="muted-label">Situação até Bónus &amp; Qtd.</span>
+              <strong className="mono-num">
+                {top.forecast.quantity.expectedBonusesInBudget.toFixed(1).replace(".", ",")} bónus (fx {top.forecast.quantity.likelyBonusesRangeLabel})
+              </strong>
+              <span className="muted-label mono-num">
+                {top.forecast.cycle.statusLabel} · ~{top.forecast.quantity.estimatedBonusAvgMult}x méd.
+              </span>
+            </div>
+            {topFidelity && (
+              <div>
+                <span className="muted-label">Fidedignidade ({topFidelity.dataSourceLabel})</span>
+                <strong className="mono-num text-positive">
+                  {topFidelity.fidelityScore}% · {topFidelity.fidelityTier}
+                </strong>
+                <span className="muted-label mono-num">
+                  1 em {topFidelity.meanSpinsConfidenceLow}–{topFidelity.meanSpinsConfidenceHigh} sp · {topFidelity.rtpStatusLabel}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </section>
 
-      {/* 7 Specialist Families Breakdown */}
+      {/* Specialist Families Breakdown */}
       <section className="panel">
         <div className="panel-head slots-panel-head">
           <div>
-            <h3>Consenso por Família Especialista (7 Departamentos × 8 Agentes = {council.totalAgents})</h3>
+            <h3>
+              Consenso por Família Especialista ({council.familySummaries.length} Departamentos × 8 Agentes = {council.totalAgents})
+            </h3>
             <p>
               Clica numa família para filtrar os respetivos 8 agentes abaixo.
             </p>
@@ -1052,7 +1294,7 @@ export function SlotsAgentCouncilView({
         </div>
       </section>
 
-      {/* Full 56-Agent Live Ledger */}
+      {/* Full Live Agent Ledger */}
       <section className="panel">
         <div className="panel-head slots-panel-head">
           <div>

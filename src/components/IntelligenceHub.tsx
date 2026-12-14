@@ -23,6 +23,7 @@ import { calculateAgentScorecards } from "../lib/agent-performance";
 import {
   buildCalibrationSnapshot,
   calculateForecastMetrics,
+  computeCalibrationDecomposition,
   getForecastCalibrationBins,
   getLeagueForecastMetrics,
   getLeagueMarketCalibrationMetrics,
@@ -1294,6 +1295,7 @@ function CalibrationView({
   });
   const tempScaling = useMemo(() => fitTemperatureScaling(records), [records]);
   const dmTest = useMemo(() => dieboldMarianoTest(records), [records]);
+  const decomposition = useMemo(() => computeCalibrationDecomposition(records, 10), [records]);
   const clvTiming = useMemo(() => {
     if (typeof window === "undefined") {
       return { buckets: [], bestWindowByLeague: {} };
@@ -1468,6 +1470,74 @@ function CalibrationView({
                   </div>
                 </div>
               )}
+
+              <div>
+                <div className="subpanel-head">
+                  <div>
+                    <h3>Decomposição de Murphy (Brier) &amp; ECE / MCE</h3>
+                    <p>
+                      Separa erro de calibração (Reliability ↓), capacidade discriminativa (Resolution ↑) e incerteza base dos resultados.
+                    </p>
+                  </div>
+                </div>
+                <div className="kpi-grid">
+                  <div className="kpi-card">
+                    <div className="kpi-head">
+                      <span>ECE / MCE (10 faixas)</span>
+                    </div>
+                    <strong className="mono-num">
+                      {decomposition.ece !== null ? `${(decomposition.ece * 100).toFixed(2)}%` : "—"}
+                      {decomposition.mce !== null ? ` · máx ${(decomposition.mce * 100).toFixed(1)}%` : ""}
+                    </strong>
+                    <small>Erro esperado / máximo de calibração</small>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-head">
+                      <span>Reliability (Calibração ↓)</span>
+                    </div>
+                    <strong className="mono-num">
+                      {decomposition.reliability !== null ? decomposition.reliability.toFixed(4) : "—"}
+                    </strong>
+                    <small>Desvio médio face à frequência real</small>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-head">
+                      <span>Resolution (Discriminação ↑)</span>
+                    </div>
+                    <strong className="mono-num text-positive">
+                      {decomposition.resolution !== null ? decomposition.resolution.toFixed(4) : "—"}
+                    </strong>
+                    <small>
+                      Incerteza base: {decomposition.uncertainty !== null ? decomposition.uncertainty.toFixed(4) : "—"}
+                    </small>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-head">
+                      <span>Viés de confiança</span>
+                    </div>
+                    <strong
+                      className={`mono-num ${
+                        decomposition.overconfidenceBias !== null && Math.abs(decomposition.overconfidenceBias) > 0.04
+                          ? "text-warning"
+                          : ""
+                      }`}
+                    >
+                      {decomposition.overconfidenceBias !== null
+                        ? `${decomposition.overconfidenceBias >= 0 ? "+" : ""}${(decomposition.overconfidenceBias * 100).toFixed(2)} p.p.`
+                        : "—"}
+                    </strong>
+                    <small>
+                      {decomposition.overconfidenceBias === null
+                        ? "—"
+                        : decomposition.overconfidenceBias > 0.025
+                          ? "Sobreconfiança detetada"
+                          : decomposition.overconfidenceBias < -0.025
+                            ? "Subconfiança conservadora"
+                            : "Alinhado com frequência real"}
+                    </small>
+                  </div>
+                </div>
+              </div>
 
               <div>
                 <div className="subpanel-head">

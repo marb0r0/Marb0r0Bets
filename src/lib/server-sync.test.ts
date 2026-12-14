@@ -4,6 +4,12 @@ import { hydrateFromServer, pushStateToServer, SLIP_UPDATED_AT_KEY, STAKE_UPDATE
 import { BANKROLL_KEY } from "./bankroll.ts";
 import { CHALLENGE_1M_HISTORY_KEY, CHALLENGE_1M_KEY } from "./challenge-1m.ts";
 import { SLIP_KEY, STAKE_KEY } from "./app-storage.ts";
+import {
+  SLOT_FAVORITES_STORAGE_KEY,
+  SLOT_FAVORITES_UPDATED_AT_KEY,
+  SLOT_RTP_OVERRIDES_STORAGE_KEY,
+  SLOT_RTP_OVERRIDES_UPDATED_AT_KEY,
+} from "./betclic-slots.ts";
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
@@ -193,4 +199,60 @@ test("fresh browser tab adopts older remote bankroll and newer remote stake with
     globalThis.fetch = originalFetch;
   }
 });
+
+test("workspace sync hydrates, pushes, and resolves timestamps for slotFavorites and slotRtpOverrides", async () => {
+  const originalFetch = globalThis.fetch;
+  const storage = new MemoryStorage();
+  storage.setItem(SLOT_FAVORITES_STORAGE_KEY, JSON.stringify(["gates-of-olympus"]));
+  storage.setItem(SLOT_FAVORITES_UPDATED_AT_KEY, "2026-12-01T10:00:00Z");
+  storage.setItem(SLOT_RTP_OVERRIDES_STORAGE_KEY, JSON.stringify({ "gates-of-olympus": 95.5 }));
+  storage.setItem(SLOT_RTP_OVERRIDES_UPDATED_AT_KEY, "2026-12-01T10:00:00Z");
+  let capturedPostBody: Record<string, unknown> | null = null;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/state" && (!init || !init.method || init.method === "GET")) {
+      return new Response(
+        JSON.stringify({
+          slotFavorites: ["sweet-bonanza-xmas", "sugar-rush"],
+          slotFavoritesUpdatedAt: "2026-12-03T09:30:00Z",
+          slotRtpOverrides: { "sweet-bonanza-xmas": 96.48, invalid: 12 },
+          slotRtpOverridesUpdatedAt: "2026-12-03T09:35:00Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (url === "/api/state" && init?.method === "POST") {
+      capturedPostBody = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const hyd = await hydrateFromServer(storage);
+    assert.equal(hyd.synced, true);
+    assert.deepEqual(
+      JSON.parse(storage.getItem(SLOT_FAVORITES_STORAGE_KEY)!),
+      ["sweet-bonanza-xmas", "sugar-rush"]
+    );
+    assert.equal(storage.getItem(SLOT_FAVORITES_UPDATED_AT_KEY), "2026-12-03T09:30:00Z");
+    assert.deepEqual(
+      JSON.parse(storage.getItem(SLOT_RTP_OVERRIDES_STORAGE_KEY)!),
+      { "sweet-bonanza-xmas": 96.48 }
+    );
+    assert.equal(storage.getItem(SLOT_RTP_OVERRIDES_UPDATED_AT_KEY), "2026-12-03T09:35:00Z");
+
+    const pushed = await pushStateToServer(storage);
+    assert.equal(pushed, true);
+    assert.ok(capturedPostBody);
+    assert.deepEqual((capturedPostBody as any).slotFavorites, ["sweet-bonanza-xmas", "sugar-rush"]);
+    assert.equal((capturedPostBody as any).slotFavoritesUpdatedAt, "2026-12-03T09:30:00Z");
+    assert.deepEqual((capturedPostBody as any).slotRtpOverrides, { "sweet-bonanza-xmas": 96.48 });
+    assert.equal((capturedPostBody as any).slotRtpOverridesUpdatedAt, "2026-12-03T09:35:00Z");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 

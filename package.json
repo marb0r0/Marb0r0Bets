@@ -11,7 +11,7 @@
     "lint": "tsc --noEmit",
     "test": "node --experimental-strip-types --test",
     "test:lib": "node --experimental-strip-types --test src/lib/*.test.ts",
-    "test:all": "node --experimental-strip-types --test 'src/**/*.test.ts'"
+    "test:all": "node --experimental-strip-types --test 'src/**/*.test.ts' 'src/**/*.test.mjs' 'server/*.test.ts'"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

@@ -42,7 +42,12 @@ test("same settlement replay is idempotent and a conflicting outcome is rejected
 test("stale browser sync cannot revert server-settled bankroll or journals", () => {
   const committed = workspace();
   const result = applyBankrollSettlement(committed, { input: { betId: "settle-1", outcome: "lost" } });
-  const next = { bankroll: { bankroll: 1000, openExposure: 30 }, bankrollBets: [], betLedger: [], tipJournal: [] };
+  const next: Record<string, any> = {
+    bankroll: { bankroll: 1000, openExposure: 30 },
+    bankrollBets: [],
+    betLedger: [],
+    tipJournal: [],
+  };
   preserveCommittedBankroll(result.payload, next);
   assert.equal(next.bankroll.bankroll, 990);
   assert.equal(next.bankrollBets[0].status, "lost");

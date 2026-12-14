@@ -340,7 +340,7 @@ export function saveAgentLearningState(
 
 export type PreMatchAgentCaptureInput = {
   match: MatchView;
-  market: "1" | "X" | "2";
+  market: string;
   selection: string;
   probability: number;
   rawProbability?: number;

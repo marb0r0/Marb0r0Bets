@@ -5870,6 +5870,7 @@ textarea:focus-visible {
 
 .slots-filter-tabs {
   margin-bottom: 0;
+  flex-wrap: wrap;
 }
 
 .slots-secondary-filters {
@@ -6010,6 +6011,61 @@ textarea:focus-visible {
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.slot-forecast-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.slot-forecast-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.slot-forecast-col small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-subtle);
+}
+
+.slot-forecast-col strong {
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.slot-cycle-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(146, 188, 154, 0.14);
+  overflow: hidden;
+  margin: 2px 0;
+}
+
+.slot-cycle-fill {
+  width: 100%;
+  height: 100%;
+  transform-origin: left center;
+  background: var(--text-muted);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.slot-cycle-fill.is-positive {
+  background: var(--accent-strong);
+}
+
+.slot-cycle-fill.is-info {
+  background: var(--info);
+}
+
+.slot-cycle-fill.is-warning {
+  background: var(--warning);
+}
+
 .slot-window-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -6027,6 +6083,53 @@ textarea:focus-visible {
 .slot-window-metrics strong {
   font-size: 13px;
   color: var(--text);
+}
+
+.slot-velocity-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.slot-velocity-row small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-subtle);
+}
+
+.slot-velocity-row strong {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.slot-certainty-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+
+.slot-certainty-row small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-subtle);
+}
+
+.slot-certainty-row strong {
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.slot-natal-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--info);
 }
 
 .slot-session-footer {
@@ -6076,7 +6179,7 @@ textarea:focus-visible {
 
 .slot-detail-strip {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 14px;
 }
 
@@ -6490,7 +6593,7 @@ textarea:focus-visible {
 
 .slots-ranking-row {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1.45fr) minmax(0, 1.35fr) auto;
+  grid-template-columns: 44px minmax(0, 1.05fr) minmax(0, 1.95fr) auto;
   align-items: center;
   gap: 14px;
   padding: 11px 14px;
@@ -6553,7 +6656,7 @@ textarea:focus-visible {
 
 .slots-rank-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -6561,6 +6664,7 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .slots-rank-metrics small {
@@ -6569,7 +6673,8 @@ textarea:focus-visible {
 }
 
 .slots-rank-metrics strong {
-  font-size: 13.5px;
+  font-size: 12.5px;
+  line-height: 1.25;
 }
 
 .slots-rank-actions {
@@ -6594,7 +6699,7 @@ textarea:focus-visible {
 
 .slots-council-verdict {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   gap: 14px;
   padding: 14px;
   border-radius: var(--radius-sm);
@@ -6782,6 +6887,38 @@ textarea:focus-visible {
   font-weight: 600;
 }
 
+.slot-confirm-rtp-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(234, 185, 103, 0.42);
+  background: rgba(234, 185, 103, 0.08);
+  color: var(--warning);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.slot-confirm-rtp-btn:hover {
+  background: rgba(234, 185, 103, 0.16);
+  border-color: rgba(234, 185, 103, 0.72);
+  color: var(--text);
+}
+
+.slot-rtp-confirmed-mark {
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.slot-rtp-profile-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .overview-slots-top {
   display: flex;
   flex-direction: column;
@@ -6811,6 +6948,7 @@ textarea:focus-visible {
   }
   .slots-rank-metrics {
     grid-column: 1 / -1;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     padding-top: 8px;
     border-top: 1px solid var(--line);
   }
@@ -6826,6 +6964,7 @@ textarea:focus-visible {
   .slots-grid,
   .slots-controls-grid,
   .slot-detail-strip,
+  .slot-forecast-strip,
   .slot-mc-summary,
   .slot-mc-buckets,
   .slots-rng-stats,
@@ -6853,6 +6992,120 @@ textarea:focus-visible {
     margin-left: 0;
   }
 }
+
+/* Quantitative Portfolio Optimizer, Simulator Matrix & Slots Risk Advisor */
+.quant-portfolio-card,
+.slot-risk-advisor {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quant-portfolio-head,
+.slot-risk-advisor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.slot-risk-advisor-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quant-portfolio-head strong,
+.slot-risk-advisor-head strong {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.quant-portfolio-kpis,
+.slot-risk-advisor-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.quant-portfolio-kpis > div,
+.slot-risk-advisor-kpis > div {
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.quant-portfolio-kpis span,
+.slot-risk-advisor-kpis small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.quant-portfolio-kpis strong,
+.slot-risk-advisor-kpis strong {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-matrix-table {
+  min-width: 0;
+  width: 100%;
+}
+
+.sim-matrix-table th,
+.sim-matrix-table td {
+  padding: 8px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-matrix-peak {
+  background: rgba(116, 223, 155, 0.14);
+  font-weight: 700;
+}
+
+.sim-odds-inputs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sim-odds-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sim-odds-inputs input {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 860px) {
+  .quant-portfolio-kpis,
+  .slot-risk-advisor-kpis,
+  .sim-odds-inputs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 
 
 

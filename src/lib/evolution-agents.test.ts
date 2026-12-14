@@ -333,7 +333,10 @@ test("Live forecast handles VAR freeze (#27), second-yellow risk (#17), next-goa
     awayXg: 1.1,
     modelSource: "recent-form",
     historicalMatches: 0,
+    model: { home: 0.5, draw: 0.25, away: 0.25, over25: 0.54, btts: 0.5 },
     modelRaw: { home: 0.5, draw: 0.25, away: 0.25 },
+    odds: null,
+    book: null,
     markets: [],
   };
   const lineups: MatchDetail["lineups"] = {
@@ -422,8 +425,10 @@ test("runMatchAgents integrates all 25 council agents cleanly without circular i
     historicalMatches: 40,
     historicalHomeMatches: 12,
     historicalAwayMatches: 12,
+    model: { home: 0.7, draw: 0.2, away: 0.1, over25: 0.58, btts: 0.41 },
     modelRaw: { home: 0.7, draw: 0.2, away: 0.1 },
-    odds: { home: 1.48, draw: 4.5, away: 7.0, provider: "ESPN" },
+    odds: { home: 1.48, draw: 4.5, away: 7.0 },
+    book: "ESPN",
     markets: [
       { group: "Resultado", name: "1", probability: 0.7 },
       { group: "Resultado", name: "X", probability: 0.2 },

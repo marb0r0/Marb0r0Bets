@@ -1,10 +1,16 @@
 import { useMemo, useState } from "react";
-import { FlaskConical, ShieldCheck, Zap } from "lucide-react";
+import { Calculator, FlaskConical, ShieldCheck, Zap } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { buildSimulatorAiContext } from "../lib/ai-copilot";
-import { simulateMatch, type MatchView, type SimulationStats } from "../lib/football";
+import { shinFairProbabilities } from "../lib/evolution-agents";
+import { scoreMatrix, simulateMatch, summarize, type MatchView, type SimulationStats } from "../lib/football";
 import AICopilotCard from "./AICopilotCard";
 import { pct } from "../types";
+
+function parseOddInput(raw: string): number | null {
+  const n = Number(raw.replace(",", "."));
+  return Number.isFinite(n) && n >= 1.01 && n <= 200 ? n : null;
+}
 
 export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
   const [selectedMatchId, setSelectedMatchId] = useState("");
@@ -12,6 +18,11 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
   const [homeXg, setHomeXg] = useState(1.65);
   const [awayXg, setAwayXg] = useState(1.05);
   const [simResult, setSimResult] = useState<SimulationStats | null>(null);
+
+  const [oddCasa, setOddCasa] = useState("2.05");
+  const [oddEmpate, setOddEmpate] = useState("3.45");
+  const [oddFora, setOddFora] = useState("3.80");
+  const [oddOver25, setOddOver25] = useState("1.92");
 
   const preMatches = useMemo(
     () => matches.filter((m) => m.phase === "pre").slice(0, 40),
@@ -23,12 +34,87 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
     [matches, selectedMatchId]
   );
 
+  const analytical = useMemo(() => {
+    const matrix = scoreMatrix(homeXg, awayXg, -0.1, 8);
+    const summary = summarize(matrix);
+    const topExactScores: Array<{ score: string; prob: number }> = [];
+    for (let h = 0; h <= 5; h++) {
+      for (let a = 0; a <= 5; a++) {
+        topExactScores.push({ score: `${h}-${a}`, prob: matrix[h][a] });
+      }
+    }
+    topExactScores.sort((x, y) => y.prob - x.prob);
+    const maxCellProb = Math.max(0.01, ...topExactScores.map((s) => s.prob));
+    return { matrix, summary, topExactScores: topExactScores.slice(0, 6), maxCellProb };
+  }, [homeXg, awayXg]);
+
+  const evAnalysis = useMemo(() => {
+    const hOdd = parseOddInput(oddCasa);
+    const dOdd = parseOddInput(oddEmpate);
+    const aOdd = parseOddInput(oddFora);
+    const o25Odd = parseOddInput(oddOver25);
+    const shin = hOdd && dOdd && aOdd ? shinFairProbabilities([hOdd, dOdd, aOdd]) : null;
+    const overround = hOdd && dOdd && aOdd ? 1 / hOdd + 1 / dOdd + 1 / aOdd : null;
+
+    const rows = [
+      {
+        label: "Vitória Casa (1)",
+        modelProb: analytical.summary.home,
+        shinProb: shin ? shin.home : null,
+        bookOdd: hOdd,
+      },
+      {
+        label: "Empate (X)",
+        modelProb: analytical.summary.draw,
+        shinProb: shin ? shin.draw : null,
+        bookOdd: dOdd,
+      },
+      {
+        label: "Vitória Fora (2)",
+        modelProb: analytical.summary.away,
+        shinProb: shin ? shin.away : null,
+        bookOdd: aOdd,
+      },
+      {
+        label: "Mais de 2,5 golos",
+        modelProb: analytical.summary.over25,
+        shinProb: null,
+        bookOdd: o25Odd,
+      },
+    ].map((row) => {
+      const fairOddModel = row.modelProb > 0 ? 1 / row.modelProb : null;
+      const fairOddShin = row.shinProb && row.shinProb > 0 ? 1 / row.shinProb : null;
+      const impliedBookProb = row.bookOdd ? 1 / row.bookOdd : null;
+      const edgePp = impliedBookProb !== null ? row.modelProb - impliedBookProb : null;
+      const ev = row.bookOdd ? row.modelProb * row.bookOdd - 1 : null;
+      const quarterKelly =
+        row.bookOdd && ev !== null && ev > 0
+          ? Math.min(0.025, 0.25 * (ev / (row.bookOdd - 1)))
+          : 0;
+      return {
+        ...row,
+        fairOddModel,
+        fairOddShin,
+        edgePp,
+        ev,
+        quarterKelly,
+      };
+    });
+
+    return { shin, overround, rows };
+  }, [analytical.summary, oddCasa, oddEmpate, oddFora, oddOver25]);
+
   const applyMatchPreset = (matchId: string) => {
     setSelectedMatchId(matchId);
     const found = matches.find((m) => m.id === matchId);
     if (found) {
       setHomeXg(Number(found.homeXg.toFixed(2)));
       setAwayXg(Number(found.awayXg.toFixed(2)));
+      if (found.odds) {
+        setOddCasa(found.odds.home.toFixed(2));
+        setOddEmpate(found.odds.draw.toFixed(2));
+        setOddFora(found.odds.away.toFixed(2));
+      }
       setSimResult(simulateMatch(found.homeXg, found.awayXg, runs));
     }
   };
@@ -38,19 +124,22 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
         score: item.score,
         pct: Number((item.pct * 100).toFixed(1)),
       }))
-    : [];
+    : analytical.topExactScores.map((item) => ({
+        score: item.score,
+        pct: Number((item.prob * 100).toFixed(1)),
+      }));
 
   return (
-    <section className="panel">
+    <section className="panel stack-lg">
       <div className="panel-head">
         <div>
-          <span className="eyebrow">Monte Carlo · Poisson / Dixon–Coles</span>
-          <h2>Simulador de cenários</h2>
+          <span className="eyebrow">Monte Carlo + Matriz Analítica Dixon–Coles</span>
+          <h2>Simulador de cenários &amp; Odds Justas</h2>
           <p>
-            Testa a sensibilidade das probabilidades 1X2, Mais de 2.5 e Ambas Marcam ajustando os golos esperados ou carregando um jogo real do feed.
+            Calcula a matriz analítica Dixon–Coles em tempo real, compara com Monte Carlo e audita +EV / Shin / ¼-Kelly contra odds da casa.
           </p>
         </div>
-        <span className="status-text">Amostragem local</span>
+        <span className="status-text">Cálculo local exato</span>
       </div>
 
       {preMatches.length > 0 && (
@@ -76,7 +165,7 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
           <div className="range-field">
             <div className="range-head">
               <label htmlFor="sim-home-xg">Golos esperados · Casa</label>
-              <strong>{homeXg.toFixed(2)}</strong>
+              <strong className="mono-num">{homeXg.toFixed(2)}</strong>
             </div>
             <input
               id="sim-home-xg"
@@ -96,7 +185,7 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
           <div className="range-field">
             <div className="range-head">
               <label htmlFor="sim-away-xg">Golos esperados · Fora</label>
-              <strong>{awayXg.toFixed(2)}</strong>
+              <strong className="mono-num">{awayXg.toFixed(2)}</strong>
             </div>
             <input
               id="sim-away-xg"
@@ -114,7 +203,7 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
           </div>
 
           <div className="select-field">
-            <label htmlFor="sim-runs">Número de iterações</label>
+            <label htmlFor="sim-runs">Número de iterações Monte Carlo</label>
             <select
               id="sim-runs"
               value={runs}
@@ -132,80 +221,221 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
             className="primary-btn full-width"
             onClick={() => setSimResult(simulateMatch(homeXg, awayXg, runs))}
           >
-            <Zap size={16} /> Executar simulação
+            <Zap size={16} /> Executar Monte Carlo
           </button>
         </div>
 
         <div className="sim-output-box">
-          {simResult ? (
-            <div className="stack-md">
-              <div className="sim-headline">
-                <div>
-                  <span className="muted-label">Média simulada ({simResult.simulations.toLocaleString("pt-PT")} jogos)</span>
-                  <div className="sim-score-avg">
-                    {simResult.avgHomeGoals.toFixed(2)} <span>—</span> {simResult.avgAwayGoals.toFixed(2)}
-                  </div>
+          <div className="stack-md">
+            <div className="sim-headline">
+              <div>
+                <span className="muted-label">
+                  {simResult
+                    ? `Monte Carlo (${simResult.simulations.toLocaleString("pt-PT")} jogos) vs Analítico Dixon–Coles`
+                    : "Probabilidades Analíticas Dixon–Coles (ρ = −0,10)"}
+                </span>
+                <div className="sim-score-avg mono-num">
+                  {(simResult ? simResult.avgHomeGoals : homeXg).toFixed(2)} <span>—</span>{" "}
+                  {(simResult ? simResult.avgAwayGoals : awayXg).toFixed(2)}
                 </div>
               </div>
+            </div>
 
-              <div className="sim-probs-grid">
-                <div className="sim-prob-item">
-                  <span>Vitória casa</span>
-                  <b>{pct(simResult.homeWinPct)}</b>
-                </div>
-                <div className="sim-prob-item">
-                  <span>Empate</span>
-                  <b>{pct(simResult.drawPct)}</b>
-                </div>
-                <div className="sim-prob-item">
-                  <span>Vitória fora</span>
-                  <b>{pct(simResult.awayWinPct)}</b>
-                </div>
-                <div className="sim-prob-item">
-                  <span>Mais de 2.5 golos</span>
-                  <b>{pct(simResult.over25Pct)}</b>
-                </div>
-                <div className="sim-prob-item">
-                  <span>Ambas marcam</span>
-                  <b>{pct(simResult.bttsPct)}</b>
+            <div className="sim-probs-grid">
+              <div className="sim-prob-item">
+                <span>Vitória casa</span>
+                <b className="mono-num">{pct(simResult ? simResult.homeWinPct : analytical.summary.home)}</b>
+                <small className="mono-num muted-inline">Justa @{(1 / Math.max(0.01, analytical.summary.home)).toFixed(2)}</small>
+              </div>
+              <div className="sim-prob-item">
+                <span>Empate</span>
+                <b className="mono-num">{pct(simResult ? simResult.drawPct : analytical.summary.draw)}</b>
+                <small className="mono-num muted-inline">Justa @{(1 / Math.max(0.01, analytical.summary.draw)).toFixed(2)}</small>
+              </div>
+              <div className="sim-prob-item">
+                <span>Vitória fora</span>
+                <b className="mono-num">{pct(simResult ? simResult.awayWinPct : analytical.summary.away)}</b>
+                <small className="mono-num muted-inline">Justa @{(1 / Math.max(0.01, analytical.summary.away)).toFixed(2)}</small>
+              </div>
+              <div className="sim-prob-item">
+                <span>Mais de 2.5 golos</span>
+                <b className="mono-num">{pct(simResult ? simResult.over25Pct : analytical.summary.over25)}</b>
+                <small className="mono-num muted-inline">Justa @{(1 / Math.max(0.01, analytical.summary.over25)).toFixed(2)}</small>
+              </div>
+              <div className="sim-prob-item">
+                <span>Ambas marcam</span>
+                <b className="mono-num">{pct(simResult ? simResult.bttsPct : analytical.summary.btts)}</b>
+                <small className="mono-num muted-inline">Justa @{(1 / Math.max(0.01, analytical.summary.btts)).toFixed(2)}</small>
+              </div>
+            </div>
+
+            {chartData.length > 0 && (
+              <div className="chart-box">
+                <span className="muted-label">
+                  {simResult ? "Marcadores exatos simulados (%)" : "Marcadores exatos analíticos mais prováveis (%)"}
+                </span>
+                <div className="chart-area-wrap-sm">
+                  <ResponsiveContainer>
+                    <BarChart data={chartData} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
+                      <XAxis dataKey="score" stroke="#96a899" fontSize={12} />
+                      <YAxis stroke="#96a899" fontSize={12} unit="%" />
+                      <Tooltip
+                        contentStyle={{
+                          background: "#121b15",
+                          border: "1px solid #354739",
+                          borderRadius: 8,
+                          color: "#edf4ec",
+                          fontSize: 12,
+                        }}
+                        formatter={(val) => [`${val}%`, "Probabilidade"]}
+                      />
+                      <Bar dataKey="pct" fill="#9cd673" radius={[5, 5, 0, 0]} />
+                    </BarChart>
+                  </ResponsiveContainer>
                 </div>
               </div>
+            )}
 
-              {chartData.length > 0 && (
-                <div className="chart-box">
-                  <span className="muted-label">Marcadores exatos mais frequentes (%)</span>
-                  <div className="chart-area-wrap-sm">
-                    <ResponsiveContainer>
-                      <BarChart data={chartData} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
-                        <XAxis dataKey="score" stroke="#96a899" fontSize={12} />
-                        <YAxis stroke="#96a899" fontSize={12} unit="%" />
-                        <Tooltip
-                          contentStyle={{
-                            background: "#121b15",
-                            border: "1px solid #354739",
-                            borderRadius: 8,
-                            color: "#edf4ec",
-                            fontSize: 12,
-                          }}
-                          formatter={(val) => [`${val}%`, "Frequência"]}
-                        />
-                        <Bar dataKey="pct" fill="#9cd673" radius={[5, 5, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
-                </div>
-              )}
+            {!simResult && (
+              <div className="muted-inline">
+                <FlaskConical size={13} /> Executa o Monte Carlo à esquerda para validar a convergência da matriz exata.
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="two-col-grid">
+        <div className="clean-card stack-md">
+          <div className="clean-card-head">
+            <div>
+              <strong>Matriz exata Dixon–Coles (0–4 golos)</strong>
+              <span className="muted-inline">Casa (linhas) × Fora (colunas) · Destaque para resultado mais provável</span>
             </div>
-          ) : (
-            <div className="empty-box">
-              <FlaskConical size={28} />
-              <h3>Pronto para simular</h3>
-              <p>
-                Seleciona um jogo do feed ou ajusta os parâmetros de golos esperados e executa a simulação Monte Carlo.
-              </p>
+          </div>
+          <div className="table-wrap">
+            <table className="sim-matrix-table">
+              <thead>
+                <tr>
+                  <th>C \ F</th>
+                  {[0, 1, 2, 3, 4].map((a) => (
+                    <th key={a} className="num-col mono-num">{a}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {[0, 1, 2, 3, 4].map((h) => (
+                  <tr key={h}>
+                    <th className="mono-num">{h}</th>
+                    {[0, 1, 2, 3, 4].map((a) => {
+                      const p = analytical.matrix[h][a];
+                      const isPeak = `${h}-${a}` === analytical.topExactScores[0]?.score;
+                      return (
+                        <td
+                          key={a}
+                          className={`num-col mono-num ${isPeak ? "sim-matrix-peak text-positive" : ""}`}
+                        >
+                          {(p * 100).toFixed(1)}%
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="clean-card stack-md">
+          <div className="clean-card-head">
+            <div>
+              <strong>Calculadora +EV · De-vig Shin &amp; ¼-Kelly</strong>
+              <span className="muted-inline">
+                {evAnalysis.shin && evAnalysis.overround !== null
+                  ? `Margem casa: ${((evAnalysis.overround - 1) * 100).toFixed(2)}% · Parâmetro Shin z=${evAnalysis.shin.z.toFixed(4)}`
+                  : "Introduz as 3 odds 1X2 para calcular Fair Odds Shin"}
+              </span>
             </div>
-          )}
+            <Calculator size={16} />
+          </div>
+
+          <div className="sim-odds-inputs">
+            <label>
+              Odd 1
+              <input
+                type="text"
+                inputMode="decimal"
+                className="mono-num"
+                value={oddCasa}
+                onChange={(e) => setOddCasa(e.target.value)}
+              />
+            </label>
+            <label>
+              Odd X
+              <input
+                type="text"
+                inputMode="decimal"
+                className="mono-num"
+                value={oddEmpate}
+                onChange={(e) => setOddEmpate(e.target.value)}
+              />
+            </label>
+            <label>
+              Odd 2
+              <input
+                type="text"
+                inputMode="decimal"
+                className="mono-num"
+                value={oddFora}
+                onChange={(e) => setOddFora(e.target.value)}
+              />
+            </label>
+            <label>
+              Over 2,5
+              <input
+                type="text"
+                inputMode="decimal"
+                className="mono-num"
+                value={oddOver25}
+                onChange={(e) => setOddOver25(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Mercado</th>
+                  <th className="num-col">Justa Mod / Shin</th>
+                  <th className="num-col">Edge</th>
+                  <th className="num-col">EV %</th>
+                  <th className="num-col">¼-Kelly</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evAnalysis.rows.map((r) => (
+                  <tr key={r.label}>
+                    <td>{r.label}</td>
+                    <td className="num-col mono-num">
+                      {r.fairOddModel ? `@${r.fairOddModel.toFixed(2)}` : "—"}
+                      {r.fairOddShin ? ` / @${r.fairOddShin.toFixed(2)}` : ""}
+                    </td>
+                    <td className={`num-col mono-num ${r.edgePp !== null && r.edgePp > 0 ? "text-positive" : ""}`}>
+                      {r.edgePp !== null ? `${r.edgePp >= 0 ? "+" : ""}${(r.edgePp * 100).toFixed(1)} p.p.` : "—"}
+                    </td>
+                    <td className={`num-col mono-num ${r.ev !== null && r.ev >= 0.02 ? "text-positive" : r.ev !== null && r.ev < 0 ? "text-danger" : ""}`}>
+                      {r.ev !== null ? `${r.ev >= 0 ? "+" : ""}${(r.ev * 100).toFixed(1)}%` : "—"}
+                    </td>
+                    <td className="num-col mono-num">
+                      {r.quarterKelly > 0 ? `${(r.quarterKelly * 100).toFixed(2)}%` : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 

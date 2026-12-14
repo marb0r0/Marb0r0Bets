@@ -213,7 +213,7 @@ test("dampens red-card multiplier when observed xG already reflects an early exp
     ]
   );
   assert.ok(highStoppage);
-  assert.ok(highStoppage.addedMinutesEstimate>=7);
+  assert.ok((highStoppage.addedMinutesEstimate ?? 0) >= 7);
   assert.ok(highStoppage.liveFactors?.some(f=>f.includes("Descontos estimados")));
 });
 

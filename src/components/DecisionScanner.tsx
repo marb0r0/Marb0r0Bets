@@ -59,6 +59,7 @@ import type { ClosingLineItem } from "../lib/server-sync";
 import type { ForecastRecord, SlipPick } from "../types";
 import { notifyActionableTips, notifyStrongConsensus } from "../lib/app-notifications";
 import { buildScannerAiContext } from "../lib/ai-copilot";
+import { optimizeSimultaneousPortfolio } from "../lib/portfolio-optimizer";
 import AICopilotCard from "./AICopilotCard";
 
 type Props = {
@@ -538,6 +539,28 @@ export default function DecisionScanner({
   );
   const paused = discipline ? isPaused(discipline) : false;
   const consensusCount = Object.keys(consensusMap).length;
+  const portfolioOptimization = useMemo(
+    () =>
+      optimizeSimultaneousPortfolio(
+        ruled
+          .filter((item) => item.action !== "ignorar" && item.adjustedExpectedValue > 0)
+          .map((item) => ({
+            id: `${item.matchId}:${item.market}`,
+            matchId: item.matchId,
+            league: item.league,
+            kickoff: item.kickoff,
+            label: `${item.match} · ${item.selection}`,
+            probability: item.adjustedProbability,
+            odds: item.odds,
+            maxStakePct: item.adjustedStakePct > 0 ? item.adjustedStakePct : TIPSTER_STRICT.maxStakePct,
+          })),
+        {
+          maxSingleStakePct: TIPSTER_STRICT.maxStakePct,
+          maxTotalExposurePct: 0.1,
+        }
+      ),
+    [ruled]
+  );
 
   const availableLeagues = useMemo(() => {
     const set = new Set<string>();
@@ -778,6 +801,54 @@ export default function DecisionScanner({
               </span>
             </div>
           ))}
+        </div>
+      )}
+
+      {portfolioOptimization.allocations.some((a) => a.recommendedWeightPct > 0) && (
+        <div className="quant-portfolio-card">
+          <div className="quant-portfolio-head">
+            <strong>Otimizador Simultâneo de Portefólio (Kelly com Covariância)</strong>
+            <span className="muted-inline mono-num">
+              {portfolioOptimization.effectiveIndependentBets.toFixed(1)} apostas independentes efetivas · Ruína (−25%): {(portfolioOptimization.analyticalRiskOfRuin25Pct * 100).toFixed(1)}%
+            </span>
+          </div>
+          <div className="quant-portfolio-kpis">
+            <div>
+              <span>Exposição sugerida</span>
+              <strong className="mono-num">
+                {(portfolioOptimization.totalStakePct * 100).toFixed(2)}%
+                {exposure && portfolioOptimization.totalStakePct > 0
+                  ? ` (${(portfolioOptimization.totalStakePct * exposure.bankroll).toFixed(2)} €)`
+                  : ""}
+              </strong>
+            </div>
+            <div>
+              <span>Retorno esp. / Cresc. geom.</span>
+              <strong className="mono-num text-positive">
+                +{(portfolioOptimization.expectedReturnPct * 100).toFixed(2)}% · +{(portfolioOptimization.expectedGrowthPct * 100).toFixed(2)}%
+              </strong>
+            </div>
+            <div>
+              <span>Rácio Sharpe / σ</span>
+              <strong className="mono-num">
+                {portfolioOptimization.sharpeRatio.toFixed(2)} · σ {(portfolioOptimization.portfolioStdDevPct * 100).toFixed(2)}%
+              </strong>
+            </div>
+            <div>
+              <span>Top alocação ajustada</span>
+              <strong className="mono-num">
+                {(() => {
+                  const top = portfolioOptimization.allocations
+                    .slice()
+                    .sort((a, b) => b.recommendedWeightPct - a.recommendedWeightPct)[0];
+                  return top ? `${top.label.split("·")[0].trim()} (${(top.recommendedWeightPct * 100).toFixed(2)}%)` : "—";
+                })()}
+              </strong>
+            </div>
+          </div>
+          {portfolioOptimization.concentrationWarning && (
+            <small className="muted-inline">{portfolioOptimization.concentrationWarning}</small>
+          )}
         </div>
       )}
 

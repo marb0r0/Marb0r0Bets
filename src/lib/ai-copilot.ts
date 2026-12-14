@@ -19,6 +19,15 @@ import type { HighAccuracyCorePick } from "./high-accuracy";
 import type { LiveLedgerSummary } from "./live-ledger";
 import type { MultiSportEvent, MultiSportEventSummary } from "./multi-sport";
 import type { ForecastMetrics } from "./calibration";
+import type {
+  SlotBonusForecast,
+  SlotEntry,
+  SlotFidelityAudit,
+  SlotProbabilityBreakdown,
+  SlotRankingStrategy,
+  SlotSessionRiskMetrics,
+  SlotSessionStats,
+} from "./betclic-slots";
 import type { CompetitionStanding, CompetitionTeam, TeamSeasonMetric } from "./team-data";
 import type { SlipPick } from "../types";
 
@@ -32,7 +41,8 @@ export type AiTask =
   | "performance_calibration"
   | "simulator_scenario"
   | "team_scout"
-  | "daily_postmortem";
+  | "daily_postmortem"
+  | "slots_strategy";
 
 export type AiVerdict = "favoravel" | "cautela" | "abster";
 
@@ -842,4 +852,103 @@ export function buildDailyPostMortemAiContext(params: {
     })),
   };
 }
+
+export function buildSlotsAiContext(params: {
+  strategy: SlotRankingStrategy;
+  betPerSpin: number;
+  sessionBudget: number;
+  anteBetActive: boolean;
+  spinCadenceSeconds: number;
+  selectedSlot: SlotEntry;
+  selectedEffectiveRtp: number;
+  selectedMetrics: SlotProbabilityBreakdown;
+  selectedRisk: SlotSessionRiskMetrics;
+  selectedForecast?: SlotBonusForecast;
+  selectedFidelity?: SlotFidelityAudit;
+  selectedSession: SlotSessionStats | null;
+  topRanked: Array<{
+    rank: number;
+    name: string;
+    provider: string;
+    rtp: number;
+    score: number;
+    perSpinProbability: number;
+    budgetBonusProb: number;
+    volatility: string;
+  }>;
+  councilCertaintyPct: number;
+}): Record<string, unknown> {
+  return {
+    regime: "Betclic PT · Slots reguladas SRIJ (RNG independente certificado por spin)",
+    strategy: params.strategy,
+    sessionConfig: {
+      betPerSpinEur: params.betPerSpin,
+      sessionBudgetEur: params.sessionBudget,
+      anteBetActive: params.anteBetActive,
+      spinCadenceSeconds: params.spinCadenceSeconds,
+    },
+    selectedSlot: {
+      name: params.selectedSlot.name,
+      provider: params.selectedSlot.provider,
+      volatility: params.selectedSlot.volatility,
+      effectiveRtpPct: params.selectedEffectiveRtp,
+      maxWinMultiplier: params.selectedSlot.maxWinMultiplier,
+      bonusKind: params.selectedSlot.bonusKind,
+      perSpinBonusProb: params.selectedMetrics.perSpinProbability,
+      meanSpinsPerBonus: Math.round(params.selectedMetrics.effectiveMeanSpins),
+      budgetBonusWithBaseProb: params.selectedMetrics.budgetBonusWithBaseProbability,
+      certaintyScore: params.selectedMetrics.certaintyScore,
+      certaintyLabel: params.selectedMetrics.certaintyLabel,
+      forecast: params.selectedForecast
+        ? {
+            bestWindowClockLisbon: params.selectedForecast.eta.bestWindowClockLabel,
+            meanEtaClockLisbon: params.selectedForecast.eta.meanEtaClock,
+            p90EtaClockLisbon: params.selectedForecast.eta.p90EtaClock,
+            cycleStatus: params.selectedForecast.cycle.statusLabel,
+            cycleProgressPct: params.selectedForecast.cycle.cycleProgressPct,
+            spinsRemainingToMean: params.selectedForecast.cycle.spinsRemainingToMean,
+            expectedBonusesInBudget: params.selectedForecast.quantity.expectedBonusesInBudget,
+            likelyBonusesRange: params.selectedForecast.quantity.likelyBonusesRangeLabel,
+            probAtLeast2Bonuses: params.selectedForecast.quantity.probAtLeast2Bonuses,
+            estimatedBonusAvgMult: params.selectedForecast.quantity.estimatedBonusAvgMult,
+          }
+        : null,
+      riskMetrics: {
+        probHitBonusBeforeBust: params.selectedRisk.probHitBonusBeforeBust,
+        riskOfRuin20SpinsPct: params.selectedRisk.riskOfRuin20SpinsPct,
+        riskOfRuinSessionPct: params.selectedRisk.riskOfRuinSessionPct,
+        maxSafeBetPerSpinEur: params.selectedRisk.maxSafeBetPerSpinEur,
+        recommendedStopLossEur: params.selectedRisk.recommendedStopLossEur,
+        recommendedTakeProfitEur: params.selectedRisk.recommendedTakeProfitEur,
+        bankrollHealthLabel: params.selectedRisk.bankrollHealthLabel,
+      },
+      fidelity: params.selectedFidelity
+        ? {
+            fidelityScore: params.selectedFidelity.fidelityScore,
+            fidelityTier: params.selectedFidelity.fidelityTier,
+            dataSource: params.selectedFidelity.dataSourceLabel,
+            rtpConfirmed: params.selectedFidelity.rtpConfirmed,
+            rtpStatus: params.selectedFidelity.rtpStatusLabel,
+            meanSpinsRange95: `${params.selectedFidelity.meanSpinsConfidenceLow}-${params.selectedFidelity.meanSpinsConfidenceHigh}`,
+            minPossibleRtp: params.selectedFidelity.minPossibleRtp,
+            maxPossibleRtp: params.selectedFidelity.maxPossibleRtp,
+            worstCaseHourlyLossEur: params.selectedFidelity.worstCaseHourlyLossEur,
+            truthStatement: params.selectedFidelity.truthStatement,
+          }
+        : null,
+      loggedSession: params.selectedSession
+        ? {
+            spins: params.selectedSession.spins,
+            bonuses: params.selectedSession.bonuses,
+            spinsSinceLastBonus: params.selectedSession.spinsSinceLastBonus,
+            totalWageredEur: params.selectedSession.totalWagered,
+            totalBonusReturnedEur: params.selectedSession.totalBonusReturned,
+          }
+        : null,
+    },
+    councilCertaintyPct: params.councilCertaintyPct,
+    topRanked: params.topRanked.slice(0, 5),
+  };
+}
+
 

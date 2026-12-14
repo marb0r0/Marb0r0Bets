@@ -1,31 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { persistWorkspace } from "./workspace-persistence.ts";
+import { persistWorkspace, type WorkspaceRepository } from "./workspace-persistence.ts";
 
-function merge(current, incoming) {
+type TestPayload = { entries?: string[] };
+type TestInput = { entry: string };
+type TestState = { payload: TestPayload; revision: number };
+
+function merge(current: TestPayload, incoming: TestInput): TestPayload {
   return { entries: [...(current.entries || []), incoming.entry] };
 }
 
 test("optimistic persistence preserves both concurrent writes", async () => {
-  let state = { payload: { entries: [] }, revision: 0 };
+  let state: TestState | null = { payload: { entries: [] }, revision: 0 };
   let reads = 0;
-  let releaseFirstReads;
-  const firstReads = new Promise((resolve) => { releaseFirstReads = resolve; });
+  let releaseFirstReads: (() => void) | null = null;
+  const firstReads = new Promise<void>((resolve) => {
+    releaseFirstReads = resolve;
+  });
 
-  const repository = {
+  const repository: WorkspaceRepository<TestPayload> = {
     async read() {
       const snapshot = state ? structuredClone(state) : null;
       reads += 1;
-      if (reads === 2) releaseFirstReads();
+      if (reads === 2 && releaseFirstReads) releaseFirstReads();
       if (reads <= 2) await firstReads;
       return snapshot;
     },
-    async insertIfAbsent(payload) {
+    async insertIfAbsent(payload: TestPayload) {
       if (state) return false;
       state = { payload: structuredClone(payload), revision: 1 };
       return true;
     },
-    async compareAndSwap(revision, payload) {
+    async compareAndSwap(revision: number | string, payload: TestPayload) {
       if (!state || state.revision !== Number(revision)) return false;
       state = { payload: structuredClone(payload), revision: state.revision + 1 };
       return true;
@@ -39,26 +45,27 @@ test("optimistic persistence preserves both concurrent writes", async () => {
 
   assert.equal(a.ok, true);
   assert.equal(b.ok, true);
+  assert.ok(state);
   assert.deepEqual(new Set(state.payload.entries), new Set(["writer-a", "writer-b"]));
   assert.equal(state.revision, 2);
 });
 
 test("retries when another writer creates the initial row", async () => {
-  let state = null;
+  let state: TestState | null = null;
   let reads = 0;
-  const repository = {
+  const repository: WorkspaceRepository<TestPayload> = {
     async read() {
       reads += 1;
       if (reads === 1) return null;
       return structuredClone(state);
     },
-    async insertIfAbsent(payload) {
+    async insertIfAbsent(_payload: TestPayload) {
       if (state) return false;
       state = { payload: { entries: ["other-writer"] }, revision: 1 };
       return false;
     },
-    async compareAndSwap(revision, payload) {
-      if (state.revision !== Number(revision)) return false;
+    async compareAndSwap(revision: number | string, payload: TestPayload) {
+      if (!state || state.revision !== Number(revision)) return false;
       state = { payload: structuredClone(payload), revision: state.revision + 1 };
       return true;
     },
@@ -66,14 +73,16 @@ test("retries when another writer creates the initial row", async () => {
 
   const result = await persistWorkspace(repository, { entry: "this-writer" }, merge);
   assert.equal(result.ok, true);
-  assert.deepEqual(state.payload.entries, ["other-writer", "this-writer"]);
-  assert.equal(state.revision, 2);
+  assert.ok(state);
+  const resolvedState: TestState = state;
+  assert.deepEqual(resolvedState.payload.entries, ["other-writer", "this-writer"]);
+  assert.equal(resolvedState.revision, 2);
 });
 
 test("returns a conflict after the bounded retry budget", async () => {
   let reads = 0;
   let unsafeFallbackCalled = false;
-  const repository = {
+  const repository: WorkspaceRepository<TestPayload> & { forceWrite: () => Promise<boolean> } = {
     async read() { reads += 1; return { payload: {}, revision: 7 }; },
     async insertIfAbsent() { return false; },
     async compareAndSwap() { return false; },

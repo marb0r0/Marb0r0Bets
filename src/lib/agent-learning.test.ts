@@ -132,7 +132,7 @@ test("captures pre-match & live predictions, settles outcomes, and classifies er
       status: "available",
       statistics: [],
       timeline: [
-        { id: "rc-1", clock: "38'", minuteNum: 38, type: "red-card", side: "home", text: "Cartão vermelho" },
+        { id: "rc-1", clock: "38'", minuteNum: 38, type: "red-card", side: "home", team: "Casa", text: "Cartão vermelho" },
       ],
       lineups: { home: null, away: null },
       updatedAt: "2026-11-22T22:00:00Z",
@@ -215,7 +215,7 @@ test("recomputes learned agent weights, penalizes erratic agents, and feeds back
       selection: "Mais de 2,5 golos",
       category: "Total de golos",
       probability: 0.68,
-      fairOdds: 1.47,
+      odds: 1.47,
       action: "live_estudo",
       reliabilityScore: 70,
       votes: [
