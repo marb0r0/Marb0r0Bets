@@ -19,6 +19,15 @@ export type ClvBucket = {
   positiveRate: number | null;
 };
 
+export type ClvCoverage = {
+  totalBets: number;
+  withClv: number;
+  missingClv: number;
+  /** 0–1; alvo operacional ≥ 0.95 */
+  coverageRate: number;
+  missingMatchIds: string[];
+};
+
 export type ClvReport = {
   totalWithClv: number;
   averageClv: number | null;
@@ -26,6 +35,7 @@ export type ClvReport = {
   byGrade: ClvBucket[];
   byMarket: ClvBucket[];
   recent20: ClvBucket;
+  coverage: ClvCoverage;
 };
 
 function avg(nums: number[]): number | null {
@@ -74,6 +84,23 @@ export function toMarketSide(market: string, selection?: string): MarketSide | n
   return null;
 }
 
+/** Taxa de cobertura CLV no ledger (métrica P0 do roadmap). */
+export function computeClvCoverage(records: BetRecord[]): ClvCoverage {
+  const totalBets = records.length;
+  const withClv = records.filter((r) => typeof r.clv === "number" && Number.isFinite(r.clv)).length;
+  const missing = records.filter((r) => !(typeof r.clv === "number" && Number.isFinite(r.clv)));
+  const missingMatchIds = [
+    ...new Set(missing.map((r) => r.matchId).filter((id): id is string => Boolean(id))),
+  ].slice(0, 50);
+  return {
+    totalBets,
+    withClv,
+    missingClv: totalBets - withClv,
+    coverageRate: totalBets ? withClv / totalBets : 1,
+    missingMatchIds,
+  };
+}
+
 export function buildClvReport(records: BetRecord[]): ClvReport {
   const withClv = records.filter((r) => typeof r.clv === "number" && Number.isFinite(r.clv));
   const allClvs = withClv.map((r) => r.clv as number);
@@ -102,6 +129,7 @@ export function buildClvReport(records: BetRecord[]): ClvReport {
       .map(([label, clvs]) => bucket(label, clvs))
       .sort((a, b) => b.count - a.count),
     recent20: bucket("últimas 20", recentClvs),
+    coverage: computeClvCoverage(records),
   };
 }
 
@@ -175,7 +203,6 @@ export function enrichBetsWithLocalClv(
     const closeOdd = oddsForMarket(closing, side);
     if (!Number.isFinite(closeOdd) || closeOdd <= 1) return r;
     const clv = computeClv(r.odds, closeOdd);
-    // computeClv devolve number | null — BetRecord.clv é number | undefined
     if (clv === null || !Number.isFinite(clv)) return r;
     return {
       ...r,
