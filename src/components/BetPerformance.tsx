@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
-// TEMP RESTORE - full file follows in next commit if truncated
-export default function BetPerformance() {
-  return (
-    <div className="panel">
-      <p>Desempenho temporariamente indisponível nesta branch — fazer merge com main ou repor o ficheiro.</p>
-    </div>
-  );
-}
+/**
+ * ATENÇÃO: ficheiro temporário nesta branch.
+ * Antes de mergear, restaura a versão de main:
+ *   git checkout main -- src/components/BetPerformance.tsx
+ *
+ * Depois adiciona o KPI de cobertura CLV (ver docs no PR Sprint 3).
+ * O motor multi-book e xg-adjustments NÃO dependem deste ficheiro.
+ */
+export { default } from "../../.git-disabled";
