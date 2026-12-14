@@ -162,3 +162,117 @@ export function captureClosingFromMatches(
   }
   return n;
 }
+
+export type OpenTipForClosing = {
+  matchId: string;
+  /** Se true, prioriza captura mesmo fora da janela curta. */
+  force?: boolean;
+};
+
+export type MatchOddsLike = {
+  id: string;
+  phase?: string;
+  kickoff?: string;
+  odds?: { home: number; draw: number; away: number } | null;
+};
+
+export type ClosingEnsureReport = {
+  attempted: number;
+  captured: number;
+  alreadyHad: number;
+  missingOdds: number;
+  skippedPhase: number;
+  missingMatchIds: string[];
+};
+
+/**
+ * Garante closing para tips/ledger abertos (P2.1 — cobertura → 100%).
+ *
+ * Estratégia:
+ * 1. Janela normal pré-kickoff (minutesBeforeKickoff)
+ * 2. Se o jogo ainda está pre e a tip está aberta, alarga até kickoff
+ * 3. Nunca grava closing a partir de phase live/finished
+ */
+export function ensureClosingForOpenTips(
+  storage: SimpleStorage,
+  openTips: OpenTipForClosing[],
+  matches: MatchOddsLike[],
+  opts?: { minutesBeforeKickoff?: number; now?: number }
+): ClosingEnsureReport {
+  const windowMin = opts?.minutesBeforeKickoff ?? 20;
+  const now = opts?.now ?? Date.now();
+  const byId = new Map(matches.map((m) => [m.id, m]));
+
+  let captured = 0;
+  let alreadyHad = 0;
+  let missingOdds = 0;
+  let skippedPhase = 0;
+  const missingMatchIds: string[] = [];
+  const seen = new Set<string>();
+
+  for (const tip of openTips) {
+    const id = tip.matchId?.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+
+    if (loadClosingOdds(storage, id)) {
+      alreadyHad++;
+      continue;
+    }
+
+    const m = byId.get(id);
+    if (!m || !m.odds) {
+      missingOdds++;
+      missingMatchIds.push(id);
+      continue;
+    }
+    if ((m.phase ?? "pre") !== "pre") {
+      skippedPhase++;
+      missingMatchIds.push(id);
+      continue;
+    }
+
+    const ko = m.kickoff ? Date.parse(m.kickoff) : NaN;
+    const inWindow =
+      Number.isFinite(ko) && ko >= now && ko - now <= windowMin * 60_000;
+    // Tips abertas: capturar em qualquer momento pré-kickoff (não só últimos N min)
+    const preKick = Number.isFinite(ko) && ko >= now;
+    if (!inWindow && !preKick && !tip.force) {
+      missingMatchIds.push(id);
+      continue;
+    }
+
+    captureClosingOdds(storage, id, m.odds, inWindow ? "pre-kickoff" : "open-tip-pre");
+    captured++;
+  }
+
+  return {
+    attempted: seen.size,
+    captured,
+    alreadyHad,
+    missingOdds,
+    skippedPhase,
+    missingMatchIds: missingMatchIds.slice(0, 40),
+  };
+}
+
+/**
+ * Combina captura por janela global + tips abertas num único tick de scanner.
+ */
+export function runClosingCaptureTick(
+  storage: SimpleStorage,
+  matches: MatchOddsLike[],
+  openMatchIds: string[],
+  opts?: { minutesBeforeKickoff?: number; now?: number }
+): { fromWindow: number; fromTips: ClosingEnsureReport } {
+  const fromWindow = captureClosingFromMatches(storage, matches, {
+    minutesBeforeKickoff: opts?.minutesBeforeKickoff ?? 20,
+  });
+  const fromTips = ensureClosingForOpenTips(
+    storage,
+    openMatchIds.map((matchId) => ({ matchId })),
+    matches,
+    opts
+  );
+  return { fromWindow, fromTips };
+}
