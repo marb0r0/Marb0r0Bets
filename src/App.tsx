@@ -74,15 +74,20 @@ import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects"
 import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
 import AccessGate from "./components/AccessGate";
 import AppErrorBoundary, { PanelSkeleton } from "./components/AppErrorBoundary";
-import { BetSlipDrawer, BetSlipPanel } from "./components/BetSlipPanel";
-import CommandPalette from "./components/CommandPalette";
-import DecisionScannerConnected from "./components/DecisionScannerConnected";
 import type { HubTab } from "./components/IntelligenceHub";
-import MatchCenter from "./components/MatchCenter";
-import MatchXRayModal from "./components/MatchXRayModal";
-import OverviewPage from "./components/OverviewPage";
 import { NotificationToggle, OfflineIndicator, PWAInstallButton } from "./components/PWAStatus";
 
+const OverviewPage = lazy(() => import("./components/OverviewPage"));
+const MatchCenter = lazy(() => import("./components/MatchCenter"));
+const BetSlipPanel = lazy(() =>
+  import("./components/BetSlipPanel").then((module) => ({ default: module.BetSlipPanel }))
+);
+const BetSlipDrawer = lazy(() =>
+  import("./components/BetSlipPanel").then((module) => ({ default: module.BetSlipDrawer }))
+);
+const CommandPalette = lazy(() => import("./components/CommandPalette"));
+const DecisionScannerConnected = lazy(() => import("./components/DecisionScannerConnected"));
+const MatchXRayModal = lazy(() => import("./components/MatchXRayModal"));
 const BetPerformance = lazy(() => import("./components/BetPerformance"));
 const IntelligenceHub = lazy(() => import("./components/IntelligenceHub"));
 const SimulatorPanel = lazy(() => import("./components/SimulatorPanel"));
@@ -461,8 +466,17 @@ export default function App() {
 
   useEffect(() => {
     void refresh(false, false);
-    const timer = window.setInterval(() => void refresh(false, true), 60_000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh(false, true);
+    }, 60_000);
+    const handleVisibilityChange = () => {
+      if (!document.hidden) void refresh(false, true);
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [dateOffset]);
 
   useEffect(() => {
@@ -498,6 +512,7 @@ export default function App() {
   useEffect(() => {
     let inFlight = false;
     const timer = window.setInterval(async () => {
+      if (document.hidden) return;
       const current = liveMatchesRef.current.filter((match) => match.phase === "in");
       if (!current.length || inFlight) return;
       inFlight = true;
@@ -575,6 +590,7 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     const syncLiveDetails = async (force = false) => {
+      if (document.hidden) return;
       const liveList = liveMatchesRef.current.filter((m) => m.phase === "in");
       if (!liveList.length) return;
       const now = Date.now();
@@ -1348,16 +1364,6 @@ export default function App() {
     }
   }, [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, forecastRecords]);
 
-  const filteredMatches = useMemo(
-    () =>
-      matches.filter((m) =>
-        (m.home + " " + m.away + " " + m.league)
-          .toLowerCase()
-          .includes(query.toLowerCase())
-      ),
-    [matches, query]
-  );
-
   const togglePick = (pick: SlipPick) =>
     setSlip((current) =>
       current.some((x) => x.id === pick.id)
@@ -1749,65 +1755,69 @@ export default function App() {
 
           {page === "Visão geral" && (
             <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Visão geral">
-              <OverviewPage
-                board={board}
-                matches={matches}
-                opportunities={opportunities}
-                highlightedTeams={highlightedTeams}
-                loading={loading}
-                refreshing={refreshing}
-                statusLabel={feedLabel}
-                historyCount={historyCount}
-                historyBootstrapping={historyBootstrapping}
-                onBootstrapHistory={() => void runHistoryBootstrap(true)}
-                historyDetailSyncing={historyDetailSyncing}
-                historyDetailStatus={historyDetailStatus}
-                onSyncHistoricalStats={() => void runHistoricalStatisticsSync()}
-                agentContexts={agentContexts}
-                liveDetails={liveDetails}
-                livePrevTelemetry={livePrevTelemetry}
-                degradedLiveCategories={degradedLiveCategories}
-                closingLines={closingLines}
-                forecastRecords={forecastRecords}
-                agentAuditRecords={agentAuditRecords}
-                agentLearningState={agentLearningState}
-                agentBatchBusy={agentBatchBusy}
-                onEnrichTopMatches={() => void enrichTopMatches(true)}
-                slip={slip}
-                togglePick={togglePick}
-                refresh={() => void refresh(true)}
-                setPage={setPage}
-                onOpenDailyReport={() => {
-                  setIntelligenceTab("daily");
-                  setPage("Modelos e auditoria");
-                }}
-                onInspectMatch={setInspectedMatchId}
-              />
+              <Suspense fallback={<PanelSkeleton label="A carregar visão geral…" />}>
+                <OverviewPage
+                  board={board}
+                  matches={matches}
+                  opportunities={opportunities}
+                  highlightedTeams={highlightedTeams}
+                  loading={loading}
+                  refreshing={refreshing}
+                  statusLabel={feedLabel}
+                  historyCount={historyCount}
+                  historyBootstrapping={historyBootstrapping}
+                  onBootstrapHistory={() => void runHistoryBootstrap(true)}
+                  historyDetailSyncing={historyDetailSyncing}
+                  historyDetailStatus={historyDetailStatus}
+                  onSyncHistoricalStats={() => void runHistoricalStatisticsSync()}
+                  agentContexts={agentContexts}
+                  liveDetails={liveDetails}
+                  livePrevTelemetry={livePrevTelemetry}
+                  degradedLiveCategories={degradedLiveCategories}
+                  closingLines={closingLines}
+                  forecastRecords={forecastRecords}
+                  agentAuditRecords={agentAuditRecords}
+                  agentLearningState={agentLearningState}
+                  agentBatchBusy={agentBatchBusy}
+                  onEnrichTopMatches={() => void enrichTopMatches(true)}
+                  slip={slip}
+                  togglePick={togglePick}
+                  refresh={() => void refresh(true)}
+                  setPage={setPage}
+                  onOpenDailyReport={() => {
+                    setIntelligenceTab("daily");
+                    setPage("Modelos e auditoria");
+                  }}
+                  onInspectMatch={setInspectedMatchId}
+                />
+              </Suspense>
             </AppErrorBoundary>
           )}
 
           {page === "Jogos e mercados" && (
             <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Jogos e mercados">
-              <MatchCenter
-                matches={filteredMatches}
-                totalBoardMatches={matches.length}
-                highlightedTeams={highlightedTeams}
-                loading={loading}
-                statusLabel={feedLabel}
-                refreshing={refreshing}
-                refresh={() => void refresh(true)}
-                onNextDay={dateOffset < 7 ? () => setDateOffset((v) => Math.min(7, v + 1)) : undefined}
-                agentContexts={agentContexts}
-                liveDetails={liveDetails}
-                livePrevTelemetry={livePrevTelemetry}
-                degradedLiveCategories={degradedLiveCategories}
-                agentLearningState={agentLearningState}
-                slip={slip}
-                togglePick={togglePick}
-                searchQuery={query}
-                onSearchChange={setQuery}
-                onInspectMatch={setInspectedMatchId}
-              />
+              <Suspense fallback={<PanelSkeleton label="A carregar jogos e mercados…" />}>
+                <MatchCenter
+                  matches={matches}
+                  totalBoardMatches={matches.length}
+                  highlightedTeams={highlightedTeams}
+                  loading={loading}
+                  statusLabel={feedLabel}
+                  refreshing={refreshing}
+                  refresh={() => void refresh(true)}
+                  onNextDay={dateOffset < 7 ? () => setDateOffset((v) => Math.min(7, v + 1)) : undefined}
+                  agentContexts={agentContexts}
+                  liveDetails={liveDetails}
+                  livePrevTelemetry={livePrevTelemetry}
+                  degradedLiveCategories={degradedLiveCategories}
+                  agentLearningState={agentLearningState}
+                  slip={slip}
+                  togglePick={togglePick}
+                  searchQuery={query}
+                  onSearchChange={setQuery}
+                  onInspectMatch={setInspectedMatchId}
+                />
+              </Suspense>
             </AppErrorBoundary>
           )}
 
@@ -1835,17 +1845,19 @@ export default function App() {
               </div>
               {scannerTab === "scanner" ? (
                 <AppErrorBoundary resetKey={`${page}:scanner`} sectionLabel="Scanner de valor">
-                  <DecisionScannerConnected
-                    matches={matches}
-                    records={forecastRecords}
-                    board={board}
-                    agentContexts={agentContexts}
-                    agentLearningState={agentLearningState}
-                    closingLines={closingLines}
-                    slip={slip}
-                    togglePick={togglePick}
-                    onInspectMatch={setInspectedMatchId}
-                  />
+                  <Suspense fallback={<PanelSkeleton label="A carregar scanner de valor…" />}>
+                    <DecisionScannerConnected
+                      matches={matches}
+                      records={forecastRecords}
+                      board={board}
+                      agentContexts={agentContexts}
+                      agentLearningState={agentLearningState}
+                      closingLines={closingLines}
+                      slip={slip}
+                      togglePick={togglePick}
+                      onInspectMatch={setInspectedMatchId}
+                    />
+                  </Suspense>
                 </AppErrorBoundary>
               ) : (
                 <AppErrorBoundary resetKey={`${page}:simulator`} sectionLabel="Simulador Monte Carlo">
@@ -1965,15 +1977,17 @@ export default function App() {
                 </AppErrorBoundary>
               ) : (
                 <AppErrorBoundary resetKey={`${page}:slip`} sectionLabel="Boletim virtual">
-                  <BetSlipPanel
-                    picks={slip}
-                    setPicks={setSlip}
-                    stake={stake}
-                    setStake={setStake}
-                    matches={matches}
-                    onExploreMatches={() => setPage("Jogos e mercados")}
-                    onStateMutated={scheduleServerPush}
-                  />
+                  <Suspense fallback={<PanelSkeleton label="A carregar boletim virtual…" />}>
+                    <BetSlipPanel
+                      picks={slip}
+                      setPicks={setSlip}
+                      stake={stake}
+                      setStake={setStake}
+                      matches={matches}
+                      onExploreMatches={() => setPage("Jogos e mercados")}
+                      onStateMutated={scheduleServerPush}
+                    />
+                  </Suspense>
                 </AppErrorBoundary>
               )}
             </div>
@@ -1981,57 +1995,69 @@ export default function App() {
         </div>
       </main>
 
-      <BetSlipDrawer
-        open={slipDrawerOpen}
-        onClose={handleCloseSlipDrawer}
-        picks={slip}
-        setPicks={setSlip}
-        stake={stake}
-        setStake={setStake}
-        matches={matches}
-        setPage={(targetPage) => {
-          setPage(targetPage);
-          if (targetPage === "As minhas apostas") setBetsTab("slip");
-        }}
-        onStateMutated={scheduleServerPush}
-      />
+      {slipDrawerOpen && (
+        <Suspense fallback={<PanelSkeleton label="A abrir boletim…" />}>
+          <BetSlipDrawer
+            open={slipDrawerOpen}
+            onClose={handleCloseSlipDrawer}
+            picks={slip}
+            setPicks={setSlip}
+            stake={stake}
+            setStake={setStake}
+            matches={matches}
+            setPage={(targetPage) => {
+              setPage(targetPage);
+              if (targetPage === "As minhas apostas") setBetsTab("slip");
+            }}
+            onStateMutated={scheduleServerPush}
+          />
+        </Suspense>
+      )}
 
-      <AppErrorBoundary resetKey={inspectedMatch?.id ?? "none"} sectionLabel="Raio-X do jogo">
-        <MatchXRayModal
-          match={inspectedMatch}
-          context={inspectedMatch ? (agentContexts[inspectedMatch.id] ?? null) : null}
-          externalDetail={inspectedMatch ? (liveDetails[inspectedMatch.id] ?? null) : null}
-          previousTelemetry={inspectedMatch ? (livePrevTelemetry[inspectedMatch.id] ?? null) : null}
-          degradedLiveCategories={degradedLiveCategories}
-          agentLearningState={agentLearningState}
-          closingLine={inspectedMatch ? (closingLines[inspectedMatch.id] ?? null) : null}
-          records={forecastRecords}
-          slip={slip}
-          togglePick={togglePick}
-          onClose={handleCloseInspectedMatch}
-          onStateMutated={scheduleServerPush}
-        />
-      </AppErrorBoundary>
+      {inspectedMatch && (
+        <AppErrorBoundary resetKey={inspectedMatch.id} sectionLabel="Raio-X do jogo">
+          <Suspense fallback={<PanelSkeleton label="A carregar raio-X do jogo…" />}>
+            <MatchXRayModal
+              match={inspectedMatch}
+              context={agentContexts[inspectedMatch.id] ?? null}
+              externalDetail={liveDetails[inspectedMatch.id] ?? null}
+              previousTelemetry={livePrevTelemetry[inspectedMatch.id] ?? null}
+              degradedLiveCategories={degradedLiveCategories}
+              agentLearningState={agentLearningState}
+              closingLine={closingLines[inspectedMatch.id] ?? null}
+              records={forecastRecords}
+              slip={slip}
+              togglePick={togglePick}
+              onClose={handleCloseInspectedMatch}
+              onStateMutated={scheduleServerPush}
+            />
+          </Suspense>
+        </AppErrorBoundary>
+      )}
 
-      <CommandPalette
-        open={commandPaletteOpen}
-        onClose={handleCloseCommandPalette}
-        matches={matches}
-        slipCount={slip.length}
-        onSelectPage={(nextPage) => setPage(nextPage)}
-        onInspectMatch={(matchId) => setInspectedMatchId(matchId)}
-        onOpenSlot={(slotId) => {
-          setSelectedSlotId(slotId);
-          setPage("Slots Betclic");
-        }}
-        onFilterMatches={(nextQuery) => {
-          setQuery(nextQuery);
-          setPage("Jogos e mercados");
-        }}
-        onRefreshFeed={() => void refresh(true)}
-        onBootstrapHistory={() => void runHistoryBootstrap(true)}
-        onOpenSlip={() => setSlipDrawerOpen(true)}
-      />
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandPaletteOpen}
+            onClose={handleCloseCommandPalette}
+            matches={matches}
+            slipCount={slip.length}
+            onSelectPage={(nextPage) => setPage(nextPage)}
+            onInspectMatch={(matchId) => setInspectedMatchId(matchId)}
+            onOpenSlot={(slotId) => {
+              setSelectedSlotId(slotId);
+              setPage("Slots Betclic");
+            }}
+            onFilterMatches={(nextQuery) => {
+              setQuery(nextQuery);
+              setPage("Jogos e mercados");
+            }}
+            onRefreshFeed={() => void refresh(true)}
+            onBootstrapHistory={() => void runHistoryBootstrap(true)}
+            onOpenSlip={() => setSlipDrawerOpen(true)}
+          />
+        </Suspense>
+      )}
 
       <nav className="mobile-bottom-nav" aria-label="Navegação rápida">
         {(

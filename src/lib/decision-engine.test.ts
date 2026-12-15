@@ -20,7 +20,7 @@ const match = (overrides: Partial<MatchView> = {}): MatchView => ({
 });
 
 test("requires odds strictly above 1.40, positive edge and positive expected value", () => {
-  const scan = buildDecisionScan([match()], {
+  const scan = buildDecisionScan([match({ historicalMatches: 30 })], {
     now: Date.parse("2026-11-18T00:00:00Z"),
     tipsterMode: false,
     minimumOdds: 1.4,

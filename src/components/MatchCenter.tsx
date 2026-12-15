@@ -140,6 +140,35 @@ export default function MatchCenter({
     () => Array.from(new Set(matches.map((m) => m.league))).sort((a, b) => a.localeCompare(b)),
     [matches]
   );
+  const searchIndex = useMemo(
+    () =>
+      matches.map((match) => ({
+        match,
+        searchableText: `${match.home} ${match.away} ${match.league}`.toLowerCase(),
+      })),
+    [matches]
+  );
+  const searchTerm = searchQuery.trim().toLowerCase();
+  const filteredMatches = useMemo(
+    () =>
+      searchIndex
+        .filter(
+          ({ match, searchableText }) =>
+            (phase === "all" || match.phase === phase) &&
+            (league === "all" || match.league === league) &&
+            (!onlyWithOdds || Boolean(match.odds)) &&
+            (!onlyConfluence || Boolean(match.consensus?.highConfluence)) &&
+            (!searchTerm || searchableText.includes(searchTerm))
+        )
+        .map(({ match }) => match),
+    [searchIndex, phase, league, onlyWithOdds, onlyConfluence, searchTerm]
+  );
+  const needsFullAnalysis =
+    sortBy !== "kickoff" || onlyConsensus75 || onlyEliteConviction;
+  const matchesToAnalyze = useMemo(
+    () => (needsFullAnalysis ? filteredMatches : filteredMatches.slice(0, visibleLimit)),
+    [needsFullAnalysis, filteredMatches, visibleLimit]
+  );
 
   useEffect(() => {
     if (league !== "all" && matches.length > 0 && !leagues.includes(league)) {
@@ -155,18 +184,18 @@ export default function MatchCenter({
 
   const preReportById = useMemo(() => {
     const map = new Map<string, MatchAgentReport>();
-    for (const r of runAgentsForBoard(matches, agentContexts, null, {
+    for (const r of runAgentsForBoard(matchesToAnalyze, agentContexts, null, {
       liveDetails,
       learningState: agentLearningState,
     })) {
       map.set(r.matchId, r);
     }
     return map;
-  }, [matches, agentContexts, liveDetails, agentLearningState]);
+  }, [matchesToAnalyze, agentContexts, liveDetails, agentLearningState]);
 
   const liveReportById = useMemo(() => {
     const map = new Map<string, LiveMatchAgentReport>();
-    for (const m of matches) {
+    for (const m of matchesToAnalyze) {
       if (m.phase !== "in") continue;
       map.set(
         m.id,
@@ -178,11 +207,11 @@ export default function MatchCenter({
       );
     }
     return map;
-  }, [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, agentLearningState]);
+  }, [matchesToAnalyze, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, agentLearningState]);
 
   const councilById = useMemo(() => {
     const map = new Map<string, SuperiorAgentSynthesis>();
-    for (const m of matches) {
+    for (const m of matchesToAnalyze) {
       if (m.phase === "in") {
         const lr = liveReportById.get(m.id);
         if (lr) map.set(m.id, synthesizeLiveCouncil(m, lr));
@@ -192,7 +221,7 @@ export default function MatchCenter({
       }
     }
     return map;
-  }, [matches, liveReportById, preReportById, agentContexts]);
+  }, [matchesToAnalyze, liveReportById, preReportById, agentContexts]);
 
   const consensus75Ids = useMemo(() => {
     const ids = new Set<string>();
@@ -216,12 +245,8 @@ export default function MatchCenter({
   }, [councilById]);
 
   const visible = useMemo(() => {
-    const filtered = matches.filter(
+    const filtered = filteredMatches.filter(
       (m) =>
-        (phase === "all" || m.phase === phase) &&
-        (league === "all" || m.league === league) &&
-        (!onlyWithOdds || Boolean(m.odds)) &&
-        (!onlyConfluence || Boolean(m.consensus?.highConfluence)) &&
         (!onlyConsensus75 || consensus75Ids.has(m.id)) &&
         (!onlyEliteConviction || eliteConvictionIds.has(m.id))
     );
@@ -252,14 +277,17 @@ export default function MatchCenter({
       const evB = repB?.preMatchStudy?.bestPick?.expectedValue ?? repB?.recommendation.expectedValue ?? -99;
       return evB - evA;
     });
-  }, [matches, phase, league, onlyWithOdds, onlyConfluence, onlyConsensus75, onlyEliteConviction, consensus75Ids, eliteConvictionIds, sortBy, preReportById, councilById]);
+  }, [filteredMatches, onlyConsensus75, onlyEliteConviction, consensus75Ids, eliteConvictionIds, sortBy, preReportById, councilById]);
 
-  const counts = {
-    all: matches.length,
-    in: matches.filter((m) => m.phase === "in").length,
-    pre: matches.filter((m) => m.phase === "pre").length,
-    post: matches.filter((m) => m.phase === "post").length,
-  };
+  const counts = useMemo(
+    () => ({
+      all: matches.length,
+      in: matches.filter((m) => m.phase === "in").length,
+      pre: matches.filter((m) => m.phase === "pre").length,
+      post: matches.filter((m) => m.phase === "post").length,
+    }),
+    [matches]
+  );
 
   const topLiveRanked = useMemo(
     () =>

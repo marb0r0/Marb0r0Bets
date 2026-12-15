@@ -4100,6 +4100,39 @@ type CachedPreReport = {
 
 const preMatchReportCache = new WeakMap<MatchView, CachedPreReport>();
 
+function fingerprintHistoricalResults(results: HistoricalMatchResult[] | undefined): string {
+  if (!results?.length) return "0";
+  let hash = 2166136261;
+  for (const result of results) {
+    const values = [
+      result.leagueId,
+      result.kickoff,
+      result.home,
+      result.away,
+      result.homeGoals,
+      result.awayGoals,
+      result.homeCorners,
+      result.awayCorners,
+      result.homeYellowCards,
+      result.awayYellowCards,
+      result.homeRedCards,
+      result.awayRedCards,
+      result.homeShotsOnTarget,
+      result.awayShotsOnTarget,
+      result.homeTotalShots,
+      result.awayTotalShots,
+    ];
+    for (const value of values) {
+      const text = value === undefined ? "" : String(value);
+      for (let i = 0; i < text.length; i++) {
+        hash = Math.imul(hash ^ text.charCodeAt(i), 16777619) >>> 0;
+      }
+      hash = Math.imul(hash ^ 0, 16777619) >>> 0;
+    }
+  }
+  return `${results.length}:${hash.toString(36)}`;
+}
+
 export function runAgentsForBoard(
   matches: MatchView[],
   contexts?: Record<string, MatchAgentContext | null>,
@@ -4150,9 +4183,7 @@ export function runAgentsForBoard(
   const learnSig = learningState
     ? `${learningState.updatedAt}|${learningState.settledCount}|${learningState.temperature}`
     : "";
-  const histSig = hist && hist.length
-    ? `${hist.length}|${hist[0].kickoff}|${hist[hist.length - 1].kickoff}`
-    : "0";
+  const histSig = fingerprintHistoricalResults(hist);
   const famSig = familyWeights
     ? Object.entries(familyWeights).map(([k, v]) => `${k}:${v}`).join(",")
     : "";
@@ -4581,15 +4612,16 @@ export function runLiveMatchAgents(
           reason: `${riskA} titulares do visitante amarelados em campo (risco 2.º amarelo).`,
         };
       }
+      const hasDisciplineEvidence = Boolean(tel?.hasLineups || tel?.hasTimeline);
       return {
         id: "live-discipline",
         agent: "Disciplina & Risco 2.º Amarelo",
         family: "Jogadores e disponibilidade",
-        status: tel?.hasLineups || tel?.hasTimeline ? ("executed" as const) : ("waiting" as const),
+        status: hasDisciplineEvidence ? ("executed" as const) : ("waiting" as const),
         vote: "neutro" as const,
-        confidence: 0.5,
+        confidence: hasDisciplineEvidence ? 0.5 : 0,
         reason:
-          tel?.hasLineups || tel?.hasTimeline
+          hasDisciplineEvidence
             ? `Sem expulsões; amarelados ativos ${riskH} casa / ${riskA} fora.`
             : "Sem eventos disciplinares carregados.",
       };

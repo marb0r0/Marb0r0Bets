@@ -1220,6 +1220,7 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
   const request=(async():Promise<Board>=>{
     const localBackup=readBoardSnapshot(date,history,MAX_STALE_SNAPSHOT_MS)?.board??hit?.board??null;
     let serverStaleBoard:Board|null=null;
+    let browserServerUnavailable=false;
     if(isBrowserHttp()){
       try{
         const resp=await fetch(`/api/football-board?date=${encodeURIComponent(date)}${force?"&force=1":""}`,{
@@ -1234,6 +1235,9 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
             const resolved=hydrated.feedStatus==="partial"||hydrated.failedLeagues.length>0
               ?mergeBoardWithFallback(hydrated,fallback)
               :hydrated;
+            if(hydrated.feedStatus==="unavailable" && hydrated.matches.length===0) {
+              browserServerUnavailable=true;
+            }
             if(!payload.stale&&(resolved.matches.length>0||resolved.feedStatus==="empty")){
               if(resolved.matches.length>0)persistBoardSnapshot(date,resolved);
               const ttl=resolved.feedStatus==="partial"?25_000:resolved.matches.some(m=>m.phase==="in")?LIVE_TTL:IDLE_TTL;
@@ -1244,10 +1248,30 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
               serverStaleBoard={...resolved,fromCache:true,feedStatus:"partial" as const};
             }
           }
+        } else {
+          browserServerUnavailable=true;
         }
       }catch{
-        // Fall through seamlessly to direct ESPN fetch or local fallback
+        browserServerUnavailable=true;
       }
+    }
+
+    if(isBrowserHttp()&&browserServerUnavailable){
+      const bestBackup=serverStaleBoard??localBackup;
+      if(bestBackup&&bestBackup.matches.length>0){
+        const restored=rehydrateBoardWithHistory({...bestBackup,feedStatus:"partial" as const},history,true);
+        persistBoardSnapshot(date,restored);
+        cache.set(cacheKey,{expires:Date.now()+25_000,board:restored});
+        return restored;
+      }
+      return {
+        generatedAt:new Date().toISOString(),
+        matches:[],
+        source:"ESPN public scoreboard · dados indisponíveis no servidor",
+        feedStatus:"unavailable",
+        failedLeagues:[],
+        fromCache:false,
+      };
     }
 
     const directBoard=await fetchFootballBoardByDateDirect(date,history);

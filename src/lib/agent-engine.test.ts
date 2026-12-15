@@ -4,6 +4,7 @@ import {
   buildPhaseOperationalBoard,
   rankTopLiveOpportunities,
   rankTopPreMatchMultiMarketOpportunities,
+  runAgentsForBoard,
   runLiveMatchAgents,
   runMatchAgents,
 } from "./agent-engine.ts";
@@ -16,6 +17,18 @@ import { buildHistoricalTelemetryForecast } from "./historical-team-stats.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 const base: MatchView = {id:"1",league:"Liga",leagueId:"por.1",home:"Casa",away:"Fora",kickoff:"2099-01-01T18:00:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,formHome:"WWWDW",formAway:"WDDWL",model:{home:.8,draw:.1,away:.1,over25:.6,btts:.4},modelRaw:{home:.8,draw:.1,away:.1},markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.2,group:"Dupla hipótese"}],homeXg:2,awayXg:.5,odds:{home:1.5,draw:5,away:7},book:"Book",modelSource:"historical-strength",historicalMatches:30,historicalHomeMatches:15,historicalAwayMatches:15};
 const withMarketConsensus=(match: MatchView): MatchView =>({...match,consensus:computeMarketConsensus(match)});
+test("pre-match report cache invalidates when an interior historical result changes", () => {
+  const fixture = withMarketConsensus({ ...base, id: "history-cache-audit" });
+  const history: HistoricalMatchResult[] = [
+    { leagueId: "por.1", kickoff: "2025-01-01T18:00:00Z", home: "A", away: "B", homeGoals: 1, awayGoals: 0 },
+    { leagueId: "por.1", kickoff: "2025-02-01T18:00:00Z", home: "Casa", away: "Fora", homeGoals: 1, awayGoals: 0 },
+    { leagueId: "por.1", kickoff: "2025-03-01T18:00:00Z", home: "C", away: "D", homeGoals: 0, awayGoals: 1 },
+  ];
+  const first = runAgentsForBoard([fixture], {}, null, { historicalResults: history })[0];
+  history[1].awayGoals = 4;
+  const updated = runAgentsForBoard([fixture], {}, null, { historicalResults: history })[0];
+  assert.notEqual(updated, first);
+});
 test("form-only forecasts never receive moderate confidence",()=>{const report=runMatchAgents(withMarketConsensus({...base,modelSource:"recent-form",historicalMatches:0}));assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"baixa");assert.ok(report.dataQuality.some(reason=>reason.includes("Confiança limitada")));});
 test("20 historical matches are not enough for moderate confidence",()=>{const report=runMatchAgents(withMarketConsensus({...base,historicalMatches:20}));assert.equal(report.confidence,"baixa");});
 test("moderate confidence requires at least 30 historical matches, usable odds and coherent markets",()=>{const report=runMatchAgents(withMarketConsensus(base));assert.equal(report.forecastAvailable,true);assert.equal(report.confidence,"moderada");});

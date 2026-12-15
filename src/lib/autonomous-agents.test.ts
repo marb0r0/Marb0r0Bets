@@ -66,6 +66,35 @@ test("autonomous specialists add 158 unique conditional runtime agents with 1:1 
   }
 });
 
+test("runtime pre-match and live votes match the registry and honor evidence statuses", () => {
+  const preMatch = runMatchAgents(makeMatch()).agentConsensus.votes;
+  const liveMatch = runLiveMatchAgents(
+    makeMatch({
+      phase: "in",
+      kickoff: "2025-01-01T18:00:00Z",
+      detail: "35'",
+      homeScore: 0,
+      awayScore: 0,
+    }),
+  ).votes;
+
+  for (const [phase, votes] of [["pregame", preMatch], ["live", liveMatch]] as const) {
+    const expectedIds = new Set(
+      RUNTIME_AGENT_REGISTRY.filter((agent) => agent.phase === phase).map((agent) => agent.id),
+    );
+    assert.equal(new Set(votes.map((vote) => vote.id)).size, votes.length);
+    assert.deepEqual(new Set(votes.map((vote) => vote.id)), expectedIds);
+    for (const vote of votes) {
+      if (vote.status === "waiting") {
+        assert.equal(vote.vote, "neutro", vote.id);
+        assert.equal(vote.confidence, 0, vote.id);
+      } else {
+        assert.ok(Number.isFinite(vote.confidence) && vote.confidence >= 0 && vote.confidence <= 1, vote.id);
+      }
+    }
+  }
+});
+
 test("autonomous pre-match agents stay waiting without fabricated context and execute cleanly with real ESPN context", () => {
   const match = makeMatch();
   const bareReport = runMatchAgents(match, null);
