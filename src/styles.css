@@ -1715,6 +1715,7 @@ tbody tr:hover td {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
 }
 
 .range-field,
@@ -4053,12 +4054,16 @@ input[type="range"] {
 
 .chart-area-wrap {
   width: 100%;
+  min-width: 0;
   height: 220px;
+  overflow: hidden;
 }
 
 .chart-area-wrap-sm {
   width: 100%;
+  min-width: 0;
   height: 200px;
+  overflow: hidden;
 }
 
 .exposure-meter-row {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   Clock,
@@ -819,9 +819,17 @@ export function MatchCard({
       cardPropsForecast.goalscorers.players.length
     : 0;
 
+  const inFlightDetailKeyRef = useRef<string | null>(null);
+  const attemptedDetailKeysRef = useRef<Set<string>>(new Set());
+  const attemptedPropKeysRef = useRef<Set<string>>(new Set());
+
   // Auto-load live match details on mount for Starting XI & live events even before expanding
   useEffect(() => {
     if (m.phase !== "in" || activeDetail) return;
+    const key = `in:${m.leagueId}:${m.id}`;
+    if (inFlightDetailKeyRef.current === key || attemptedDetailKeysRef.current.has(key)) return;
+    attemptedDetailKeysRef.current.add(key);
+    inFlightDetailKeyRef.current = key;
     let active = true;
     setLoadingDetail(true);
     void loadMatchDetails(m.leagueId, m.id, "in")
@@ -829,6 +837,7 @@ export function MatchCard({
         if (active) setDetail(value);
       })
       .finally(() => {
+        if (inFlightDetailKeyRef.current === key) inFlightDetailKeyRef.current = null;
         if (active) setLoadingDetail(false);
       });
     return () => {
@@ -838,6 +847,10 @@ export function MatchCard({
 
   useEffect(() => {
     if (!expanded || activeDetail) return;
+    const key = `${m.phase}:${m.leagueId}:${m.id}`;
+    if (inFlightDetailKeyRef.current === key || attemptedDetailKeysRef.current.has(key)) return;
+    attemptedDetailKeysRef.current.add(key);
+    inFlightDetailKeyRef.current = key;
     let active = true;
     setLoadingDetail(true);
     void loadMatchDetails(m.leagueId, m.id, m.phase)
@@ -845,6 +858,7 @@ export function MatchCard({
         if (active) setDetail(value);
       })
       .finally(() => {
+        if (inFlightDetailKeyRef.current === key) inFlightDetailKeyRef.current = null;
         if (active) setLoadingDetail(false);
       });
     return () => {
@@ -854,6 +868,9 @@ export function MatchCard({
 
   useEffect(() => {
     if (!expanded || detailTab !== "markets" || propEvidence) return;
+    const key = `${m.leagueId}:${m.home}:${m.away}`;
+    if (attemptedPropKeysRef.current.has(key)) return;
+    attemptedPropKeysRef.current.add(key);
     let active = true;
     setLoadingPropsEvidence(true);
     void loadMatchScorerAndTeamEvidence(m.leagueId, m.home, m.away)

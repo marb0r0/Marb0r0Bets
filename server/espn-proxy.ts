@@ -37,9 +37,13 @@ let serverRateLimitedUntil = 0;
 let initializedFromDisk = false;
 let diskDirtyTimer: ReturnType<typeof setTimeout> | null = null;
 
+const IS_SERVERLESS_VERCEL =
+  process.env.VERCEL === "1" || process.env.VERCEL === "true";
+
 function ensureDiskHydrated(dataDir = DEFAULT_DATA_DIR): void {
   if (initializedFromDisk) return;
   initializedFromDisk = true;
+  if (IS_SERVERLESS_VERCEL) return;
   try {
     const file = path.join(dataDir, ESPN_CACHE_FILENAME);
     if (!fs.existsSync(file)) return;
@@ -57,7 +61,7 @@ function ensureDiskHydrated(dataDir = DEFAULT_DATA_DIR): void {
 }
 
 function schedulePersistDisk(dataDir = DEFAULT_DATA_DIR): void {
-  if (diskDirtyTimer) return;
+  if (IS_SERVERLESS_VERCEL || diskDirtyTimer) return;
   diskDirtyTimer = setTimeout(() => {
     diskDirtyTimer = null;
     try {
@@ -241,211 +245,316 @@ export async function fetchEspnJsonWithServerCache(options: {
   return task;
 }
 
-function sendProxyResult(res: Response, result: FetchResult): void {
-  res.setHeader("Cache-Control", "no-store");
+type ProxyResponseLike = {
+  setHeader(name: string, value: string): unknown;
+  status(code: number): { json(body: unknown): unknown };
+};
+
+function sendProxyResult(
+  res: ProxyResponseLike,
+  result: FetchResult,
+  cacheControl = "no-store"
+): void {
+  res.setHeader(
+    "Cache-Control",
+    result.status === 200 && result.cacheHeader !== "STALE" ? cacheControl : "no-store"
+  );
   res.setHeader("X-Cache", result.cacheHeader);
   res.status(result.status).json(result.body);
+}
+
+export async function dispatchEspnProxy(
+  routePath: string,
+  query: Record<string, unknown>,
+  res: ProxyResponseLike,
+  fetcher: typeof fetch = fetch,
+  options?: { edgeCache?: boolean }
+): Promise<boolean> {
+  const normalizedRoute = routePath.replace(/^\/+|\/+$/g, "");
+  const q = (key: string, fallback = "") => {
+    const raw = query[key];
+    return Array.isArray(raw) ? String(raw[0] ?? fallback).trim() : String(raw ?? fallback).trim();
+  };
+  const edge = Boolean(options?.edgeCache);
+
+  switch (normalizedRoute) {
+    case "soccer/summary": {
+      const leagueId = q("leagueId");
+      const eventId = q("eventId");
+      const phase = q("phase", "pre");
+      if (!isValidSlug(leagueId) || !isValidNumericId(eventId)) {
+        res.status(400).json({ error: "invalid_parameters" });
+        return true;
+      }
+      const baseTtl = resolvePhaseTtl(phase);
+      const result = await fetchEspnJsonWithServerCache({
+        cacheKey: `soccer:summary:${leagueId}:${eventId}`,
+        targetUrl: `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/summary?event=${encodeURIComponent(eventId)}`,
+        ttlMs: baseTtl.ttlMs,
+        staleTtlMs: baseTtl.staleTtlMs,
+        persistToDisk: true,
+        dynamicTtl: (payload) => resolvePhaseTtl(phase, payload),
+        fetcher,
+      });
+      const cc = edge
+        ? phase === "in"
+          ? "public, s-maxage=20, stale-while-revalidate=60"
+          : phase === "post"
+            ? "public, s-maxage=3600, stale-while-revalidate=86400"
+            : "public, s-maxage=120, stale-while-revalidate=600"
+        : "no-store";
+      sendProxyResult(res, result, cc);
+      return true;
+    }
+
+    case "soccer/standings": {
+      const leagueId = q("leagueId");
+      const season = q("season");
+      if (!isValidSlug(leagueId) || (season !== "" && !isValidSeason(season))) {
+        res.status(400).json({ error: "invalid_parameters" });
+        return true;
+      }
+      const qs = season ? `?season=${encodeURIComponent(season)}` : "";
+      const result = await fetchEspnJsonWithServerCache({
+        cacheKey: `soccer:standings:${leagueId}:${season || "current"}`,
+        targetUrl: `https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(leagueId)}/standings${qs}`,
+        ttlMs: 30 * 60_000,
+        staleTtlMs: 24 * 60 * 60_000,
+        persistToDisk: true,
+        fetcher,
+      });
+      sendProxyResult(
+        res,
+        result,
+        edge ? "public, s-maxage=900, stale-while-revalidate=3600" : "no-store"
+      );
+      return true;
+    }
+
+    case "soccer/teams": {
+      const leagueId = q("leagueId");
+      if (!isValidSlug(leagueId)) {
+        res.status(400).json({ error: "invalid_parameters" });
+        return true;
+      }
+      const result = await fetchEspnJsonWithServerCache({
+        cacheKey: `soccer:teams:${leagueId}`,
+        targetUrl: `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/teams?limit=1000`,
+        ttlMs: 12 * 60 * 60_000,
+        staleTtlMs: 72 * 60 * 60_000,
+        persistToDisk: true,
+        fetcher,
+      });
+      sendProxyResult(
+        res,
+        result,
+        edge ? "public, s-maxage=3600, stale-while-revalidate=21600" : "no-store"
+      );
+      return true;
+    }
+
+    case "soccer/roster": {
+      const leagueId = q("leagueId");
+      const teamId = q("teamId");
+      if (!isValidSlug(leagueId) || !isValidNumericId(teamId)) {
+        res.status(400).json({ error: "invalid_parameters" });
+        return true;
+      }
+      const result = await fetchEspnJsonWithServerCache({
+        cacheKey: `soccer:roster:${leagueId}:${teamId}`,
+        targetUrl: `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/teams/${encodeURIComponent(teamId)}/roster`,
+        ttlMs: 6 * 60 * 60_000,
+        staleTtlMs: 48 * 60 * 60_000,
+        persistToDisk: true,
+        fetcher,
+      });
+      sendProxyResult(
+        res,
+        result,
+        edge ? "public, s-maxage=3600, stale-while-revalidate=21600" : "no-store"
+      );
+      return true;
+    }
+
+    case "soccer/schedule": {
+      const leagueId = q("leagueId");
+      const teamId = q("teamId");
+      const season = q("season");
+      if (!isValidSlug(leagueId) || !isValidNumericId(teamId) || !isValidSeason(season)) {
+        res.status(400).json({ error: "invalid_parameters" });
+        return true;
+      }
+      const result = await fetchEspnJsonWithServerCache({
+        cacheKey: `soccer:schedule:${leagueId}:${teamId}:${season}`,
+        targetUrl: `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/teams/${encodeURIComponent(teamId)}/schedule?season=${encodeURIComponent(season)}`,
+        ttlMs: 20 * 60_000,
+        staleTtlMs: 12 * 60 * 60_000,
+        persistToDisk: true,
+        fetcher,
+      });
+      sendProxyResult(
+        res,
+        result,
+        edge ? "public, s-maxage=600, stale-while-revalidate=3600" : "no-store"
+      );
+      return true;
+    }
+
+    case "soccer/player-stats": {
+      const leagueId = q("leagueId");
+      const athleteId = q("athleteId");
+      if (!isValidSlug(leagueId) || !isValidNumericId(athleteId)) {
+        res.status(400).json({ error: "invalid_parameters" });
+        return true;
+      }
+      const result = await fetchEspnJsonWithServerCache({
+        cacheKey: `soccer:player-stats:${leagueId}:${athleteId}`,
+        targetUrl: `https://sports.core.api.espn.com/v2/sports/soccer/leagues/${encodeURIComponent(leagueId)}/athletes/${encodeURIComponent(athleteId)}/statistics`,
+        ttlMs: 6 * 60 * 60_000,
+        staleTtlMs: 48 * 60 * 60_000,
+        persistToDisk: true,
+        fetcher,
+      });
+      sendProxyResult(
+        res,
+        result,
+        edge ? "public, s-maxage=3600, stale-while-revalidate=21600" : "no-store"
+      );
+      return true;
+    }
+
+    case "multi-sport/scoreboard": {
+      const espnSport = q("espnSport");
+      const slug = q("slug");
+      const date = q("date");
+      if (
+        !ALLOWED_MULTI_SPORT_TYPES.has(espnSport) ||
+        !isValidSlug(slug) ||
+        !isValidDateYyyymmdd(date)
+      ) {
+        res.status(400).json({ error: "invalid_parameters" });
+        return true;
+      }
+      const result = await fetchEspnJsonWithServerCache({
+        cacheKey: `ms:scoreboard:${espnSport}:${slug}:${date}`,
+        targetUrl: `https://site.api.espn.com/apis/site/v2/sports/${encodeURIComponent(espnSport)}/${encodeURIComponent(slug)}/scoreboard?dates=${encodeURIComponent(date)}`,
+        ttlMs: 90_000,
+        staleTtlMs: 12 * 60 * 60_000,
+        persistToDisk: true,
+        dynamicTtl: (payload) => {
+          const events = Array.isArray((payload as Record<string, unknown>)?.events)
+            ? ((payload as Record<string, unknown>).events as Array<Record<string, unknown>>)
+            : [];
+          const hasLive = events.some((ev) => {
+            const st = (ev.status as Record<string, Record<string, unknown>> | undefined)?.type?.state;
+            return st === "in";
+          });
+          const allPost =
+            events.length > 0 &&
+            events.every((ev) => {
+              const st = (ev.status as Record<string, Record<string, unknown>> | undefined)?.type?.state;
+              return st === "post";
+            });
+          return {
+            ttlMs: allPost ? 6 * 60 * 60_000 : hasLive ? 30_000 : 90_000,
+            staleTtlMs: 12 * 60 * 60_000,
+          };
+        },
+        fetcher,
+      });
+      sendProxyResult(
+        res,
+        result,
+        edge ? "public, s-maxage=30, stale-while-revalidate=120" : "no-store"
+      );
+      return true;
+    }
+
+    case "multi-sport/standings": {
+      const espnSport = q("espnSport");
+      const slug = q("slug");
+      if (!ALLOWED_MULTI_SPORT_TYPES.has(espnSport) || !isValidSlug(slug)) {
+        res.status(400).json({ error: "invalid_parameters" });
+        return true;
+      }
+      const result = await fetchEspnJsonWithServerCache({
+        cacheKey: `ms:standings:${espnSport}:${slug}`,
+        targetUrl: `https://site.api.espn.com/apis/v2/sports/${encodeURIComponent(espnSport)}/${encodeURIComponent(slug)}/standings`,
+        ttlMs: 30 * 60_000,
+        staleTtlMs: 24 * 60 * 60_000,
+        persistToDisk: true,
+        fetcher,
+      });
+      sendProxyResult(
+        res,
+        result,
+        edge ? "public, s-maxage=900, stale-while-revalidate=3600" : "no-store"
+      );
+      return true;
+    }
+
+    case "multi-sport/summary": {
+      const espnSport = q("espnSport");
+      const slug = q("slug");
+      const eventId = q("eventId");
+      const phase = q("phase", "pre");
+      if (
+        !ALLOWED_MULTI_SPORT_TYPES.has(espnSport) ||
+        !isValidSlug(slug) ||
+        !isValidNumericId(eventId)
+      ) {
+        res.status(400).json({ error: "invalid_parameters" });
+        return true;
+      }
+      const baseTtl = resolvePhaseTtl(phase);
+      const result = await fetchEspnJsonWithServerCache({
+        cacheKey: `ms:summary:${espnSport}:${slug}:${eventId}`,
+        targetUrl: `https://site.api.espn.com/apis/site/v2/sports/${encodeURIComponent(espnSport)}/${encodeURIComponent(slug)}/summary?event=${encodeURIComponent(eventId)}`,
+        ttlMs: baseTtl.ttlMs,
+        staleTtlMs: baseTtl.staleTtlMs,
+        persistToDisk: true,
+        dynamicTtl: (payload) => resolvePhaseTtl(phase, payload),
+        fetcher,
+      });
+      const cc = edge
+        ? phase === "in"
+          ? "public, s-maxage=20, stale-while-revalidate=60"
+          : phase === "post"
+            ? "public, s-maxage=3600, stale-while-revalidate=86400"
+            : "public, s-maxage=120, stale-while-revalidate=600"
+        : "no-store";
+      sendProxyResult(res, result, cc);
+      return true;
+    }
+
+    default:
+      return false;
+  }
 }
 
 export function registerEspnProxyRoutes(
   app: Express,
   fetcher: typeof fetch = fetch
 ): void {
-  app.get("/api/espn/soccer/summary", async (req: Request, res: Response) => {
-    const leagueId = String(req.query.leagueId ?? "").trim();
-    const eventId = String(req.query.eventId ?? "").trim();
-    const phase = String(req.query.phase ?? "pre").trim();
-    if (!isValidSlug(leagueId) || !isValidNumericId(eventId)) {
-      res.status(400).json({ error: "invalid_parameters" });
-      return;
-    }
-    const baseTtl = resolvePhaseTtl(phase);
-    const result = await fetchEspnJsonWithServerCache({
-      cacheKey: `soccer:summary:${leagueId}:${eventId}`,
-      targetUrl: `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/summary?event=${encodeURIComponent(eventId)}`,
-      ttlMs: baseTtl.ttlMs,
-      staleTtlMs: baseTtl.staleTtlMs,
-      persistToDisk: true,
-      dynamicTtl: (payload) => resolvePhaseTtl(phase, payload),
-      fetcher,
+  const routes = [
+    "soccer/summary",
+    "soccer/standings",
+    "soccer/teams",
+    "soccer/roster",
+    "soccer/schedule",
+    "soccer/player-stats",
+    "multi-sport/scoreboard",
+    "multi-sport/standings",
+    "multi-sport/summary",
+  ];
+  for (const route of routes) {
+    app.get(`/api/espn/${route}`, async (req: Request, res: Response) => {
+      await dispatchEspnProxy(
+        route,
+        req.query as Record<string, unknown>,
+        res,
+        fetcher
+      );
     });
-    sendProxyResult(res, result);
-  });
-
-  app.get("/api/espn/soccer/standings", async (req: Request, res: Response) => {
-    const leagueId = String(req.query.leagueId ?? "").trim();
-    const season = String(req.query.season ?? "").trim();
-    if (!isValidSlug(leagueId) || (season !== "" && !isValidSeason(season))) {
-      res.status(400).json({ error: "invalid_parameters" });
-      return;
-    }
-    const query = season ? `?season=${encodeURIComponent(season)}` : "";
-    const result = await fetchEspnJsonWithServerCache({
-      cacheKey: `soccer:standings:${leagueId}:${season || "current"}`,
-      targetUrl: `https://site.api.espn.com/apis/v2/sports/soccer/${encodeURIComponent(leagueId)}/standings${query}`,
-      ttlMs: 30 * 60_000,
-      staleTtlMs: 24 * 60 * 60_000,
-      persistToDisk: true,
-      fetcher,
-    });
-    sendProxyResult(res, result);
-  });
-
-  app.get("/api/espn/soccer/teams", async (req: Request, res: Response) => {
-    const leagueId = String(req.query.leagueId ?? "").trim();
-    if (!isValidSlug(leagueId)) {
-      res.status(400).json({ error: "invalid_parameters" });
-      return;
-    }
-    const result = await fetchEspnJsonWithServerCache({
-      cacheKey: `soccer:teams:${leagueId}`,
-      targetUrl: `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/teams?limit=1000`,
-      ttlMs: 12 * 60 * 60_000,
-      staleTtlMs: 72 * 60 * 60_000,
-      persistToDisk: true,
-      fetcher,
-    });
-    sendProxyResult(res, result);
-  });
-
-  app.get("/api/espn/soccer/roster", async (req: Request, res: Response) => {
-    const leagueId = String(req.query.leagueId ?? "").trim();
-    const teamId = String(req.query.teamId ?? "").trim();
-    if (!isValidSlug(leagueId) || !isValidNumericId(teamId)) {
-      res.status(400).json({ error: "invalid_parameters" });
-      return;
-    }
-    const result = await fetchEspnJsonWithServerCache({
-      cacheKey: `soccer:roster:${leagueId}:${teamId}`,
-      targetUrl: `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/teams/${encodeURIComponent(teamId)}/roster`,
-      ttlMs: 6 * 60 * 60_000,
-      staleTtlMs: 48 * 60 * 60_000,
-      persistToDisk: true,
-      fetcher,
-    });
-    sendProxyResult(res, result);
-  });
-
-  app.get("/api/espn/soccer/schedule", async (req: Request, res: Response) => {
-    const leagueId = String(req.query.leagueId ?? "").trim();
-    const teamId = String(req.query.teamId ?? "").trim();
-    const season = String(req.query.season ?? "").trim();
-    if (!isValidSlug(leagueId) || !isValidNumericId(teamId) || !isValidSeason(season)) {
-      res.status(400).json({ error: "invalid_parameters" });
-      return;
-    }
-    const result = await fetchEspnJsonWithServerCache({
-      cacheKey: `soccer:schedule:${leagueId}:${teamId}:${season}`,
-      targetUrl: `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/teams/${encodeURIComponent(teamId)}/schedule?season=${encodeURIComponent(season)}`,
-      ttlMs: 20 * 60_000,
-      staleTtlMs: 12 * 60 * 60_000,
-      persistToDisk: true,
-      fetcher,
-    });
-    sendProxyResult(res, result);
-  });
-
-  app.get("/api/espn/soccer/player-stats", async (req: Request, res: Response) => {
-    const leagueId = String(req.query.leagueId ?? "").trim();
-    const athleteId = String(req.query.athleteId ?? "").trim();
-    if (!isValidSlug(leagueId) || !isValidNumericId(athleteId)) {
-      res.status(400).json({ error: "invalid_parameters" });
-      return;
-    }
-    const result = await fetchEspnJsonWithServerCache({
-      cacheKey: `soccer:player-stats:${leagueId}:${athleteId}`,
-      targetUrl: `https://sports.core.api.espn.com/v2/sports/soccer/leagues/${encodeURIComponent(leagueId)}/athletes/${encodeURIComponent(athleteId)}/statistics`,
-      ttlMs: 6 * 60 * 60_000,
-      staleTtlMs: 48 * 60 * 60_000,
-      persistToDisk: true,
-      fetcher,
-    });
-    sendProxyResult(res, result);
-  });
-
-  app.get("/api/espn/multi-sport/scoreboard", async (req: Request, res: Response) => {
-    const espnSport = String(req.query.espnSport ?? "").trim();
-    const slug = String(req.query.slug ?? "").trim();
-    const date = String(req.query.date ?? "").trim();
-    if (
-      !ALLOWED_MULTI_SPORT_TYPES.has(espnSport) ||
-      !isValidSlug(slug) ||
-      !isValidDateYyyymmdd(date)
-    ) {
-      res.status(400).json({ error: "invalid_parameters" });
-      return;
-    }
-    const result = await fetchEspnJsonWithServerCache({
-      cacheKey: `ms:scoreboard:${espnSport}:${slug}:${date}`,
-      targetUrl: `https://site.api.espn.com/apis/site/v2/sports/${encodeURIComponent(espnSport)}/${encodeURIComponent(slug)}/scoreboard?dates=${encodeURIComponent(date)}`,
-      ttlMs: 90_000,
-      staleTtlMs: 12 * 60 * 60_000,
-      persistToDisk: true,
-      dynamicTtl: (payload) => {
-        const events = Array.isArray((payload as Record<string, unknown>)?.events)
-          ? ((payload as Record<string, unknown>).events as Array<Record<string, unknown>>)
-          : [];
-        const hasLive = events.some((ev) => {
-          const st = (ev.status as Record<string, Record<string, unknown>> | undefined)?.type?.state;
-          return st === "in";
-        });
-        const allPost =
-          events.length > 0 &&
-          events.every((ev) => {
-            const st = (ev.status as Record<string, Record<string, unknown>> | undefined)?.type?.state;
-            return st === "post";
-          });
-        return {
-          ttlMs: allPost ? 6 * 60 * 60_000 : hasLive ? 30_000 : 90_000,
-          staleTtlMs: 12 * 60 * 60_000,
-        };
-      },
-      fetcher,
-    });
-    sendProxyResult(res, result);
-  });
-
-  app.get("/api/espn/multi-sport/standings", async (req: Request, res: Response) => {
-    const espnSport = String(req.query.espnSport ?? "").trim();
-    const slug = String(req.query.slug ?? "").trim();
-    if (!ALLOWED_MULTI_SPORT_TYPES.has(espnSport) || !isValidSlug(slug)) {
-      res.status(400).json({ error: "invalid_parameters" });
-      return;
-    }
-    const result = await fetchEspnJsonWithServerCache({
-      cacheKey: `ms:standings:${espnSport}:${slug}`,
-      targetUrl: `https://site.api.espn.com/apis/v2/sports/${encodeURIComponent(espnSport)}/${encodeURIComponent(slug)}/standings`,
-      ttlMs: 30 * 60_000,
-      staleTtlMs: 24 * 60 * 60_000,
-      persistToDisk: true,
-      fetcher,
-    });
-    sendProxyResult(res, result);
-  });
-
-  app.get("/api/espn/multi-sport/summary", async (req: Request, res: Response) => {
-    const espnSport = String(req.query.espnSport ?? "").trim();
-    const slug = String(req.query.slug ?? "").trim();
-    const eventId = String(req.query.eventId ?? "").trim();
-    const phase = String(req.query.phase ?? "pre").trim();
-    if (
-      !ALLOWED_MULTI_SPORT_TYPES.has(espnSport) ||
-      !isValidSlug(slug) ||
-      !isValidNumericId(eventId)
-    ) {
-      res.status(400).json({ error: "invalid_parameters" });
-      return;
-    }
-    const baseTtl = resolvePhaseTtl(phase);
-    const result = await fetchEspnJsonWithServerCache({
-      cacheKey: `ms:summary:${espnSport}:${slug}:${eventId}`,
-      targetUrl: `https://site.api.espn.com/apis/site/v2/sports/${encodeURIComponent(espnSport)}/${encodeURIComponent(slug)}/summary?event=${encodeURIComponent(eventId)}`,
-      ttlMs: baseTtl.ttlMs,
-      staleTtlMs: baseTtl.staleTtlMs,
-      persistToDisk: true,
-      dynamicTtl: (payload) => resolvePhaseTtl(phase, payload),
-      fetcher,
-    });
-    sendProxyResult(res, result);
-  });
+  }
 }

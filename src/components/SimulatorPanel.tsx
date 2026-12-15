@@ -12,6 +12,17 @@ function parseOddInput(raw: string): number | null {
   return Number.isFinite(n) && n >= 1.01 && n <= 200 ? n : null;
 }
 
+const SIM_CHART_MARGIN = { top: 10, right: 8, left: -18, bottom: 0 };
+const SIM_TOOLTIP_STYLE = {
+  background: "#121b15",
+  border: "1px solid #354739",
+  borderRadius: 8,
+  color: "#edf4ec",
+  fontSize: 12,
+};
+const SIM_BAR_RADIUS: [number, number, number, number] = [5, 5, 0, 0];
+const formatSimTooltip = (val: unknown): [string, string] => [`${val}%`, "Probabilidade"];
+
 export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
   const [selectedMatchId, setSelectedMatchId] = useState("");
   const [runs, setRuns] = useState(10000);
@@ -119,15 +130,19 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
     }
   };
 
-  const chartData = simResult
-    ? simResult.mostFrequentScores.slice(0, 8).map((item) => ({
-        score: item.score,
-        pct: Number((item.pct * 100).toFixed(1)),
-      }))
-    : analytical.topExactScores.map((item) => ({
-        score: item.score,
-        pct: Number((item.prob * 100).toFixed(1)),
-      }));
+  const chartData = useMemo(
+    () =>
+      simResult
+        ? simResult.mostFrequentScores.slice(0, 8).map((item) => ({
+            score: item.score,
+            pct: Number((item.pct * 100).toFixed(1)),
+          }))
+        : analytical.topExactScores.map((item) => ({
+            score: item.score,
+            pct: Number((item.prob * 100).toFixed(1)),
+          })),
+    [simResult, analytical.topExactScores]
+  );
 
   return (
     <section className="panel stack-lg">
@@ -275,22 +290,16 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
                   {simResult ? "Marcadores exatos simulados (%)" : "Marcadores exatos analíticos mais prováveis (%)"}
                 </span>
                 <div className="chart-area-wrap-sm">
-                  <ResponsiveContainer>
-                    <BarChart data={chartData} margin={{ top: 10, right: 8, left: -18, bottom: 0 }}>
+                  <ResponsiveContainer width="100%" height={200} minWidth={0} debounce={80}>
+                    <BarChart data={chartData} margin={SIM_CHART_MARGIN}>
                       <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
-                      <XAxis dataKey="score" stroke="#96a899" fontSize={12} />
-                      <YAxis stroke="#96a899" fontSize={12} unit="%" />
+                      <XAxis dataKey="score" height={30} stroke="#96a899" fontSize={12} />
+                      <YAxis width={42} stroke="#96a899" fontSize={12} unit="%" />
                       <Tooltip
-                        contentStyle={{
-                          background: "#121b15",
-                          border: "1px solid #354739",
-                          borderRadius: 8,
-                          color: "#edf4ec",
-                          fontSize: 12,
-                        }}
-                        formatter={(val) => [`${val}%`, "Probabilidade"]}
+                        contentStyle={SIM_TOOLTIP_STYLE}
+                        formatter={formatSimTooltip}
                       />
-                      <Bar dataKey="pct" fill="#9cd673" radius={[5, 5, 0, 0]} />
+                      <Bar dataKey="pct" fill="#9cd673" radius={SIM_BAR_RADIUS} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

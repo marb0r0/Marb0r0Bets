@@ -120,14 +120,20 @@ export default function MatchXRayModal({
     };
   }, []);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const isModalOpen = Boolean(m);
+  const attemptedDetailKeysRef = useRef<Set<string>>(new Set());
+  const attemptedPropKeysRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
-    if (!m) return;
+    if (!isModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [m, onClose]);
+  }, [isModalOpen]);
 
   const matchId = m?.id ?? null;
   const leagueId = m?.leagueId ?? null;
@@ -135,6 +141,9 @@ export default function MatchXRayModal({
 
   useEffect(() => {
     if (!matchId || !leagueId || !phase || externalDetail) return;
+    const key = `${phase}:${leagueId}:${matchId}`;
+    if (attemptedDetailKeysRef.current.has(key)) return;
+    attemptedDetailKeysRef.current.add(key);
     let active = true;
     setLoadingDetail(true);
     void loadMatchDetails(leagueId, matchId, phase)
@@ -156,6 +165,9 @@ export default function MatchXRayModal({
   const awayName = m?.away ?? null;
   useEffect(() => {
     if (!matchId || !leagueId || !homeName || !awayName) return;
+    const key = `${matchId}:${leagueId}:${homeName}:${awayName}`;
+    if (attemptedPropKeysRef.current.has(key)) return;
+    attemptedPropKeysRef.current.add(key);
     let active = true;
     setLoadingPropsEvidence(true);
     void loadMatchScorerAndTeamEvidence(leagueId, homeName, awayName)

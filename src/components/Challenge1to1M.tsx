@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Flame,
@@ -660,6 +660,9 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     }
   }, [dateOffset, runSettlementWithSources]);
 
+  const seedRef = useRef(seed);
+  seedRef.current = seed;
+
   const generateProposal = useCallback(
     async (
       forceNewSeed = false,
@@ -671,8 +674,11 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       if (!pool.length) {
         pool = await collectCandidates();
       }
-      const nextSeed = forceNewSeed ? Date.now() : seed;
-      if (forceNewSeed) setSeed(nextSeed);
+      const nextSeed = forceNewSeed ? Date.now() : seedRef.current;
+      if (forceNewSeed) {
+        seedRef.current = nextSeed;
+        setSeed(nextSeed);
+      }
       const excludeIds = forceNewSeed
         ? state.currentProposal?.legs.map((l) => l.id) ?? []
         : [];
@@ -702,7 +708,6 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
       candidates,
       collectCandidates,
       legPreset,
-      seed,
       state.currentProposal,
       state.kellyFraction,
       persist,
@@ -727,10 +732,15 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
     };
   }, []);
 
+  const autoUpgradedProposalKeysRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (!state.active || loading || candidates.length < MIN_CHALLENGE_LEGS) return;
     const cur = state.currentProposal;
     if (cur && (cur.legs.length < MIN_CHALLENGE_LEGS || cur.minConsensus < MIN_CONSENSUS)) {
+      const upgradeKey = `${cur.id}:${candidates.length}`;
+      if (autoUpgradedProposalKeysRef.current.has(upgradeKey)) return;
+      autoUpgradedProposalKeysRef.current.add(upgradeKey);
       void generateProposal(true, undefined, candidates);
     }
   }, [state.active, state.currentProposal, loading, candidates, generateProposal]);

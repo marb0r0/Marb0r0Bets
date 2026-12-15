@@ -231,15 +231,25 @@ export default function App() {
   );
   const agentLearningStateRef = useRef(agentLearningState);
   agentLearningStateRef.current = agentLearningState;
-  const degradedLiveCategories = useMemo(
-    () => summarizeLiveLedger(liveForecastRecords).degradedCategories,
+  const degradedLiveCategoriesKey = useMemo(
+    () => summarizeLiveLedger(liveForecastRecords).degradedCategories.join("|"),
     [liveForecastRecords]
   );
+  const degradedLiveCategories = useMemo(
+    () => (degradedLiveCategoriesKey ? degradedLiveCategoriesKey.split("|") : []),
+    [degradedLiveCategoriesKey]
+  );
+  const handleConsumeInitialSlot = useCallback(() => setSelectedSlotId(null), []);
+  const handleCloseSlipDrawer = useCallback(() => setSlipDrawerOpen(false), []);
+  const handleCloseInspectedMatch = useCallback(() => setInspectedMatchId(null), []);
+  const handleCloseCommandPalette = useCallback(() => setCommandPaletteOpen(false), []);
 
   const requestSequence = useRef(0);
   const boardDateOffsetRef = useRef<number | null>(null);
   const liveMatchesRef = useRef<MatchView[]>([]);
   const lastPreAuditSigRef = useRef("");
+  const lastCompletedLedgerSigRef = useRef("");
+  const lastAutoSettleSigRef = useRef("");
   const bootstrapInFlightRef = useRef(false);
   const bootstrappedOffsetsRef = useRef<Set<number>>(new Set());
   const partialRetryAtRef = useRef<Record<number, number>>({});
@@ -263,9 +273,7 @@ export default function App() {
   const [historyDetailStatus, setHistoryDetailStatus] = useState("");
   const [agentContexts, setAgentContexts] = useState<Record<string, MatchAgentContext | null>>({});
   const agentContextsRef = useRef<Record<string, MatchAgentContext | null>>({});
-  useEffect(() => {
-    agentContextsRef.current = agentContexts;
-  }, [agentContexts]);
+  agentContextsRef.current = agentContexts;
   const [agentLoadingIds, setAgentLoadingIds] = useState<Record<string, boolean>>({});
   const [agentBatchBusy, setAgentBatchBusy] = useState(false);
   const [liveDetails, setLiveDetails] = useState<Record<string, MatchDetail>>({});
@@ -276,6 +284,9 @@ export default function App() {
   const [livePrevTelemetry, setLivePrevTelemetry] = useState<Record<string, LiveTelemetrySnapshot>>({});
   const [inspectedMatchId, setInspectedMatchId] = useState<string | null>(null);
   const [closingLines, setClosingLines] = useState<Record<string, ClosingLineItem>>({});
+  const closingLinesRef = useRef(closingLines);
+  closingLinesRef.current = closingLines;
+  const lastClosingTrackSigRef = useRef("");
 
   useEffect(() => {
     let active = true;
@@ -303,9 +314,16 @@ export default function App() {
     void hydrateFromServer(window.localStorage).then((res) => {
       if (!active) return;
       if (gen === syncGenRef.current) setSyncStatus(res.synced ? "synced" : "error");
-      if (res.forecastRecords.length) setForecastRecords(res.forecastRecords);
-      if (res.liveForecastRecords.length) setLiveForecastRecords(res.liveForecastRecords);
+      if (res.forecastRecords.length) {
+        forecastRecordsRef.current = res.forecastRecords;
+        setForecastRecords(res.forecastRecords);
+      }
+      if (res.liveForecastRecords.length) {
+        liveForecastRecordsRef.current = res.liveForecastRecords;
+        setLiveForecastRecords(res.liveForecastRecords);
+      }
       if (res.agentAuditRecords.length) {
+        agentAuditRecordsRef.current = res.agentAuditRecords;
         setAgentAuditRecords(res.agentAuditRecords);
         const recomputed = recomputeAgentLearningState(
           res.agentAuditRecords,
@@ -313,8 +331,10 @@ export default function App() {
           window.localStorage
         );
         saveAgentLearningState(window.localStorage, recomputed);
+        agentLearningStateRef.current = recomputed;
         setAgentLearningState(recomputed);
       } else if (res.agentLearningState.settledCount > 0) {
+        agentLearningStateRef.current = res.agentLearningState;
         setAgentLearningState(res.agentLearningState);
       }
       const nextSlip = readSlip();
@@ -332,7 +352,10 @@ export default function App() {
     });
     void fetchClosingLinesMap().then((map) => {
       if (!active || !Object.keys(map).length) return;
-      setClosingLines(map);
+      if (JSON.stringify(map) !== JSON.stringify(closingLinesRef.current)) {
+        closingLinesRef.current = map;
+        setClosingLines(map);
+      }
       const updated = applyClosingLinesToLedgers(window.localStorage, map);
       if (updated > 0) {
         window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
@@ -462,7 +485,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [board?.feedStatus, board?.failedLeagues.length, dateOffset, loading, refreshing]);
 
-  const matches = board?.matches ?? [];
+  const matches = useMemo(() => board?.matches ?? [], [board?.matches]);
   useEffect(() => {
     liveMatchesRef.current = matches;
   }, [matches]);
@@ -574,10 +597,12 @@ export default function App() {
 
       const prevTelemetryUpdates: Record<string, LiveTelemetrySnapshot> = {};
       setLiveDetails((prev) => {
+        let anyUpdated = false;
         const next = { ...prev };
         for (const [matchItem, det] of fetched) {
           if (det.status !== "unavailable" || !next[matchItem.id]) {
             next[matchItem.id] = det;
+            anyUpdated = true;
           }
           const min = parseLiveMinute(matchItem.detail);
           if (min !== null && det.status !== "unavailable") {
@@ -604,7 +629,7 @@ export default function App() {
             }
           }
         }
-        return next;
+        return anyUpdated ? next : prev;
       });
       if (Object.keys(prevTelemetryUpdates).length > 0) {
         setLivePrevTelemetry((prev) => ({ ...prev, ...prevTelemetryUpdates }));
@@ -625,16 +650,27 @@ export default function App() {
     if (typeof window === "undefined") return;
     const latestHistory = loadHistoricalResults(window.localStorage);
     setHistoryCount(latestHistory.length);
-    setBoard((existing) =>
-      existing
-        ? {
-            ...existing,
-            matches: existing.matches.map((item) =>
-              applyHistoricalStrengthToMatch(item, latestHistory)
-            ),
-          }
-        : existing
-    );
+    setBoard((existing) => {
+      if (!existing) return existing;
+      let changed = false;
+      const nextMatches = existing.matches.map((item) => {
+        const updated = applyHistoricalStrengthToMatch(item, latestHistory);
+        const same =
+          updated.modelSource === item.modelSource &&
+          updated.historicalMatches === item.historicalMatches &&
+          updated.historicalHomeMatches === item.historicalHomeMatches &&
+          updated.historicalAwayMatches === item.historicalAwayMatches &&
+          updated.homeXg === item.homeXg &&
+          updated.awayXg === item.awayXg &&
+          updated.modelRaw.home === item.modelRaw.home &&
+          updated.modelRaw.draw === item.modelRaw.draw &&
+          updated.modelRaw.away === item.modelRaw.away;
+        if (same) return item;
+        changed = true;
+        return updated;
+      });
+      return changed ? { ...existing, matches: nextMatches } : existing;
+    });
   };
 
   const runHistoryBootstrap = async (force = false) => {
@@ -758,10 +794,16 @@ export default function App() {
     if (typeof window === "undefined" || !matches.length) return;
     const completed = collectCompletedMatchesForLedger(matches);
     if (completed.length > 0) {
-      const report = mergeHistoricalResults(window.localStorage, completed);
-      setHistoryCount(report.total);
-      if (report.imported > 0) {
-        applyLocalHistoryToCurrentBoard();
+      const completedSig = completed
+        .map((r) => `${r.leagueId}:${r.kickoff}:${r.home}:${r.away}:${r.homeGoals}-${r.awayGoals}`)
+        .join("|");
+      if (completedSig !== lastCompletedLedgerSigRef.current) {
+        lastCompletedLedgerSigRef.current = completedSig;
+        const report = mergeHistoricalResults(window.localStorage, completed);
+        setHistoryCount(report.total);
+        if (report.imported > 0 && report.persisted !== false) {
+          applyLocalHistoryToCurrentBoard();
+        }
       }
     }
     if (!bootstrappedOffsetsRef.current.has(dateOffset) && matches.some((m) => m.phase === "pre")) {
@@ -800,16 +842,28 @@ export default function App() {
       void loadContextsInBatches(contextCandidates);
     }
     if (authState === "authenticated") {
-      void trackBoardClosingLines(matches)
-        .then(() => fetchClosingLinesMap())
-        .then((map) => {
-          if (!Object.keys(map).length) return;
-          setClosingLines(map);
-          const updated = applyClosingLinesToLedgers(window.localStorage, map);
-          if (updated > 0) {
-            window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-          }
-        });
+      const closingTrackSig = matches
+        .map(
+          (m) =>
+            `${m.id}:${m.phase}:${m.odds?.home ?? ""}:${m.odds?.draw ?? ""}:${m.odds?.away ?? ""}`
+        )
+        .join("|");
+      if (closingTrackSig !== lastClosingTrackSigRef.current) {
+        lastClosingTrackSigRef.current = closingTrackSig;
+        void trackBoardClosingLines(matches)
+          .then(() => fetchClosingLinesMap())
+          .then((map) => {
+            if (!Object.keys(map).length) return;
+            if (JSON.stringify(map) !== JSON.stringify(closingLinesRef.current)) {
+              closingLinesRef.current = map;
+              setClosingLines(map);
+            }
+            const updated = applyClosingLinesToLedgers(window.localStorage, map);
+            if (updated > 0) {
+              window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+            }
+          });
+      }
     }
     const historicalResults = loadHistoricalResults(window.localStorage);
     const pendingTips = loadTipJournal(window.localStorage).filter(
@@ -844,33 +898,40 @@ export default function App() {
         )
       : [];
 
-    void (async () => {
-      let mergedDetails = liveDetailsRef.current;
-      if (needPostDetails.length > 0) {
-        const fetchedDetails = await Promise.all(
-          needPostDetails
-            .slice(0, 8)
-            .map(async (m) => [m.id, await loadMatchDetails(m.leagueId, m.id, "post")] as const)
+    const settleSig = `${authState}::${settleMatches
+      .map((m) => `${m.id}:${m.homeScore ?? ""}-${m.awayScore ?? ""}`)
+      .join("|")}::${pendingTips.map((t) => t.id).join(",")}`;
+    if (pendingTips.length > 0 && settleMatches.length > 0 && settleSig !== lastAutoSettleSigRef.current) {
+      lastAutoSettleSigRef.current = settleSig;
+      void (async () => {
+        let mergedDetails = liveDetailsRef.current;
+        if (needPostDetails.length > 0) {
+          const fetchedDetails = await Promise.all(
+            needPostDetails
+              .slice(0, 8)
+              .map(async (m) => [m.id, await loadMatchDetails(m.leagueId, m.id, "post")] as const)
+          );
+          const added: Record<string, MatchDetail> = {};
+          for (const [id, det] of fetchedDetails) {
+            if (det.status !== "unavailable") added[id] = det;
+          }
+          if (Object.keys(added).length > 0) {
+            mergedDetails = { ...liveDetailsRef.current, ...added };
+            liveDetailsRef.current = mergedDetails;
+            setLiveDetails((prev) => ({ ...prev, ...added }));
+          }
+        }
+        const settledReport = await autoSettleTipsFromMatchesOnServer(
+          window.localStorage,
+          matches,
+          historicalResults,
+          mergedDetails
         );
-        const added: Record<string, MatchDetail> = {};
-        for (const [id, det] of fetchedDetails) {
-          if (det.status !== "unavailable") added[id] = det;
+        if (settledReport.settled > 0) {
+          window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
         }
-        if (Object.keys(added).length > 0) {
-          mergedDetails = { ...liveDetailsRef.current, ...added };
-          setLiveDetails((prev) => ({ ...prev, ...added }));
-        }
-      }
-      const settledReport = await autoSettleTipsFromMatchesOnServer(
-        window.localStorage,
-        matches,
-        historicalResults,
-        mergedDetails
-      );
-      if (settledReport.settled > 0) {
-        window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-      }
-    })();
+      })();
+    }
   }, [matches, authState]);
 
   useEffect(() => {
@@ -1001,6 +1062,7 @@ export default function App() {
 
     if (changed) {
       const trimmed = next.slice(-2000);
+      forecastRecordsRef.current = trimmed;
       safeStorageSetItem(window.localStorage, FORECAST_KEY, JSON.stringify(trimmed));
       setForecastRecords(trimmed);
       scheduleServerPush();
@@ -1070,6 +1132,7 @@ export default function App() {
     }
 
     if (changed) {
+      liveForecastRecordsRef.current = next;
       saveLiveLedger(window.localStorage, next);
       setLiveForecastRecords(next);
       scheduleServerPush();
@@ -1274,9 +1337,11 @@ export default function App() {
     }
 
     if (changed) {
+      agentAuditRecordsRef.current = next;
       saveAgentAuditLedger(window.localStorage, next);
       setAgentAuditRecords(next);
-      const recomputed = recomputeAgentLearningState(next, forecastRecords, window.localStorage);
+      const recomputed = recomputeAgentLearningState(next, forecastRecordsRef.current, window.localStorage);
+      agentLearningStateRef.current = recomputed;
       saveAgentLearningState(window.localStorage, recomputed);
       setAgentLearningState(recomputed);
       scheduleServerPush();
@@ -1818,7 +1883,7 @@ export default function App() {
               <Suspense fallback={<PanelSkeleton label="A carregar monitor de slots Betclic…" />}>
                 <SlotsBetclic
                   initialSlotId={selectedSlotId}
-                  onConsumeInitialSlot={() => setSelectedSlotId(null)}
+                  onConsumeInitialSlot={handleConsumeInitialSlot}
                   onStateMutated={scheduleServerPush}
                 />
               </Suspense>
@@ -1918,7 +1983,7 @@ export default function App() {
 
       <BetSlipDrawer
         open={slipDrawerOpen}
-        onClose={() => setSlipDrawerOpen(false)}
+        onClose={handleCloseSlipDrawer}
         picks={slip}
         setPicks={setSlip}
         stake={stake}
@@ -1943,14 +2008,14 @@ export default function App() {
           records={forecastRecords}
           slip={slip}
           togglePick={togglePick}
-          onClose={() => setInspectedMatchId(null)}
+          onClose={handleCloseInspectedMatch}
           onStateMutated={scheduleServerPush}
         />
       </AppErrorBoundary>
 
       <CommandPalette
         open={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
+        onClose={handleCloseCommandPalette}
         matches={matches}
         slipCount={slip.length}
         onSelectPage={(nextPage) => setPage(nextPage)}

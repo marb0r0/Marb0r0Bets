@@ -44,7 +44,6 @@ import {
   settleMultiSportRecordsFromEvents,
   summarizeMultiSportLedger,
   type MultiSportForecastLedgerRecord,
-  type MultiSportLedgerSummary,
 } from "../lib/multi-sport-ledger";
 import {
   computeMultiSportCalibrationAdjustment,
@@ -120,10 +119,15 @@ export default function SportsHub({
   const [ledgerRecords, setLedgerRecords] = useState<MultiSportForecastLedgerRecord[]>(() =>
     typeof window === "undefined" ? [] : loadMultiSportForecastLedger(window.localStorage)
   );
-  const [ledgerSummary, setLedgerSummary] = useState<MultiSportLedgerSummary[]>(() =>
-    typeof window === "undefined" ? [] : summarizeMultiSportLedger(loadMultiSportForecastLedger(window.localStorage))
+  const ledgerRecordsRef = useRef(ledgerRecords);
+  ledgerRecordsRef.current = ledgerRecords;
+  const ledgerSummary = useMemo(
+    () => summarizeMultiSportLedger(ledgerRecords),
+    [ledgerRecords]
   );
   const [ledgerSync, setLedgerSync] = useState<"idle" | "saved" | "local">("idle");
+  const onStateMutatedRef = useRef(onStateMutated);
+  onStateMutatedRef.current = onStateMutated;
 
   // Standings & enrichment state
   const [standingsLeagueIdx, setStandingsLeagueIdx] = useState(0);
@@ -140,6 +144,9 @@ export default function SportsHub({
   const enrichedStandingsKeyRef = useRef<Set<string>>(new Set());
   const autoEnrichedEventIdsRef = useRef<Set<string>>(new Set());
   const crossDaySettledDatesRef = useRef<Set<string>>(new Set());
+  const seenForecastIdsRef = useRef<Set<string> | null>(null);
+  const settledForecastIdsRef = useRef<Set<string> | null>(null);
+  const lastEnrichedLedgerSigRef = useRef("");
 
   const boardDateOffsetRef = useRef<number | null>(null);
   const refresh = async (force = false) => {
@@ -199,10 +206,12 @@ export default function SportsHub({
       })
     ).then((pairs) => {
       if (!active) return;
+      const validPairs = pairs.filter(([, v]) => v.status === "available");
+      if (!validPairs.length) return;
       setLeagueStandingsMap((prev) => {
         const next = { ...prev };
-        for (const [k, v] of pairs) {
-          if (v.status === "available") next[k] = v;
+        for (const [k, v] of validPairs) {
+          next[k] = v;
         }
         return next;
       });
@@ -245,7 +254,7 @@ export default function SportsHub({
         return [t.id, res] as const;
       })
     ).then((pairs) => {
-      if (!active) return;
+      if (!active || !pairs.length) return;
       setSummariesMap((prev) => {
         const next = { ...prev };
         for (const [id, s] of pairs) next[id] = s;
@@ -318,7 +327,25 @@ export default function SportsHub({
 
   useEffect(() => {
     if (!enrichedEvents.length || typeof window === "undefined") return;
-    let records = loadMultiSportForecastLedger(window.localStorage);
+    const batchSig = enrichedEvents
+      .map(
+        (ev) =>
+          `${ev.id}:${ev.phase}:${ev.homeScore ?? ""}:${ev.awayScore ?? ""}:${ev.analysis?.modelProbHome ?? ""}:${ev.analysis?.basis ?? ""}`
+      )
+      .join("|");
+    if (batchSig === lastEnrichedLedgerSigRef.current) return;
+    lastEnrichedLedgerSigRef.current = batchSig;
+
+    if (!seenForecastIdsRef.current) {
+      seenForecastIdsRef.current = new Set(ledgerRecordsRef.current.map((r) => r.id));
+    }
+    if (!settledForecastIdsRef.current) {
+      settledForecastIdsRef.current = new Set(
+        ledgerRecordsRef.current.filter((r) => r.status !== "pending").map((r) => r.id)
+      );
+    }
+
+    let records = ledgerRecordsRef.current;
     let changed = false;
     const now = new Date().toISOString();
 
@@ -331,29 +358,33 @@ export default function SportsHub({
         (event.analysis.basis.startsWith("Baseline exploratório Log5") ||
           event.analysis.basis.startsWith("Modelo exploratório Log5"))
       ) {
-        const modelVersion = "log5-pyth-70agents-v4";
-        const votesSummary = (event.analysis.fullCouncil ?? event.analysis.agentCouncil ?? [])
-          .filter((v): v is typeof v & { vote: "home" | "away" } => v.status === "executed" && (v.vote === "home" || v.vote === "away"))
-          .map((v) => ({
-            id: v.id,
-            family: v.family,
-            vote: v.vote,
-            confidence: v.confidence,
-          }));
-        const snapshot = createMultiSportForecastSnapshot({
-          id: `${event.sport}:${event.competition}:${event.id}:${event.start}:log5-wl-exploratory-v1`,
-          event,
-          modelVersion,
-          probabilityHome: event.analysis.modelProbHome,
-          probabilityAway: event.analysis.modelProbAway,
-          forecastAt: now,
-          agentVotesSummary: votesSummary,
-        });
-        if (snapshot) {
-          const next = appendMultiSportForecast(records, snapshot);
-          if (next !== records) {
-            records = next;
-            changed = true;
+        const snapId = `${event.sport}:${event.competition}:${event.id}:${event.start}:log5-wl-exploratory-v1`;
+        if (!seenForecastIdsRef.current.has(snapId)) {
+          const modelVersion = "log5-pyth-70agents-v4";
+          const votesSummary = (event.analysis.fullCouncil ?? event.analysis.agentCouncil ?? [])
+            .filter((v): v is typeof v & { vote: "home" | "away" } => v.status === "executed" && (v.vote === "home" || v.vote === "away"))
+            .map((v) => ({
+              id: v.id,
+              family: v.family,
+              vote: v.vote,
+              confidence: v.confidence,
+            }));
+          const snapshot = createMultiSportForecastSnapshot({
+            id: snapId,
+            event,
+            modelVersion,
+            probabilityHome: event.analysis.modelProbHome,
+            probabilityAway: event.analysis.modelProbAway,
+            forecastAt: now,
+            agentVotesSummary: votesSummary,
+          });
+          if (snapshot) {
+            seenForecastIdsRef.current.add(snapId);
+            const next = appendMultiSportForecast(records, snapshot);
+            if (next !== records) {
+              records = next;
+              changed = true;
+            }
           }
         }
       }
@@ -364,26 +395,36 @@ export default function SportsHub({
         if (Number.isFinite(homeScore) && Number.isFinite(awayScore) && homeScore !== awayScore) {
           const idPrefix = `${event.sport}:${event.competition}:${event.id}:${event.start}:`;
           const record = records.find(
-            (item) => item.id.startsWith(idPrefix) && item.status === "pending"
+            (item) =>
+              item.id.startsWith(idPrefix) &&
+              item.status === "pending" &&
+              !settledForecastIdsRef.current!.has(item.id)
           );
           if (record) {
-            records = settleMultiSportForecast(
+            settledForecastIdsRef.current.add(record.id);
+            const nextRecords = settleMultiSportForecast(
               records,
               record.id,
               homeScore > awayScore ? "home" : "away",
               now
             );
-            changed = true;
+            if (nextRecords !== records) {
+              records = nextRecords;
+              changed = true;
+            }
           }
         }
       }
     }
 
     if (changed) {
-      saveMultiSportForecastLedger(window.localStorage, records);
+      const persisted = saveMultiSportForecastLedger(window.localStorage, records);
+      ledgerRecordsRef.current = records;
       setLedgerRecords(records);
-      if (onStateMutated) {
-        onStateMutated();
+      if (!persisted) {
+        setLedgerSync("local");
+      } else if (onStateMutatedRef.current) {
+        onStateMutatedRef.current();
         setLedgerSync("saved");
       } else {
         setLedgerSync("local");
@@ -392,13 +433,14 @@ export default function SportsHub({
         );
       }
     }
-    setLedgerSummary(summarizeMultiSportLedger(records));
-  }, [enrichedEvents, onStateMutated]);
+  }, [enrichedEvents]);
 
   // Cross-day batch auto-settlement
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const stored = loadMultiSportForecastLedger(window.localStorage);
+    const stored = ledgerRecordsRef.current.length
+      ? ledgerRecordsRef.current
+      : loadMultiSportForecastLedger(window.localStorage);
     const pendingDates = findPendingMultiSportDates(stored, undefined, Date.now(), 3).filter(
       (d) => !crossDaySettledDatesRef.current.has(d)
     );
@@ -411,14 +453,23 @@ export default function SportsHub({
         if (!active) return;
         const allPastEvents = eventBatches.flat();
         if (!allPastEvents.length) return;
-        const latest = loadMultiSportForecastLedger(window.localStorage);
+        const latest = ledgerRecordsRef.current.length
+          ? ledgerRecordsRef.current
+          : loadMultiSportForecastLedger(window.localStorage);
         const settled = settleMultiSportRecordsFromEvents(latest, allPastEvents);
         if (settled.settledCount > 0) {
-          saveMultiSportForecastLedger(window.localStorage, settled.records);
+          if (settledForecastIdsRef.current) {
+            for (const r of settled.records) {
+              if (r.status !== "pending") settledForecastIdsRef.current.add(r.id);
+            }
+          }
+          const persisted = saveMultiSportForecastLedger(window.localStorage, settled.records);
+          ledgerRecordsRef.current = settled.records;
           setLedgerRecords(settled.records);
-          setLedgerSummary(summarizeMultiSportLedger(settled.records));
-          if (onStateMutated) {
-            onStateMutated();
+          if (!persisted) {
+            setLedgerSync("local");
+          } else if (onStateMutatedRef.current) {
+            onStateMutatedRef.current();
             setLedgerSync("saved");
           } else {
             setLedgerSync("local");
@@ -432,7 +483,7 @@ export default function SportsHub({
     return () => {
       active = false;
     };
-  }, [board, onStateMutated]);
+  }, [board]);
 
   const hasLive = useMemo(
     () => enrichedEvents.some((e) => e.phase === "in"),

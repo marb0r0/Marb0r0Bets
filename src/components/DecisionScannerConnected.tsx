@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Board, MatchView } from "../lib/football";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
 import type { PrecisionMetaConsensus } from "../lib/autonomous-agents";
@@ -22,6 +22,15 @@ type Props = {
   togglePick?: (pick: SlipPick) => void;
   onInspectMatch?: (matchId: string) => void;
 };
+
+function useStableByJson<T>(value: T): T {
+  const serialized = useMemo(() => JSON.stringify(value), [value]);
+  const ref = useRef<{ sig: string; val: T }>({ sig: serialized, val: value });
+  if (ref.current.sig !== serialized) {
+    ref.current = { sig: serialized, val: value };
+  }
+  return ref.current.val;
+}
 
 /** Wrapper: family-weighted consensusMap (0–1) + precisionMeta + calibration + lineAlerts + agentContexts → DecisionScanner */
 export default function DecisionScannerConnected({
@@ -48,10 +57,11 @@ export default function DecisionScannerConnected({
     };
   }, []);
 
-  const familyReliability = useMemo(() => {
+  const rawFamilyReliability = useMemo(() => {
     if (typeof window === "undefined") return {} as Record<string, number>;
     return buildFamilyReliabilityMap(window.localStorage);
   }, [stateTick]);
+  const familyReliability = useStableByJson(rawFamilyReliability);
 
   const calibrationSnapshot = useMemo(
     () => buildCalibrationSnapshot(records),
@@ -66,7 +76,7 @@ export default function DecisionScannerConnected({
     [familyReliability]
   );
 
-  const { consensusMap, precisionMetaMap } = useMemo(() => {
+  const { consensusMap: rawConsensusMap, precisionMetaMap: rawPrecisionMetaMap } = useMemo(() => {
     const reports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot, {
       familyWeights,
       learningState: agentLearningState,
@@ -93,7 +103,10 @@ export default function DecisionScannerConnected({
     return { consensusMap: map, precisionMetaMap: precision };
   }, [matches, agentContexts, calibrationSnapshot, familyReliability, familyWeights, agentLearningState]);
 
-  const lineAlerts = useMemo(() => {
+  const consensusMap = useStableByJson(rawConsensusMap);
+  const precisionMetaMap = useStableByJson(rawPrecisionMetaMap);
+
+  const rawLineAlerts = useMemo(() => {
     const inputs = matches
       .filter((m) => m.phase === "pre")
       .map((m) => {
@@ -112,6 +125,8 @@ export default function DecisionScannerConnected({
       });
     return collectLineAlerts(inputs);
   }, [matches, agentContexts, closingLines]);
+
+  const lineAlerts = useStableByJson(rawLineAlerts);
 
   return (
     <DecisionScanner

@@ -78,6 +78,37 @@ import AICopilotCard from "./AICopilotCard";
 import { pct, type ForecastRecord } from "../types";
 
 export type HubTab = "decisions" | "daily" | "calibration" | "history" | "catalog" | "innovations";
+
+const CALIBRATION_CHART_MARGIN = { top: 10, right: 16, left: -12, bottom: 0 };
+const CALIBRATION_Y_DOMAIN: [number, number] = [0, 100];
+const CALIBRATION_TOOLTIP_STYLE = {
+  background: "#121b15",
+  border: "1px solid #354739",
+  borderRadius: 8,
+  color: "#edf4ec",
+  fontSize: 12,
+};
+const CALIBRATION_DOT = { r: 4 };
+
+const EVOLUTION_CHART_MARGIN = { top: 8, right: 12, left: -14, bottom: 2 };
+const EVOLUTION_HIT_DOMAIN: [number, number] = [0, 100];
+const EVOLUTION_BRIER_DOMAIN: [number, number] = [0, 0.45];
+const EVOLUTION_TOOLTIP_STYLE = {
+  background: "#0f1713",
+  border: "1px solid rgba(184, 233, 148, 0.25)",
+  borderRadius: "8px",
+  fontSize: "12px",
+  fontVariantNumeric: "tabular-nums" as const,
+};
+const EVOLUTION_DOT = { r: 3 };
+const EVOLUTION_ACTIVE_DOT = { r: 5 };
+const formatEvolutionHitTick = (v: unknown) => `${v}%`;
+const formatEvolutionBrierTick = (v: unknown) => Number(v).toFixed(2);
+const formatEvolutionTooltip = (value: unknown, name: unknown): [string, string] => {
+  const label = String(name ?? "");
+  if (label === "Acerto") return [`${Number(value).toFixed(1)}%`, label];
+  return [Number(value).toFixed(4), label];
+};
 type CalibSubTab = "overview" | "leagues" | "health" | "live";
 
 export default function IntelligenceHub({
@@ -1274,8 +1305,8 @@ function CalibrationView({
     () => summarizeLiveLedger(liveForecastRecords),
     [liveForecastRecords]
   );
-  const metrics = calculateForecastMetrics(records);
-  const bins = getForecastCalibrationBins(records, 5);
+  const metrics = useMemo(() => calculateForecastMetrics(records), [records]);
+  const bins = useMemo(() => getForecastCalibrationBins(records, 5), [records]);
   const outcomeMetrics = getOutcomeCalibrationMetrics(records, 30);
   const leagues = getLeagueForecastMetrics(records);
   const temporal = getTemporalValidation(records);
@@ -1307,12 +1338,16 @@ function CalibrationView({
     }
   }, [records]);
 
-  const calibrationChartData = bins.map((bin) => ({
-    label: bin.label,
-    previsto: Number((bin.meanConfidence * 100).toFixed(1)),
-    observado: Number((bin.accuracy * 100).toFixed(1)),
-    jogos: bin.count,
-  }));
+  const calibrationChartData = useMemo(
+    () =>
+      bins.map((bin) => ({
+        label: bin.label,
+        previsto: Number((bin.meanConfidence * 100).toFixed(1)),
+        observado: Number((bin.accuracy * 100).toFixed(1)),
+        jogos: bin.count,
+      })),
+    [bins]
+  );
 
   return (
     <div className="stack-lg">
@@ -1432,30 +1467,22 @@ function CalibrationView({
                     </div>
                   </div>
                   <div className="chart-area-wrap">
-                    <ResponsiveContainer>
+                    <ResponsiveContainer width="100%" height={220} minWidth={0} debounce={80}>
                       <LineChart
                         data={calibrationChartData}
-                        margin={{ top: 10, right: 16, left: -12, bottom: 0 }}
+                        margin={CALIBRATION_CHART_MARGIN}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
-                        <XAxis dataKey="label" stroke="#96a899" fontSize={12} />
-                        <YAxis stroke="#96a899" fontSize={12} unit="%" domain={[0, 100]} />
-                        <Tooltip
-                          contentStyle={{
-                            background: "#121b15",
-                            border: "1px solid #354739",
-                            borderRadius: 8,
-                            color: "#edf4ec",
-                            fontSize: 12,
-                          }}
-                        />
+                        <XAxis dataKey="label" height={30} stroke="#96a899" fontSize={12} />
+                        <YAxis width={46} stroke="#96a899" fontSize={12} unit="%" domain={CALIBRATION_Y_DOMAIN} />
+                        <Tooltip contentStyle={CALIBRATION_TOOLTIP_STYLE} />
                         <Line
                           type="monotone"
                           dataKey="previsto"
                           name="Confiança prevista (%)"
                           stroke="#80c5dd"
                           strokeWidth={2}
-                          dot={{ r: 4 }}
+                          dot={CALIBRATION_DOT}
                         />
                         <Line
                           type="monotone"
@@ -1463,7 +1490,7 @@ function CalibrationView({
                           name="Acerto observado (%)"
                           stroke="#9cd673"
                           strokeWidth={2.5}
-                          dot={{ r: 4 }}
+                          dot={CALIBRATION_DOT}
                         />
                       </LineChart>
                     </ResponsiveContainer>
@@ -3138,37 +3165,30 @@ function DailyAgentReportView({
                 </div>
               </div>
               <div className="chart-area-wrap-sm">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={evolutionSeries} margin={{ top: 8, right: 12, left: -14, bottom: 2 }}>
+                <ResponsiveContainer width="100%" height={200} minWidth={0} debounce={80}>
+                  <LineChart data={evolutionSeries} margin={EVOLUTION_CHART_MARGIN}>
                     <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.07)" />
-                    <XAxis dataKey="label" stroke="#9eb0a0" fontSize={11} />
+                    <XAxis dataKey="label" height={30} stroke="#9eb0a0" fontSize={11} />
                     <YAxis
                       yAxisId="hit"
-                      domain={[0, 100]}
+                      width={44}
+                      domain={EVOLUTION_HIT_DOMAIN}
                       stroke="#7ed99b"
                       fontSize={11}
-                      tickFormatter={(v) => `${v}%`}
+                      tickFormatter={formatEvolutionHitTick}
                     />
                     <YAxis
                       yAxisId="brier"
                       orientation="right"
-                      domain={[0, 0.45]}
+                      width={46}
+                      domain={EVOLUTION_BRIER_DOMAIN}
                       stroke="#7dc5dd"
                       fontSize={11}
-                      tickFormatter={(v) => Number(v).toFixed(2)}
+                      tickFormatter={formatEvolutionBrierTick}
                     />
                     <Tooltip
-                      contentStyle={{
-                        background: "#0f1713",
-                        border: "1px solid rgba(184, 233, 148, 0.25)",
-                        borderRadius: "8px",
-                        fontSize: "12px",
-                        fontVariantNumeric: "tabular-nums",
-                      }}
-                      formatter={(value: any, name: any) => {
-                        if (name === "Acerto") return [`${Number(value).toFixed(1)}%`, name];
-                        return [Number(value).toFixed(4), name];
-                      }}
+                      contentStyle={EVOLUTION_TOOLTIP_STYLE}
+                      formatter={formatEvolutionTooltip}
                     />
                     <Line
                       yAxisId="hit"
@@ -3177,8 +3197,8 @@ function DailyAgentReportView({
                       name="Acerto"
                       stroke="#7ed99b"
                       strokeWidth={2}
-                      dot={{ r: 3 }}
-                      activeDot={{ r: 5 }}
+                      dot={EVOLUTION_DOT}
+                      activeDot={EVOLUTION_ACTIVE_DOT}
                     />
                     <Line
                       yAxisId="brier"
@@ -3187,8 +3207,8 @@ function DailyAgentReportView({
                       name="Brier"
                       stroke="#7dc5dd"
                       strokeWidth={2}
-                      dot={{ r: 3 }}
-                      activeDot={{ r: 5 }}
+                      dot={EVOLUTION_DOT}
+                      activeDot={EVOLUTION_ACTIVE_DOT}
                     />
                   </LineChart>
                 </ResponsiveContainer>

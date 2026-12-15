@@ -23,18 +23,21 @@ export default function LiveValueCalculator({
   compact = false,
 }: Props) {
   const options = study.topOpportunities;
-  const [selectedId, setSelectedId] = useState<string>(() => options[0]?.id ?? "");
+  const optionIdsKey = useMemo(() => options.map((o) => o.id).join("|"), [options]);
+  const firstOptionId = options[0]?.id ?? "";
+  const [selectedId, setSelectedId] = useState<string>(() => firstOptionId);
   const [oddInput, setOddInput] = useState<string>("");
 
   useEffect(() => {
-    if (!options.length) {
-      setSelectedId("");
+    if (!firstOptionId) {
+      if (selectedId !== "") setSelectedId("");
       return;
     }
-    if (!options.some((o) => o.id === selectedId)) {
-      setSelectedId(options[0].id);
+    const ids = optionIdsKey.split("|");
+    if (!ids.includes(selectedId) && firstOptionId !== selectedId) {
+      setSelectedId(firstOptionId);
     }
-  }, [options, selectedId]);
+  }, [optionIdsKey, firstOptionId, selectedId]);
 
   const activeOpp = useMemo(
     () => options.find((o) => o.id === selectedId) ?? study.bestPick ?? options[0] ?? null,

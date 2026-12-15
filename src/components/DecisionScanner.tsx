@@ -121,9 +121,11 @@ export default function DecisionScanner({
   const [localContexts, setLocalContexts] = useState<Record<string, MatchAgentContext | null>>({});
   const [sessionTick, setSessionTick] = useState(0);
   const enrichedRef = useRef<Set<string>>(new Set());
-  // Prevent the auto-journal effect from reprocessing the same candidate set
-  // after its own state-updated event increments sessionTick.
+  // Track processed batch signatures and individual journal keys so A->B->A oscillation cannot re-trigger.
   const autoJournalSignatureRef = useRef<string>("");
+  const seenJournalBatchSigsRef = useRef<Set<string>>(new Set());
+  const seenJournalEntryKeysRef = useRef<Set<string>>(new Set());
+  const lastAutoSettleSigRef = useRef<string>("");
 
   const matchById = useMemo(() => new Map(matches.map((m) => [m.id, m])), [matches]);
 
@@ -160,12 +162,17 @@ export default function DecisionScanner({
 
   useEffect(() => {
     if (typeof window === "undefined" || !matches.length) return;
+    const postSig = matches
+      .filter((m) => m.phase === "post")
+      .map((m) => `${m.id}:${m.homeScore ?? ""}-${m.awayScore ?? ""}`)
+      .join("|");
+    if (!postSig || postSig === lastAutoSettleSigRef.current) return;
+    lastAutoSettleSigRef.current = postSig;
     let active = true;
     const history = loadHistoricalResults(window.localStorage);
     void autoSettleTipsFromMatchesOnServer(window.localStorage, matches, history).then((report) => {
       if (!active || report.settled === 0) return;
       setJournalMsg(`Liquidação automática: ${report.settled} tip(s) · ${report.won}V ${report.lost}D`);
-      setSessionTick((t) => t + 1);
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       window.setTimeout(() => setJournalMsg(""), 5000);
     });
@@ -372,7 +379,6 @@ export default function DecisionScanner({
     contexts,
     closingLines,
     antiCorrelation,
-    sessionTick,
   ]);
 
   const reportById = useMemo(
@@ -408,12 +414,26 @@ export default function DecisionScanner({
       .map((item) => `${item.matchId}:${item.market}:${item.grade}:${item.adjustedProbability}:${item.odds}`)
       .sort()
       .join("|");
-    if (signature === autoJournalSignatureRef.current) return;
+    if (
+      signature === autoJournalSignatureRef.current ||
+      seenJournalBatchSigsRef.current.has(signature)
+    ) {
+      return;
+    }
     autoJournalSignatureRef.current = signature;
+    if (seenJournalBatchSigsRef.current.size >= 250) {
+      seenJournalBatchSigsRef.current.clear();
+    }
+    seenJournalBatchSigsRef.current.add(signature);
+
     let added = 0;
     let actionableAdded = 0;
     for (const item of ruled) {
       if (item.grade === "C" || item.action === "ignorar") continue;
+      const entryKey = `${item.matchId}:${item.market}:${item.grade}:${item.adjustedStakePct > 0 ? 1 : 0}`;
+      if (seenJournalEntryKeysRef.current.has(entryKey)) continue;
+      seenJournalEntryKeysRef.current.add(entryKey);
+
       const before = window.localStorage.getItem("marb0ro-bets:tip-journal:v1");
       const report = reportById.get(item.matchId);
       const votes = report?.agentConsensus?.votes ?? [];
@@ -485,7 +505,6 @@ export default function DecisionScanner({
           (actionableAdded ? ` · ${actionableAdded} slot(s) A+/A` : "") +
           "."
       );
-      setSessionTick((t) => t + 1);
       window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       window.setTimeout(() => setJournalMsg(""), 4000);
     }

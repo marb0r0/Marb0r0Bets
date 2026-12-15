@@ -10,6 +10,7 @@ export type HistoricalImportReport = {
   duplicates: number;
   invalid: number;
   total: number;
+  persisted?: boolean;
 };
 
 export interface KeyValueStorage {
@@ -170,18 +171,23 @@ export function mergeHistoricalResults(
     const overflow = merged.length - MAX_HISTORICAL_RESULTS;
     merged.splice(0, overflow);
   }
+  let persisted = true;
+  let finalTotal = merged.length;
   try {
     storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(merged));
   } catch {
     try {
       const trimmed = merged.slice(-Math.min(merged.length, 3000));
       storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(trimmed));
-      return { imported, duplicates, invalid: normalized.invalid, total: trimmed.length };
+      finalTotal = trimmed.length;
     } catch {
-      // Ignore storage quota / private mode restrictions
+      persisted = false;
+      finalTotal = existing.length;
     }
   }
-  return { imported, duplicates, invalid: normalized.invalid, total: merged.length };
+  return persisted
+    ? { imported, duplicates, invalid: normalized.invalid, total: finalTotal }
+    : { imported: 0, duplicates, invalid: normalized.invalid, total: finalTotal, persisted: false };
 }
 
 export function exportHistoricalResults(storage: KeyValueStorage): string {

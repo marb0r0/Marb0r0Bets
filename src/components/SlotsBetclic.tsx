@@ -374,6 +374,9 @@ export default function SlotsBetclic({
     return () => window.removeEventListener("marb0ro:hydrated", handleHydrated);
   }, []);
 
+  const onConsumeInitialSlotRef = useRef(onConsumeInitialSlot);
+  onConsumeInitialSlotRef.current = onConsumeInitialSlot;
+
   useEffect(() => {
     if (!initialSlotId) return;
     const exists = slots.some((s) => s.id === initialSlotId);
@@ -389,8 +392,8 @@ export default function SlotsBetclic({
       setOnlyOfficialMath(false);
       setWorkspaceTab("monitor");
     }
-    onConsumeInitialSlot?.();
-  }, [initialSlotId, slots, onConsumeInitialSlot]);
+    onConsumeInitialSlotRef.current?.();
+  }, [initialSlotId, slots]);
 
   useEffect(() => {
     companionRef.current.active = companionActive;

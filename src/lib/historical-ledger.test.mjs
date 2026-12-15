@@ -126,3 +126,12 @@ test("enriches an existing fixture with newly available verified corner and card
   assert.equal(saved.awayCorners, 5);
   assert.equal(saved.awayYellowCards, 3);
 });
+
+test("mergeHistoricalResults reports imported: 0 and persisted: false when storage.setItem throws", () => {
+  const failingStorage = {
+    getItem() { return null; },
+    setItem() { throw new Error("QuotaExceededError"); }
+  };
+  const report = mergeHistoricalResults(failingStorage, rows);
+  assert.deepEqual(report, { imported: 0, duplicates: 0, invalid: 0, total: 0, persisted: false });
+});

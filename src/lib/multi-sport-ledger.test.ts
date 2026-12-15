@@ -4,6 +4,7 @@ import {
   appendMultiSportForecast,
   createMultiSportForecastSnapshot,
   findPendingMultiSportDates,
+  saveMultiSportForecastLedger,
   settleMultiSportForecast,
   settleMultiSportRecordsFromEvents,
   summarizeMultiSportLedger,
@@ -166,6 +167,27 @@ test("captures all 70 multi-sport agent votes (and up to 120) in forecast snapsh
   });
   assert.ok(snapshot100);
   assert.equal(snapshot100.agentVotesSummary?.length, 100);
+});
+
+test("saveMultiSportForecastLedger reports persistence status accurately on quota errors", () => {
+  const store = new Map<string, string>();
+  const workingStorage = {
+    get length() { return store.size; },
+    clear() { store.clear(); },
+    key() { return null; },
+    getItem(k: string) { return store.get(k) ?? null; },
+    removeItem(k: string) { store.delete(k); },
+    setItem(k: string, v: string) { store.set(k, v); },
+  } as Storage;
+  assert.equal(saveMultiSportForecastLedger(workingStorage, [record()]), true);
+
+  const throwingStorage = {
+    ...workingStorage,
+    setItem() {
+      throw new Error("QuotaExceededError");
+    },
+  } as Storage;
+  assert.equal(saveMultiSportForecastLedger(throwingStorage, [record()]), false);
 });
 
 
