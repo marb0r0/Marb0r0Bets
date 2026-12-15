@@ -229,10 +229,10 @@ export function isOddsOutOfLine(
   const sigma = consensus.dispersion[side];
   const z = sigma > 1e-6 ? (consensus.fair[side] - offeredFairApprox) / sigma : null;
 
-  if (rel >= minAbsProb || (z !== null && z <= -minZ)) {
+  if (rel >= minAbsProb || (z !== null && z >= minZ)) {
     return { outOfLine: true, direction: "long", z };
   }
-  if (rel <= -minAbsProb || (z !== null && z >= minZ)) {
+  if (rel <= -minAbsProb || (z !== null && z <= -minZ)) {
     return { outOfLine: true, direction: "short", z };
   }
   return { outOfLine: false, direction: "inline", z };
