@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { dispatchEspnProxy } from "../server/espn-proxy.ts";
+import { dispatchEspnProxy } from "../espn-proxy.ts";
 
 export default async function handler(req, res) {
   if (req.method !== "GET") {

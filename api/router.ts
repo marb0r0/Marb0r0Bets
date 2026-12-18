@@ -1,0 +1,140 @@
+import aiAnalyzeHandler from "../server/handlers/ai-analyze.ts";
+import authHandler from "../server/handlers/auth.ts";
+import bankrollHandler from "../server/handlers/bankroll.ts";
+import betclicSlotsHandler from "../server/handlers/betclic-slots.ts";
+import closingLinesHandler from "../server/handlers/closing-lines.ts";
+import cs2Handler from "../server/handlers/cs2.ts";
+import espnHandler from "../server/handlers/espn.ts";
+import footballBoardHandler from "../server/handlers/football-board.ts";
+import healthHandler from "../server/handlers/health.ts";
+import multiSportLiveHandler from "../server/handlers/multi-sport-live.ts";
+import multiSportHandler from "../server/handlers/multi-sport.ts";
+import stateHandler from "../server/handlers/state.ts";
+
+type QueryValue = string | string[] | undefined;
+type ApiRequest = {
+  method?: string;
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  query?: Record<string, QueryValue>;
+  body?: unknown;
+  [key: string]: unknown;
+};
+type ApiResponse = {
+  setHeader(name: string, value: string): unknown;
+  status(code: number): { json(body: unknown): unknown };
+  [key: string]: unknown;
+};
+type ApiHandler = (req: ApiRequest, res: ApiResponse) => unknown | Promise<unknown>;
+
+function readQueryValue(value: QueryValue): string {
+  if (Array.isArray(value)) return value.join("/");
+  return typeof value === "string" ? value : "";
+}
+
+function buildMergedQuery(req: ApiRequest): Record<string, string | string[]> {
+  const merged: Record<string, string | string[]> = {};
+  try {
+    const urlObj = new URL(req.url || "/", "https://marb0ro-bets.vercel.app");
+    urlObj.searchParams.forEach((value, key) => {
+      if (key === "__route") return;
+      const prev = merged[key];
+      if (prev === undefined) {
+        merged[key] = value;
+      } else if (Array.isArray(prev)) {
+        prev.push(value);
+      } else {
+        merged[key] = [prev, value];
+      }
+    });
+  } catch {
+    // Ignore malformed URLs and rely on req.query.
+  }
+
+  if (req.query && typeof req.query === "object") {
+    for (const [key, value] of Object.entries(req.query)) {
+      if (key === "__route" || value === undefined) continue;
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+function resolveRoute(req: ApiRequest): string {
+  let raw = readQueryValue(req.query?.__route).trim();
+  if (!raw) {
+    try {
+      const urlObj = new URL(req.url || "/", "https://marb0ro-bets.vercel.app");
+      raw = urlObj.searchParams.get("__route") || urlObj.pathname;
+    } catch {
+      raw = "";
+    }
+  }
+  try {
+    raw = decodeURIComponent(raw);
+  } catch {
+    // Keep raw string if percent-decoding fails.
+  }
+  return raw
+    .replace(/^\/+/, "")
+    .replace(/^api\/+/, "")
+    .replace(/\/+$/, "");
+}
+
+function wrapRequest(req: ApiRequest, query: Record<string, string | string[]>): ApiRequest {
+  return new Proxy(req, {
+    get(target, prop, receiver) {
+      if (prop === "query") return query;
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+function resolveDispatch(route: string, query: Record<string, string | string[]>): ApiHandler | null {
+  if (!route || route === "router" || route.includes("..")) return null;
+
+  if (route === "health") return healthHandler;
+  if (route === "state") return stateHandler;
+  if (route === "closing-lines") return closingLinesHandler;
+  if (route === "closing-lines/track") {
+    query.action = "track";
+    return closingLinesHandler;
+  }
+  if (route === "football-board") return footballBoardHandler;
+  if (route === "espn") return espnHandler;
+  if (route.startsWith("espn/")) {
+    const subRoute = route.slice("espn/".length);
+    if (!subRoute) return null;
+    query.route = subRoute;
+    return espnHandler;
+  }
+  if (route === "betclic-slots") return betclicSlotsHandler;
+  if (route === "cs2") return cs2Handler;
+  if (route === "multi-sport") return multiSportHandler;
+  if (route === "multi-sport-live") return multiSportLiveHandler;
+  if (route === "ai/analyze") return aiAnalyzeHandler;
+  if (route.startsWith("auth/")) {
+    const action = route.slice("auth/".length);
+    if (!action || action.includes("/")) return null;
+    query.action = action;
+    return authHandler;
+  }
+  if (route.startsWith("bankroll/")) {
+    const action = route.slice("bankroll/".length);
+    if (!action || action.includes("/")) return null;
+    query.action = action;
+    return bankrollHandler;
+  }
+  return null;
+}
+
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  const route = resolveRoute(req);
+  const query = buildMergedQuery(req);
+  const target = resolveDispatch(route, query);
+  if (!target) {
+    return res.status(404).json({ error: "api_route_not_found" });
+  }
+  return target(wrapRequest(req, query), res);
+}

@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { requireSameOrigin, requireSession } from "../../server/auth.ts";
-import { AiServiceError, runAiAnalysis } from "../../server/ai.ts";
+import { requireSameOrigin, requireSession } from "../auth.ts";
+import { AiServiceError, runAiAnalysis } from "../ai.ts";
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");

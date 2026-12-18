@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import handler from "../api/ai/analyze.ts";
+import handler from "../server/handlers/ai-analyze.ts";
 
 function createResponse() {
   const headers: Record<string, string> = {};

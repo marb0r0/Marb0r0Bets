@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { isAuthConfigured } from "../server/auth.ts";
+import { isAuthConfigured } from "../auth.ts";
 
 export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");

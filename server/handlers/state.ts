@@ -1,8 +1,8 @@
 // @ts-nocheck
-import { requireSession, requireSameOrigin } from "../server/auth.ts";
-import { ensureWorkspaceTable, getSql, mergeById } from "../server/db.ts";
-import { persistWorkspace } from "../server/workspace-persistence.ts";
-import { preserveCommittedBankroll } from "../server/bankroll-placement.ts";
+import { requireSession, requireSameOrigin } from "../auth.ts";
+import { ensureWorkspaceTable, getSql, mergeById } from "../db.ts";
+import { persistWorkspace } from "../workspace-persistence.ts";
+import { preserveCommittedBankroll } from "../bankroll-placement.ts";
 
 const limits = {
   betLedger: 20000, tipJournal: 5000, forecastRecords: 2000,

@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { requireSameOrigin, requireSession } from "../server/auth.ts";
-import { ensureClosingLinesTable, getSql } from "../server/db.ts";
+import { requireSameOrigin, requireSession } from "../auth.ts";
+import { ensureClosingLinesTable, getSql } from "../db.ts";
 
 const validOdds = (odds) =>
   odds &&

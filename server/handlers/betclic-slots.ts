@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { BETCLIC_PT_SLOTS, type BetclicProbeStatus } from "../src/lib/betclic-slots.ts";
+import { BETCLIC_PT_SLOTS, type BetclicProbeStatus } from "../../src/lib/betclic-slots.ts";
 
 let cachedBetclicProbe: { status: BetclicProbeStatus; expiresAt: number } | null = null;
 

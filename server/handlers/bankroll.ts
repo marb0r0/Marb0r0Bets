@@ -1,9 +1,9 @@
 // @ts-nocheck
-import { requireSameOrigin, requireSession } from "../../server/auth.ts";
-import { ensureWorkspaceTable, getSql } from "../../server/db.ts";
-import { persistWorkspace } from "../../server/workspace-persistence.ts";
-import { applyBankrollPlacement, BankrollPlacementError } from "../../server/bankroll-placement.ts";
-import { applyBankrollSettlement, BankrollSettlementError } from "../../server/bankroll-settlement.ts";
+import { requireSameOrigin, requireSession } from "../auth.ts";
+import { ensureWorkspaceTable, getSql } from "../db.ts";
+import { persistWorkspace } from "../workspace-persistence.ts";
+import { applyBankrollPlacement, BankrollPlacementError } from "../bankroll-placement.ts";
+import { applyBankrollSettlement, BankrollSettlementError } from "../bankroll-settlement.ts";
 
 function resolveAction(req) {
   const qAction = req.query?.action;

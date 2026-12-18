@@ -1,6 +1,6 @@
 // @ts-nocheck
-import { isValidDateYyyymmdd } from "../server/espn-proxy.ts";
-import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "../src/lib/football.ts";
+import { isValidDateYyyymmdd } from "../espn-proxy.ts";
+import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "../../src/lib/football.ts";
 
 type CachedFootballBoardEntry = {
   board: Board;
