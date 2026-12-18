@@ -80,8 +80,18 @@ export function loadDiscipline(storage: SimpleStorage): DisciplineState {
   }
 }
 
-export function saveDiscipline(storage: SimpleStorage, state: DisciplineState): DisciplineState {
-  const next = { ...state, updatedAt: new Date().toISOString() };
+export function saveDiscipline(
+  storage: SimpleStorage,
+  state: DisciplineState,
+  opts?: { preserveUpdatedAt?: boolean }
+): DisciplineState {
+  const preservedTime =
+    opts?.preserveUpdatedAt &&
+    typeof state.updatedAt === "string" &&
+    Number.isFinite(Date.parse(state.updatedAt))
+      ? state.updatedAt
+      : new Date().toISOString();
+  const next = { ...state, updatedAt: preservedTime };
   try {
     storage.setItem(TIPSTER_DISCIPLINE_KEY, JSON.stringify(next));
   } catch {

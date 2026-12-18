@@ -170,12 +170,22 @@ export function loadChallengeState(storage: SimpleStorage): ChallengeState {
   }
 }
 
-export function saveChallengeState(storage: SimpleStorage, state: ChallengeState): ChallengeState {
+export function saveChallengeState(
+  storage: SimpleStorage,
+  state: ChallengeState,
+  opts?: { preserveUpdatedAt?: boolean }
+): ChallengeState {
+  const preservedTime =
+    opts?.preserveUpdatedAt &&
+    typeof state.updatedAt === "string" &&
+    Number.isFinite(Date.parse(state.updatedAt))
+      ? state.updatedAt
+      : new Date().toISOString();
   const next: ChallengeState = {
     ...state,
     bankUnits: Math.max(0, Number(state.bankUnits) || 0),
     peakUnits: Math.max(Number(state.peakUnits) || 0, Number(state.bankUnits) || 0),
-    updatedAt: new Date().toISOString(),
+    updatedAt: preservedTime,
   };
   try {
     storage.setItem(CHALLENGE_1M_KEY, JSON.stringify(next));

@@ -39,12 +39,48 @@ export function loadFamilyStats(storage: SimpleStorage): Record<string, FamilySt
   }
 }
 
-function saveFamilyStats(storage: SimpleStorage, map: Record<string, FamilyStat>): void {
+export function saveFamilyStats(storage: SimpleStorage, map: Record<string, FamilyStat>): void {
   try {
     storage.setItem(AGENT_FAMILY_STATS_KEY, JSON.stringify(map));
   } catch {
     // storage unavailable
   }
+}
+
+export function mergeFamilyStats(
+  local: Record<string, FamilyStat>,
+  remote: unknown
+): Record<string, FamilyStat> {
+  if (!remote || typeof remote !== "object" || Array.isArray(remote)) return local;
+  const merged: Record<string, FamilyStat> = { ...local };
+  for (const [rawKey, rawVal] of Object.entries(remote as Record<string, unknown>)) {
+    if (!rawVal || typeof rawVal !== "object" || Array.isArray(rawVal)) continue;
+    const val = rawVal as Partial<FamilyStat>;
+    const key = rawKey.toLowerCase();
+    const candidate: FamilyStat = {
+      family: key,
+      observations: Math.max(0, Number(val.observations) || 0),
+      hits: Math.max(0, Number(val.hits) || 0),
+      brierSum: Math.max(0, Number(val.brierSum) || 0),
+      updatedAt: typeof val.updatedAt === "string" ? val.updatedAt : new Date(0).toISOString(),
+    };
+    const prev = merged[key];
+    if (!prev) {
+      merged[key] = candidate;
+      continue;
+    }
+    const candTime = Date.parse(candidate.updatedAt);
+    const prevTime = Date.parse(prev.updatedAt);
+    if (
+      candidate.observations > prev.observations ||
+      (candidate.observations === prev.observations &&
+        Number.isFinite(candTime) &&
+        (!Number.isFinite(prevTime) || candTime > prevTime))
+    ) {
+      merged[key] = candidate;
+    }
+  }
+  return merged;
 }
 
 export function recordFamilyOutcome(

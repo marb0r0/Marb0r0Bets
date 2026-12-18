@@ -203,7 +203,10 @@ type WorkspaceState = {
   multiSportForecastRecords: Array<Record<string, unknown>>;
   agentAuditRecords: Array<Record<string, unknown>>;
   agentLearningState: Record<string, unknown> | null;
+  agentFamilyStats: Record<string, Record<string, unknown>>;
+  tipsterDiscipline: Record<string, unknown> | null;
   oddsSnapshots: Array<Record<string, unknown>>;
+  closingOdds: Array<Record<string, unknown>>;
   bankroll: Record<string, unknown> | null;
   bankrollBets: Array<Record<string, unknown>>;
   challengeState: Record<string, unknown> | null;
@@ -228,7 +231,10 @@ const defaultState = (): WorkspaceState => ({
   multiSportForecastRecords: [],
   agentAuditRecords: [],
   agentLearningState: null,
+  agentFamilyStats: {},
+  tipsterDiscipline: null,
   oddsSnapshots: [],
+  closingOdds: [],
   bankroll: null,
   bankrollBets: [],
   challengeState: null,
@@ -693,7 +699,52 @@ async function startServer() {
               return prevWorkspaceState.agentLearningState;
             })()
           : prevWorkspaceState.agentLearningState,
+      agentFamilyStats: (() => {
+        const mergedFamilies: Record<string, Record<string, unknown>> = {
+          ...(prevWorkspaceState.agentFamilyStats && typeof prevWorkspaceState.agentFamilyStats === "object"
+            ? prevWorkspaceState.agentFamilyStats
+            : {}),
+        };
+        if (body.agentFamilyStats && typeof body.agentFamilyStats === "object" && !Array.isArray(body.agentFamilyStats)) {
+          for (const [rawKey, rawVal] of Object.entries(body.agentFamilyStats)) {
+            if (!rawVal || typeof rawVal !== "object" || Array.isArray(rawVal)) continue;
+            const val = rawVal as Record<string, unknown>;
+            const key = rawKey.toLowerCase();
+            const prev = mergedFamilies[key];
+            const inObs = Math.max(0, Number(val.observations) || 0);
+            const prevObs = Math.max(0, Number(prev?.observations) || 0);
+            const inTime = Date.parse(String(val.updatedAt ?? ""));
+            const prevTime = Date.parse(String(prev?.updatedAt ?? ""));
+            if (
+              !prev ||
+              inObs > prevObs ||
+              (inObs === prevObs && Number.isFinite(inTime) && (!Number.isFinite(prevTime) || inTime >= prevTime))
+            ) {
+              mergedFamilies[key] = {
+                family: key,
+                observations: inObs,
+                hits: Math.max(0, Number(val.hits) || 0),
+                brierSum: Math.max(0, Number(val.brierSum) || 0),
+                updatedAt: typeof val.updatedAt === "string" ? val.updatedAt : new Date().toISOString(),
+              };
+            }
+          }
+        }
+        return mergedFamilies;
+      })(),
+      tipsterDiscipline:
+        body.tipsterDiscipline && typeof body.tipsterDiscipline === "object"
+          ? (() => {
+              const incomingTime = Date.parse(String((body.tipsterDiscipline as Record<string, unknown>).updatedAt ?? ""));
+              const currentTime = Date.parse(String(prevWorkspaceState.tipsterDiscipline?.updatedAt ?? ""));
+              if (!prevWorkspaceState.tipsterDiscipline || !Number.isFinite(currentTime) || incomingTime >= currentTime) {
+                return body.tipsterDiscipline as Record<string, unknown>;
+              }
+              return prevWorkspaceState.tipsterDiscipline;
+            })()
+          : prevWorkspaceState.tipsterDiscipline ?? null,
       oddsSnapshots: mergeById(prevWorkspaceState.oddsSnapshots, body.oddsSnapshots, "matchId", 2000),
+      closingOdds: mergeById(prevWorkspaceState.closingOdds ?? [], body.closingOdds, "matchId", 2000),
       bankroll:
         body.bankroll && typeof body.bankroll === "object"
           ? (() => {

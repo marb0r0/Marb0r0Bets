@@ -255,4 +255,123 @@ test("workspace sync hydrates, pushes, and resolves timestamps for slotFavorites
   }
 });
 
+test("workspace sync handles QuotaExceededError without aborting hydration and syncs closingOdds, tipsterDiscipline, and agentFamilyStats", async () => {
+  const originalFetch = globalThis.fetch;
+  const backing = new Map<string, string>();
+  const quotaStorage: Storage = {
+    get length() { return backing.size; },
+    clear() { backing.clear(); },
+    getItem(key: string) { return backing.get(key) ?? null; },
+    key(index: number) { return Array.from(backing.keys())[index] ?? null; },
+    removeItem(key: string) { backing.delete(key); },
+    setItem(key: string, value: string) {
+      if (key === "marb0ro-bets:multi-sport-forecast-ledger:v1" && value.length > 5000) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      backing.set(key, String(value));
+    },
+  };
+  let capturedPostBody: Record<string, unknown> | null = null;
+  const largeMultiSport = Array.from({ length: 120 }, (_, i) => ({
+    id: `ms-${i}`,
+    sport: "nba",
+    matchId: `m-${i}`,
+    match: `Team A ${i} vs Team B ${i}`,
+    league: "NBA",
+    market: "1",
+    selection: "A",
+    probability: 0.62,
+    capturedAt: "2026-12-01T10:00:00Z",
+    status: "pending",
+  }));
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/state" && (!init || !init.method || init.method === "GET")) {
+      return new Response(
+        JSON.stringify({
+          multiSportForecastRecords: largeMultiSport,
+          closingOdds: [
+            {
+              matchId: "match-99",
+              capturedAt: "2026-12-03T18:55:00Z",
+              home: 1.85,
+              draw: 3.4,
+              away: 4.1,
+              source: "pre-kickoff",
+            },
+          ],
+          tipsterDiscipline: {
+            dailyTips: { "2026-12-03": 2 },
+            consecutiveLosses: 1,
+            pausedUntil: null,
+            pauseReason: null,
+            updatedAt: "2026-12-03T12:00:00.000Z",
+          },
+          agentFamilyStats: {
+            poisson: {
+              family: "poisson",
+              observations: 42,
+              hits: 26,
+              brierSum: 9.1,
+              updatedAt: "2026-12-03T12:00:00.000Z",
+            },
+          },
+          challengeState: {
+            active: true,
+            startedAt: "2026-12-01T09:00:00.000Z",
+            bankUnits: 5.5,
+            peakUnits: 5.5,
+            step: 3,
+            target: 1000000,
+            stakeMode: "all_in",
+            kellyFraction: 0.25,
+            currentProposal: null,
+            lastMessage: "ok",
+            updatedAt: "2025-05-01T00:00:00.000Z",
+          },
+          stake: 40,
+          stakeUpdatedAt: "2026-12-03T12:10:00.000Z",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (url === "/api/state" && init?.method === "POST") {
+      capturedPostBody = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const hyd = await hydrateFromServer(quotaStorage);
+    assert.equal(hyd.synced, true);
+    assert.equal(quotaStorage.getItem(STAKE_KEY), "40");
+
+    const savedClosing = JSON.parse(quotaStorage.getItem("marb0ro-bets:closing-odds:v1")!);
+    assert.equal(savedClosing.length, 1);
+    assert.equal(savedClosing[0].matchId, "match-99");
+
+    const savedDiscipline = JSON.parse(quotaStorage.getItem("marb0ro-bets:tipster-discipline:v1")!);
+    assert.equal(savedDiscipline.consecutiveLosses, 1);
+    assert.equal(savedDiscipline.updatedAt, "2026-12-03T12:00:00.000Z");
+
+    const savedFamilies = JSON.parse(quotaStorage.getItem("marb0ro-bets:agent-family-stats:v1")!);
+    assert.equal(savedFamilies.poisson.observations, 42);
+
+    const savedChallenge = JSON.parse(quotaStorage.getItem(CHALLENGE_1M_KEY)!);
+    assert.equal(savedChallenge.updatedAt, "2025-05-01T00:00:00.000Z");
+
+    assert.ok(capturedPostBody);
+    assert.equal((capturedPostBody as any).closingOdds.length, 1);
+    assert.equal((capturedPostBody as any).tipsterDiscipline.consecutiveLosses, 1);
+    assert.equal((capturedPostBody as any).agentFamilyStats.poisson.observations, 42);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
 

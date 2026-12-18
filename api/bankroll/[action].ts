@@ -24,7 +24,11 @@ export default async function handler(req, res) {
   }
   if (!requireSameOrigin(req, res)) return;
   if (!requireSession(req, res)) return;
-  const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : null;
+  let rawBody = req.body;
+  if (typeof rawBody === "string") {
+    try { rawBody = JSON.parse(rawBody); } catch { rawBody = null; }
+  }
+  const body = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : null;
   if (!body) return res.status(400).json({ error: "invalid_payload" });
 
   try {
@@ -43,8 +47,8 @@ export default async function handler(req, res) {
       },
       async compareAndSwap(revision, payload) {
         const updated = await sql`UPDATE marborobets_workspace
-          SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW(), revision = revision + 1
-          WHERE workspace_key = 'primary' AND revision = ${Number(revision ?? 0)}
+          SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW(), revision = COALESCE(revision, 0) + 1
+          WHERE workspace_key = 'primary' AND COALESCE(revision, 0) = ${Number(revision ?? 0)}
           RETURNING revision`;
         return updated.length > 0;
       },

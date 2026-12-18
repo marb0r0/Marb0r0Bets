@@ -374,7 +374,7 @@ export default function App() {
       window.removeEventListener("marb0ro:state-updated", onBusUpdate);
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
-  }, [authState]);
+  }, [authState, scheduleServerPush]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

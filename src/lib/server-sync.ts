@@ -8,7 +8,25 @@ import {
   saveBankroll,
   saveBankrollBets,
 } from "./bankroll.ts";
-import { ODDS_SNAPSHOT_KEY, computeClv, type OddsSnapshot } from "./closing-line.ts";
+import {
+  CLOSING_ODDS_KEY,
+  ODDS_SNAPSHOT_KEY,
+  computeClv,
+  type OddsSnapshot,
+} from "./closing-line.ts";
+import {
+  TIPSTER_DISCIPLINE_KEY,
+  loadDiscipline,
+  saveDiscipline,
+  type DisciplineState,
+} from "./tipster-rules.ts";
+import {
+  loadFamilyStats,
+  mergeFamilyStats,
+  saveFamilyStats,
+  type FamilyStat,
+} from "./agent-family-stats.ts";
+import { safeStorageSetItem } from "./timeout-signal.ts";
 import type { MatchView } from "./football.ts";
 import type { ForecastRecord } from "../types.ts";
 import {
@@ -79,7 +97,10 @@ type ServerWorkspaceState = {
   multiSportForecastRecords?: MultiSportForecastLedgerRecord[];
   agentAuditRecords?: DailyAgentPredictionRecord[];
   agentLearningState?: AgentLearningState | null;
+  agentFamilyStats?: Record<string, FamilyStat>;
+  tipsterDiscipline?: DisciplineState | null;
   oddsSnapshots?: OddsSnapshot[];
+  closingOdds?: OddsSnapshot[];
   bankroll?: Record<string, unknown> | null;
   bankrollBets?: unknown[];
   challengeState?: ChallengeState | null;
@@ -95,6 +116,16 @@ type ServerWorkspaceState = {
   stakeUpdatedAt?: string | null;
   updatedAt?: string;
 };
+
+function safeStorageSetArray<T>(storage: Storage, key: string, items: T[]): boolean {
+  if (safeStorageSetItem(storage, key, JSON.stringify(items))) return true;
+  let size = items.length;
+  while (size > 50) {
+    size = Math.floor(size / 2);
+    if (safeStorageSetItem(storage, key, JSON.stringify(items.slice(-size)))) return true;
+  }
+  return safeStorageSetItem(storage, key, JSON.stringify(items.slice(-Math.min(20, items.length))));
+}
 
 function mergeArrayById<T extends Record<string, unknown>>(
   localItems: T[],
@@ -167,7 +198,7 @@ export async function hydrateFromServer(storage: Storage): Promise<{
   }
 
   try {
-    const resp = await fetch("/api/state", { cache: "no-store" });
+    const resp = await fetch("/api/state", { cache: "no-store", credentials: "same-origin" });
     if (!resp.ok) {
       return {
         forecastRecords: localForecasts,
@@ -224,28 +255,39 @@ export async function hydrateFromServer(storage: Storage): Promise<{
       localSnaps = [];
     }
     const mergedSnaps = mergeArrayById(localSnaps, remote.oddsSnapshots, "matchId").slice(-2000);
-    storage.setItem(ODDS_SNAPSHOT_KEY, JSON.stringify(mergedSnaps));
+    safeStorageSetArray(storage, ODDS_SNAPSHOT_KEY, mergedSnaps);
+
+    let localClosingOdds: OddsSnapshot[] = [];
+    try {
+      const rawClosing = storage.getItem(CLOSING_ODDS_KEY);
+      localClosingOdds = rawClosing ? (JSON.parse(rawClosing) as OddsSnapshot[]) : [];
+      if (!Array.isArray(localClosingOdds)) localClosingOdds = [];
+    } catch {
+      localClosingOdds = [];
+    }
+    const mergedClosingOdds = mergeArrayById(localClosingOdds, remote.closingOdds, "matchId").slice(-2000);
+    safeStorageSetArray(storage, CLOSING_ODDS_KEY, mergedClosingOdds);
 
     const mergedForecasts = mergeArrayById(
       localForecasts as Array<ForecastRecord & Record<string, unknown>>,
       remote.forecastRecords,
       "id"
     ).slice(-2000) as ForecastRecord[];
-    storage.setItem(FORECAST_LEDGER_KEY, JSON.stringify(mergedForecasts));
+    safeStorageSetArray(storage, FORECAST_LEDGER_KEY, mergedForecasts);
 
     const mergedLiveForecasts = mergeArrayById(
       localLiveForecasts as Array<LiveForecastSnapshot & Record<string, unknown>>,
       remote.liveForecastRecords,
       "id"
     ).slice(-3000) as LiveForecastSnapshot[];
-    storage.setItem(LIVE_FORECAST_LEDGER_KEY, JSON.stringify(mergedLiveForecasts));
+    safeStorageSetArray(storage, LIVE_FORECAST_LEDGER_KEY, mergedLiveForecasts);
 
     const mergedMultiSportForecasts = mergeArrayById(
       localMultiSportForecasts as Array<MultiSportForecastLedgerRecord & Record<string, unknown>>,
       remote.multiSportForecastRecords,
       "id"
     ).slice(-10000) as MultiSportForecastLedgerRecord[];
-    storage.setItem(MULTI_SPORT_FORECAST_LEDGER_KEY, JSON.stringify(mergedMultiSportForecasts));
+    safeStorageSetArray(storage, MULTI_SPORT_FORECAST_LEDGER_KEY, mergedMultiSportForecasts);
 
     const mergedAgentAudits = mergeArrayById(
       localAgentAudits as Array<DailyAgentPredictionRecord & Record<string, unknown>>,
@@ -264,6 +306,25 @@ export async function hydrateFromServer(storage: Storage): Promise<{
       }
     }
 
+    const mergedFamilyStats = mergeFamilyStats(loadFamilyStats(storage), remote.agentFamilyStats);
+    if (Object.keys(mergedFamilyStats).length > 0) {
+      saveFamilyStats(storage, mergedFamilyStats);
+    }
+
+    if (remote.tipsterDiscipline && typeof remote.tipsterDiscipline === "object") {
+      const hasLocalDiscipline = Boolean(storage.getItem(TIPSTER_DISCIPLINE_KEY));
+      const localDiscipline = loadDiscipline(storage);
+      const remoteDiscTime = Date.parse(String(remote.tipsterDiscipline.updatedAt ?? ""));
+      const localDiscTime = Date.parse(String(localDiscipline.updatedAt ?? ""));
+      if (
+        !hasLocalDiscipline ||
+        !Number.isFinite(localDiscTime) ||
+        (Number.isFinite(remoteDiscTime) && remoteDiscTime > localDiscTime)
+      ) {
+        saveDiscipline(storage, remote.tipsterDiscipline, { preserveUpdatedAt: true });
+      }
+    }
+
     // Sync Challenge 1 -> 1 milhão state & history
     const localChallengeState = loadChallengeState(storage);
     if (remote.challengeState && typeof remote.challengeState === "object") {
@@ -271,7 +332,7 @@ export async function hydrateFromServer(storage: Storage): Promise<{
       const remoteChTime = Date.parse(String(remote.challengeState.updatedAt ?? ""));
       const localChTime = Date.parse(String(localChallengeState.updatedAt ?? ""));
       if (!hasLocalChallenge || !Number.isFinite(localChTime) || (Number.isFinite(remoteChTime) && remoteChTime > localChTime)) {
-        saveChallengeState(storage, remote.challengeState);
+        saveChallengeState(storage, remote.challengeState, { preserveUpdatedAt: true });
       }
     }
     const mergedChallengeHistory = mergeArrayById(
@@ -336,9 +397,9 @@ export async function hydrateFromServer(storage: Storage): Promise<{
         (localSlip.length === 0 && remote.slip.length > 0 && !Number.isFinite(localSlipTime)) ||
         (Number.isFinite(remoteSlipTime) && (!Number.isFinite(localSlipTime) || remoteSlipTime > localSlipTime));
       if (shouldAdoptRemoteSlip) {
-        storage.setItem(SLIP_KEY, JSON.stringify(remote.slip.slice(0, 40)));
+        safeStorageSetItem(storage, SLIP_KEY, JSON.stringify(remote.slip.slice(0, 40)));
         if (typeof remote.slipUpdatedAt === "string") {
-          storage.setItem(SLIP_UPDATED_AT_KEY, remote.slipUpdatedAt);
+          safeStorageSetItem(storage, SLIP_UPDATED_AT_KEY, remote.slipUpdatedAt);
         }
       }
     }
@@ -351,9 +412,9 @@ export async function hydrateFromServer(storage: Storage): Promise<{
         (Number.isFinite(remoteStakeTime) &&
           (!Number.isFinite(localStakeTime) || remoteStakeTime > localStakeTime));
       if (shouldAdoptRemoteStake) {
-        storage.setItem(STAKE_KEY, String(remote.stake));
+        safeStorageSetItem(storage, STAKE_KEY, String(remote.stake));
         if (typeof remote.stakeUpdatedAt === "string") {
-          storage.setItem(STAKE_UPDATED_AT_KEY, remote.stakeUpdatedAt);
+          safeStorageSetItem(storage, STAKE_UPDATED_AT_KEY, remote.stakeUpdatedAt);
         }
       }
     }
@@ -398,6 +459,7 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
     let liveForecastRecords: LiveForecastSnapshot[] = [];
     let multiSportForecastRecords: MultiSportForecastLedgerRecord[] = [];
     let oddsSnapshots: OddsSnapshot[] = [];
+    let closingOdds: OddsSnapshot[] = [];
     try {
       forecastRecords = JSON.parse(storage.getItem(FORECAST_LEDGER_KEY) ?? "[]");
     } catch {
@@ -418,10 +480,19 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
     } catch {
       oddsSnapshots = [];
     }
+    try {
+      closingOdds = JSON.parse(storage.getItem(CLOSING_ODDS_KEY) ?? "[]");
+    } catch {
+      closingOdds = [];
+    }
 
     const agentAuditRecords = loadAgentAuditLedger(storage).slice(-4000);
     const agentLearningState = storage.getItem(AGENT_LEARNING_STATE_KEY)
       ? loadAgentLearningState(storage)
+      : null;
+    const agentFamilyStats = loadFamilyStats(storage);
+    const tipsterDiscipline = storage.getItem(TIPSTER_DISCIPLINE_KEY)
+      ? loadDiscipline(storage)
       : null;
     const challengeState = storage.getItem(CHALLENGE_1M_KEY) ? loadChallengeState(storage) : null;
     const challengeHistory = loadChallengeHistory(storage).slice(-500);
@@ -449,7 +520,10 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
         : [],
       agentAuditRecords,
       agentLearningState,
+      agentFamilyStats,
+      tipsterDiscipline,
       oddsSnapshots: Array.isArray(oddsSnapshots) ? oddsSnapshots.slice(-2000) : [],
+      closingOdds: Array.isArray(closingOdds) ? closingOdds.slice(-2000) : [],
       challengeState,
       challengeHistory,
       slotSessions: loadSlotSessions(storage),
@@ -472,6 +546,7 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
       "agentAuditRecords",
       "forecastRecords",
       "oddsSnapshots",
+      "closingOdds",
       "bankrollBets",
       "tipJournal",
     ] as const;
@@ -532,6 +607,7 @@ export async function trackBoardClosingLines(matches: MatchView[]): Promise<void
   try {
     await fetch("/api/closing-lines/track", {
       method: "POST",
+      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ matches: candidates }),
     });
@@ -542,7 +618,7 @@ export async function trackBoardClosingLines(matches: MatchView[]): Promise<void
 
 export async function fetchClosingLinesMap(): Promise<Record<string, ClosingLineItem>> {
   try {
-    const resp = await fetch("/api/closing-lines", { cache: "no-store" });
+    const resp = await fetch("/api/closing-lines", { cache: "no-store", credentials: "same-origin" });
     if (!resp.ok) return {};
     const data = (await resp.json()) as { items?: ClosingLineItem[] };
     const map: Record<string, ClosingLineItem> = {};

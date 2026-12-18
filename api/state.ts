@@ -7,9 +7,17 @@ import { preserveCommittedBankroll } from "../server/bankroll-placement.ts";
 const limits = {
   betLedger: 20000, tipJournal: 5000, forecastRecords: 2000,
   liveForecastRecords: 3000, multiSportForecastRecords: 10000,
-  agentAuditRecords: 4000, oddsSnapshots: 2000, bankrollBets: 5000,
-  challengeHistory: 500,
+  agentAuditRecords: 4000, oddsSnapshots: 2000, closingOdds: 2000,
+  bankrollBets: 5000, challengeHistory: 500,
 };
+
+function parseJsonBody(req) {
+  let raw = req.body;
+  if (typeof raw === "string") {
+    try { raw = JSON.parse(raw); } catch { return null; }
+  }
+  return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : null;
+}
 
 function mergeTimestampedObject(current, body, key) {
   const incoming = body[key];
@@ -42,10 +50,45 @@ function mergeTimestampedField(current, body, valueKey, timeKey, isValid, saniti
 function mergeWorkspace(current, body) {
   const next = {};
   for (const [key, limit] of Object.entries(limits)) {
-    next[key] = mergeById(current[key], body[key], key === "oddsSnapshots" ? "matchId" : "id", limit);
+    next[key] = mergeById(
+      current[key],
+      body[key],
+      key === "oddsSnapshots" || key === "closingOdds" ? "matchId" : "id",
+      limit
+    );
   }
-  for (const key of ["agentLearningState", "bankroll", "challengeState"]) {
+  for (const key of ["agentLearningState", "bankroll", "challengeState", "tipsterDiscipline"]) {
     next[key] = mergeTimestampedObject(current, body, key);
+  }
+  if (body.agentFamilyStats && typeof body.agentFamilyStats === "object" && !Array.isArray(body.agentFamilyStats)) {
+    const mergedFamilies = {
+      ...(current.agentFamilyStats && typeof current.agentFamilyStats === "object" ? current.agentFamilyStats : {}),
+    };
+    for (const [rawKey, val] of Object.entries(body.agentFamilyStats)) {
+      if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+      const key = rawKey.toLowerCase();
+      const prev = mergedFamilies[key];
+      const inObs = Math.max(0, Number(val.observations) || 0);
+      const prevObs = Math.max(0, Number(prev?.observations) || 0);
+      const inTime = Date.parse(String(val.updatedAt || ""));
+      const prevTime = Date.parse(String(prev?.updatedAt || ""));
+      if (
+        !prev ||
+        inObs > prevObs ||
+        (inObs === prevObs && Number.isFinite(inTime) && (!Number.isFinite(prevTime) || inTime >= prevTime))
+      ) {
+        mergedFamilies[key] = {
+          family: key,
+          observations: inObs,
+          hits: Math.max(0, Number(val.hits) || 0),
+          brierSum: Math.max(0, Number(val.brierSum) || 0),
+          updatedAt: typeof val.updatedAt === "string" ? val.updatedAt : new Date().toISOString(),
+        };
+      }
+    }
+    next.agentFamilyStats = mergedFamilies;
+  } else {
+    next.agentFamilyStats = current.agentFamilyStats ?? {};
   }
   if (body.slotSessions && typeof body.slotSessions === "object" && !Array.isArray(body.slotSessions)) {
     const mergedSlots = { ...(current.slotSessions && typeof current.slotSessions === "object" ? current.slotSessions : {}) };
@@ -132,7 +175,7 @@ export default async function handler(req, res) {
       return res.status(200).json(current);
     }
 
-    const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : null;
+    const body = parseJsonBody(req);
     if (!body) return res.status(400).json({ error: "invalid_payload" });
 
     // Existing installations are upgraded in place; revision 0 is the legacy version.
@@ -150,8 +193,8 @@ export default async function handler(req, res) {
       },
       async compareAndSwap(revision, payload) {
         const updated = await sql`UPDATE marborobets_workspace
-          SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW(), revision = revision + 1
-          WHERE workspace_key = 'primary' AND revision = ${Number(revision ?? 0)}
+          SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW(), revision = COALESCE(revision, 0) + 1
+          WHERE workspace_key = 'primary' AND COALESCE(revision, 0) = ${Number(revision ?? 0)}
           RETURNING revision`;
         return updated.length > 0;
       },
