@@ -11,7 +11,7 @@ jobs:
   fix:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: node scripts/fix-vercel-build-v2.cjs
       - name: Commit code fixes
         run: |
