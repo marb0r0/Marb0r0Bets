@@ -8,7 +8,7 @@ const limits = {
   betLedger: 20000, tipJournal: 5000, forecastRecords: 2000,
   liveForecastRecords: 3000, multiSportForecastRecords: 10000,
   agentAuditRecords: 4000, oddsSnapshots: 2000, closingOdds: 2000,
-  bankrollBets: 5000, challengeHistory: 500,
+  historicalResults: 5000, bankrollBets: 5000, challengeHistory: 500,
 };
 
 function parseJsonBody(req) {
@@ -90,10 +90,83 @@ function mergeWorkspace(current, body) {
   } else {
     next.agentFamilyStats = current.agentFamilyStats ?? {};
   }
+  if (body.leagueMarketCalibration && typeof body.leagueMarketCalibration === "object" && !Array.isArray(body.leagueMarketCalibration)) {
+    const mergedCal = {
+      ...(current.leagueMarketCalibration && typeof current.leagueMarketCalibration === "object" ? current.leagueMarketCalibration : {}),
+    };
+    const totalN = (bins) => Array.isArray(bins) ? bins.reduce((s, b) => s + (Number(b?.n) || 0), 0) : -1;
+    for (const [k, val] of Object.entries(body.leagueMarketCalibration)) {
+      if (!val || typeof val !== "object" || !Array.isArray(val.bins) || val.bins.length !== 10) continue;
+      const prev = mergedCal[k];
+      const inN = totalN(val.bins);
+      const prevN = prev ? totalN(prev.bins) : -1;
+      const inTime = Date.parse(String(val.updatedAt || ""));
+      const prevTime = Date.parse(String(prev?.updatedAt || ""));
+      if (!prev || inN > prevN || (inN === prevN && Number.isFinite(inTime) && (!Number.isFinite(prevTime) || inTime >= prevTime))) {
+        mergedCal[k] = val;
+      }
+    }
+    next.leagueMarketCalibration = mergedCal;
+  } else {
+    next.leagueMarketCalibration = current.leagueMarketCalibration ?? {};
+  }
+  if (body.familyHoldoutMeta && typeof body.familyHoldoutMeta === "object" && typeof body.familyHoldoutMeta.cutoff === "string") {
+    const inCut = Date.parse(body.familyHoldoutMeta.cutoff);
+    const prevCut = Date.parse(String(current.familyHoldoutMeta?.cutoff || ""));
+    next.familyHoldoutMeta =
+      !current.familyHoldoutMeta || (Number.isFinite(inCut) && (!Number.isFinite(prevCut) || inCut >= prevCut))
+        ? body.familyHoldoutMeta
+        : current.familyHoldoutMeta;
+  } else {
+    next.familyHoldoutMeta = current.familyHoldoutMeta ?? null;
+  }
+
+  const prevResetAt = typeof current.slotSessionsResetAt === "string" && Number.isFinite(Date.parse(current.slotSessionsResetAt))
+    ? current.slotSessionsResetAt
+    : null;
+  const inResetAt = typeof body.slotSessionsResetAt === "string" && Number.isFinite(Date.parse(body.slotSessionsResetAt))
+    ? body.slotSessionsResetAt
+    : null;
+  const effectiveResetAt =
+    inResetAt && (!prevResetAt || Date.parse(inResetAt) > Date.parse(prevResetAt))
+      ? inResetAt
+      : prevResetAt;
+  next.slotSessionsResetAt = effectiveResetAt;
+
+  const mergedDeletedAt = {
+    ...(current.slotSessionsDeletedAt && typeof current.slotSessionsDeletedAt === "object" ? current.slotSessionsDeletedAt : {}),
+  };
+  if (body.slotSessionsDeletedAt && typeof body.slotSessionsDeletedAt === "object" && !Array.isArray(body.slotSessionsDeletedAt)) {
+    for (const [k, v] of Object.entries(body.slotSessionsDeletedAt)) {
+      if (typeof v !== "string") continue;
+      const rTime = Date.parse(v);
+      if (!Number.isFinite(rTime)) continue;
+      const lTime = mergedDeletedAt[k] ? Date.parse(mergedDeletedAt[k]) : NaN;
+      if (!Number.isFinite(lTime) || rTime > lTime) mergedDeletedAt[k] = v;
+    }
+  }
+  next.slotSessionsDeletedAt = mergedDeletedAt;
+
+  const resetMs = effectiveResetAt ? Date.parse(effectiveResetAt) : NaN;
+  const isSlotDeleted = (slotId, updatedAt) => {
+    const t = Date.parse(String(updatedAt || ""));
+    if (Number.isFinite(resetMs) && (!Number.isFinite(t) || t <= resetMs)) return true;
+    const delStr = mergedDeletedAt[slotId];
+    const delMs = delStr ? Date.parse(delStr) : NaN;
+    if (Number.isFinite(delMs) && (!Number.isFinite(t) || t <= delMs)) return true;
+    return false;
+  };
+  const mergedSlots = {};
+  if (current.slotSessions && typeof current.slotSessions === "object" && !Array.isArray(current.slotSessions)) {
+    for (const [slotId, val] of Object.entries(current.slotSessions)) {
+      if (val && typeof val === "object" && !isSlotDeleted(slotId, val.lastUpdatedAt)) {
+        mergedSlots[slotId] = val;
+      }
+    }
+  }
   if (body.slotSessions && typeof body.slotSessions === "object" && !Array.isArray(body.slotSessions)) {
-    const mergedSlots = { ...(current.slotSessions && typeof current.slotSessions === "object" ? current.slotSessions : {}) };
     for (const [slotId, val] of Object.entries(body.slotSessions)) {
-      if (!val || typeof val !== "object") continue;
+      if (!val || typeof val !== "object" || isSlotDeleted(slotId, val.lastUpdatedAt)) continue;
       const prev = mergedSlots[slotId];
       const inTime = Date.parse(String(val.lastUpdatedAt || ""));
       const prevTime = Date.parse(String(prev?.lastUpdatedAt || ""));
@@ -101,10 +174,8 @@ function mergeWorkspace(current, body) {
         mergedSlots[slotId] = val;
       }
     }
-    next.slotSessions = mergedSlots;
-  } else {
-    next.slotSessions = current.slotSessions ?? {};
   }
+  next.slotSessions = mergedSlots;
 
   Object.assign(
     next,

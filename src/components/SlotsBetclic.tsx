@@ -33,10 +33,13 @@ import {
   loadSlotFavorites,
   loadSlotRtpOverrides,
   loadSlotSessions,
+  loadSlotSessionsDeletedAt,
   reclockSlotBonusForecast,
   saveSlotFavorites,
   saveSlotRtpOverrides,
   saveSlotSessions,
+  saveSlotSessionsDeletedAt,
+  saveSlotSessionsResetAt,
   type BetclicProbeStatus,
   type SlotEntry,
   type SlotRankingStrategy,
@@ -243,6 +246,13 @@ export default function SlotsBetclic({
     return () => window.clearInterval(timer);
   }, [liveRunning]);
 
+  const notifySlotMutation = () => {
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+    }
+    onStateMutated?.();
+  };
+
   const toggleFavorite = (slotId: string) => {
     setFavorites((current) => {
       const next = current.includes(slotId)
@@ -253,7 +263,7 @@ export default function SlotsBetclic({
       }
       return next;
     });
-    onStateMutated?.();
+    notifySlotMutation();
   };
 
   const handleSetRtpOverride = (slotId: string, rtp: number) => {
@@ -264,7 +274,7 @@ export default function SlotsBetclic({
       }
       return next;
     });
-    onStateMutated?.();
+    notifySlotMutation();
   };
 
   const toggleCompare = (slotId: string) => {
@@ -302,10 +312,15 @@ export default function SlotsBetclic({
       };
       if (typeof window !== "undefined") {
         saveSlotSessions(window.localStorage, updated);
+        const deleted = loadSlotSessionsDeletedAt(window.localStorage);
+        if (deleted[slotId]) {
+          delete deleted[slotId];
+          saveSlotSessionsDeletedAt(window.localStorage, deleted);
+        }
       }
       return updated;
     });
-    onStateMutated?.();
+    notifySlotMutation();
   };
 
   const recordSpins = (
@@ -344,18 +359,23 @@ export default function SlotsBetclic({
       delete next[slotId];
       if (typeof window !== "undefined") {
         saveSlotSessions(window.localStorage, next);
+        const deleted = loadSlotSessionsDeletedAt(window.localStorage);
+        deleted[slotId] = new Date().toISOString();
+        saveSlotSessionsDeletedAt(window.localStorage, deleted);
       }
       return next;
     });
-    onStateMutated?.();
+    notifySlotMutation();
   };
 
   const clearAllSessions = () => {
     setSessions({});
     if (typeof window !== "undefined") {
       saveSlotSessions(window.localStorage, {});
+      saveSlotSessionsResetAt(window.localStorage, new Date().toISOString());
+      saveSlotSessionsDeletedAt(window.localStorage, {});
     }
-    onStateMutated?.();
+    notifySlotMutation();
   };
 
   const slotsRef = useRef(slots);
@@ -366,12 +386,19 @@ export default function SlotsBetclic({
   useEffect(() => {
     if (typeof window === "undefined") return;
     const handleHydrated = () => {
-      setSessions(loadSlotSessions(window.localStorage));
-      setFavorites(loadSlotFavorites(window.localStorage));
-      setRtpOverrides(loadSlotRtpOverrides(window.localStorage));
+      const nextSessions = loadSlotSessions(window.localStorage);
+      setSessions((prev) => (JSON.stringify(prev) === JSON.stringify(nextSessions) ? prev : nextSessions));
+      const nextFavs = loadSlotFavorites(window.localStorage);
+      setFavorites((prev) => (JSON.stringify(prev) === JSON.stringify(nextFavs) ? prev : nextFavs));
+      const nextRtp = loadSlotRtpOverrides(window.localStorage);
+      setRtpOverrides((prev) => (JSON.stringify(prev) === JSON.stringify(nextRtp) ? prev : nextRtp));
     };
     window.addEventListener("marb0ro:hydrated", handleHydrated);
-    return () => window.removeEventListener("marb0ro:hydrated", handleHydrated);
+    window.addEventListener("marb0ro:state-updated", handleHydrated);
+    return () => {
+      window.removeEventListener("marb0ro:hydrated", handleHydrated);
+      window.removeEventListener("marb0ro:state-updated", handleHydrated);
+    };
   }, []);
 
   const onConsumeInitialSlotRef = useRef(onConsumeInitialSlot);

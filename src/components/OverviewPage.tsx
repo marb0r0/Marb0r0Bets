@@ -257,9 +257,11 @@ export default function OverviewPage({
     if (typeof window === "undefined") return;
     const bump = () => setSlotSyncTick((t) => t + 1);
     window.addEventListener("marb0ro:hydrated", bump);
+    window.addEventListener("marb0ro:state-updated", bump);
     const timer = window.setInterval(() => setSlotNowMs(Date.now()), 15_000);
     return () => {
       window.removeEventListener("marb0ro:hydrated", bump);
+      window.removeEventListener("marb0ro:state-updated", bump);
       window.clearInterval(timer);
     };
   }, []);

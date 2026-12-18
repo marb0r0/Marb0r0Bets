@@ -14,6 +14,7 @@ import { fetchEspnJsonWithServerCache, isServerEspnRateLimited, isValidDateYyyym
 import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
 import {
   BETCLIC_PT_SLOTS,
+  mergeSlotSessionDeletes,
   mergeSlotSessions,
   sanitizeSlotFavorites,
   sanitizeSlotRtpOverrides,
@@ -205,6 +206,9 @@ type WorkspaceState = {
   agentLearningState: Record<string, unknown> | null;
   agentFamilyStats: Record<string, Record<string, unknown>>;
   tipsterDiscipline: Record<string, unknown> | null;
+  leagueMarketCalibration: Record<string, Record<string, unknown>>;
+  familyHoldoutMeta: Record<string, unknown> | null;
+  historicalResults: Array<Record<string, unknown>>;
   oddsSnapshots: Array<Record<string, unknown>>;
   closingOdds: Array<Record<string, unknown>>;
   bankroll: Record<string, unknown> | null;
@@ -212,6 +216,8 @@ type WorkspaceState = {
   challengeState: Record<string, unknown> | null;
   challengeHistory: Array<Record<string, unknown>>;
   slotSessions: Record<string, SlotSessionStats>;
+  slotSessionsResetAt: string | null;
+  slotSessionsDeletedAt: Record<string, string>;
   slotFavorites: string[];
   slotFavoritesUpdatedAt: string | null;
   slotRtpOverrides: Record<string, number>;
@@ -233,6 +239,9 @@ const defaultState = (): WorkspaceState => ({
   agentLearningState: null,
   agentFamilyStats: {},
   tipsterDiscipline: null,
+  leagueMarketCalibration: {},
+  familyHoldoutMeta: null,
+  historicalResults: [],
   oddsSnapshots: [],
   closingOdds: [],
   bankroll: null,
@@ -240,6 +249,8 @@ const defaultState = (): WorkspaceState => ({
   challengeState: null,
   challengeHistory: [],
   slotSessions: {},
+  slotSessionsResetAt: null,
+  slotSessionsDeletedAt: {},
   slotFavorites: [],
   slotFavoritesUpdatedAt: null,
   slotRtpOverrides: {},
@@ -743,6 +754,42 @@ async function startServer() {
               return prevWorkspaceState.tipsterDiscipline;
             })()
           : prevWorkspaceState.tipsterDiscipline ?? null,
+      leagueMarketCalibration: (() => {
+        const mergedCal: Record<string, Record<string, unknown>> = {
+          ...(prevWorkspaceState.leagueMarketCalibration && typeof prevWorkspaceState.leagueMarketCalibration === "object"
+            ? prevWorkspaceState.leagueMarketCalibration
+            : {}),
+        };
+        const totalN = (bins: unknown) =>
+          Array.isArray(bins) ? bins.reduce((s: number, b: { n?: number }) => s + (Number(b?.n) || 0), 0) : -1;
+        if (body.leagueMarketCalibration && typeof body.leagueMarketCalibration === "object" && !Array.isArray(body.leagueMarketCalibration)) {
+          for (const [k, rawVal] of Object.entries(body.leagueMarketCalibration)) {
+            if (!rawVal || typeof rawVal !== "object" || Array.isArray(rawVal)) continue;
+            const val = rawVal as Record<string, unknown>;
+            if (!Array.isArray(val.bins) || val.bins.length !== 10) continue;
+            const prev = mergedCal[k];
+            const inN = totalN(val.bins);
+            const prevN = prev ? totalN(prev.bins) : -1;
+            const inTime = Date.parse(String(val.updatedAt ?? ""));
+            const prevTime = Date.parse(String(prev?.updatedAt ?? ""));
+            if (!prev || inN > prevN || (inN === prevN && Number.isFinite(inTime) && (!Number.isFinite(prevTime) || inTime >= prevTime))) {
+              mergedCal[k] = val;
+            }
+          }
+        }
+        return mergedCal;
+      })(),
+      familyHoldoutMeta:
+        body.familyHoldoutMeta && typeof body.familyHoldoutMeta === "object" && typeof body.familyHoldoutMeta.cutoff === "string"
+          ? (() => {
+              const inCut = Date.parse(String(body.familyHoldoutMeta.cutoff));
+              const prevCut = Date.parse(String(prevWorkspaceState.familyHoldoutMeta?.cutoff ?? ""));
+              return !prevWorkspaceState.familyHoldoutMeta || (Number.isFinite(inCut) && (!Number.isFinite(prevCut) || inCut >= prevCut))
+                ? (body.familyHoldoutMeta as Record<string, unknown>)
+                : prevWorkspaceState.familyHoldoutMeta;
+            })()
+          : prevWorkspaceState.familyHoldoutMeta ?? null,
+      historicalResults: mergeById(prevWorkspaceState.historicalResults ?? [], body.historicalResults, "id", 5000),
       oddsSnapshots: mergeById(prevWorkspaceState.oddsSnapshots, body.oddsSnapshots, "matchId", 2000),
       closingOdds: mergeById(prevWorkspaceState.closingOdds ?? [], body.closingOdds, "matchId", 2000),
       bankroll:
@@ -769,7 +816,34 @@ async function startServer() {
             })()
           : prevWorkspaceState.challengeState,
       challengeHistory: mergeById(prevWorkspaceState.challengeHistory ?? [], body.challengeHistory, "id", 500),
-      slotSessions: mergeSlotSessions(prevWorkspaceState.slotSessions ?? {}, body.slotSessions),
+      ...(() => {
+        const prevResetAt =
+          typeof prevWorkspaceState.slotSessionsResetAt === "string" && Number.isFinite(Date.parse(prevWorkspaceState.slotSessionsResetAt))
+            ? prevWorkspaceState.slotSessionsResetAt
+            : null;
+        const inResetAt =
+          typeof body.slotSessionsResetAt === "string" && Number.isFinite(Date.parse(body.slotSessionsResetAt))
+            ? body.slotSessionsResetAt
+            : null;
+        const slotSessionsResetAt =
+          inResetAt && (!prevResetAt || Date.parse(inResetAt) > Date.parse(prevResetAt))
+            ? inResetAt
+            : prevResetAt;
+        const slotSessionsDeletedAt = mergeSlotSessionDeletes(
+          prevWorkspaceState.slotSessionsDeletedAt ?? {},
+          body.slotSessionsDeletedAt
+        );
+        return {
+          slotSessionsResetAt,
+          slotSessionsDeletedAt,
+          slotSessions: mergeSlotSessions(
+            prevWorkspaceState.slotSessions ?? {},
+            body.slotSessions,
+            slotSessionsResetAt,
+            slotSessionsDeletedAt
+          ),
+        };
+      })(),
       ...(() => {
         if (!Array.isArray(body.slotFavorites)) {
           return {

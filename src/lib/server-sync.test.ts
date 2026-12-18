@@ -373,5 +373,99 @@ test("workspace sync handles QuotaExceededError without aborting hydration and s
   }
 });
 
+test("workspace sync preserves slot session deletions, syncs calibration/holdout/history, and skips POST when pushAfter is false", async () => {
+  const originalFetch = globalThis.fetch;
+  const storage = new MemoryStorage();
+  storage.setItem(
+    "marb0ro-bets:betclic-slot-sessions-deleted-at:v1",
+    JSON.stringify({ "blood-suckers": "2026-12-05T12:00:00.000Z" })
+  );
+  let postCount = 0;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url === "/api/state" && (!init || !init.method || init.method === "GET")) {
+      return new Response(
+        JSON.stringify({
+          slotSessions: {
+            "blood-suckers": {
+              slotId: "blood-suckers",
+              spins: 50,
+              bonuses: 1,
+              spinsSinceLastBonus: 10,
+              totalWagered: 20,
+              totalBonusReturned: 15,
+              lastUpdatedAt: "2026-12-05T10:00:00.000Z",
+            },
+            "gates-of-olympus": {
+              slotId: "gates-of-olympus",
+              spins: 25,
+              bonuses: 0,
+              spinsSinceLastBonus: 25,
+              totalWagered: 10,
+              totalBonusReturned: 0,
+              lastUpdatedAt: "2026-12-05T13:00:00.000Z",
+            },
+          },
+          leagueMarketCalibration: {
+            "Liga Portugal|1": {
+              bins: Array.from({ length: 10 }, (_, idx) => ({
+                n: idx === 5 ? 10 : 0,
+                sumP: idx === 5 ? 5.5 : 0,
+                sumY: idx === 5 ? 6 : 0,
+              })),
+              updatedAt: "2026-12-05T14:00:00.000Z",
+            },
+          },
+          familyHoldoutMeta: {
+            cutoff: "2026-11-21T14:00:00.000Z",
+            families: 4,
+          },
+          historicalResults: [
+            {
+              id: "por.1::2026-12-01t18:00:00.000z::benfica::porto",
+              leagueId: "por.1",
+              kickoff: "2026-12-01T18:00:00.000Z",
+              home: "Benfica",
+              away: "Porto",
+              homeGoals: 2,
+              awayGoals: 1,
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    if (url === "/api/state" && init?.method === "POST") {
+      postCount++;
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    const hyd = await hydrateFromServer(storage, { pushAfter: false });
+    assert.equal(hyd.synced, true);
+    assert.equal(postCount, 0);
+
+    const sessions = JSON.parse(storage.getItem("marb0ro-bets:betclic-slot-sessions:v1")!);
+    assert.equal(sessions["blood-suckers"], undefined);
+    assert.equal(sessions["gates-of-olympus"].spins, 25);
+
+    const cal = JSON.parse(storage.getItem("marb0ro-bets:league-market-calibration:v1")!);
+    assert.equal(cal["Liga Portugal|1"].bins[5].n, 10);
+
+    const meta = JSON.parse(storage.getItem("marb0ro-bets:family-holdout-meta:v1")!);
+    assert.equal(meta.families, 4);
+
+    const hist = JSON.parse(storage.getItem("marb0ro-bets:historical-results:v1")!);
+    assert.equal(hist.length, 1);
+    assert.equal(hist[0].home, "Benfica");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
 
 

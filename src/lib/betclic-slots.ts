@@ -220,6 +220,8 @@ export type SlotBonusForecast = {
 };
 
 export const SLOT_SESSIONS_STORAGE_KEY = "marb0ro-bets:betclic-slot-sessions:v1";
+export const SLOT_SESSIONS_RESET_AT_KEY = "marb0ro-bets:betclic-slot-sessions-reset-at:v1";
+export const SLOT_SESSIONS_DELETED_AT_KEY = "marb0ro-bets:betclic-slot-sessions-deleted-at:v1";
 export const SLOT_FAVORITES_STORAGE_KEY = "marb0ro-bets:betclic-slot-favorites:v1";
 export const SLOT_FAVORITES_UPDATED_AT_KEY = "marb0ro-bets:betclic-slot-favorites-updated-at:v1";
 export const SLOT_RTP_OVERRIDES_STORAGE_KEY = "marb0ro-bets:betclic-slot-rtp-overrides:v1";
@@ -2614,6 +2616,71 @@ export function loadSlotSessions(storage: Storage): Record<string, SlotSessionSt
   }
 }
 
+export function loadSlotSessionsResetAt(storage: Storage): string | null {
+  try {
+    const raw = storage.getItem(SLOT_SESSIONS_RESET_AT_KEY);
+    return typeof raw === "string" && Number.isFinite(Date.parse(raw)) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSlotSessionsResetAt(storage: Storage, iso: string | null): void {
+  try {
+    if (iso && Number.isFinite(Date.parse(iso))) {
+      storage.setItem(SLOT_SESSIONS_RESET_AT_KEY, iso);
+    } else {
+      storage.removeItem(SLOT_SESSIONS_RESET_AT_KEY);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadSlotSessionsDeletedAt(storage: Storage): Record<string, string> {
+  try {
+    const raw = storage.getItem(SLOT_SESSIONS_DELETED_AT_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof k === "string" && k.trim() && typeof v === "string" && Number.isFinite(Date.parse(v))) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveSlotSessionsDeletedAt(storage: Storage, map: Record<string, string>): void {
+  try {
+    storage.setItem(SLOT_SESSIONS_DELETED_AT_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function mergeSlotSessionDeletes(
+  local: Record<string, string>,
+  remote: unknown
+): Record<string, string> {
+  const merged: Record<string, string> = { ...local };
+  if (!remote || typeof remote !== "object" || Array.isArray(remote)) return merged;
+  for (const [k, v] of Object.entries(remote as Record<string, unknown>)) {
+    if (typeof v !== "string") continue;
+    const rTime = Date.parse(v);
+    if (!Number.isFinite(rTime)) continue;
+    const lTime = merged[k] ? Date.parse(merged[k]) : NaN;
+    if (!Number.isFinite(lTime) || rTime > lTime) {
+      merged[k] = v;
+    }
+  }
+  return merged;
+}
+
 export function saveSlotSessions(storage: Storage, sessions: Record<string, SlotSessionStats>): void {
   try {
     storage.setItem(SLOT_SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
@@ -2624,14 +2691,32 @@ export function saveSlotSessions(storage: Storage, sessions: Record<string, Slot
 
 export function mergeSlotSessions(
   local: Record<string, SlotSessionStats>,
-  remote: unknown
+  remote: unknown,
+  resetAt?: string | null,
+  deletedAt?: Record<string, string>
 ): Record<string, SlotSessionStats> {
-  if (!remote || typeof remote !== "object" || Array.isArray(remote)) return local;
-  const merged: Record<string, SlotSessionStats> = { ...local };
+  const resetMs = resetAt ? Date.parse(resetAt) : NaN;
+  const isDeleted = (slotId: string, updatedAt: string | undefined): boolean => {
+    const t = Date.parse(String(updatedAt ?? ""));
+    if (Number.isFinite(resetMs) && (!Number.isFinite(t) || t <= resetMs)) return true;
+    const delStr = deletedAt?.[slotId];
+    const delMs = delStr ? Date.parse(delStr) : NaN;
+    if (Number.isFinite(delMs) && (!Number.isFinite(t) || t <= delMs)) return true;
+    return false;
+  };
+
+  const merged: Record<string, SlotSessionStats> = {};
+  for (const [slotId, val] of Object.entries(local)) {
+    if (!isDeleted(slotId, val.lastUpdatedAt)) {
+      merged[slotId] = val;
+    }
+  }
+  if (!remote || typeof remote !== "object" || Array.isArray(remote)) return merged;
   for (const [slotId, val] of Object.entries(remote as Record<string, unknown>)) {
     if (!val || typeof val !== "object") continue;
     const r = val as Partial<SlotSessionStats>;
     if (typeof r.slotId !== "string" || !r.slotId) continue;
+    if (isDeleted(slotId, r.lastUpdatedAt)) continue;
     const prev = merged[slotId];
     const rTime = Date.parse(String(r.lastUpdatedAt ?? ""));
     const lTime = prev ? Date.parse(String(prev.lastUpdatedAt ?? "")) : NaN;

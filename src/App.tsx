@@ -177,6 +177,7 @@ export default function App() {
     const gen = ++syncGenRef.current;
     setSyncStatus("syncing");
     syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
       void pushStateToServer(window.localStorage).then((synced) => {
         if (gen !== syncGenRef.current) return;
         setSyncStatus(synced ? "synced" : "error");
@@ -315,64 +316,138 @@ export default function App() {
   useEffect(() => {
     if (typeof window === "undefined" || authState !== "authenticated") return;
     let active = true;
-    const gen = ++syncGenRef.current;
-    void hydrateFromServer(window.localStorage).then((res) => {
-      if (!active) return;
-      if (gen === syncGenRef.current) setSyncStatus(res.synced ? "synced" : "error");
-      if (res.forecastRecords.length) {
-        forecastRecordsRef.current = res.forecastRecords;
-        setForecastRecords(res.forecastRecords);
-      }
-      if (res.liveForecastRecords.length) {
-        liveForecastRecordsRef.current = res.liveForecastRecords;
-        setLiveForecastRecords(res.liveForecastRecords);
-      }
-      if (res.agentAuditRecords.length) {
-        agentAuditRecordsRef.current = res.agentAuditRecords;
-        setAgentAuditRecords(res.agentAuditRecords);
-        const recomputed = recomputeAgentLearningState(
-          res.agentAuditRecords,
-          res.forecastRecords,
-          window.localStorage
-        );
-        saveAgentLearningState(window.localStorage, recomputed);
-        agentLearningStateRef.current = recomputed;
-        setAgentLearningState(recomputed);
-      } else if (res.agentLearningState.settledCount > 0) {
-        agentLearningStateRef.current = res.agentLearningState;
-        setAgentLearningState(res.agentLearningState);
-      }
-      const nextSlip = readSlip();
-      if (JSON.stringify(nextSlip) !== JSON.stringify(slipRef.current)) {
-        suppressSlipSyncRef.current = true;
-        setSlip(nextSlip);
-      }
-      const nextStake = readStake();
-      if (nextStake !== stakeRef.current) {
-        suppressStakeSyncRef.current = true;
-        setStake(nextStake);
-      }
-      setHistoryCount(loadHistoricalResults(window.localStorage).length);
-      window.dispatchEvent(new CustomEvent("marb0ro:hydrated"));
-    });
-    void fetchClosingLinesMap().then((map) => {
-      if (!active || !Object.keys(map).length) return;
-      if (JSON.stringify(map) !== JSON.stringify(closingLinesRef.current)) {
-        closingLinesRef.current = map;
-        setClosingLines(map);
-      }
-      const updated = applyClosingLinesToLedgers(window.localStorage, map);
-      if (updated > 0) {
-        window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-        scheduleServerPush();
-      }
-    });
+    let hydrateInFlight = false;
+    let lastHydratedAt = 0;
+
+    const runHydration = (pushAfter: boolean) => {
+      if (!active || hydrateInFlight) return;
+      if (!pushAfter && syncTimerRef.current !== null) return;
+      hydrateInFlight = true;
+      lastHydratedAt = Date.now();
+      const gen = ++syncGenRef.current;
+
+      void hydrateFromServer(window.localStorage, { pushAfter })
+        .then((res) => {
+          if (!active) return;
+          if (gen === syncGenRef.current) setSyncStatus(res.synced ? "synced" : "error");
+          if (
+            res.forecastRecords.length &&
+            JSON.stringify(res.forecastRecords) !== JSON.stringify(forecastRecordsRef.current)
+          ) {
+            forecastRecordsRef.current = res.forecastRecords;
+            setForecastRecords(res.forecastRecords);
+          }
+          if (
+            res.liveForecastRecords.length &&
+            JSON.stringify(res.liveForecastRecords) !== JSON.stringify(liveForecastRecordsRef.current)
+          ) {
+            liveForecastRecordsRef.current = res.liveForecastRecords;
+            setLiveForecastRecords(res.liveForecastRecords);
+          }
+          if (
+            res.agentAuditRecords.length &&
+            JSON.stringify(res.agentAuditRecords) !== JSON.stringify(agentAuditRecordsRef.current)
+          ) {
+            agentAuditRecordsRef.current = res.agentAuditRecords;
+            setAgentAuditRecords(res.agentAuditRecords);
+            const recomputed = recomputeAgentLearningState(
+              res.agentAuditRecords,
+              res.forecastRecords,
+              window.localStorage
+            );
+            saveAgentLearningState(window.localStorage, recomputed);
+            agentLearningStateRef.current = recomputed;
+            setAgentLearningState(recomputed);
+          } else if (
+            res.agentLearningState.settledCount > 0 &&
+            res.agentLearningState.updatedAt !== agentLearningStateRef.current.updatedAt
+          ) {
+            agentLearningStateRef.current = res.agentLearningState;
+            setAgentLearningState(res.agentLearningState);
+          }
+          const nextSlip = readSlip();
+          if (JSON.stringify(nextSlip) !== JSON.stringify(slipRef.current)) {
+            suppressSlipSyncRef.current = true;
+            setSlip(nextSlip);
+          }
+          const nextStake = readStake();
+          if (nextStake !== stakeRef.current) {
+            suppressStakeSyncRef.current = true;
+            setStake(nextStake);
+          }
+          const nextHistoryCount = loadHistoricalResults(window.localStorage).length;
+          setHistoryCount((prev) => (prev === nextHistoryCount ? prev : nextHistoryCount));
+          window.dispatchEvent(new CustomEvent("marb0ro:hydrated"));
+        })
+        .finally(() => {
+          hydrateInFlight = false;
+        });
+
+      void fetchClosingLinesMap().then((map) => {
+        if (!active || !Object.keys(map).length) return;
+        if (JSON.stringify(map) !== JSON.stringify(closingLinesRef.current)) {
+          closingLinesRef.current = map;
+          setClosingLines(map);
+        }
+        const updated = applyClosingLinesToLedgers(window.localStorage, map);
+        if (updated > 0) {
+          window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+          scheduleServerPush();
+        }
+      });
+    };
+
+    runHydration(true);
+
     const onBusUpdate = () => scheduleServerPush();
+    const onFocusOrVisible = () => {
+      if (document.hidden) return;
+      if (Date.now() - lastHydratedAt < 5_000) return;
+      runHydration(false);
+    };
+    const onOnline = () => runHydration(true);
+    const onStorageChange = (event: StorageEvent) => {
+      if (!event.key || !event.key.startsWith("marb0ro-bets:")) return;
+      if (event.key === SLIP_KEY) {
+        const nextSlip = readSlip();
+        if (JSON.stringify(nextSlip) !== JSON.stringify(slipRef.current)) {
+          suppressSlipSyncRef.current = true;
+          setSlip(nextSlip);
+        }
+      } else if (event.key === STAKE_KEY) {
+        const nextStake = readStake();
+        if (nextStake !== stakeRef.current) {
+          suppressStakeSyncRef.current = true;
+          setStake(nextStake);
+        }
+      } else if (event.key === "marb0ro-bets:historical-results:v1") {
+        const nextCount = loadHistoricalResults(window.localStorage).length;
+        setHistoryCount((prev) => (prev === nextCount ? prev : nextCount));
+      }
+      window.dispatchEvent(new CustomEvent("marb0ro:hydrated"));
+    };
+    const bgTimer = window.setInterval(() => {
+      if (document.hidden) return;
+      runHydration(false);
+    }, 90_000);
+
     window.addEventListener("marb0ro:state-updated", onBusUpdate);
+    window.addEventListener("focus", onFocusOrVisible);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("storage", onStorageChange);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
     return () => {
       active = false;
       window.removeEventListener("marb0ro:state-updated", onBusUpdate);
-      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+      window.removeEventListener("focus", onFocusOrVisible);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("storage", onStorageChange);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+      window.clearInterval(bgTimer);
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
     };
   }, [authState, scheduleServerPush]);
 
@@ -819,6 +894,7 @@ export default function App() {
         setHistoryCount(report.total);
         if (report.imported > 0 && report.persisted !== false) {
           applyLocalHistoryToCurrentBoard();
+          if (authStateRef.current === "authenticated") scheduleServerPush();
         }
       }
     }

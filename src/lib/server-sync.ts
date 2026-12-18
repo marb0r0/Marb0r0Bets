@@ -59,17 +59,33 @@ import {
 } from "./challenge-1m.ts";
 import { SLIP_KEY, STAKE_KEY } from "./app-storage.ts";
 import {
+  CALIBRATION_KEY,
+  HOLDOUT_META_KEY,
+  loadCalibration,
+  type LeagueMarketCalibration,
+} from "./agent-evolution.ts";
+import {
+  HISTORICAL_RESULTS_KEY,
+  loadHistoricalResults,
+  type StoredHistoricalResult,
+} from "./historical-ledger.ts";
+import {
   SLOT_FAVORITES_UPDATED_AT_KEY,
   SLOT_RTP_OVERRIDES_UPDATED_AT_KEY,
   loadSlotFavorites,
   loadSlotRtpOverrides,
   loadSlotSessions,
+  loadSlotSessionsDeletedAt,
+  loadSlotSessionsResetAt,
+  mergeSlotSessionDeletes,
   mergeSlotSessions,
   sanitizeSlotFavorites,
   sanitizeSlotRtpOverrides,
   saveSlotFavorites,
   saveSlotRtpOverrides,
   saveSlotSessions,
+  saveSlotSessionsDeletedAt,
+  saveSlotSessionsResetAt,
   type SlotSessionStats,
 } from "./betclic-slots.ts";
 
@@ -99,6 +115,9 @@ type ServerWorkspaceState = {
   agentLearningState?: AgentLearningState | null;
   agentFamilyStats?: Record<string, FamilyStat>;
   tipsterDiscipline?: DisciplineState | null;
+  leagueMarketCalibration?: LeagueMarketCalibration;
+  familyHoldoutMeta?: { cutoff: string; families: number } | null;
+  historicalResults?: StoredHistoricalResult[];
   oddsSnapshots?: OddsSnapshot[];
   closingOdds?: OddsSnapshot[];
   bankroll?: Record<string, unknown> | null;
@@ -106,6 +125,8 @@ type ServerWorkspaceState = {
   challengeState?: ChallengeState | null;
   challengeHistory?: ChallengeEntry[];
   slotSessions?: Record<string, SlotSessionStats>;
+  slotSessionsResetAt?: string | null;
+  slotSessionsDeletedAt?: Record<string, string>;
   slotFavorites?: string[];
   slotFavoritesUpdatedAt?: string | null;
   slotRtpOverrides?: Record<string, number>;
@@ -116,6 +137,41 @@ type ServerWorkspaceState = {
   stakeUpdatedAt?: string | null;
   updatedAt?: string;
 };
+
+function mergeCalibrationMaps(
+  local: LeagueMarketCalibration,
+  remote: unknown
+): LeagueMarketCalibration {
+  if (!remote || typeof remote !== "object" || Array.isArray(remote)) return local;
+  const merged: LeagueMarketCalibration = { ...local };
+  for (const [key, rawVal] of Object.entries(remote as Record<string, unknown>)) {
+    if (!rawVal || typeof rawVal !== "object" || Array.isArray(rawVal)) continue;
+    const val = rawVal as { bins?: unknown; updatedAt?: unknown };
+    if (!Array.isArray(val.bins) || val.bins.length !== 10) continue;
+    const totalN = (bins: Array<{ n?: number }>) =>
+      bins.reduce((s, b) => s + (Number(b?.n) || 0), 0);
+    const prev = merged[key];
+    const inN = totalN(val.bins as Array<{ n?: number }>);
+    const prevN = prev && Array.isArray(prev.bins) ? totalN(prev.bins) : -1;
+    const inTime = Date.parse(String(val.updatedAt ?? ""));
+    const prevTime = prev ? Date.parse(String(prev.updatedAt ?? "")) : NaN;
+    if (
+      !prev ||
+      inN > prevN ||
+      (inN === prevN && Number.isFinite(inTime) && (!Number.isFinite(prevTime) || inTime > prevTime))
+    ) {
+      merged[key] = {
+        bins: (val.bins as Array<{ n?: number; sumP?: number; sumY?: number }>).map((b) => ({
+          n: Math.max(0, Number(b?.n) || 0),
+          sumP: Math.max(0, Number(b?.sumP) || 0),
+          sumY: Math.max(0, Number(b?.sumY) || 0),
+        })),
+        updatedAt: typeof val.updatedAt === "string" ? val.updatedAt : new Date().toISOString(),
+      };
+    }
+  }
+  return merged;
+}
 
 function safeStorageSetArray<T>(storage: Storage, key: string, items: T[]): boolean {
   if (safeStorageSetItem(storage, key, JSON.stringify(items))) return true;
@@ -162,7 +218,10 @@ function mergeArrayById<T extends Record<string, unknown>>(
   return Array.from(map.values());
 }
 
-export async function hydrateFromServer(storage: Storage): Promise<{
+export async function hydrateFromServer(
+  storage: Storage,
+  opts?: { pushAfter?: boolean }
+): Promise<{
   forecastRecords: ForecastRecord[];
   liveForecastRecords: LiveForecastSnapshot[];
   multiSportForecastRecords: MultiSportForecastLedgerRecord[];
@@ -325,6 +384,38 @@ export async function hydrateFromServer(storage: Storage): Promise<{
       }
     }
 
+    const mergedCalibration = mergeCalibrationMaps(
+      loadCalibration(storage),
+      remote.leagueMarketCalibration
+    );
+    if (Object.keys(mergedCalibration).length > 0) {
+      safeStorageSetItem(storage, CALIBRATION_KEY, JSON.stringify(mergedCalibration));
+    }
+
+    if (remote.familyHoldoutMeta && typeof remote.familyHoldoutMeta === "object") {
+      let localCutoff = NaN;
+      try {
+        const rawMeta = JSON.parse(storage.getItem(HOLDOUT_META_KEY) ?? "null") as { cutoff?: string } | null;
+        localCutoff = Date.parse(String(rawMeta?.cutoff ?? ""));
+      } catch {
+        localCutoff = NaN;
+      }
+      const remoteCutoff = Date.parse(String(remote.familyHoldoutMeta.cutoff ?? ""));
+      if (Number.isFinite(remoteCutoff) && (!Number.isFinite(localCutoff) || remoteCutoff > localCutoff)) {
+        safeStorageSetItem(storage, HOLDOUT_META_KEY, JSON.stringify(remote.familyHoldoutMeta));
+      }
+    }
+
+    if (Array.isArray(remote.historicalResults) && remote.historicalResults.length > 0) {
+      const localHistory = loadHistoricalResults(storage);
+      const mergedHistory = mergeArrayById(
+        localHistory as Array<StoredHistoricalResult & Record<string, unknown>>,
+        remote.historicalResults,
+        "id"
+      ).slice(-5000) as StoredHistoricalResult[];
+      safeStorageSetArray(storage, HISTORICAL_RESULTS_KEY, mergedHistory);
+    }
+
     // Sync Challenge 1 -> 1 milhão state & history
     const localChallengeState = loadChallengeState(storage);
     if (remote.challengeState && typeof remote.challengeState === "object") {
@@ -342,7 +433,31 @@ export async function hydrateFromServer(storage: Storage): Promise<{
     ).slice(-500) as ChallengeEntry[];
     saveChallengeHistory(storage, mergedChallengeHistory);
 
-    const mergedSlotSessions = mergeSlotSessions(loadSlotSessions(storage), remote.slotSessions);
+    const localResetAt = loadSlotSessionsResetAt(storage);
+    const remoteResetAt =
+      typeof remote.slotSessionsResetAt === "string" && Number.isFinite(Date.parse(remote.slotSessionsResetAt))
+        ? remote.slotSessionsResetAt
+        : null;
+    const effectiveResetAt =
+      remoteResetAt && (!localResetAt || Date.parse(remoteResetAt) > Date.parse(localResetAt))
+        ? remoteResetAt
+        : localResetAt;
+    if (effectiveResetAt !== localResetAt) {
+      saveSlotSessionsResetAt(storage, effectiveResetAt);
+    }
+    const mergedDeletedAt = mergeSlotSessionDeletes(
+      loadSlotSessionsDeletedAt(storage),
+      remote.slotSessionsDeletedAt
+    );
+    if (Object.keys(mergedDeletedAt).length > 0) {
+      saveSlotSessionsDeletedAt(storage, mergedDeletedAt);
+    }
+    const mergedSlotSessions = mergeSlotSessions(
+      loadSlotSessions(storage),
+      remote.slotSessions,
+      effectiveResetAt,
+      mergedDeletedAt
+    );
     saveSlotSessions(storage, mergedSlotSessions);
 
     const localSlotFavs = loadSlotFavorites(storage);
@@ -421,7 +536,8 @@ export async function hydrateFromServer(storage: Storage): Promise<{
 
     // Persist the merged local + remote snapshot. This is essential on the first
     // login to a fresh Neon database, otherwise browser-only history would remain local.
-    const synced = await pushStateToServer(storage);
+    const shouldPush = opts?.pushAfter !== false;
+    const synced = shouldPush ? await pushStateToServer(storage) : true;
     return {
       forecastRecords: mergedForecasts,
       liveForecastRecords: mergedLiveForecasts,
@@ -494,6 +610,17 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
     const tipsterDiscipline = storage.getItem(TIPSTER_DISCIPLINE_KEY)
       ? loadDiscipline(storage)
       : null;
+    const leagueMarketCalibration = loadCalibration(storage);
+    let familyHoldoutMeta: { cutoff: string; families: number } | null = null;
+    try {
+      const parsedMeta = JSON.parse(storage.getItem(HOLDOUT_META_KEY) ?? "null") as { cutoff?: string; families?: number } | null;
+      if (parsedMeta && typeof parsedMeta.cutoff === "string") {
+        familyHoldoutMeta = { cutoff: parsedMeta.cutoff, families: Number(parsedMeta.families) || 0 };
+      }
+    } catch {
+      familyHoldoutMeta = null;
+    }
+    const historicalResults = loadHistoricalResults(storage).slice(-5000);
     const challengeState = storage.getItem(CHALLENGE_1M_KEY) ? loadChallengeState(storage) : null;
     const challengeHistory = loadChallengeHistory(storage).slice(-500);
     let slip: unknown[] = [];
@@ -522,11 +649,16 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
       agentLearningState,
       agentFamilyStats,
       tipsterDiscipline,
+      leagueMarketCalibration,
+      familyHoldoutMeta,
+      historicalResults,
       oddsSnapshots: Array.isArray(oddsSnapshots) ? oddsSnapshots.slice(-2000) : [],
       closingOdds: Array.isArray(closingOdds) ? closingOdds.slice(-2000) : [],
       challengeState,
       challengeHistory,
       slotSessions: loadSlotSessions(storage),
+      slotSessionsResetAt: loadSlotSessionsResetAt(storage),
+      slotSessionsDeletedAt: loadSlotSessionsDeletedAt(storage),
       slotFavorites: loadSlotFavorites(storage),
       slotFavoritesUpdatedAt: storage.getItem(SLOT_FAVORITES_UPDATED_AT_KEY) ?? null,
       slotRtpOverrides: loadSlotRtpOverrides(storage),
@@ -540,6 +672,7 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
     void CHALLENGE_1M_HISTORY_KEY;
 
     const shrinkable = [
+      "historicalResults",
       "multiSportForecastRecords",
       "betLedger",
       "liveForecastRecords",
