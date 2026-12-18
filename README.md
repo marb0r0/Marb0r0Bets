@@ -66,6 +66,8 @@ Sem estas variáveis, as APIs privadas falham de forma fechada e a aplicação a
 ## Limitações importantes
 Os feeds gratuitos não incluem odds para estas modalidades. O CS2 no plano gratuito da GGScore é apenas calendário, sem live rounds. Não são geradas previsões ou recomendações de aposta sem dados suficientes e modelos próprios validados para cada modalidade. As probabilidades são estimativas, nunca garantias.
 
+## Jogo responsável
+A aplicação destina-se a análise e entretenimento, não a aconselhamento financeiro nem a rendimento garantido. Define previamente um limite que possas perder, não persigas perdas e faz uma pausa se apostar deixar de ser entretenimento. Procura apoio local se precisares.
 
 ## Validação dos prognósticos multi-desporto
 
