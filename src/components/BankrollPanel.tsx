@@ -190,6 +190,15 @@ export default function BankrollPanel() {
           </div>
         )}
       </div>
+
+      <aside className="notice-box" role="note" aria-label="Jogo responsável">
+        <ShieldAlert size={16} />
+        <span>
+          Joga apenas por entretenimento: define um limite que possas perder e não persigas
+          perdas. As probabilidades e simulações são estimativas, não garantias de resultado.
+          Se apostar deixar de ser entretenimento, faz uma pausa e procura apoio local.
+        </span>
+      </aside>
     </section>
   );
 }

@@ -116,6 +116,7 @@ Seguir `docs/MULTISPORT_VALIDATION.md`:
 - [x] Headers HTTP de segurança + CSP (`vercel.json` + `server.ts`), rate limiting em rotas críticas, SHA-256 timing-safe auth, DDL cacheada e batch `UNNEST` em `closing-lines`
 - [x] ETag/`304 Not Modified` + `BroadcastChannel` para sync eficiente entre dispositivos/separadores
 - [x] Logo WebP otimizado (370 kB → 4,3 kB), precache PWA leve e code-splitting de vendors
+- [x] Adiar o carregamento do `agent-engine` até aos efeitos que o utilizam; chunk de entrada 534,61 kB → 271,08 kB
 - [x] PRNG determinístico (`prng.ts`), intervalos bootstrap/CLV z-test/Sharpe/Sortino/ECE (`stats-confidence.ts`) e testes de API/handlers
 - [ ] Extrair App.tsx → rotas/hooks
 - [ ] Lazy panels restantes e testes E2E Playwright
@@ -154,5 +155,6 @@ Seguir `docs/MULTISPORT_VALIDATION.md`:
 - `MULTISPORT_VALIDATION.md` — critérios de ativação por modalidade
 - `ROADMAP_INOVACOES.md` — catálogo das 100 ideias
 - `IMPROVEMENTS_PACK.md` — packs já entregues (CLV, notificações, backtest)
+- `ROADMAP_500_MELHORIAS.md` — registo consolidado com estado, prioridades e pontos por validar
 
 Este ficheiro é a **ordem de execução**. As 100 ideias continuam válidas; aqui fica o que fazer primeiro.
