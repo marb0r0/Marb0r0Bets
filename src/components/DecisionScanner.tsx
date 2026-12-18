@@ -22,7 +22,7 @@ import {
   calculateHistoricalMarketPerformance,
 } from "../lib/decision-engine";
 import { gradeLabel, TIPSTER_STRICT, type ConfidenceGrade } from "../lib/tipster-engine";
-import { addTipEntry } from "../lib/tip-journal";
+import { addTipEntry, loadTipJournal } from "../lib/tip-journal";
 import type { LineAlert } from "../lib/line-alerts";
 import { collectLineAlerts } from "../lib/line-alerts";
 import {
@@ -46,7 +46,7 @@ import {
 import { captureClosingFromMatches, captureEntryOdds } from "../lib/closing-line";
 import { buildSessionKpis, formatSessionLine } from "../lib/tipster-session";
 import { refineEngineConsensusPct } from "../lib/agent-quality";
-import { getExposureStatus } from "../lib/bankroll";
+import { getExposureStatus, loadBankroll, loadBankrollBets } from "../lib/bankroll";
 import { placeTipStakeOnServer } from "../lib/bankroll-remote";
 import { buildFamilyReliabilityMap } from "../lib/agent-family-stats";
 import { autoSettleTipsFromMatchesOnServer } from "../lib/auto-settle";
@@ -55,6 +55,8 @@ import {
   buildHighAccuracyCorePicks,
   enhanceDecisionCandidates,
 } from "../lib/high-accuracy";
+import { evaluatePortfolioRisk } from "../lib/portfolio-risk";
+import { runScannerClosingTick } from "../lib/scanner-side-effects";
 import type { ClosingLineItem } from "../lib/server-sync";
 import type { ForecastRecord, SlipPick } from "../types";
 import { notifyActionableTips, notifyStrongConsensus } from "../lib/app-notifications";
@@ -434,7 +436,7 @@ export default function DecisionScanner({
       if (seenJournalEntryKeysRef.current.has(entryKey)) continue;
       seenJournalEntryKeysRef.current.add(entryKey);
 
-      const before = window.localStorage.getItem("marb0ro-bets:tip-journal:v1");
+      const beforeCount = loadTipJournal(window.localStorage).length;
       const report = reportById.get(item.matchId);
       const votes = report?.agentConsensus?.votes ?? [];
       const fams = [
@@ -474,8 +476,8 @@ export default function DecisionScanner({
       });
       const match = matchById.get(item.matchId);
       if (match?.odds) captureEntryOdds(window.localStorage, match.id, match.odds, "scanner");
-      const after = window.localStorage.getItem("marb0ro-bets:tip-journal:v1");
-      if (before !== after) {
+      const afterCount = loadTipJournal(window.localStorage).length;
+      if (afterCount !== beforeCount) {
         added++;
         if ((item.grade === "A+" || item.grade === "A") && item.adjustedStakePct > 0) {
           registerActionableTip(window.localStorage);
@@ -515,9 +517,40 @@ export default function DecisionScanner({
     const key = `${item.matchId}:${item.market}`;
     setPlacingKey(key);
     try {
-      const clampedStakePct = Math.max(
+      runScannerClosingTick(window.localStorage, Array.from(matchById.values()));
+      const baseStakePct = Math.max(
         0.002,
         Math.min(TIPSTER_STRICT.maxStakePct, item.adjustedStakePct)
+      );
+      const bank = loadBankroll(window.localStorage);
+      const openBets = loadBankrollBets(window.localStorage)
+        .filter((b) => b.status === "open")
+        .map((b) => ({
+          id: b.id,
+          matchId: b.matchId,
+          league: b.league,
+          stake: b.stake,
+          kickoff: b.kickoff,
+          status: b.status,
+        }));
+      const riskGate = evaluatePortfolioRisk({
+        bankroll: bank.bankroll,
+        desiredStakePct: baseStakePct,
+        league: item.league,
+        kickoff: item.kickoff,
+        openBets,
+      });
+      if (!riskGate.allowed) {
+        setBankMsg({
+          ok: false,
+          text: riskGate.cautions[0] ?? "Bloqueado pelos limites de risco do portefólio.",
+        });
+        window.setTimeout(() => setBankMsg(null), 5000);
+        return;
+      }
+      const clampedStakePct = Math.max(
+        0.002,
+        Math.min(TIPSTER_STRICT.maxStakePct, riskGate.adjustedStakePct)
       );
       const res = await placeTipStakeOnServer(window.localStorage, {
         tipId: `tip:${item.matchId}:${item.market}`,
@@ -532,7 +565,13 @@ export default function DecisionScanner({
         probability: item.adjustedProbability,
         kickoff: item.kickoff,
       });
-      setBankMsg({ ok: res.ok, text: res.message });
+      setBankMsg({
+        ok: res.ok,
+        text:
+          res.ok && riskGate.cautions.length > 0
+            ? `${res.message} (${riskGate.cautions[0]})`
+            : res.message,
+      });
       setSessionTick((t) => t + 1);
       if (res.ok) window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
       window.setTimeout(() => setBankMsg(null), 5000);
@@ -670,13 +709,13 @@ export default function DecisionScanner({
           <span className="eyebrow">
             {tipsterMode
               ? onlyAPlus
-                ? "Modo Tipster · Só A+ · Evolução Calibrada"
-                : "Modo Tipster · Evolução v2 + Banca + Alta Precisão"
-              : "Modo Standard · Exploração"}
+                ? "Tipster · Só A+"
+                : "Modo Tipster"
+              : "Modo Standard"}
           </span>
-          <h2>Scanner inteligente de valor &amp; precisão</h2>
+          <h2>Scanner de valor e precisão</h2>
           <p>
-            {sessionLine || "Consenso ponderado por família · calibração liga×mercado · proteção contra steam."}
+            {sessionLine || "Apenas seleções filtradas por valor, consenso e calibração."}
             {exposure
               ? ` · Banca ${exposure.bankroll.toFixed(0)}€ · DD ${(exposure.drawdownPct * 100).toFixed(1)}%`
               : ""}
@@ -807,107 +846,120 @@ export default function DecisionScanner({
         </div>
       )}
 
-      {lineAlerts.length > 0 && (
-        <div className="stack-sm">
-          {lineAlerts.slice(0, 4).map((a, i) => (
-            <div
-              key={`${a.matchId}-${i}`}
-              className={`notice-box ${a.kind === "against" ? "error" : a.kind === "support" ? "success" : ""}`}
-            >
-              <AlertTriangle size={15} />
-              <span>
-                <strong>{a.match}</strong> · {a.message}
-              </span>
+      <details className="essential-disclosure">
+        <summary>
+          <span className="essential-disclosure-meta">
+            <span>Portefólio, alertas de linha e auditoria IA</span>
+            <small>
+              {lineAlerts.length > 0 ? `${lineAlerts.length} alerta(s) de linha · ` : ""}
+              Otimizador Kelly com covariância e revisão automática IA
+            </small>
+          </span>
+        </summary>
+        <div className="essential-disclosure-body">
+          {lineAlerts.length > 0 && (
+            <div className="stack-sm">
+              {lineAlerts.slice(0, 4).map((a, i) => (
+                <div
+                  key={`${a.matchId}-${i}`}
+                  className={`notice-box ${a.kind === "against" ? "error" : a.kind === "support" ? "success" : ""}`}
+                >
+                  <AlertTriangle size={15} />
+                  <span>
+                    <strong>{a.match}</strong> · {a.message}
+                  </span>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      )}
-
-      {portfolioOptimization.allocations.some((a) => a.recommendedWeightPct > 0) && (
-        <div className="quant-portfolio-card">
-          <div className="quant-portfolio-head">
-            <strong>Otimizador Simultâneo de Portefólio (Kelly com Covariância)</strong>
-            <span className="muted-inline mono-num">
-              {portfolioOptimization.effectiveIndependentBets.toFixed(1)} apostas independentes efetivas · Ruína (−25%): {(portfolioOptimization.analyticalRiskOfRuin25Pct * 100).toFixed(1)}%
-            </span>
-          </div>
-          <div className="quant-portfolio-kpis">
-            <div>
-              <span>Exposição sugerida</span>
-              <strong className="mono-num">
-                {(portfolioOptimization.totalStakePct * 100).toFixed(2)}%
-                {exposure && portfolioOptimization.totalStakePct > 0
-                  ? ` (${(portfolioOptimization.totalStakePct * exposure.bankroll).toFixed(2)} €)`
-                  : ""}
-              </strong>
-            </div>
-            <div>
-              <span>Retorno esp. / Cresc. geom.</span>
-              <strong className="mono-num text-positive">
-                +{(portfolioOptimization.expectedReturnPct * 100).toFixed(2)}% · +{(portfolioOptimization.expectedGrowthPct * 100).toFixed(2)}%
-              </strong>
-            </div>
-            <div>
-              <span>Rácio Sharpe / σ</span>
-              <strong className="mono-num">
-                {portfolioOptimization.sharpeRatio.toFixed(2)} · σ {(portfolioOptimization.portfolioStdDevPct * 100).toFixed(2)}%
-              </strong>
-            </div>
-            <div>
-              <span>Top alocação ajustada</span>
-              <strong className="mono-num">
-                {(() => {
-                  const top = portfolioOptimization.allocations
-                    .slice()
-                    .sort((a, b) => b.recommendedWeightPct - a.recommendedWeightPct)[0];
-                  return top ? `${top.label.split("·")[0].trim()} (${(top.recommendedWeightPct * 100).toFixed(2)}%)` : "—";
-                })()}
-              </strong>
-            </div>
-          </div>
-          {portfolioOptimization.concentrationWarning && (
-            <small className="muted-inline">{portfolioOptimization.concentrationWarning}</small>
           )}
-        </div>
-      )}
 
-      <AICopilotCard
-        task="scanner_portfolio"
-        cacheKey={`scan:${tipsterMode ? "t" : "s"}:${onlyAPlus ? "ap" : "all"}:${antiCorrelation ? "ac" : "raw"}:${ruled.length}:${highAccuracyScan.picks.length}:${lineAlerts.length}`}
-        title="Auditoria IA do Portefólio & Correlação"
-        subtitle="Cruza seleções Core ≥74%, candidatos +EV, alertas de steam e exposição de banca."
-        ctaLabel="Auditar Scanner com IA"
-        buildContext={() =>
-          buildScannerAiContext({
-            tipsterMode,
-            onlyAPlus,
-            antiCorrelation,
-            threshold: scan.threshold,
-            pausedReason: paused ? discipline?.pauseReason ?? null : null,
-            exposure,
-            corePicks: highAccuracyScan.picks,
-            valueCandidates: ruled.map((item) => ({
-              match: item.match,
-              league: item.league,
-              market: item.market,
-              selection: item.selection,
-              grade: item.grade,
-              probability: item.adjustedProbability,
-              odds: item.odds,
-              edge: item.adjustedEdge,
-              ev: item.adjustedExpectedValue,
-              stakePct: item.adjustedStakePct,
-              qualityScore: item.qualityScore,
-              steamSignal: item.steamSignal,
-            })),
-            steamAlerts: lineAlerts.map((a) => ({
-              match: a.match,
-              kind: a.kind,
-              message: a.message,
-            })),
-          })
-        }
-      />
+          {portfolioOptimization.allocations.some((a) => a.recommendedWeightPct > 0) && (
+            <div className="quant-portfolio-card">
+              <div className="quant-portfolio-head">
+                <strong>Otimizador Simultâneo de Portefólio (Kelly com Covariância)</strong>
+                <span className="muted-inline mono-num">
+                  {portfolioOptimization.effectiveIndependentBets.toFixed(1)} apostas independentes efetivas · Ruína (−25%): {(portfolioOptimization.analyticalRiskOfRuin25Pct * 100).toFixed(1)}%
+                </span>
+              </div>
+              <div className="quant-portfolio-kpis">
+                <div>
+                  <span>Exposição sugerida</span>
+                  <strong className="mono-num">
+                    {(portfolioOptimization.totalStakePct * 100).toFixed(2)}%
+                    {exposure && portfolioOptimization.totalStakePct > 0
+                      ? ` (${(portfolioOptimization.totalStakePct * exposure.bankroll).toFixed(2)} €)`
+                      : ""}
+                  </strong>
+                </div>
+                <div>
+                  <span>Retorno esp. / Cresc. geom.</span>
+                  <strong className="mono-num text-positive">
+                    +{(portfolioOptimization.expectedReturnPct * 100).toFixed(2)}% · +{(portfolioOptimization.expectedGrowthPct * 100).toFixed(2)}%
+                  </strong>
+                </div>
+                <div>
+                  <span>Rácio Sharpe / σ</span>
+                  <strong className="mono-num">
+                    {portfolioOptimization.sharpeRatio.toFixed(2)} · σ {(portfolioOptimization.portfolioStdDevPct * 100).toFixed(2)}%
+                  </strong>
+                </div>
+                <div>
+                  <span>Top alocação ajustada</span>
+                  <strong className="mono-num">
+                    {(() => {
+                      const top = portfolioOptimization.allocations
+                        .slice()
+                        .sort((a, b) => b.recommendedWeightPct - a.recommendedWeightPct)[0];
+                      return top ? `${top.label.split("·")[0].trim()} (${(top.recommendedWeightPct * 100).toFixed(2)}%)` : "—";
+                    })()}
+                  </strong>
+                </div>
+              </div>
+              {portfolioOptimization.concentrationWarning && (
+                <small className="muted-inline">{portfolioOptimization.concentrationWarning}</small>
+              )}
+            </div>
+          )}
+
+          <AICopilotCard
+            task="scanner_portfolio"
+            cacheKey={`scan:${tipsterMode ? "t" : "s"}:${onlyAPlus ? "ap" : "all"}:${antiCorrelation ? "ac" : "raw"}:${ruled.length}:${highAccuracyScan.picks.length}:${lineAlerts.length}`}
+            title="Auditoria IA do Portefólio & Correlação"
+            subtitle="Cruza seleções Core ≥74%, candidatos +EV, alertas de steam e exposição de banca."
+            ctaLabel="Auditar Scanner com IA"
+            buildContext={() =>
+              buildScannerAiContext({
+                tipsterMode,
+                onlyAPlus,
+                antiCorrelation,
+                threshold: scan.threshold,
+                pausedReason: paused ? discipline?.pauseReason ?? null : null,
+                exposure,
+                corePicks: highAccuracyScan.picks,
+                valueCandidates: ruled.map((item) => ({
+                  match: item.match,
+                  league: item.league,
+                  market: item.market,
+                  selection: item.selection,
+                  grade: item.grade,
+                  probability: item.adjustedProbability,
+                  odds: item.odds,
+                  edge: item.adjustedEdge,
+                  ev: item.adjustedExpectedValue,
+                  stakePct: item.adjustedStakePct,
+                  qualityScore: item.qualityScore,
+                  steamSignal: item.steamSignal,
+                })),
+                steamAlerts: lineAlerts.map((a) => ({
+                  match: a.match,
+                  kind: a.kind,
+                  message: a.message,
+                })),
+              })
+            }
+          />
+        </div>
+      </details>
 
       <div className="filter-bar">
         <div className="segmented-tabs" role="tablist" aria-label="Vistas do scanner">
@@ -1326,94 +1378,106 @@ export default function DecisionScanner({
         </div>
       )}
 
-      <div className="two-col-grid">
-        <div className="stack-md">
-          <div className="subpanel-head">
-            <div>
-              <h3>Histórico por mercado</h3>
-            </div>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Mercado</th>
-                  <th className="num-col">n</th>
-                  <th className="num-col">Acerto</th>
-                  <th className="num-col">Wilson 95%</th>
-                  <th className="num-col">ROI</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((row) => (
-                  <tr key={row.market}>
-                    <td>
-                      <strong>{marketName(row.market)}</strong>
-                    </td>
-                    <td className="mono-num num-col">{row.observations}</td>
-                    <td className="mono-num num-col">{percent(row.hitRate)}</td>
-                    <td className="mono-num num-col">{percent(row.wilsonLower)}</td>
-                    <td
-                      className={`mono-num num-col ${row.roi !== null && row.roi > 0 ? "text-positive" : ""}`}
-                    >
-                      {percent(row.roi)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="stack-md">
-          <div className="subpanel-head">
-            <div>
-              <h3>ROI por liga</h3>
-            </div>
-          </div>
-          {leagueHistory.length > 0 ? (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Liga</th>
-                    <th>Mercado</th>
-                    <th className="num-col">n</th>
-                    <th className="num-col">ROI</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {leagueHistory.slice(0, 12).map((row) => (
-                    <tr key={`${row.league}:${row.market}`}>
-                      <td>
-                        <strong>{row.league}</strong>
-                      </td>
-                      <td>{marketName(row.market)}</td>
-                      <td className="mono-num num-col">{row.observations}</td>
-                      <td
-                        className={`mono-num num-col ${row.roi !== null && row.roi > 0 ? "text-positive" : ""}`}
-                      >
-                        {percent(row.roi)}
-                      </td>
+      <details className="essential-disclosure">
+        <summary>
+          <span className="essential-disclosure-meta">
+            <span>Histórico por mercado e ROI por liga</span>
+            <small>
+              Métricas auditáveis de acerto, intervalo Wilson 95% e regras ativas de gestão
+            </small>
+          </span>
+        </summary>
+        <div className="essential-disclosure-body">
+          <div className="two-col-grid">
+            <div className="stack-md">
+              <div className="subpanel-head">
+                <div>
+                  <h3>Histórico por mercado</h3>
+                </div>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Mercado</th>
+                      <th className="num-col">n</th>
+                      <th className="num-col">Acerto</th>
+                      <th className="num-col">Wilson 95%</th>
+                      <th className="num-col">ROI</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {history.map((row) => (
+                      <tr key={row.market}>
+                        <td>
+                          <strong>{marketName(row.market)}</strong>
+                        </td>
+                        <td className="mono-num num-col">{row.observations}</td>
+                        <td className="mono-num num-col">{percent(row.hitRate)}</td>
+                        <td className="mono-num num-col">{percent(row.wilsonLower)}</td>
+                        <td
+                          className={`mono-num num-col ${row.roi !== null && row.roi > 0 ? "text-positive" : ""}`}
+                        >
+                          {percent(row.roi)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          ) : (
-            <div className="empty-box">
-              A acumular liquidações por competição (mínimo de observações para ROI auditável).
-            </div>
-          )}
-        </div>
-      </div>
 
-      <div className="notice-box">
-        <ShieldCheck size={16} />
-        <span>
-          Gestão ativa: calibração empírica liga×mercado · proteção contra steam · exclusão de mercados degradados · auto-settle ao apito final · pausa automática em drawdown ≥ 8%.
-        </span>
-      </div>
+            <div className="stack-md">
+              <div className="subpanel-head">
+                <div>
+                  <h3>ROI por liga</h3>
+                </div>
+              </div>
+              {leagueHistory.length > 0 ? (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Liga</th>
+                        <th>Mercado</th>
+                        <th className="num-col">n</th>
+                        <th className="num-col">ROI</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {leagueHistory.slice(0, 12).map((row) => (
+                        <tr key={`${row.league}:${row.market}`}>
+                          <td>
+                            <strong>{row.league}</strong>
+                          </td>
+                          <td>{marketName(row.market)}</td>
+                          <td className="mono-num num-col">{row.observations}</td>
+                          <td
+                            className={`mono-num num-col ${row.roi !== null && row.roi > 0 ? "text-positive" : ""}`}
+                          >
+                            {percent(row.roi)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="empty-box">
+                  A acumular liquidações por competição (mínimo de observações para ROI auditável).
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="notice-box">
+            <ShieldCheck size={16} />
+            <span>
+              Gestão ativa: calibração empírica liga×mercado · proteção contra steam · exclusão de mercados degradados · auto-settle ao apito final · pausa automática em drawdown ≥ 8%.
+            </span>
+          </div>
+        </div>
+      </details>
     </section>
   );
 }

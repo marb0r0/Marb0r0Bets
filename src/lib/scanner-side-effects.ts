@@ -1,7 +1,7 @@
 /** Side-effects extraídos do DecisionScanner. */
 
-import { notifyActionableTips, notifyStrongConsensus } from "./app-notifications";
-import { captureClosingFromMatches } from "./closing-line";
+import { notifyActionableTips, notifyStrongConsensus } from "./app-notifications.ts";
+import { captureClosingFromMatches } from "./closing-line.ts";
 
 export function runScannerClosingTick(
   storage: Storage | null | undefined,

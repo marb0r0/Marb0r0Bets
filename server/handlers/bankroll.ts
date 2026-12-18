@@ -1,68 +1,76 @@
-// @ts-nocheck
 import { requireSameOrigin, requireSession } from "../auth.ts";
 import { ensureWorkspaceTable, getSql } from "../db.ts";
 import { persistWorkspace } from "../workspace-persistence.ts";
 import { applyBankrollPlacement, BankrollPlacementError } from "../bankroll-placement.ts";
 import { applyBankrollSettlement, BankrollSettlementError } from "../bankroll-settlement.ts";
+import { createWorkspaceRepository } from "../workspace-repository.ts";
+import {
+  applySecurityHeaders,
+  checkRateLimit,
+  getClientAddress,
+  parseJsonBody,
+  readQueryString,
+  sendMethodNotAllowed,
+  type ApiRequest,
+  type ApiResponse,
+} from "../http-utils.ts";
 
-function resolveAction(req) {
-  const qAction = req.query?.action;
-  if (typeof qAction === "string" && qAction.trim()) return qAction.trim();
-  const pathname = new URL(req.url || "/", "https://marb0ro-bets.vercel.app").pathname;
-  return pathname.replace(/^\/api\/bankroll\/?/, "").split("/")[0] || "";
+const BANKROLL_RATE_LIMIT_MAX = 30;
+const BANKROLL_RATE_LIMIT_WINDOW_MS = 60_000;
+
+function resolveAction(req: ApiRequest): string {
+  const qAction = readQueryString(req, "action");
+  if (qAction) return qAction;
+  try {
+    const pathname = new URL(req.url || "/", "https://marb0ro-bets.vercel.app").pathname;
+    return pathname.replace(/^\/api\/bankroll\/?/, "").split("/")[0] || "";
+  } catch {
+    return "";
+  }
 }
 
-export default async function handler(req, res) {
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  applySecurityHeaders(res);
   res.setHeader("Cache-Control", "no-store");
   const action = resolveAction(req);
   if (action !== "place" && action !== "settle") {
     return res.status(404).json({ error: "not_found" });
   }
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ error: "method_not_allowed" });
-  }
+  if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
   if (!requireSameOrigin(req, res)) return;
   if (!requireSession(req, res)) return;
-  let rawBody = req.body;
-  if (typeof rawBody === "string") {
-    try { rawBody = JSON.parse(rawBody); } catch { rawBody = null; }
+
+  const rate = checkRateLimit(
+    `bankroll:${getClientAddress(req)}`,
+    BANKROLL_RATE_LIMIT_MAX,
+    BANKROLL_RATE_LIMIT_WINDOW_MS
+  );
+  if (!rate.allowed) {
+    res.setHeader("Retry-After", String(rate.retryAfter));
+    return res.status(429).json({ error: "rate_limited", retryAfter: rate.retryAfter });
   }
-  const body = rawBody && typeof rawBody === "object" && !Array.isArray(rawBody) ? rawBody : null;
+
+  const body = parseJsonBody(req);
   if (!body) return res.status(400).json({ error: "invalid_payload" });
 
   try {
     const sql = getSql();
     await ensureWorkspaceTable(sql);
-    const repository = {
-      async read() {
-        const rows = await sql`SELECT payload, revision FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`;
-        return rows[0] || null;
-      },
-      async insertIfAbsent(payload) {
-        const inserted = await sql`INSERT INTO marborobets_workspace (workspace_key, payload, updated_at, revision)
-          VALUES ('primary', ${JSON.stringify(payload)}::jsonb, NOW(), 1)
-          ON CONFLICT (workspace_key) DO NOTHING RETURNING revision`;
-        return inserted.length > 0;
-      },
-      async compareAndSwap(revision, payload) {
-        const updated = await sql`UPDATE marborobets_workspace
-          SET payload = ${JSON.stringify(payload)}::jsonb, updated_at = NOW(), revision = COALESCE(revision, 0) + 1
-          WHERE workspace_key = 'primary' AND COALESCE(revision, 0) = ${Number(revision ?? 0)}
-          RETURNING revision`;
-        return updated.length > 0;
-      },
-    };
+    const repository = createWorkspaceRepository(sql);
 
-    let committed;
-    const result = await persistWorkspace(repository, body, (current) => {
-      committed =
+    let committed:
+      | ReturnType<typeof applyBankrollPlacement>
+      | ReturnType<typeof applyBankrollSettlement>
+      | undefined;
+    const result = await persistWorkspace(repository, body, (current: Record<string, unknown>) => {
+      const nextCommitted =
         action === "place"
           ? applyBankrollPlacement(current, body)
           : applyBankrollSettlement(current, body);
-      return committed.payload;
+      committed = nextCommitted;
+      return nextCommitted.payload;
     });
-    if (!result.ok) {
+    if (!result.ok || !committed) {
       res.setHeader("Retry-After", "1");
       return res.status(409).json({
         error: "workspace_write_conflict",
@@ -70,19 +78,21 @@ export default async function handler(req, res) {
       });
     }
     if (action === "place") {
+      const placed = committed as ReturnType<typeof applyBankrollPlacement>;
       return res.status(200).json({
         ok: true,
-        bet: committed.bet,
-        snap: committed.snap,
-        stake: committed.stake,
+        bet: placed.bet,
+        snap: placed.snap,
+        stake: placed.stake,
       });
     }
+    const settled = committed as ReturnType<typeof applyBankrollSettlement>;
     return res.status(200).json({
       ok: true,
-      bet: committed.bet,
-      snap: committed.snap,
-      pnl: committed.pnl,
-      alreadySettled: committed.alreadySettled,
+      bet: settled.bet,
+      snap: settled.snap,
+      pnl: settled.pnl,
+      alreadySettled: settled.alreadySettled,
     });
   } catch (error) {
     if (error instanceof BankrollPlacementError || error instanceof BankrollSettlementError) {

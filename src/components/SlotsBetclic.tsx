@@ -946,11 +946,11 @@ export default function SlotsBetclic({
         <div className="panel-head slots-panel-head">
           <div>
             <h2>
-              Ranking em Tempo Real · Consenso de {council.totalAgents} Agentes ({liveClockStr})
+              Ranking em tempo real · {liveClockStr}
             </h2>
             <p className="mono-num">
-              {council.activeVotingAgents}/{council.totalAgents} agentes ativos · Índice de certeza {council.certaintyIndexPct}% (+{council.councilConsensusMargin.toFixed(1)} pts) ·{" "}
-              {onlyChristmas ? `Modo Especial Natal (${councilPool.length} slots)` : `Catálogo completo (${councilPool.length} slots)`} · Banca €{sessionBudget} ({betPerSpin.toFixed(2).replace(".", ",")}€/spin{anteBetActive ? " · Ante ativa" : ""})
+              {council.activeVotingAgents}/{council.totalAgents} agentes · Certeza {council.certaintyIndexPct}% ·{" "}
+              {onlyChristmas ? `Natal (${councilPool.length})` : `${councilPool.length} slots`} · Banca €{sessionBudget} ({betPerSpin.toFixed(2).replace(".", ",")}€/spin)
             </p>
           </div>
           <div className="slots-ranking-head-actions">

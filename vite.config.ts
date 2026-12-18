@@ -19,6 +19,26 @@ export default defineConfig({
         display: "standalone",
         start_url: "/",
         scope: "/",
+        shortcuts: [
+          {
+            name: "Scanner de Decisão",
+            short_name: "Scanner",
+            url: "/?tab=intelligence",
+            icons: [{ src: "/pwa-192x192.png", sizes: "192x192", type: "image/png" }],
+          },
+          {
+            name: "Jogos do Dia",
+            short_name: "Jogos",
+            url: "/?tab=matches",
+            icons: [{ src: "/pwa-192x192.png", sizes: "192x192", type: "image/png" }],
+          },
+          {
+            name: "Desempenho & Banca",
+            short_name: "Banca",
+            url: "/?tab=performance",
+            icons: [{ src: "/pwa-192x192.png", sizes: "192x192", type: "image/png" }],
+          },
+        ],
         icons: [
           {
             src: "/pwa-192x192.png",
@@ -41,11 +61,37 @@ export default defineConfig({
         ],
       },
       workbox: {
-        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-        globPatterns: ["**/*.{js,css,ico,png,svg,woff,woff2}"],
+        maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+        // Precache only core shell assets; lazy feature chunks and heavy charts cache on demand.
+        globPatterns: ["**/*.{css,ico,svg,woff,woff2}"],
+        globIgnores: ["**/CartesianChart*", "**/IntelligenceHub*", "**/SlotsBetclic*"],
         navigateFallback: null,
         cleanupOutdatedCaches: true,
         runtimeCaching: [
+          {
+            urlPattern: /\/assets\/.*\.js$/i,
+            handler: "StaleWhileRevalidate",
+            options: {
+              cacheName: "app-js-runtime-cache",
+              expiration: {
+                maxEntries: 60,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
+          {
+            urlPattern: /\/assets\/.*\.(?:png|jpg|jpeg|webp)$/i,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "app-images-cache",
+              expiration: {
+                maxEntries: 30,
+                maxAgeSeconds: 60 * 60 * 24 * 30,
+              },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: "CacheFirst",
@@ -80,6 +126,22 @@ export default defineConfig({
   build: {
     target: ["es2020", "safari14"],
     cssTarget: ["chrome90", "safari14"],
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules/react-dom") || id.includes("node_modules/react/")) {
+            return "vendor-react";
+          }
+          if (id.includes("node_modules/recharts") || id.includes("node_modules/d3-")) {
+            return "vendor-charts";
+          }
+          if (id.includes("node_modules/lucide-react")) {
+            return "vendor-icons";
+          }
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     host: "0.0.0.0",

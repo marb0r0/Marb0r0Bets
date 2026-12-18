@@ -36,16 +36,16 @@
   color: var(--danger);
 }
 
-.row-grade-aplus td:first-child {
-  box-shadow: inset 3px 0 0 var(--accent);
+.row-grade-aplus {
+  background: rgba(184, 233, 148, 0.035);
 }
 
-.row-grade-a td:first-child {
-  box-shadow: inset 3px 0 0 var(--positive);
+.row-grade-a {
+  background: rgba(116, 223, 155, 0.02);
 }
 
-.row-grade-b td:first-child {
-  box-shadow: inset 3px 0 0 var(--warning);
+.row-grade-b {
+  background: transparent;
 }
 
 .reasons-cell {

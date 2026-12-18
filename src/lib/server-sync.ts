@@ -89,6 +89,43 @@ import {
   type SlotSessionStats,
 } from "./betclic-slots.ts";
 
+let lastStateEtag: string | null = null;
+const SYNC_CHANNEL_NAME = "marb0ro-bets-sync-v1";
+
+export function resetServerSyncEtag(): void {
+  lastStateEtag = null;
+}
+
+export function broadcastStateSync(): void {
+  if (typeof BroadcastChannel === "undefined") return;
+  try {
+    const channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+    channel.postMessage({ type: "synced", at: Date.now() });
+    channel.close();
+  } catch {
+    // Ignore BroadcastChannel errors in restricted WebViews.
+  }
+}
+
+export function subscribeCrossTabSync(onRemoteSync: () => void): () => void {
+  if (typeof BroadcastChannel === "undefined") return () => undefined;
+  try {
+    const channel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+    channel.onmessage = (event) => {
+      if (event?.data?.type === "synced") onRemoteSync();
+    };
+    return () => {
+      try {
+        channel.close();
+      } catch {
+        // Ignore close errors.
+      }
+    };
+  } catch {
+    return () => undefined;
+  }
+}
+
 export const FORECAST_LEDGER_KEY = "marb0ro-bets:forecast-ledger:v1";
 export const SLIP_UPDATED_AT_KEY = "marb0ro-bets:slip-updated-at:v1";
 export const STAKE_UPDATED_AT_KEY = "marb0ro-bets:stake-updated-at:v1";
@@ -257,7 +294,23 @@ export async function hydrateFromServer(
   }
 
   try {
-    const resp = await fetch("/api/state", { cache: "no-store", credentials: "same-origin" });
+    const headers: Record<string, string> = {};
+    if (lastStateEtag) headers["If-None-Match"] = lastStateEtag;
+    const resp = await fetch("/api/state", {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers,
+    });
+    if (resp.status === 304) {
+      return {
+        forecastRecords: localForecasts,
+        liveForecastRecords: localLiveForecasts,
+        multiSportForecastRecords: localMultiSportForecasts,
+        agentAuditRecords: localAgentAudits,
+        agentLearningState: localLearningState,
+        synced: true,
+      };
+    }
     if (!resp.ok) {
       return {
         forecastRecords: localForecasts,
@@ -268,6 +321,8 @@ export async function hydrateFromServer(
         synced: false,
       };
     }
+    const nextEtag = resp.headers?.get?.("ETag");
+    if (nextEtag) lastStateEtag = nextEtag;
     const remote = (await resp.json()) as ServerWorkspaceState;
 
     const mergedBets = mergeArrayById(loadBetLedger(storage), remote.betLedger, "id");
@@ -707,7 +762,12 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
           headers: { "Content-Type": "application/json" },
           body,
         });
-        if (resp.ok) return true;
+        if (resp.ok) {
+          const nextEtag = resp.headers?.get?.("ETag");
+          if (nextEtag) lastStateEtag = nextEtag;
+          broadcastStateSync();
+          return true;
+        }
         if (!retryableStatus(resp.status) || attempt === 3) return false;
       } catch {
         if (attempt === 3) return false;

@@ -165,13 +165,13 @@ export default function IntelligenceHub({
     <section className="panel">
       <div className="panel-head">
         <div>
-          <span className="eyebrow">Agentes · Relatório Diário · Calibração · Base Histórica</span>
+          <span className="eyebrow">Supervisão · Calibração · Histórico</span>
           <h2>Modelos e auditoria</h2>
           <p>
-            Supervisão multi-fator dos agentes, relatório histórico diário de acertos e erros, aprendizagem automática com ajuste de pesos e calibração Walk-Forward.
+            Acompanha decisões dos agentes, resultados diários e calibração do modelo.
           </p>
         </div>
-        <span className="status-text">{records.length} previsões registadas</span>
+        <span className="status-text mono-num">{records.length} previsões</span>
       </div>
 
       <div className="segmented-tabs" role="tablist" aria-label="Secções de modelos e auditoria">
@@ -182,7 +182,7 @@ export default function IntelligenceHub({
           className={tab === "decisions" ? "seg-tab active" : "seg-tab"}
           onClick={() => setTab("decisions")}
         >
-          Decisão dos agentes
+          Agentes
         </button>
         <button
           type="button"
@@ -191,7 +191,7 @@ export default function IntelligenceHub({
           className={tab === "daily" ? "seg-tab active" : "seg-tab"}
           onClick={() => setTab("daily")}
         >
-          Relatório diário ({settledAuditCount}/{agentAuditRecords.length})
+          Relatório ({settledAuditCount}/{agentAuditRecords.length})
         </button>
         <button
           type="button"
@@ -200,7 +200,7 @@ export default function IntelligenceHub({
           className={tab === "calibration" ? "seg-tab active" : "seg-tab"}
           onClick={() => setTab("calibration")}
         >
-          Calibração e backtesting
+          Calibração
         </button>
         <button
           type="button"
@@ -209,7 +209,7 @@ export default function IntelligenceHub({
           className={tab === "history" ? "seg-tab active" : "seg-tab"}
           onClick={() => setTab("history")}
         >
-          Base histórica
+          Histórico
         </button>
         <button
           type="button"
@@ -227,7 +227,7 @@ export default function IntelligenceHub({
           className={tab === "innovations" ? "seg-tab active" : "seg-tab"}
           onClick={() => setTab("innovations")}
         >
-          100 Ideias ({PROGNOSTIC_INNOVATIONS.length})
+          Ideias ({PROGNOSTIC_INNOVATIONS.length})
         </button>
       </div>
 

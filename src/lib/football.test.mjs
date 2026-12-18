@@ -417,6 +417,18 @@ test("all derived market probabilities agree with historical settlement rules", 
   const matrix = scoreMatrix(1.55, 1.05);
   const markets = calculateMarketProbabilities(matrix);
   for (const market of markets) {
+    if (market.name === "DNB Casa" || market.name === "DNB Fora") {
+      let winProb = 0, lossProb = 0;
+      matrix.forEach((row, home) => row.forEach((probability, away) => {
+        if (home === away) return;
+        const won = market.name === "DNB Casa" ? home > away : away > home;
+        if (won) winProb += probability; else lossProb += probability;
+      }));
+      const conditionalProb = winProb / Math.max(1e-9, winProb + lossProb);
+      assert.ok(Math.abs(market.probability - conditionalProb) < 1e-9,
+        market.name + " probability must match its conditional non-draw settlement rule");
+      continue;
+    }
     const settledProbability = matrix.reduce((total, row, home) =>
       total + row.reduce((subtotal, probability, away) =>
         subtotal + (resolveBinaryMarketOutcome(market.name, home, away) === true ? probability : 0), 0), 0);

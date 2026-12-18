@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import {
   BETCLIC_PT_SLOTS,
   buildSlotSessionsCsv,
+  compareAnteBetEfficiency,
+  computeBonusHuntBreakEven,
   computeCumulativeBonusProbability,
+  computeOptimalSlotSessionPlan,
   computeRolloverAnalysis,
   computeSessionZScore,
   computeSlotBonusForecast,
@@ -552,3 +555,41 @@ test("computeSlotFidelityAudit quantifies source basis, (i) RTP confirmation, an
   assert.equal(trackerAudit.frequencyUncertaintyPct, 18);
   assert.ok(trackerAudit.fidelityScore < confirmedWithSample.fidelityScore);
 });
+
+test("expanded catalog has 130+ unique slots and exact Ante / Bonus Hunt / Session Plan math", () => {
+  assert.ok(BETCLIC_PT_SLOTS.length >= 130, `expected >= 130 slots, got ${BETCLIC_PT_SLOTS.length}`);
+  const ids = new Set(BETCLIC_PT_SLOTS.map((s) => s.id));
+  assert.equal(ids.size, BETCLIC_PT_SLOTS.length);
+
+  const anteSlot = BETCLIC_PT_SLOTS.find((s) => s.id === "big-bass-mission-fishin")!;
+  const noAnteSlot = BETCLIC_PT_SLOTS.find((s) => s.id === "barber-shop-uncut")!;
+
+  const cmp = compareAnteBetEfficiency(anteSlot, { betPerSpin: 0.4, sessionBudget: 20 });
+  assert.equal(cmp.supported, true);
+  assert.equal(cmp.verdict, "vantajosa");
+  assert.ok(cmp.hourlyLossDeltaEur > 0);
+
+  const noCmp = compareAnteBetEfficiency(noAnteSlot);
+  assert.equal(noCmp.supported, false);
+  assert.equal(noCmp.verdict, "indisponivel");
+
+  const hunt = computeBonusHuntBreakEven(
+    [{ betPerSpinEur: 0.4 }, { betPerSpinEur: 0.6 }, { betPerSpinEur: 1.0 }],
+    180,
+    40
+  );
+  assert.equal(hunt.remainingNeededEur, 140);
+  assert.equal(hunt.totalRemainingStakeEur, 2);
+  assert.equal(hunt.requiredAverageMultiplierX, 70);
+  assert.equal(hunt.status, "exequivel");
+
+  const cleared = computeBonusHuntBreakEven([{ betPerSpinEur: 0.4 }], 50, 60);
+  assert.equal(cleared.status, "lucro_garantido");
+
+  const plan = computeOptimalSlotSessionPlan(noAnteSlot, { sessionBudgetEur: 30 });
+  assert.ok(plan.stopLossEur > 0 && plan.stopLossEur <= 30);
+  assert.ok(plan.takeProfitEur > 30);
+  assert.ok(plan.expectedLossPerHourEur > 0);
+  assert.ok(Math.abs(plan.probBonusBeforeBustPct + plan.riskOfZeroBonusPct - 100) <= 0.2);
+});
+

@@ -14,7 +14,13 @@ export class BankrollPlacementError extends Error {
 
 function localDateAndWeek(timeZone: string) {
   let zone = "UTC";
-  try { new Intl.DateTimeFormat("en", { timeZone }).format(); zone = timeZone; } catch {}
+  try {
+    new Intl.DateTimeFormat("en", { timeZone }).format();
+    zone = timeZone;
+  } catch {
+    // Fall back to UTC when the provided IANA timezone is unrecognized.
+    zone = "UTC";
+  }
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
   }).formatToParts(new Date());

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { createHmac } from "node:crypto";
 import {
   clearSessionCookie,
@@ -10,30 +9,38 @@ import {
   SESSION_COOKIE,
   sessionCookieOptions,
 } from "../auth.ts";
-import { getSql } from "../db.ts";
+import { ensureLoginAttemptsTable, getSql } from "../db.ts";
+import {
+  applySecurityHeaders,
+  getClientAddress,
+  parseJsonBody,
+  readQueryString,
+  sendMethodNotAllowed,
+  type ApiRequest,
+  type ApiResponse,
+} from "../http-utils.ts";
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 10;
+const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+let lastCleanupAt = 0;
 
-function clientAddress(req) {
-  const value = req.headers?.["x-real-ip"] || req.socket?.remoteAddress || "unknown";
-  return String(value).trim().slice(0, 128) || "unknown";
-}
-
-async function consumeLoginAttempt(req) {
-  const addressKey = createHmac("sha256", process.env.APP_SESSION_SECRET)
-    .update(clientAddress(req))
+async function consumeLoginAttempt(req: ApiRequest): Promise<{ allowed: boolean; retryAfter: number }> {
+  const addressKey = createHmac("sha256", process.env.APP_SESSION_SECRET || "")
+    .update(getClientAddress(req))
     .digest("hex");
 
   const sql = getSql();
-  await sql`CREATE TABLE IF NOT EXISTS marborobets_login_attempts (
-    address_key TEXT PRIMARY KEY,
-    attempts INTEGER NOT NULL DEFAULT 0,
-    window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-  )`;
-  await sql`DELETE FROM marborobets_login_attempts
-    WHERE window_started_at < NOW() - INTERVAL '24 hours'`;
-  const rows = await sql`INSERT INTO marborobets_login_attempts (address_key, attempts, window_started_at)
+  await ensureLoginAttemptsTable(sql);
+
+  const now = Date.now();
+  if (now - lastCleanupAt > CLEANUP_INTERVAL_MS) {
+    lastCleanupAt = now;
+    await sql`DELETE FROM marborobets_login_attempts
+      WHERE window_started_at < NOW() - INTERVAL '24 hours'`;
+  }
+
+  const rows = (await sql`INSERT INTO marborobets_login_attempts (address_key, attempts, window_started_at)
     VALUES (${addressKey}, 1, NOW())
     ON CONFLICT (address_key) DO UPDATE SET
       attempts = CASE
@@ -44,31 +51,34 @@ async function consumeLoginAttempt(req) {
         WHEN marborobets_login_attempts.window_started_at <= NOW() - INTERVAL '15 minutes' THEN NOW()
         ELSE marborobets_login_attempts.window_started_at
       END
-    RETURNING attempts, window_started_at`;
+    RETURNING attempts, window_started_at`) as Array<{ attempts?: number; window_started_at?: string }>;
+
   const attempts = Number(rows[0]?.attempts || 0);
-  const startedAt = new Date(rows[0]?.window_started_at || Date.now()).getTime();
+  const startedAt = new Date(rows[0]?.window_started_at || now).getTime();
   return {
     allowed: attempts <= LOGIN_MAX_ATTEMPTS,
-    retryAfter: Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (Date.now() - startedAt)) / 1000)),
+    retryAfter: Math.max(1, Math.ceil((LOGIN_WINDOW_MS - (now - startedAt)) / 1000)),
   };
 }
 
-function resolveAction(req) {
-  const qAction = req.query?.action;
-  if (typeof qAction === "string" && qAction.trim()) return qAction.trim();
-  const pathname = new URL(req.url || "/", "https://marb0ro-bets.vercel.app").pathname;
-  return pathname.replace(/^\/api\/auth\/?/, "").split("/")[0] || "";
+function resolveAction(req: ApiRequest): string {
+  const qAction = readQueryString(req, "action");
+  if (qAction) return qAction;
+  try {
+    const pathname = new URL(req.url || "/", "https://marb0ro-bets.vercel.app").pathname;
+    return pathname.replace(/^\/api\/auth\/?/, "").split("/")[0] || "";
+  } catch {
+    return "";
+  }
 }
 
-export default async function handler(req, res) {
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  applySecurityHeaders(res);
   res.setHeader("Cache-Control", "no-store");
   const action = resolveAction(req);
 
   if (action === "session") {
-    if (req.method !== "GET") {
-      res.setHeader("Allow", "GET");
-      return res.status(405).json({ error: "method_not_allowed" });
-    }
+    if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
     if (!isAuthConfigured() || !process.env.DATABASE_URL) {
       return res.status(503).json({ authenticated: false, error: "auth_not_configured" });
     }
@@ -76,14 +86,16 @@ export default async function handler(req, res) {
   }
 
   if (action === "login") {
-    if (req.method !== "POST") {
-      res.setHeader("Allow", "POST");
-      return res.status(405).json({ error: "method_not_allowed" });
-    }
+    if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
     if (!isAuthConfigured() || !process.env.DATABASE_URL) {
       return res.status(503).json({ error: "auth_not_configured" });
     }
     if (!requireSameOrigin(req, res)) return;
+
+    const body = parseJsonBody(req);
+    if (!body) {
+      return res.status(400).json({ error: "invalid_payload" });
+    }
 
     try {
       const rate = await consumeLoginAttempt(req);
@@ -91,11 +103,11 @@ export default async function handler(req, res) {
         res.setHeader("Retry-After", String(rate.retryAfter));
         return res.status(429).json({ error: "too_many_login_attempts", retryAfter: rate.retryAfter });
       }
-      const password = typeof req.body?.password === "string" ? req.body.password : "";
+      const password = typeof body.password === "string" ? body.password : "";
       if (!passwordMatches(password)) {
         return res.status(401).json({ error: "invalid_credentials" });
       }
-      res.setHeader("Set-Cookie", SESSION_COOKIE + "=" + createSessionToken() + "; " + sessionCookieOptions());
+      res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${createSessionToken()}; ${sessionCookieOptions()}`);
       return res.status(200).json({ authenticated: true });
     } catch (error) {
       console.error("login rate limit error", error);
@@ -104,12 +116,9 @@ export default async function handler(req, res) {
   }
 
   if (action === "logout") {
-    if (req.method !== "POST") {
-      res.setHeader("Allow", "POST");
-      return res.status(405).json({ error: "method_not_allowed" });
-    }
+    if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
     if (!requireSameOrigin(req, res)) return;
-    res.setHeader("Set-Cookie", SESSION_COOKIE + "=; " + clearSessionCookie());
+    res.setHeader("Set-Cookie", `${SESSION_COOKIE}=; ${clearSessionCookie()}`);
     return res.status(200).json({ authenticated: false });
   }
 

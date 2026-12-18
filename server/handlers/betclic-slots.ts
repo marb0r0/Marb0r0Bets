@@ -1,20 +1,33 @@
-// @ts-nocheck
 import { BETCLIC_PT_SLOTS, type BetclicProbeStatus } from "../../src/lib/betclic-slots.ts";
+import {
+  applySecurityHeaders,
+  checkRateLimit,
+  getClientAddress,
+  readQueryString,
+  sendMethodNotAllowed,
+  type ApiRequest,
+  type ApiResponse,
+} from "../http-utils.ts";
 
 let cachedBetclicProbe: { status: BetclicProbeStatus; expiresAt: number } | null = null;
 
-export default async function handler(req, res) {
-  res.setHeader("Cache-Control", "no-store");
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
-    return res.status(405).json({ error: "method_not_allowed" });
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  applySecurityHeaders(res);
+  if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
+
+  const refreshParam = readQueryString(req, "refresh");
+  const forceRefresh = refreshParam === "1" || refreshParam === "true";
+
+  if (forceRefresh) {
+    const rate = checkRateLimit(`betclic-refresh:${getClientAddress(req)}`, 6, 60_000);
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.retryAfter));
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(429).json({ error: "rate_limited", retryAfter: rate.retryAfter });
+    }
   }
 
-  const params = new URL(req.url || "/", "https://marb0ro-bets.vercel.app").searchParams;
-  const refreshParam = req.query?.refresh ?? params.get("refresh");
-  const forceRefresh = refreshParam === "1" || refreshParam === "true";
   const now = Date.now();
-
   if (forceRefresh || !cachedBetclicProbe || cachedBetclicProbe.expiresAt <= now) {
     let probe: BetclicProbeStatus;
     try {
@@ -46,9 +59,13 @@ export default async function handler(req, res) {
         note: "betclic.pt/casino indisponível para consulta automática — probabilidades baseadas em frequência matemática certificada.",
       };
     }
-    cachedBetclicProbe = { status: probe, expiresAt: now + 60_000 };
+    cachedBetclicProbe = { status: probe, expiresAt: now + 5 * 60_000 };
   }
 
+  res.setHeader(
+    "Cache-Control",
+    forceRefresh ? "no-store" : "public, s-maxage=300, stale-while-revalidate=600"
+  );
   return res.status(200).json({
     serverNow: new Date().toISOString(),
     probe: cachedBetclicProbe.status,

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { hashSeed, mulberry32 } from "../lib/prng";
 import {
   BarChart3,
   Calculator,
@@ -181,7 +182,10 @@ export function SlotsVarianceMapAndSimulator({
     };
   }, []);
 
+  const rngRef = useRef<() => number>(mulberry32(hashSeed("marb0ro-slots-rng")));
+
   const stepLocalRng = (count: number): boolean => {
+    const nextRand = rngRef.current;
     let hitBonus = false;
     let addedSpins = 0;
     let addedBonuses = 0;
@@ -211,11 +215,11 @@ export function SlotsVarianceMapAndSimulator({
     for (let i = 0; i < count; i++) {
       addedSpins += 1;
       addedWager += cost;
-      const roll = Math.random();
+      const roll = nextRand();
       if (roll < pBonus) {
         hitBonus = true;
         addedBonuses += 1;
-        const u = Math.min(0.999999, Math.random());
+        const u = Math.min(0.999999, nextRand());
         const bonusMult = Number((bonusMeanMult * (0.25 + 0.75 * -Math.log(1 - u))).toFixed(1));
         addedReturn += cost * bonusMult;
         lastOutcome = {
@@ -225,21 +229,21 @@ export function SlotsVarianceMapAndSimulator({
           multiplierReturned: bonusMult,
         };
         break;
-      } else if (Math.random() < pBase) {
-        const u = Math.random();
+      } else if (nextRand() < pBase) {
+        const u = nextRand();
         const baseMult = Number((avgWinOnBaseHit * (0.4 + 1.8 * u * u)).toFixed(2));
         addedReturn += cost * baseMult;
         lastOutcome = {
           spinNumber: rngSpins + addedSpins,
           kind: "base",
-          scattersLanded: Math.random() < 0.16 ? 2 : Math.random() < 0.3 ? 1 : 0,
+          scattersLanded: nextRand() < 0.16 ? 2 : nextRand() < 0.3 ? 1 : 0,
           multiplierReturned: baseMult,
         };
       } else {
         lastOutcome = {
           spinNumber: rngSpins + addedSpins,
           kind: "miss",
-          scattersLanded: Math.random() < 0.12 ? 2 : 0,
+          scattersLanded: nextRand() < 0.12 ? 2 : 0,
           multiplierReturned: 0,
         };
       }

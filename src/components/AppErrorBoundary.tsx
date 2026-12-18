@@ -5,6 +5,8 @@ type Props = {
   children: ReactNode;
   resetKey?: string;
   sectionLabel?: string;
+  onResetApp?: () => void;
+  fullscreen?: boolean;
 };
 
 type State = {
@@ -25,8 +27,8 @@ export default class AppErrorBoundary extends Component<Props, State> {
     };
   }
 
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
-    // Kept quiet in production; recovery UI lets the user retry cleanly.
+  componentDidCatch(error: Error, _info: ErrorInfo) {
+    console.error("Marb0r0Bets error boundary:", error);
   }
 
   componentDidUpdate(prevProps: Props) {
@@ -36,11 +38,32 @@ export default class AppErrorBoundary extends Component<Props, State> {
   }
 
   private handleReset = () => {
+    if (this.props.onResetApp) {
+      this.props.onResetApp();
+      return;
+    }
     this.setState({ hasError: false, message: "" });
   };
 
   render() {
     if (this.state.hasError) {
+      if (this.props.fullscreen) {
+        return (
+          <main className="access-gate" role="alert">
+            <section className="access-card">
+              <h1>Não foi possível abrir a página</h1>
+              <p className="access-muted">
+                Ocorreu um erro local neste dispositivo ({this.state.message || "erro de arranque"}).
+              </p>
+              <div className="access-form">
+                <button type="button" className="primary-btn" onClick={this.handleReset}>
+                  Limpar cache e recarregar
+                </button>
+              </div>
+            </section>
+          </main>
+        );
+      }
       return (
         <section className="panel error-boundary-panel" role="alert">
           <div className="empty-box">

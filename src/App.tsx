@@ -71,7 +71,7 @@ import {
 } from "./lib/live-ledger";
 import { autoSettleTipsFromMatchesOnServer, resolveFinishedMatchesWithHistory } from "./lib/auto-settle";
 import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects";
-import appLogo from "./assets/images/marborobets_logo_1795014388377.jpg";
+import appLogo from "./assets/images/marborobets_logo_opt.webp";
 import AccessGate from "./components/AccessGate";
 import AppErrorBoundary, { PanelSkeleton } from "./components/AppErrorBoundary";
 import type { HubTab } from "./components/IntelligenceHub";
@@ -104,6 +104,7 @@ import {
   pushStateToServer,
   SLIP_UPDATED_AT_KEY,
   STAKE_UPDATED_AT_KEY,
+  subscribeCrossTabSync,
   trackBoardClosingLines,
   type ClosingLineItem,
 } from "./lib/server-sync";
@@ -139,6 +140,18 @@ const NAV_GROUPS: Array<{
     ],
   },
 ];
+
+const PAGE_DESCRIPTIONS: Record<Page, string> = {
+  "Visão geral": "Resumo diário dos melhores sinais, cobertura e estado do mercado.",
+  "Jogos e mercados": "Agenda em direto e pré-jogo com odds comparadas e probabilidades.",
+  "Scanner e simulador": "Filtra seleções com valor esperado (+EV) e simula cenários.",
+  "Equipas e ligas": "Forma recente, força relativa e desempenho por competição.",
+  "Outras modalidades": "Cobertura de ténis, basquetebol, hóquei, andebol, futsal e CS2.",
+  "Slots Betclic": "Monitorização de RTP, volatilidade e janelas de bónus.",
+  "Modelos e auditoria": "Calibração, acerto histórico e supervisão dos agentes.",
+  "As minhas apostas": "Banca, evolução acumulada, CLV e registo de apostas reais.",
+  "1 a 1 milhão": "Progressão e gestão de risco do desafio.",
+};
 
 export default function App() {
   const [page, setPage] = useState<Page>("Visão geral");
@@ -431,6 +444,9 @@ export default function App() {
       runHydration(false);
     }, 90_000);
 
+    const unsubscribeCrossTab = subscribeCrossTabSync(() => {
+      runHydration(false);
+    });
     window.addEventListener("marb0ro:state-updated", onBusUpdate);
     window.addEventListener("focus", onFocusOrVisible);
     window.addEventListener("online", onOnline);
@@ -438,6 +454,7 @@ export default function App() {
     document.addEventListener("visibilitychange", onFocusOrVisible);
     return () => {
       active = false;
+      unsubscribeCrossTab();
       window.removeEventListener("marb0ro:state-updated", onBusUpdate);
       window.removeEventListener("focus", onFocusOrVisible);
       window.removeEventListener("online", onOnline);
@@ -1545,13 +1562,15 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <div className="sidebar-mobile-tools">
-            <NotificationToggle />
-            <PWAInstallButton />
+          <div className="sidebar-tools-footer">
+            <div className="sidebar-tools-row">
+              <NotificationToggle />
+              <PWAInstallButton />
+            </div>
             {authEnabled && (
               <button
                 type="button"
-                className="secondary-btn pwa-install-btn"
+                className="secondary-btn sidebar-logout-btn"
                 onClick={() => {
                   setMobileNavOpen(false);
                   void signOut();
@@ -1573,14 +1592,26 @@ export default function App() {
               />
               <strong>{feedLabel}</strong>
             </div>
-            <small>
+            <small className="sidebar-feed-meta">
               {loading
                 ? "A obter jogos…"
                 : board?.feedStatus === "unavailable"
                   ? "Fonte indisponível"
                   : matches.some((m) => m.phase === "in")
                     ? "Ao vivo 10s · Board 60s"
-                    : "Atualização automática · 60s"}
+                    : "Atualização 60s"}
+              <span aria-hidden="true"> · </span>
+              <span
+                role="status"
+                aria-live="polite"
+                className={`sidebar-sync-text is-${syncStatus}`}
+              >
+                {syncStatus === "synced"
+                  ? "Guardado"
+                  : syncStatus === "syncing"
+                    ? "A sincronizar…"
+                    : "Erro de sync"}
+              </span>
             </small>
           </div>
         </div>
@@ -1646,44 +1677,6 @@ export default function App() {
             >
               {mobileSearchOpen ? <X size={17} /> : <Search size={17} />}
             </button>
-
-            <span
-              role="status"
-              aria-live="polite"
-              className={`sync-status-indicator is-${syncStatus}`}
-              title={
-                syncStatus === "synced"
-                  ? "Dados sincronizados com o servidor"
-                  : syncStatus === "syncing"
-                    ? "A sincronizar dados com o servidor"
-                    : "Não foi possível sincronizar. Verifica a ligação e tenta novamente."
-              }
-            >
-              <Database size={14} />
-              <span className="sync-status-label">
-                {syncStatus === "synced"
-                  ? "Dados guardados"
-                  : syncStatus === "syncing"
-                    ? "A sincronizar…"
-                    : "Erro de sync"}
-              </span>
-            </span>
-
-            <div className="desktop-topbar-tools">
-              <NotificationToggle />
-              <PWAInstallButton />
-              {authEnabled && (
-                <button
-                  type="button"
-                  className="icon-square-btn"
-                  onClick={() => void signOut()}
-                  title="Terminar sessão"
-                  aria-label="Terminar sessão"
-                >
-                  <LogOut size={16} />
-                </button>
-              )}
-            </div>
 
             <button
               type="button"
@@ -1772,9 +1765,7 @@ export default function App() {
           <div className="page-header">
             <div>
               <h1>{page}</h1>
-              <p>
-                Dados reais, modelos estatísticos transparentes e auditoria local sem ruído.
-              </p>
+              <p>{PAGE_DESCRIPTIONS[page]}</p>
             </div>
 
             {(page === "Visão geral" ||
@@ -2141,7 +2132,7 @@ export default function App() {
             { label: "Início", page: "Visão geral" as Page, icon: LayoutDashboard },
             { label: "Jogos", page: "Jogos e mercados" as Page, icon: Crosshair },
             { label: "Scanner", page: "Scanner e simulador" as Page, icon: Target },
-            { label: "Agentes", page: "Modelos e auditoria" as Page, icon: BrainCircuit },
+            { label: "Apostas", page: "As minhas apostas" as Page, icon: Wallet },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -2171,7 +2162,7 @@ export default function App() {
             page === "Outras modalidades" ||
             page === "Slots Betclic" ||
             page === "1 a 1 milhão" ||
-            page === "As minhas apostas"
+            page === "Modelos e auditoria"
               ? "mobile-nav-btn active"
               : "mobile-nav-btn"
           }

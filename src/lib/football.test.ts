@@ -2,11 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildValueRows,
+  calculateMarketProbabilities,
+  COMPETITIONS,
   computeMarketConsensus,
+  computeScoreDistributionSummary,
   extractLiveTelemetrySnapshot,
+  getLeaguePrior,
   loadBoard,
   resetFootballBoardCacheForTests,
+  scoreMatrix,
   statisticCategory,
+  topExactScores,
   type MatchView,
 } from "./football.ts";
 
@@ -242,3 +248,44 @@ test("loadBoard preserves matches from failed leagues when a partial refresh hit
     resetFootballBoardCacheForTests();
   }
 });
+
+test("COMPETITIONS has unique IDs and names with expanded European & cup coverage", () => {
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  for (const c of COMPETITIONS) {
+    assert.ok(!ids.has(c.id), `duplicate competition id: ${c.id}`);
+    assert.ok(!names.has(c.name), `duplicate competition name: ${c.name}`);
+    ids.add(c.id);
+    names.add(c.name);
+  }
+  assert.ok(COMPETITIONS.length >= 130);
+  assert.ok(ids.has("por.taca.liga"));
+  assert.ok(ids.has("ger.dfb_pokal"));
+  assert.ok(ids.has("eng.league_cup"));
+});
+
+test("league priors, 56+ exact markets, topExactScores, and distribution summary stay coherent", () => {
+  const bundes = getLeaguePrior("ger.1");
+  const arg = getLeaguePrior("arg.1");
+  const world = getLeaguePrior("fifa.world");
+  assert.ok(bundes.totalXg > arg.totalXg);
+  assert.equal(world.homeAdvantage, 1.0);
+
+  const matrix = scoreMatrix(1.8, 1.1, bundes.rho);
+  const markets = calculateMarketProbabilities(matrix);
+  assert.ok(markets.length >= 56, `expected >= 56 markets, got ${markets.length}`);
+
+  const findProb = (name: string) => markets.find((m) => m.name === name)?.probability;
+  assert.ok(findProb("DNB Casa") !== undefined && findProb("DNB Fora") !== undefined);
+  assert.ok(Math.abs((findProb("DNB Casa") ?? 0) + (findProb("DNB Fora") ?? 0) - 1) < 0.002);
+  assert.ok(Math.abs((findProb("Casa over 2,5") ?? 0) - (findProb("Casa & Over 2,5") ?? 0)) > 0.001);
+
+  const exact = topExactScores(matrix, 6);
+  assert.equal(exact.length, 6);
+  assert.ok(exact[0].probability >= exact[1].probability);
+
+  const dist = computeScoreDistributionSummary(matrix);
+  assert.ok(dist.expectedTotalGoals > 2.5 && dist.expectedTotalGoals < 3.3);
+  assert.ok(dist.entropyBits > 2.0);
+});
+

@@ -326,10 +326,10 @@ export default function MatchCenter({
     <section className="panel">
       <div className="panel-head">
         <div>
-          <span className="eyebrow">Live · Calendário · Probabilidades</span>
+          <span className="eyebrow">Ao vivo · Calendário · Odds</span>
           <h2>Jogos e mercados</h2>
           <p>
-            Filtra por estado, competição ou consenso &gt;75% dos agentes. Nos jogos em direto vê o 11 inicial, cartões, substituições, ritmo recente e calculadora +EV live.
+            Filtra por estado, liga ou consenso. Abre qualquer encontro para o Raio-X completo.
           </p>
         </div>
         <div className="toolbar-actions">

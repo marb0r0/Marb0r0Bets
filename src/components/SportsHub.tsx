@@ -684,11 +684,11 @@ export default function SportsHub({
       <div className="panel-head">
         <div>
           <span className="eyebrow">
-            Basquetebol · Ténis · NHL · MLB · NFL · UFC · Andebol · Futsal · CS2
+            Basquetebol · Ténis · Hóquei · Andebol · Futsal · CS2
           </span>
           <h2>Outras modalidades</h2>
           <p>
-            Conselho de {MULTI_SPORT_AGENT_SPECS.length} agentes autônomos em 6 famílias decorrelacionadas, expectativa Pitagórica por modalidade, cadeias Markov de ténis, telemetria de jogo e calibração contínua fora da amostra.
+            Jogos, probabilidades e sinais dos {MULTI_SPORT_AGENT_SPECS.length} agentes por modalidade.
           </p>
         </div>
         <div className="toolbar-actions">

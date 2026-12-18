@@ -1,6 +1,12 @@
-// @ts-nocheck
 import { isValidDateYyyymmdd } from "../espn-proxy.ts";
 import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "../../src/lib/football.ts";
+import {
+  applySecurityHeaders,
+  readQueryString,
+  sendMethodNotAllowed,
+  type ApiRequest,
+  type ApiResponse,
+} from "../http-utils.ts";
 
 type CachedFootballBoardEntry = {
   board: Board;
@@ -14,17 +20,13 @@ const footballBoardInflight = new Map<
   Promise<{ status: number; payload: Board & { stale?: boolean } }>
 >();
 
-export default async function handler(req, res) {
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
-    res.setHeader("Cache-Control", "no-store");
-    return res.status(405).json({ error: "method_not_allowed" });
-  }
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  applySecurityHeaders(res);
+  if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
 
-  const params = new URL(req.url || "/", "https://marb0ro-bets.vercel.app").searchParams;
-  const rawDate = String(req.query?.date ?? params.get("date") ?? "").trim();
+  const rawDate = readQueryString(req, "date");
   const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate.replace(/-/g, "") : rawDate;
-  const forceParam = req.query?.force ?? params.get("force");
+  const forceParam = readQueryString(req, "force");
   const force = forceParam === "1" || forceParam === "true";
 
   if (!isValidDateYyyymmdd(date)) {
@@ -38,7 +40,10 @@ export default async function handler(req, res) {
     existing && (existing.board.feedStatus === "partial" || existing.board.failedLeagues.length > 0)
   );
   const minForceGap = existingIsPartial ? 5_000 : 20_000;
-  if (existing && ((!force && existing.expiresAt > now) || (force && now - existing.fetchedAt < minForceGap))) {
+  if (
+    existing &&
+    ((!force && existing.expiresAt > now) || (force && now - existing.fetchedAt < minForceGap))
+  ) {
     res.setHeader(
       "Cache-Control",
       force || existingIsPartial ? "no-store" : "public, s-maxage=45, stale-while-revalidate=120"
@@ -66,7 +71,10 @@ export default async function handler(req, res) {
           !isPartial ||
           merged.matches.length >= prior.board.matches.length ||
           ts - prior.fetchedAt > 12 * 60 * 60_000;
-        if ((merged.matches.length > 0 && keepsCoverage) || (merged.feedStatus === "empty" && (!prior || ts - prior.fetchedAt > 12 * 60 * 60_000))) {
+        if (
+          (merged.matches.length > 0 && keepsCoverage) ||
+          (merged.feedStatus === "empty" && (!prior || ts - prior.fetchedAt > 12 * 60 * 60_000))
+        ) {
           footballBoardCache.set(date, { board: merged, fetchedAt: ts, expiresAt: ts + ttl });
         }
         return {

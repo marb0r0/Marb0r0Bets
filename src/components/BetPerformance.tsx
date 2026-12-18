@@ -18,6 +18,7 @@ import { getExposureStatus } from "../lib/bankroll";
 import { settleTipBankrollOnServer } from "../lib/bankroll-remote";
 import { buildBacktestReport } from "../lib/backtest";
 import { TIPSTER_STRICT } from "../lib/tipster-engine";
+import { generateUniqueId } from "../lib/prng";
 import { updateTipOutcome } from "../lib/tip-journal";
 import AICopilotCard from "./AICopilotCard";
 import BankrollPanel from "./BankrollPanel";
@@ -31,10 +32,7 @@ const dateTimeLocal = () => {
   date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
   return date.toISOString().slice(0, 16);
 };
-const id = () =>
-  typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : "bet-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+const id = () => generateUniqueId("bet");
 
 const statusLabel: Record<BetStatus, string> = {
   pending: "Pendente",
@@ -70,6 +68,7 @@ export default function BetPerformance() {
   const [settlingBetId, setSettlingBetId] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<"all" | "pending" | "won" | "lost">("all");
   const [historySearch, setHistorySearch] = useState("");
+  const [sectionTab, setSectionTab] = useState<"summary" | "clv" | "journal">("summary");
 
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -281,222 +280,269 @@ export default function BetPerformance() {
 
   return (
     <div className="stack-lg">
-      <BankrollPanel />
-      <TipJournalPanel />
-      <AgentBrierPanel />
-      <LeagueMarketScorecards records={enrichedRecords} />
-
-      <section className="panel stack-lg">
-        <div className="panel-head">
-          <div>
-            <span className="eyebrow">Controlo pessoal · Histórico local</span>
-            <h2>Desempenho das apostas</h2>
-            <p>
-              Stakes do scanner tipster sincronizam aqui automaticamente. CLV calculado quando há odds de fecho.
-            </p>
-          </div>
-          <span className="status-text">{metrics.total} registos</span>
+      <div className="sub-section-tabs">
+        <div className="segmented-tabs" role="tablist" aria-label="Secções de desempenho">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sectionTab === "summary"}
+            className={sectionTab === "summary" ? "seg-tab active" : "seg-tab"}
+            onClick={() => setSectionTab("summary")}
+          >
+            Resumo e histórico
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sectionTab === "clv"}
+            className={sectionTab === "clv" ? "seg-tab active" : "seg-tab"}
+            onClick={() => setSectionTab("clv")}
+          >
+            CLV e diagnóstico
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={sectionTab === "journal"}
+            className={sectionTab === "journal" ? "seg-tab active" : "seg-tab"}
+            onClick={() => setSectionTab("journal")}
+          >
+            Diário e scorecards
+          </button>
         </div>
+        <span className="status-text mono-num">{metrics.total} registos</span>
+      </div>
 
-        <div className="kpi-grid">
-          <div className="kpi-card">
-            <div className="kpi-head"><span>Lucro / prejuízo</span><TrendingUp size={17} /></div>
-            <strong className={metrics.profit >= 0 ? "text-positive" : "text-danger"}>{money(metrics.profit)}</strong>
-            <small>Apostas liquidadas</small>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-head"><span>ROI</span><ChartNoAxesCombined size={17} /></div>
-            <strong>{roi}</strong>
-            <small>Lucro ÷ stake liquidada</small>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-head"><span>Taxa de acerto</span><CheckCircle2 size={17} /></div>
-            <strong>{hitRate}</strong>
-            <small className="mono-num">{metrics.won}V · {metrics.lost}D</small>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-head"><span>CLV médio</span><Clock3 size={17} /></div>
-            <strong>{clv}</strong>
-            <small>
-              {clvReport.totalWithClv > 0
-                ? `${clvReport.totalWithClv} com fecho · +CLV ${positiveClv}`
-                : "Sem odds de fecho ainda"}
-            </small>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-head"><span>Holdout 30d</span><ChartNoAxesCombined size={17} /></div>
-            <strong className={(backtest.holdout.roi ?? 0) >= 0 ? "text-positive" : "text-danger"}>
-              {backtest.holdout.roi === null ? "—" : (backtest.holdout.roi * 100).toFixed(1) + "%"}
-            </strong>
-            <small className="mono-num">
-              {backtest.holdout.n} liquidadas · {backtest.holdout.won}V {backtest.holdout.lost}D
-            </small>
-          </div>
-          <div className="kpi-card">
-            <div className="kpi-head"><span>Drawdown máximo</span><Activity size={17} /></div>
-            <strong className="text-danger">{money(metrics.maxDrawdown)}</strong>
-            <small>
-              {metrics.sampleSufficient
-                ? `${metrics.won + metrics.lost} liquidadas válidas · amostra mínima atingida`
-                : `${metrics.won + metrics.lost}/30 liquidadas válidas · amostra ainda curta`}
-            </small>
-          </div>
+      {sectionTab === "journal" && (
+        <div className="stack-lg">
+          <TipJournalPanel />
+          <AgentBrierPanel />
+          <LeagueMarketScorecards records={enrichedRecords} />
         </div>
+      )}
 
-        <AICopilotCard
-          task="performance_calibration"
-          cacheKey={`perf:${metrics.total}:${metrics.won}:${metrics.lost}:${clvReport.totalWithClv}`}
-          title="Diagnóstico IA de Desempenho & CLV"
-          subtitle="Avalia ROI, capacidade de bater o fecho (CLV), drawdown e gestão de banca."
-          ctaLabel="Diagnosticar Desempenho"
-          buildContext={() =>
-            buildPerformanceAiContext({
-              scope: "betting_performance",
-              betMetrics: metrics,
-              clvReport,
-              exposure:
-                typeof window !== "undefined"
-                  ? getExposureStatus(window.localStorage, TIPSTER_STRICT)
-                  : null,
-            })
-          }
-        />
+      {sectionTab === "summary" && <BankrollPanel />}
 
-        {clvReport.totalWithClv > 0 && (
-          <div className="form-card">
-            <div className="subpanel-head">
-              <div>
-                <h3>Closing Line Value (CLV)</h3>
-                <p className="muted">
-                  Mede se capturaste preço melhor que o fecho do mercado. Positivo = skill de timing.
-                </p>
+      {sectionTab !== "journal" && (
+        <section className="panel stack-lg">
+          <div className="panel-head">
+            <div>
+              <span className="eyebrow">
+                {sectionTab === "summary" ? "Controlo pessoal" : "Qualidade de execução"}
+              </span>
+              <h2>
+                {sectionTab === "summary"
+                  ? "Desempenho das apostas"
+                  : "Closing Line Value e diagnóstico"}
+              </h2>
+              <p>
+                {sectionTab === "summary"
+                  ? "Resultados reais, ROI e histórico sincronizado com o scanner."
+                  : "Mede se bateste a odd de fecho do mercado, drawdown e janela holdout de 30 dias."}
+              </p>
+            </div>
+          </div>
+
+          {sectionTab === "summary" && (
+            <div className="kpi-grid">
+              <div className="kpi-card">
+                <div className="kpi-head"><span>Lucro / prejuízo</span><TrendingUp size={17} /></div>
+                <strong className={metrics.profit >= 0 ? "text-positive" : "text-danger"}>{money(metrics.profit)}</strong>
+                <small>Apostas liquidadas</small>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-head"><span>ROI</span><ChartNoAxesCombined size={17} /></div>
+                <strong>{roi}</strong>
+                <small>Lucro ÷ stake liquidada</small>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-head"><span>Taxa de acerto</span><CheckCircle2 size={17} /></div>
+                <strong>{hitRate}</strong>
+                <small className="mono-num">{metrics.won}V · {metrics.lost}D</small>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-head"><span>CLV médio</span><Clock3 size={17} /></div>
+                <strong>{clv}</strong>
+                <small>
+                  {clvReport.totalWithClv > 0
+                    ? `${clvReport.totalWithClv} com fecho · +CLV ${positiveClv}`
+                    : "Sem odds de fecho ainda"}
+                </small>
               </div>
             </div>
-            <div className="kpi-grid mt-md">
-              <div className="kpi-card">
-                <div className="kpi-head"><span>CLV médio</span></div>
-                <strong className={(clvReport.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}>
-                  {clv}
-                </strong>
-                <small>{clvReport.totalWithClv} registos</small>
-              </div>
-              <div className="kpi-card">
-                <div className="kpi-head"><span>Taxa +CLV</span></div>
-                <strong>{positiveClv}</strong>
-                <small>Apostas com preço melhor que o fecho</small>
-              </div>
-              <div className="kpi-card">
-                <div className="kpi-head"><span>Últimas 20</span></div>
-                <strong>
-                  {clvReport.recent20.averageClv === null
-                    ? "—"
-                    : (clvReport.recent20.averageClv * 100).toFixed(1) + "%"}
-                </strong>
-                <small>{clvReport.recent20.count} com CLV</small>
-              </div>
-            </div>
+          )}
 
-            {clvReport.byGrade.length > 0 && (
-              <div className="mt-lg">
-                <h4 className="subhead-sm">Por grau tipster</h4>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Grau</th>
-                        <th className="num-col">N</th>
-                        <th className="num-col">CLV médio</th>
-                        <th className="num-col">% +CLV</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {clvReport.byGrade.map((row) => (
-                        <tr key={row.label}>
-                          <td><strong>{row.label}</strong></td>
-                          <td className="mono-num num-col">{row.count}</td>
-                          <td className={`mono-num num-col ${(row.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}`}>
-                            {row.averageClv === null ? "—" : (row.averageClv * 100).toFixed(1) + "%"}
-                          </td>
-                          <td className="mono-num num-col">
-                            {row.positiveRate === null ? "—" : (row.positiveRate * 100).toFixed(0) + "%"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+          {sectionTab === "clv" && (
+            <div className="stack-lg">
+              <div className="kpi-grid">
+                <div className="kpi-card">
+                  <div className="kpi-head"><span>Holdout 30d</span><ChartNoAxesCombined size={17} /></div>
+                  <strong className={(backtest.holdout.roi ?? 0) >= 0 ? "text-positive" : "text-danger"}>
+                    {backtest.holdout.roi === null ? "—" : (backtest.holdout.roi * 100).toFixed(1) + "%"}
+                  </strong>
+                  <small className="mono-num">
+                    {backtest.holdout.n} liquidadas · {backtest.holdout.won}V {backtest.holdout.lost}D
+                  </small>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-head"><span>Drawdown máximo</span><Activity size={17} /></div>
+                  <strong className="text-danger">{money(metrics.maxDrawdown)}</strong>
+                  <small>
+                    {metrics.sampleSufficient
+                      ? `${metrics.won + metrics.lost} liquidadas válidas · amostra mínima atingida`
+                      : `${metrics.won + metrics.lost}/30 liquidadas válidas · amostra ainda curta`}
+                  </small>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-head"><span>Taxa +CLV</span><Clock3 size={17} /></div>
+                  <strong>{positiveClv}</strong>
+                  <small>Apostas com preço melhor que o fecho</small>
+                </div>
+                <div className="kpi-card">
+                  <div className="kpi-head"><span>Últimas 20 (CLV)</span><TrendingUp size={17} /></div>
+                  <strong>
+                    {clvReport.recent20.averageClv === null
+                      ? "—"
+                      : (clvReport.recent20.averageClv * 100).toFixed(1) + "%"}
+                  </strong>
+                  <small>{clvReport.recent20.count} com CLV</small>
                 </div>
               </div>
-            )}
 
-            {clvReport.byMarket.length > 0 && (
-              <div className="mt-lg">
-                <h4 className="subhead-sm">Por mercado</h4>
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Mercado</th>
-                        <th className="num-col">N</th>
-                        <th className="num-col">CLV médio</th>
-                        <th className="num-col">% +CLV</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {clvReport.byMarket.slice(0, 8).map((row) => (
-                        <tr key={row.label}>
-                          <td><strong>{row.label}</strong></td>
-                          <td className="mono-num num-col">{row.count}</td>
-                          <td className={`mono-num num-col ${(row.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}`}>
-                            {row.averageClv === null ? "—" : (row.averageClv * 100).toFixed(1) + "%"}
-                          </td>
-                          <td className="mono-num num-col">
-                            {row.positiveRate === null ? "—" : (row.positiveRate * 100).toFixed(0) + "%"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              {clvReport.totalWithClv > 0 && (
+                <div className="two-col-grid">
+                  {clvReport.byGrade.length > 0 && (
+                    <div className="stack-sm">
+                      <h4 className="subhead-sm">CLV por grau tipster</h4>
+                      <div className="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Grau</th>
+                              <th className="num-col">N</th>
+                              <th className="num-col">CLV médio</th>
+                              <th className="num-col">% +CLV</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {clvReport.byGrade.map((row) => (
+                              <tr key={row.label}>
+                                <td><strong>{row.label}</strong></td>
+                                <td className="mono-num num-col">{row.count}</td>
+                                <td className={`mono-num num-col ${(row.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}`}>
+                                  {row.averageClv === null ? "—" : (row.averageClv * 100).toFixed(1) + "%"}
+                                </td>
+                                <td className="mono-num num-col">
+                                  {row.positiveRate === null ? "—" : (row.positiveRate * 100).toFixed(0) + "%"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {clvReport.byMarket.length > 0 && (
+                    <div className="stack-sm">
+                      <h4 className="subhead-sm">CLV por mercado</h4>
+                      <div className="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Mercado</th>
+                              <th className="num-col">N</th>
+                              <th className="num-col">CLV médio</th>
+                              <th className="num-col">% +CLV</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {clvReport.byMarket.slice(0, 8).map((row) => (
+                              <tr key={row.label}>
+                                <td><strong>{row.label}</strong></td>
+                                <td className="mono-num num-col">{row.count}</td>
+                                <td className={`mono-num num-col ${(row.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}`}>
+                                  {row.averageClv === null ? "—" : (row.averageClv * 100).toFixed(1) + "%"}
+                                </td>
+                                <td className="mono-num num-col">
+                                  {row.positiveRate === null ? "—" : (row.positiveRate * 100).toFixed(0) + "%"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
-          </div>
-        )}
+              )}
 
-        {equityCurve.length >= 2 && (
-          <div className="chart-box">
-            <div className="subpanel-head"><div><h3>Evolução acumulada (€)</h3></div></div>
-            <div className="chart-area-wrap-sm">
-              <ResponsiveContainer width="100%" height={200} minWidth={0} debounce={80}>
-                <AreaChart data={equityCurve} margin={EQUITY_CHART_MARGIN}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
-                  <XAxis dataKey="index" height={30} stroke="#96a899" fontSize={12} />
-                  <YAxis width={54} stroke="#96a899" fontSize={12} unit=" €" />
-                  <Tooltip contentStyle={EQUITY_TOOLTIP_STYLE} formatter={formatEquityTooltip} />
-                  <Area type="monotone" dataKey="acumulado" stroke="#9cd673" fill="rgba(156, 214, 115, 0.16)" strokeWidth={2} />
-                </AreaChart>
-              </ResponsiveContainer>
+              <AICopilotCard
+                task="performance_calibration"
+                cacheKey={`perf:${metrics.total}:${metrics.won}:${metrics.lost}:${clvReport.totalWithClv}`}
+                title="Diagnóstico IA de Desempenho & CLV"
+                subtitle="Avalia ROI, capacidade de bater o fecho (CLV), drawdown e gestão de banca."
+                ctaLabel="Diagnosticar Desempenho"
+                buildContext={() =>
+                  buildPerformanceAiContext({
+                    scope: "betting_performance",
+                    betMetrics: metrics,
+                    clvReport,
+                    exposure:
+                      typeof window !== "undefined"
+                        ? getExposureStatus(window.localStorage, TIPSTER_STRICT)
+                        : null,
+                  })
+                }
+              />
             </div>
-          </div>
-        )}
+          )}
 
-        <div className="form-card">
-          <div className="subpanel-head"><div><h3>Adicionar aposta realizada</h3></div></div>
-          <form className="bet-entry-form" onSubmit={submit}>
-            <label>Encontro<input required maxLength={160} value={match} onChange={(e) => setMatch(e.target.value)} placeholder="Ex.: Benfica vs Porto" /></label>
-            <label>Competição<input required maxLength={160} value={league} onChange={(e) => setLeague(e.target.value)} /></label>
-            <label>Mercado<input required maxLength={160} value={market} onChange={(e) => setMarket(e.target.value)} /></label>
-            <label>Seleção<input required maxLength={160} value={selection} onChange={(e) => setSelection(e.target.value)} /></label>
-            <label>Probabilidade (%)<input required type="number" min="0.1" max="100" step="0.1" value={probability} onChange={(e) => setProbability(e.target.value)} /></label>
-            <label>Odd decimal<input required type="number" min="1.01" max="1000" step="0.01" value={odds} onChange={(e) => setOdds(e.target.value)} /></label>
-            <label>Stake (€)<input required type="number" min="0.01" max="100000" step="0.01" value={stake} onChange={(e) => setStake(e.target.value)} /></label>
-            <label>Data/hora<input required type="datetime-local" value={kickoff} onChange={(e) => setKickoff(e.target.value)} /></label>
-            <button className="primary-btn" type="submit"><Plus size={15} /> Guardar aposta</button>
-          </form>
-          {error && <div className="notice-box error" role="alert">{error}</div>}
-          {message && <div className="notice-box success" role="status">{message}</div>}
-        </div>
+          {sectionTab === "summary" && equityCurve.length >= 2 && (
+            <div className="chart-box">
+              <div className="subpanel-head"><div><h3>Evolução acumulada (€)</h3></div></div>
+              <div className="chart-area-wrap-sm">
+                <ResponsiveContainer width="100%" height={220} minWidth={0} debounce={80}>
+                  <AreaChart data={equityCurve} margin={EQUITY_CHART_MARGIN}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
+                    <XAxis dataKey="index" height={30} stroke="#96a899" fontSize={12} />
+                    <YAxis width={54} stroke="#96a899" fontSize={12} unit=" €" />
+                    <Tooltip contentStyle={EQUITY_TOOLTIP_STYLE} formatter={formatEquityTooltip} />
+                    <Area type="monotone" dataKey="acumulado" stroke="#9cd673" fill="rgba(156, 214, 115, 0.16)" strokeWidth={2} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+          )}
 
-        <div>
+          {sectionTab === "summary" && (
+            <details className="essential-disclosure">
+              <summary>
+                <span className="essential-disclosure-meta">
+                  <span>Adicionar aposta manualmente</span>
+                  <small>Regista entradas feitas fora do scanner com odd e stake</small>
+                </span>
+              </summary>
+              <div className="essential-disclosure-body">
+                <form className="bet-entry-form" onSubmit={submit}>
+                  <label>Encontro<input required maxLength={160} value={match} onChange={(e) => setMatch(e.target.value)} placeholder="Ex.: Benfica vs Porto" /></label>
+                  <label>Competição<input required maxLength={160} value={league} onChange={(e) => setLeague(e.target.value)} /></label>
+                  <label>Mercado<input required maxLength={160} value={market} onChange={(e) => setMarket(e.target.value)} /></label>
+                  <label>Seleção<input required maxLength={160} value={selection} onChange={(e) => setSelection(e.target.value)} /></label>
+                  <label>Probabilidade (%)<input required type="number" min="0.1" max="100" step="0.1" value={probability} onChange={(e) => setProbability(e.target.value)} /></label>
+                  <label>Odd decimal<input required type="number" min="1.01" max="1000" step="0.01" value={odds} onChange={(e) => setOdds(e.target.value)} /></label>
+                  <label>Stake (€)<input required type="number" min="0.01" max="100000" step="0.01" value={stake} onChange={(e) => setStake(e.target.value)} /></label>
+                  <label>Data/hora<input required type="datetime-local" value={kickoff} onChange={(e) => setKickoff(e.target.value)} /></label>
+                  <button className="primary-btn" type="submit"><Plus size={15} /> Guardar aposta</button>
+                </form>
+                {error && <div className="notice-box error" role="alert">{error}</div>}
+                {message && <div className="notice-box success" role="status">{message}</div>}
+              </div>
+            </details>
+          )}
+
+          {sectionTab === "summary" && (
+            <div>
           <div className="subpanel-head">
             <div><h3>Histórico</h3></div>
             <div className="toolbar-actions">
@@ -637,8 +683,10 @@ export default function BetPerformance() {
               </table>
             </div>
           )}
-        </div>
-      </section>
+          </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

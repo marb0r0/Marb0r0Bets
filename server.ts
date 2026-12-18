@@ -11,6 +11,8 @@ import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigur
 import { applyBankrollPlacement, BankrollPlacementError, preserveCommittedBankroll } from "./server/bankroll-placement.ts";
 import { applyBankrollSettlement, BankrollSettlementError } from "./server/bankroll-settlement.ts";
 import { fetchEspnJsonWithServerCache, isServerEspnRateLimited, isValidDateYyyymmdd, isValidSlug, registerEspnProxyRoutes } from "./server/espn-proxy.ts";
+import { applySecurityHeaders } from "./server/http-utils.ts";
+import { mergeById } from "./server/workspace.ts";
 import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
 import {
   BETCLIC_PT_SLOTS,
@@ -267,43 +269,6 @@ let workspaceState: WorkspaceState = {
   ...readJsonFile<Partial<WorkspaceState>>("state-store.json", {}),
 };
 
-function mergeById(
-  current: Array<Record<string, unknown>>,
-  incoming: unknown,
-  keyField = "id",
-  limit = 5000
-): Array<Record<string, unknown>> {
-  if (!Array.isArray(incoming)) return current;
-  const map = new Map<string, Record<string, unknown>>();
-  for (const item of current) {
-    const k = item?.[keyField];
-    if (typeof k === "string" && k) map.set(k, item);
-  }
-  for (const item of incoming) {
-    if (!item || typeof item !== "object") continue;
-    const rec = item as Record<string, unknown>;
-    const k = rec[keyField];
-    if (typeof k === "string" && k) {
-      const prev = map.get(k);
-      // Prefer settled/newer records over pending ones
-      if (!prev) {
-        map.set(k, rec);
-      } else {
-        const prevSettled =
-          (prev.status && prev.status !== "pending" && prev.status !== "open") ||
-          (prev.outcome && prev.outcome !== "pending") ||
-          Boolean(prev.result);
-        const nextSettled =
-          (rec.status && rec.status !== "pending" && rec.status !== "open") ||
-          (rec.outcome && rec.outcome !== "pending") ||
-          Boolean(rec.result);
-        map.set(k, nextSettled || !prevSettled ? { ...prev, ...rec } : { ...rec, ...prev });
-      }
-    }
-  }
-  return Array.from(map.values()).slice(-limit);
-}
-
 /* ── Server-Side Closing Line Collector (/api/closing-lines) ────────────── */
 
 type TrackedOddsEntry = {
@@ -420,8 +385,10 @@ async function pollClosingLinesOnce() {
 
 async function startServer() {
   const app = express();
+  app.disable("x-powered-by");
   app.set("trust proxy", true);
   app.use((req: Request, res: Response, next: NextFunction) => {
+    applySecurityHeaders(res, { includeCsp: process.env.NODE_ENV === "production" });
     if (
       req.path === "/" ||
       req.path === "/index.html" ||

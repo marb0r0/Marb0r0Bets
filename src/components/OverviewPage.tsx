@@ -487,9 +487,9 @@ export default function OverviewPage({
               month: "long",
             })}
           </div>
-          <h2>Decisões auditáveis com margem matemática verificada.</h2>
+          <h2>Sinais verificados com valor matemático real.</h2>
           <p>
-            Cruza Dixon–Coles histórico, consenso sem margem e {RUNTIME_PREGAME_COUNT} agentes em tempo real para isolar +EV, alta confluência e oportunidades ao vivo.
+            Cruza Dixon–Coles, consenso sem margem e {RUNTIME_PREGAME_COUNT} agentes em tempo real para isolar apenas o essencial.
           </p>
           <div className="hero-actions">
             <button
@@ -502,20 +502,9 @@ export default function OverviewPage({
             <button
               type="button"
               className="secondary-btn"
-              onClick={onBootstrapHistory}
-              disabled={historyBootstrapping || historyDetailSyncing || !matches.length}
+              onClick={() => setPage("Scanner e simulador")}
             >
-              <Database size={15} className={historyBootstrapping ? "spin" : ""} />
-              {historyBootstrapping ? "A sincronizar…" : "Sincronizar ligas"}
-            </button>
-            <button
-              type="button"
-              className="secondary-btn"
-              onClick={onSyncHistoricalStats}
-              disabled={historyDetailSyncing || historyBootstrapping || !matches.length}
-            >
-              <Database size={15} className={historyDetailSyncing ? "spin" : ""} />
-              {historyDetailSyncing ? "A sincronizar stats…" : "Cantos, remates e cartões"}
+              <Target size={15} /> Abrir Scanner
             </button>
             <button
               type="button"
@@ -525,9 +514,34 @@ export default function OverviewPage({
               title="Atualizar feed ESPN"
             >
               <RefreshCw size={14} className={refreshing ? "spin" : ""} />
-              {refreshing ? "A atualizar…" : `Atualizado ${lastUpdate}`}
+              {refreshing ? "A atualizar…" : lastUpdate}
             </button>
           </div>
+          <details className="hero-data-tools">
+            <summary>
+              <Database size={13} /> Ferramentas de sincronização de dados
+            </summary>
+            <div className="hero-data-tools-row">
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={onBootstrapHistory}
+                disabled={historyBootstrapping || historyDetailSyncing || !matches.length}
+              >
+                <Database size={14} className={historyBootstrapping ? "spin" : ""} />
+                {historyBootstrapping ? "A sincronizar…" : "Sincronizar ligas"}
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={onSyncHistoricalStats}
+                disabled={historyDetailSyncing || historyBootstrapping || !matches.length}
+              >
+                <Database size={14} className={historyDetailSyncing ? "spin" : ""} />
+                {historyDetailSyncing ? "A sincronizar stats…" : "Cantos, remates e cartões"}
+              </button>
+            </div>
+          </details>
           {historyDetailStatus && (
             <p className="muted-label mt-md" role="status">
               {historyDetailStatus}
@@ -700,10 +714,10 @@ export default function OverviewPage({
       <section className="panel">
         <div className="panel-head">
           <div>
-            <span className="eyebrow">Mesa Central de Decisão · {RUNTIME_PREGAME_COUNT} Agentes</span>
-            <h3>Sinais Ativos, Consenso e Oportunidades do Dia</h3>
+            <span className="eyebrow">Mesa de decisão · {RUNTIME_PREGAME_COUNT} agentes</span>
+            <h3>Oportunidades do dia</h3>
             <p>
-              Alterna entre veredictos +EV, estudo ao vivo em tempo real, consenso superior a 75%, radar multi-mercado e seleções Core de alta precisão.
+              Apenas os sinais filtrados por valor, consenso e precisão.
             </p>
           </div>
           <div className="toolbar-actions">
@@ -1482,7 +1496,7 @@ export default function OverviewPage({
               <div className="empty-box">Não há jogos disponíveis para a data selecionada.</div>
             ) : (
               <div className="match-list">
-                {featuredMatches.map((m) => (
+                {featuredMatches.slice(0, 4).map((m) => (
                   <MatchCard
                     key={m.id}
                     match={m}
@@ -1500,7 +1514,9 @@ export default function OverviewPage({
               </div>
             )}
           </section>
+        </div>
 
+        <div className="stack-md">
           <section className="panel">
             <div className="panel-head">
               <div>
@@ -1595,9 +1611,7 @@ export default function OverviewPage({
               </div>
             )}
           </section>
-        </div>
 
-        <div className="stack-md">
           <section className="daily-teaser-bar">
             <div className="daily-teaser-info">
               <BrainCircuit size={18} className="text-positive" />
@@ -1629,7 +1643,20 @@ export default function OverviewPage({
               Relatório <ArrowRight size={14} />
             </button>
           </section>
+        </div>
+      </div>
 
+      {/* 5. Secondary modules tucked away so the home briefing stays calm & essential */}
+      <details className="essential-disclosure">
+        <summary>
+          <span className="essential-disclosure-meta">
+            <span>Briefing IA, melhor slot e arquitetura do modelo</span>
+            <small>
+              Síntese executiva, consenso de slots Betclic e transparência estatística
+            </small>
+          </span>
+        </summary>
+        <div className="essential-disclosure-body">
           <AICopilotCard
             task="daily_briefing"
             cacheKey={`daily:${board?.generatedAt ?? ""}:${matches.length}:${liveCount}:${highAccuracyScan.picks.length}:${consensus75Verdicts.length}`}
@@ -1666,92 +1693,94 @@ export default function OverviewPage({
             }
           />
 
-          <section className="panel">
-            <div className="panel-head">
-              <div>
-                <span className="eyebrow">Consenso Slots · Betclic Portugal</span>
-                <h3>Melhor Slot Agora ({slotCouncil.totalAgents} Agentes)</h3>
-              </div>
-              <button type="button" className="link-btn" onClick={() => setPage("Slots Betclic")}>
-                Abrir painel <Sparkles size={15} />
-              </button>
-            </div>
-            {slotCouncil.topPick && (
-              <div className="overview-slots-top">
-                <div className="overview-slots-row">
-                  <div>
-                    <strong>{slotCouncil.topPick.slot.name}</strong>
-                    <div className="muted-label">
-                      {slotCouncil.topPick.slot.provider} · Vol.{" "}
-                      {slotCouncil.topPick.slot.volatility} · RTP{" "}
-                      {slotCouncil.topPick.effectiveRtp.toFixed(2).replace(".", ",")}%
-                    </div>
-                  </div>
-                  <strong className="mono-num text-positive">
-                    {slotCouncil.topPick.consensusScore.toFixed(1)}/100
-                  </strong>
+          <div className="two-col-grid">
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <span className="eyebrow">Consenso Slots · Betclic Portugal</span>
+                  <h3>Melhor Slot Agora ({slotCouncil.totalAgents} Agentes)</h3>
                 </div>
-                <p className="muted-label mono-num">
-                  {slotCouncil.activeVotingAgents}/{slotCouncil.totalAgents} agentes ativos · Certeza{" "}
-                  {slotCouncil.certaintyIndexPct}% ({slotCouncil.topPick.voteCount} votos #1) ·{" "}
-                  {formatSlotProbabilityPct(
-                    slotCouncil.topPick.metrics.perSpinProbability,
-                    2
-                  )}/sp ·{" "}
-                  {formatSlotProbabilityPct(
-                    slotCouncil.topPick.metrics.budgetBonusWithBaseProbability,
-                    1
-                  )}{" "}
-                  em €20
-                </p>
-                {slotTopForecast && (
+                <button type="button" className="link-btn" onClick={() => setPage("Slots Betclic")}>
+                  Abrir painel <Sparkles size={15} />
+                </button>
+              </div>
+              {slotCouncil.topPick && (
+                <div className="overview-slots-top">
+                  <div className="overview-slots-row">
+                    <div>
+                      <strong>{slotCouncil.topPick.slot.name}</strong>
+                      <div className="muted-label">
+                        {slotCouncil.topPick.slot.provider} · Vol.{" "}
+                        {slotCouncil.topPick.slot.volatility} · RTP{" "}
+                        {slotCouncil.topPick.effectiveRtp.toFixed(2).replace(".", ",")}%
+                      </div>
+                    </div>
+                    <strong className="mono-num text-positive">
+                      {slotCouncil.topPick.consensusScore.toFixed(1)}/100
+                    </strong>
+                  </div>
                   <p className="muted-label mono-num">
-                    Hora provável: {slotTopForecast.eta.bestWindowClockLabel} (méd.{" "}
-                    {slotTopForecast.eta.meanEtaClock}) ·{" "}
-                    {slotTopForecast.cycle.statusLabel} ·{" "}
-                    {slotTopForecast.quantity.expectedBonusesInBudget
-                      .toFixed(1)
-                      .replace(".", ",")}{" "}
-                    bónus prev. (fx {slotTopForecast.quantity.likelyBonusesRangeLabel})
+                    {slotCouncil.activeVotingAgents}/{slotCouncil.totalAgents} agentes ativos · Certeza{" "}
+                    {slotCouncil.certaintyIndexPct}% ({slotCouncil.topPick.voteCount} votos #1) ·{" "}
+                    {formatSlotProbabilityPct(
+                      slotCouncil.topPick.metrics.perSpinProbability,
+                      2
+                    )}/sp ·{" "}
+                    {formatSlotProbabilityPct(
+                      slotCouncil.topPick.metrics.budgetBonusWithBaseProbability,
+                      1
+                    )}{" "}
+                    em €20
                   </p>
-                )}
+                  {slotTopForecast && (
+                    <p className="muted-label mono-num">
+                      Hora provável: {slotTopForecast.eta.bestWindowClockLabel} (méd.{" "}
+                      {slotTopForecast.eta.meanEtaClock}) ·{" "}
+                      {slotTopForecast.cycle.statusLabel} ·{" "}
+                      {slotTopForecast.quantity.expectedBonusesInBudget
+                        .toFixed(1)
+                        .replace(".", ",")}{" "}
+                      bónus prev. (fx {slotTopForecast.quantity.likelyBonusesRangeLabel})
+                    </p>
+                  )}
+                </div>
+              )}
+            </section>
+
+            <section className="panel">
+              <div className="panel-head">
+                <div>
+                  <span className="eyebrow">Transparência Estatística</span>
+                  <h3>Arquitetura do Modelo</h3>
+                </div>
+                <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
+                  Ver auditoria <BrainCircuit size={15} />
+                </button>
               </div>
-            )}
-          </section>
 
-          <section className="panel">
-            <div className="panel-head">
-              <div>
-                <span className="eyebrow">Transparência Estatística</span>
-                <h3>Arquitetura do Modelo</h3>
+              <ol className="step-list">
+                <li>
+                  <strong>Ingestão contínua de histórico real</strong>
+                  <p>Resultados terminados dos últimos 28 dias das ligas ativas alimentam a base sem fugas temporais.</p>
+                </li>
+                <li>
+                  <strong>Dixon–Coles com correlação empírica &amp; Elo</strong>
+                  <p>Estima força ofensiva/defensiva casa e fora ajustada ao adversário e tempo desde último jogo.</p>
+                </li>
+                <li>
+                  <strong>Separação rigorosa: +EV vs Consenso</strong>
+                  <p>O scanner +EV usa probabilidades calibradas independentes; o consenso agrega mercado justo Shin sem margem.</p>
+                </li>
+              </ol>
+
+              <div className="notice-box mt-md">
+                <ShieldCheck size={16} />
+                <span>Todas as previsões, odds de fecho e liquidações ficam auditáveis localmente e no servidor.</span>
               </div>
-              <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
-                Ver auditoria <BrainCircuit size={15} />
-              </button>
-            </div>
-
-            <ol className="step-list">
-              <li>
-                <strong>Ingestão contínua de histórico real</strong>
-                <p>Resultados terminados dos últimos 28 dias das ligas ativas alimentam a base sem fugas temporais.</p>
-              </li>
-              <li>
-                <strong>Dixon–Coles com correlação empírica &amp; Elo</strong>
-                <p>Estima força ofensiva/defensiva casa e fora ajustada ao adversário e tempo desde último jogo.</p>
-              </li>
-              <li>
-                <strong>Separação rigorosa: +EV vs Consenso</strong>
-                <p>O scanner +EV usa probabilidades calibradas independentes; o consenso agrega mercado justo Shin sem margem.</p>
-              </li>
-            </ol>
-
-            <div className="notice-box mt-md">
-              <ShieldCheck size={16} />
-              <span>Todas as previsões, odds de fecho e liquidações ficam auditáveis localmente e no servidor.</span>
-            </div>
-          </section>
+            </section>
+          </div>
         </div>
-      </div>
+      </details>
 
       {board && board.failedLeagues.length > 0 && (
         <div className="notice-box">

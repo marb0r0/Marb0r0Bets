@@ -108,12 +108,17 @@ Seguir `docs/MULTISPORT_VALIDATION.md`:
 - [x] Closing capture para tips abertas (`ensureClosingForOpenTips`)
 - [x] Portfolio limits (liga / hora / correlação)
 - [x] Equity curve + max drawdown (lib pura)
-- [ ] Ligar `evaluatePortfolioRisk` ao `placeTipStake` na UI
-- [ ] Chamar `runClosingCaptureTick` no loop do scanner
+- [x] Ligar `evaluatePortfolioRisk` ao `placeTipStake` na UI (`DecisionScanner.tsx`)
+- [x] Chamar `runScannerClosingTick` (`scanner-side-effects.ts`) no fluxo do scanner
 
-### Sprint 5 — Arquitetura UI
+### Sprint 5 — Segurança, Deploy, Performance e Testes
+- [x] Consolidar 12 rotas Vercel num único entrypoint (`api/router.ts`) com handlers tipados em `server/handlers/` (0 `@ts-nocheck`)
+- [x] Headers HTTP de segurança + CSP (`vercel.json` + `server.ts`), rate limiting em rotas críticas, SHA-256 timing-safe auth, DDL cacheada e batch `UNNEST` em `closing-lines`
+- [x] ETag/`304 Not Modified` + `BroadcastChannel` para sync eficiente entre dispositivos/separadores
+- [x] Logo WebP otimizado (370 kB → 4,3 kB), precache PWA leve e code-splitting de vendors
+- [x] PRNG determinístico (`prng.ts`), intervalos bootstrap/CLV z-test/Sharpe/Sortino/ECE (`stats-confidence.ts`) e testes de API/handlers
 - [ ] Extrair App.tsx → rotas/hooks
-- [ ] Lazy panels
+- [ ] Lazy panels restantes e testes E2E Playwright
 
 ### Sprint 6+ — Multi-desporto
 - [ ] Ténis primeiro (Elo superfície)

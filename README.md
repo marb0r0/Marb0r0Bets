@@ -44,7 +44,7 @@ npm run build
 npm run preview
 ```
 
-As rotas `/api/multi-sport`, `/api/multi-sport-live` e `/api/cs2` são funções serverless da Vercel e protegem as chaves dos fornecedores no servidor.
+As rotas `/api/*` e `/health` são encaminhadas na Vercel por um único ponto de entrada serverless (`api/router.ts`), que despacha para os handlers tipados em `server/handlers/` e protege todas as chaves no servidor (mantendo o deploy bem abaixo do limite de 12 funções do plano Hobby). O repositório usa `bun.lock` (compatível com Vercel e CI via Bun).
 
 
 ## Segurança e persistência do espaço privado
@@ -54,11 +54,12 @@ A aplicação protege a área de trabalho e as APIs de histórico com uma sessã
 1. Cria uma base de dados PostgreSQL gratuita em [Neon](https://neon.tech/) e copia a connection string.
 2. Em **Vercel → Project → Settings → Environment Variables**, define:
    - `DATABASE_URL` — connection string do Neon.
-   - `APP_ACCESS_PASSWORD` — palavra-passe forte e exclusiva para entrar na app (idealmente gerada por um gestor de palavras-passe).
+   - `APP_ACCESS_PASSWORD` — palavra-passe forte e exclusiva para entrar na app (mínimo 16 caracteres, gerada por um gestor de palavras-passe).
    - `APP_SESSION_SECRET` — segredo aleatório com pelo menos 32 bytes, diferente da palavra-passe.
-3. Define as três variáveis em Production e Preview e volta a publicar a aplicação.
+   - `GEMINI_API_KEY` — chave opcional da API Gemini para o Copiloto IA (sempre no servidor).
+3. Define as variáveis em Production e Preview e volta a publicar a aplicação.
 
-As tabelas `marborobets_workspace` e `marborobets_closing_lines` são criadas automaticamente na primeira utilização. Esta implementação usa um único espaço privado (uma palavra-passe partilhada), não contas separadas nem isolamento multiutilizador. A palavra-passe e o segredo ficam apenas no servidor; a sessão usa cookie HttpOnly, Secure em produção e SameSite=Strict. As operações de escrita também verificam a origem do pedido.
+As tabelas `marborobets_workspace`, `marborobets_closing_lines` e `marborobets_login_attempts` são criadas automaticamente na primeira utilização. Esta implementação usa um único espaço privado (uma palavra-passe partilhada), não contas separadas nem isolamento multiutilizador. A palavra-passe e o segredo ficam apenas no servidor; a sessão usa cookie `HttpOnly`, `Secure` em produção e `SameSite=Lax`. As operações de escrita também verificam a origem do pedido (`Origin`/`Host`) e aplicam rate limiting.
 
 Sem estas variáveis, as APIs privadas falham de forma fechada e a aplicação apresenta a mensagem de configuração em falta. Não coloques credenciais em variáveis `VITE_*`, no frontend ou em commits. Em execução local, copia estas variáveis para `.env` (não o publiques); o servidor local mantém o armazenamento em `.data`.
 

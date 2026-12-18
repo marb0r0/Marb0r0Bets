@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import { registerSW } from "virtual:pwa-register";
 import App from "./App";
+import AppErrorBoundary from "./components/AppErrorBoundary";
 import "./styles.css";
 import "./styles-tipster.css";
 
@@ -32,6 +33,30 @@ async function clearServiceWorkersAndReload(): Promise<void> {
     // Ignore cleanup failures
   }
   window.location.reload();
+}
+
+function renderFatalFallback(container: HTMLElement, message: string): void {
+  container.textContent = "";
+  const wrap = document.createElement("div");
+  wrap.className = "access-gate";
+  const card = document.createElement("div");
+  card.className = "access-card";
+  const heading = document.createElement("h1");
+  heading.textContent = "Erro ao abrir a aplicação";
+  const body = document.createElement("p");
+  body.className = "access-muted";
+  body.textContent = message;
+  const actions = document.createElement("div");
+  actions.className = "access-form";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "primary-btn";
+  button.textContent = "Recarregar";
+  button.addEventListener("click", () => window.location.reload());
+  actions.appendChild(button);
+  card.append(heading, body, actions);
+  wrap.appendChild(card);
+  container.appendChild(wrap);
 }
 
 // Recover any iPhone/browser stuck on an older dev/precache Service Worker holding stale HTML
@@ -67,75 +92,18 @@ if (typeof window !== "undefined" && "serviceWorker" in navigator) {
   }
 }
 
-type BoundaryState = {
-  hasError: boolean;
-  message: string;
-};
-
-class AppErrorBoundary extends React.Component<
-  { children: React.ReactNode },
-  BoundaryState
-> {
-  constructor(props: { children: React.ReactNode }) {
-    super(props);
-    this.state = { hasError: false, message: "" };
-  }
-
-  static getDerivedStateFromError(error: unknown): BoundaryState {
-    const message =
-      error instanceof Error
-        ? error.message
-        : typeof error === "string"
-          ? error
-          : "Erro inesperado ao iniciar a aplicação.";
-    return { hasError: true, message };
-  }
-
-  override componentDidCatch(error: unknown): void {
-    console.error("Marb0r0Bets boot/render error:", error);
-  }
-
-  override render() {
-    if (this.state.hasError) {
-      return (
-        <main className="access-gate">
-          <section className="access-card">
-            <h1>Não foi possível abrir a página</h1>
-            <p className="access-muted">
-              Ocorreu um erro local neste dispositivo ({this.state.message || "erro de arranque"}).
-            </p>
-            <div className="access-form">
-              <button
-                type="button"
-                className="primary-btn"
-                onClick={() => void clearServiceWorkersAndReload()}
-              >
-                Limpar cache e recarregar
-              </button>
-            </div>
-          </section>
-        </main>
-      );
-    }
-    return this.props.children;
-  }
-}
-
 const rootElement = document.getElementById("root");
 if (rootElement) {
   try {
     ReactDOM.createRoot(rootElement).render(
       <React.StrictMode>
-        <AppErrorBoundary>
+        <AppErrorBoundary fullscreen onResetApp={() => void clearServiceWorkersAndReload()}>
           <App />
         </AppErrorBoundary>
       </React.StrictMode>
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Falha ao montar interface.";
-    rootElement.innerHTML =
-      '<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:#0a100d;color:#eef4ed;font-family:system-ui,sans-serif;"><div style="max-width:420px;padding:24px;border:1px solid rgba(154,194,146,0.34);border-radius:16px;background:#111914;"><h1 style="margin:0 0 10px;font-size:20px;">Erro ao abrir a aplicação</h1><p style="margin:0 0 16px;color:#9eb0a0;font-size:14px;">' +
-      msg.replace(/[<>&"]/g, "") +
-      '</p><button onclick="location.reload()" style="padding:10px 16px;border:0;border-radius:8px;background:#b8e994;color:#122014;font-weight:700;">Recarregar</button></div></div>';
+    renderFatalFallback(rootElement, msg);
   }
 }

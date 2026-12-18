@@ -1,15 +1,17 @@
-// @ts-nocheck
 import { dispatchEspnProxy } from "../espn-proxy.ts";
+import {
+  applySecurityHeaders,
+  sendMethodNotAllowed,
+  type ApiRequest,
+  type ApiResponse,
+} from "../http-utils.ts";
 
-export default async function handler(req, res) {
-  if (req.method !== "GET") {
-    res.setHeader("Allow", "GET");
-    res.setHeader("Cache-Control", "no-store");
-    return res.status(405).json({ error: "method_not_allowed" });
-  }
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  applySecurityHeaders(res);
+  if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
 
   const urlObj = new URL(req.url || "/", "https://marb0ro-bets.vercel.app");
-  const query = Object.fromEntries(urlObj.searchParams.entries());
+  const query: Record<string, string | string[]> = Object.fromEntries(urlObj.searchParams.entries());
   if (req.query && typeof req.query === "object") {
     for (const [k, v] of Object.entries(req.query)) {
       if (v !== undefined) query[k] = v;

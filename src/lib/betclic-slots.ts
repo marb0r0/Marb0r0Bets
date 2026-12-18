@@ -2216,6 +2216,208 @@ export const BETCLIC_PT_SLOTS: SlotEntry[] = [
     dataBasis: "Amostra agregada de trackers",
     notes: "Uma das slots Amusnet mais jogadas na Betclic PT com aposta mínima acessível.",
   },
+  {
+    id: "big-bass-day-at-the-races",
+    name: "Big Bass Day at the Races",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.07,
+    rtpRangeNote: "RTP máximo referência 96,07% (pode variar 94,07%–96,07% na Betclic)",
+    volatility: "Alta",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 14.3,
+    bonusFrequencySpins: 118,
+    bonusKind: "Free Spins",
+    bonusDescription: "Pick inicial de modificadores antes das Free Spins com multiplicadores até 50x",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.5,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Variante popular da série Big Bass com escolha tática de extras.",
+  },
+  {
+    id: "big-bass-mission-fishin",
+    name: "Big Bass Mission Fishin'",
+    provider: "Pragmatic Play",
+    rtpDefault: 96.5,
+    rtpRangeNote: "RTP máximo referência 96,50% (confirmar no ícone (i) na Betclic)",
+    volatility: "Alta",
+    maxWinMultiplier: 5000,
+    hitFrequencyPct: 13.8,
+    bonusFrequencySpins: 115,
+    bonusKind: "Bonus Pick / Free Spins",
+    bonusDescription: "Escolha entre Free Spins tradicionais ou modo Stack the Cash com respins",
+    anteBetSupported: true,
+    anteBetCostFactor: 1.5,
+    anteBetMultiplier: 2.0,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Dois modos de bónus distintos para adaptar volatilidade da sessão.",
+  },
+  {
+    id: "fire-in-the-hole-2",
+    name: "Fire in the Hole 2",
+    provider: "Nolimit City",
+    rtpDefault: 96.07,
+    rtpRangeNote: "RTP máximo referência 96,07% (versões 94,07% possíveis)",
+    volatility: "Extrema",
+    maxWinMultiplier: 65000,
+    hitFrequencyPct: 23.1,
+    bonusFrequencySpins: 215,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Lucky Wagon Spins melhorado com upgrades persistentes e xBomb",
+    anteBetSupported: true,
+    anteBetCostFactor: 2.5,
+    anteBetMultiplier: 3.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Sequela de volatilidade extrema; requer banca ampla e stop-loss estrito.",
+  },
+  {
+    id: "tombstone-no-mercy",
+    name: "Tombstone: No Mercy",
+    provider: "Nolimit City",
+    rtpDefault: 96.05,
+    rtpRangeNote: "RTP máximo referência 96,05% (confirmar versão ativa)",
+    volatility: "Extrema",
+    maxWinMultiplier: 16480,
+    hitFrequencyPct: 17.5,
+    bonusFrequencySpins: 210,
+    bonusKind: "Free Spins",
+    bonusDescription: "Justice Spins, Gunslinger Spins e Bounty Spins com Outlaw Wilds",
+    anteBetSupported: true,
+    anteBetCostFactor: 2.0,
+    anteBetMultiplier: 2.5,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Perfil de dispersão elevada com forte concentração do RTP no bónus.",
+  },
+  {
+    id: "wild-frames",
+    name: "Wild Frames",
+    provider: "Play'n GO",
+    rtpDefault: 96.5,
+    rtpRangeNote: "RTP máximo referência 96,50% (versões 94,50% possíveis)",
+    volatility: "Alta",
+    maxWinMultiplier: 7000,
+    hitFrequencyPct: 29.8,
+    bonusFrequencySpins: 165,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Grelha 7x7 com medidor de cargas e molduras multiplicadoras até 9x",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Boa reciclagem no jogo base para sessões de grelha em cascata.",
+  },
+  {
+    id: "gargantoonz",
+    name: "Gargantoonz",
+    provider: "Play'n GO",
+    rtpDefault: 96.2,
+    rtpRangeNote: "RTP máximo referência 96,20% (confirmar versão ativa)",
+    volatility: "Alta",
+    maxWinMultiplier: 7000,
+    hitFrequencyPct: 28.4,
+    bonusFrequencySpins: 172,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Cascata progressiva de experiências Gamma, Black Hole e Gargantoon 3x3",
+    anteBetSupported: false,
+    dataBasis: "Amostra agregada de trackers",
+    notes: "Evolução direta da série Reactoonz com picos em sequências de carga.",
+  },
+  {
+    id: "slayers-inc",
+    name: "Slayers Inc",
+    provider: "Hacksaw Gaming",
+    rtpDefault: 96.28,
+    rtpRangeNote: "RTP máximo referência 96,28% (perfis 94,25% e 92,33% existentes)",
+    volatility: "Alta",
+    maxWinMultiplier: 15000,
+    hitFrequencyPct: 30.1,
+    bonusFrequencySpins: 195,
+    bonusKind: "Free Spins",
+    bonusDescription: "DuelReels expansivos com multiplicadores até 500x em rondas grátis",
+    anteBetSupported: true,
+    anteBetCostFactor: 3.0,
+    anteBetMultiplier: 5.0,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Bónus muito concentrado com risco elevado em orçamentos curtos.",
+  },
+  {
+    id: "itero",
+    name: "Itero",
+    provider: "Hacksaw Gaming",
+    rtpDefault: 96.18,
+    rtpRangeNote: "RTP máximo referência 96,18% (confirmar versão na Betclic)",
+    volatility: "Alta",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 27.6,
+    bonusFrequencySpins: 185,
+    bonusKind: "Free Spins",
+    bonusDescription: "Mecânica EchoSpins que repete prémios e multiplicadores acumulados",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Rácio hit frequency equilibrado para uma slot Hacksaw de alta volatilidade.",
+  },
+  {
+    id: "temple-tumble-2",
+    name: "Temple Tumble 2 Dream Drop",
+    provider: "Relax Gaming",
+    rtpDefault: 94.8,
+    rtpRangeNote: "RTP base 94,80% (inclui contribuição de jackpot progressivo)",
+    volatility: "Alta",
+    maxWinMultiplier: 10045,
+    hitFrequencyPct: 24.5,
+    bonusFrequencySpins: 152,
+    bonusKind: "Free Spins",
+    bonusDescription: "6 Free Spins com escolha entre multiplicadores, spins extra ou combinado",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "RTP inferior devido à parcela de jackpot — atenção em sessões sem foco em jackpot.",
+  },
+  {
+    id: "retro-tapes",
+    name: "Retro Tapes",
+    provider: "Push Gaming",
+    rtpDefault: 96.47,
+    rtpRangeNote: "RTP máximo referência 96,47% (perfis 94,46% possíveis)",
+    volatility: "Extrema",
+    maxWinMultiplier: 10000,
+    hitFrequencyPct: 26.2,
+    bonusFrequencySpins: 205,
+    bonusKind: "Feature / Respin",
+    bonusDescription: "Cluster Pays com multiplicadores persistentes e Top Charts Feature",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Alta dispersão nos bónus; gestão de stake fracional essencial.",
+  },
+  {
+    id: "nitropolis-5",
+    name: "Nitropolis 5",
+    provider: "ELK Studios",
+    rtpDefault: 94.0,
+    rtpRangeNote: "RTP padrão ELK Studios 94,00% (RTP único de estúdio)",
+    volatility: "Extrema",
+    maxWinMultiplier: 50000,
+    hitFrequencyPct: 22.0,
+    bonusFrequencySpins: 228,
+    bonusKind: "Free Spins",
+    bonusDescription: "Nitro Reels expansivos com boss battle e multiplicadores de linha",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Teto máximo muito elevado, mas house edge de 6% exige disciplina estrita.",
+  },
+  {
+    id: "barber-shop-uncut",
+    name: "Barber Shop Uncut",
+    provider: "Thunderkick",
+    rtpDefault: 97.0,
+    rtpRangeNote: "RTP oficial Thunderkick 97,00% (único, elevado)",
+    volatility: "Média-Alta",
+    maxWinMultiplier: 2355,
+    hitFrequencyPct: 33.8,
+    bonusFrequencySpins: 112,
+    bonusKind: "Free Spins",
+    bonusDescription: "Sticky Respins em qualquer combinação + 10 a 30 Free Spins com 3x",
+    anteBetSupported: false,
+    dataBasis: "Matemática do fornecedor",
+    notes: "Excelente combinação de RTP elevado (97%) e boa cadência de entrada.",
+  },
 ];
 
 export function computeCumulativeBonusProbability(perSpinProbability: number, spins: number): number {
@@ -3473,5 +3675,181 @@ export function computeSlotFidelityAudit(
     empiricalSpins,
     empiricalSampleLabel,
     truthStatement,
+  };
+}
+
+export type AnteBetComparison = {
+  supported: boolean;
+  baseCostPerExpectedBonusEur: number;
+  anteCostPerExpectedBonusEur: number | null;
+  costDeltaPct: number | null;
+  bonusProbGainRatio: number | null;
+  hourlyLossDeltaEur: number;
+  verdict: "vantajosa" | "neutra" | "ineficiente" | "indisponivel";
+  summary: string;
+};
+
+/**
+ * Mathematically compares base game vs Ante Bet cost per expected bonus,
+ * frequency gain, and expected hourly loss under independent RNG.
+ */
+export function compareAnteBetEfficiency(
+  slot: SlotEntry,
+  options: { betPerSpin?: number; sessionBudget?: number; rtpOverride?: number } = {}
+): AnteBetComparison {
+  const base = computeSlotBonusMetrics(slot, { ...options, anteBetActive: false });
+  const baseCostPerBonus = +(base.effectiveSpinCost * base.effectiveMeanSpins).toFixed(2);
+  if (!slot.anteBetSupported || !slot.anteBetCostFactor || !slot.anteBetMultiplier) {
+    return {
+      supported: false,
+      baseCostPerExpectedBonusEur: baseCostPerBonus,
+      anteCostPerExpectedBonusEur: null,
+      costDeltaPct: null,
+      bonusProbGainRatio: null,
+      hourlyLossDeltaEur: 0,
+      verdict: "indisponivel",
+      summary: "Esta slot não suporta Aposta Ante.",
+    };
+  }
+  const ante = computeSlotBonusMetrics(slot, { ...options, anteBetActive: true });
+  const anteCostPerBonus = +(ante.effectiveSpinCost * ante.effectiveMeanSpins).toFixed(2);
+  const costDeltaPct = baseCostPerBonus > 0 ? +(((anteCostPerBonus - baseCostPerBonus) / baseCostPerBonus) * 100).toFixed(1) : 0;
+  const hourlyLossDeltaEur = +(ante.expectedHourlyLossEur - base.expectedHourlyLossEur).toFixed(2);
+  const verdict: AnteBetComparison["verdict"] =
+    costDeltaPct <= -10
+      ? "vantajosa"
+      : costDeltaPct <= 5
+        ? "neutra"
+        : "ineficiente";
+  return {
+    supported: true,
+    baseCostPerExpectedBonusEur: baseCostPerBonus,
+    anteCostPerExpectedBonusEur: anteCostPerBonus,
+    costDeltaPct,
+    bonusProbGainRatio: slot.anteBetMultiplier,
+    hourlyLossDeltaEur,
+    verdict,
+    summary:
+      verdict === "vantajosa"
+        ? `Ante reduz custo esperado por bónus em ${Math.abs(costDeltaPct).toFixed(1)}% (atenção: aumenta perda/h em €${hourlyLossDeltaEur.toFixed(2)}).`
+        : verdict === "neutra"
+          ? `Ante mantém custo por bónus próximo (${costDeltaPct > 0 ? "+" : ""}${costDeltaPct.toFixed(1)}%), mas sobe perda/h em €${hourlyLossDeltaEur.toFixed(2)}.`
+          : `Ante encarece cada bónus esperado em +${costDeltaPct.toFixed(1)}% — preferir jogo base.`,
+  };
+}
+
+export type BonusHuntBreakEvenResult = {
+  totalInvestedEur: number;
+  returnedSoFarEur: number;
+  remainingNeededEur: number;
+  totalRemainingStakeEur: number;
+  requiredAverageMultiplierX: number;
+  status: "lucro_garantido" | "exequivel" | "exigente" | "muito_dificil";
+  summary: string;
+};
+
+/**
+ * Computes the exact average bonus multiplier (x) required across remaining
+ * unopened bonuses to break even on a Bonus Hunt budget.
+ */
+export function computeBonusHuntBreakEven(
+  remainingBonuses: Array<{ betPerSpinEur: number }>,
+  totalInvestedEur: number,
+  returnedSoFarEur = 0
+): BonusHuntBreakEvenResult {
+  const invested = Math.max(0, Number.isFinite(totalInvestedEur) ? totalInvestedEur : 0);
+  const returned = Math.max(0, Number.isFinite(returnedSoFarEur) ? returnedSoFarEur : 0);
+  const remainingNeededEur = Math.max(0, +(invested - returned).toFixed(2));
+  const totalRemainingStakeEur = +remainingBonuses
+    .reduce((acc, b) => acc + (Number.isFinite(b.betPerSpinEur) && b.betPerSpinEur > 0 ? b.betPerSpinEur : 0), 0)
+    .toFixed(2);
+
+  if (remainingNeededEur <= 0) {
+    return {
+      totalInvestedEur: invested,
+      returnedSoFarEur: returned,
+      remainingNeededEur: 0,
+      totalRemainingStakeEur,
+      requiredAverageMultiplierX: 0,
+      status: "lucro_garantido",
+      summary: "Investimento já recuperado — todos os bónus restantes são lucro líquido.",
+    };
+  }
+  const reqX = totalRemainingStakeEur > 0 ? +(remainingNeededEur / totalRemainingStakeEur).toFixed(1) : Infinity;
+  const status: BonusHuntBreakEvenResult["status"] =
+    !Number.isFinite(reqX) || reqX > 150
+      ? "muito_dificil"
+      : reqX > 90
+        ? "exigente"
+        : "exequivel";
+
+  return {
+    totalInvestedEur: invested,
+    returnedSoFarEur: returned,
+    remainingNeededEur,
+    totalRemainingStakeEur,
+    requiredAverageMultiplierX: reqX,
+    status,
+    summary: Number.isFinite(reqX)
+      ? `Média necessária de ${reqX.toFixed(1).replace(".", ",")}x nos ${remainingBonuses.length} bónus por abrir para break-even.`
+      : "Sem bónus restantes suficientes para cobrir o défice.",
+  };
+}
+
+export type OptimalSlotSessionPlan = {
+  slotId: string;
+  slotName: string;
+  sessionBudgetEur: number;
+  recommendedBetPerSpinEur: number;
+  expectedSpins: number;
+  expectedLossPerHourEur: number;
+  stopLossEur: number;
+  takeProfitEur: number;
+  probBonusBeforeBustPct: number;
+  riskOfZeroBonusPct: number;
+  rngDisclaimer: string;
+};
+
+/**
+ * Generates a disciplined, volatility-aware slot session plan obeying
+ * strict independent RNG mathematics (zero gambler's fallacy).
+ */
+export function computeOptimalSlotSessionPlan(
+  slot: SlotEntry,
+  options: { sessionBudgetEur?: number; rtpOverride?: number; anteBetActive?: boolean } = {}
+): OptimalSlotSessionPlan {
+  const budget = Math.max(5, Number.isFinite(options.sessionBudgetEur) ? Number(options.sessionBudgetEur) : 20);
+  const risk = computeSlotSessionRiskMetrics(slot, {
+    sessionBudget: budget,
+    rtpOverride: options.rtpOverride,
+    anteBetActive: options.anteBetActive,
+    betPerSpin: 0.2,
+  });
+  const bestBet = risk.maxSafeBetPerSpinEur;
+  const finalMetrics = computeSlotBonusMetrics(slot, {
+    sessionBudget: budget,
+    betPerSpin: bestBet,
+    rtpOverride: options.rtpOverride,
+    anteBetActive: options.anteBetActive,
+  });
+  const finalRisk = computeSlotSessionRiskMetrics(slot, {
+    sessionBudget: budget,
+    betPerSpin: bestBet,
+    rtpOverride: options.rtpOverride,
+    anteBetActive: options.anteBetActive,
+  });
+
+  return {
+    slotId: slot.id,
+    slotName: slot.name,
+    sessionBudgetEur: +budget.toFixed(2),
+    recommendedBetPerSpinEur: bestBet,
+    expectedSpins: finalMetrics.budgetEffectiveSpinsWithBase,
+    expectedLossPerHourEur: +finalMetrics.expectedHourlyLossEur.toFixed(2),
+    stopLossEur: finalRisk.recommendedStopLossEur,
+    takeProfitEur: finalRisk.recommendedTakeProfitEur,
+    probBonusBeforeBustPct: +(finalRisk.probHitBonusBeforeBust * 100).toFixed(1),
+    riskOfZeroBonusPct: +(finalRisk.riskOfRuinSessionPct * 100).toFixed(1),
+    rngDisclaimer: "Cada spin é independente (RNG certificado SRIJ). O plano protege a banca, mas não altera a margem da casa.",
   };
 }

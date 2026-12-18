@@ -1,6 +1,7 @@
 import { estimateHistoricalTeamStrength, type HistoricalMatchResult } from "./team-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
+import { mulberry32 } from "./prng.ts";
 import {
   fetchSoccerSummaryRaw,
   isSharedEspnRateLimited,
@@ -79,8 +80,13 @@ export const COMPETITIONS = [
   {id:"conmebol.libertadores",name:"Copa Libertadores"},{id:"conmebol.sudamericana",name:"Copa Sudamericana"},{id:"conmebol.recopa",name:"Recopa Sul-Americana"},
   {id:"caf.nations",name:"Taça das Nações Africanas"},{id:"caf.confed",name:"CAF Confederation Cup"},{id:"afc.cup",name:"AFC Champions League Two"},{id:"afc.asian.cup",name:"Taça Asiática"},
   {id:"usa.open",name:"US Open Cup"},{id:"usa.nwsl.cup",name:"NWSL Challenge Cup"},{id:"usa.ncaa.m.1",name:"NCAA Soccer Masculino"},{id:"usa.ncaa.w.1",name:"NCAA Soccer Feminino"},
-  {id:"ksa.1",name:"Saudi Pro League"},{id:"nga.1",name:"Nigeria Premier League"},{id:"gha.1",name:"Ghana Premier League"},{id:"per.1",name:"Liga 1 Peru"},{id:"bol.1",name:"Liga Profissional Bolívia"},{id:"ven.1",name:"Primera División Venezuela"},
+  {id:"nga.1",name:"Nigeria Premier League"},{id:"gha.1",name:"Ghana Premier League"},{id:"per.1",name:"Liga 1 Peru"},{id:"bol.1",name:"Liga Profissional Bolívia"},{id:"ven.1",name:"Primera División Venezuela"},
   {id:"chn.1",name:"Chinese Super League"},{id:"tha.1",name:"Thai League 1"},{id:"mys.1",name:"Malaysia Super League"},{id:"idn.1",name:"Indonesia Super League"},{id:"sgp.1",name:"Singapore Premier League"},{id:"aus.w.1",name:"A-League Women"},
+  {id:"por.taca.liga",name:"Taça da Liga"},{id:"eng.league_cup",name:"Carabao Cup"},{id:"ger.dfb_pokal",name:"DFB-Pokal"},{id:"fra.coupe_de_france",name:"Coupe de France"},
+  {id:"sco.2",name:"Scottish Championship"},{id:"bel.2",name:"Challenger Pro League"},{id:"cze.1",name:"Czech First League"},{id:"cro.1",name:"HNL Croácia"},
+  {id:"srb.1",name:"SuperLiga Sérvia"},{id:"ukr.1",name:"Ukrainian Premier League"},{id:"rom.1",name:"SuperLiga Roménia"},{id:"hun.1",name:"NB I Hungria"},
+  {id:"svk.1",name:"Niké Liga Eslováquia"},{id:"svn.1",name:"PrvaLiga Eslovénia"},{id:"bul.1",name:"First League Bulgária"},{id:"cyp.1",name:"First Division Chipre"},
+  {id:"fin.1",name:"Veikkausliiga"},{id:"irl.1",name:"League of Ireland Premier"},{id:"isl.1",name:"Besta deild"},{id:"qat.1",name:"Qatar Stars League"},{id:"isr.1",name:"Ligat Ha'Al"},
   {id:"fifa.cwc",name:"FIFA Club World Cup"},{id:"fifa.world.u20",name:"FIFA U-20 World Cup"},{id:"fifa.world.u17",name:"FIFA U-17 World Cup"},{id:"fifa.friendly",name:"Amigáveis Internacionais"},{id:"fifa.friendly.w",name:"Amigáveis Internacionais Femininos"}
 ] as const;
 type Competition = typeof COMPETITIONS[number];
@@ -136,34 +142,170 @@ export function summarize(matrix:number[][]){
   return {home,draw,away,over25,btts};
 }
 function formPoints(form:string){let points=0,n=0;for(const c of form.toUpperCase()){if(c==="W")points+=3;else if(c==="D")points+=1;else if(c==="L")points+=0;else continue;n++;}return n?points/n:null;}
+export type ExactScoreEntry = { home: number; away: number; label: string; probability: number; fairOdds: number | null };
+export type ScoreDistributionSummary = {
+  expectedHomeGoals: number;
+  expectedAwayGoals: number;
+  expectedTotalGoals: number;
+  totalGoalsVariance: number;
+  modalScore: string;
+  modalScoreProbability: number;
+  entropyBits: number;
+};
+
+export function topExactScores(matrix: number[][], limit = 6): ExactScoreEntry[] {
+  const entries: ExactScoreEntry[] = [];
+  matrix.forEach((row, h) =>
+    row.forEach((p, a) => {
+      if (Number.isFinite(p) && p > 0) {
+        entries.push({
+          home: h,
+          away: a,
+          label: `${h}-${a}`,
+          probability: p,
+          fairOdds: p > 1e-6 ? +(1 / p).toFixed(2) : null,
+        });
+      }
+    })
+  );
+  entries.sort((x, y) => y.probability - x.probability);
+  return entries.slice(0, Math.max(1, limit));
+}
+
+export function computeScoreDistributionSummary(matrix: number[][]): ScoreDistributionSummary {
+  let eH = 0, eA = 0, eT = 0, eT2 = 0, modalP = -1, modalScore = "0-0", entropy = 0;
+  matrix.forEach((row, h) =>
+    row.forEach((p, a) => {
+      if (!Number.isFinite(p) || p <= 0) return;
+      const tot = h + a;
+      eH += h * p;
+      eA += a * p;
+      eT += tot * p;
+      eT2 += tot * tot * p;
+      entropy -= p * Math.log2(Math.max(1e-12, p));
+      if (p > modalP) {
+        modalP = p;
+        modalScore = `${h}-${a}`;
+      }
+    })
+  );
+  return {
+    expectedHomeGoals: +eH.toFixed(3),
+    expectedAwayGoals: +eA.toFixed(3),
+    expectedTotalGoals: +eT.toFixed(3),
+    totalGoalsVariance: +Math.max(0, eT2 - eT * eT).toFixed(3),
+    modalScore,
+    modalScoreProbability: Math.max(0, modalP),
+    entropyBits: +Math.max(0, entropy).toFixed(3),
+  };
+}
+
+export type LeaguePrior = { totalXg: number; homeAdvantage: number; rho: number };
+
+const DEFAULT_LEAGUE_PRIOR: LeaguePrior = { totalXg: 2.55, homeAdvantage: 1.12, rho: -0.1 };
+
+export const LEAGUE_PRIORS: Record<string, LeaguePrior> = {
+  "eng.1": { totalXg: 2.82, homeAdvantage: 1.14, rho: -0.09 },
+  "eng.2": { totalXg: 2.58, homeAdvantage: 1.13, rho: -0.11 },
+  "ger.1": { totalXg: 3.05, homeAdvantage: 1.15, rho: -0.07 },
+  "ger.2": { totalXg: 2.92, homeAdvantage: 1.14, rho: -0.08 },
+  "ned.1": { totalXg: 3.08, homeAdvantage: 1.15, rho: -0.06 },
+  "ned.2": { totalXg: 3.12, homeAdvantage: 1.14, rho: -0.06 },
+  "esp.1": { totalXg: 2.54, homeAdvantage: 1.16, rho: -0.12 },
+  "esp.2": { totalXg: 2.24, homeAdvantage: 1.15, rho: -0.14 },
+  "ita.1": { totalXg: 2.58, homeAdvantage: 1.13, rho: -0.11 },
+  "ita.2": { totalXg: 2.34, homeAdvantage: 1.13, rho: -0.13 },
+  "fra.1": { totalXg: 2.66, homeAdvantage: 1.14, rho: -0.11 },
+  "fra.2": { totalXg: 2.32, homeAdvantage: 1.13, rho: -0.13 },
+  "por.1": { totalXg: 2.52, homeAdvantage: 1.15, rho: -0.12 },
+  "por.2": { totalXg: 2.36, homeAdvantage: 1.13, rho: -0.13 },
+  "bel.1": { totalXg: 2.85, homeAdvantage: 1.13, rho: -0.09 },
+  "sco.1": { totalXg: 2.74, homeAdvantage: 1.14, rho: -0.1 },
+  "tur.1": { totalXg: 2.78, homeAdvantage: 1.17, rho: -0.09 },
+  "sui.1": { totalXg: 2.95, homeAdvantage: 1.13, rho: -0.08 },
+  "aut.1": { totalXg: 2.92, homeAdvantage: 1.14, rho: -0.08 },
+  "nor.1": { totalXg: 2.94, homeAdvantage: 1.15, rho: -0.08 },
+  "swe.1": { totalXg: 2.72, homeAdvantage: 1.14, rho: -0.1 },
+  "den.1": { totalXg: 2.76, homeAdvantage: 1.13, rho: -0.1 },
+  "bra.1": { totalXg: 2.42, homeAdvantage: 1.2, rho: -0.12 },
+  "arg.1": { totalXg: 2.15, homeAdvantage: 1.18, rho: -0.15 },
+  "usa.1": { totalXg: 2.86, homeAdvantage: 1.17, rho: -0.09 },
+  "mex.1": { totalXg: 2.72, homeAdvantage: 1.17, rho: -0.1 },
+  "jpn.1": { totalXg: 2.64, homeAdvantage: 1.11, rho: -0.1 },
+  "sau.1": { totalXg: 2.9, homeAdvantage: 1.12, rho: -0.08 },
+  "uefa.champions": { totalXg: 2.92, homeAdvantage: 1.14, rho: -0.08 },
+  "uefa.europa": { totalXg: 2.76, homeAdvantage: 1.13, rho: -0.09 },
+  "uefa.europa.conf": { totalXg: 2.72, homeAdvantage: 1.13, rho: -0.1 },
+  "fifa.world": { totalXg: 2.52, homeAdvantage: 1.0, rho: -0.12 },
+  "uefa.euro": { totalXg: 2.44, homeAdvantage: 1.0, rho: -0.13 },
+  "fifa.cwc": { totalXg: 2.75, homeAdvantage: 1.0, rho: -0.1 },
+  "por.taca.liga": { totalXg: 2.48, homeAdvantage: 1.08, rho: -0.11 },
+  "eng.league_cup": { totalXg: 2.76, homeAdvantage: 1.09, rho: -0.09 },
+  "ger.dfb_pokal": { totalXg: 3.18, homeAdvantage: 1.08, rho: -0.07 },
+  "fra.coupe_de_france": { totalXg: 2.72, homeAdvantage: 1.08, rho: -0.1 },
+};
+
+export function getLeaguePrior(leagueId?: string): LeaguePrior {
+  if (!leagueId) return DEFAULT_LEAGUE_PRIOR;
+  return LEAGUE_PRIORS[leagueId] ?? DEFAULT_LEAGUE_PRIOR;
+}
+
 export function calculateMarketProbabilities(matrix:number[][]):MarketProbability[]{
-  let home=0,draw=0,away=0,over05=0,over15=0,over25=0,over35=0,over45=0,btts=0,homeOver05=0,homeOver15=0,awayOver05=0,awayOver15=0,homeClean=0,awayClean=0,homeWinNil=0,awayWinNil=0,homeMinus1=0,awayPlus1=0,homePlus1=0,awayMinus1=0,zeroToOne=0,twoToThree=0,fourPlus=0;
+  let home=0,draw=0,away=0,over05=0,over15=0,over25=0,over35=0,over45=0,over55=0,btts=0;
+  let homeOver05=0,homeOver15=0,homeOver25=0,awayOver05=0,awayOver15=0,awayOver25=0;
+  let homeClean=0,awayClean=0,homeWinNil=0,awayWinNil=0;
+  let homeMinus1=0,awayPlus1=0,homePlus1=0,awayMinus1=0;
+  let homeMinus25=0,awayMinus25=0;
+  let homeBtts=0,awayBtts=0,drawBtts=0;
+  let homeOver25Combo=0,awayOver25Combo=0,homeUnder25=0,awayUnder25=0;
+  let oddTotal=0,zeroToOne=0,twoToThree=0,fourPlus=0;
   matrix.forEach((row,h)=>row.forEach((p,a)=>{
     const total=h+a;
     if(h>a)home+=p;else if(h===a)draw+=p;else away+=p;
-    if(total>=1)over05+=p;if(total>=2)over15+=p;if(total>=3)over25+=p;if(total>=4)over35+=p;if(total>=5)over45+=p;
-    if(h>0&&a>0)btts+=p;
-    if(h>=1)homeOver05+=p;if(h>=2)homeOver15+=p;if(a>=1)awayOver05+=p;if(a>=2)awayOver15+=p;
+    if(total>=1)over05+=p;if(total>=2)over15+=p;if(total>=3)over25+=p;if(total>=4)over35+=p;if(total>=5)over45+=p;if(total>=6)over55+=p;
+    if(total%2===1)oddTotal+=p;
+    const isBtts=h>0&&a>0;
+    if(isBtts)btts+=p;
+    if(h>=1)homeOver05+=p;if(h>=2)homeOver15+=p;if(h>=3)homeOver25+=p;
+    if(a>=1)awayOver05+=p;if(a>=2)awayOver15+=p;if(a>=3)awayOver25+=p;
     if(a===0)homeClean+=p;if(h===0)awayClean+=p;
     if(h>a&&a===0)homeWinNil+=p;if(a>h&&h===0)awayWinNil+=p;
     if(h-a>=2)homeMinus1+=p;if(a-h>=-1)awayPlus1+=p;if(h-a>=-1)homePlus1+=p;if(a-h>=2)awayMinus1+=p;
+    if(h-a>=3)homeMinus25+=p;if(a-h>=3)awayMinus25+=p;
+    if(h>a&&isBtts)homeBtts+=p;if(a>h&&isBtts)awayBtts+=p;if(h===a&&isBtts)drawBtts+=p;
+    if(h>a&&total>=3)homeOver25Combo+=p;if(a>h&&total>=3)awayOver25Combo+=p;
+    if(h>a&&total<=2)homeUnder25+=p;if(a>h&&total<=2)awayUnder25+=p;
     if(total<=1)zeroToOne+=p;else if(total<=3)twoToThree+=p;else fourPlus+=p;
   }));
+  const nonDraw=Math.max(1e-9,home+away);
+  const dnbHome=home/nonDraw,dnbAway=away/nonDraw;
   const rows:[string,number,string][]=[
     ["1",home,"Resultado"],["X",draw,"Resultado"],["2",away,"Resultado"],
     ["1X",home+draw,"Dupla hipótese"],["12",home+away,"Dupla hipótese"],["X2",draw+away,"Dupla hipótese"],
+    ["DNB Casa",dnbHome,"Draw No Bet"],["DNB Fora",dnbAway,"Draw No Bet"],
     ["Over 0,5",over05,"Total de golos"],["Under 0,5",1-over05,"Total de golos"],
     ["Over 1,5",over15,"Total de golos"],["Under 1,5",1-over15,"Total de golos"],
     ["Over 2,5",over25,"Total de golos"],["Under 2,5",1-over25,"Total de golos"],
     ["Over 3,5",over35,"Total de golos"],["Under 3,5",1-over35,"Total de golos"],
     ["Over 4,5",over45,"Total de golos"],["Under 4,5",1-over45,"Total de golos"],
+    ["Over 5,5",over55,"Total de golos"],["Under 5,5",1-over55,"Total de golos"],
     ["BTTS — Sim",btts,"Ambas marcam"],["BTTS — Não",1-btts,"Ambas marcam"],
-    ["Casa over 0,5",homeOver05,"Golos por equipa"],["Casa over 1,5",homeOver15,"Golos por equipa"],
-    ["Fora over 0,5",awayOver05,"Golos por equipa"],["Fora over 1,5",awayOver15,"Golos por equipa"],
+    ["Casa over 0,5",homeOver05,"Golos por equipa"],["Casa over 1,5",homeOver15,"Golos por equipa"],["Casa over 2,5",homeOver25,"Golos por equipa"],
+    ["Fora over 0,5",awayOver05,"Golos por equipa"],["Fora over 1,5",awayOver15,"Golos por equipa"],["Fora over 2,5",awayOver25,"Golos por equipa"],
+    ["Casa under 1,5",1-homeOver15,"Golos por equipa"],["Fora under 1,5",1-awayOver15,"Golos por equipa"],
     ["Casa sem sofrer",homeClean,"Baliza inviolada"],["Fora sem sofrer",awayClean,"Baliza inviolada"],
     ["Casa vence sem sofrer",homeWinNil,"Vence a zero"],["Fora vence sem sofrer",awayWinNil,"Vence a zero"],
     ["Casa +1 (incl. empate)",homePlus1,"Handicap europeu"],["Casa -1",homeMinus1,"Handicap europeu"],
     ["Fora +1 (incl. empate)",awayPlus1,"Handicap europeu"],["Fora -1",awayMinus1,"Handicap europeu"],
+    ["AH Casa -0,5",home,"Handicap asiático"],["AH Fora +0,5",draw+away,"Handicap asiático"],
+    ["AH Casa +0,5",home+draw,"Handicap asiático"],["AH Fora -0,5",away,"Handicap asiático"],
+    ["AH Casa -1,5",homeMinus1,"Handicap asiático"],["AH Fora +1,5",1-homeMinus1,"Handicap asiático"],
+    ["AH Casa +1,5",1-awayMinus1,"Handicap asiático"],["AH Fora -1,5",awayMinus1,"Handicap asiático"],
+    ["AH Casa -2,5",homeMinus25,"Handicap asiático"],["AH Fora +2,5",1-homeMinus25,"Handicap asiático"],
+    ["Casa & BTTS",homeBtts,"Resultado + BTTS"],["Fora & BTTS",awayBtts,"Resultado + BTTS"],["Empate & BTTS",drawBtts,"Resultado + BTTS"],
+    ["Casa & Over 2,5",homeOver25Combo,"Resultado + Totais"],["Fora & Over 2,5",awayOver25Combo,"Resultado + Totais"],
+    ["Casa & Under 2,5",homeUnder25,"Resultado + Totais"],["Fora & Under 2,5",awayUnder25,"Resultado + Totais"],
+    ["Ímpar",oddTotal,"Paridade de golos"],["Par",1-oddTotal,"Paridade de golos"],
     ["0–1 golos",zeroToOne,"Intervalo de golos"],["2–3 golos",twoToThree,"Intervalo de golos"],["4+ golos",fourPlus,"Intervalo de golos"]
   ];
   return rows.map(([name,probability,group])=>({name,probability:Math.max(0,Math.min(1,probability)),group}));
@@ -787,10 +929,11 @@ export function estimateExpectedGoals(formHome:string,formAway:string,totalXg=2.
   const homeShare=Math.min(.66,Math.max(.34,rawShare));
   return {homeXg:+(totalXg*homeShare).toFixed(3),awayXg:+(totalXg*(1-homeShare)).toFixed(3),homeStrength,awayStrength,homeShare};
 }
-function modelFor(formHome:string,formAway:string){
-  const estimate=estimateExpectedGoals(formHome,formAway);
+function modelFor(formHome:string,formAway:string,leagueId?:string){
+  const prior=getLeaguePrior(leagueId);
+  const estimate=estimateExpectedGoals(formHome,formAway,prior.totalXg,prior.homeAdvantage);
   const homeXg=estimate.homeXg,awayXg=estimate.awayXg;
-  const matrix=scoreMatrix(homeXg,awayXg),result=summarize(matrix);
+  const matrix=scoreMatrix(homeXg,awayXg,prior.rho),result=summarize(matrix);
   return {homeXg,awayXg,markets:calculateMarketProbabilities(matrix),modelRaw:{home:result.home,draw:result.draw,away:result.away},model:{...result}};
 }
 function shinDeVigTriple(iH:number,iD:number,iA:number):[number,number,number] {
@@ -966,7 +1109,7 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
   if(!home||!away)return null;
   const status=event.status?.type??comp?.status?.type,state=status?.state;
   const phase:Phase=state==="in"?"in":state==="post"?"post":"pre";
-  const model=modelFor(home.form??"",away.form??"");
+  const model=modelFor(home.form??"",away.form??"",competition.id);
   const hs=home.score==null||home.score===""?null:Number(home.score),as=away.score==null||away.score===""?null:Number(away.score);
   const mapped: MatchView = {id:String(event.id??competition.id+"-"+home.team?.abbreviation+"-"+away.team?.abbreviation),
     league:competition.name,leagueId:competition.id,home:home.team?.displayName??"Casa",away:away.team?.displayName??"Fora",
@@ -1302,10 +1445,11 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
   inflight.set(cacheKey,request);
   return request;
 }
-export function simulateMatch(homeXg:number,awayXg:number,runs=10000):SimulationStats{
+export function simulateMatch(homeXg:number,awayXg:number,runs=10000,seed?:number):SimulationStats{
   if(!Number.isFinite(homeXg)||!Number.isFinite(awayXg)||homeXg<0||awayXg<0||homeXg>15||awayXg>15)throw new RangeError("xG deve estar entre 0 e 15.");
   if(!Number.isInteger(runs)||runs<1||runs>500000)throw new RangeError("Número de simulações inválido.");
-  const sample=(lambda:number)=>{const limit=Math.exp(-lambda);let k=0,p=1;do{k++;p*=Math.random();}while(p>limit);return k-1;};
+  const nextRand=typeof seed==="number"&&Number.isFinite(seed)?mulberry32(seed):Math.random;
+  const sample=(lambda:number)=>{const limit=Math.exp(-lambda);let k=0,p=1;do{k++;p*=nextRand();}while(p>limit);return k-1;};
   let home=0,draw=0,away=0,homeGoals=0,awayGoals=0,over25=0,btts=0;const counts=new Map<string,number>();
   for(let i=0;i<runs;i++){const h=sample(homeXg),a=sample(awayXg);homeGoals+=h;awayGoals+=a;if(h>a)home++;else if(h===a)draw++;else away++;if(h+a>=3)over25++;if(h>0&&a>0)btts++;const key=h+"-"+a;counts.set(key,(counts.get(key)??0)+1);}
   return {simulations:runs,homeWinPct:home/runs,drawPct:draw/runs,awayWinPct:away/runs,avgHomeGoals:homeGoals/runs,avgAwayGoals:awayGoals/runs,over25Pct:over25/runs,bttsPct:btts/runs,mostFrequentScores:[...counts].map(([score,count])=>({score,count,pct:count/runs})).sort((a,b)=>b.count-a.count).slice(0,8)};

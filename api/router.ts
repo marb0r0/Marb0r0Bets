@@ -10,22 +10,13 @@ import healthHandler from "../server/handlers/health.ts";
 import multiSportLiveHandler from "../server/handlers/multi-sport-live.ts";
 import multiSportHandler from "../server/handlers/multi-sport.ts";
 import stateHandler from "../server/handlers/state.ts";
-
-type QueryValue = string | string[] | undefined;
-type ApiRequest = {
-  method?: string;
-  url?: string;
-  headers?: Record<string, string | string[] | undefined>;
-  query?: Record<string, QueryValue>;
-  body?: unknown;
-  [key: string]: unknown;
-};
-type ApiResponse = {
-  setHeader(name: string, value: string): unknown;
-  status(code: number): { json(body: unknown): unknown };
-  [key: string]: unknown;
-};
-type ApiHandler = (req: ApiRequest, res: ApiResponse) => unknown | Promise<unknown>;
+import {
+  applySecurityHeaders,
+  type ApiHandler,
+  type ApiRequest,
+  type ApiResponse,
+  type QueryValue,
+} from "../server/http-utils.ts";
 
 function readQueryValue(value: QueryValue): string {
   if (Array.isArray(value)) return value.join("/");
@@ -130,11 +121,26 @@ function resolveDispatch(route: string, query: Record<string, string | string[]>
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  applySecurityHeaders(res);
   const route = resolveRoute(req);
   const query = buildMergedQuery(req);
   const target = resolveDispatch(route, query);
   if (!target) {
+    res.setHeader("Cache-Control", "no-store");
     return res.status(404).json({ error: "api_route_not_found" });
   }
-  return target(wrapRequest(req, query), res);
+  try {
+    return await target(wrapRequest(req, query), res);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "api_router_unhandled_error",
+        route,
+        method: req.method ?? "UNKNOWN",
+        message: error instanceof Error ? error.message : String(error),
+      })
+    );
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(500).json({ error: "internal_server_error" });
+  }
 }

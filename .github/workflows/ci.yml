@@ -6,19 +6,44 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
       - name: Install dependencies
-        run: npm ci
-      - name: Statistical unit tests
+        run: bun install --frozen-lockfile
+
+      - name: Verify single Vercel serverless entrypoint
+        run: |
+          API_FILES=$(find api -type f | sort)
+          if [ "$API_FILES" != "api/router.ts" ]; then
+            echo "Expected only api/router.ts in api/, found:"
+            echo "$API_FILES"
+            exit 1
+          fi
+
+      - name: Frontend & backend typecheck
+        run: npm run lint && npm run typecheck:server
+
+      - name: Statistical & API unit tests
         run: npm run test:all
-      - name: TypeScript and production build
+
+      - name: Production build
         run: npm run build
