@@ -368,12 +368,17 @@ async function sendNoPickSupervisorReport(
     lowEdge: details.candidates.filter((c) => c.edge < 0.03).length,
     lowEv: details.candidates.filter((c) => c.expectedValue < 0.02).length,
   };
+  const topCandidate = details.candidates[0];
+  const candidateSummary = topCandidate
+    ? `Melhor candidato: ${topCandidate.match} · ${topCandidate.selection} · histórico ${topCandidate.historicalMatches} · edge +${(topCandidate.edge * 100).toFixed(1)} pp · EV +${(topCandidate.expectedValue * 100).toFixed(1)}% · grau ${topCandidate.grade} · ${topCandidate.degraded ? "em observação" : "ativo"}`
+    : "O motor estatístico não produziu candidatos para os jogos disponíveis.";
   const lines = [
     `*\u{1F50E} MARB0R0BETS · RELATÓRIO DO SCANNER*`,
     e("Ainda não foi encontrada uma tip que passe todos os critérios. Não vou inventar apostas."),
     e(`Jogos analisados: ${details.matches} · Histórico guardado: ${details.history} · Candidatos: ${details.candidates.length}`),
     e(`Candidatos com EV/edge/amostra suficientes: ${qualified}`),
     e(`Rejeitados — histórico: ${rejected.lowHistory} · degradados: ${rejected.degraded} · grau C: ${rejected.gradeC} · edge baixo: ${rejected.lowEdge} · EV baixo: ${rejected.lowEv}`),
+    e(candidateSummary),
     e(`Pré-jogos: ${details.diagnostics?.preMatchCount ?? 0} · Sem odds: ${details.diagnostics?.missingOddsCount ?? 0} · Odds inválidas: ${details.diagnostics?.invalidPriceCount ?? 0}`),
     e(`Notas do motor: ${details.diagnostics?.blockedReason ?? "sem bloqueio de feed/atualidade"} · Limiar: ${details.diagnostics?.threshold ?? "não atingido"}`),
     e(`Estado: ${details.reason}`),
