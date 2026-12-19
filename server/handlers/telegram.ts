@@ -1097,9 +1097,13 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       reply = e("Usa: /ev 3 (entre 0 e 30%).");
     }
   } else if (parsed.command === "status") {
-    reply = e(
+    const preferenceStatus = e(
       `Estado: ${prev.active ? "ATIVO" : "SILENCIADO"} · Pré-jogo: ${prev.preMatch ? "Sim" : "Não"} · Ao vivo: ${prev.live ? "Sim" : "Não"} · EV mín.: +${(prev.minEv * 100).toFixed(1)}%`
     );
+    const scanStatus = store.lastScan
+      ? e(`Último scanner: ${store.lastScan.matchesScanned} jogos · ${store.lastScan.historicalResults} resultados históricos · ${store.lastScan.rawCandidates} candidatos · ${store.lastScan.qualityEligible} elegíveis · ${store.lastScan.result}`)
+      : e("Ainda não existe uma execução registada do scanner.");
+    reply = preferenceStatus + "\n" + scanStatus;
   } else {
     reply = e("Comandos: /start (ativar), /stop (silenciar), /status (ver estado), /ev <n> (EV mínimo em %).");
   }
