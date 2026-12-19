@@ -1,6 +1,8 @@
 name: Telegram Football Alerts
 
 on:
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       setup_webhook:
