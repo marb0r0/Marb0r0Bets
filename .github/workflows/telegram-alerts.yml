@@ -2,8 +2,9 @@ name: Telegram Football Alerts
 
 on:
   schedule:
-    # GitHub Actions free-tier schedule: every 5 minutes (best effort; GitHub may delay scheduled runs)
-    - cron: "*/5 * * * *"
+    # Stagger away from minute 0 to reduce GitHub Actions schedule congestion.
+    # Free-tier schedule is best effort; GitHub may still delay or drop runs.
+    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
   workflow_dispatch:
     inputs:
       setup_webhook:
