@@ -483,6 +483,129 @@ function todayUtcYyyymmdd(): string {
   return `${y}${m}${d}`;
 }
 
+function apiFootballKey(): string {
+  return (process.env.API_FOOTBALL_KEY ?? process.env.APISPORTS_KEY ?? "").trim();
+}
+
+function apiFootballToday(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+async function requestApiFootball(
+  store: TelegramStore,
+  endpoint: string,
+): Promise<{ payload: Record<string, unknown> | null; error?: string }> {
+  const key = apiFootballKey();
+  if (!key) return { payload: null, error: "api_key_missing" };
+  const today = apiFootballToday();
+  if (store.apiFootball.quotaDate !== today) {
+    store.apiFootball = {
+      ...store.apiFootball,
+      quotaDate: today,
+      requestCount: 0,
+      remaining: null,
+      lastError: null,
+    };
+  }
+  // Keep a 20-request safety reserve below the free plan's 100/day quota.
+  if (store.apiFootball.requestCount >= 80 || store.apiFootball.remaining === 0) {
+    return { payload: null, error: "daily_quota_guard" };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    store.apiFootball.requestCount += 1;
+    const response = await fetch(`https://v3.football.api-sports.io/${endpoint.replace(/^\/+/, "")}`, {
+      method: "GET",
+      headers: { "x-apisports-key": key },
+      signal: controller.signal,
+    });
+    const remaining = Number(response.headers.get("x-ratelimit-requests-remaining"));
+    if (Number.isFinite(remaining)) store.apiFootball.remaining = remaining;
+    const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
+    if (!response.ok) {
+      const error = `http_${response.status}`;
+      store.apiFootball.lastError = error;
+      return { payload: null, error };
+    }
+    const errors = payload && payload.errors;
+    if (errors && (Array.isArray(errors) ? errors.length > 0 : Object.keys(errors as object).length > 0)) {
+      const error = JSON.stringify(errors).slice(0, 180);
+      store.apiFootball.lastError = error;
+      return { payload: null, error };
+    }
+    store.apiFootball.lastError = null;
+    return { payload: payload ?? {}, error: payload ? undefined : "invalid_json" };
+  } catch (error) {
+    const message = error instanceof Error ? error.message.slice(0, 160) : "network_error";
+    store.apiFootball.lastError = message;
+    return { payload: null, error: message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function refreshApiFootballOdds(
+  store: TelegramStore,
+  kind: "pre" | "live",
+): Promise<{ refreshed: boolean; count: number; reason: string }> {
+  if (!apiFootballKey()) return { refreshed: false, count: 0, reason: "api_key_missing" };
+  const now = Date.now();
+  const last = Date.parse(kind === "pre" ? store.apiFootball.preFetchedAt ?? "" : store.apiFootball.liveFetchedAt ?? "");
+  const interval = kind === "pre" ? 3 * 60 * 60 * 1000 : 30 * 60 * 1000;
+  if (Number.isFinite(last) && now - last < interval) {
+    return {
+      refreshed: false,
+      count: kind === "pre" ? store.apiFootball.preOdds.length : store.apiFootball.liveOdds.length,
+      reason: "cache_fresh",
+    };
+  }
+
+  if (kind === "live") {
+    const result = await requestApiFootball(store, "odds/live");
+    if (!result.payload) return { refreshed: false, count: 0, reason: result.error ?? "request_failed" };
+    const odds = parseApiFootballOdds(result.payload as never);
+    store.apiFootball.liveOdds = odds;
+    store.apiFootball.liveFetchedAt = new Date().toISOString();
+    return { refreshed: true, count: odds.length, reason: odds.length ? "updated" : "no_live_odds" };
+  }
+
+  const allOdds: ApiFootballOddsRecord[] = [];
+  let pages = 1;
+  for (let page = 1; page <= pages && page <= 3; page++) {
+    const result = await requestApiFootball(store, `odds?date=${encodeURIComponent(apiFootballToday())}&page=${page}`);
+    if (!result.payload) {
+      if (page === 1) return { refreshed: false, count: 0, reason: result.error ?? "request_failed" };
+      break;
+    }
+    const payload = result.payload as never;
+    allOdds.push(...parseApiFootballOdds(payload));
+    const paging = result.payload.paging as { total?: number } | undefined;
+    pages = Math.min(3, Math.max(1, Number(paging?.total ?? 1)));
+  }
+  store.apiFootball.preOdds = allOdds;
+  store.apiFootball.preFetchedAt = new Date().toISOString();
+  return { refreshed: true, count: allOdds.length, reason: allOdds.length ? "updated" : "no_pre_match_odds" };
+}
+
+function applyApiFootballPreOdds(
+  matches: MatchView[],
+  store: TelegramStore,
+): { matches: MatchView[]; recovered: number } {
+  const now = Date.now();
+  let recovered = 0;
+  const enriched = matches.map((match) => {
+    if (match.phase !== "pre") return match;
+    const item = matchApiFootballOdds(match, store.apiFootball.preOdds);
+    if (!item) return match;
+    const updatedAt = Date.parse(item.updatedAt);
+    if (Number.isFinite(updatedAt) && (now - updatedAt > 6 * 60 * 60 * 1000 || updatedAt > now + 5 * 60 * 1000)) return match;
+    recovered += 1;
+    return { ...match, odds: item.odds, book: `API-Football · ${item.bookmaker}` };
+  });
+  return { matches: enriched, recovered };
+}
+
 function scanMatchesToCandidates(
   matches: MatchView[],
   generatedAt?: string,
