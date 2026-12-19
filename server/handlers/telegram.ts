@@ -40,6 +40,7 @@ type TelegramStore = {
   liveSnapshots: Record<string, { score: string; odds: { home: number; draw: number; away: number } | null; updatedAt: number }>;
   historyBackfillOffset: number;
   lastHistoryBackfillAt: string | null;
+  lastNoPickReportAt: string | null;
   subscribers: Record<string, TelegramSubscriberPrefs>;
   rateLimits: Record<string, number[]>;
   stats: {
@@ -72,6 +73,7 @@ function createEmptyStore(): TelegramStore {
     liveSnapshots: {},
     historyBackfillOffset: 0,
     lastHistoryBackfillAt: null,
+    lastNoPickReportAt: null,
     subscribers: {},
     rateLimits: {},
     stats: {
@@ -93,6 +95,7 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
     liveSnapshots: raw?.liveSnapshots && typeof raw.liveSnapshots === "object" ? raw.liveSnapshots : {},
     historyBackfillOffset: Number.isInteger(raw?.historyBackfillOffset) ? Math.max(0, Number(raw?.historyBackfillOffset)) : 0,
     lastHistoryBackfillAt: typeof raw?.lastHistoryBackfillAt === "string" ? raw.lastHistoryBackfillAt : null,
+    lastNoPickReportAt: typeof raw?.lastNoPickReportAt === "string" ? raw.lastNoPickReportAt : null,
     subscribers: raw?.subscribers && typeof raw.subscribers === "object" ? raw.subscribers : {},
     rateLimits: raw?.rateLimits && typeof raw.rateLimits === "object" ? raw.rateLimits : {},
     stats: {
@@ -330,6 +333,45 @@ async function sendTelegramMessage(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function sendNoPickSupervisorReport(
+  store: TelegramStore,
+  targets: TelegramSubscriberPrefs[],
+  details: { matches: number; history: number; candidates: TelegramAlertCandidate[]; reason: string }
+): Promise<number> {
+  const now = Date.now();
+  const last = Date.parse(store.lastNoPickReportAt ?? "");
+  if (Number.isFinite(last) && now - last < 6 * 60 * 60 * 1000) return 0;
+  const e = escapeTelegramMarkdownV2;
+  const qualified = details.candidates.filter((c) =>
+    !c.degraded && c.grade !== "C" && c.historicalMatches >= 30 &&
+    c.edge >= 0.03 && c.expectedValue >= 0.02
+  ).length;
+  const lines = [
+    `*\u{1F50E} MARB0R0BETS · RELATÓRIO DO SCANNER*`,
+    e("Ainda não foi encontrada uma tip que passe todos os critérios. Não vou inventar apostas."),
+    e(`Jogos analisados: ${details.matches} · Histórico guardado: ${details.history} · Candidatos: ${details.candidates.length}`),
+    e(`Candidatos com EV/edge/amostra suficientes: ${qualified}`),
+    e(`Estado: ${details.reason}`),
+    e("O scanner continua ativo e voltará a verificar no próximo ciclo."),
+  ];
+  let sent = 0;
+  for (const sub of targets) {
+    if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
+    if (sent > 0) await sleep(1100);
+    const result = await sendTelegramMessage(sub.chatId, lines.join("\n"));
+    if (result.ok) {
+      recordChatSend(store.rateLimits, sub.chatId);
+      store.stats.sentCount += 1;
+      sent += 1;
+    } else {
+      store.stats.failedCount += 1;
+      store.stats.lastError = result.error ?? `HTTP ${result.status}`;
+    }
+  }
+  if (sent > 0) store.lastNoPickReportAt = new Date(now).toISOString();
+  return sent;
 }
 
 type CandidateScanResult = {
@@ -656,6 +698,13 @@ export async function runScheduledPreMatchDigest(options?: {
     recipients: targets.length,
   }));
   if (pool.length === 0) {
+    const reportSent = await sendNoPickSupervisorReport(store, targets, {
+      matches: scanResult.matchesCount,
+      history: scanResult.historyCount,
+      candidates: pool,
+      reason: scanResult.historyCount === 0 ? "Histórico ainda vazio; recolha automática em curso." : "Sem candidatos após os filtros estatísticos.",
+    });
+    if (reportSent > 0) await persistStoreAsync(store);
     return {
       ok: true,
       sent: 0,
@@ -712,6 +761,14 @@ export async function runScheduledPreMatchDigest(options?: {
 
   const nowTs = Date.now();
   for (const k of newlySentKeys) store.sentKeys[k] = nowTs;
+  if (sent === 0) {
+    await sendNoPickSupervisorReport(store, targets, {
+      matches: scanResult.matchesCount,
+      history: scanResult.historyCount,
+      candidates: pool,
+      reason: "Existem candidatos, mas nenhum passou os filtros finais ou há alertas já enviados.",
+    });
+  }
   await persistStoreAsync(store);
 
   return {
@@ -813,39 +870,9 @@ export async function runScheduledLiveScan() {
         if (eventSent) store.sentKeys[key]=now;
       }
     }
+    // ESPN scoreboard odds are not a verified in-play odds feed.
+    // Keep score-change alerts, but never label closing/pre-match prices as live movement.
     const odds = match.odds;
-    if (previous?.odds && odds) {
-      const outcomes = [
-        {key:"home",selection:match.home,probability:match.model.home},
-        {key:"draw",selection:"Empate",probability:match.model.draw},
-        {key:"away",selection:match.away,probability:match.model.away}
-      ] as const;
-      for (const outcome of outcomes) {
-        const oldOdds=previous.odds[outcome.key], newOdds=odds[outcome.key];
-        if (!Number.isFinite(oldOdds) || !Number.isFinite(newOdds) || Math.abs(newOdds-oldOdds)<0.01) continue;
-        oddsMoves++;
-        const event: TelegramLiveEventInput = {
-          eventId:match.id+":"+outcome.key+":"+score+":"+newOdds.toFixed(2), matchId:match.id,
-          match:match.home+" vs "+match.away, league:match.league, minute, score,
-          market:"1X2", selection:outcome.selection, modelProb:outcome.probability,
-          oldOdds, newOdds, minEdge:0.03, minEv:0.02
-        };
-        const evaluation=evaluateLiveOddsMovement(event);
-        if (!evaluation.shouldAlert) continue;
-        const key=computeAlertDedupeKey("live",event.eventId,"1X2:"+outcome.key);
-        if (store.sentKeys[key]) continue;
-        let eventSent=0;
-        const msg=formatLiveEdgeAlert(event,evaluation,appUrl);
-        for (const sub of targets) {
-          if (evaluation.newEv<sub.minEv || !canSendToChat(store.rateLimits,sub.chatId).allowed) continue;
-          if (sent>0) await sleep(1100);
-          const r=await sendTelegramMessage(sub.chatId,msg);
-          if (r.ok) { recordChatSend(store.rateLimits,sub.chatId); store.stats.sentCount++; store.stats.lastLiveAt=new Date().toISOString(); sent++; eventSent++; }
-          else { store.stats.failedCount++; store.stats.lastError=r.error ?? "Telegram HTTP "+r.status; failed++; }
-        }
-        if (eventSent) store.sentKeys[key]=now;
-      }
-    }
     store.liveSnapshots[match.id]={score,odds,updatedAt:now};
   }
   const active=new Set(live.map(m=>m.id));
