@@ -445,6 +445,10 @@ async function backfillHistoricalResults(store: TelegramStore): Promise<{ date: 
   const date = `${target.getUTCFullYear()}${String(target.getUTCMonth() + 1).padStart(2, "0")}${String(target.getUTCDate()).padStart(2, "0")}`;
   try {
     const board = await fetchFootballBoardByDateDirect(date, []);
+    if (board.feedStatus === "unavailable") {
+      console.warn(JSON.stringify({ event: "telegram_history_backfill_feed_unavailable", date }));
+      return { date, fetched: 0, total: 0, persisted: false };
+    }
     const completed = collectCompletedMatchesForLedger(board.matches);
     const sql = getSql();
     await ensureWorkspaceTable(sql);
