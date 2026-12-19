@@ -1,7 +1,19 @@
 /** Notificações locais do browser (sem push server). */
 
 export const NOTIFY_PREF_KEY = "marb0ro-bets:notify-enabled:v1";
+export const NOTIFY_CATEGORIES_KEY = "marb0ro-bets:notify-categories:v1";
 export const NOTIFY_DEDUP_KEY = "marb0ro-bets:notify-dedup:v1";
+
+export type NotifyCategory = "tips" | "consensus" | "live" | "settlement";
+
+export type NotifyCategoryPrefs = Record<NotifyCategory, boolean>;
+
+export const DEFAULT_NOTIFY_CATEGORIES: NotifyCategoryPrefs = {
+  tips: true,
+  consensus: true,
+  live: true,
+  settlement: true,
+};
 
 const DEDUP_TTL_MS = 6 * 60 * 60 * 1000; // 6h
 const DEDUP_MAX = 80;
@@ -37,6 +49,39 @@ export function setNotifyEnabled(enabled: boolean, storage?: Storage | null): vo
   } catch {
     /* storage */
   }
+}
+
+export function getNotifyCategoryPrefs(storage?: Storage | null): NotifyCategoryPrefs {
+  try {
+    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+    if (!store) return { ...DEFAULT_NOTIFY_CATEGORIES };
+    const raw = store.getItem(NOTIFY_CATEGORIES_KEY);
+    if (!raw) return { ...DEFAULT_NOTIFY_CATEGORIES };
+    const parsed = JSON.parse(raw) as Partial<NotifyCategoryPrefs>;
+    return {
+      tips: typeof parsed?.tips === "boolean" ? parsed.tips : true,
+      consensus: typeof parsed?.consensus === "boolean" ? parsed.consensus : true,
+      live: typeof parsed?.live === "boolean" ? parsed.live : true,
+      settlement: typeof parsed?.settlement === "boolean" ? parsed.settlement : true,
+    };
+  } catch {
+    return { ...DEFAULT_NOTIFY_CATEGORIES };
+  }
+}
+
+export function setNotifyCategoryEnabled(
+  category: NotifyCategory,
+  enabled: boolean,
+  storage?: Storage | null,
+): NotifyCategoryPrefs {
+  const next: NotifyCategoryPrefs = { ...getNotifyCategoryPrefs(storage), [category]: enabled };
+  try {
+    const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+    if (store) store.setItem(NOTIFY_CATEGORIES_KEY, JSON.stringify(next));
+  } catch {
+    /* storage */
+  }
+  return next;
 }
 
 export async function requestNotifyPermission(): Promise<NotifyPermission> {
@@ -147,6 +192,7 @@ export function notifyActionableTips(
   tips: Array<{ match: string; selection: string; grade: string; odds: number; matchId: string; market: string }>,
   storage?: Storage | null
 ): number {
+  if (!getNotifyCategoryPrefs(storage).tips) return 0;
   let sent = 0;
   for (const tip of tips) {
     if (tip.grade !== "A+" && tip.grade !== "A") continue;
@@ -166,6 +212,7 @@ export function notifyStrongConsensus(
   items: Array<{ match: string; selection: string; consensusPct: number; matchId: string }>,
   storage?: Storage | null
 ): number {
+  if (!getNotifyCategoryPrefs(storage).consensus) return 0;
   let sent = 0;
   for (const item of items) {
     if (item.consensusPct < 0.75) continue;

@@ -13,6 +13,7 @@ type FetchResult = {
   status: number;
   body: unknown;
   cacheHeader: "HIT" | "MISS" | "STALE";
+  cachedAt: number | null;
 };
 
 const MAX_MEMORY_ENTRIES = 500;
@@ -36,6 +37,14 @@ const inflightStore = new Map<string, Promise<FetchResult>>();
 let serverRateLimitedUntil = 0;
 let initializedFromDisk = false;
 let diskDirtyTimer: ReturnType<typeof setTimeout> | null = null;
+const proxyStats = {
+  hits: 0,
+  misses: 0,
+  stales: 0,
+  errors: 0,
+  invalidJson: 0,
+  timeouts: 0,
+};
 
 const IS_SERVERLESS_VERCEL =
   process.env.VERCEL === "1" || process.env.VERCEL === "true";
@@ -107,11 +116,34 @@ export function noteServerEspnBlocked(ms = SERVER_RATE_LIMIT_COOLDOWN_MS): void 
   }
 }
 
+export function getEspnProxyStats() {
+  const totalLookups = proxyStats.hits + proxyStats.misses + proxyStats.stales;
+  const cooldownMs = Math.max(0, serverRateLimitedUntil - Date.now());
+  return {
+    entries: cacheStore.size,
+    hits: proxyStats.hits,
+    misses: proxyStats.misses,
+    stales: proxyStats.stales,
+    errors: proxyStats.errors,
+    invalidJson: proxyStats.invalidJson,
+    timeouts: proxyStats.timeouts,
+    hitRate: totalLookups > 0 ? Number((proxyStats.hits / totalLookups).toFixed(4)) : null,
+    rateLimited: cooldownMs > 0,
+    rateLimitCooldownSeconds: Math.ceil(cooldownMs / 1000),
+  };
+}
+
 export function resetServerEspnProxyForTests(): void {
   cacheStore.clear();
   inflightStore.clear();
   serverRateLimitedUntil = 0;
   initializedFromDisk = true;
+  proxyStats.hits = 0;
+  proxyStats.misses = 0;
+  proxyStats.stales = 0;
+  proxyStats.errors = 0;
+  proxyStats.invalidJson = 0;
+  proxyStats.timeouts = 0;
 }
 
 export function isValidSlug(value: string): boolean {
@@ -175,7 +207,8 @@ export async function fetchEspnJsonWithServerCache(options: {
   const now = Date.now();
   const existing = cacheStore.get(options.cacheKey);
   if (existing && existing.expiresAt > now) {
-    return { status: 200, body: existing.body, cacheHeader: "HIT" };
+    proxyStats.hits += 1;
+    return { status: 200, body: existing.body, cacheHeader: "HIT", cachedAt: existing.cachedAt };
   }
 
   const pending = inflightStore.get(options.cacheKey);
@@ -187,9 +220,21 @@ export async function fetchEspnJsonWithServerCache(options: {
   const task = (async (): Promise<FetchResult> => {
     if (isServerEspnRateLimited()) {
       if (staleCandidate) {
-        return { status: 200, body: staleCandidate.body, cacheHeader: "STALE" };
+        proxyStats.stales += 1;
+        return {
+          status: 200,
+          body: staleCandidate.body,
+          cacheHeader: "STALE",
+          cachedAt: staleCandidate.cachedAt,
+        };
       }
-      return { status: 503, body: { error: "espn_rate_limited" }, cacheHeader: "MISS" };
+      proxyStats.errors += 1;
+      return {
+        status: 503,
+        body: { error: "espn_rate_limited" },
+        cacheHeader: "MISS",
+        cachedAt: null,
+      };
     }
 
     const doFetch = options.fetcher ?? fetch;
@@ -201,21 +246,81 @@ export async function fetchEspnJsonWithServerCache(options: {
       if (resp.status === 403 || resp.status === 429) {
         noteServerEspnBlocked();
         if (staleCandidate) {
-          return { status: 200, body: staleCandidate.body, cacheHeader: "STALE" };
+          proxyStats.stales += 1;
+          return {
+            status: 200,
+            body: staleCandidate.body,
+            cacheHeader: "STALE",
+            cachedAt: staleCandidate.cachedAt,
+          };
         }
-        return { status: 503, body: { error: "espn_rate_limited" }, cacheHeader: "MISS" };
+        proxyStats.errors += 1;
+        return {
+          status: 503,
+          body: { error: "espn_rate_limited" },
+          cacheHeader: "MISS",
+          cachedAt: null,
+        };
       }
       if (!resp.ok) {
         if (staleCandidate) {
-          return { status: 200, body: staleCandidate.body, cacheHeader: "STALE" };
+          proxyStats.stales += 1;
+          return {
+            status: 200,
+            body: staleCandidate.body,
+            cacheHeader: "STALE",
+            cachedAt: staleCandidate.cachedAt,
+          };
         }
+        proxyStats.errors += 1;
         return {
           status: resp.status === 404 ? 404 : 502,
           body: { error: "espn_upstream_error", status: resp.status },
           cacheHeader: "MISS",
+          cachedAt: null,
         };
       }
-      const payload = (await resp.json()) as unknown;
+      let payload: unknown;
+      try {
+        payload = (await resp.json()) as unknown;
+      } catch {
+        proxyStats.invalidJson += 1;
+        if (staleCandidate) {
+          proxyStats.stales += 1;
+          return {
+            status: 200,
+            body: staleCandidate.body,
+            cacheHeader: "STALE",
+            cachedAt: staleCandidate.cachedAt,
+          };
+        }
+        proxyStats.errors += 1;
+        return {
+          status: 502,
+          body: { error: "espn_invalid_json" },
+          cacheHeader: "MISS",
+          cachedAt: null,
+        };
+      }
+      if (payload === null || typeof payload !== "object") {
+        proxyStats.invalidJson += 1;
+        if (staleCandidate) {
+          proxyStats.stales += 1;
+          return {
+            status: 200,
+            body: staleCandidate.body,
+            cacheHeader: "STALE",
+            cachedAt: staleCandidate.cachedAt,
+          };
+        }
+        proxyStats.errors += 1;
+        return {
+          status: 502,
+          body: { error: "espn_invalid_json" },
+          cacheHeader: "MISS",
+          cachedAt: null,
+        };
+      }
       const ttlConfig = options.dynamicTtl
         ? options.dynamicTtl(payload)
         : { ttlMs: options.ttlMs, staleTtlMs: options.staleTtlMs };
@@ -230,12 +335,29 @@ export async function fetchEspnJsonWithServerCache(options: {
       if (options.persistToDisk) {
         schedulePersistDisk();
       }
-      return { status: 200, body: payload, cacheHeader: "MISS" };
-    } catch {
+      proxyStats.misses += 1;
+      return { status: 200, body: payload, cacheHeader: "MISS", cachedAt: ts };
+    } catch (error) {
+      const isTimeout =
+        error instanceof Error &&
+        (error.name === "TimeoutError" || error.name === "AbortError");
+      if (isTimeout) proxyStats.timeouts += 1;
       if (staleCandidate) {
-        return { status: 200, body: staleCandidate.body, cacheHeader: "STALE" };
+        proxyStats.stales += 1;
+        return {
+          status: 200,
+          body: staleCandidate.body,
+          cacheHeader: "STALE",
+          cachedAt: staleCandidate.cachedAt,
+        };
       }
-      return { status: 503, body: { error: "espn_fetch_failed" }, cacheHeader: "MISS" };
+      proxyStats.errors += 1;
+      return {
+        status: isTimeout ? 504 : 503,
+        body: { error: isTimeout ? "espn_timeout" : "espn_fetch_failed" },
+        cacheHeader: "MISS",
+        cachedAt: null,
+      };
     }
   })().finally(() => {
     inflightStore.delete(options.cacheKey);
@@ -260,6 +382,12 @@ function sendProxyResult(
     result.status === 200 && result.cacheHeader !== "STALE" ? cacheControl : "no-store"
   );
   res.setHeader("X-Cache", result.cacheHeader);
+  res.setHeader("X-Data-Stale", result.cacheHeader === "STALE" ? "1" : "0");
+  if (typeof result.cachedAt === "number" && Number.isFinite(result.cachedAt)) {
+    const ageSeconds = Math.max(0, Math.floor((Date.now() - result.cachedAt) / 1000));
+    res.setHeader("X-Data-Cached-At", new Date(result.cachedAt).toISOString());
+    res.setHeader("X-Data-Age-Seconds", String(ageSeconds));
+  }
   res.status(result.status).json(result.body);
 }
 

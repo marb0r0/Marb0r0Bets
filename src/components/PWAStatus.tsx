@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bell, BellOff, Download, Smartphone, WifiOff, X } from "lucide-react";
 import { useOnlineStatus, usePWAInstall } from "../lib/usePWAInstall";
 import {
@@ -12,14 +12,40 @@ import {
 export function PWAInstallButton() {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!showIOSGuide) return;
+    closeBtnRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowIOSGuide(false);
+      if (event.key === "Escape") {
+        setShowIOSGuide(false);
+        return;
+      }
+      if (event.key === "Tab") {
+        const modal = closeBtnRef.current?.closest(".ios-install-modal");
+        if (!modal) return;
+        const focusables = modal.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      triggerRef.current?.focus();
+    };
   }, [showIOSGuide]);
 
   if (isInstalled) return null;
@@ -37,6 +63,7 @@ export function PWAInstallButton() {
     return (
       <>
         <button
+          ref={triggerRef}
           type="button"
           className="secondary-btn pwa-install-btn"
           onClick={() => setShowIOSGuide(true)}
@@ -60,6 +87,7 @@ export function PWAInstallButton() {
                   <h3>Instalar no iPhone / iPad</h3>
                 </div>
                 <button
+                  ref={closeBtnRef}
                   type="button"
                   className="icon-ghost-btn"
                   onClick={() => setShowIOSGuide(false)}
@@ -144,12 +172,36 @@ export function NotificationToggle() {
 
 export function OfflineIndicator() {
   const isOnline = useOnlineStatus();
+  const [offlineSince, setOfflineSince] = useState<number | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (isOnline) {
+      setOfflineSince(null);
+      setElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    setOfflineSince(start);
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - start) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isOnline]);
+
   if (isOnline) return null;
+
+  const ageLabel =
+    offlineSince === null || elapsedSec < 5
+      ? ""
+      : elapsedSec < 60
+        ? ` · sem rede há ${elapsedSec}s`
+        : ` · sem rede há ${Math.floor(elapsedSec / 60)}m`;
 
   return (
     <div className="offline-toast" role="status" aria-live="polite">
       <WifiOff size={15} />
-      <span>Modo offline — a mostrar dados em cache local.</span>
+      <span>Modo offline — a mostrar dados em cache local{ageLabel} (não atualizados).</span>
     </div>
   );
 }

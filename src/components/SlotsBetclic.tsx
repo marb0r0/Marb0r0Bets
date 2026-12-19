@@ -57,6 +57,7 @@ import {
   SlotsRolloverAndHistory,
   SlotsVarianceMapAndSimulator,
 } from "./SlotsAnalyticsViews";
+import SlotEnrichmentPanel from "./SlotEnrichmentPanel";
 
 type ProviderFilter = "Todos" | SlotEntry["provider"];
 type VolatilityFilter = "Todas" | SlotVolatility;
@@ -1266,6 +1267,12 @@ export default function SlotsBetclic({
             </div>
           </div>
         </div>
+
+        <SlotEnrichmentPanel
+          selectedSlot={selectedSlot}
+          catalog={slots}
+          sessions={sessions}
+        />
 
         <AICopilotCard
           task="slots_strategy"

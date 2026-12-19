@@ -1,5 +1,6 @@
 import { hasValidSession, isAuthConfigured } from "../auth.ts";
 import { getSql } from "../db.ts";
+import { getEspnProxyStats } from "../espn-proxy.ts";
 import {
   applySecurityHeaders,
   readQueryString,
@@ -42,6 +43,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       ggscoreConfigured: Boolean(process.env.GGSCORE_API_KEY),
       dbOk,
       dbLatencyMs,
+      espnCache: getEspnProxyStats(),
     });
   }
 

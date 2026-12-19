@@ -14,13 +14,12 @@ import { fetchEspnJsonWithServerCache, isServerEspnRateLimited, isValidDateYyyym
 import { applySecurityHeaders } from "./server/http-utils.ts";
 import { mergeById } from "./server/workspace.ts";
 import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
+import betclicSlotsHandler from "./server/handlers/betclic-slots.ts";
 import {
-  BETCLIC_PT_SLOTS,
   mergeSlotSessionDeletes,
   mergeSlotSessions,
   sanitizeSlotFavorites,
   sanitizeSlotRtpOverrides,
-  type BetclicProbeStatus,
   type SlotSessionStats,
 } from "./src/lib/betclic-slots.ts";
 
@@ -548,49 +547,8 @@ async function startServer() {
 
   registerEspnProxyRoutes(app);
 
-  let cachedBetclicProbe: { status: BetclicProbeStatus; expiresAt: number } | null = null;
   app.get("/api/betclic-slots", async (req: Request, res: Response) => {
-    res.setHeader("Cache-Control", "no-store");
-    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
-    const now = Date.now();
-    if (forceRefresh || !cachedBetclicProbe || cachedBetclicProbe.expiresAt <= now) {
-      let probe: BetclicProbeStatus;
-      try {
-        const resp = await fetch("https://www.betclic.pt/casino", {
-          method: "HEAD",
-          headers: { "User-Agent": "Mozilla/5.0" },
-          signal: AbortSignal.timeout(4000),
-        });
-        if (resp.ok) {
-          probe = {
-            checkedAt: new Date().toISOString(),
-            betclicLiveFeed: "available",
-            httpStatus: resp.status,
-            note: "Ligação pública betclic.pt/casino alcançada, sem feed de RNG em tempo real (SRIJ).",
-          };
-        } else {
-          probe = {
-            checkedAt: new Date().toISOString(),
-            betclicLiveFeed: resp.status === 403 ? "blocked_403" : "unreachable",
-            httpStatus: resp.status,
-            note: `betclic.pt/casino devolveu HTTP ${resp.status} (CloudFront/SRIJ) — catálogo e probabilidades calculados com matemática certificada dos fornecedores.`,
-          };
-        }
-      } catch {
-        probe = {
-          checkedAt: new Date().toISOString(),
-          betclicLiveFeed: "unreachable",
-          httpStatus: null,
-          note: "betclic.pt/casino indisponível para consulta automática — probabilidades baseadas em frequência matemática certificada.",
-        };
-      }
-      cachedBetclicProbe = { status: probe, expiresAt: now + 60_000 };
-    }
-    return res.status(200).json({
-      serverNow: new Date().toISOString(),
-      probe: cachedBetclicProbe.status,
-      slots: BETCLIC_PT_SLOTS,
-    });
+    await betclicSlotsHandler(req as never, res as never);
   });
 
   const ensureWorkspaceAccess = (req: Request, res: Response, checkOrigin = false) => {

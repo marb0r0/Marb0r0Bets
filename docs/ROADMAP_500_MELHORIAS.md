@@ -12,12 +12,12 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 ## 301–320 — Dados e feeds (P0/P1)
 
 301. P0 — Mostrar a idade do feed junto de cada scoreboard, não só o estado agregado.
-302. P0 — Definir um limite de frescura por endpoint e modalidade.
-303. P0 — Diferenciar falha de rede, quota, resposta inválida e feed vazio.
-304. P0 — Preservar a última resposta válida sem a apresentar como live atual.
-305. P0 — Indicar timestamp de observação quando se serve conteúdo em cache.
-306. P0 — Validar IDs, timestamps, fases e placares na fronteira de cada fornecedor.
-307. P0 — Rejeitar placares negativos e estados contraditórios antes da liquidação.
+302. P0 — Definir um limite de frescura por endpoint e modalidade. `[x] trust-audit.ts + testes`
+303. P0 — Diferenciar falha de rede, quota, resposta inválida e feed vazio. `[x] espn-proxy.ts (espn_timeout/espn_invalid_json/espn_rate_limited/espn_upstream_error)`
+304. P0 — Preservar a última resposta válida sem a apresentar como live atual. `[x] X-Data-Stale + X-Data-Cached-At`
+305. P0 — Indicar timestamp de observação quando se serve conteúdo em cache. `[x] X-Data-Cached-At + X-Data-Age-Seconds`
+306. P0 — Validar IDs, timestamps, fases e placares na fronteira de cada fornecedor. `[x] validateMatchSnapshot + validação JSON no proxy`
+307. P0 — Rejeitar placares negativos e estados contraditórios antes da liquidação. `[x] validateMatchSnapshot + testes`
 308. P0 — Guardar a origem e o timestamp de cada campo externo usado num prognóstico.
 309. P1 — Medir cobertura por liga, mercado, janela temporal e fornecedor.
 310. P1 — Distinguir estatística indisponível de estatística com valor zero.
@@ -26,7 +26,7 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 313. P1 — Aplicar limites de concorrência por fornecedor e endpoint.
 314. P1 — Usar backoff com jitter em respostas de quota e falhas transitórias.
 315. P1 — Evitar tentativas repetidas enquanto o fornecedor está em circuit-breaker.
-316. P1 — Medir hit rate, idade e taxa de erro de cada cache.
+316. P1 — Medir hit rate, idade e taxa de erro de cada cache. `[x] getEspnProxyStats() + /api/health?deep=1`
 317. P1 — Definir política de invalidação por tipo de dado, não uma TTL universal.
 318. P2 — Permitir atualizar um feed sem reiniciar os restantes painéis.
 319. P2 — Exibir a última atualização e a próxima tentativa automática.
@@ -34,14 +34,14 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 
 ## 321–340 — Previsões e proveniência (P0/P1)
 
-321. P0 — Tornar imutável o snapshot original de cada previsão emitida.
-322. P0 — Guardar versão do código/modelo e hash dos parâmetros no snapshot.
+321. P0 — Tornar imutável o snapshot original de cada previsão emitida. `[x] createForecastProvenanceSnapshot (Object.freeze)`
+322. P0 — Guardar versão do código/modelo e hash dos parâmetros no snapshot. `[x] hashConfigDeterministic`
 323. P0 — Guardar features observadas e respetivas fontes sem incluir dados futuros.
-324. P0 — Rejeitar previsões cujo timestamp seja posterior ao início do evento.
-325. P0 — Separar previsão exploratória, previsão validada e recomendação elegível.
+324. P0 — Rejeitar previsões cujo timestamp seja posterior ao início do evento. `[x] guarda anti-leakage pré-kickoff`
+325. P0 — Separar previsão exploratória, previsão validada e recomendação elegível. `[x] campo tier no snapshot`
 326. P0 — Impedir que correções de resultado alterem probabilidade ou odd original.
 327. P0 — Registar revisões de resultado como eventos auditáveis, não sobrescritas silenciosas.
-328. P1 — Identificar a unidade de cada probabilidade e garantir normalização.
+328. P1 — Identificar a unidade de cada probabilidade e garantir normalização. `[x] validação simplex`
 329. P1 — Guardar odd, operador, mercado e timestamp como uma observação indivisível.
 330. P1 — Não preencher odds, escalações ou lesões por inferência quando faltam.
 331. P1 — Mostrar a probabilidade de mercado sem margem ao lado da do modelo.
@@ -68,9 +68,9 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 349. P1 — Auditar sobreconfiança em favoritos, underdogs e odds extremas.
 350. P1 — Reportar cobertura e desempenho em conjunto para evitar cherry-picking.
 351. P1 — Testar estabilidade do edge em janelas temporais consecutivas.
-352. P1 — Aplicar correção para múltiplas comparações ao avaliar muitos mercados.
+352. P1 — Aplicar correção para múltiplas comparações ao avaliar muitos mercados. `[x] applyBenjaminiHochberg (FDR)`
 353. P1 — Separar métricas brutas, ajustadas e condicionadas a filtros.
-354. P1 — Detetar degradação gradual e não apenas limiares absolutos.
+354. P1 — Detetar degradação gradual e não apenas limiares absolutos. `[x] detectModelDegradation`
 355. P1 — Suspender automaticamente combinações modelo/mercado degradadas.
 356. P1 — Exigir evidência independente antes de reativar uma combinação suspensa.
 357. P2 — Versionar datasets e seeds de cada backtest.
@@ -89,14 +89,14 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 367. P1 — Cobrir odds decimais inválidas, extremas e alterações durante o fluxo.
 368. P1 — Calcular e guardar CLV a partir de preços comparáveis e timestamps válidos.
 369. P1 — Diferenciar linha de fecho ausente de CLV igual a zero.
-370. P1 — Aplicar limites também à exposição correlacionada por evento.
+370. P1 — Aplicar limites também à exposição correlacionada por evento. `[x] bankroll-placement.ts + testes`
 371. P1 — Testar simultaneidade de pedidos de stake em separadores distintos.
 372. P1 — Definir regras consistentes para void, meia vitória e meia derrota.
-373. P1 — Exibir exposição aberta, realizada e disponível sem dupla contagem.
-374. P1 — Reconciliar a soma do ledger com o saldo apresentado.
+373. P1 — Exibir exposição aberta, realizada e disponível sem dupla contagem. `[x] BankrollPanel + reconcileBankrollLedger`
+374. P1 — Reconciliar a soma do ledger com o saldo apresentado. `[x] reconcileBankrollLedger + alerta`
 375. P1 — Alertar para falhas de sincronização antes de permitir nova colocação.
 376. P2 — Exportar histórico de banca com dados mínimos para auditoria pessoal.
-377. P2 — Mostrar drawdown e perdas em termos absolutos e percentuais.
+377. P2 — Mostrar drawdown e perdas em termos absolutos e percentuais. `[x] BankrollPanel (€ e %)`
 378. P2 — Distinguir banca configurada de fundos realmente disponíveis no operador.
 379. P3 — Não adicionar colocação automática de apostas.
 380. P3 — Não recomendar aumento de stake para recuperar perdas.
@@ -106,7 +106,7 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 381. P0 — Desativar sinais live quando placar ou relógio forem inconsistentes.
 382. P0 — Não usar dados live atrasados como se fossem atuais.
 383. P1 — Deduplicar notificações por evento, tipo, score e janela temporal.
-384. P1 — Permitir desligar cada categoria de notificação separadamente.
+384. P1 — Permitir desligar cada categoria de notificação separadamente. `[x] app-notifications.ts (tips/consensus/live/settlement)`
 385. P1 — Explicar a origem e o timestamp do evento que gerou cada alerta.
 386. P1 — Cancelar pedidos live obsoletos quando o utilizador muda de data/competição.
 387. P1 — Limitar a concorrência e a frequência de polling em separadores ocultos.
@@ -150,9 +150,9 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 ## 421–440 — UX, acessibilidade e idioma (P1/P2)
 
 421. P1 — Rever fluxos críticos com teclado, sem rato ou ecrã tátil.
-422. P1 — Garantir foco visível em todos os botões, links, campos e diálogos.
-423. P1 — Devolver foco ao acionador após fechar modal ou drawer.
-424. P1 — Impedir foco de escapar de diálogos modais abertos.
+422. P1 — Garantir foco visível em todos os botões, links, campos e diálogos. `[x] styles.css :focus-visible`
+423. P1 — Devolver foco ao acionador após fechar modal ou drawer. `[x] PWAStatus modal iOS`
+424. P1 — Impedir foco de escapar de diálogos modais abertos. `[x] PWAStatus modal iOS`
 425. P1 — Dar rótulo acessível a ícones sem texto e gráficos interativos.
 426. P1 — Comunicar erros de formulário junto ao campo e em região anunciável.
 427. P1 — Não depender apenas de cor para estados de risco ou resultados.
@@ -181,7 +181,7 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 447. P1 — Definir estratégia de cache para deploy novo sem servir chunks incompatíveis.
 448. P1 — Testar recuperação de chunk antigo após atualização da PWA.
 449. P1 — Não precachear painéis pesados que o utilizador nunca abriu.
-450. P2 — Confirmar que offline distingue cache disponível de dados atualizados.
+450. P2 — Confirmar que offline distingue cache disponível de dados atualizados. `[x] OfflineIndicator com tempo sem rede`
 451. P2 — Testar instalação, atualização e remoção da PWA em iOS e Android.
 452. P2 — Evitar que cache de API persista dados privados após logout.
 453. P2 — Otimizar imagens por tamanho de exibição e formato suportado.
@@ -189,7 +189,7 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 455. P2 — Configurar alertas para dependências transitivas abandonadas ou vulneráveis.
 456. P2 — Testar memória após sessão longa com polling live.
 457. P2 — Limpar timers, listeners e canais ao desmontar componentes.
-458. P2 — Respeitar preferências de movimento reduzido nas animações.
+458. P2 — Respeitar preferências de movimento reduzido nas animações. `[x] styles.css prefers-reduced-motion`
 459. P2 — Testar rede lenta, modo economia e suspensão do browser.
 460. P3 — Manter métricas de bundle visíveis no CI sem esconder avisos.
 
@@ -204,12 +204,12 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 467. P1 — Distinguir stake simulada de aposta colocada com dinheiro real.
 468. P1 — Não celebrar perdas ou vitórias como prova de qualidade do modelo.
 469. P1 — Permitir desativar desafios de progressão que incentivem escalada de stake.
-470. P1 — Fornecer acesso a recursos locais de apoio após validação por país. `[A validar]`
+470. P1 — Fornecer acesso a recursos locais de apoio após validação por país. `[x] PT: Linha Vida 1414 / SRIJ em BankrollPanel`
 471. P1 — Não recolher mais dados de banca do que o necessário para a função pedida.
-472. P1 — Explicar que ¼-Kelly continua sujeito a perda e erro de modelo.
+472. P1 — Explicar que ¼-Kelly continua sujeito a perda e erro de modelo. `[x] BankrollPanel`
 473. P1 — Evitar que a cor verde de “valor” seja interpretada como baixo risco.
-474. P2 — Pedir confirmação antes de aumentar limites configurados pelo utilizador.
-475. P2 — Permitir ocultar valores monetários em ecrãs partilhados.
+474. P2 — Pedir confirmação antes de aumentar limites configurados pelo utilizador. `[x] confirmação inline em BankrollPanel`
+475. P2 — Permitir ocultar valores monetários em ecrãs partilhados. `[x] botão Ocultar/Mostrar € em BankrollPanel`
 476. P2 — Dar saída simples para terminar sessão e pausar notificações.
 477. P2 — Testar linguagem e acessibilidade dos avisos em ecrãs pequenos.
 478. P2 — Rever conteúdo e requisitos legais por jurisdição antes de lançamento.
@@ -241,7 +241,10 @@ Este registo consolida o trabalho existente e acrescenta uma auditoria acionáve
 
 ## Melhorias aplicadas nesta iteração
 
-- **P0 — Jogo responsável:** aviso junto à gestão de banca e orientação no README.
-- **P1 — Carregamento inicial:** `agent-engine` passou de import estático para chunk dinâmico.
-- **Evidência do build:** o chunk de entrada passou de 534,61 kB (145,72 kB gzip) para 271,08 kB (76,23 kB gzip). O motor de agentes ficou num chunk separado de 264,61 kB (69,35 kB gzip); isto reduz o código da entrada, não o tamanho total transferido quando o motor é usado.
-- **Próximo gate:** validação completa, teste dos fluxos adiados e smoke test no ambiente Preview com feeds reais.
+- **P0 — Jogo responsável e privacidade:** aviso com recursos oficiais em Portugal (Linha Vida 1414 / SRIJ), nota sobre risco de ¼-Kelly, confirmação inline antes de aumentar a banca e botão para ocultar valores (€) em ecrãs partilhados.
+- **P0 — Dados, frescura e proxy ESPN:** cabeçalhos `X-Data-Age-Seconds`, `X-Data-Cached-At` e `X-Data-Stale`, validação de JSON na fronteira, códigos de erro diferenciados (`espn_timeout`, `espn_invalid_json`, `espn_rate_limited`, `espn_upstream_error`) e telemetria de cache em `/api/health?deep=1`.
+- **P0/P1 — Proveniência, risco e estatística (`src/lib/trust-audit.ts`):** validação de snapshots, frescura por modalidade/fase, snapshots imutáveis pré-kickoff com hash determinístico, reconciliação de banca/exposição, correção Benjamini–Hochberg (FDR) e deteção de degradação de Brier.
+- **P0 — Exposição correlacionada no servidor (`server/bankroll-placement.ts`):** teto de exposição aberta por `matchId` (50% do teto diário) e deteção de duplicados mesmo sem `tipId`.
+- **P1/P2 — Notificações, acessibilidade e offline:** preferências por categoria em `app-notifications.ts`, focus-trap/retorno de foco no modal iOS, `aria-live="assertive"` em erros críticos e indicador offline com idade aproximada dos dados.
+- **P1 — Carregamento inicial:** `agent-engine` mantido em chunk dinâmico.
+- **Próximo gate:** validação contínua fora da amostra, testes E2E Playwright em telemóvel/desktop e verificação manual no ambiente Preview/Production com feeds reais.

@@ -59,13 +59,14 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
     ? current.bankroll : initial;
   const amount = Number(source.bankroll);
   const bankroll = finite(amount) && amount > 0 ? amount : 1000;
-  const dailyDate = source.dailyDate === today ? today : today;
-  const weeklyWeek = source.weeklyWeek === week ? week : week;
+  const dailyDate = today;
+  const weeklyWeek = week;
   const dailyStaked = source.dailyDate === today ? Math.max(0, Number(source.dailyStaked) || 0) : 0;
   const weeklyStaked = source.weeklyWeek === week ? Math.max(0, Number(source.weeklyStaked) || 0) : 0;
   const openExposure = Math.max(0, Number(source.openExposure) || 0);
   const peakBankroll = Math.max(bankroll, Number(source.peakBankroll) || bankroll);
   const maxDaily = bankroll * TIPSTER_STRICT.maxDailyExposurePct;
+  const maxPerEvent = maxDaily * 0.5;
   const dailyRemaining = Math.max(0, maxDaily - dailyStaked);
   const weeklyLimit = maxDaily * 4;
   const weeklyRemaining = Math.max(0, weeklyLimit - weeklyStaked);
@@ -77,17 +78,42 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
       : "Exposição diária esgotada — proteger banca.", 409);
   }
 
+  const bets = Array.isArray(current.bankrollBets) ? current.bankrollBets : [];
+  const normalizedMatchId = input.matchId.trim();
+  const normalizedMarket = input.market.trim().toLowerCase();
+  const normalizedSelection = input.selection.trim().toLowerCase();
+  const eventOpenExposure = bets
+    .filter((bet: any) => bet?.status === "open" && String(bet?.matchId ?? "").trim() === normalizedMatchId)
+    .reduce((sum: number, bet: any) => sum + (finite(bet?.stake) && bet.stake > 0 ? bet.stake : 0), 0);
+
   let stake = Number((bankroll * input.stakePct).toFixed(2));
   if (stake < 0.5) stake = Math.min(dailyRemaining, Math.max(0.5, bankroll * 0.002));
   if (stake > dailyRemaining) throw new BankrollPlacementError("daily_limit", `Stake ${stake.toFixed(2)}€ excede restante diário ${dailyRemaining.toFixed(2)}€.`, 409);
   if (stake > weeklyRemaining) throw new BankrollPlacementError("weekly_limit", `Stake ${stake.toFixed(2)}€ excede restante semanal ${weeklyRemaining.toFixed(2)}€.`, 409);
   if (stake > exposureRemaining) throw new BankrollPlacementError("exposure_limit", `Stake ${stake.toFixed(2)}€ excede exposição restante ${exposureRemaining.toFixed(2)}€.`, 409);
+  if (eventOpenExposure + stake > maxPerEvent + 0.01) {
+    throw new BankrollPlacementError(
+      "event_exposure_limit",
+      `Exposição correlacionada no mesmo jogo excede o teto de ${maxPerEvent.toFixed(2)}€ (já aberto: ${eventOpenExposure.toFixed(2)}€).`,
+      409,
+    );
+  }
 
   const id = text(input.tipId, 240) ? input.tipId : `bet:${randomUUID()}`;
-  const bets = Array.isArray(current.bankrollBets) ? current.bankrollBets : [];
-  if (bets.some((bet: any) => bet?.id === id || (bet?.tipId && bet.tipId === input.tipId && bet.status === "open"))) {
+  const isDuplicate = bets.some(
+    (bet: any) =>
+      bet?.id === id ||
+      (bet?.tipId && input.tipId && bet.tipId === input.tipId && bet.status === "open") ||
+      (bet?.status === "open" &&
+        String(bet?.matchId ?? "").trim() === normalizedMatchId &&
+        String(bet?.market ?? "").trim().toLowerCase() === normalizedMarket &&
+        String(bet?.selection ?? "").trim().toLowerCase() === normalizedSelection),
+  );
+  if (isDuplicate) {
     throw new BankrollPlacementError("duplicate_bet", "Já existe stake aberta para esta tip.", 409);
   }
+  void dailyDate;
+  void weeklyWeek;
   const placedAt = new Date().toISOString();
   const bet = {
     id, tipId: input.tipId, matchId: input.matchId.trim(), match: input.match.trim(),

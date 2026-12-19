@@ -49,7 +49,7 @@ export default class AppErrorBoundary extends Component<Props, State> {
     if (this.state.hasError) {
       if (this.props.fullscreen) {
         return (
-          <main className="access-gate" role="alert">
+          <main className="access-gate" role="alert" aria-live="assertive">
             <section className="access-card">
               <h1>Não foi possível abrir a página</h1>
               <p className="access-muted">
@@ -65,7 +65,7 @@ export default class AppErrorBoundary extends Component<Props, State> {
         );
       }
       return (
-        <section className="panel error-boundary-panel" role="alert">
+        <section className="panel error-boundary-panel" role="alert" aria-live="assertive">
           <div className="empty-box">
             <AlertTriangle size={26} className="text-warning" />
             <h4>
