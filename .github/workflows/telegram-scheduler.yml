@@ -1,0 +1,50 @@
+name: Telegram Automatic Scanner
+
+on:
+  schedule:
+    # Stagger away from minute 0 to reduce GitHub Actions schedule congestion.
+    # GitHub free-tier schedules are best effort and may be delayed.
+    - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
+
+concurrency:
+  group: telegram-automatic-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check configuration
+        id: cfg
+        env:
+          APP_PUBLIC_URL: ${{ secrets.APP_PUBLIC_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$APP_PUBLIC_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "APP_PUBLIC_URL ou CRON_SECRET não configurado."
+            exit 1
+          fi
+
+      - name: Run pre-match specialist
+        env:
+          APP_PUBLIC_URL: ${{ secrets.APP_PUBLIC_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -fsS --retry 2 --retry-delay 3 --max-time 60 -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            -d '{"mode":"digest"}' \
+            "${APP_PUBLIC_URL%/}/api/telegram/dispatch"
+          echo ""
+
+      - name: Run live score specialist
+        env:
+          APP_PUBLIC_URL: ${{ secrets.APP_PUBLIC_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -fsS --retry 2 --retry-delay 3 --max-time 60 -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            "${APP_PUBLIC_URL%/}/api/telegram/live-scan"
+          echo ""
