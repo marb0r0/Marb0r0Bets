@@ -41,9 +41,11 @@ type TelegramStore = {
   historyBackfillOffset: number;
   lastHistoryBackfillAt: string | null;
   lastNoPickReportAt: string | null;
+  lastNoPickReportVersion: number | null;
   lastScan: {
     at: string;
     matchesScanned: number;
+    preMatchCount: number;
     historicalResults: number;
     rawCandidates: number;
     qualityEligible: number;
@@ -85,6 +87,7 @@ function createEmptyStore(): TelegramStore {
     historyBackfillOffset: 0,
     lastHistoryBackfillAt: null,
     lastNoPickReportAt: null,
+    lastNoPickReportVersion: null,
     lastScan: null,
     subscribers: {},
     rateLimits: {},
@@ -108,6 +111,7 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
     historyBackfillOffset: Number.isInteger(raw?.historyBackfillOffset) ? Math.max(0, Number(raw?.historyBackfillOffset)) : 0,
     lastHistoryBackfillAt: typeof raw?.lastHistoryBackfillAt === "string" ? raw.lastHistoryBackfillAt : null,
     lastNoPickReportAt: typeof raw?.lastNoPickReportAt === "string" ? raw.lastNoPickReportAt : null,
+    lastNoPickReportVersion: Number.isInteger(raw?.lastNoPickReportVersion) ? Number(raw?.lastNoPickReportVersion) : null,
     lastScan: raw?.lastScan && typeof raw.lastScan === "object" ? raw.lastScan : null,
     subscribers: raw?.subscribers && typeof raw.subscribers === "object" ? raw.subscribers : {},
     rateLimits: raw?.rateLimits && typeof raw.rateLimits === "object" ? raw.rateLimits : {},
@@ -355,7 +359,11 @@ async function sendNoPickSupervisorReport(
 ): Promise<number> {
   const now = Date.now();
   const last = Date.parse(store.lastNoPickReportAt ?? "");
-  if (Number.isFinite(last) && now - last < 6 * 60 * 60 * 1000) return 0;
+  if (
+    store.lastNoPickReportVersion === 2 &&
+    Number.isFinite(last) &&
+    now - last < 6 * 60 * 60 * 1000
+  ) return 0;
   const e = escapeTelegramMarkdownV2;
   const qualified = details.candidates.filter((c) =>
     !c.degraded && c.grade !== "C" && c.historicalMatches >= 30 &&
@@ -398,7 +406,10 @@ async function sendNoPickSupervisorReport(
       store.stats.lastError = result.error ?? `HTTP ${result.status}`;
     }
   }
-  if (sent > 0) store.lastNoPickReportAt = new Date(now).toISOString();
+  if (sent > 0) {
+    store.lastNoPickReportAt = new Date(now).toISOString();
+    store.lastNoPickReportVersion = 2;
+  }
   return sent;
 }
 
@@ -814,6 +825,7 @@ export async function runScheduledPreMatchDigest(options?: {
   store.lastScan = {
     at: new Date().toISOString(),
     matchesScanned: scanResult.matchesCount,
+    preMatchCount: scanResult.diagnostics.preMatchCount,
     historicalResults: scanResult.historyCount,
     rawCandidates: pool.length,
     qualityEligible,
@@ -1159,7 +1171,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       `Estado: ${prev.active ? "ATIVO" : "SILENCIADO"} · Pré-jogo: ${prev.preMatch ? "Sim" : "Não"} · Ao vivo: ${prev.live ? "Sim" : "Não"} · EV mín.: +${(prev.minEv * 100).toFixed(1)}%`
     );
     const scanStatus = store.lastScan
-      ? e(`Último scanner: ${store.lastScan.matchesScanned} jogos · ${store.lastScan.historicalResults} resultados históricos · ${store.lastScan.rawCandidates} candidatos · ${store.lastScan.qualityEligible} elegíveis · ${store.lastScan.result}`)
+      ? e(`Último scanner: ${store.lastScan.matchesScanned} jogos · ${store.lastScan.preMatchCount} pré-jogos · ${store.lastScan.missingOdds} sem odds · ${store.lastScan.historicalResults} resultados históricos · ${store.lastScan.rawCandidates} candidatos · ${store.lastScan.qualityEligible} elegíveis · ${store.lastScan.result}`)
       : e("Ainda não existe uma execução registada do scanner.");
     reply = preferenceStatus + "\n" + scanStatus;
   } else {
