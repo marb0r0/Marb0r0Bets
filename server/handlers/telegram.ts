@@ -8,7 +8,7 @@ import {
   type MatchView,
 } from "../../src/lib/football.ts";
 import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
-import { ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
+import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
 import {
   canSendToChat,
   computeAlertDedupeKey,
@@ -552,6 +552,48 @@ async function backfillHistoricalResults(store: TelegramStore): Promise<{ date: 
   }
 }
 
+async function applyStoredOddsFallback(matches: MatchView[]): Promise<{ matches: MatchView[]; recovered: number }> {
+  if (!process.env.DATABASE_URL?.trim()) return { matches, recovered: 0 };
+  const now = Date.now();
+  try {
+    const sql = getSql();
+    await ensureClosingLinesTable(sql);
+    const rows = (await sql`
+      SELECT match_id, payload
+      FROM marborobets_closing_lines
+      ORDER BY updated_at DESC
+      LIMIT 5000
+    `) as Array<{ match_id: string; payload?: Record<string, unknown> }>;
+    const stored = new Map<string, { odds: { home: number; draw: number; away: number } }>();
+    for (const row of rows) {
+      const payload = row.payload;
+      if (!payload || typeof payload !== "object" || payload.lockedAt) continue;
+      const updatedAt = Date.parse(String(payload.updatedAt ?? ""));
+      if (!Number.isFinite(updatedAt) || now - updatedAt < 0 || now - updatedAt > 6 * 60 * 60 * 1000) continue;
+      const rawOdds = (payload.latestOdds ?? payload.openOdds) as Record<string, unknown> | null;
+      if (!rawOdds || typeof rawOdds !== "object") continue;
+      const odds = { home: Number(rawOdds.home), draw: Number(rawOdds.draw), away: Number(rawOdds.away) };
+      if (![odds.home, odds.draw, odds.away].every((value) => Number.isFinite(value) && value > 1 && value <= 1000)) continue;
+      stored.set(row.match_id, { odds });
+    }
+    let recovered = 0;
+    const enriched = matches.map((match) => {
+      if (match.phase !== "pre" || match.odds) return match;
+      const snapshot = stored.get(match.id);
+      if (!snapshot) return match;
+      recovered += 1;
+      return { ...match, odds: snapshot.odds, book: match.book ?? "App odds snapshot" };
+    });
+    return { matches: enriched, recovered };
+  } catch (err) {
+    console.error(JSON.stringify({
+      event: "telegram_stored_odds_read_error",
+      message: err instanceof Error ? err.message : String(err),
+    }));
+    return { matches, recovered: 0 };
+  }
+}
+
 async function loadWorkspaceHistoricalResults(): Promise<HistoricalMatchResult[]> {
   if (!process.env.DATABASE_URL?.trim()) return [];
   try {
@@ -627,7 +669,14 @@ async function loadFootballCandidatesAsync(): Promise<CandidateScanResult> {
   try {
     const history = await loadWorkspaceHistoricalResults();
     const board = await fetchFootballBoardByDateDirect(today, history);
-    const candidates = scanMatchesToCandidates(board.matches, board.generatedAt, board.feedStatus);
+    const oddsFallback = await applyStoredOddsFallback(board.matches);
+    const candidates = scanMatchesToCandidates(oddsFallback.matches, board.generatedAt, board.feedStatus);
+    if (oddsFallback.recovered > 0) {
+      console.info(JSON.stringify({
+        event: "telegram_stored_odds_recovered",
+        count: oddsFallback.recovered,
+      }));
+    }
     liveScanCache = {
       at: Date.now(),
       date: today,
