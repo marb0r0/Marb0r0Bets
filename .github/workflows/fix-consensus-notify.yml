@@ -1,8 +1,0 @@
-name: Fix consensus notify (disabled)
-on:
-  workflow_dispatch:
-jobs:
-  noop:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "Already applied."
