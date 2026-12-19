@@ -487,6 +487,10 @@ async function backfillHistoricalResults(store: TelegramStore): Promise<{ date: 
   if (!process.env.DATABASE_URL?.trim()) {
     return { date: "", fetched: 0, total: 0, persisted: false };
   }
+  const lastBackfill = Date.parse(store.lastHistoryBackfillAt ?? "");
+  if (Number.isFinite(lastBackfill) && Date.now() - lastBackfill < 6 * 60 * 60 * 1000) {
+    return { date: "", fetched: 0, total: 0, persisted: false };
+  }
   const offset = store.historyBackfillOffset % 30;
   const target = new Date();
   target.setUTCHours(0, 0, 0, 0);
