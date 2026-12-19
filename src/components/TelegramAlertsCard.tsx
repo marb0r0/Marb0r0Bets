@@ -23,6 +23,16 @@ type TelegramStatus = {
     result: string;
   } | null;
   lastNoPickReportAt?: string | null;
+  apiFootball?: {
+    keyConfigured: boolean;
+    requestsToday: number;
+    remaining: number | null;
+    preOddsAvailable: number;
+    liveOddsAvailable: number;
+    preFetchedAt: string | null;
+    liveFetchedAt: string | null;
+    lastError: string | null;
+  };
   stats: {
     sentCount: number;
     failedCount: number;
@@ -225,6 +235,28 @@ export default function TelegramAlertsCard() {
 
         <div className="kpi-card">
           <div className="kpi-head">
+            <span>Odds API-Football</span>
+            <Activity size={16} />
+          </div>
+          <strong className={status?.apiFootball?.keyConfigured ? "text-positive" : undefined}>
+            {status?.apiFootball?.keyConfigured ? "Ligada" : "Chave por ligar"}
+          </strong>
+          <small>
+            {status?.apiFootball?.keyConfigured
+              ? `${status.apiFootball.preOddsAvailable} pré-live · ${status.apiFootball.liveOddsAvailable} live · ${status.apiFootball.requestsToday}/80 pedidos usados`
+              : "Adiciona API_FOOTBALL_KEY nas variáveis da Vercel"}
+          </small>
+          <small>
+            {status?.apiFootball?.lastError
+              ? `Último erro: ${status.apiFootball.lastError}`
+              : status?.apiFootball?.remaining !== null && status?.apiFootball?.remaining !== undefined
+                ? `${status.apiFootball.remaining} pedidos restantes segundo a API`
+                : "A quota só começa a ser consumida depois de ligar a chave"}
+          </small>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
             <span>Último envio</span>
             <CheckCircle2 size={16} />
           </div>
@@ -256,7 +288,8 @@ export default function TelegramAlertsCard() {
             No painel de ambiente da Vercel (e do servidor), define{" "}
             <code>TELEGRAM_BOT_TOKEN</code>, <code>TELEGRAM_CHAT_ID</code>,{" "}
             <code>TELEGRAM_WEBHOOK_SECRET</code>, <code>CRON_SECRET</code> e{" "}
-            <code>APP_PUBLIC_URL</code> (HTTPS). Nunca coloques tokens no código nem no frontend.
+            <code>APP_PUBLIC_URL</code> (HTTPS). Para odds pré-jogo e live, adiciona também{" "}
+            <code>API_FOOTBALL_KEY</code> nas variáveis de ambiente da Vercel. Nunca coloques tokens no código nem no frontend.
           </li>
           <li>
             O workflow <code>telegram-scheduler.yml</code> faz a análise pré-jogo e a monitorização
