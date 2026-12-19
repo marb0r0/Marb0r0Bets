@@ -53,7 +53,7 @@ function extractFromGroup(group: UnknownRecord, home: string, away: string): Api
     const parsed: Partial<ApiFootballOddsRecord["odds"]> = {};
     for (const rawValue of values) {
       const item = record(rawValue);
-      if (!item) continue;
+      if (!item || item.suspended === true || item.main === false) continue;
       const side = sideForValue(text(item.value), home, away);
       const odd = numericOdd(item.odd);
       if (side && odd !== null) parsed[side] = odd;
@@ -88,7 +88,8 @@ export function parseApiFootballOdds(payload: ApiFootballPayload): ApiFootballOd
     for (const rawGroup of groups) {
       const group = record(rawGroup);
       if (!group) continue;
-      const odds = extractFromGroup(group, home, away);
+      const directOdds = extractFromGroup({ bets: [group] }, home, away);
+      const odds = directOdds ?? extractFromGroup(group, home, away);
       if (odds) {
         selected = { odds, bookmaker: text(group.name) || "API-Football" };
         break;
