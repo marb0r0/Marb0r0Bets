@@ -389,12 +389,18 @@ async function loadWorkspaceHistoricalResults(): Promise<HistoricalMatchResult[]
     const rows = (await sql`
       SELECT payload->'historicalResults' AS results
       FROM marborobets_workspace
-      ORDER BY updated_at DESC
+      WHERE workspace_key = 'primary'
       LIMIT 1
     `) as Array<{ results?: unknown }>;
     const list = rows[0]?.results;
     return Array.isArray(list) ? (list as HistoricalMatchResult[]) : [];
-  } catch {
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: "telegram_historical_results_read_error",
+        message: err instanceof Error ? err.message : String(err),
+      })
+    );
     return [];
   }
 }
@@ -530,7 +536,7 @@ export async function runScheduledPreMatchDigest(options?: {
     const e = escapeTelegramMarkdownV2;
     const msg = [
       `*${e("MARB0R0BETS · TESTE DE ALERTAS")}*`,
-      e("Bot ligado corretamente. Alertas pré-jogo e ao vivo prontos com quality gates ativos."),
+      e("Teste de ligação concluído. Esta mensagem confirma apenas o envio pelo Telegram; não confirma que existam jogos ou tips elegíveis."),
       appUrl ? `Abrir app: ${e(appUrl)}` : "",
     ]
       .filter(Boolean)
@@ -569,6 +575,14 @@ export async function runScheduledPreMatchDigest(options?: {
       : await loadFootballCandidatesAsync();
 
   const pool = scanResult.candidates;
+  console.info(JSON.stringify({
+    event: "telegram_pre_match_scan",
+    source: scanResult.source,
+    matchesScanned: scanResult.matchesCount,
+    historicalResults: scanResult.historyCount,
+    rawCandidates: pool.length,
+    recipients: targets.length,
+  }));
   if (pool.length === 0) {
     return {
       ok: true,
@@ -579,7 +593,9 @@ export async function runScheduledPreMatchDigest(options?: {
       source: scanResult.source,
       matchesScanned: scanResult.matchesCount,
       historyCount: scanResult.historyCount,
-      reason: "no_candidates",
+      reason: scanResult.historyCount === 0
+        ? "no_candidates_historical_results_missing"
+        : "no_candidates_after_quality_gates",
     };
   }
 
