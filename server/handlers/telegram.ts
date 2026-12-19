@@ -348,11 +348,19 @@ async function sendNoPickSupervisorReport(
     !c.degraded && c.grade !== "C" && c.historicalMatches >= 30 &&
     c.edge >= 0.03 && c.expectedValue >= 0.02
   ).length;
+  const rejected = {
+    lowHistory: details.candidates.filter((c) => c.historicalMatches < 30).length,
+    degraded: details.candidates.filter((c) => c.degraded).length,
+    gradeC: details.candidates.filter((c) => c.grade === "C").length,
+    lowEdge: details.candidates.filter((c) => c.edge < 0.03).length,
+    lowEv: details.candidates.filter((c) => c.expectedValue < 0.02).length,
+  };
   const lines = [
     `*\u{1F50E} MARB0R0BETS · RELATÓRIO DO SCANNER*`,
     e("Ainda não foi encontrada uma tip que passe todos os critérios. Não vou inventar apostas."),
     e(`Jogos analisados: ${details.matches} · Histórico guardado: ${details.history} · Candidatos: ${details.candidates.length}`),
     e(`Candidatos com EV/edge/amostra suficientes: ${qualified}`),
+    e(`Rejeitados — histórico: ${rejected.lowHistory} · degradados: ${rejected.degraded} · grau C: ${rejected.gradeC} · edge baixo: ${rejected.lowEdge} · EV baixo: ${rejected.lowEv}`),
     e(`Pré-jogos: ${details.diagnostics?.preMatchCount ?? 0} · Sem odds: ${details.diagnostics?.missingOddsCount ?? 0} · Odds inválidas: ${details.diagnostics?.invalidPriceCount ?? 0}`),
     e(`Notas do motor: ${details.diagnostics?.blockedReason ?? "sem bloqueio de feed/atualidade"} · Limiar: ${details.diagnostics?.threshold ?? "não atingido"}`),
     e(`Estado: ${details.reason}`),
@@ -723,6 +731,7 @@ export async function runScheduledPreMatchDigest(options?: {
           source: "payload",
           historyCount: options.candidates.filter((c) => c.historicalMatches >= 30).length,
           matchesCount: options.candidates.length,
+          diagnostics: lastDecisionScanDiagnostics,
         }
       : await loadFootballCandidatesAsync();
 
@@ -733,6 +742,7 @@ export async function runScheduledPreMatchDigest(options?: {
     matchesScanned: scanResult.matchesCount,
     historicalResults: scanResult.historyCount,
     rawCandidates: pool.length,
+    decisionDiagnostics: scanResult.diagnostics,
     recipients: targets.length,
   }));
   if (pool.length === 0) {
