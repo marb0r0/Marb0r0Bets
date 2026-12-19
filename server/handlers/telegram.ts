@@ -53,6 +53,7 @@ type TelegramStore = {
     preOdds: ApiFootballOddsRecord[];
     liveOdds: ApiFootballOddsRecord[];
     lastError: string | null;
+    lastRequest: { endpoint: string; httpStatus: number | null; results: number | null; responseCount: number; responseKeys: string[]; parsedCount: number | null } | null;
   };
   lastScan: {
     at: string;
@@ -109,6 +110,7 @@ function createEmptyStore(): TelegramStore {
       preOdds: [],
       liveOdds: [],
       lastError: null,
+      lastRequest: null,
     },
     lastScan: null,
     subscribers: {},
@@ -143,6 +145,7 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
       preOdds: Array.isArray(raw?.apiFootball?.preOdds) ? raw.apiFootball.preOdds : [],
       liveOdds: Array.isArray(raw?.apiFootball?.liveOdds) ? raw.apiFootball.liveOdds : [],
       lastError: typeof raw?.apiFootball?.lastError === "string" ? raw.apiFootball.lastError : null,
+      lastRequest: raw?.apiFootball?.lastRequest && typeof raw.apiFootball.lastRequest === "object" ? raw.apiFootball.lastRequest : null,
     },
     lastScan: raw?.lastScan && typeof raw.lastScan === "object" ? raw.lastScan : null,
     subscribers: raw?.subscribers && typeof raw.subscribers === "object" ? raw.subscribers : {},
@@ -524,6 +527,15 @@ async function requestApiFootball(
     const remaining = Number(response.headers.get("x-ratelimit-requests-remaining"));
     if (Number.isFinite(remaining)) store.apiFootball.remaining = remaining;
     const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
+    const responseRows = Array.isArray(payload?.response) ? payload.response : [];
+    store.apiFootball.lastRequest = {
+      endpoint,
+      httpStatus: response.status,
+      results: Number.isFinite(Number(payload?.results)) ? Number(payload?.results) : null,
+      responseCount: responseRows.length,
+      responseKeys: payload ? Object.keys(payload).slice(0, 12) : [],
+      parsedCount: null,
+    };
     if (!response.ok) {
       const error = `http_${response.status}`;
       store.apiFootball.lastError = error;
@@ -566,6 +578,7 @@ async function refreshApiFootballOdds(
     const result = await requestApiFootball(store, "odds/live");
     if (!result.payload) return { refreshed: false, count: 0, reason: result.error ?? "request_failed" };
     const odds = parseApiFootballOdds(result.payload as never);
+    if (store.apiFootball.lastRequest) store.apiFootball.lastRequest.parsedCount = odds.length;
     store.apiFootball.liveOdds = odds;
     store.apiFootball.liveFetchedAt = new Date().toISOString();
     return { refreshed: true, count: odds.length, reason: odds.length ? "updated" : "no_live_odds" };
@@ -580,7 +593,9 @@ async function refreshApiFootballOdds(
       break;
     }
     const payload = result.payload as never;
-    allOdds.push(...parseApiFootballOdds(payload));
+    const parsed = parseApiFootballOdds(payload);
+    if (store.apiFootball.lastRequest) store.apiFootball.lastRequest.parsedCount = parsed.length;
+    allOdds.push(...parsed);
     const paging = result.payload.paging as { total?: number } | undefined;
     pages = Math.min(3, Math.max(1, Number(paging?.total ?? 1)));
   }
@@ -1134,6 +1149,7 @@ async function handleStatus(req: ApiRequest, res: ApiResponse) {
       preFetchedAt: store.apiFootball.preFetchedAt,
       liveFetchedAt: store.apiFootball.liveFetchedAt,
       lastError: store.apiFootball.lastError,
+      lastRequest: store.apiFootball.lastRequest,
     },
     stats: store.stats,
   });
