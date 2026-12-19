@@ -13,7 +13,7 @@ type TelegramStatus = {
   lastScan?: {
     at: string;
     matchesScanned: number;
-    preMatchCount: number;
+    preMatchCount?: number;
     historicalResults: number;
     rawCandidates: number;
     qualityEligible: number;
@@ -213,7 +213,7 @@ export default function TelegramAlertsCard() {
           </strong>
           <small>
             {status?.lastScan
-              ? `${status.lastScan.matchesScanned} jogos · ${status.lastScan.preMatchCount} pré-jogos · ${status.lastScan.missingOdds} sem odds`
+              ? `${status.lastScan.matchesScanned} jogos · ${status.lastScan.preMatchCount ?? 0} pré-jogos · ${status.lastScan.missingOdds} sem odds`
               : "Ainda sem execução registada"}
           </small>
           <small>
