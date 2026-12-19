@@ -2,7 +2,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { buildDecisionScan } from "../../src/lib/decision-engine.ts";
-import type { MatchView } from "../../src/lib/football.ts";
+import {
+  fetchFootballBoardByDateDirect,
+  type MatchView,
+} from "../../src/lib/football.ts";
+import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
+import { ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
 import {
   canSendToChat,
   computeAlertDedupeKey,
@@ -47,7 +52,15 @@ const DEFAULT_DATA_DIR = path.resolve(process.cwd(), ".data");
 const IS_SERVERLESS_VERCEL =
   process.env.VERCEL === "1" || process.env.VERCEL === "true";
 const DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const LIVE_SCAN_CACHE_TTL_MS = 60_000;
 const CHAT_ID_REGEX = /^-?\d{4,20}$/;
+
+type PersistenceMode = "postgres" | "file" | "memory";
+
+function getPersistenceMode(): PersistenceMode {
+  if (process.env.DATABASE_URL?.trim()) return "postgres";
+  return IS_SERVERLESS_VERCEL ? "memory" : "file";
+}
 
 function createEmptyStore(): TelegramStore {
   return {
@@ -67,6 +80,34 @@ function createEmptyStore(): TelegramStore {
 let memoryStore: TelegramStore = createEmptyStore();
 let hydrated = false;
 
+function normalizeStore(raw: Partial<TelegramStore> | null | undefined): TelegramStore {
+  return {
+    sentKeys: raw?.sentKeys && typeof raw.sentKeys === "object" ? raw.sentKeys : {},
+    subscribers: raw?.subscribers && typeof raw.subscribers === "object" ? raw.subscribers : {},
+    rateLimits: raw?.rateLimits && typeof raw.rateLimits === "object" ? raw.rateLimits : {},
+    stats: {
+      sentCount: Number(raw?.stats?.sentCount ?? 0),
+      failedCount: Number(raw?.stats?.failedCount ?? 0),
+      lastDigestAt: typeof raw?.stats?.lastDigestAt === "string" ? raw.stats.lastDigestAt : null,
+      lastLiveAt: typeof raw?.stats?.lastLiveAt === "string" ? raw.stats.lastLiveAt : null,
+      lastError: typeof raw?.stats?.lastError === "string" ? raw.stats.lastError : null,
+    },
+  };
+}
+
+function pruneStore(store: TelegramStore): void {
+  const cutoff = Date.now() - DEDUPE_TTL_MS;
+  for (const [k, ts] of Object.entries(store.sentKeys)) {
+    if (!Number.isFinite(ts) || ts < cutoff) delete store.sentKeys[k];
+  }
+  const hourCutoff = Date.now() - 60 * 60 * 1000;
+  for (const [chatId, list] of Object.entries(store.rateLimits)) {
+    const filtered = list.filter((ts) => Number.isFinite(ts) && ts > hourCutoff);
+    if (filtered.length > 0) store.rateLimits[chatId] = filtered;
+    else delete store.rateLimits[chatId];
+  }
+}
+
 function getStorePath(): string {
   return path.join(DEFAULT_DATA_DIR, STORE_FILENAME);
 }
@@ -79,35 +120,42 @@ function hydrateStore(): TelegramStore {
     const file = getStorePath();
     if (!fs.existsSync(file)) return memoryStore;
     const raw = JSON.parse(fs.readFileSync(file, "utf-8")) as Partial<TelegramStore>;
-    memoryStore = {
-      sentKeys: raw.sentKeys && typeof raw.sentKeys === "object" ? raw.sentKeys : {},
-      subscribers: raw.subscribers && typeof raw.subscribers === "object" ? raw.subscribers : {},
-      rateLimits: raw.rateLimits && typeof raw.rateLimits === "object" ? raw.rateLimits : {},
-      stats: {
-        sentCount: Number(raw.stats?.sentCount ?? 0),
-        failedCount: Number(raw.stats?.failedCount ?? 0),
-        lastDigestAt: typeof raw.stats?.lastDigestAt === "string" ? raw.stats.lastDigestAt : null,
-        lastLiveAt: typeof raw.stats?.lastLiveAt === "string" ? raw.stats.lastLiveAt : null,
-        lastError: typeof raw.stats?.lastError === "string" ? raw.stats.lastError : null,
-      },
-    };
+    memoryStore = normalizeStore(raw);
   } catch {
     memoryStore = createEmptyStore();
   }
   return memoryStore;
 }
 
+async function hydrateStoreAsync(): Promise<TelegramStore> {
+  if (process.env.DATABASE_URL?.trim()) {
+    try {
+      const sql = getSql();
+      await ensureTelegramStoreTable(sql);
+      const rows = (await sql`
+        SELECT payload FROM marborobets_telegram_store WHERE store_key = 'default' LIMIT 1
+      `) as Array<{ payload?: Partial<TelegramStore> }>;
+      if (rows[0]?.payload) {
+        memoryStore = normalizeStore(rows[0].payload);
+      } else {
+        memoryStore = createEmptyStore();
+      }
+      hydrated = true;
+      return memoryStore;
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: "telegram_store_pg_read_error",
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+  return hydrateStore();
+}
+
 function persistStore(store: TelegramStore): void {
-  const cutoff = Date.now() - DEDUPE_TTL_MS;
-  for (const [k, ts] of Object.entries(store.sentKeys)) {
-    if (!Number.isFinite(ts) || ts < cutoff) delete store.sentKeys[k];
-  }
-  const hourCutoff = Date.now() - 60 * 60 * 1000;
-  for (const [chatId, list] of Object.entries(store.rateLimits)) {
-    const filtered = list.filter((ts) => Number.isFinite(ts) && ts > hourCutoff);
-    if (filtered.length > 0) store.rateLimits[chatId] = filtered;
-    else delete store.rateLimits[chatId];
-  }
+  pruneStore(store);
   memoryStore = store;
   if (IS_SERVERLESS_VERCEL) return;
   try {
@@ -119,6 +167,33 @@ function persistStore(store: TelegramStore): void {
   } catch {
     // Non-fatal on read-only filesystem
   }
+}
+
+async function persistStoreAsync(store: TelegramStore): Promise<void> {
+  pruneStore(store);
+  memoryStore = store;
+  if (process.env.DATABASE_URL?.trim()) {
+    try {
+      const sql = getSql();
+      await ensureTelegramStoreTable(sql);
+      const payloadJson = JSON.stringify(store);
+      await sql`
+        INSERT INTO marborobets_telegram_store (store_key, payload, updated_at)
+        VALUES ('default', ${payloadJson}::jsonb, NOW())
+        ON CONFLICT (store_key)
+        DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()
+      `;
+      return;
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: "telegram_store_pg_write_error",
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+  persistStore(store);
 }
 
 function safeEqualSecret(actual: string, expected: string): boolean {
@@ -247,11 +322,85 @@ async function sendTelegramMessage(
   }
 }
 
-function loadCachedFootballCandidates(): TelegramAlertCandidate[] {
-  if (IS_SERVERLESS_VERCEL) return [];
+type CandidateScanResult = {
+  candidates: TelegramAlertCandidate[];
+  source: "local-cache" | "live-espn" | "memory-cache" | "payload";
+  historyCount: number;
+  matchesCount: number;
+};
+
+let liveScanCache: {
+  at: number;
+  date: string;
+  candidates: TelegramAlertCandidate[];
+  historyCount: number;
+  matchesCount: number;
+} | null = null;
+
+function todayUtcYyyymmdd(): string {
+  const now = new Date();
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(now.getUTCDate()).padStart(2, "0");
+  return `${y}${m}${d}`;
+}
+
+function scanMatchesToCandidates(
+  matches: MatchView[],
+  generatedAt?: string
+): TelegramAlertCandidate[] {
+  const scan = buildDecisionScan(matches, {
+    tipsterMode: false,
+    minimumOdds: 1.4,
+    minimumProbability: 45,
+    minimumEdge: 0.03,
+    minimumExpectedValue: 0.02,
+    minLeagueMatches: 30,
+    maxDataAgeMs: 12 * 60 * 60 * 1000,
+    generatedAt,
+  });
+  return scan.candidates.map((c) => ({
+    pickId: `${c.matchId}:${c.market}`,
+    matchId: c.matchId,
+    match: c.match,
+    league: c.league,
+    kickoff: c.kickoff,
+    market: c.market,
+    selection: c.selection,
+    odds: c.odds,
+    probability: c.probability,
+    edge: c.edge,
+    expectedValue: c.expectedValue,
+    historicalMatches: c.historicalMatches,
+    grade: c.grade,
+    degraded: c.action === "observar",
+    alternativeLine: c.alternativeLine?.label ?? null,
+  }));
+}
+
+async function loadWorkspaceHistoricalResults(): Promise<HistoricalMatchResult[]> {
+  if (!process.env.DATABASE_URL?.trim()) return [];
+  try {
+    const sql = getSql();
+    await ensureWorkspaceTable(sql);
+    const rows = (await sql`
+      SELECT payload->'historicalResults' AS results
+      FROM marborobets_workspace
+      ORDER BY updated_at DESC
+      LIMIT 1
+    `) as Array<{ results?: unknown }>;
+    const list = rows[0]?.results;
+    return Array.isArray(list) ? (list as HistoricalMatchResult[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadLocalCachedBoard(maxAgeMs: number): { matches: MatchView[]; generatedAt?: string } | null {
+  if (IS_SERVERLESS_VERCEL) return null;
   try {
     const boardPath = path.join(DEFAULT_DATA_DIR, "football-boards.json");
-    if (!fs.existsSync(boardPath)) return [];
+    if (!fs.existsSync(boardPath)) return null;
     const parsed = JSON.parse(fs.readFileSync(boardPath, "utf-8")) as Record<
       string,
       { matches?: MatchView[]; generatedAt?: string }
@@ -259,37 +408,74 @@ function loadCachedFootballCandidates(): TelegramAlertCandidate[] {
     const newest = Object.values(parsed)
       .filter((entry) => Array.isArray(entry?.matches) && entry.matches.length > 0)
       .sort((a, b) => Date.parse(b.generatedAt ?? "") - Date.parse(a.generatedAt ?? ""))[0];
-    if (!newest?.matches?.length) return [];
-
-    const scan = buildDecisionScan(newest.matches, {
-      tipsterMode: false,
-      minimumOdds: 1.4,
-      minimumProbability: 45,
-      minimumEdge: 0.03,
-      minimumExpectedValue: 0.02,
-      minLeagueMatches: 30,
-      maxDataAgeMs: 12 * 60 * 60 * 1000,
-      generatedAt: newest.generatedAt,
-    });
-    return scan.candidates.map((c) => ({
-      pickId: `${c.matchId}:${c.market}`,
-      matchId: c.matchId,
-      match: c.match,
-      league: c.league,
-      kickoff: c.kickoff,
-      market: c.market,
-      selection: c.selection,
-      odds: c.odds,
-      probability: c.probability,
-      edge: c.edge,
-      expectedValue: c.expectedValue,
-      historicalMatches: c.historicalMatches,
-      grade: c.grade,
-      degraded: c.action === "observar",
-      alternativeLine: c.alternativeLine?.label ?? null,
-    }));
+    if (!newest?.matches?.length) return null;
+    const ageMs = Date.now() - Date.parse(newest.generatedAt ?? "");
+    if (Number.isFinite(ageMs) && ageMs > maxAgeMs) return null;
+    return { matches: newest.matches, generatedAt: newest.generatedAt };
   } catch {
-    return [];
+    return null;
+  }
+}
+
+async function loadFootballCandidatesAsync(): Promise<CandidateScanResult> {
+  const localFresh = loadLocalCachedBoard(5 * 60 * 1000);
+  if (localFresh) {
+    return {
+      candidates: scanMatchesToCandidates(localFresh.matches, localFresh.generatedAt),
+      source: "local-cache",
+      historyCount: localFresh.matches.filter((m) => m.historicalMatches > 0).length,
+      matchesCount: localFresh.matches.length,
+    };
+  }
+
+  const today = todayUtcYyyymmdd();
+  if (
+    liveScanCache &&
+    liveScanCache.date === today &&
+    Date.now() - liveScanCache.at < LIVE_SCAN_CACHE_TTL_MS
+  ) {
+    return {
+      candidates: liveScanCache.candidates,
+      source: "memory-cache",
+      historyCount: liveScanCache.historyCount,
+      matchesCount: liveScanCache.matchesCount,
+    };
+  }
+
+  try {
+    const history = await loadWorkspaceHistoricalResults();
+    const board = await fetchFootballBoardByDateDirect(today, history);
+    const candidates = scanMatchesToCandidates(board.matches, board.generatedAt);
+    liveScanCache = {
+      at: Date.now(),
+      date: today,
+      candidates,
+      historyCount: history.length,
+      matchesCount: board.matches.length,
+    };
+    return {
+      candidates,
+      source: "live-espn",
+      historyCount: history.length,
+      matchesCount: board.matches.length,
+    };
+  } catch (err) {
+    console.error(
+      JSON.stringify({
+        event: "telegram_live_scan_error",
+        message: err instanceof Error ? err.message : String(err),
+      })
+    );
+    const localAny = loadLocalCachedBoard(12 * 60 * 60 * 1000);
+    if (localAny) {
+      return {
+        candidates: scanMatchesToCandidates(localAny.matches, localAny.generatedAt),
+        source: "local-cache",
+        historyCount: localAny.matches.filter((m) => m.historicalMatches > 0).length,
+        matchesCount: localAny.matches.length,
+      };
+    }
+    return { candidates: [], source: "live-espn", historyCount: 0, matchesCount: 0 };
   }
 }
 
@@ -304,17 +490,36 @@ export async function runScheduledPreMatchDigest(options?: {
   sent: number;
   failed: number;
   picksIncluded: number;
+  persistenceMode: PersistenceMode;
+  source?: CandidateScanResult["source"];
+  matchesScanned?: number;
+  historyCount?: number;
   reason?: string;
 }> {
+  const persistenceMode = getPersistenceMode();
   const token = (process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
   if (!token) {
-    return { ok: false, sent: 0, failed: 0, picksIncluded: 0, reason: "telegram_not_configured" };
+    return {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      picksIncluded: 0,
+      persistenceMode,
+      reason: "telegram_not_configured",
+    };
   }
 
-  const store = hydrateStore();
+  const store = await hydrateStoreAsync();
   const targets = getTargetSubscribers(store, "pre");
   if (targets.length === 0) {
-    return { ok: false, sent: 0, failed: 0, picksIncluded: 0, reason: "no_recipients" };
+    return {
+      ok: false,
+      sent: 0,
+      failed: 0,
+      picksIncluded: 0,
+      persistenceMode,
+      reason: "no_recipients",
+    };
   }
 
   const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
@@ -346,17 +551,33 @@ export async function runScheduledPreMatchDigest(options?: {
         failed += 1;
       }
     }
-    persistStore(store);
-    return { ok: sent > 0, sent, failed, picksIncluded: 0 };
+    await persistStoreAsync(store);
+    return { ok: sent > 0, sent, failed, picksIncluded: 0, persistenceMode };
   }
 
-  const pool =
+  const scanResult: CandidateScanResult =
     Array.isArray(options?.candidates) && options.candidates.length > 0
-      ? options.candidates
-      : loadCachedFootballCandidates();
+      ? {
+          candidates: options.candidates,
+          source: "payload",
+          historyCount: options.candidates.filter((c) => c.historicalMatches >= 30).length,
+          matchesCount: options.candidates.length,
+        }
+      : await loadFootballCandidatesAsync();
 
+  const pool = scanResult.candidates;
   if (pool.length === 0) {
-    return { ok: true, sent: 0, failed: 0, picksIncluded: 0, reason: "no_candidates" };
+    return {
+      ok: true,
+      sent: 0,
+      failed: 0,
+      picksIncluded: 0,
+      persistenceMode,
+      source: scanResult.source,
+      matchesScanned: scanResult.matchesCount,
+      historyCount: scanResult.historyCount,
+      reason: "no_candidates",
+    };
   }
 
   let sent = 0;
@@ -400,20 +621,24 @@ export async function runScheduledPreMatchDigest(options?: {
 
   const nowTs = Date.now();
   for (const k of newlySentKeys) store.sentKeys[k] = nowTs;
-  persistStore(store);
+  await persistStoreAsync(store);
 
   return {
     ok: true,
     sent,
     failed,
     picksIncluded: maxPicksIncluded,
+    persistenceMode,
+    source: scanResult.source,
+    matchesScanned: scanResult.matchesCount,
+    historyCount: scanResult.historyCount,
     ...(sent === 0 && maxPicksIncluded === 0 ? { reason: "no_new_picks_passing_gates" } : {}),
   };
 }
 
-function handleStatus(req: ApiRequest, res: ApiResponse) {
+async function handleStatus(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
-  const store = hydrateStore();
+  const store = await hydrateStoreAsync();
   const tokenSet = Boolean((process.env.TELEGRAM_BOT_TOKEN ?? "").trim());
   const defaultChatCount = getDefaultChatIds().length;
   const activeSubs = getTargetSubscribers(store, "pre").length;
@@ -424,6 +649,7 @@ function handleStatus(req: ApiRequest, res: ApiResponse) {
     defaultChatConfigured: defaultChatCount > 0,
     webhookSecretConfigured: Boolean((process.env.TELEGRAM_WEBHOOK_SECRET ?? "").trim()),
     cronSecretConfigured: Boolean((process.env.CRON_SECRET ?? "").trim()),
+    persistenceMode: getPersistenceMode(),
     activeSubscribersCount: activeSubs,
     dedupedKeysCount: Object.keys(store.sentKeys).length,
     stats: store.stats,
@@ -435,7 +661,7 @@ async function handleDispatch(req: ApiRequest, res: ApiResponse) {
     return sendMethodNotAllowed(res, "GET, POST");
   }
   const ip = getClientAddress(req);
-  const rl = checkRateLimit(`tg-dispatch:${ip}`, 12, 60_000);
+  const rl = checkRateLimit(`tg-dispatch:${ip}`, 20, 60_000);
   if (!rl.allowed) {
     res.setHeader("Retry-After", String(rl.retryAfter));
     return res.status(429).json({ error: "rate_limited" });
@@ -492,7 +718,7 @@ async function handleLiveWebhook(req: ApiRequest, res: ApiResponse) {
     return res.status(200).json({ ok: true, alerted: false, reason: evaluation.reason });
   }
 
-  const store = hydrateStore();
+  const store = await hydrateStoreAsync();
   const dedupeKey = computeAlertDedupeKey("live", event.eventId || event.matchId, event.market);
   if (store.sentKeys[dedupeKey]) {
     return res.status(200).json({ ok: true, alerted: false, reason: "already_sent" });
@@ -522,7 +748,7 @@ async function handleLiveWebhook(req: ApiRequest, res: ApiResponse) {
   }
 
   if (sent > 0) store.sentKeys[dedupeKey] = Date.now();
-  persistStore(store);
+  await persistStoreAsync(store);
 
   return res.status(200).json({ ok: true, alerted: sent > 0, sent, evaluation });
 }
@@ -547,7 +773,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
   const parsed = parseBotCommand(textRaw);
   if (!parsed.command) return res.status(200).json({ ok: true, ignored: true });
 
-  const store = hydrateStore();
+  const store = await hydrateStoreAsync();
   const prev: TelegramSubscriberPrefs = store.subscribers[chatIdRaw] ?? {
     chatId: chatIdRaw,
     active: true,
@@ -587,11 +813,11 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     reply = e("Comandos: /start (ativar), /stop (silenciar), /status (ver estado), /ev <n> (EV mínimo em %).");
   }
 
-  persistStore(store);
+  await persistStoreAsync(store);
   if (canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) {
     const r = await sendTelegramMessage(chatIdRaw, reply);
     if (r.ok) recordChatSend(store.rateLimits, chatIdRaw);
-    persistStore(store);
+    await persistStoreAsync(store);
   }
   return res.status(200).json({ ok: true, command: parsed.command });
 }

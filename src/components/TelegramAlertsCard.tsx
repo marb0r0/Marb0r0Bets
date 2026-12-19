@@ -7,6 +7,7 @@ type TelegramStatus = {
   defaultChatConfigured: boolean;
   webhookSecretConfigured: boolean;
   cronSecretConfigured: boolean;
+  persistenceMode?: "postgres" | "file" | "memory";
   activeSubscribersCount: number;
   dedupedKeysCount: number;
   stats: {
@@ -168,7 +169,12 @@ export default function TelegramAlertsCard() {
             <Bell size={16} />
           </div>
           <strong className="mono-num">{status?.activeSubscribersCount ?? 0}</strong>
-          <small>{status?.dedupedKeysCount ?? 0} alertas deduplicados (7d)</small>
+          <small>
+            {status?.dedupedKeysCount ?? 0} alertas deduplicados (7d)
+            {status?.persistenceMode
+              ? ` · ${status.persistenceMode === "postgres" ? "Postgres" : status.persistenceMode === "file" ? "Ficheiro" : "Memória"}`
+              : ""}
+          </small>
         </div>
 
         <div className="kpi-card">
@@ -223,7 +229,11 @@ export default function TelegramAlertsCard() {
             Para disparos grátis de 30 em 30 minutos, adiciona{" "}
             <code>APP_PUBLIC_URL</code> e <code>CRON_SECRET</code> nos{" "}
             <strong>GitHub Repository Secrets</strong> (o workflow{" "}
-            <code>telegram-alerts.yml</code> ativa-se automaticamente). Comandos no bot:{" "}
+            <code>telegram-alerts.yml</code> ativa-se automaticamente). Para alertas quase imediatos
+            (<strong>1 em 1 minuto, grátis</strong>, sem gastar minutos do GitHub Actions), cria um
+            job no <strong>cron-job.org</strong> a chamar{" "}
+            <code>/api/telegram/dispatch</code> com o cabeçalho{" "}
+            <code>Authorization: Bearer CRON_SECRET</code>. Comandos no bot:{" "}
             <code>/start</code>, <code>/stop</code>, <code>/status</code>, <code>/ev 4</code>,{" "}
             <code>/ajuda</code>.
           </li>

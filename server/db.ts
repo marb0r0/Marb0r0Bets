@@ -8,6 +8,7 @@ let cachedSql: SqlClient | null = null;
 let workspaceSchemaReady: Promise<void> | null = null;
 let closingSchemaReady: Promise<void> | null = null;
 let loginAttemptsSchemaReady: Promise<void> | null = null;
+let telegramStoreSchemaReady: Promise<void> | null = null;
 
 export function getSql(): SqlClient {
   const url = process.env.DATABASE_URL;
@@ -18,6 +19,7 @@ export function getSql(): SqlClient {
   workspaceSchemaReady = null;
   closingSchemaReady = null;
   loginAttemptsSchemaReady = null;
+  telegramStoreSchemaReady = null;
   return cachedSql;
 }
 
@@ -69,4 +71,20 @@ export async function ensureLoginAttemptsTable(sql: SqlClient): Promise<void> {
     });
   }
   await loginAttemptsSchemaReady;
+}
+
+export async function ensureTelegramStoreTable(sql: SqlClient): Promise<void> {
+  if (!telegramStoreSchemaReady) {
+    telegramStoreSchemaReady = (async () => {
+      await sql`CREATE TABLE IF NOT EXISTS marborobets_telegram_store (
+        store_key TEXT PRIMARY KEY,
+        payload JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`;
+    })().catch((err) => {
+      telegramStoreSchemaReady = null;
+      throw err;
+    });
+  }
+  await telegramStoreSchemaReady;
 }
