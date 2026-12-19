@@ -41,6 +41,17 @@ type TelegramStore = {
   historyBackfillOffset: number;
   lastHistoryBackfillAt: string | null;
   lastNoPickReportAt: string | null;
+  lastScan: {
+    at: string;
+    matchesScanned: number;
+    historicalResults: number;
+    rawCandidates: number;
+    qualityEligible: number;
+    missingOdds: number;
+    invalidOdds: number;
+    blockedReason: string | null;
+    result: string;
+  } | null;
   subscribers: Record<string, TelegramSubscriberPrefs>;
   rateLimits: Record<string, number[]>;
   stats: {
@@ -74,6 +85,7 @@ function createEmptyStore(): TelegramStore {
     historyBackfillOffset: 0,
     lastHistoryBackfillAt: null,
     lastNoPickReportAt: null,
+    lastScan: null,
     subscribers: {},
     rateLimits: {},
     stats: {
@@ -96,6 +108,7 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
     historyBackfillOffset: Number.isInteger(raw?.historyBackfillOffset) ? Math.max(0, Number(raw?.historyBackfillOffset)) : 0,
     lastHistoryBackfillAt: typeof raw?.lastHistoryBackfillAt === "string" ? raw.lastHistoryBackfillAt : null,
     lastNoPickReportAt: typeof raw?.lastNoPickReportAt === "string" ? raw.lastNoPickReportAt : null,
+    lastScan: raw?.lastScan && typeof raw.lastScan === "object" ? raw.lastScan : null,
     subscribers: raw?.subscribers && typeof raw.subscribers === "object" ? raw.subscribers : {},
     rateLimits: raw?.rateLimits && typeof raw.rateLimits === "object" ? raw.rateLimits : {},
     stats: {
@@ -736,6 +749,21 @@ export async function runScheduledPreMatchDigest(options?: {
       : await loadFootballCandidatesAsync();
 
   const pool = scanResult.candidates;
+  const qualityEligible = pool.filter((c) =>
+    !c.degraded && c.grade !== "C" && c.historicalMatches >= 30 &&
+    c.edge >= 0.03 && c.expectedValue >= 0.02
+  ).length;
+  store.lastScan = {
+    at: new Date().toISOString(),
+    matchesScanned: scanResult.matchesCount,
+    historicalResults: scanResult.historyCount,
+    rawCandidates: pool.length,
+    qualityEligible,
+    missingOdds: scanResult.diagnostics.missingOddsCount,
+    invalidOdds: scanResult.diagnostics.invalidPriceCount,
+    blockedReason: scanResult.diagnostics.blockedReason,
+    result: "scan_completed",
+  };
   console.info(JSON.stringify({
     event: "telegram_pre_match_scan",
     source: scanResult.source,
@@ -746,6 +774,9 @@ export async function runScheduledPreMatchDigest(options?: {
     recipients: targets.length,
   }));
   if (pool.length === 0) {
+    store.lastScan!.result = scanResult.historyCount === 0
+      ? "no_candidates_historical_results_missing"
+      : "no_candidates_after_quality_gates";
     const reportSent = await sendNoPickSupervisorReport(store, targets, {
       matches: scanResult.matchesCount,
       history: scanResult.historyCount,
@@ -753,7 +784,7 @@ export async function runScheduledPreMatchDigest(options?: {
       diagnostics: scanResult.diagnostics,
       reason: scanResult.historyCount === 0 ? "Histórico ainda vazio; recolha automática em curso." : "Sem candidatos após os filtros estatísticos.",
     });
-    if (reportSent > 0) await persistStoreAsync(store);
+    await persistStoreAsync(store);
     return {
       ok: true,
       sent: 0,
@@ -811,6 +842,7 @@ export async function runScheduledPreMatchDigest(options?: {
 
   const nowTs = Date.now();
   for (const k of newlySentKeys) store.sentKeys[k] = nowTs;
+  store.lastScan!.result = sent > 0 ? "tips_sent" : "no_new_picks_passing_gates";
   if (sent === 0) {
     await sendNoPickSupervisorReport(store, targets, {
       matches: scanResult.matchesCount,
@@ -852,6 +884,8 @@ async function handleStatus(req: ApiRequest, res: ApiResponse) {
     persistenceMode: getPersistenceMode(),
     activeSubscribersCount: activeSubs,
     dedupedKeysCount: Object.keys(store.sentKeys).length,
+    lastScan: store.lastScan,
+    lastNoPickReportAt: store.lastNoPickReportAt,
     stats: store.stats,
   });
 }
