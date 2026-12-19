@@ -15,6 +15,7 @@ import { applySecurityHeaders } from "./server/http-utils.ts";
 import { mergeById } from "./server/workspace.ts";
 import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
 import betclicSlotsHandler from "./server/handlers/betclic-slots.ts";
+import telegramHandler, { runScheduledPreMatchDigest } from "./server/handlers/telegram.ts";
 import {
   mergeSlotSessionDeletes,
   mergeSlotSessions,
@@ -572,6 +573,24 @@ async function startServer() {
     await betclicSlotsHandler(req as never, res as never);
   });
 
+  app.all(["/api/telegram", "/api/telegram/:action"], async (req: Request, res: Response) => {
+    const action =
+      typeof req.params.action === "string" && req.params.action.trim()
+        ? req.params.action.trim()
+        : typeof req.query?.action === "string" && req.query.action.trim()
+          ? req.query.action.trim()
+          : "status";
+    const mergedQuery = { ...(req.query as Record<string, string | string[]>), action };
+    const wrappedReq = new Proxy(req, {
+      get(target, prop, receiver) {
+        if (prop === "query") return mergedQuery;
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await telegramHandler(wrappedReq as never, res as never);
+  });
+
   const ensureWorkspaceAccess = (req: Request, res: Response, checkOrigin = false) => {
     if (!isAuthConfigured()) return true;
     if (checkOrigin && !requireSameOrigin(req, res)) return false;
@@ -1066,6 +1085,15 @@ async function startServer() {
     void pollClosingLinesOnce();
   }, 4 * 60 * 1000);
   closingInterval.unref();
+
+  if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
+    const tgInterval = setInterval(() => {
+      void runScheduledPreMatchDigest({ mode: "digest" }).catch((err) => {
+        console.error(JSON.stringify({ event: "telegram_auto_digest_error", error: err instanceof Error ? err.message : String(err) }));
+      });
+    }, 6 * 60 * 60 * 1000);
+    tgInterval.unref();
+  }
 
   let viteInstance: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
   let vitePromise: Promise<{ middlewares: express.RequestHandler; close: () => Promise<void> }> | null = null;

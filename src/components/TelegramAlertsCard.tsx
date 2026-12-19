@@ -1,0 +1,234 @@
+import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, Bell, CheckCircle2, RefreshCw, Send } from "lucide-react";
+
+type TelegramStatus = {
+  configured: boolean;
+  botTokenConfigured: boolean;
+  defaultChatConfigured: boolean;
+  webhookSecretConfigured: boolean;
+  cronSecretConfigured: boolean;
+  activeSubscribersCount: number;
+  dedupedKeysCount: number;
+  stats: {
+    sentCount: number;
+    failedCount: number;
+    lastDigestAt: string | null;
+    lastLiveAt: string | null;
+    lastError: string | null;
+  };
+};
+
+const dateFmt = new Intl.DateTimeFormat("pt-PT", {
+  day: "2-digit",
+  month: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
+function formatTimestamp(iso: string | null): string {
+  if (!iso) return "—";
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return "—";
+  return dateFmt.format(new Date(ts));
+}
+
+export default function TelegramAlertsCard() {
+  const [status, setStatus] = useState<TelegramStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
+
+  const fetchStatus = useCallback(async () => {
+    setLoading(true);
+    try {
+      const resp = await fetch("/api/telegram/status", { cache: "no-store" });
+      if (!resp.ok) {
+        setFeedback({ kind: "error", text: "Não foi possível consultar o estado dos alertas Telegram." });
+        return;
+      }
+      const data = (await resp.json()) as TelegramStatus;
+      setStatus(data);
+    } catch {
+      setFeedback({ kind: "error", text: "Sem ligação ao endpoint de alertas Telegram." });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchStatus();
+  }, [fetchStatus]);
+
+  const sendTestAlert = async () => {
+    setSending(true);
+    setFeedback(null);
+    try {
+      const resp = await fetch("/api/telegram/dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "test" }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        sent?: number;
+        failed?: number;
+        reason?: string;
+        error?: string;
+      };
+      if (!resp.ok) {
+        setFeedback({
+          kind: "error",
+          text:
+            data.reason === "telegram_not_configured"
+              ? "Alertas ainda não configurados no servidor (faltam variáveis de ambiente)."
+              : data.error === "unauthorized"
+                ? "Sessão não autorizada para disparar alertas."
+                : "Falha ao enviar mensagem de teste.",
+        });
+        return;
+      }
+      if ((data.sent ?? 0) > 0) {
+        setFeedback({
+          kind: "success",
+          text: `Teste enviado para ${data.sent} destino${data.sent === 1 ? "" : "s"} no Telegram.`,
+        });
+      } else {
+        setFeedback({
+          kind: "error",
+          text:
+            data.reason === "no_recipients"
+              ? "Sem destinatários ativos. Configura TELEGRAM_CHAT_ID ou envia /start ao bot."
+              : "Nenhum alerta enviado (verifica limite por hora ou permissões do bot).",
+        });
+      }
+      await fetchStatus();
+    } catch {
+      setFeedback({ kind: "error", text: "Erro de rede ao enviar teste para o Telegram." });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const isConfigured = Boolean(status?.configured);
+
+  return (
+    <div className="form-card stack-md">
+      <div className="subpanel-head">
+        <div>
+          <h3>
+            <Bell size={16} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 6 }} />
+            Alertas automáticos Telegram (grátis)
+          </h3>
+          <p>
+            Digests pré-jogo (30/30 min via GitHub Actions + backup diário Vercel) e alertas ao vivo
+            filtrados pelos quality gates (EV ≥ 2%, edge ≥ 3 pp, amostra ≥ 30).
+          </p>
+        </div>
+        <div className="toolbar-actions">
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => void fetchStatus()}
+            disabled={loading}
+          >
+            <RefreshCw size={14} />
+            <span>Atualizar</span>
+          </button>
+          <button
+            type="button"
+            className="primary-btn"
+            onClick={() => void sendTestAlert()}
+            disabled={!isConfigured || sending || loading}
+          >
+            <Send size={14} />
+            <span>{sending ? "A enviar…" : "Enviar teste"}</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Estado do bot</span>
+            {isConfigured ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          </div>
+          <strong className={isConfigured ? "text-positive" : undefined}>
+            {loading ? "A verificar…" : isConfigured ? "Pronto" : "Por configurar"}
+          </strong>
+          <small>
+            {status
+              ? `Token: ${status.botTokenConfigured ? "OK" : "—"} · Destino: ${status.defaultChatConfigured || status.activeSubscribersCount > 0 ? "OK" : "—"} · Webhook: ${status.webhookSecretConfigured ? "OK" : "—"}`
+              : "Sem leitura"}
+          </small>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Subscritores ativos</span>
+            <Bell size={16} />
+          </div>
+          <strong className="mono-num">{status?.activeSubscribersCount ?? 0}</strong>
+          <small>{status?.dedupedKeysCount ?? 0} alertas deduplicados (7d)</small>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Envios / Falhas</span>
+            <Send size={16} />
+          </div>
+          <strong className="mono-num">
+            {status?.stats.sentCount ?? 0} / {status?.stats.failedCount ?? 0}
+          </strong>
+          <small>
+            {status?.stats.lastError ? `Último erro: ${status.stats.lastError}` : "Sem erros registados"}
+          </small>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Último envio</span>
+            <CheckCircle2 size={16} />
+          </div>
+          <strong className="mono-num" style={{ fontSize: "1rem" }}>
+            {formatTimestamp(status?.stats.lastDigestAt ?? null)}
+          </strong>
+          <small>Ao vivo: {formatTimestamp(status?.stats.lastLiveAt ?? null)}</small>
+        </div>
+      </div>
+
+      {feedback && (
+        <div
+          className={`notice-box ${feedback.kind === "success" ? "success" : "error"}`}
+          role={feedback.kind === "error" ? "alert" : "status"}
+        >
+          {feedback.kind === "success" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
+      <details className="essential-disclosure">
+        <summary>Como ativar em 3 passos (sem custos)</summary>
+        <ol className="stack-xs" style={{ margin: "10px 0 0", paddingLeft: 18 }}>
+          <li>
+            No Telegram, fala com <strong>@BotFather</strong> → <code>/newbot</code> e adiciona o
+            bot como administrador do teu canal/grupo privado (ou envia <code>/start</code> por DM).
+          </li>
+          <li>
+            No painel de ambiente da Vercel (e do servidor), define{" "}
+            <code>TELEGRAM_BOT_TOKEN</code>, <code>TELEGRAM_CHAT_ID</code>,{" "}
+            <code>TELEGRAM_WEBHOOK_SECRET</code>, <code>CRON_SECRET</code> e{" "}
+            <code>APP_PUBLIC_URL</code> (HTTPS). Nunca coloques tokens no código nem no frontend.
+          </li>
+          <li>
+            Para disparos grátis de 30 em 30 minutos, adiciona{" "}
+            <code>APP_PUBLIC_URL</code> e <code>CRON_SECRET</code> nos{" "}
+            <strong>GitHub Repository Secrets</strong> (o workflow{" "}
+            <code>telegram-alerts.yml</code> ativa-se automaticamente). Comandos no bot:{" "}
+            <code>/start</code>, <code>/stop</code>, <code>/status</code>, <code>/ev 4</code>,{" "}
+            <code>/ajuda</code>.
+          </li>
+        </ol>
+      </details>
+    </div>
+  );
+}

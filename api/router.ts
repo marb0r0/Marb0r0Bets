@@ -10,6 +10,7 @@ import healthHandler from "../server/handlers/health.ts";
 import multiSportLiveHandler from "../server/handlers/multi-sport-live.ts";
 import multiSportHandler from "../server/handlers/multi-sport.ts";
 import stateHandler from "../server/handlers/state.ts";
+import telegramHandler from "../server/handlers/telegram.ts";
 import {
   applySecurityHeaders,
   type ApiHandler,
@@ -116,6 +117,12 @@ function resolveDispatch(route: string, query: Record<string, string | string[]>
     if (!action || action.includes("/")) return null;
     query.action = action;
     return bankrollHandler;
+  }
+  if (route === "telegram" || route.startsWith("telegram/")) {
+    const action = route === "telegram" ? "status" : route.slice("telegram/".length);
+    if (action.includes("/")) return null;
+    query.action = action || "status";
+    return telegramHandler;
   }
   return null;
 }

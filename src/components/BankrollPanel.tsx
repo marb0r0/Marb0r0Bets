@@ -14,6 +14,7 @@ import {
   reconcileBankrollLedger,
   RESPONSIBLE_GAMING_RESOURCES,
 } from "../lib/trust-audit";
+import TelegramAlertsCard from "./TelegramAlertsCard";
 
 const euro = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
 const PRIVACY_KEY = "marb0ro-bets:privacy-hide-amounts:v1";
@@ -292,6 +293,8 @@ export default function BankrollPanel() {
           </div>
         )}
       </div>
+
+      <TelegramAlertsCard />
 
       <aside className="notice-box" role="note" aria-label="Jogo responsável">
         <ShieldAlert size={16} />

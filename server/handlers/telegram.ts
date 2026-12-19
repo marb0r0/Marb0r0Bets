@@ -1,0 +1,643 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { buildDecisionScan } from "../../src/lib/decision-engine.ts";
+import type { MatchView } from "../../src/lib/football.ts";
+import {
+  canSendToChat,
+  computeAlertDedupeKey,
+  escapeTelegramMarkdownV2,
+  evaluateLiveOddsMovement,
+  filterAlertCandidates,
+  formatLiveEdgeAlert,
+  formatPreMatchDigest,
+  isValidPublicHttpUrl,
+  parseBotCommand,
+  recordChatSend,
+  type TelegramAlertCandidate,
+  type TelegramLiveEventInput,
+  type TelegramSubscriberPrefs,
+} from "../../src/lib/telegram-alerts.ts";
+import { hasValidSession, isAuthConfigured, requireSameOrigin } from "../auth.ts";
+import {
+  checkRateLimit,
+  getClientAddress,
+  parseJsonBody,
+  readQueryString,
+  sendMethodNotAllowed,
+  type ApiRequest,
+  type ApiResponse,
+} from "../http-utils.ts";
+
+type TelegramStore = {
+  sentKeys: Record<string, number>;
+  subscribers: Record<string, TelegramSubscriberPrefs>;
+  rateLimits: Record<string, number[]>;
+  stats: {
+    sentCount: number;
+    failedCount: number;
+    lastDigestAt: string | null;
+    lastLiveAt: string | null;
+    lastError: string | null;
+  };
+};
+
+const STORE_FILENAME = "telegram-alerts.json";
+const DEFAULT_DATA_DIR = path.resolve(process.cwd(), ".data");
+const IS_SERVERLESS_VERCEL =
+  process.env.VERCEL === "1" || process.env.VERCEL === "true";
+const DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const CHAT_ID_REGEX = /^-?\d{4,20}$/;
+
+function createEmptyStore(): TelegramStore {
+  return {
+    sentKeys: {},
+    subscribers: {},
+    rateLimits: {},
+    stats: {
+      sentCount: 0,
+      failedCount: 0,
+      lastDigestAt: null,
+      lastLiveAt: null,
+      lastError: null,
+    },
+  };
+}
+
+let memoryStore: TelegramStore = createEmptyStore();
+let hydrated = false;
+
+function getStorePath(): string {
+  return path.join(DEFAULT_DATA_DIR, STORE_FILENAME);
+}
+
+function hydrateStore(): TelegramStore {
+  if (hydrated) return memoryStore;
+  hydrated = true;
+  if (IS_SERVERLESS_VERCEL) return memoryStore;
+  try {
+    const file = getStorePath();
+    if (!fs.existsSync(file)) return memoryStore;
+    const raw = JSON.parse(fs.readFileSync(file, "utf-8")) as Partial<TelegramStore>;
+    memoryStore = {
+      sentKeys: raw.sentKeys && typeof raw.sentKeys === "object" ? raw.sentKeys : {},
+      subscribers: raw.subscribers && typeof raw.subscribers === "object" ? raw.subscribers : {},
+      rateLimits: raw.rateLimits && typeof raw.rateLimits === "object" ? raw.rateLimits : {},
+      stats: {
+        sentCount: Number(raw.stats?.sentCount ?? 0),
+        failedCount: Number(raw.stats?.failedCount ?? 0),
+        lastDigestAt: typeof raw.stats?.lastDigestAt === "string" ? raw.stats.lastDigestAt : null,
+        lastLiveAt: typeof raw.stats?.lastLiveAt === "string" ? raw.stats.lastLiveAt : null,
+        lastError: typeof raw.stats?.lastError === "string" ? raw.stats.lastError : null,
+      },
+    };
+  } catch {
+    memoryStore = createEmptyStore();
+  }
+  return memoryStore;
+}
+
+function persistStore(store: TelegramStore): void {
+  const cutoff = Date.now() - DEDUPE_TTL_MS;
+  for (const [k, ts] of Object.entries(store.sentKeys)) {
+    if (!Number.isFinite(ts) || ts < cutoff) delete store.sentKeys[k];
+  }
+  const hourCutoff = Date.now() - 60 * 60 * 1000;
+  for (const [chatId, list] of Object.entries(store.rateLimits)) {
+    const filtered = list.filter((ts) => Number.isFinite(ts) && ts > hourCutoff);
+    if (filtered.length > 0) store.rateLimits[chatId] = filtered;
+    else delete store.rateLimits[chatId];
+  }
+  memoryStore = store;
+  if (IS_SERVERLESS_VERCEL) return;
+  try {
+    if (!fs.existsSync(DEFAULT_DATA_DIR)) fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
+    const file = getStorePath();
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(store), "utf-8");
+    fs.renameSync(tmp, file);
+  } catch {
+    // Non-fatal on read-only filesystem
+  }
+}
+
+function safeEqualSecret(actual: string, expected: string): boolean {
+  if (!actual || !expected) return false;
+  const a = Buffer.from(actual, "utf-8");
+  const b = Buffer.from(expected, "utf-8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function readHeader(req: ApiRequest, name: string): string {
+  const val = req.headers?.[name.toLowerCase()];
+  if (Array.isArray(val)) return String(val[0] ?? "").trim();
+  return typeof val === "string" ? val.trim() : "";
+}
+
+function isAuthorizedCron(req: ApiRequest): boolean {
+  const cronSecret = (process.env.CRON_SECRET ?? "").trim();
+  if (!cronSecret) return false;
+  const authHeader = readHeader(req, "authorization");
+  const bearer = authHeader.toLowerCase().startsWith("bearer ")
+    ? authHeader.slice(7).trim()
+    : "";
+  const custom = readHeader(req, "x-cron-secret");
+  return safeEqualSecret(bearer, cronSecret) || safeEqualSecret(custom, cronSecret);
+}
+
+function isAuthorizedWebhook(req: ApiRequest, envKey: "TELEGRAM_WEBHOOK_SECRET"): boolean {
+  const secret = (process.env[envKey] ?? "").trim();
+  if (!secret) return false;
+  const tgHeader = readHeader(req, "x-telegram-bot-api-secret-token");
+  const custom = readHeader(req, "x-webhook-secret");
+  return safeEqualSecret(tgHeader, secret) || safeEqualSecret(custom, secret);
+}
+
+function isAuthorizedUiOrCron(req: ApiRequest): boolean {
+  if (isAuthorizedCron(req)) return true;
+  if (isAuthConfigured()) {
+    return hasValidSession(req);
+  }
+  // When running locally with auth disabled, allow same-origin UI actions safely
+  return !IS_SERVERLESS_VERCEL;
+}
+
+function getDefaultChatIds(): string[] {
+  const raw = (process.env.TELEGRAM_CHAT_ID ?? "").trim();
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((id) => id.trim())
+    .filter((id) => CHAT_ID_REGEX.test(id));
+}
+
+function getTargetSubscribers(store: TelegramStore, kind: "pre" | "live"): TelegramSubscriberPrefs[] {
+  const map = new Map<string, TelegramSubscriberPrefs>();
+  for (const chatId of getDefaultChatIds()) {
+    map.set(chatId, {
+      chatId,
+      active: true,
+      preMatch: true,
+      live: true,
+      minEv: 0.02,
+      leagues: [],
+      updatedAt: new Date().toISOString(),
+    });
+  }
+  for (const sub of Object.values(store.subscribers)) {
+    if (!CHAT_ID_REGEX.test(sub.chatId)) continue;
+    if (!sub.active) {
+      map.delete(sub.chatId);
+      continue;
+    }
+    if (kind === "pre" && !sub.preMatch) continue;
+    if (kind === "live" && !sub.live) continue;
+    map.set(sub.chatId, sub);
+  }
+  return [...map.values()];
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function sendTelegramMessage(
+  chatId: string,
+  markdownV2Text: string
+): Promise<{ ok: boolean; status: number; error?: string }> {
+  const token = (process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
+  if (!token) {
+    return { ok: false, status: 503, error: "telegram_not_configured" };
+  }
+  if (!CHAT_ID_REGEX.test(chatId)) {
+    return { ok: false, status: 400, error: "invalid_chat_id" };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        chat_id: chatId,
+        text: markdownV2Text,
+        parse_mode: "MarkdownV2",
+        disable_web_page_preview: true,
+      }),
+    });
+    if (!resp.ok) {
+      const errBody = (await resp.json().catch(() => ({}))) as { description?: string };
+      return {
+        ok: false,
+        status: resp.status,
+        error: String(errBody.description ?? `HTTP ${resp.status}`).slice(0, 140),
+      };
+    }
+    return { ok: true, status: resp.status };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: err instanceof Error ? err.message.slice(0, 140) : "network_error",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function loadCachedFootballCandidates(): TelegramAlertCandidate[] {
+  if (IS_SERVERLESS_VERCEL) return [];
+  try {
+    const boardPath = path.join(DEFAULT_DATA_DIR, "football-boards.json");
+    if (!fs.existsSync(boardPath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(boardPath, "utf-8")) as Record<
+      string,
+      { matches?: MatchView[]; generatedAt?: string }
+    >;
+    const newest = Object.values(parsed)
+      .filter((entry) => Array.isArray(entry?.matches) && entry.matches.length > 0)
+      .sort((a, b) => Date.parse(b.generatedAt ?? "") - Date.parse(a.generatedAt ?? ""))[0];
+    if (!newest?.matches?.length) return [];
+
+    const scan = buildDecisionScan(newest.matches, {
+      tipsterMode: false,
+      minimumOdds: 1.4,
+      minimumProbability: 45,
+      minimumEdge: 0.03,
+      minimumExpectedValue: 0.02,
+      minLeagueMatches: 30,
+      maxDataAgeMs: 12 * 60 * 60 * 1000,
+      generatedAt: newest.generatedAt,
+    });
+    return scan.candidates.map((c) => ({
+      pickId: `${c.matchId}:${c.market}`,
+      matchId: c.matchId,
+      match: c.match,
+      league: c.league,
+      kickoff: c.kickoff,
+      market: c.market,
+      selection: c.selection,
+      odds: c.odds,
+      probability: c.probability,
+      edge: c.edge,
+      expectedValue: c.expectedValue,
+      historicalMatches: c.historicalMatches,
+      grade: c.grade,
+      degraded: c.action === "observar",
+      alternativeLine: c.alternativeLine?.label ?? null,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Executa um ciclo completo de envio pré-jogo (também invocável pelo scheduler interno do server.ts).
+ */
+export async function runScheduledPreMatchDigest(options?: {
+  candidates?: TelegramAlertCandidate[];
+  mode?: "digest" | "test";
+}): Promise<{
+  ok: boolean;
+  sent: number;
+  failed: number;
+  picksIncluded: number;
+  reason?: string;
+}> {
+  const token = (process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
+  if (!token) {
+    return { ok: false, sent: 0, failed: 0, picksIncluded: 0, reason: "telegram_not_configured" };
+  }
+
+  const store = hydrateStore();
+  const targets = getTargetSubscribers(store, "pre");
+  if (targets.length === 0) {
+    return { ok: false, sent: 0, failed: 0, picksIncluded: 0, reason: "no_recipients" };
+  }
+
+  const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+  if (options?.mode === "test") {
+    const e = escapeTelegramMarkdownV2;
+    const msg = [
+      `*${e("MARB0R0BETS · TESTE DE ALERTAS")}*`,
+      e("Bot ligado corretamente. Alertas pré-jogo e ao vivo prontos com quality gates ativos."),
+      appUrl ? `Abrir app: ${e(appUrl)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    let sent = 0;
+    let failed = 0;
+    for (let i = 0; i < targets.length; i++) {
+      const chatId = targets[i].chatId;
+      const gate = canSendToChat(store.rateLimits, chatId);
+      if (!gate.allowed) continue;
+      if (i > 0) await sleep(1100);
+      const r = await sendTelegramMessage(chatId, msg);
+      if (r.ok) {
+        recordChatSend(store.rateLimits, chatId);
+        store.stats.sentCount += 1;
+        sent += 1;
+      } else {
+        store.stats.failedCount += 1;
+        store.stats.lastError = r.error ?? `HTTP ${r.status}`;
+        failed += 1;
+      }
+    }
+    persistStore(store);
+    return { ok: sent > 0, sent, failed, picksIncluded: 0 };
+  }
+
+  const pool =
+    Array.isArray(options?.candidates) && options.candidates.length > 0
+      ? options.candidates
+      : loadCachedFootballCandidates();
+
+  if (pool.length === 0) {
+    return { ok: true, sent: 0, failed: 0, picksIncluded: 0, reason: "no_candidates" };
+  }
+
+  let sent = 0;
+  let failed = 0;
+  let maxPicksIncluded = 0;
+  const newlySentKeys = new Set<string>();
+
+  for (let i = 0; i < targets.length; i++) {
+    const sub = targets[i];
+    const gate = canSendToChat(store.rateLimits, sub.chatId);
+    if (!gate.allowed) continue;
+
+    const filtered = filterAlertCandidates(pool, {
+      minEv: Math.max(0.02, sub.minEv),
+      minEdge: 0.03,
+      minHistoricalMatches: 30,
+      maxPicks: 5,
+      sentKeys: store.sentKeys,
+      allowedLeagues: sub.leagues.length > 0 ? sub.leagues : undefined,
+    });
+    if (filtered.length === 0) continue;
+
+    if (i > 0) await sleep(1100);
+    const text = formatPreMatchDigest(filtered, { appUrl });
+    const r = await sendTelegramMessage(sub.chatId, text);
+    if (r.ok) {
+      recordChatSend(store.rateLimits, sub.chatId);
+      store.stats.sentCount += 1;
+      store.stats.lastDigestAt = new Date().toISOString();
+      sent += 1;
+      maxPicksIncluded = Math.max(maxPicksIncluded, filtered.length);
+      for (const p of filtered) {
+        newlySentKeys.add(computeAlertDedupeKey("pre", p.matchId || p.pickId, p.market));
+      }
+    } else {
+      store.stats.failedCount += 1;
+      store.stats.lastError = r.error ?? `HTTP ${r.status}`;
+      failed += 1;
+    }
+  }
+
+  const nowTs = Date.now();
+  for (const k of newlySentKeys) store.sentKeys[k] = nowTs;
+  persistStore(store);
+
+  return {
+    ok: true,
+    sent,
+    failed,
+    picksIncluded: maxPicksIncluded,
+    ...(sent === 0 && maxPicksIncluded === 0 ? { reason: "no_new_picks_passing_gates" } : {}),
+  };
+}
+
+function handleStatus(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
+  const store = hydrateStore();
+  const tokenSet = Boolean((process.env.TELEGRAM_BOT_TOKEN ?? "").trim());
+  const defaultChatCount = getDefaultChatIds().length;
+  const activeSubs = getTargetSubscribers(store, "pre").length;
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(200).json({
+    configured: tokenSet && (defaultChatCount > 0 || activeSubs > 0),
+    botTokenConfigured: tokenSet,
+    defaultChatConfigured: defaultChatCount > 0,
+    webhookSecretConfigured: Boolean((process.env.TELEGRAM_WEBHOOK_SECRET ?? "").trim()),
+    cronSecretConfigured: Boolean((process.env.CRON_SECRET ?? "").trim()),
+    activeSubscribersCount: activeSubs,
+    dedupedKeysCount: Object.keys(store.sentKeys).length,
+    stats: store.stats,
+  });
+}
+
+async function handleDispatch(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== "POST" && req.method !== "GET") {
+    return sendMethodNotAllowed(res, "GET, POST");
+  }
+  const ip = getClientAddress(req);
+  const rl = checkRateLimit(`tg-dispatch:${ip}`, 12, 60_000);
+  if (!rl.allowed) {
+    res.setHeader("Retry-After", String(rl.retryAfter));
+    return res.status(429).json({ error: "rate_limited" });
+  }
+  if (!isAuthorizedUiOrCron(req)) {
+    return res.status(401).json({ error: "unauthorized" });
+  }
+  if (req.method === "POST" && !isAuthorizedCron(req) && !requireSameOrigin(req, res)) {
+    return;
+  }
+
+  const body = req.method === "POST" ? parseJsonBody(req) : null;
+  const mode = body?.mode === "test" ? "test" : "digest";
+  const candidates = Array.isArray(body?.candidates)
+    ? (body.candidates as TelegramAlertCandidate[])
+    : undefined;
+
+  const result = await runScheduledPreMatchDigest({ mode, candidates });
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(result.reason === "telegram_not_configured" ? 503 : 200).json(result);
+}
+
+async function handleLiveWebhook(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
+  if (!isAuthorizedWebhook(req, "TELEGRAM_WEBHOOK_SECRET") && !isAuthorizedCron(req)) {
+    return res.status(401).json({ error: "unauthorized" });
+  }
+
+  const body = parseJsonBody(req);
+  if (!body) return res.status(400).json({ error: "invalid_json" });
+
+  const event: TelegramLiveEventInput = {
+    eventId: String(body.eventId ?? body.matchId ?? "").trim().slice(0, 80),
+    matchId: String(body.matchId ?? "").trim().slice(0, 80),
+    match: String(body.match ?? "").trim().slice(0, 120),
+    league: String(body.league ?? "Futebol").trim().slice(0, 80),
+    minute: Number(body.minute),
+    score: String(body.score ?? "0-0").trim().slice(0, 20),
+    market: String(body.market ?? "").trim().slice(0, 40),
+    selection: String(body.selection ?? "").trim().slice(0, 80),
+    modelProb: Number(body.modelProb),
+    oldOdds: Number(body.oldOdds),
+    newOdds: Number(body.newOdds),
+    minEdge: typeof body.minEdge === "number" ? body.minEdge : 0.03,
+    minEv: typeof body.minEv === "number" ? body.minEv : 0.02,
+  };
+
+  if (!event.matchId || !event.match || !event.market || !Number.isFinite(event.minute)) {
+    return res.status(400).json({ error: "missing_required_fields" });
+  }
+
+  const evaluation = evaluateLiveOddsMovement(event);
+  if (!evaluation.shouldAlert) {
+    return res.status(200).json({ ok: true, alerted: false, reason: evaluation.reason });
+  }
+
+  const store = hydrateStore();
+  const dedupeKey = computeAlertDedupeKey("live", event.eventId || event.matchId, event.market);
+  if (store.sentKeys[dedupeKey]) {
+    return res.status(200).json({ ok: true, alerted: false, reason: "already_sent" });
+  }
+
+  const targets = getTargetSubscribers(store, "live");
+  const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+  const text = formatLiveEdgeAlert(event, evaluation, appUrl);
+  let sent = 0;
+
+  for (let i = 0; i < targets.length; i++) {
+    const sub = targets[i];
+    if (evaluation.newEv < sub.minEv) continue;
+    const gate = canSendToChat(store.rateLimits, sub.chatId);
+    if (!gate.allowed) continue;
+    if (i > 0) await sleep(1100);
+    const r = await sendTelegramMessage(sub.chatId, text);
+    if (r.ok) {
+      recordChatSend(store.rateLimits, sub.chatId);
+      store.stats.sentCount += 1;
+      store.stats.lastLiveAt = new Date().toISOString();
+      sent += 1;
+    } else {
+      store.stats.failedCount += 1;
+      store.stats.lastError = r.error ?? `HTTP ${r.status}`;
+    }
+  }
+
+  if (sent > 0) store.sentKeys[dedupeKey] = Date.now();
+  persistStore(store);
+
+  return res.status(200).json({ ok: true, alerted: sent > 0, sent, evaluation });
+}
+
+async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
+  if (!isAuthorizedWebhook(req, "TELEGRAM_WEBHOOK_SECRET")) {
+    return res.status(401).json({ error: "unauthorized" });
+  }
+
+  const update = parseJsonBody(req);
+  const msg = (update?.message ?? update?.channel_post) as
+    | { text?: unknown; chat?: { id?: number | string } }
+    | undefined;
+  const chatIdRaw = msg?.chat?.id !== undefined ? String(msg.chat.id).trim() : "";
+  const textRaw = typeof msg?.text === "string" ? msg.text : "";
+
+  if (!CHAT_ID_REGEX.test(chatIdRaw) || !textRaw) {
+    return res.status(200).json({ ok: true, ignored: true });
+  }
+
+  const parsed = parseBotCommand(textRaw);
+  if (!parsed.command) return res.status(200).json({ ok: true, ignored: true });
+
+  const store = hydrateStore();
+  const prev: TelegramSubscriberPrefs = store.subscribers[chatIdRaw] ?? {
+    chatId: chatIdRaw,
+    active: true,
+    preMatch: true,
+    live: true,
+    minEv: 0.02,
+    leagues: [],
+    updatedAt: new Date().toISOString(),
+  };
+
+  const e = escapeTelegramMarkdownV2;
+  let reply = "";
+  if (parsed.command === "start") {
+    prev.active = true;
+    prev.updatedAt = new Date().toISOString();
+    store.subscribers[chatIdRaw] = prev;
+    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Vais receber digests pré-jogo e alertas ao vivo filtrados pelos quality gates (EV ≥ 2%, edge ≥ 3 pp).")}\n\n${e("Comandos: /status · /ev 4 · /stop · /ajuda")}`;
+  } else if (parsed.command === "stop") {
+    prev.active = false;
+    prev.updatedAt = new Date().toISOString();
+    store.subscribers[chatIdRaw] = prev;
+    reply = e("Alertas silenciados. Envia /start quando quiseres reativar.");
+  } else if (parsed.command === "ev") {
+    if (typeof parsed.value === "number") {
+      prev.minEv = parsed.value;
+      prev.updatedAt = new Date().toISOString();
+      store.subscribers[chatIdRaw] = prev;
+      reply = e(`EV mínimo atualizado para +${(parsed.value * 100).toFixed(1)}%.`);
+    } else {
+      reply = e("Usa: /ev 3 (entre 0 e 30%).");
+    }
+  } else if (parsed.command === "status") {
+    reply = e(
+      `Estado: ${prev.active ? "ATIVO" : "SILENCIADO"} · Pré-jogo: ${prev.preMatch ? "Sim" : "Não"} · Ao vivo: ${prev.live ? "Sim" : "Não"} · EV mín.: +${(prev.minEv * 100).toFixed(1)}%`
+    );
+  } else {
+    reply = e("Comandos: /start (ativar), /stop (silenciar), /status (ver estado), /ev <n> (EV mínimo em %).");
+  }
+
+  persistStore(store);
+  if (canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) {
+    const r = await sendTelegramMessage(chatIdRaw, reply);
+    if (r.ok) recordChatSend(store.rateLimits, chatIdRaw);
+    persistStore(store);
+  }
+  return res.status(200).json({ ok: true, command: parsed.command });
+}
+
+async function handleSetupWebhook(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
+  if (!isAuthorizedUiOrCron(req)) return res.status(401).json({ error: "unauthorized" });
+  if (!isAuthorizedCron(req) && !requireSameOrigin(req, res)) return;
+
+  const token = (process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
+  const webhookSecret = (process.env.TELEGRAM_WEBHOOK_SECRET ?? "").trim();
+  const publicUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+  if (!token || !webhookSecret || !publicUrl) {
+    return res.status(400).json({
+      error: "missing_env",
+      required: ["TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "APP_PUBLIC_URL"],
+    });
+  }
+  if (!publicUrl.startsWith("https://")) {
+    return res.status(400).json({ error: "webhook_requires_https" });
+  }
+
+  const webhookUrl = `${publicUrl}/api/telegram/webhook`;
+  const resp = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: webhookUrl,
+      secret_token: webhookSecret,
+      allowed_updates: ["message", "channel_post"],
+    }),
+  });
+  const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+  return res.status(resp.ok && data.ok ? 200 : 502).json({
+    ok: Boolean(resp.ok && data.ok),
+    webhookUrl,
+    description: data.description ?? null,
+  });
+}
+
+export default async function telegramHandler(req: ApiRequest, res: ApiResponse) {
+  const action = readQueryString(req, "action") || "status";
+  if (action === "status") return handleStatus(req, res);
+  if (action === "dispatch") return handleDispatch(req, res);
+  if (action === "live-webhook") return handleLiveWebhook(req, res);
+  if (action === "webhook") return handleBotWebhook(req, res);
+  if (action === "setup-webhook") return handleSetupWebhook(req, res);
+  return res.status(404).json({ error: "unknown_telegram_action" });
+}
