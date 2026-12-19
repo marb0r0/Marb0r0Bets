@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { matchApiFootballOdds, parseApiFootballOdds, type ApiFootballOddsRecord } from "../api-football.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { buildDecisionScan } from "../../src/lib/decision-engine.ts";
@@ -42,6 +43,16 @@ type TelegramStore = {
   lastHistoryBackfillAt: string | null;
   lastNoPickReportAt: string | null;
   lastNoPickReportVersion: number | null;
+  apiFootball: {
+    quotaDate: string;
+    requestCount: number;
+    remaining: number | null;
+    preFetchedAt: string | null;
+    liveFetchedAt: string | null;
+    preOdds: ApiFootballOddsRecord[];
+    liveOdds: ApiFootballOddsRecord[];
+    lastError: string | null;
+  };
   lastScan: {
     at: string;
     matchesScanned: number;
@@ -88,6 +99,16 @@ function createEmptyStore(): TelegramStore {
     lastHistoryBackfillAt: null,
     lastNoPickReportAt: null,
     lastNoPickReportVersion: null,
+    apiFootball: {
+      quotaDate: new Date().toISOString().slice(0, 10),
+      requestCount: 0,
+      remaining: null,
+      preFetchedAt: null,
+      liveFetchedAt: null,
+      preOdds: [],
+      liveOdds: [],
+      lastError: null,
+    },
     lastScan: null,
     subscribers: {},
     rateLimits: {},
@@ -112,6 +133,16 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
     lastHistoryBackfillAt: typeof raw?.lastHistoryBackfillAt === "string" ? raw.lastHistoryBackfillAt : null,
     lastNoPickReportAt: typeof raw?.lastNoPickReportAt === "string" ? raw.lastNoPickReportAt : null,
     lastNoPickReportVersion: Number.isInteger(raw?.lastNoPickReportVersion) ? Number(raw?.lastNoPickReportVersion) : null,
+    apiFootball: {
+      quotaDate: typeof raw?.apiFootball?.quotaDate === "string" ? raw.apiFootball.quotaDate : new Date().toISOString().slice(0, 10),
+      requestCount: Number.isFinite(raw?.apiFootball?.requestCount) ? Math.max(0, Number(raw?.apiFootball?.requestCount)) : 0,
+      remaining: Number.isFinite(raw?.apiFootball?.remaining) ? Number(raw?.apiFootball?.remaining) : null,
+      preFetchedAt: typeof raw?.apiFootball?.preFetchedAt === "string" ? raw.apiFootball.preFetchedAt : null,
+      liveFetchedAt: typeof raw?.apiFootball?.liveFetchedAt === "string" ? raw.apiFootball.liveFetchedAt : null,
+      preOdds: Array.isArray(raw?.apiFootball?.preOdds) ? raw.apiFootball.preOdds : [],
+      liveOdds: Array.isArray(raw?.apiFootball?.liveOdds) ? raw.apiFootball.liveOdds : [],
+      lastError: typeof raw?.apiFootball?.lastError === "string" ? raw.apiFootball.lastError : null,
+    },
     lastScan: raw?.lastScan && typeof raw.lastScan === "object" ? raw.lastScan : null,
     subscribers: raw?.subscribers && typeof raw.subscribers === "object" ? raw.subscribers : {},
     rateLimits: raw?.rateLimits && typeof raw.rateLimits === "object" ? raw.rateLimits : {},
@@ -420,7 +451,7 @@ type CandidateScanDiagnostics = Pick<
 
 type CandidateScanResult = {
   candidates: TelegramAlertCandidate[];
-  source: "local-cache" | "live-espn" | "memory-cache" | "payload";
+  source: "local-cache" | "live-espn" | "memory-cache" | "payload" | "api-football";
   historyCount: number;
   matchesCount: number;
   diagnostics: CandidateScanDiagnostics;
