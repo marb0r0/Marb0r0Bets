@@ -36,6 +36,7 @@ import {
 
 type TelegramStore = {
   sentKeys: Record<string, number>;
+  liveSnapshots: Record<string, { score: string; odds: { home: number; draw: number; away: number } | null; updatedAt: number }>;
   subscribers: Record<string, TelegramSubscriberPrefs>;
   rateLimits: Record<string, number[]>;
   stats: {
@@ -65,6 +66,7 @@ function getPersistenceMode(): PersistenceMode {
 function createEmptyStore(): TelegramStore {
   return {
     sentKeys: {},
+    liveSnapshots: {},
     subscribers: {},
     rateLimits: {},
     stats: {
@@ -83,6 +85,7 @@ let hydrated = false;
 function normalizeStore(raw: Partial<TelegramStore> | null | undefined): TelegramStore {
   return {
     sentKeys: raw?.sentKeys && typeof raw.sentKeys === "object" ? raw.sentKeys : {},
+    liveSnapshots: raw?.liveSnapshots && typeof raw.liveSnapshots === "object" ? raw.liveSnapshots : {},
     subscribers: raw?.subscribers && typeof raw.subscribers === "object" ? raw.subscribers : {},
     rateLimits: raw?.rateLimits && typeof raw.rateLimits === "object" ? raw.rateLimits : {},
     stats: {
@@ -684,6 +687,93 @@ async function handleDispatch(req: ApiRequest, res: ApiResponse) {
   return res.status(result.reason === "telegram_not_configured" ? 503 : 200).json(result);
 }
 
+
+export async function runScheduledLiveScan() {
+  const persistenceMode = getPersistenceMode();
+  if (!(process.env.TELEGRAM_BOT_TOKEN ?? "").trim()) return { ok:false, scanned:0, scoreChanges:0, oddsMoves:0, sent:0, failed:0, persistenceMode, reason:"telegram_not_configured" };
+  const store = await hydrateStoreAsync();
+  const targets = getTargetSubscribers(store, "live");
+  if (!targets.length) return { ok:true, scanned:0, scoreChanges:0, oddsMoves:0, sent:0, failed:0, persistenceMode, reason:"no_live_subscribers" };
+  const board = await fetchFootballBoardByDateDirect(todayUtcYyyymmdd(), await loadWorkspaceHistoricalResults());
+  if (board.feedStatus === "unavailable" || !board.matches.length) return { ok:false, scanned:0, scoreChanges:0, oddsMoves:0, sent:0, failed:0, persistenceMode, reason:"football_feed_unavailable" };
+  const live = board.matches.filter(m => m.phase === "in");
+  const now = Date.now(), appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+  let scoreChanges=0, oddsMoves=0, sent=0, failed=0;
+  for (const match of live) {
+    const score = String(match.homeScore ?? 0) + "-" + String(match.awayScore ?? 0);
+    const previous = store.liveSnapshots[match.id];
+    const minuteMatch = match.detail.match(/(?:^|\\D)(\\d{1,3})(?:\\s*(?:\\+|′|')|(?:st|nd|rd|th)\\s*minute)/i);
+    const minute = minuteMatch ? Math.min(130, Number(minuteMatch[1])) : 0;
+    if (previous && previous.score !== score) {
+      scoreChanges++;
+      const key = computeAlertDedupeKey("live", match.id + ":score:" + score, "score");
+      if (!store.sentKeys[key]) {
+        const e = escapeTelegramMarkdownV2;
+        const lines = ["*"+e("MARB0R0BETS · GOLO / RESULTADO ALTERADO")+"*", e("["+match.league+"] "+match.home+" vs "+match.away), "Resultado: *"+e(score)+"*"];
+        if (minute) lines.push("Minuto: "+e(String(minute))+"'");
+        if (appUrl) lines.push("Abrir app: "+e(appUrl));
+        lines.push("_"+e("Atualização automática do marcador. Confirmar o estado do jogo.")+"_");
+        const msg = lines.join("\n");
+        let eventSent=0;
+        for (const sub of targets) {
+          if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
+          if (sent > 0) await sleep(1100);
+          const r = await sendTelegramMessage(sub.chatId, msg);
+          if (r.ok) { recordChatSend(store.rateLimits,sub.chatId); store.stats.sentCount++; store.stats.lastLiveAt=new Date().toISOString(); sent++; eventSent++; }
+          else { store.stats.failedCount++; store.stats.lastError=r.error ?? "Telegram HTTP "+r.status; failed++; }
+        }
+        if (eventSent) store.sentKeys[key]=now;
+      }
+    }
+    const odds = match.odds;
+    if (previous?.odds && odds) {
+      const outcomes = [
+        {key:"home",selection:match.home,probability:match.model.home},
+        {key:"draw",selection:"Empate",probability:match.model.draw},
+        {key:"away",selection:match.away,probability:match.model.away}
+      ] as const;
+      for (const outcome of outcomes) {
+        const oldOdds=previous.odds[outcome.key], newOdds=odds[outcome.key];
+        if (!Number.isFinite(oldOdds) || !Number.isFinite(newOdds) || Math.abs(newOdds-oldOdds)<0.01) continue;
+        oddsMoves++;
+        const event: TelegramLiveEventInput = {
+          eventId:match.id+":"+outcome.key+":"+score+":"+newOdds.toFixed(2), matchId:match.id,
+          match:match.home+" vs "+match.away, league:match.league, minute, score,
+          market:"1X2", selection:outcome.selection, modelProb:outcome.probability,
+          oldOdds, newOdds, minEdge:0.03, minEv:0.02
+        };
+        const evaluation=evaluateLiveOddsMovement(event);
+        if (!evaluation.shouldAlert) continue;
+        const key=computeAlertDedupeKey("live",event.eventId,"1X2:"+outcome.key);
+        if (store.sentKeys[key]) continue;
+        let eventSent=0;
+        const msg=formatLiveEdgeAlert(event,evaluation,appUrl);
+        for (const sub of targets) {
+          if (evaluation.newEv<sub.minEv || !canSendToChat(store.rateLimits,sub.chatId).allowed) continue;
+          if (sent>0) await sleep(1100);
+          const r=await sendTelegramMessage(sub.chatId,msg);
+          if (r.ok) { recordChatSend(store.rateLimits,sub.chatId); store.stats.sentCount++; store.stats.lastLiveAt=new Date().toISOString(); sent++; eventSent++; }
+          else { store.stats.failedCount++; store.stats.lastError=r.error ?? "Telegram HTTP "+r.status; failed++; }
+        }
+        if (eventSent) store.sentKeys[key]=now;
+      }
+    }
+    store.liveSnapshots[match.id]={score,odds,updatedAt:now};
+  }
+  const active=new Set(live.map(m=>m.id));
+  for (const [id,snapshot] of Object.entries(store.liveSnapshots)) if (!active.has(id) && now-snapshot.updatedAt>86400000) delete store.liveSnapshots[id];
+  await persistStoreAsync(store);
+  return {ok:true,scanned:live.length,scoreChanges,oddsMoves,sent,failed,persistenceMode};
+}
+
+async function handleLiveScan(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== "POST") return sendMethodNotAllowed(res,"POST");
+  if (!isAuthorizedCron(req)) return res.status(401).json({error:"unauthorized"});
+  const result=await runScheduledLiveScan();
+  res.setHeader("Cache-Control","no-store");
+  return res.status(result.reason==="telegram_not_configured"?503:200).json(result);
+}
+
 async function handleLiveWebhook(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
   if (!isAuthorizedWebhook(req, "TELEGRAM_WEBHOOK_SECRET") && !isAuthorizedCron(req)) {
@@ -862,6 +952,7 @@ export default async function telegramHandler(req: ApiRequest, res: ApiResponse)
   const action = readQueryString(req, "action") || "status";
   if (action === "status") return handleStatus(req, res);
   if (action === "dispatch") return handleDispatch(req, res);
+  if (action === "live-scan") return handleLiveScan(req, res);
   if (action === "live-webhook") return handleLiveWebhook(req, res);
   if (action === "webhook") return handleBotWebhook(req, res);
   if (action === "setup-webhook") return handleSetupWebhook(req, res);
