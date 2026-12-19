@@ -71,3 +71,15 @@ jobs:
             -d '{"mode":"digest"}' \
             "${APP_PUBLIC_URL%/}/api/telegram/dispatch"
           echo ""
+
+      - name: Trigger Marb0r0Bets Live Football Scan
+        if: steps.cfg.outputs.ready == 'true'
+        env:
+          APP_PUBLIC_URL: ${{ secrets.APP_PUBLIC_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -fsS --max-time 45 -X POST \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            "${APP_PUBLIC_URL%/}/api/telegram/live-scan"
+          echo ""
