@@ -1,9 +1,9 @@
-name: Telegram Pre-Match Alerts
+name: Telegram Football Alerts
 
 on:
   schedule:
-    # Free automated pre-game scan every 30 minutes (0 EUR, no Vercel Pro required)
-    - cron: "*/30 * * * *"
+    # GitHub Actions free-tier schedule: every 5 minutes (best effort; GitHub may delay scheduled runs)
+    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       setup_webhook:
@@ -59,7 +59,7 @@ jobs:
             "${APP_PUBLIC_URL%/}/api/telegram/dispatch"
           echo ""
 
-      - name: Trigger Marb0r0Bets Telegram Digest
+      - name: Trigger Marb0r0Bets Pre-Match Digest
         if: steps.cfg.outputs.ready == 'true'
         env:
           APP_PUBLIC_URL: ${{ secrets.APP_PUBLIC_URL }}
