@@ -804,7 +804,7 @@ function loadLocalCachedBoard(maxAgeMs: number): { matches: MatchView[]; generat
   }
 }
 
-async function loadFootballCandidatesAsync(): Promise<CandidateScanResult> {
+async function loadFootballCandidatesAsync(store: TelegramStore): Promise<CandidateScanResult> {
   const localFresh = loadLocalCachedBoard(5 * 60 * 1000);
   if (localFresh) {
     return {
@@ -834,12 +834,18 @@ async function loadFootballCandidatesAsync(): Promise<CandidateScanResult> {
   try {
     const history = await loadWorkspaceHistoricalResults();
     const board = await fetchFootballBoardByDateDirect(today, history);
-    const oddsFallback = await applyStoredOddsFallback(board.matches);
+    const apiOddsRefresh = await refreshApiFootballOdds(store, "pre");
+    const apiOdds = applyApiFootballPreOdds(board.matches, store);
+    const oddsFallback = await applyStoredOddsFallback(apiOdds.matches);
     const candidates = scanMatchesToCandidates(oddsFallback.matches, board.generatedAt, board.feedStatus);
-    if (oddsFallback.recovered > 0) {
+    if (apiOdds.recovered > 0 || oddsFallback.recovered > 0) {
       console.info(JSON.stringify({
-        event: "telegram_stored_odds_recovered",
-        count: oddsFallback.recovered,
+        event: "telegram_odds_sources_applied",
+        apiFootballRecovered: apiOdds.recovered,
+        storedRecovered: oddsFallback.recovered,
+        apiFootballRefresh: apiOddsRefresh.reason,
+        apiFootballRequests: store.apiFootball.requestCount,
+        apiFootballRemaining: store.apiFootball.remaining,
       }));
     }
     liveScanCache = {
@@ -852,7 +858,7 @@ async function loadFootballCandidatesAsync(): Promise<CandidateScanResult> {
     };
     return {
       candidates,
-      source: "live-espn",
+      source: apiOdds.recovered > 0 ? "api-football" : "live-espn",
       historyCount: history.length,
       matchesCount: board.matches.length,
       diagnostics: lastDecisionScanDiagnostics,
@@ -969,7 +975,7 @@ export async function runScheduledPreMatchDigest(options?: {
           matchesCount: options.candidates.length,
           diagnostics: lastDecisionScanDiagnostics,
         }
-      : await loadFootballCandidatesAsync();
+      : await loadFootballCandidatesAsync(store);
 
   const pool = scanResult.candidates;
   const qualityEligible = pool.filter((c) =>
@@ -1151,6 +1157,7 @@ export async function runScheduledLiveScan() {
   if (!targets.length) return { ok:true, scanned:0, scoreChanges:0, oddsMoves:0, sent:0, failed:0, persistenceMode, reason:"no_live_subscribers" };
   const board = await fetchFootballBoardByDateDirect(todayUtcYyyymmdd(), await loadWorkspaceHistoricalResults());
   if (board.feedStatus === "unavailable" || !board.matches.length) return { ok:false, scanned:0, scoreChanges:0, oddsMoves:0, sent:0, failed:0, persistenceMode, reason:"football_feed_unavailable" };
+  const liveRefresh = await refreshApiFootballOdds(store, "live");
   const live = board.matches.filter(m => m.phase === "in");
   const now = Date.now(), appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
   let scoreChanges=0, oddsMoves=0, sent=0, failed=0;
@@ -1180,15 +1187,30 @@ export async function runScheduledLiveScan() {
         if (eventSent) store.sentKeys[key]=now;
       }
     }
-    // ESPN scoreboard odds are not a verified in-play odds feed.
-    // Keep score-change alerts, but never label closing/pre-match prices as live movement.
-    const odds = match.odds;
-    store.liveSnapshots[match.id]={score,odds,updatedAt:now};
+    // Only use API-Football in-play odds here. Never reuse ESPN closing prices as live odds.
+    const liveOdds = matchApiFootballOdds(match, store.apiFootball.liveOdds)?.odds ?? null;
+    if (previous?.odds && liveOdds) {
+      const moved = (["home", "draw", "away"] as const).some((side) =>
+        Math.abs((liveOdds[side] - previous.odds![side]) / previous.odds![side]) >= 0.05
+      );
+      if (moved) oddsMoves++;
+    }
+    store.liveSnapshots[match.id]={score,odds:liveOdds,updatedAt:now};
   }
   const active=new Set(live.map(m=>m.id));
   for (const [id,snapshot] of Object.entries(store.liveSnapshots)) if (!active.has(id) && now-snapshot.updatedAt>86400000) delete store.liveSnapshots[id];
   await persistStoreAsync(store);
-  return {ok:true,scanned:live.length,scoreChanges,oddsMoves,sent,failed,persistenceMode};
+  return {
+    ok:true,scanned:live.length,scoreChanges,oddsMoves,sent,failed,persistenceMode,
+    apiFootball: {
+      keyConfigured: Boolean(apiFootballKey()),
+      refresh: liveRefresh.reason,
+      liveOddsAvailable: live.filter((match) => Boolean(matchApiFootballOdds(match, store.apiFootball.liveOdds))).length,
+      cachedOdds: store.apiFootball.liveOdds.length,
+      requestsToday: store.apiFootball.requestCount,
+      remaining: store.apiFootball.remaining,
+    },
+  };
 }
 
 async function handleLiveScan(req: ApiRequest, res: ApiResponse) {
