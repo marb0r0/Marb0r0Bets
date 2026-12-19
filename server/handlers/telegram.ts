@@ -338,7 +338,7 @@ async function sendTelegramMessage(
 async function sendNoPickSupervisorReport(
   store: TelegramStore,
   targets: TelegramSubscriberPrefs[],
-  details: { matches: number; history: number; candidates: TelegramAlertCandidate[]; reason: string }
+  details: { matches: number; history: number; candidates: TelegramAlertCandidate[]; reason: string; diagnostics?: CandidateScanDiagnostics }
 ): Promise<number> {
   const now = Date.now();
   const last = Date.parse(store.lastNoPickReportAt ?? "");
@@ -353,6 +353,8 @@ async function sendNoPickSupervisorReport(
     e("Ainda não foi encontrada uma tip que passe todos os critérios. Não vou inventar apostas."),
     e(`Jogos analisados: ${details.matches} · Histórico guardado: ${details.history} · Candidatos: ${details.candidates.length}`),
     e(`Candidatos com EV/edge/amostra suficientes: ${qualified}`),
+    e(`Pré-jogos: ${details.diagnostics?.preMatchCount ?? 0} · Sem odds: ${details.diagnostics?.missingOddsCount ?? 0} · Odds inválidas: ${details.diagnostics?.invalidPriceCount ?? 0}`),
+    e(`Notas do motor: ${details.diagnostics?.blockedReason ?? "sem bloqueio de feed/atualidade"} · Limiar: ${details.diagnostics?.threshold ?? "não atingido"}`),
     e(`Estado: ${details.reason}`),
     e("O scanner continua ativo e voltará a verificar no próximo ciclo."),
   ];
@@ -374,11 +376,26 @@ async function sendNoPickSupervisorReport(
   return sent;
 }
 
+type CandidateScanDiagnostics = Pick<
+  ReturnType<typeof buildDecisionScan>,
+  "preMatchCount" | "missingOddsCount" | "invalidPriceCount" | "blockedReason" | "threshold" | "gradeCounts"
+>;
+
 type CandidateScanResult = {
   candidates: TelegramAlertCandidate[];
   source: "local-cache" | "live-espn" | "memory-cache" | "payload";
   historyCount: number;
   matchesCount: number;
+  diagnostics: CandidateScanDiagnostics;
+};
+
+let lastDecisionScanDiagnostics: CandidateScanDiagnostics = {
+  preMatchCount: 0,
+  missingOddsCount: 0,
+  invalidPriceCount: 0,
+  blockedReason: null,
+  threshold: null,
+  gradeCounts: { "A+": 0, A: 0, B: 0, C: 0 },
 };
 
 let liveScanCache: {
@@ -387,6 +404,7 @@ let liveScanCache: {
   candidates: TelegramAlertCandidate[];
   historyCount: number;
   matchesCount: number;
+  diagnostics: CandidateScanDiagnostics;
 } | null = null;
 
 function todayUtcYyyymmdd(): string {
@@ -399,7 +417,8 @@ function todayUtcYyyymmdd(): string {
 
 function scanMatchesToCandidates(
   matches: MatchView[],
-  generatedAt?: string
+  generatedAt?: string,
+  feedStatus: "available" | "partial" | "unavailable" | "empty" = "available"
 ): TelegramAlertCandidate[] {
   const scan = buildDecisionScan(matches, {
     tipsterMode: false,
@@ -410,7 +429,16 @@ function scanMatchesToCandidates(
     minLeagueMatches: 30,
     maxDataAgeMs: 12 * 60 * 60 * 1000,
     generatedAt,
+    feedStatus,
   });
+  lastDecisionScanDiagnostics = {
+    preMatchCount: scan.preMatchCount,
+    missingOddsCount: scan.missingOddsCount,
+    invalidPriceCount: scan.invalidPriceCount,
+    blockedReason: scan.blockedReason,
+    threshold: scan.threshold,
+    gradeCounts: scan.gradeCounts,
+  };
   return scan.candidates.map((c) => ({
     pickId: `${c.matchId}:${c.market}`,
     matchId: c.matchId,
@@ -543,10 +571,11 @@ async function loadFootballCandidatesAsync(): Promise<CandidateScanResult> {
   const localFresh = loadLocalCachedBoard(5 * 60 * 1000);
   if (localFresh) {
     return {
-      candidates: scanMatchesToCandidates(localFresh.matches, localFresh.generatedAt),
+      candidates: scanMatchesToCandidates(localFresh.matches, localFresh.generatedAt, "available"),
       source: "local-cache",
       historyCount: localFresh.matches.filter((m) => m.historicalMatches > 0).length,
       matchesCount: localFresh.matches.length,
+      diagnostics: lastDecisionScanDiagnostics,
     };
   }
 
@@ -561,25 +590,28 @@ async function loadFootballCandidatesAsync(): Promise<CandidateScanResult> {
       source: "memory-cache",
       historyCount: liveScanCache.historyCount,
       matchesCount: liveScanCache.matchesCount,
+      diagnostics: liveScanCache.diagnostics,
     };
   }
 
   try {
     const history = await loadWorkspaceHistoricalResults();
     const board = await fetchFootballBoardByDateDirect(today, history);
-    const candidates = scanMatchesToCandidates(board.matches, board.generatedAt);
+    const candidates = scanMatchesToCandidates(board.matches, board.generatedAt, board.feedStatus);
     liveScanCache = {
       at: Date.now(),
       date: today,
       candidates,
       historyCount: history.length,
       matchesCount: board.matches.length,
+      diagnostics: lastDecisionScanDiagnostics,
     };
     return {
       candidates,
       source: "live-espn",
       historyCount: history.length,
       matchesCount: board.matches.length,
+      diagnostics: lastDecisionScanDiagnostics,
     };
   } catch (err) {
     console.error(
@@ -591,13 +623,14 @@ async function loadFootballCandidatesAsync(): Promise<CandidateScanResult> {
     const localAny = loadLocalCachedBoard(12 * 60 * 60 * 1000);
     if (localAny) {
       return {
-        candidates: scanMatchesToCandidates(localAny.matches, localAny.generatedAt),
+        candidates: scanMatchesToCandidates(localAny.matches, localAny.generatedAt, "available"),
         source: "local-cache",
         historyCount: localAny.matches.filter((m) => m.historicalMatches > 0).length,
         matchesCount: localAny.matches.length,
+        diagnostics: lastDecisionScanDiagnostics,
       };
     }
-    return { candidates: [], source: "live-espn", historyCount: 0, matchesCount: 0 };
+    return { candidates: [], source: "live-espn", historyCount: 0, matchesCount: 0, diagnostics: lastDecisionScanDiagnostics };
   }
 }
 
@@ -617,6 +650,7 @@ export async function runScheduledPreMatchDigest(options?: {
   matchesScanned?: number;
   historyCount?: number;
   reason?: string;
+  diagnostics?: CandidateScanDiagnostics;
 }> {
   const persistenceMode = getPersistenceMode();
   const token = (process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
@@ -706,6 +740,7 @@ export async function runScheduledPreMatchDigest(options?: {
       matches: scanResult.matchesCount,
       history: scanResult.historyCount,
       candidates: pool,
+      diagnostics: scanResult.diagnostics,
       reason: scanResult.historyCount === 0 ? "Histórico ainda vazio; recolha automática em curso." : "Sem candidatos após os filtros estatísticos.",
     });
     if (reportSent > 0) await persistStoreAsync(store);
@@ -718,6 +753,7 @@ export async function runScheduledPreMatchDigest(options?: {
       source: scanResult.source,
       matchesScanned: scanResult.matchesCount,
       historyCount: scanResult.historyCount,
+      diagnostics: scanResult.diagnostics,
       reason: scanResult.historyCount === 0
         ? "no_candidates_historical_results_missing"
         : "no_candidates_after_quality_gates",
@@ -770,6 +806,7 @@ export async function runScheduledPreMatchDigest(options?: {
       matches: scanResult.matchesCount,
       history: scanResult.historyCount,
       candidates: pool,
+      diagnostics: scanResult.diagnostics,
       reason: "Existem candidatos, mas nenhum passou os filtros finais ou há alertas já enviados.",
     });
   }
@@ -784,6 +821,7 @@ export async function runScheduledPreMatchDigest(options?: {
     source: scanResult.source,
     matchesScanned: scanResult.matchesCount,
     historyCount: scanResult.historyCount,
+    diagnostics: scanResult.diagnostics,
     ...(sent === 0 && maxPicksIncluded === 0 ? { reason: "no_new_picks_passing_gates" } : {}),
   };
 }
