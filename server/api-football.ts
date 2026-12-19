@@ -91,7 +91,7 @@ export function parseApiFootballOdds(payload: ApiFootballPayload): ApiFootballOd
       const directOdds = extractFromGroup({ bets: [group] }, home, away);
       const odds = directOdds ?? extractFromGroup(group, home, away);
       if (odds) {
-        selected = { odds, bookmaker: text(group.name) || "API-Football" };
+        selected = { odds, bookmaker: Array.isArray(group.bets) ? text(group.name) || "API-Football" : "API-Football live" };
         break;
       }
     }
