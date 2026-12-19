@@ -702,7 +702,7 @@ export async function runScheduledLiveScan() {
   for (const match of live) {
     const score = String(match.homeScore ?? 0) + "-" + String(match.awayScore ?? 0);
     const previous = store.liveSnapshots[match.id];
-    const minuteMatch = match.detail.match(/(?:^|\\D)(\\d{1,3})(?:\\s*(?:\\+|′|')|(?:st|nd|rd|th)\\s*minute)/i);
+    const minuteMatch = match.detail.match(/(?:^|\D)(\d{1,3})(?:\s*(?:\\+|′|')|(?:st|nd|rd|th)\s*minute)/i);
     const minute = minuteMatch ? Math.min(130, Number(minuteMatch[1])) : 0;
     if (previous && previous.score !== score) {
       scoreChanges++;
