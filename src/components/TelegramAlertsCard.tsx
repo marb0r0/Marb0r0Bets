@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertCircle, Bell, CheckCircle2, RefreshCw, Send } from "lucide-react";
+import { Activity, AlertCircle, Bell, CheckCircle2, RefreshCw, Send } from "lucide-react";
 
 type TelegramStatus = {
   configured: boolean;
@@ -10,6 +10,19 @@ type TelegramStatus = {
   persistenceMode?: "postgres" | "file" | "memory";
   activeSubscribersCount: number;
   dedupedKeysCount: number;
+  lastScan?: {
+    at: string;
+    matchesScanned: number;
+    preMatchCount: number;
+    historicalResults: number;
+    rawCandidates: number;
+    qualityEligible: number;
+    missingOdds: number;
+    invalidOdds: number;
+    blockedReason: string | null;
+    result: string;
+  } | null;
+  lastNoPickReportAt?: string | null;
   stats: {
     sentCount: number;
     failedCount: number;
@@ -121,8 +134,8 @@ export default function TelegramAlertsCard() {
             Alertas automáticos Telegram (grátis)
           </h3>
           <p>
-            Digests pré-jogo (30/30 min via GitHub Actions + backup diário Vercel) e alertas ao vivo
-            filtrados pelos quality gates (EV ≥ 2%, edge ≥ 3 pp, amostra ≥ 30).
+            Scanner pré-jogo e monitor live a cada 5 minutos via GitHub Actions, com backup diário Vercel.
+            Só envia tips quando há odds válidas e passam os filtros de qualidade.
           </p>
         </div>
         <div className="toolbar-actions">
@@ -192,6 +205,26 @@ export default function TelegramAlertsCard() {
 
         <div className="kpi-card">
           <div className="kpi-head">
+            <span>Scanner de jogos</span>
+            <Activity size={16} />
+          </div>
+          <strong className="mono-num">
+            {status?.lastScan ? `${status.lastScan.qualityEligible} elegíveis` : "A aguardar"}
+          </strong>
+          <small>
+            {status?.lastScan
+              ? `${status.lastScan.matchesScanned} jogos · ${status.lastScan.preMatchCount} pré-jogos · ${status.lastScan.missingOdds} sem odds`
+              : "Ainda sem execução registada"}
+          </small>
+          <small>
+            {status?.lastScan
+              ? `Último scan: ${formatTimestamp(status.lastScan.at)} · ${status.lastScan.historicalResults} resultados históricos`
+              : " "}
+          </small>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
             <span>Último envio</span>
             <CheckCircle2 size={16} />
           </div>
@@ -226,16 +259,11 @@ export default function TelegramAlertsCard() {
             <code>APP_PUBLIC_URL</code> (HTTPS). Nunca coloques tokens no código nem no frontend.
           </li>
           <li>
-            Para disparos grátis de 30 em 30 minutos, adiciona{" "}
-            <code>APP_PUBLIC_URL</code> e <code>CRON_SECRET</code> nos{" "}
-            <strong>GitHub Repository Secrets</strong> (o workflow{" "}
-            <code>telegram-alerts.yml</code> ativa-se automaticamente). Para alertas quase imediatos
-            (<strong>1 em 1 minuto, grátis</strong>, sem gastar minutos do GitHub Actions), cria um
-            job no <strong>cron-job.org</strong> a chamar{" "}
-            <code>/api/telegram/dispatch</code> com o cabeçalho{" "}
-            <code>Authorization: Bearer CRON_SECRET</code>. Comandos no bot:{" "}
-            <code>/start</code>, <code>/stop</code>, <code>/status</code>, <code>/ev 4</code>,{" "}
-            <code>/ajuda</code>.
+            O workflow <code>telegram-scheduler.yml</code> faz a análise pré-jogo e a monitorização
+            de resultados a cada 5 minutos, sem servidor ligado e sem custo. O backup Vercel corre
+            diariamente. Se já usas <strong>cron-job.org</strong>, podes mantê-lo como reforço a cada
+            minuto; não é obrigatório. Comandos: <code>/start</code>, <code>/stop</code>,{" "}
+            <code>/status</code>, <code>/ev 4</code> e <code>/ajuda</code>.
           </li>
         </ol>
       </details>
