@@ -16,8 +16,8 @@ type FetchResult = {
   cachedAt: number | null;
 };
 
-const MAX_MEMORY_ENTRIES = 500;
-const MAX_DISK_ENTRIES = 250;
+const MAX_MEMORY_ENTRIES = 180;
+const MAX_DISK_ENTRIES = 50;
 const SERVER_RATE_LIMIT_COOLDOWN_MS = 90_000;
 
 const ALLOWED_MULTI_SPORT_TYPES = new Set([
@@ -59,10 +59,15 @@ function ensureDiskHydrated(dataDir = DEFAULT_DATA_DIR): void {
     const raw = fs.readFileSync(file, "utf-8");
     const parsed = JSON.parse(raw) as Record<string, ServerEspnCacheEntry>;
     const now = Date.now();
+    const totalOnDisk = Object.keys(parsed).length;
     for (const [k, v] of Object.entries(parsed)) {
       if (v && typeof v.staleUntil === "number" && v.staleUntil > now && v.body !== undefined) {
         cacheStore.set(k, v);
       }
+    }
+    if (totalOnDisk > cacheStore.size || cacheStore.size > MAX_DISK_ENTRIES) {
+      pruneMemory();
+      schedulePersistDisk(dataDir);
     }
   } catch {
     // Non-fatal if cache file is corrupt or unreadable

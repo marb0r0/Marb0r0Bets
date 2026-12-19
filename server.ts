@@ -387,6 +387,7 @@ async function startServer() {
   app.disable("x-powered-by");
   app.set("trust proxy", true);
   app.use((req: Request, res: Response, next: NextFunction) => {
+    const startNs = process.hrtime.bigint();
     applySecurityHeaders(res, { includeCsp: process.env.NODE_ENV === "production" });
     if (
       req.path === "/" ||
@@ -396,13 +397,33 @@ async function startServer() {
       req.path === "/manifest.webmanifest"
     ) {
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    } else if (req.path.startsWith("/assets/")) {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    }
+    if (req.path.startsWith("/api/")) {
+      res.on("finish", () => {
+        const ms = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+        if (res.statusCode >= 500 || ms >= 1500) {
+          console.log(
+            JSON.stringify({
+              level: res.statusCode >= 500 ? "error" : "warn",
+              event: "api_request",
+              method: req.method,
+              path: req.path,
+              status: res.statusCode,
+              durationMs: Number(ms.toFixed(1)),
+              ts: new Date().toISOString(),
+            })
+          );
+        }
+      });
     }
     next();
   });
-  app.use(express.json({ limit: "4mb" }));
+  app.use(express.json({ limit: "12mb" }));
   const useViteDev = isDev || !fs.existsSync(path.join(distDir, "index.html"));
 
-  app.get("/health", (_req: Request, res: Response) => {
+  app.get(["/health", "/api/health"], (_req: Request, res: Response) => {
     res.status(200).json({
       ok: true,
       mode: useViteDev ? "development" : "production",
@@ -623,7 +644,7 @@ async function startServer() {
       forecastRecords: mergeById(prevWorkspaceState.forecastRecords, body.forecastRecords, "id", 2000),
       liveForecastRecords: mergeById(prevWorkspaceState.liveForecastRecords ?? [], body.liveForecastRecords, "id", 3000),
       multiSportForecastRecords: mergeById(prevWorkspaceState.multiSportForecastRecords ?? [], body.multiSportForecastRecords, "id", 10000),
-      agentAuditRecords: mergeById(prevWorkspaceState.agentAuditRecords ?? [], body.agentAuditRecords, "id", 4000),
+      agentAuditRecords: mergeById(prevWorkspaceState.agentAuditRecords ?? [], body.agentAuditRecords, "id", 400),
       agentLearningState:
         body.agentLearningState && typeof body.agentLearningState === "object"
           ? (() => {
@@ -1048,6 +1069,11 @@ async function startServer() {
 
   let viteInstance: { middlewares: express.RequestHandler; close: () => Promise<void> } | null = null;
   let vitePromise: Promise<{ middlewares: express.RequestHandler; close: () => Promise<void> }> | null = null;
+
+  // Any unmatched /api/* request must return JSON 404 instead of falling through to SPA HTML.
+  app.use("/api", (req: Request, res: Response) => {
+    res.status(404).json({ error: "not_found", path: req.originalUrl });
+  });
 
   if (useViteDev) {
     app.get("/@vite/client", (_req: Request, res: Response) => {

@@ -10,10 +10,12 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Moon,
   RefreshCw,
   Rocket,
   Search,
   Sparkles,
+  Sun,
   Target,
   Ticket,
   Trophy,
@@ -163,6 +165,25 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [theme, setTheme] = useState<"dark" | "light">(() => {
+    if (typeof window === "undefined") return "dark";
+    try {
+      return window.localStorage.getItem("marb0ro-theme") === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      if (theme === "light") document.documentElement.dataset.theme = "light";
+      else delete document.documentElement.dataset.theme;
+    }
+    try {
+      window.localStorage.setItem("marb0ro-theme", theme);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [theme]);
   const [dateOffset, setDateOffset] = useState(0);
   const [slip, setSlip] = useState<SlipPick[]>(() =>
     typeof window === "undefined" ? [] : readSlip()
@@ -1526,6 +1547,9 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-to-content">
+        Saltar para o conteúdo principal
+      </a>
       <OfflineIndicator />
       <aside className={mobileNavOpen ? "sidebar open" : "sidebar"}>
         <div className="brand-header">
@@ -1649,7 +1673,7 @@ export default function App() {
         />
       )}
 
-      <main className="main-area">
+      <main id="main-content" className="main-area" tabIndex={-1}>
         <header className="topbar">
           <div className="topbar-left">
             <button
@@ -1715,6 +1739,16 @@ export default function App() {
                   <span className="slip-odds-inline"> · {combinedSlipOdds.toFixed(2)}</span>
                 </strong>
               )}
+            </button>
+
+            <button
+              type="button"
+              className="icon-square-btn"
+              onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+              title={theme === "dark" ? "Mudar para modo claro" : "Mudar para modo escuro"}
+              aria-label={theme === "dark" ? "Mudar para modo claro" : "Mudar para modo escuro"}
+            >
+              {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
             </button>
 
             <button

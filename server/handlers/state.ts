@@ -21,7 +21,7 @@ const limits: Record<string, number> = {
   forecastRecords: 2000,
   liveForecastRecords: 3000,
   multiSportForecastRecords: 10000,
-  agentAuditRecords: 4000,
+  agentAuditRecords: 400,
   oddsSnapshots: 2000,
   closingOdds: 2000,
   historicalResults: 5000,

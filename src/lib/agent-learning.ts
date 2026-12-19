@@ -298,7 +298,7 @@ export function saveAgentAuditLedger(
   records: DailyAgentPredictionRecord[]
 ): void {
   try {
-    storage.setItem(AGENT_AUDIT_LEDGER_KEY, JSON.stringify(records.slice(-4000)));
+    storage.setItem(AGENT_AUDIT_LEDGER_KEY, JSON.stringify(records.slice(-400)));
   } catch {
     // storage may be unavailable
   }

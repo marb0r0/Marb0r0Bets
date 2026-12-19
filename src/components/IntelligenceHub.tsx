@@ -82,10 +82,10 @@ export type HubTab = "decisions" | "daily" | "calibration" | "history" | "catalo
 const CALIBRATION_CHART_MARGIN = { top: 10, right: 16, left: -12, bottom: 0 };
 const CALIBRATION_Y_DOMAIN: [number, number] = [0, 100];
 const CALIBRATION_TOOLTIP_STYLE = {
-  background: "#121b15",
-  border: "1px solid #354739",
+  background: "var(--surface-raised)",
+  border: "1px solid var(--line-strong)",
   borderRadius: 8,
-  color: "#edf4ec",
+  color: "var(--text)",
   fontSize: 12,
 };
 const CALIBRATION_DOT = { r: 4 };
@@ -94,8 +94,9 @@ const EVOLUTION_CHART_MARGIN = { top: 8, right: 12, left: -14, bottom: 2 };
 const EVOLUTION_HIT_DOMAIN: [number, number] = [0, 100];
 const EVOLUTION_BRIER_DOMAIN: [number, number] = [0, 0.45];
 const EVOLUTION_TOOLTIP_STYLE = {
-  background: "#0f1713",
-  border: "1px solid rgba(184, 233, 148, 0.25)",
+  background: "var(--surface-raised)",
+  border: "1px solid var(--line-strong)",
+  color: "var(--text)",
   borderRadius: "8px",
   fontSize: "12px",
   fontVariantNumeric: "tabular-nums" as const,

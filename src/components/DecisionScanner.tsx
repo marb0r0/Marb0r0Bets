@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -115,6 +115,7 @@ export default function DecisionScanner({
   const [antiCorrelation, setAntiCorrelation] = useState(false);
   const [activeDesk, setActiveDesk] = useState<"all" | "core" | "value">("all");
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [leagueFilter, setLeagueFilter] = useState("all");
   const [sortBy, setSortBy] = useState<"score" | "probability" | "ev">("score");
   const [journalMsg, setJournalMsg] = useState("");
@@ -627,7 +628,7 @@ export default function DecisionScanner({
     return [...set].sort((a, b) => a.localeCompare(b, "pt-PT"));
   }, [highAccuracyScan.picks, ruled]);
 
-  const normalizedQuery = search.trim().toLowerCase();
+  const normalizedQuery = deferredSearch.trim().toLowerCase();
 
   const visibleCorePicks = useMemo(() => {
     return highAccuracyScan.picks

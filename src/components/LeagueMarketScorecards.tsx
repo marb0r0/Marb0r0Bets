@@ -36,7 +36,17 @@ export default function LeagueMarketScorecards({ records }: { records: BetRecord
                   <td className="mono-num num-col">{row.logLoss.toFixed(3)}</td>
                   <td className={`mono-num num-col ${(row.roi ?? 0) >= 0 ? "text-positive" : "text-danger"}`}>{pct(row.roi)}</td>
                   <td className="mono-num num-col">{row.averageClv === null ? "—" : pct(row.averageClv) + " · n=" + row.clvObservations}</td>
-                  <td>{row.eligible ? <span className="text-positive">Amostra mínima atingida</span> : <span className="muted-inline">Em avaliação · faltam {Math.max(0, SEGMENT_SCORECARD_MIN_SAMPLE - row.observations)}</span>}</td>
+                  <td>
+                    {!row.eligible ? (
+                      <span className="muted-inline">
+                        Em avaliação · faltam {Math.max(0, SEGMENT_SCORECARD_MIN_SAMPLE - row.observations)}
+                      </span>
+                    ) : (row.roi ?? 0) < -0.05 && row.brier >= 0.24 ? (
+                      <span className="text-danger">Pausa automática · degradação</span>
+                    ) : (
+                      <span className="text-positive">Amostra mínima atingida</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

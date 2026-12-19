@@ -14,10 +14,10 @@ function parseOddInput(raw: string): number | null {
 
 const SIM_CHART_MARGIN = { top: 10, right: 8, left: -18, bottom: 0 };
 const SIM_TOOLTIP_STYLE = {
-  background: "#121b15",
-  border: "1px solid #354739",
+  background: "var(--surface-raised)",
+  border: "1px solid var(--line-strong)",
   borderRadius: 8,
-  color: "#edf4ec",
+  color: "var(--text)",
   fontSize: 12,
 };
 const SIM_BAR_RADIUS: [number, number, number, number] = [5, 5, 0, 0];

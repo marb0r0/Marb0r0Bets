@@ -142,3 +142,61 @@ test("blocks recommendations when the feed is empty", () => {
 test("rejects an invalid reference clock instead of silently scanning", () => {
   assert.throws(() => buildDecisionScan([match()], { now: Number.NaN }), RangeError);
 });
+
+test("auto-pauses persistently degraded markets and emits observar with zero stake", () => {
+  const scan = buildDecisionScan(
+    [match({ odds: { home: 1.75, draw: 3.8, away: 5.0 }, historicalMatches: 40 })],
+    {
+      now: Date.parse("2026-11-18T00:00:00Z"),
+      degradedMarkets: ["Liga Portugal::1"],
+    }
+  );
+  assert.equal(scan.candidates.length, 1);
+  assert.equal(scan.candidates[0].action, "observar");
+  assert.equal(scan.candidates[0].recommendedStakePct, 0);
+  assert.ok(scan.candidates[0].cautions.some((c) => /degradação persistente/i.test(c)));
+});
+
+test("enforces optional minLeagueMatches gate stricter than built-in 30-match floor", () => {
+  const scan = buildDecisionScan(
+    [match({ odds: { home: 1.75, draw: 3.8, away: 5.0 }, historicalMatches: 35 })],
+    {
+      now: Date.parse("2026-11-18T00:00:00Z"),
+      tipsterMode: false,
+      minimumOdds: 1.4,
+      minimumProbability: 50,
+      minimumEdge: 0.03,
+      minimumExpectedValue: 0.02,
+      minLeagueMatches: 45,
+    }
+  );
+  assert.equal(scan.candidates.length, 1);
+  assert.equal(scan.candidates[0].action, "observar");
+  assert.equal(scan.candidates[0].recommendedStakePct, 0);
+});
+
+test("attaches DNB or AH -0.25 alternative protection when draw risk is high", () => {
+  const highDrawMatch = match({
+    model: { home: 0.56, draw: 0.33, away: 0.11, over25: 0.41, btts: 0.44 },
+    modelRaw: { home: 0.56, draw: 0.33, away: 0.11 },
+    markets: [
+      { name: "1", probability: 0.56, group: "Resultado" },
+      { name: "X", probability: 0.33, group: "Resultado" },
+      { name: "2", probability: 0.11, group: "Resultado" },
+    ],
+    odds: { home: 2.08, draw: 3.1, away: 4.5 },
+    historicalMatches: 40,
+  });
+  const scan = buildDecisionScan([highDrawMatch], {
+    now: Date.parse("2026-11-18T00:00:00Z"),
+    tipsterMode: false,
+    minimumOdds: 1.4,
+    minimumProbability: 50,
+    minimumEdge: 0.03,
+    minimumExpectedValue: 0.02,
+  });
+  assert.equal(scan.candidates.length, 1);
+  assert.equal(scan.candidates[0].alternativeLine?.line, "DNB");
+  assert.ok((scan.candidates[0].alternativeLine?.fairOdds ?? 0) > 1);
+});
+

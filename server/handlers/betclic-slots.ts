@@ -140,7 +140,10 @@ async function searchHuggingFaceSlotDatabase(query: string): Promise<ExternalSlo
         provider: normalizeTextOrNull(r.provider),
         rtp: toFiniteOrNull(r.rtp),
         volatility: normalizeTextOrNull(r.volatility),
-        maxWin: toFiniteOrNull(r.max_win),
+        maxWin: (() => {
+          const parsed = toFiniteOrNull(r.max_win);
+          return parsed !== null && parsed >= 50 ? parsed : null;
+        })(),
         grid: normalizeTextOrNull(r.grid),
         paylines: toFiniteOrNull(r.paylines),
         mechanic: normalizeTextOrNull(r.mechanic),

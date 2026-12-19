@@ -11,12 +11,16 @@ import {
 } from "lucide-react";
 import {
   calculateLiveForecast,
+  computeScoreDistributionSummary,
+  LEAGUE_PRIORS,
   loadMatchDetails,
   scoreMatrix,
+  topExactScores as computeTopExactScores,
   type LiveTelemetrySnapshot,
   type MatchDetail,
   type MatchView,
 } from "../lib/football";
+import { evaluateQuarterAsianHandicap } from "../lib/forecast-ensemble";
 import { runLiveMatchAgents, runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
 import { synthesizeLiveCouncil, synthesizePreMatchCouncil } from "../lib/agent-intelligence";
 import { RUNTIME_LIVE_COUNT, RUNTIME_PREGAME_COUNT } from "../lib/agents";
@@ -184,21 +188,35 @@ export default function MatchXRayModal({
 
   const matrix = useMemo(() => {
     if (!m) return [];
+    const leagueRho = LEAGUE_PRIORS[m.leagueId]?.rho ?? -0.1;
     try {
-      return scoreMatrix(m.homeXg, m.awayXg, -0.1, 6);
+      return scoreMatrix(m.homeXg, m.awayXg, leagueRho, 6);
     } catch {
       return [];
     }
   }, [m]);
 
-  const topExactScores = useMemo(() => {
-    const out: Array<{ score: string; p: number }> = [];
-    matrix.forEach((row, h) =>
-      row.forEach((p, a) => {
-        if (h <= 4 && a <= 4) out.push({ score: `${h}–${a}`, p });
-      })
-    );
-    return out.sort((a, b) => b.p - a.p).slice(0, 6);
+  const topExactScores = useMemo(
+    () =>
+      matrix.length
+        ? computeTopExactScores(matrix, 6).map((entry) => ({
+            score: `${entry.home}–${entry.away}`,
+            p: entry.probability,
+            fairOdds: entry.fairOdds,
+          }))
+        : [],
+    [matrix]
+  );
+
+  const scoreDistSummary = useMemo(
+    () => (matrix.length ? computeScoreDistributionSummary(matrix) : null),
+    [matrix]
+  );
+
+  const quarterAhHomeLines = useMemo(() => {
+    if (!matrix.length) return [];
+    const lines = [-0.75, -0.25, 0, 0.25, 0.75];
+    return lines.map((line) => evaluateQuarterAsianHandicap(matrix, "home", line, 1.9));
   }, [matrix]);
 
   const maxMatrixProb = topExactScores[0]?.p ?? 0;
@@ -785,7 +803,11 @@ export default function MatchXRayModal({
                     <div className="subpanel-head">
                       <div>
                         <h3>Marcadores mais prováveis</h3>
-                        <p>Derivados da matriz conjunta.</p>
+                        <p>
+                          {scoreDistSummary
+                            ? `xG total ${scoreDistSummary.expectedTotalGoals.toFixed(2)} · Modal ${scoreDistSummary.modalScore} · Entropia ${scoreDistSummary.entropyBits.toFixed(2)} bits`
+                            : "Derivados da matriz conjunta."}
+                        </p>
                       </div>
                     </div>
                     <div className="signal-list">
@@ -797,11 +819,56 @@ export default function MatchXRayModal({
                           </div>
                           <div className="signal-nums">
                             <b>{(item.p * 100).toFixed(1)}%</b>
-                            <span>Odd justa {(1 / Math.max(0.01, item.p)).toFixed(2)}</span>
+                            <span>Odd justa {item.fairOdds !== null ? item.fairOdds.toFixed(2) : "—"}</span>
                           </div>
                         </div>
                       ))}
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {quarterAhHomeLines.length > 0 && (
+                <div className="subpanel-box">
+                  <div className="clean-card-head">
+                    <h4>Handicap Asiático de Quartos ({m.home})</h4>
+                    <span className="muted-inline">
+                      Liquidação exata da matriz Dixon-Coles (ρ={(LEAGUE_PRIORS[m.leagueId]?.rho ?? -0.1).toFixed(2)})
+                    </span>
+                  </div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Linha</th>
+                          <th className="num-col">Ganho</th>
+                          <th className="num-col">½ Ganho</th>
+                          <th className="num-col">Push</th>
+                          <th className="num-col">½ Perda</th>
+                          <th className="num-col">Perda</th>
+                          <th className="num-col">Odd justa</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {quarterAhHomeLines.map((row) => (
+                          <tr key={row.line}>
+                            <td className="mono-num">
+                              <strong>
+                                {row.line > 0 ? `+${row.line}` : row.line === 0 ? "0 (DNB)" : row.line}
+                              </strong>
+                            </td>
+                            <td className="mono-num num-col">{(row.winPct * 100).toFixed(1)}%</td>
+                            <td className="mono-num num-col">{(row.halfWinPct * 100).toFixed(1)}%</td>
+                            <td className="mono-num num-col">{(row.pushPct * 100).toFixed(1)}%</td>
+                            <td className="mono-num num-col">{(row.halfLossPct * 100).toFixed(1)}%</td>
+                            <td className="mono-num num-col">{(row.lossPct * 100).toFixed(1)}%</td>
+                            <td className="mono-num num-col">
+                              <strong>{row.fairOdds !== null ? row.fairOdds.toFixed(2) : "—"}</strong>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}

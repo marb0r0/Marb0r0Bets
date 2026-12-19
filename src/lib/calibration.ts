@@ -633,4 +633,240 @@ export function computeCalibrationDecomposition(
   };
 }
 
+export type WalkForwardRecord = ForecastLedgerRecord & {
+  kickoff: string;
+  marketHome?: number;
+  marketDraw?: number;
+  marketAway?: number;
+};
 
+export type WalkForwardFold = {
+  fold: number;
+  trainCount: number;
+  testCount: number;
+  trainEndKickoff: string;
+  testStartKickoff: string;
+  testEndKickoff: string;
+  modelBrier: number | null;
+  modelLogLoss: number | null;
+  marketBrier: number | null;
+  marketLogLoss: number | null;
+  brierSkillScoreVsMarket: number | null;
+};
+
+export type WalkForwardValidationReport = {
+  totalObservations: number;
+  outOfSampleObservations: number;
+  folds: WalkForwardFold[];
+  aggregateModelBrier: number | null;
+  aggregateModelLogLoss: number | null;
+  aggregateMarketBrier: number | null;
+  aggregateMarketLogLoss: number | null;
+  aggregateBssVsMarket: number | null;
+  driftDetected: boolean;
+  verdict: "amostra_insuficiente" | "superior_mercado" | "estavel" | "degradacao_temporal";
+  summary: string;
+};
+
+/**
+ * Expanding-window chronological walk-forward validation grouped by kickoff timestamp
+ * so future fixtures or duplicate timestamps never leak into prior evaluation folds.
+ */
+export function computeWalkForwardValidation(
+  records: WalkForwardRecord[],
+  options: { folds?: number; minInitialTrain?: number; minFoldTest?: number } = {}
+): WalkForwardValidationReport {
+  const targetFolds = options.folds ?? 4;
+  const minInitialTrain = options.minInitialTrain ?? 20;
+  const minFoldTest = options.minFoldTest ?? 8;
+
+  if (!Number.isInteger(targetFolds) || targetFolds < 2 || targetFolds > 12) {
+    throw new RangeError("Número de folds walk-forward inválido (2–12).");
+  }
+  if (!Number.isInteger(minInitialTrain) || minInitialTrain < 5) {
+    throw new RangeError("Treino inicial mínimo inválido.");
+  }
+  if (!Number.isInteger(minFoldTest) || minFoldTest < 2) {
+    throw new RangeError("Amostra de teste por fold inválida.");
+  }
+
+  const ordered = resolvedRecords(records)
+    .filter((r) => Number.isFinite(Date.parse(r.kickoff)))
+    .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
+
+  if (ordered.length < minInitialTrain + minFoldTest) {
+    return {
+      totalObservations: ordered.length,
+      outOfSampleObservations: 0,
+      folds: [],
+      aggregateModelBrier: null,
+      aggregateModelLogLoss: null,
+      aggregateMarketBrier: null,
+      aggregateMarketLogLoss: null,
+      aggregateBssVsMarket: null,
+      driftDetected: false,
+      verdict: "amostra_insuficiente",
+      summary: `Amostra insuficiente (${ordered.length} jogos validados; mínimo ${minInitialTrain + minFoldTest} para walk-forward).`,
+    };
+  }
+
+  // Group identical kickoffs so simultaneous matches never split across train/test boundary
+  const groups: WalkForwardRecord[][] = [];
+  for (const rec of ordered) {
+    const last = groups[groups.length - 1];
+    if (last && Date.parse(last[0].kickoff) === Date.parse(rec.kickoff)) {
+      last.push(rec);
+    } else {
+      groups.push([rec]);
+    }
+  }
+
+  let cumulative = 0;
+  let trainEndGroup = 0;
+  for (let i = 0; i < groups.length; i++) {
+    cumulative += groups[i].length;
+    trainEndGroup = i + 1;
+    if (cumulative >= minInitialTrain) break;
+  }
+
+  const remainingGroups = groups.slice(trainEndGroup);
+  const remainingCount = remainingGroups.reduce((s, g) => s + g.length, 0);
+  const effectiveFolds = Math.min(
+    targetFolds,
+    remainingGroups.length,
+    Math.floor(remainingCount / minFoldTest)
+  );
+
+  if (effectiveFolds < 1) {
+    return {
+      totalObservations: ordered.length,
+      outOfSampleObservations: 0,
+      folds: [],
+      aggregateModelBrier: null,
+      aggregateModelLogLoss: null,
+      aggregateMarketBrier: null,
+      aggregateMarketLogLoss: null,
+      aggregateBssVsMarket: null,
+      driftDetected: false,
+      verdict: "amostra_insuficiente",
+      summary: `Blocos cronológicos insuficientes (${ordered.length} jogos) para criar folds sem leakage.`,
+    };
+  }
+
+  const folds: WalkForwardFold[] = [];
+  const allOutOfSample: WalkForwardRecord[] = [];
+  const testBuckets: WalkForwardRecord[][] = Array.from({ length: effectiveFolds }, () => []);
+  const targetPerFold = remainingCount / effectiveFolds;
+  let bucketIdx = 0;
+  let bucketFilled = 0;
+
+  for (const grp of remainingGroups) {
+    if (bucketIdx < effectiveFolds - 1 && bucketFilled >= targetPerFold && testBuckets[bucketIdx].length >= minFoldTest) {
+      bucketIdx++;
+      bucketFilled = 0;
+    }
+    testBuckets[bucketIdx].push(...grp);
+    bucketFilled += grp.length;
+  }
+
+  let runningTrain = groups.slice(0, trainEndGroup).flat();
+  for (let f = 0; f < testBuckets.length; f++) {
+    const testSet = testBuckets[f];
+    if (!testSet.length) continue;
+
+    const modelMetrics = calculateForecastMetrics(testSet);
+    const marketRecords: ForecastLedgerRecord[] = [];
+    for (const r of testSet) {
+      if (
+        typeof r.marketHome === "number" &&
+        typeof r.marketDraw === "number" &&
+        typeof r.marketAway === "number" &&
+        isValidForecastDistribution([r.marketHome, r.marketDraw, r.marketAway])
+      ) {
+        marketRecords.push({
+          home: r.marketHome,
+          draw: r.marketDraw,
+          away: r.marketAway,
+          result: r.result,
+        });
+      }
+    }
+    const marketMetrics = marketRecords.length === testSet.length ? calculateForecastMetrics(marketRecords) : null;
+    const bss =
+      modelMetrics.brier !== null && marketMetrics?.brier && marketMetrics.brier > 0
+        ? 1 - modelMetrics.brier / marketMetrics.brier
+        : null;
+
+    folds.push({
+      fold: f + 1,
+      trainCount: runningTrain.length,
+      testCount: testSet.length,
+      trainEndKickoff: runningTrain[runningTrain.length - 1].kickoff,
+      testStartKickoff: testSet[0].kickoff,
+      testEndKickoff: testSet[testSet.length - 1].kickoff,
+      modelBrier: modelMetrics.brier,
+      modelLogLoss: modelMetrics.logLoss,
+      marketBrier: marketMetrics?.brier ?? null,
+      marketLogLoss: marketMetrics?.logLoss ?? null,
+      brierSkillScoreVsMarket: bss !== null ? Number(bss.toFixed(4)) : null,
+    });
+
+    allOutOfSample.push(...testSet);
+    runningTrain = [...runningTrain, ...testSet];
+  }
+
+  const aggModel = calculateForecastMetrics(allOutOfSample);
+  const allMarketRecords: ForecastLedgerRecord[] = [];
+  for (const r of allOutOfSample) {
+    if (
+      typeof r.marketHome === "number" &&
+      typeof r.marketDraw === "number" &&
+      typeof r.marketAway === "number" &&
+      isValidForecastDistribution([r.marketHome, r.marketDraw, r.marketAway])
+    ) {
+      allMarketRecords.push({
+        home: r.marketHome,
+        draw: r.marketDraw,
+        away: r.marketAway,
+        result: r.result,
+      });
+    }
+  }
+  const aggMarket = allMarketRecords.length === allOutOfSample.length ? calculateForecastMetrics(allMarketRecords) : null;
+  const aggBss =
+    aggModel.brier !== null && aggMarket?.brier && aggMarket.brier > 0
+      ? Number((1 - aggModel.brier / aggMarket.brier).toFixed(4))
+      : null;
+
+  const firstBrier = folds[0]?.modelBrier ?? null;
+  const lastBrier = folds[folds.length - 1]?.modelBrier ?? null;
+  const driftDetected =
+    folds.length >= 2 && firstBrier !== null && lastBrier !== null && lastBrier - firstBrier >= 0.04;
+
+  let verdict: WalkForwardValidationReport["verdict"] = "estavel";
+  let summary = `Walk-forward em ${folds.length} janelas (${allOutOfSample.length} jogos fora da amostra): Brier ${aggModel.brier?.toFixed(3) ?? "—"} · Log Loss ${aggModel.logLoss?.toFixed(3) ?? "—"}.`;
+  if (driftDetected) {
+    verdict = "degradacao_temporal";
+    summary = `Deriva temporal detetada entre primeira (${firstBrier?.toFixed(3)}) e última janela (${lastBrier?.toFixed(3)}) — rever calibração e reduzir exposição.`;
+  } else if (aggBss !== null && aggBss > 0.005) {
+    verdict = "superior_mercado";
+    summary = `Modelo supera baseline de mercado fora da amostra (BSS +${(aggBss * 100).toFixed(1)}% · Brier ${aggModel.brier?.toFixed(3)} vs ${aggMarket?.brier?.toFixed(3)}).`;
+  } else if (aggBss !== null && aggBss < -0.02) {
+    verdict = "degradacao_temporal";
+    summary = `Modelo abaixo do mercado justo fora da amostra (BSS ${(aggBss * 100).toFixed(1)}% · Brier ${aggModel.brier?.toFixed(3)} vs ${aggMarket?.brier?.toFixed(3)}).`;
+  }
+
+  return {
+    totalObservations: ordered.length,
+    outOfSampleObservations: allOutOfSample.length,
+    folds,
+    aggregateModelBrier: aggModel.brier,
+    aggregateModelLogLoss: aggModel.logLoss,
+    aggregateMarketBrier: aggMarket?.brier ?? null,
+    aggregateMarketLogLoss: aggMarket?.logLoss ?? null,
+    aggregateBssVsMarket: aggBss,
+    driftDetected,
+    verdict,
+    summary,
+  };
+}

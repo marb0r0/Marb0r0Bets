@@ -15,6 +15,7 @@ import {
   type BookOdds1x2,
   type MultiBookConsensus,
 } from "./multi-book-odds.ts";
+import { computeBetclicEdgeSummary } from "./forecast-ensemble.ts";
 
 export type DecisionCandidate = {
   matchId: string;
@@ -36,6 +37,13 @@ export type DecisionCandidate = {
   action: "apostar" | "stake_reduzido" | "observar" | "ignorar";
   reasons: string[];
   cautions: string[];
+  /** Alternativa asiática/DNB quando o risco de empate é elevado (>29%). */
+  alternativeLine?: {
+    line: "DNB" | "AH -0.25";
+    label: string;
+    fairOdds: number | null;
+    reason: string;
+  } | null;
 };
 
 export type DecisionScan = {
@@ -67,6 +75,10 @@ export type DecisionScanOptions = {
   booksByMatch?: Record<string, BookOdds1x2[]>;
   /** Se true e multi-book disponível, rejeita odds short vs consenso. */
   requireNonShortOdds?: boolean;
+  /** Mercados com degradação persistente (ex.: "1", "Liga Portugal::1", "Liga Portugal (1)") pausados automaticamente. */
+  degradedMarkets?: string[];
+  /** Mínimo opcional de jogos históricos da liga antes de emitir aposta ativa. */
+  minLeagueMatches?: number;
 };
 
 const isProbability = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1;
@@ -143,6 +155,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
     supervisorCautions: string[];
     multiBookNote?: string;
     lineDirection?: "long" | "short" | "inline";
+    modelTriple: { home: number; draw: number; away: number };
   }> = [];
 
   for (const match of preMatch) {
@@ -255,6 +268,11 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         supervisorCautions: [...supervisor.reasons, ...gate.cautions, ...multiCautions],
         multiBookNote: multi?.note,
         lineDirection,
+        modelTriple: {
+          home: modelProbs.home,
+          draw: modelProbs.draw,
+          away: modelProbs.away,
+        },
       });
     }
   }
@@ -333,6 +351,69 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         extraReasons.push(candidate.multiBookNote);
       }
 
+      const degradedSet = new Set(
+        (options.degradedMarkets ?? []).map((entry) => entry.trim().toLocaleLowerCase())
+      );
+      const isDegraded =
+        degradedSet.has(candidate.market.toLocaleLowerCase()) ||
+        degradedSet.has(`${candidate.league}::${candidate.market}`.toLocaleLowerCase()) ||
+        degradedSet.has(`${candidate.league} (${candidate.market})`.toLocaleLowerCase());
+
+      if (isDegraded) {
+        if (finalAction === "apostar" || finalAction === "stake_reduzido") {
+          finalAction = "observar";
+          finalStakePct = 0;
+        }
+        extraCautions.push(
+          `Mercado ${candidate.market} em ${candidate.league} em degradação persistente: pausa automática até recuperar.`
+        );
+      }
+
+      if (
+        typeof options.minLeagueMatches === "number" &&
+        Number.isFinite(options.minLeagueMatches) &&
+        candidate.historicalMatches < options.minLeagueMatches
+      ) {
+        if (finalAction === "apostar" || finalAction === "stake_reduzido") {
+          finalAction = "observar";
+          finalStakePct = 0;
+        }
+        extraCautions.push(
+          `Amostra de liga insuficiente (${candidate.historicalMatches} < ${options.minLeagueMatches} jogos) — manter em observação.`
+        );
+      }
+
+      const side = marketToSide(candidate.market);
+      const edgeVerdict = computeBetclicEdgeSummary(
+        candidate.modelTriple,
+        side,
+        candidate.odds,
+        { minEdge: minimumEdge, marketFairProb: candidate.fairMarketProbability }
+      );
+      const alternativeLine: DecisionCandidate["alternativeLine"] =
+        edgeVerdict.recommendedLine === "DNB" || edgeVerdict.recommendedLine === "AH -0.25"
+          ? {
+              line: edgeVerdict.recommendedLine,
+              label: `${candidate.selection} (${edgeVerdict.recommendedLine})`,
+              fairOdds:
+                edgeVerdict.recommendedLine === "DNB" && candidate.modelTriple.draw < 0.99
+                  ? Number(
+                      (
+                        (1 - candidate.modelTriple.draw) /
+                        Math.max(1e-6, candidate.modelTriple[side])
+                      ).toFixed(2)
+                    )
+                  : null,
+              reason: edgeVerdict.reason,
+            }
+          : null;
+
+      if (alternativeLine) {
+        extraReasons.push(
+          `Alternativa de proteção: ${alternativeLine.label} (${alternativeLine.reason})`
+        );
+      }
+
       gradeCounts[graded.grade]++;
 
       selected.push({
@@ -355,6 +436,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         action: finalAction,
         reasons: [...graded.reasons, ...extraReasons],
         cautions: [...graded.cautions, ...candidate.supervisorCautions, ...extraCautions],
+        alternativeLine,
       });
     }
 
