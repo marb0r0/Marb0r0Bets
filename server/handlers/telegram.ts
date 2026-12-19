@@ -3,6 +3,7 @@ import { matchApiFootballOdds, parseApiFootballOdds, type ApiFootballOddsRecord 
 import fs from "node:fs";
 import path from "node:path";
 import { buildDecisionScan } from "../../src/lib/decision-engine.ts";
+import { TIPSTER_STANDARD } from "../../src/lib/tipster-engine.ts";
 import {
   collectCompletedMatchesForLedger,
   fetchFootballBoardByDateDirect,
@@ -397,15 +398,15 @@ async function sendNoPickSupervisorReport(
   ) return 0;
   const e = escapeTelegramMarkdownV2;
   const qualified = details.candidates.filter((c) =>
-    !c.degraded && c.grade !== "C" && c.historicalMatches >= 30 &&
-    c.edge >= 0.03 && c.expectedValue >= 0.02
+    !c.degraded && c.grade !== "C" && c.historicalMatches >= 15 &&
+    c.edge >= 0.025 && c.expectedValue >= 0.015
   ).length;
   const rejected = {
-    lowHistory: details.candidates.filter((c) => c.historicalMatches < 30).length,
+    lowHistory: details.candidates.filter((c) => c.historicalMatches < 15).length,
     degraded: details.candidates.filter((c) => c.degraded).length,
     gradeC: details.candidates.filter((c) => c.grade === "C").length,
-    lowEdge: details.candidates.filter((c) => c.edge < 0.03).length,
-    lowEv: details.candidates.filter((c) => c.expectedValue < 0.02).length,
+    lowEdge: details.candidates.filter((c) => c.edge < 0.025).length,
+    lowEv: details.candidates.filter((c) => c.expectedValue < 0.015).length,
   };
   const topCandidate = details.candidates[0];
   const candidateSummary = topCandidate
@@ -613,12 +614,20 @@ function scanMatchesToCandidates(
 ): TelegramAlertCandidate[] {
   const scan = buildDecisionScan(matches, {
     tipsterMode: false,
-    minimumOdds: 1.4,
+    minimumOdds: 1.35,
     minimumProbability: 45,
-    minimumEdge: 0.03,
-    minimumExpectedValue: 0.02,
-    minLeagueMatches: 30,
-    maxDataAgeMs: 12 * 60 * 60 * 1000,
+    minimumEdge: 0.025,
+    minimumExpectedValue: 0.015,
+    minLeagueMatches: 15,
+    maxDataAgeMs: 18 * 60 * 60 * 1000,
+    tipsterConfig: {
+      ...TIPSTER_STANDARD,
+      minProbability: 0.48,
+      minEdge: 0.025,
+      minExpectedValue: 0.015,
+      minHistoricalSample: 15,
+      minHistoricalRoi: -0.08,
+    },
     generatedAt,
     feedStatus,
   });
