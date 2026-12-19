@@ -1116,6 +1116,16 @@ async function handleStatus(req: ApiRequest, res: ApiResponse) {
     dedupedKeysCount: Object.keys(store.sentKeys).length,
     lastScan: store.lastScan,
     lastNoPickReportAt: store.lastNoPickReportAt,
+    apiFootball: {
+      keyConfigured: Boolean(apiFootballKey()),
+      requestsToday: store.apiFootball.requestCount,
+      remaining: store.apiFootball.remaining,
+      preOddsAvailable: store.apiFootball.preOdds.length,
+      liveOddsAvailable: store.apiFootball.liveOdds.length,
+      preFetchedAt: store.apiFootball.preFetchedAt,
+      liveFetchedAt: store.apiFootball.liveFetchedAt,
+      lastError: store.apiFootball.lastError,
+    },
     stats: store.stats,
   });
 }
@@ -1157,8 +1167,10 @@ export async function runScheduledLiveScan() {
   if (!targets.length) return { ok:true, scanned:0, scoreChanges:0, oddsMoves:0, sent:0, failed:0, persistenceMode, reason:"no_live_subscribers" };
   const board = await fetchFootballBoardByDateDirect(todayUtcYyyymmdd(), await loadWorkspaceHistoricalResults());
   if (board.feedStatus === "unavailable" || !board.matches.length) return { ok:false, scanned:0, scoreChanges:0, oddsMoves:0, sent:0, failed:0, persistenceMode, reason:"football_feed_unavailable" };
-  const liveRefresh = await refreshApiFootballOdds(store, "live");
   const live = board.matches.filter(m => m.phase === "in");
+  const liveRefresh = live.length > 0
+    ? await refreshApiFootballOdds(store, "live")
+    : { refreshed: false, count: store.apiFootball.liveOdds.length, reason: "no_live_fixtures" };
   const now = Date.now(), appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
   let scoreChanges=0, oddsMoves=0, sent=0, failed=0;
   for (const match of live) {
