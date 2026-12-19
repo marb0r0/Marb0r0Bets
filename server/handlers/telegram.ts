@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildDecisionScan } from "../../src/lib/decision-engine.ts";
 import {
+  collectCompletedMatchesForLedger,
   fetchFootballBoardByDateDirect,
   type MatchView,
 } from "../../src/lib/football.ts";
@@ -37,6 +38,8 @@ import {
 type TelegramStore = {
   sentKeys: Record<string, number>;
   liveSnapshots: Record<string, { score: string; odds: { home: number; draw: number; away: number } | null; updatedAt: number }>;
+  historyBackfillOffset: number;
+  lastHistoryBackfillAt: string | null;
   subscribers: Record<string, TelegramSubscriberPrefs>;
   rateLimits: Record<string, number[]>;
   stats: {
@@ -67,6 +70,8 @@ function createEmptyStore(): TelegramStore {
   return {
     sentKeys: {},
     liveSnapshots: {},
+    historyBackfillOffset: 0,
+    lastHistoryBackfillAt: null,
     subscribers: {},
     rateLimits: {},
     stats: {
@@ -86,6 +91,8 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
   return {
     sentKeys: raw?.sentKeys && typeof raw.sentKeys === "object" ? raw.sentKeys : {},
     liveSnapshots: raw?.liveSnapshots && typeof raw.liveSnapshots === "object" ? raw.liveSnapshots : {},
+    historyBackfillOffset: Number.isInteger(raw?.historyBackfillOffset) ? Math.max(0, Number(raw?.historyBackfillOffset)) : 0,
+    lastHistoryBackfillAt: typeof raw?.lastHistoryBackfillAt === "string" ? raw.lastHistoryBackfillAt : null,
     subscribers: raw?.subscribers && typeof raw.subscribers === "object" ? raw.subscribers : {},
     rateLimits: raw?.rateLimits && typeof raw.rateLimits === "object" ? raw.rateLimits : {},
     stats: {
@@ -381,6 +388,66 @@ function scanMatchesToCandidates(
   }));
 }
 
+/**
+ * Recolhe resultados ESPN de um dia histórico por ciclo e grava-os no workspace.
+ * A rotação gradual evita dezenas de pedidos a cada execução do cron gratuito.
+ */
+async function backfillHistoricalResults(store: TelegramStore): Promise<{ date: string; fetched: number; total: number; persisted: boolean }> {
+  if (!process.env.DATABASE_URL?.trim()) {
+    return { date: "", fetched: 0, total: 0, persisted: false };
+  }
+  const offset = store.historyBackfillOffset % 30;
+  const target = new Date();
+  target.setUTCHours(0, 0, 0, 0);
+  target.setUTCDate(target.getUTCDate() - offset - 1);
+  const date = `${target.getUTCFullYear()}${String(target.getUTCMonth() + 1).padStart(2, "0")}${String(target.getUTCDate()).padStart(2, "0")}`;
+  try {
+    const board = await fetchFootballBoardByDateDirect(date, []);
+    const completed = collectCompletedMatchesForLedger(board.matches);
+    const sql = getSql();
+    await ensureWorkspaceTable(sql);
+    const rows = (await sql`
+      SELECT payload FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1
+    `) as Array<{ payload?: Record<string, unknown> }>;
+    const payload = rows[0]?.payload && typeof rows[0].payload === "object" ? rows[0].payload : {};
+    const existing = Array.isArray(payload.historicalResults) ? payload.historicalResults as HistoricalMatchResult[] : [];
+    const merged = new Map<string, HistoricalMatchResult>();
+    for (const item of [...existing, ...completed]) {
+      if (!item || typeof item !== "object") continue;
+      const key = [item.leagueId, item.kickoff, item.home?.toLowerCase(), item.away?.toLowerCase()].join("|");
+      if (key.includes("undefined")) continue;
+      merged.set(key, item);
+    }
+    const historicalResults = [...merged.values()].slice(-5000);
+    const updatedPayload = { ...payload, historicalResults };
+    await sql`
+      INSERT INTO marborobets_workspace (workspace_key, payload, updated_at, revision)
+      VALUES ('primary', ${JSON.stringify(updatedPayload)}::jsonb, NOW(), 1)
+      ON CONFLICT (workspace_key)
+      DO UPDATE SET
+        payload = jsonb_set(
+          COALESCE(marborobets_workspace.payload, '{}'::jsonb),
+          '{historicalResults}',
+          ${JSON.stringify(historicalResults)}::jsonb,
+          true
+        ),
+        updated_at = NOW(),
+        revision = COALESCE(marborobets_workspace.revision, 0) + 1
+    `;
+    store.historyBackfillOffset = (offset + 1) % 30;
+    store.lastHistoryBackfillAt = new Date().toISOString();
+    await persistStoreAsync(store);
+    return { date, fetched: completed.length, total: historicalResults.length, persisted: true };
+  } catch (err) {
+    console.error(JSON.stringify({
+      event: "telegram_history_backfill_error",
+      date,
+      message: err instanceof Error ? err.message : String(err),
+    }));
+    return { date, fetched: 0, total: 0, persisted: false };
+  }
+}
+
 async function loadWorkspaceHistoricalResults(): Promise<HistoricalMatchResult[]> {
   if (!process.env.DATABASE_URL?.trim()) return [];
   try {
@@ -562,6 +629,11 @@ export async function runScheduledPreMatchDigest(options?: {
     }
     await persistStoreAsync(store);
     return { ok: sent > 0, sent, failed, picksIncluded: 0, persistenceMode };
+  }
+
+  const historyBackfill = await backfillHistoricalResults(store);
+  if (historyBackfill.persisted) {
+    console.info(JSON.stringify({ event: "telegram_history_backfill", ...historyBackfill }));
   }
 
   const scanResult: CandidateScanResult =
