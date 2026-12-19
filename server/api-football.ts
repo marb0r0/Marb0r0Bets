@@ -139,7 +139,7 @@ export function matchApiFootballOdds<T extends { home: string; away: string; kic
   for (const item of odds) {
     const homeScore = tokenSimilarity(match.home, item.home);
     const awayScore = tokenSimilarity(match.away, item.away);
-    if (homeScore < 0.66 || awayScore < 0.66) continue;
+    if (homeScore < 0.5 || awayScore < 0.5) continue;
     const itemKickoff = Date.parse(item.kickoff);
     if (Number.isFinite(kickoff) && Number.isFinite(itemKickoff) && Math.abs(kickoff - itemKickoff) > 6 * 60 * 60 * 1000) continue;
     const score = homeScore + awayScore;
