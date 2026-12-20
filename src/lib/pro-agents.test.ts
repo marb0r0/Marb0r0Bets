@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   ALL_AGENT_FAMILIES,
   createEmptyProAgentsState,
+  normalizeProAgentsState,
   selectHighAccuracyLine,
   updateProAgentsHedge,
   wilsonLowerBound,
@@ -22,6 +23,42 @@ test("updateProAgentsHedge shifts weight toward better-calibrated agent families
   assert.ok(state.families.mercado.weight > state.families.contexto.weight);
   for (const fam of ALL_AGENT_FAMILIES) {
     assert.ok(state.families[fam].weight >= 0.05 && state.families[fam].weight <= 0.35);
+  }
+});
+
+test("updateProAgentsHedge preserves configured weight bounds under prolonged feedback", () => {
+  const state = createEmptyProAgentsState("2026-12-20T12:00:00Z");
+  for (let i = 0; i < 2_000; i++) {
+    const outcome = i % 2 === 0 ? "GREEN" : "RED";
+    const predictsOutcome = outcome === "GREEN" ? 0.99 : 0.01;
+    updateProAgentsHedge(state, outcome, 0.5, {
+      mercado: predictsOutcome,
+      forca_xg: 1 - predictsOutcome,
+      dixon_coles: 1 - predictsOutcome,
+      contexto: 1 - predictsOutcome,
+      ao_vivo: 1 - predictsOutcome,
+      disciplina: 1 - predictsOutcome,
+      meta_aprendizagem: 1 - predictsOutcome,
+    });
+  }
+  const sum = ALL_AGENT_FAMILIES.reduce((total, family) => total + state.families[family].weight, 0);
+  assert.ok(Math.abs(sum - 1) < 0.001);
+  for (const family of ALL_AGENT_FAMILIES) {
+    assert.ok(state.families[family].weight >= 0.06);
+    assert.ok(state.families[family].weight <= 0.3);
+  }
+});
+
+test("normalizeProAgentsState restores normalized bounded weights from persisted data", () => {
+  const raw = {
+    families: Object.fromEntries(ALL_AGENT_FAMILIES.map((family) => [family, { weight: 0.3 }])),
+  };
+  const state = normalizeProAgentsState(raw, "2026-12-20T12:00:00Z");
+  const sum = ALL_AGENT_FAMILIES.reduce((total, family) => total + state.families[family].weight, 0);
+  assert.ok(Math.abs(sum - 1) < 0.001);
+  for (const family of ALL_AGENT_FAMILIES) {
+    assert.ok(state.families[family].weight >= 0.06);
+    assert.ok(state.families[family].weight <= 0.3);
   }
 });
 
