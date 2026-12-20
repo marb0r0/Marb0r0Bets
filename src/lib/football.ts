@@ -1273,8 +1273,12 @@ async function fetchOne(
 /** Fetch raw ESPN football board directly for a YYYYMMDD date string (safe for both Node server proxy and unit tests). */
 export async function fetchFootballBoardByDateDirect(
   date:string,
-  history:HistoricalMatchResult[]=[]
+  history:HistoricalMatchResult[]=[],
+  options?: { leagueIds?: string[]; workers?: number; pauseMs?: number }
 ):Promise<Board>{
+  const targetCompetitions = options?.leagueIds?.length
+    ? COMPETITIONS.filter((c) => options.leagueIds!.includes(c.id))
+    : COMPETITIONS;
   if(isEspnRateLimited()){
     const cached=lastGoodByDate.get(date);
     if(cached&&cached.board.matches.length>0){
@@ -1285,25 +1289,26 @@ export async function fetchFootballBoardByDateDirect(
       matches:[],
       source:"ESPN public scoreboard · Poisson/Dixon–Coles · histórico por equipa quando elegível",
       feedStatus:"unavailable",
-      failedLeagues:COMPETITIONS.map(c=>c.name),
+      failedLeagues:targetCompetitions.map(c=>c.name),
       fromCache:false,
     };
   }
   let next=0;
-  const results=new Array<Awaited<ReturnType<typeof fetchOne>>>(COMPETITIONS.length);
+  const results=new Array<Awaited<ReturnType<typeof fetchOne>>>(targetCompetitions.length);
   const rateState={rateLimitHits:0,aborted:false};
-  const workerCount=Math.min(4,COMPETITIONS.length);
+  const workerCount=Math.min(options?.workers ?? (options?.leagueIds?.length ? 2 : 4), Math.max(1, targetCompetitions.length));
+  const pauseMs = options?.pauseMs ?? (options?.leagueIds?.length ? 45 : 15);
   const worker=async()=>{
-    while(next<COMPETITIONS.length){
+    while(next<targetCompetitions.length){
       if(rateState.aborted){
         const i=next++;
         results[i]={matches:[],ok:false,rateLimited:true};
         continue;
       }
       const i=next++;
-      results[i]=await fetchOne(COMPETITIONS[i],date,history,rateState);
-      if(!rateState.aborted&&next<COMPETITIONS.length){
-        await pause(15);
+      results[i]=await fetchOne(targetCompetitions[i],date,history,rateState);
+      if(!rateState.aborted&&next<targetCompetitions.length){
+        await pause(pauseMs);
       }
     }
   };
@@ -1311,7 +1316,7 @@ export async function fetchFootballBoardByDateDirect(
   const matches=results.flatMap(x=>x.matches).sort((a,b)=>{
     const rank=(p:Phase)=>p==="in"?0:p==="pre"?1:2;return rank(a.phase)-rank(b.phase)||a.kickoff.localeCompare(b.kickoff);
   });
-  const failedLeagues=results.flatMap((x,i)=>x.ok?[]:[COMPETITIONS[i].name]);
+  const failedLeagues=results.flatMap((x,i)=>x.ok?[]:[targetCompetitions[i].name]);
   const anySupportedSucceeded=results.some(x=>x.ok&&!x.unsupported);
   const feedStatus:Board["feedStatus"]=!anySupportedSucceeded?"unavailable":failedLeagues.length?"partial":matches.length?"available":"empty";
   const rawBoard:Board={

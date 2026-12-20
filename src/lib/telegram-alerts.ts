@@ -67,6 +67,39 @@ export type LiveMovementEvaluation = {
   reason: string;
 };
 
+export type TelegramPreLiveReading = {
+  matchId: string;
+  league: string;
+  match: string;
+  kickoff: string;
+  pickLabel: string;
+  safeLine: string | null;
+  odd: number;
+  fairProbPct: number;
+  modelProbPct: number;
+  xgHome: number;
+  xgAway: number;
+  over25Pct: number;
+  bttsPct: number;
+  book: string | null;
+  historicalMatches: number;
+};
+
+export type TelegramLiveReading = {
+  matchId: string;
+  league: string;
+  match: string;
+  minute: number;
+  score: string;
+  detail: string;
+  trendLabel: string;
+  confidenceLabel: string;
+  over25Pct: number;
+  bttsPct: number;
+  liveOdds: { home: number; draw: number; away: number } | null;
+  historicalMatches: number;
+};
+
 /** Escapa todos os caracteres reservados do modo MarkdownV2 oficial do Telegram. */
 export function escapeTelegramMarkdownV2(input: string): string {
   return String(input ?? "").replace(/([_*\[\]()~`>#+\-=|{}.!\\])/g, "\\$1");
@@ -284,6 +317,84 @@ export function formatLiveEdgeAlert(
   return lines.join("\n");
 }
 
+/** Formata prognósticos pré-live baseados em odds reais de mercado + modelo (claramente rotulados). */
+export function formatPreLiveRadarDigest(
+  readings: TelegramPreLiveReading[],
+  options: { nowIso?: string; appUrl?: string | null } = {}
+): string {
+  const e = escapeTelegramMarkdownV2;
+  const dateLabel = options.nowIso
+    ? new Date(options.nowIso).toLocaleString("pt-PT", {
+        timeZone: "Europe/Lisbon",
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : new Date().toLocaleString("pt-PT", {
+        timeZone: "Europe/Lisbon",
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+
+  const lines: string[] = [
+    `*${e("MARB0R0BETS · PROGNÓSTICOS PRÉ-LIVE")}*`,
+    `_${e(dateLabel)} · ${e("leitura de mercado + modelo")}_`,
+    "",
+  ];
+
+  readings.forEach((r, idx) => {
+    const kickoffLabel = r.kickoff
+      ? new Date(r.kickoff).toLocaleString("pt-PT", {
+          timeZone: "Europe/Lisbon",
+          day: "2-digit",
+          month: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : "—";
+    const totalXg = r.xgHome + r.xgAway;
+    lines.push(`${numBadge(idx)} ${e(`[${r.league}] ${r.match}`)} · ${e(kickoffLabel)}`);
+    lines.push(`   Tendência: *${e(r.pickLabel)}* @ *${e(r.odd.toFixed(2))}* \\(mercado justo ${e(r.fairProbPct.toFixed(0))}%\\)`);
+    if (r.safeLine) lines.push(`   Proteção: ${e(r.safeLine)}`);
+    lines.push(`   Golos: xG ${e(totalXg.toFixed(2))} · Over 2\\.5 ${e(r.over25Pct.toFixed(0))}% · BTTS ${e(r.bttsPct.toFixed(0))}%`);
+    lines.push(
+      `   _${e(`Fonte: ${r.book ?? "Mercado"} · Amostra histórica: ${r.historicalMatches} jogos`)}_`
+    );
+    lines.push("");
+  });
+
+  const safeUrl = isValidPublicHttpUrl(options.appUrl);
+  if (safeUrl) lines.push(`Abrir app: ${e(safeUrl)}`);
+  lines.push(
+    `_${e("Leitura informativa de pré-live (ainda sem edge estatístico confirmado). Pede /picks ou /live a qualquer momento.")}_`
+  );
+  return lines.join("\n");
+}
+
+/** Formata leitura/prognóstico ao vivo com marcador, minuto, tendência e odds live quando disponíveis. */
+export function formatLiveReadingAlert(
+  reading: TelegramLiveReading,
+  appUrl?: string | null
+): string {
+  const e = escapeTelegramMarkdownV2;
+  const lines = [
+    `*${e(`AO VIVO · PROGNÓSTICO ${reading.minute > 0 ? `${reading.minute}'` : ""}`.trim())}*`,
+    `${e(`[${reading.league}] ${reading.match}`)} — *${e(reading.score)}*`,
+    `Leitura: *${e(reading.trendLabel)}* \\(${e(reading.confidenceLabel)}\\)`,
+    `Tendência de golos: Over 2\\.5 ${e(reading.over25Pct.toFixed(0))}% · BTTS ${e(reading.bttsPct.toFixed(0))}%`,
+    reading.liveOdds
+      ? `Odds live: 1 *${e(reading.liveOdds.home.toFixed(2))}* · X *${e(reading.liveOdds.draw.toFixed(2))}* · 2 *${e(reading.liveOdds.away.toFixed(2))}*`
+      : `Odds live: _${e("indisponíveis neste feed (análise baseada no estado do jogo)")}_`,
+    `_${e(`Base histórica: ${reading.historicalMatches} jogos · Confirmar estado e odd antes de apostar.`)}_`,
+  ];
+  const safeUrl = isValidPublicHttpUrl(appUrl);
+  if (safeUrl) lines.push(`Abrir app: ${e(safeUrl)}`);
+  return lines.join("\n");
+}
+
 /**
  * Rate limiter por chat_id usando janela deslizante de 1 hora (default: 10 msg/h)
  * e espaçamento mínimo de 1,1 s entre mensagens ao mesmo chat.
@@ -321,7 +432,7 @@ export function recordChatSend(
 
 /** Interpreta comandos de subscritor recebidos no webhook do bot Telegram. */
 export function parseBotCommand(text: string): {
-  command: "start" | "stop" | "status" | "ajuda" | "ev" | null;
+  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | null;
   value?: number;
 } {
   const clean = String(text ?? "").trim();
@@ -332,6 +443,10 @@ export function parseBotCommand(text: string): {
   if (cmd === "/stop") return { command: "stop" };
   if (cmd === "/status") return { command: "status" };
   if (cmd === "/ajuda" || cmd === "/help") return { command: "ajuda" };
+  if (cmd === "/picks" || cmd === "/tips" || cmd === "/pre" || cmd === "/prelive" || cmd === "/prognosticos") {
+    return { command: "picks" };
+  }
+  if (cmd === "/live" || cmd === "/aovivo") return { command: "live" };
   if (cmd === "/ev") {
     const parsed = Number(String(rawArg ?? "").replace(",", "."));
     if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 30) {

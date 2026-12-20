@@ -295,8 +295,9 @@ export default function TelegramAlertsCard() {
             O workflow <code>telegram-scheduler.yml</code> faz a análise pré-jogo e a monitorização
             de resultados a cada 5 minutos, sem servidor ligado e sem custo. O backup Vercel corre
             diariamente. Se já usas <strong>cron-job.org</strong>, podes mantê-lo como reforço a cada
-            minuto; não é obrigatório. Comandos: <code>/start</code>, <code>/stop</code>,{" "}
-            <code>/status</code>, <code>/ev 4</code> e <code>/ajuda</code>.
+            minuto; não é obrigatório. Comandos: <code>/picks</code>, <code>/live</code>,{" "}
+            <code>/start</code>, <code>/stop</code>, <code>/status</code>, <code>/ev 3</code> e{" "}
+            <code>/ajuda</code>.
           </li>
         </ol>
       </details>

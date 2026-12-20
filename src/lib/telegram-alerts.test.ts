@@ -7,6 +7,8 @@ import {
   evaluateLiveOddsMovement,
   filterAlertCandidates,
   formatLiveEdgeAlert,
+  formatLiveReadingAlert,
+  formatPreLiveRadarDigest,
   formatPreMatchDigest,
   isValidPublicHttpUrl,
   parseBotCommand,
@@ -142,7 +144,55 @@ test("canSendToChat enforces hourly cap and 1.1s interval spacing", () => {
 test("parseBotCommand parses subscriber commands safely", () => {
   assert.deepEqual(parseBotCommand("/start"), { command: "start" });
   assert.deepEqual(parseBotCommand("/stop@marb0ro_bot"), { command: "stop" });
+  assert.deepEqual(parseBotCommand("/picks"), { command: "picks" });
+  assert.deepEqual(parseBotCommand("/live@marb0ro_bot"), { command: "live" });
+  assert.deepEqual(parseBotCommand("/aovivo"), { command: "live" });
   assert.deepEqual(parseBotCommand("/ev 4,5"), { command: "ev", value: 0.045 });
   assert.deepEqual(parseBotCommand("/ev 99"), { command: "ev" });
   assert.deepEqual(parseBotCommand("olá"), { command: null });
+});
+
+test("pre-live radar and live reading formatters escape content cleanly", () => {
+  const radar = formatPreLiveRadarDigest(
+    [
+      {
+        matchId: "m-radar",
+        league: "Liga Portugal",
+        match: "Braga vs Académico de Viseu",
+        kickoff: "2026-12-22T20:15:00Z",
+        pickLabel: "Braga (1)",
+        safeLine: "Braga ou Empate (1X)",
+        odd: 1.41,
+        fairProbPct: 68.2,
+        modelProbPct: 54.0,
+        xgHome: 1.75,
+        xgAway: 0.85,
+        over25Pct: 52.0,
+        bttsPct: 48.0,
+        book: "DraftKings",
+        historicalMatches: 12,
+      },
+    ],
+    { nowIso: "2026-12-20T21:00:00Z", appUrl: "https://marb0ro-bets.vercel.app" }
+  );
+  assert.ok(radar.includes("PROGNÓSTICOS PRÉ\\-LIVE"));
+  assert.ok(radar.includes("DraftKings"));
+  assert.ok(radar.includes("/picks"));
+
+  const liveRead = formatLiveReadingAlert({
+    matchId: "m-live",
+    league: "Premier League",
+    match: "Chelsea vs Aston Villa",
+    minute: 58,
+    score: "1-0",
+    detail: "58'",
+    trendLabel: "Chelsea a segurar vantagem",
+    confidenceLabel: "moderada",
+    over25Pct: 61,
+    bttsPct: 57,
+    liveOdds: { home: 1.52, draw: 3.9, away: 6.4 },
+    historicalMatches: 22,
+  });
+  assert.ok(liveRead.includes("AO VIVO"));
+  assert.ok(liveRead.includes("1\\.52"));
 });
