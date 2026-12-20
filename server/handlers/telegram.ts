@@ -18,22 +18,30 @@ import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable
 import {
   canSendToChat,
   computeAlertDedupeKey,
+  createEmptyLearningState,
   escapeTelegramMarkdownV2,
   evaluateLiveOddsMovement,
   evaluateTrackedPickOutcome,
   filterAlertCandidates,
   formatDailySlateHeader,
+  formatLearningSummary,
   formatLiveEdgeAlert,
   formatLiveReadingAlert,
   formatPickResultAlert,
   formatPreLiveReadingCard,
   formatSinglePickCard,
+  getLearnedMinEdgeBoost,
+  getLearningScoreAdjustment,
+  hasActiveTrackedPickForMatch,
   isValidPublicHttpUrl,
+  normalizeLearningState,
   parseBotCommand,
   recordChatSend,
+  recordLearningOutcome,
   type TelegramAlertCandidate,
   type TelegramFormResult,
   type TelegramH2HMatch,
+  type TelegramLearningState,
   type TelegramLiveEventInput,
   type TelegramLiveReading,
   type TelegramLiveStatRow,
@@ -70,6 +78,7 @@ type TelegramStore = {
     }
   >;
   trackedPicks: TelegramTrackedPick[];
+  learning: TelegramLearningState;
   lastDailySlateDate: string | null;
   historyBackfillOffset: number;
   lastHistoryBackfillAt: string | null;
@@ -176,6 +185,7 @@ function createEmptyStore(): TelegramStore {
     sentKeys: {},
     liveSnapshots: {},
     trackedPicks: [],
+    learning: createEmptyLearningState(),
     lastDailySlateDate: null,
     historyBackfillOffset: 0,
     lastHistoryBackfillAt: null,
@@ -213,6 +223,7 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
     sentKeys: raw?.sentKeys && typeof raw.sentKeys === "object" ? raw.sentKeys : {},
     liveSnapshots: raw?.liveSnapshots && typeof raw.liveSnapshots === "object" ? raw.liveSnapshots : {},
     trackedPicks: Array.isArray(raw?.trackedPicks) ? raw.trackedPicks.slice(-250) : [],
+    learning: normalizeLearningState(raw?.learning),
     lastDailySlateDate: typeof raw?.lastDailySlateDate === "string" ? raw.lastDailySlateDate : null,
     historyBackfillOffset: Number.isInteger(raw?.historyBackfillOffset) ? Math.max(0, Number(raw?.historyBackfillOffset)) : 0,
     lastHistoryBackfillAt: typeof raw?.lastHistoryBackfillAt === "string" ? raw.lastHistoryBackfillAt : null,
@@ -882,13 +893,21 @@ function computeQuarterKellyForTracking(probability: number, odds: number): numb
   return Number(Math.min(3, Math.max(0.25, fullKelly * 0.25 * 100)).toFixed(2));
 }
 
+function pushTrackedPickUnique(store: TelegramStore, pick: TelegramTrackedPick): void {
+  if (!store.trackedPicks.some((p) => p.id === pick.id)) {
+    store.trackedPicks.push(pick);
+  }
+}
+
 /**
  * Liquida automaticamente prognósticos guardados (pré-live e ao vivo)
- * enviando 🟢 GREEN / 🔴 RED / ⚪ VOID como reply direto à mensagem original!
+ * enviando 🟢 GREEN / 🔴 RED / ⚪ VOID como reply direto à mensagem original
+ * e alimentando o motor de aprendizagem contínua.
  */
 async function settleTrackedPicks(
   store: TelegramStore,
-  matches: MatchView[]
+  matches: MatchView[],
+  options?: { fetchYesterdayIfMissing?: boolean; appUrl?: string | null }
 ): Promise<{ checked: number; settled: number }> {
   const pending = (store.trackedPicks ?? []).filter((p) => !p.settledAt);
   if (pending.length === 0) return { checked: 0, settled: 0 };
@@ -896,7 +915,37 @@ async function settleTrackedPicks(
   const byId = new Map<string, MatchView>();
   for (const m of matches) byId.set(m.id, m);
 
+  if (options?.fetchYesterdayIfMissing) {
+    const twoHoursMs = 2 * 60 * 60 * 1000;
+    const nowMs = Date.now();
+    const hasMissingOldPending = pending.some((p) => {
+      if (byId.has(p.matchId)) return false;
+      const placedMs = Date.parse(p.placedAt);
+      return Number.isFinite(placedMs) && nowMs - placedMs > twoHoursMs;
+    });
+    if (hasMissingOldPending) {
+      try {
+        const yesterdayBoard = await fetchFootballBoardByDateDirect(
+          utcYyyymmddOffset(-1),
+          await loadWorkspaceHistoricalResults(),
+          { leagueIds: PRIORITY_LEAGUE_IDS, workers: 2, pauseMs: 55 }
+        );
+        for (const m of yesterdayBoard.matches) {
+          if (!byId.has(m.id)) byId.set(m.id, m);
+        }
+      } catch (err) {
+        console.warn(
+          JSON.stringify({
+            event: "telegram_yesterday_settlement_fetch_failed",
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    }
+  }
+
   let settled = 0;
+  const settledChatIds = new Set<string>();
   for (const pick of pending) {
     const match = byId.get(pick.matchId);
     if (!match || (match.phase !== "in" && match.phase !== "post")) continue;
@@ -906,7 +955,7 @@ async function settleTrackedPicks(
     const outcome = evaluateTrackedPickOutcome(pick, hs, as, match.phase);
     if (!outcome) continue;
 
-    if (!canSendToChat(store.rateLimits, pick.chatId, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) {
+    if (!canSendToChat(store.rateLimits, pick.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) {
       continue;
     }
     const mm = match.detail.match(/(?:^|\D)(\d{1,3})(?:\s*(?:\+|′|')|(?:st|nd|rd|th)\s*minute)/i);
@@ -926,12 +975,39 @@ async function settleTrackedPicks(
       store.stats.sentCount += 1;
       pick.outcome = outcome;
       pick.settledAt = new Date().toISOString();
+      recordLearningOutcome(store.learning, pick, outcome, pick.settledAt);
+      settledChatIds.add(pick.chatId);
       settled += 1;
     } else {
       store.stats.failedCount += 1;
       store.stats.lastError = resp.error ?? `HTTP ${resp.status}`;
     }
   }
+
+  // Relatório automático de aprendizagem a cada 10 prognósticos decididos (GREEN + RED)
+  const decidedTotal = store.learning.totalGreen + store.learning.totalRed;
+  if (settled > 0 && decidedTotal >= store.learning.lastReportAtCount + 10) {
+    const reportTargets = getTargetSubscribers(store, "pre").map((s) => s.chatId);
+    const reportChatIds = reportTargets.length > 0 ? reportTargets : Array.from(settledChatIds);
+    const summaryText = formatLearningSummary(store.learning, options?.appUrl);
+    let reportSent = 0;
+    for (const chatId of reportChatIds) {
+      if (!canSendToChat(store.rateLimits, chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) {
+        continue;
+      }
+      await sleep(1100);
+      const rr = await sendTelegramMessage(chatId, summaryText);
+      if (rr.ok) {
+        recordChatSend(store.rateLimits, chatId);
+        store.stats.sentCount += 1;
+        reportSent += 1;
+      }
+    }
+    if (reportSent > 0) {
+      store.learning.lastReportAtCount = decidedTotal;
+    }
+  }
+
   return { checked: pending.length, settled };
 }
 
@@ -1015,95 +1091,130 @@ function buildNextLiveCall(params: {
   scorerName?: string | null;
   redTeamName?: string | null;
   advTeamName?: string | null;
+  learning?: TelegramLearningState;
 }): { label: string; market: string | null; reason: string } {
-  const { match, minute, homeScore: hs, awayScore: as, liveCtx, trigger, scorerName, redTeamName, advTeamName } = params;
+  const { match, minute, homeScore: hs, awayScore: as, liveCtx, trigger, scorerName, redTeamName, advTeamName, learning } = params;
   const total = hs + as;
   const preTotalXg = (match.homeXg || 1.2) + (match.awayXg || 1.1);
   const sot = parseShotsOnTargetTotal(liveCtx);
   const paceHigh = preTotalXg >= 2.55 || sot >= Math.max(4, Math.round(minute / 10));
+  const nextOverLine = total + 0.5;
+  const safeUnderLine = total + 1.5;
+
+  type LiveCallCand = { label: string; market: string; reason: string; baseScore: number };
+  const candidates: LiveCallCand[] = [];
+  const pushUnique = (cand: LiveCallCand) => {
+    if (!candidates.some((c) => c.market === cand.market)) candidates.push(cand);
+  };
 
   if (trigger === "red_card" && redTeamName && advTeamName) {
-    const nextLine = total + 0.5;
-    return {
-      label: `Mais de ${nextLine.toFixed(1)} golos`,
-      market: `Over ${nextLine.toFixed(1)}`,
+    pushUnique({
+      label: `Mais de ${nextOverLine.toFixed(1)} golos`,
+      market: `Over ${nextOverLine.toFixed(1)}`,
       reason: `${redTeamName} ficou reduzida a 10 jogadores aos ${minute || "?"}'. Com vantagem numérica, ${advTeamName} tende a criar mais volume e abrir espaços para golos.`,
-    };
-  }
-
-  if (trigger === "goal") {
-    const who = scorerName ? `Após o golo de ${scorerName} (${hs}-${as})` : `Com o marcador em ${hs}-${as}`;
-    if (minute <= 68 && (paceHigh || (hs > 0 && as > 0))) {
-      const nextLine = total + 0.5;
-      return {
-        label: `Mais de ${nextLine.toFixed(1)} golos`,
-        market: `Over ${nextLine.toFixed(1)}`,
-        reason: `${who}, ainda há tempo e ritmo ofensivo${sot > 0 ? ` (${sot} remates à baliza)` : ""} para surgir pelo menos mais 1 golo.`,
-      };
+      baseScore: 0.72,
+    });
+    if (minute >= 55) {
+      pushUnique({
+        label: `Menos de ${safeUnderLine.toFixed(1)} golos`,
+        market: `Under ${safeUnderLine.toFixed(1)}`,
+        reason: `Apesar da expulsão de ${redTeamName}, o tempo útil já está curto (${minute || "?"}') para 2+ golos adicionais.`,
+        baseScore: 0.54,
+      });
     }
-    if ((hs === 0 || as === 0) && minute <= 65 && match.model.btts >= 0.48) {
-      return {
+  } else if (trigger === "goal") {
+    const who = scorerName ? `Após o golo de ${scorerName} (${hs}-${as})` : `Com o marcador em ${hs}-${as}`;
+    pushUnique({
+      label: `Mais de ${nextOverLine.toFixed(1)} golos`,
+      market: `Over ${nextOverLine.toFixed(1)}`,
+      reason: `${who}, ainda há tempo e ritmo ofensivo${sot > 0 ? ` (${sot} remates à baliza)` : ""} para surgir pelo menos mais 1 golo.`,
+      baseScore: minute <= 68 && (paceHigh || (hs > 0 && as > 0)) ? 0.68 : minute <= 60 ? 0.55 : 0.42,
+    });
+    if (hs === 0 || as === 0) {
+      pushUnique({
         label: "Ambas marcam (Sim)",
         market: "BTTS Yes",
         reason: `${who}, a equipa em desvantagem tem de subir linhas e o modelo pré-jogo apontava ${Math.round(match.model.btts * 100)}% para ambas marcarem.`,
-      };
+        baseScore: minute <= 65 && match.model.btts >= 0.48 ? 0.63 : 0.46,
+      });
     }
-    const underLine = total + 1.5;
-    return {
-      label: `Menos de ${underLine.toFixed(1)} golos`,
-      market: `Under ${underLine.toFixed(1)}`,
+    pushUnique({
+      label: `Menos de ${safeUnderLine.toFixed(1)} golos`,
+      market: `Under ${safeUnderLine.toFixed(1)}`,
       reason: `${who} já na fase adiantada (${minute || "?"}'), tendência para gestão de resultado e menor número de oportunidades claras.`,
-    };
+      baseScore: minute > 68 ? 0.66 : !paceHigh && minute >= 45 ? 0.57 : 0.44,
+    });
+  } else {
+    if (total === 0 && minute >= 40 && !paceHigh) {
+      pushUnique({
+        label: "Menos de 2.5 golos",
+        market: "Under 2.5",
+        reason: `Jogo fechado (${hs}-${as}${sot > 0 ? `, só ${sot} remates à baliza` : ""}) — ritmo curto para 3 golos até ao apito final.`,
+        baseScore: 0.68,
+      });
+    }
+    if (total >= 2 && minute <= 68) {
+      pushUnique({
+        label: `Mais de ${nextOverLine.toFixed(1)} golos`,
+        market: `Over ${nextOverLine.toFixed(1)}`,
+        reason: `Jogo aberto (${total} golos até aos ${minute || "?"}'${sot > 0 ? `, ${sot} remates à baliza` : ""}) com tendência para mais golos.`,
+        baseScore: 0.67,
+      });
+    }
+    if (total === 0 && minute <= 35) {
+      pushUnique({
+        label: "Mais de 1.5 golos",
+        market: "Over 1.5",
+        reason: `Ainda cedo (${minute || "?"}') com projeção pré-jogo de ${preTotalXg.toFixed(1)} xG — margem forte para o marcador mexer.`,
+        baseScore: preTotalXg >= 2.5 ? 0.66 : 0.54,
+      });
+    }
+    if ((hs > 0 && as === 0) || (as > 0 && hs === 0)) {
+      const trailingTeam = hs > 0 ? match.away : match.home;
+      pushUnique({
+        label: "Ambas marcam (Sim)",
+        market: "BTTS Yes",
+        reason: `${trailingTeam} está atrás do marcador e o modelo dava ${Math.round(match.model.btts * 100)}% para ambas marcarem.`,
+        baseScore: minute <= 65 && match.model.btts >= 0.52 ? 0.64 : 0.47,
+      });
+    }
+    pushUnique({
+      label: `Mais de ${nextOverLine.toFixed(1)} golos`,
+      market: `Over ${nextOverLine.toFixed(1)}`,
+      reason: `Leitura baseada no estado atual (${hs}-${as} aos ${minute || "?"}') e projeção de ${preTotalXg.toFixed(1)} golos.`,
+      baseScore: minute <= 70 ? 0.58 : 0.41,
+    });
+    pushUnique({
+      label: `Menos de ${safeUnderLine.toFixed(1)} golos`,
+      market: `Under ${safeUnderLine.toFixed(1)}`,
+      reason: `Reta final (${hs}-${as} aos ${minute || "?"}') com margem curta para 2+ golos adicionais.`,
+      baseScore: minute > 70 ? 0.65 : !paceHigh ? 0.53 : 0.43,
+    });
   }
 
-  if (total === 0 && minute >= 40 && !paceHigh) {
-    return {
-      label: "Menos de 2.5 golos",
-      market: "Under 2.5",
-      reason: `Jogo fechado (${hs}-${as}${sot > 0 ? `, só ${sot} remates à baliza` : ""}) — ritmo curto para 3 golos até ao apito final.`,
-    };
+  const scored = candidates.map((cand) => {
+    const learn = getLearningScoreAdjustment(learning, match.league, cand.market, "in");
+    return { cand, learn, score: cand.baseScore + learn.adjustment };
+  });
+  const allowed = scored.filter((item) => !item.learn.avoid);
+  const pool = allowed.length > 0 ? allowed : scored;
+  pool.sort((a, b) => b.score - a.score);
+  const winner = pool[0];
+  const avoidedNames = scored.filter((item) => item.learn.avoid).map((item) => item.cand.market);
+
+  let reason = winner.cand.reason;
+  if (allowed.length === 0 && winner.learn.reason) {
+    reason += ` (${winner.learn.reason})`;
+  } else if (avoidedNames.length > 0 && winner.cand.market !== avoidedNames[0]) {
+    reason += " (alternativa escolhida pela aprendizagem recente).";
+  } else if (winner.learn.adjustment >= 0.015) {
+    reason += " (priorizado pela aprendizagem recente).";
   }
 
-  if (total >= 2 && minute <= 68) {
-    const nextLine = total + 0.5;
-    return {
-      label: `Mais de ${nextLine.toFixed(1)} golos`,
-      market: `Over ${nextLine.toFixed(1)}`,
-      reason: `Jogo aberto (${total} golos até aos ${minute || "?"}'${sot > 0 ? `, ${sot} remates à baliza` : ""}) com tendência para mais golos.`,
-    };
-  }
-
-  if (total === 0 && minute <= 35 && preTotalXg >= 2.5) {
-    return {
-      label: "Mais de 1.5 golos",
-      market: "Over 1.5",
-      reason: `Ainda cedo (${minute || "?"}') com projeção pré-jogo de ${preTotalXg.toFixed(1)} xG — margem forte para o marcador mexer.`,
-    };
-  }
-
-  if (hs > 0 && as === 0 && minute <= 65 && match.model.btts >= 0.52) {
-    return {
-      label: "Ambas marcam (Sim)",
-      market: "BTTS Yes",
-      reason: `${match.away} está atrás do marcador e o modelo dava ${Math.round(match.model.btts * 100)}% para ambas marcarem.`,
-    };
-  }
-  if (as > 0 && hs === 0 && minute <= 65 && match.model.btts >= 0.52) {
-    return {
-      label: "Ambas marcam (Sim)",
-      market: "BTTS Yes",
-      reason: `${match.home} está atrás do marcador em casa e o modelo dava ${Math.round(match.model.btts * 100)}% para ambas marcarem.`,
-    };
-  }
-
-  const fallbackLine = total + 0.5;
   return {
-    label: minute <= 70 ? `Mais de ${fallbackLine.toFixed(1)} golos` : `Menos de ${(total + 1.5).toFixed(1)} golos`,
-    market: minute <= 70 ? `Over ${fallbackLine.toFixed(1)}` : `Under ${(total + 1.5).toFixed(1)}`,
-    reason:
-      minute <= 70
-        ? `Leitura baseada no estado atual (${hs}-${as} aos ${minute || "?"}') e projeção de ${preTotalXg.toFixed(1)} golos.`
-        : `Reta final (${hs}-${as} aos ${minute || "?"}') com margem curta para 2+ golos adicionais.`,
+    label: winner.cand.label,
+    market: winner.cand.market,
+    reason,
   };
 }
 
@@ -1780,8 +1891,8 @@ export async function runScheduledPreMatchDigest(options?: {
   const matchById = new Map<string, MatchView>();
   for (const m of scanResult.matches) matchById.set(m.id, m);
 
-  // Settle any completed pre-live/live tracked picks from this scan's matches
-  await settleTrackedPicks(store, scanResult.matches);
+  // Settle any completed pre-live/live tracked picks (including overnight games) and update learning
+  await settleTrackedPicks(store, scanResult.matches, { fetchYesterdayIfMissing: true, appUrl });
 
   const todayLisbon = lisbonDateKey();
   const todayReadingsAll = buildPreLiveReadings(scanResult.matches, { onlyLisbonDate: todayLisbon });
@@ -1828,6 +1939,7 @@ export async function runScheduledPreMatchDigest(options?: {
     const tsNow = Date.now();
     for (const sub of targets) {
       for (const card of cards) {
+        if (hasActiveTrackedPickForMatch(store.trackedPicks, card.reading.matchId, sub.chatId, "pre")) continue;
         if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
         if (rSent > 0) await sleep(1100);
         const resp = await sendTelegramMessage(sub.chatId, card.text);
@@ -1838,7 +1950,7 @@ export async function runScheduledPreMatchDigest(options?: {
           rSent += 1;
           store.sentKeys[computeAlertDedupeKey("pre", card.reading.matchId, "radar")] = tsNow;
           if (card.match) {
-            store.trackedPicks.push({
+            pushTrackedPickUnique(store, {
               id: `radar:${card.reading.matchId}:${sub.chatId}`,
               chatId: sub.chatId,
               messageId: resp.messageId ?? null,
@@ -1927,12 +2039,19 @@ export async function runScheduledPreMatchDigest(options?: {
   const nowTs = Date.now();
   const contextCache = new Map<string, TelegramRichContext>();
 
+  const passesLearnedPreEdge = (p: TelegramAlertCandidate): boolean => {
+    const learn = getLearningScoreAdjustment(store.learning, p.league, p.market, "pre");
+    const boost = getLearnedMinEdgeBoost(store.learning, p.league, p.market);
+    if (learn.avoid && p.edge < TELEGRAM_MIN_EDGE + 0.05) return false;
+    return p.edge >= TELEGRAM_MIN_EDGE + boost;
+  };
+
   const totalValueEligible = filterAlertCandidates(pool, {
     minEv: TELEGRAM_MIN_EV,
     minEdge: TELEGRAM_MIN_EDGE,
     minHistoricalMatches: TELEGRAM_MIN_HISTORY,
     maxPicks: 10,
-  }).length;
+  }).filter(passesLearnedPreEdge).length;
   if (targetReadingsAll.length > 0) {
     await maybeSendDailyHeader(targetReadingsAll.length, totalValueEligible);
   }
@@ -1943,14 +2062,17 @@ export async function runScheduledPreMatchDigest(options?: {
       minEv: Math.max(TELEGRAM_MIN_EV, sub.minEv),
       minEdge: TELEGRAM_MIN_EDGE,
       minHistoricalMatches: TELEGRAM_MIN_HISTORY,
-      maxPicks: DAILY_SLATE_BATCH_SIZE,
+      maxPicks: DAILY_SLATE_BATCH_SIZE * 2,
       sentKeys: store.sentKeys,
       allowedLeagues: sub.leagues.length > 0 ? sub.leagues : undefined,
-    });
+    })
+      .filter((p) => passesLearnedPreEdge(p) && !hasActiveTrackedPickForMatch(store.trackedPicks, p.matchId, sub.chatId, "pre"))
+      .slice(0, DAILY_SLATE_BATCH_SIZE);
     if (filtered.length === 0) continue;
 
     let subSentCount = 0;
     for (const p of filtered) {
+      if (hasActiveTrackedPickForMatch(store.trackedPicks, p.matchId, sub.chatId, "pre")) continue;
       if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
       const match = matchById.get(p.matchId);
       let ctx = contextCache.get(p.matchId);
@@ -1974,7 +2096,7 @@ export async function runScheduledPreMatchDigest(options?: {
         newlySentKeys.add(computeAlertDedupeKey("pre", p.matchId || p.pickId, p.market));
         store.sentKeys[computeAlertDedupeKey("pre", p.matchId, "radar")] = nowTs;
         if (match) {
-          store.trackedPicks.push({
+          pushTrackedPickUnique(store, {
             id: `pre:${p.matchId}:${p.market}:${sub.chatId}`,
             chatId: sub.chatId,
             messageId: r.messageId ?? null,
@@ -2122,12 +2244,17 @@ export async function runScheduledLiveScan() {
     pauseMs: 50,
   });
   if (board.feedStatus === "unavailable" || !board.matches.length) return { ok:false, scanned:0, scoreChanges:0, oddsMoves:0, sent:0, failed:0, persistenceMode, reason:"football_feed_unavailable" };
+  const now = Date.now(), appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+  let scoreChanges = 0, oddsMoves = 0, sent = 0, failed = 0, liveCardsSent = 0;
+
+  // Settle FIRST so any newly hit GREEN/RED immediately updates learning & unlocks the match
+  const settlement = await settleTrackedPicks(store, board.matches, { fetchYesterdayIfMissing: true, appUrl });
+  sent += settlement.settled;
+
   const live = board.matches.filter(m => m.phase === "in");
   const liveRefresh = live.length > 0
     ? await refreshApiFootballOdds(store, "live")
     : { refreshed: false, count: store.apiFootball.liveOdds.length, reason: "no_live_fixtures" };
-  const now = Date.now(), appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
-  let scoreChanges = 0, oddsMoves = 0, sent = 0, failed = 0, liveCardsSent = 0;
   for (const match of live) {
     const hs = Number(match.homeScore ?? 0);
     const as = Number(match.awayScore ?? 0);
@@ -2153,6 +2280,11 @@ export async function runScheduledLiveScan() {
       advTeamName?: string | null;
     }) => {
       if (liveCardsSent >= LIVE_CARDS_BATCH_SIZE || store.sentKeys[params.dedupeKey]) return;
+      // Strict single-active-pick rule: never send a new live call while this match still has an open live pick
+      const eligibleTargets = targets.filter(
+        (sub) => !hasActiveTrackedPickForMatch(store.trackedPicks, match.id, sub.chatId, "in")
+      );
+      if (eligibleTargets.length === 0) return;
       const liveCtx = await ensureLiveCtx();
       const nextCall = buildNextLiveCall({
         match,
@@ -2164,6 +2296,7 @@ export async function runScheduledLiveScan() {
         scorerName: params.scorerName,
         redTeamName: params.redTeamName,
         advTeamName: params.advTeamName,
+        learning: store.learning,
       });
       const reading = {
         ...buildLiveReading(match, minute, score, liveOdds, {
@@ -2175,7 +2308,7 @@ export async function runScheduledLiveScan() {
       };
       const text = formatLiveReadingAlert(reading, appUrl);
       let eventSent = 0;
-      for (const sub of targets) {
+      for (const sub of eligibleTargets) {
         if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
         if (sent > 0) await sleep(1100);
         const r = await sendTelegramMessage(sub.chatId, text);
@@ -2187,7 +2320,7 @@ export async function runScheduledLiveScan() {
           liveCardsSent++;
           eventSent++;
           if (nextCall.market) {
-            store.trackedPicks.push({
+            pushTrackedPickUnique(store, {
               id: `livecall:${match.id}:${params.trigger}:${score}:${minute}:${sub.chatId}`,
               chatId: sub.chatId,
               messageId: r.messageId ?? null,
@@ -2291,8 +2424,17 @@ export async function runScheduledLiveScan() {
           minEv: TELEGRAM_MIN_EV,
         });
         if (!evaluation.shouldAlert) continue;
+        const sideMarket = side === "home" ? "1" : side === "draw" ? "X" : "2";
+        const edgeBoost = getLearnedMinEdgeBoost(store.learning, match.league, sideMarket);
+        if (evaluation.edge < TELEGRAM_MIN_EDGE + edgeBoost) continue;
         const dedupeKey = computeAlertDedupeKey("live", `${match.id}:value:${side}`, "1X2");
         if (store.sentKeys[dedupeKey]) continue;
+        const eligibleLiveTargets = targets.filter(
+          (sub) =>
+            evaluation.newEv >= sub.minEv &&
+            !hasActiveTrackedPickForMatch(store.trackedPicks, match.id, sub.chatId, "in")
+        );
+        if (eligibleLiveTargets.length === 0) continue;
         const liveCtx = await ensureLiveCtx();
         const alertText = formatLiveEdgeAlert(
           {
@@ -2313,8 +2455,7 @@ export async function runScheduledLiveScan() {
           appUrl
         );
         let liveAlertSent = 0;
-        for (const sub of targets) {
-          if (evaluation.newEv < sub.minEv) continue;
+        for (const sub of eligibleLiveTargets) {
           if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
           if (sent > 0) await sleep(1100);
           const r = await sendTelegramMessage(sub.chatId, alertText);
@@ -2325,7 +2466,7 @@ export async function runScheduledLiveScan() {
             sent++;
             liveCardsSent++;
             liveAlertSent++;
-            store.trackedPicks.push({
+            pushTrackedPickUnique(store, {
               id: `live:${match.id}:${side}:${sub.chatId}`,
               chatId: sub.chatId,
               messageId: r.messageId ?? null,
@@ -2334,7 +2475,7 @@ export async function runScheduledLiveScan() {
               league: match.league,
               home: match.home,
               away: match.away,
-              market: side === "home" ? "1" : side === "draw" ? "X" : "2",
+              market: sideMarket,
               selection: sideLabels[side],
               odds: newOdd,
               stakeUnits: computeQuarterKellyForTracking(modelProb, newOdd),
@@ -2376,10 +2517,6 @@ export async function runScheduledLiveScan() {
   }
   const active=new Set(live.map(m=>m.id));
   for (const [id,snapshot] of Object.entries(store.liveSnapshots)) if (!active.has(id) && now-snapshot.updatedAt>86400000) delete store.liveSnapshots[id];
-
-  // Auto-settle any tracked pre-live/live picks (GREEN / RED / VOID reply to original tip message)
-  const settlement = await settleTrackedPicks(store, board.matches);
-  sent += settlement.settled;
 
   await persistStoreAsync(store);
   return {
@@ -2509,7 +2646,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     prev.active = true;
     prev.updatedAt = new Date().toISOString();
     store.subscribers[chatIdRaw] = prev;
-    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Recebes automaticamente prognósticos pré-live (hoje + próximos 2 dias) e ao vivo (golos, leitura por parte e alertas de valor).")}\n\n${e("Comandos: /picks · /live · /status · /ev 3 · /stop · /ajuda")}`;
+    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Recebes automaticamente prognósticos pré-live (cartaz diário às 00:01) e ao vivo (sem repetir jogos até liquidar GREEN/RED).")}\n\n${e("Comandos: /picks · /live · /stats · /status · /ev 3 · /stop · /ajuda")}`;
   } else if (parsed.command === "stop") {
     prev.active = false;
     prev.updatedAt = new Date().toISOString();
@@ -2585,7 +2722,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
         const minute = mm ? Math.min(130, Number(mm[1])) : 0;
         const liveOdds = matchApiFootballOdds(m, store.apiFootball.liveOdds)?.odds ?? null;
         const ctx = await fetchTelegramRichContext(m);
-        const nextCall = buildNextLiveCall({ match: m, minute, homeScore: hs, awayScore: as, liveCtx: ctx, trigger: "on_demand" });
+        const nextCall = buildNextLiveCall({ match: m, minute, homeScore: hs, awayScore: as, liveCtx: ctx, trigger: "on_demand", learning: store.learning });
         outLive.push(
           formatLiveReadingAlert(
             {
@@ -2609,6 +2746,9 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       await persistStoreAsync(store);
       return res.status(200).json({ ok: true, command: parsed.command, sent: outLive.length });
     }
+  } else if (parsed.command === "stats") {
+    const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+    reply = formatLearningSummary(store.learning, appUrl);
   } else if (parsed.command === "status") {
     const preferenceStatus = e(
       `Estado: ${prev.active ? "ATIVO" : "SILENCIADO"} · Pré-jogo: ${prev.preMatch ? "Sim" : "Não"} · Ao vivo: ${prev.live ? "Sim" : "Não"} · EV mín.: +${(prev.minEv * 100).toFixed(1)}%`
@@ -2623,11 +2763,11 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       "\n" +
       scanStatus +
       "\n" +
-      e(`Acompanhamento GREEN/RED: ${pendingCount} em aberto · ${settledCount} liquidados.`) +
+      e(`Acompanhamento: ${pendingCount} em aberto · ${settledCount} liquidados (🟢 ${store.learning.totalGreen} / 🔴 ${store.learning.totalRed} / ⚪ ${store.learning.totalVoid}).`) +
       "\n" +
-      e("Pede /picks (pré-live) ou /live (ao vivo).");
+      e("Pede /picks (pré-live), /live (ao vivo) ou /stats (aprendizagem).");
   } else {
-    reply = e("Comandos: /picks (pré-live agora), /live (ao vivo agora), /status (estado), /ev <n> (EV mín. %), /start (ativar), /stop (silenciar).");
+    reply = e("Comandos: /picks (pré-live agora), /live (ao vivo agora), /stats (aprendizagem e GREEN/RED), /status (estado), /ev <n> (EV mín. %), /start (ativar), /stop (silenciar).");
   }
 
   await persistStoreAsync(store);

@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   canSendToChat,
   computeAlertDedupeKey,
+  createEmptyLearningState,
   escapeTelegramMarkdownV2,
   evaluateLiveOddsMovement,
   evaluateTrackedPickOutcome,
@@ -10,6 +11,7 @@ import {
   formatDailySlateHeader,
   formatExpandableQuote,
   formatFormDots,
+  formatLearningSummary,
   formatLiveEdgeAlert,
   formatLiveReadingAlert,
   formatPickResultAlert,
@@ -18,9 +20,13 @@ import {
   formatPreMatchDigest,
   formatSinglePickCard,
   formatValueBar,
+  getLearnedMinEdgeBoost,
+  getLearningScoreAdjustment,
+  hasActiveTrackedPickForMatch,
   isValidPublicHttpUrl,
   parseBotCommand,
   recordChatSend,
+  recordLearningOutcome,
   type TelegramAlertCandidate,
 } from "./telegram-alerts.ts";
 
@@ -155,6 +161,9 @@ test("parseBotCommand parses subscriber commands safely", () => {
   assert.deepEqual(parseBotCommand("/picks"), { command: "picks" });
   assert.deepEqual(parseBotCommand("/live@marb0ro_bot"), { command: "live" });
   assert.deepEqual(parseBotCommand("/aovivo"), { command: "live" });
+  assert.deepEqual(parseBotCommand("/stats"), { command: "stats" });
+  assert.deepEqual(parseBotCommand("/aprender@marb0ro_bot"), { command: "stats" });
+  assert.deepEqual(parseBotCommand("/resultados"), { command: "stats" });
   assert.deepEqual(parseBotCommand("/ev 4,5"), { command: "ev", value: 0.045 });
   assert.deepEqual(parseBotCommand("/ev 99"), { command: "ev" });
   assert.deepEqual(parseBotCommand("olá"), { command: null });
@@ -454,4 +463,66 @@ test("formatDailySlateHeader and reactive live goal/red-card cards format cleanl
   assert.ok(redCard.includes("🚨"));
   assert.ok(redCard.includes("EXPULSÃO · BRAGA"));
 });
+
+test("hasActiveTrackedPickForMatch blocks duplicate picks until settled and respects chatId/phase", () => {
+  const picks = [
+    { matchId: "m-1", chatId: "-1001", placedPhase: "in" as const, settledAt: null },
+    { matchId: "m-2", chatId: "-1001", placedPhase: "in" as const, settledAt: "2026-12-20T20:00:00Z" },
+  ];
+  assert.equal(hasActiveTrackedPickForMatch(picks, "m-1", "-1001", "in"), true);
+  assert.equal(hasActiveTrackedPickForMatch(picks, "m-1", "-1001", "pre"), false);
+  assert.equal(hasActiveTrackedPickForMatch(picks, "m-1", "-1002", "in"), false);
+  assert.equal(hasActiveTrackedPickForMatch(picks, "m-1", "-1001"), true);
+  // Already settled -> unlocked for a new live call
+  assert.equal(hasActiveTrackedPickForMatch(picks, "m-2", "-1001", "in"), false);
+});
+
+test("continuous learning tracks outcomes, pauses weak markets, boosts strong ones, and formats honestly", () => {
+  const state = createEmptyLearningState("2026-12-20T12:00:00Z");
+
+  // 7 straight RED on OVER 2.5 -> should tighten threshold and flag avoid: true
+  for (let i = 0; i < 7; i++) {
+    recordLearningOutcome(
+      state,
+      { market: "Over 2.5", league: "Serie A", placedPhase: "in", odds: 1.9, stakeUnits: 1 },
+      "RED",
+      `2026-12-20T1${i}:00:00Z`
+    );
+  }
+  const overAdj = getLearningScoreAdjustment(state, "Serie A", "Over 3.5", "in");
+  assert.equal(overAdj.avoid, true);
+  assert.ok(overAdj.adjustment < 0);
+  assert.ok(getLearnedMinEdgeBoost(state, "Serie A", "Over 2.5") > 0);
+
+  // 6 straight GREEN on UNDER 3.5 -> should earn positive priority adjustment
+  for (let i = 0; i < 6; i++) {
+    recordLearningOutcome(
+      state,
+      { market: "Under 3.5", league: "Liga Portugal", placedPhase: "pre", odds: 1.8, stakeUnits: 1 },
+      "GREEN",
+      `2026-12-20T2${i % 4}:00:00Z`
+    );
+  }
+  const underAdj = getLearningScoreAdjustment(state, "Liga Portugal", "Under 2.5", "pre");
+  assert.equal(underAdj.avoid, false);
+  assert.ok(underAdj.adjustment > 0);
+
+  // VOID increments void count without wrecking hit rate
+  recordLearningOutcome(
+    state,
+    { market: "DNB Home", league: "Liga Portugal", placedPhase: "pre", odds: 1.75, stakeUnits: 1 },
+    "VOID"
+  );
+  assert.equal(state.totalGreen, 6);
+  assert.equal(state.totalRed, 7);
+  assert.equal(state.totalVoid, 1);
+
+  const summary = formatLearningSummary(state, "https://marb0ro-bets.vercel.app");
+  assert.ok(summary.length < 4096);
+  assert.ok(summary.includes("APRENDIZAGEM CONTÍNUA"));
+  assert.ok(summary.includes("⛔ travado"));
+  assert.ok(summary.includes("⭐ prioridade"));
+  assert.ok(summary.includes("nenhum modelo garante 100% GREEN"));
+});
+
 

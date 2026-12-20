@@ -1000,7 +1000,7 @@ export function recordChatSend(
 
 /** Interpreta comandos de subscritor recebidos no webhook do bot Telegram. */
 export function parseBotCommand(text: string): {
-  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | null;
+  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | null;
   value?: number;
 } {
   const clean = String(text ?? "").trim();
@@ -1015,6 +1015,9 @@ export function parseBotCommand(text: string): {
     return { command: "picks" };
   }
   if (cmd === "/live" || cmd === "/aovivo") return { command: "live" };
+  if (cmd === "/stats" || cmd === "/aprender" || cmd === "/resultados" || cmd === "/aprendizagem") {
+    return { command: "stats" };
+  }
   if (cmd === "/ev") {
     const parsed = Number(String(rawArg ?? "").replace(",", "."));
     if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 30) {
@@ -1156,4 +1159,303 @@ export function formatPickResultAlert(
 
   return clampTelegramLength(lines.join("\n"));
 }
+
+/**
+ * Garante que um jogo NUNCA recebe novo prognóstico enquanto ainda existe
+ * outro prognóstico em aberto (sem GREEN/RED/VOID) para o mesmo chat/jogo.
+ */
+export function hasActiveTrackedPickForMatch(
+  trackedPicks: Array<Pick<TelegramTrackedPick, "matchId" | "chatId" | "placedPhase" | "settledAt">>,
+  matchId: string,
+  chatId: string,
+  phase?: "pre" | "in"
+): boolean {
+  if (!Array.isArray(trackedPicks) || !matchId || !chatId) return false;
+  return trackedPicks.some(
+    (p) =>
+      p.matchId === matchId &&
+      p.chatId === chatId &&
+      !p.settledAt &&
+      (!phase || p.placedPhase === phase)
+  );
+}
+
+export type TelegramMarketStats = {
+  wins: number;
+  losses: number;
+  voids: number;
+  stakedCount: number;
+  profitUnits: number;
+  /** Ajuste conservador aprendido: positivo = exige maior rigor, negativo = prioridade ligeira. */
+  thresholdShift: number;
+  /** Média móvel exponencial da taxa de acerto (0..1). */
+  emaHitRate: number;
+  updatedAt: string;
+};
+
+export type TelegramLearningState = {
+  totalGreen: number;
+  totalRed: number;
+  totalVoid: number;
+  byMarketBucket: Record<string, TelegramMarketStats>;
+  byLeague: Record<string, TelegramMarketStats>;
+  byPhase: Record<"pre" | "in", TelegramMarketStats>;
+  recentOutcomes: Array<{
+    bucket: string;
+    league: string;
+    phase: "pre" | "in";
+    outcome: TelegramPickOutcome;
+    at: string;
+  }>;
+  lastReportAtCount: number;
+};
+
+const EMPTY_BUCKET_STATS = (nowIso: string): TelegramMarketStats => ({
+  wins: 0,
+  losses: 0,
+  voids: 0,
+  stakedCount: 0,
+  profitUnits: 0,
+  thresholdShift: 0,
+  emaHitRate: 0.55,
+  updatedAt: nowIso,
+});
+
+export function createEmptyLearningState(nowIso = new Date().toISOString()): TelegramLearningState {
+  return {
+    totalGreen: 0,
+    totalRed: 0,
+    totalVoid: 0,
+    byMarketBucket: {},
+    byLeague: {},
+    byPhase: {
+      pre: EMPTY_BUCKET_STATS(nowIso),
+      in: EMPTY_BUCKET_STATS(nowIso),
+    },
+    recentOutcomes: [],
+    lastReportAtCount: 0,
+  };
+}
+
+export function normalizeLearningState(raw: Partial<TelegramLearningState> | null | undefined): TelegramLearningState {
+  const nowIso = new Date().toISOString();
+  const base = createEmptyLearningState(nowIso);
+  if (!raw || typeof raw !== "object") return base;
+  return {
+    totalGreen: Number.isFinite(raw.totalGreen) ? Math.max(0, Number(raw.totalGreen)) : 0,
+    totalRed: Number.isFinite(raw.totalRed) ? Math.max(0, Number(raw.totalRed)) : 0,
+    totalVoid: Number.isFinite(raw.totalVoid) ? Math.max(0, Number(raw.totalVoid)) : 0,
+    byMarketBucket: raw.byMarketBucket && typeof raw.byMarketBucket === "object" ? raw.byMarketBucket : {},
+    byLeague: raw.byLeague && typeof raw.byLeague === "object" ? raw.byLeague : {},
+    byPhase: {
+      pre: raw.byPhase?.pre && typeof raw.byPhase.pre === "object" ? raw.byPhase.pre : EMPTY_BUCKET_STATS(nowIso),
+      in: raw.byPhase?.in && typeof raw.byPhase.in === "object" ? raw.byPhase.in : EMPTY_BUCKET_STATS(nowIso),
+    },
+    recentOutcomes: Array.isArray(raw.recentOutcomes) ? raw.recentOutcomes.slice(-100) : [],
+    lastReportAtCount: Number.isFinite(raw.lastReportAtCount) ? Math.max(0, Number(raw.lastReportAtCount)) : 0,
+  };
+}
+
+export function normalizeMarketBucket(market: string): string {
+  const m = String(market ?? "").trim().toLowerCase();
+  if (/^(over|mais\s+de)\b/.test(m)) return "OVER";
+  if (/^(under|menos\s+de)\b/.test(m)) return "UNDER";
+  if (/^(btts|ambas)\b/.test(m)) return "BTTS";
+  if (m === "1" || m === "x" || m === "2") return "1X2";
+  if (m === "1x" || m === "x2" || m === "12") return "DC";
+  if (m.startsWith("dnb")) return "DNB";
+  return "OTHER";
+}
+
+function updateBucketStats(
+  bucket: TelegramMarketStats,
+  outcome: TelegramPickOutcome,
+  odds: number,
+  stakeUnits: number | null,
+  nowIso: string
+): TelegramMarketStats {
+  const next: TelegramMarketStats = { ...bucket, updatedAt: nowIso };
+  if (outcome === "VOID") {
+    next.voids += 1;
+    return next;
+  }
+  const hit = outcome === "GREEN" ? 1 : 0;
+  if (hit === 1) next.wins += 1;
+  else next.losses += 1;
+
+  if (typeof stakeUnits === "number" && stakeUnits > 0 && Number.isFinite(odds) && odds > 1.01) {
+    next.stakedCount += 1;
+    next.profitUnits = Number(
+      (next.profitUnits + (hit === 1 ? stakeUnits * (odds - 1) : -stakeUnits)).toFixed(3)
+    );
+  }
+
+  const alpha = 0.25;
+  next.emaHitRate = Number((alpha * hit + (1 - alpha) * next.emaHitRate).toFixed(4));
+
+  // Regularized hit-rate (shrink toward 0.55 prior with weight 4 pseudo-games)
+  const decided = next.wins + next.losses;
+  const shrunkRate = (next.wins + 4 * 0.55) / (decided + 4);
+  if (decided >= 4) {
+    // Below 55% -> positive shift (stricter filter); above 64% -> gentle negative shift (higher priority)
+    const rawShift = (0.55 - shrunkRate) * 0.45;
+    next.thresholdShift = Number(Math.max(-0.04, Math.min(0.18, rawShift)).toFixed(4));
+  }
+  return next;
+}
+
+/**
+ * Regista um resultado liquidado (GREEN/RED/VOID) no motor de aprendizagem contínua.
+ * Ajusta automaticamente o rigor e a prioridade por mercado, liga e fase (pré-live / ao vivo).
+ */
+export function recordLearningOutcome(
+  state: TelegramLearningState,
+  pick: Pick<TelegramTrackedPick, "market" | "league" | "placedPhase" | "odds" | "stakeUnits">,
+  outcome: TelegramPickOutcome,
+  nowIso = new Date().toISOString()
+): TelegramLearningState {
+  const bucketKey = normalizeMarketBucket(pick.market);
+  const leagueKey = String(pick.league ?? "Outra").trim() || "Outra";
+  const phaseKey = pick.placedPhase === "in" ? "in" : "pre";
+
+  if (outcome === "GREEN") state.totalGreen += 1;
+  else if (outcome === "RED") state.totalRed += 1;
+  else state.totalVoid += 1;
+
+  state.byMarketBucket[bucketKey] = updateBucketStats(
+    state.byMarketBucket[bucketKey] ?? EMPTY_BUCKET_STATS(nowIso),
+    outcome,
+    pick.odds,
+    pick.stakeUnits,
+    nowIso
+  );
+  state.byLeague[leagueKey] = updateBucketStats(
+    state.byLeague[leagueKey] ?? EMPTY_BUCKET_STATS(nowIso),
+    outcome,
+    pick.odds,
+    pick.stakeUnits,
+    nowIso
+  );
+  state.byPhase[phaseKey] = updateBucketStats(
+    state.byPhase[phaseKey] ?? EMPTY_BUCKET_STATS(nowIso),
+    outcome,
+    pick.odds,
+    pick.stakeUnits,
+    nowIso
+  );
+
+  state.recentOutcomes.push({ bucket: bucketKey, league: leagueKey, phase: phaseKey, outcome, at: nowIso });
+  if (state.recentOutcomes.length > 100) {
+    state.recentOutcomes = state.recentOutcomes.slice(-100);
+  }
+  return state;
+}
+
+/**
+ * Devolve o ajuste de score aprendido para priorizar mercados/ligas com melhor histórico real
+ * e travar automaticamente mercados que estejam a gerar demasiados RED.
+ */
+export function getLearningScoreAdjustment(
+  state: TelegramLearningState | undefined,
+  league: string,
+  market: string,
+  phase: "pre" | "in"
+): { adjustment: number; avoid: boolean; reason: string | null } {
+  if (!state) return { adjustment: 0, avoid: false, reason: null };
+  const bucketKey = normalizeMarketBucket(market);
+  const b = state.byMarketBucket[bucketKey];
+  const l = state.byLeague[league];
+  const p = state.byPhase[phase];
+
+  const bShift = b?.thresholdShift ?? 0;
+  const lShift = l?.thresholdShift ?? 0;
+  const pShift = p?.thresholdShift ?? 0;
+  // Positive thresholdShift means worse performance -> subtract from selection score
+  const adjustment = Number((-(bShift * 0.65 + lShift * 0.25 + pShift * 0.1)).toFixed(4));
+
+  const bDecided = b ? b.wins + b.losses : 0;
+  if (b && bDecided >= 6 && b.emaHitRate < 0.38) {
+    return {
+      adjustment,
+      avoid: true,
+      reason: `Mercado ${bucketKey} temporariamente restringido (${b.wins}G/${b.losses}R, EMA ${Math.round(b.emaHitRate * 100)}%).`,
+    };
+  }
+  return { adjustment, avoid: false, reason: null };
+}
+
+/**
+ * Devolve um reforço adicional de edge mínimo exigido em pré-jogo para ligas/mercados
+ * que tenham apresentado taxa de acerto abaixo da meta (0..+0.04).
+ */
+export function getLearnedMinEdgeBoost(
+  state: TelegramLearningState | undefined,
+  league: string,
+  market: string
+): number {
+  if (!state) return 0;
+  const bucketKey = normalizeMarketBucket(market);
+  const bShift = Math.max(0, state.byMarketBucket[bucketKey]?.thresholdShift ?? 0);
+  const lShift = Math.max(0, state.byLeague[league]?.thresholdShift ?? 0);
+  return Number(Math.min(0.04, (bShift * 0.7 + lShift * 0.3) * 0.25).toFixed(4));
+}
+
+function pctStr(wins: number, losses: number): string {
+  const tot = wins + losses;
+  return tot > 0 ? `${Math.round((wins / tot) * 100)}%` : "—";
+}
+
+/** Formata o relatório transparente de desempenho e aprendizagem contínua (`/stats` / `/aprender`). */
+export function formatLearningSummary(
+  state: TelegramLearningState,
+  appUrl?: string | null
+): string {
+  const e = escapeTelegramMarkdownV2;
+  const decided = state.totalGreen + state.totalRed;
+  const overallPct = pctStr(state.totalGreen, state.totalRed);
+  const pre = state.byPhase.pre;
+  const live = state.byPhase.in;
+
+  const lines: string[] = [
+    `🧠 *${e("MARB0R0BETS · APRENDIZAGEM CONTÍNUA")}*`,
+    e(DIVIDER),
+    `📊 *${e("Resumo global")}*: 🟢 *${e(String(state.totalGreen))}* · 🔴 *${e(String(state.totalRed))}* · ⚪ *${e(String(state.totalVoid))}* \\(${e(`acerto ${overallPct} em ${decided} decididos`)}\\)`,
+    `⏱ ${e("Pré-live:")} *${e(`${pre.wins}G/${pre.losses}R`)}* \\(${e(pctStr(pre.wins, pre.losses))}\\) · ${e("Ao vivo:")} *${e(`${live.wins}G/${live.losses}R`)}* \\(${e(pctStr(live.wins, live.losses))}\\)`,
+  ];
+
+  const marketEntries = Object.entries(state.byMarketBucket)
+    .filter(([, s]) => s.wins + s.losses > 0)
+    .sort((a, b) => b[1].emaHitRate - a[1].emaHitRate);
+
+  if (marketEntries.length > 0) {
+    lines.push("", `🎯 *${e("Por mercado")}*`);
+    for (const [key, s] of marketEntries.slice(0, 6)) {
+      const status =
+        s.wins + s.losses >= 6 && s.emaHitRate < 0.38
+          ? "⛔ travado"
+          : s.thresholdShift > 0.03
+            ? "⚠️ mais rigor"
+            : s.thresholdShift < -0.01
+              ? "⭐ prioridade"
+              : "neutro";
+      lines.push(
+        `   ${e(key)}: *${e(`${s.wins}G/${s.losses}R`)}* \\(${e(pctStr(s.wins, s.losses))}\\) · _${e(status)}_`
+      );
+    }
+  } else {
+    lines.push(
+      "",
+      `_${e("Ainda sem resultados liquidados suficientes. Assim que os primeiros jogos fecharem GREEN/RED, o motor ajusta pesos e rigor automaticamente.")}_`
+    );
+  }
+
+  const safeUrl = isValidPublicHttpUrl(appUrl);
+  lines.push(
+    "",
+    `_${e("Nota honesta: nenhum modelo garante 100% GREEN, mas o motor ajusta prioridades automaticamente com base nos teus resultados reais.")}_`
+  );
+  if (safeUrl) lines.push(`_${e(safeUrl)}_`);
+  return clampTelegramLength(lines.join("\n"));
+}
+
 
