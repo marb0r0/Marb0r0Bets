@@ -7,8 +7,12 @@ import { TIPSTER_STANDARD } from "../../src/lib/tipster-engine.ts";
 import {
   collectCompletedMatchesForLedger,
   fetchFootballBoardByDateDirect,
+  getLeaguePrior,
+  scoreMatrix,
+  topExactScores,
   type MatchView,
 } from "../../src/lib/football.ts";
+import { fetchSoccerSummaryRaw } from "../../src/lib/espn-cache.ts";
 import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
 import {
@@ -16,19 +20,28 @@ import {
   computeAlertDedupeKey,
   escapeTelegramMarkdownV2,
   evaluateLiveOddsMovement,
+  evaluateTrackedPickOutcome,
   filterAlertCandidates,
   formatLiveEdgeAlert,
   formatLiveReadingAlert,
-  formatPreLiveRadarDigest,
-  formatPreMatchDigest,
+  formatPickResultAlert,
+  formatPreLiveReadingCard,
+  formatSinglePickCard,
   isValidPublicHttpUrl,
   parseBotCommand,
   recordChatSend,
   type TelegramAlertCandidate,
+  type TelegramFormResult,
+  type TelegramH2HMatch,
   type TelegramLiveEventInput,
   type TelegramLiveReading,
+  type TelegramLiveStatRow,
+  type TelegramMatchProbs,
   type TelegramPreLiveReading,
+  type TelegramRichContext,
   type TelegramSubscriberPrefs,
+  type TelegramTeamSnapshot,
+  type TelegramTrackedPick,
 } from "../../src/lib/telegram-alerts.ts";
 import { hasValidSession, isAuthConfigured, requireSameOrigin } from "../auth.ts";
 import {
@@ -44,6 +57,7 @@ import {
 type TelegramStore = {
   sentKeys: Record<string, number>;
   liveSnapshots: Record<string, { score: string; odds: { home: number; draw: number; away: number } | null; updatedAt: number }>;
+  trackedPicks: TelegramTrackedPick[];
   historyBackfillOffset: number;
   lastHistoryBackfillAt: string | null;
   lastNoPickReportAt: string | null;
@@ -124,6 +138,7 @@ function createEmptyStore(): TelegramStore {
   return {
     sentKeys: {},
     liveSnapshots: {},
+    trackedPicks: [],
     historyBackfillOffset: 0,
     lastHistoryBackfillAt: null,
     lastNoPickReportAt: null,
@@ -159,6 +174,7 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
   return {
     sentKeys: raw?.sentKeys && typeof raw.sentKeys === "object" ? raw.sentKeys : {},
     liveSnapshots: raw?.liveSnapshots && typeof raw.liveSnapshots === "object" ? raw.liveSnapshots : {},
+    trackedPicks: Array.isArray(raw?.trackedPicks) ? raw.trackedPicks.slice(-200) : [],
     historyBackfillOffset: Number.isInteger(raw?.historyBackfillOffset) ? Math.max(0, Number(raw?.historyBackfillOffset)) : 0,
     lastHistoryBackfillAt: typeof raw?.lastHistoryBackfillAt === "string" ? raw.lastHistoryBackfillAt : null,
     lastNoPickReportAt: typeof raw?.lastNoPickReportAt === "string" ? raw.lastNoPickReportAt : null,
@@ -198,6 +214,12 @@ function pruneStore(store: TelegramStore): void {
     if (filtered.length > 0) store.rateLimits[chatId] = filtered;
     else delete store.rateLimits[chatId];
   }
+  store.trackedPicks = (store.trackedPicks ?? [])
+    .filter((p) => {
+      const ts = Date.parse(p.placedAt);
+      return Number.isFinite(ts) && ts >= cutoff;
+    })
+    .slice(-200);
 }
 
 function getStorePath(): string {
@@ -371,8 +393,9 @@ function sleep(ms: number): Promise<void> {
 
 async function sendTelegramMessage(
   chatId: string,
-  markdownV2Text: string
-): Promise<{ ok: boolean; status: number; error?: string }> {
+  markdownV2Text: string,
+  options: { replyToMessageId?: number | null } = {}
+): Promise<{ ok: boolean; status: number; messageId?: number | null; error?: string }> {
   const token = (process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
   if (!token) {
     return { ok: false, status: 503, error: "telegram_not_configured" };
@@ -383,16 +406,27 @@ async function sendTelegramMessage(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
+    const payload: Record<string, unknown> = {
+      chat_id: chatId,
+      text: markdownV2Text,
+      parse_mode: "MarkdownV2",
+      disable_web_page_preview: true,
+    };
+    if (
+      typeof options.replyToMessageId === "number" &&
+      Number.isInteger(options.replyToMessageId) &&
+      options.replyToMessageId > 0
+    ) {
+      payload.reply_parameters = {
+        message_id: options.replyToMessageId,
+        allow_sending_without_reply: true,
+      };
+    }
     const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: markdownV2Text,
-        parse_mode: "MarkdownV2",
-        disable_web_page_preview: true,
-      }),
+      body: JSON.stringify(payload),
     });
     if (!resp.ok) {
       const errBody = (await resp.json().catch(() => ({}))) as { description?: string };
@@ -402,7 +436,12 @@ async function sendTelegramMessage(
         error: String(errBody.description ?? `HTTP ${resp.status}`).slice(0, 140),
       };
     }
-    return { ok: true, status: resp.status };
+    const okBody = (await resp.json().catch(() => ({}))) as {
+      result?: { message_id?: number };
+    };
+    const msgId =
+      typeof okBody?.result?.message_id === "number" ? okBody.result.message_id : null;
+    return { ok: true, status: resp.status, messageId: msgId };
   } catch (err) {
     return {
       ok: false,
@@ -508,6 +547,355 @@ let liveScanCache: {
   diagnostics: CandidateScanDiagnostics;
 } | null = null;
 
+function computeModelProbsFromMatch(match: MatchView): TelegramMatchProbs {
+  const prior = getLeaguePrior(match.leagueId);
+  const homeXg = Number.isFinite(match.homeXg) && match.homeXg >= 0 ? Math.min(8, match.homeXg) : 1.25;
+  const awayXg = Number.isFinite(match.awayXg) && match.awayXg >= 0 ? Math.min(8, match.awayXg) : 1.1;
+  const matrix = scoreMatrix(homeXg, awayXg, prior.rho, 8);
+  let home = 0;
+  let draw = 0;
+  let away = 0;
+  let over15 = 0;
+  let over25 = 0;
+  let over35 = 0;
+  let btts = 0;
+  matrix.forEach((row, h) =>
+    row.forEach((p, a) => {
+      if (h > a) home += p;
+      else if (h === a) draw += p;
+      else away += p;
+      const tot = h + a;
+      if (tot >= 2) over15 += p;
+      if (tot >= 3) over25 += p;
+      if (tot >= 4) over35 += p;
+      if (h > 0 && a > 0) btts += p;
+    })
+  );
+  const modal = topExactScores(matrix, 1)[0];
+  return {
+    homePct: home * 100,
+    drawPct: draw * 100,
+    awayPct: away * 100,
+    over15Pct: over15 * 100,
+    over25Pct: over25 * 100,
+    over35Pct: over35 * 100,
+    bttsPct: btts * 100,
+    homeXg,
+    awayXg,
+    leagueAvgGoals: prior.totalXg,
+    modalScore: modal?.label ?? null,
+    modalScorePct: modal ? modal.probability * 100 : null,
+  };
+}
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
+
+function parseFormFromString(raw: string): TelegramFormResult[] {
+  return String(raw ?? "")
+    .toUpperCase()
+    .split("")
+    .filter((c): c is TelegramFormResult => c === "W" || c === "D" || c === "L")
+    .slice(-5);
+}
+
+function formatH2HDateShort(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return iso.slice(0, 10);
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const yy = String(d.getUTCFullYear()).slice(-2);
+  return `${dd}/${mm}/${yy}`;
+}
+
+function pickStatNumber(stats: Array<Record<string, unknown>>, ...names: string[]): number | null {
+  for (const n of names) {
+    const found = stats.find(
+      (s) => String(s.name ?? "").toLowerCase() === n.toLowerCase()
+    );
+    if (!found) continue;
+    const raw = found.value ?? found.displayValue;
+    const num = Number(String(raw ?? "").replace(/[^0-9.\-]/g, ""));
+    if (Number.isFinite(num)) return num;
+  }
+  return null;
+}
+
+function pickLiveStatDisplay(stats: Array<Record<string, unknown>>, patterns: RegExp[]): string | null {
+  for (const pat of patterns) {
+    const found = stats.find((s) => pat.test(String(s.name ?? s.label ?? "")));
+    if (found && found.displayValue !== undefined && found.displayValue !== null) {
+      return String(found.displayValue).trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * Busca contexto rico real (classificação, forma, golos da época, H2H e estatísticas live)
+ * a partir do endpoint summary da ESPN com cache integrado. Nunca lança exceção.
+ */
+async function fetchTelegramRichContext(match: MatchView): Promise<TelegramRichContext> {
+  const probs = computeModelProbsFromMatch(match);
+  const baseContext: TelegramRichContext = {
+    book: match.book,
+    probs,
+    homeTeam: {
+      name: match.home,
+      rank: null,
+      points: null,
+      played: null,
+      goalsFor: null,
+      goalsAgainst: null,
+      form: parseFormFromString(match.formHome),
+      venueLabel: "época",
+    },
+    awayTeam: {
+      name: match.away,
+      rank: null,
+      points: null,
+      played: null,
+      goalsFor: null,
+      goalsAgainst: null,
+      form: parseFormFromString(match.formAway),
+      venueLabel: "época",
+    },
+    h2h: [],
+    liveStats: [],
+  };
+  if (!/^\d+$/.test(match.id) || !match.leagueId) return baseContext;
+
+  try {
+    const raw = await fetchSoccerSummaryRaw(match.leagueId, match.id, match.phase);
+    const headerComp = asRecord(
+      Array.isArray(asRecord(raw.header)?.competitions)
+        ? (asRecord(raw.header)!.competitions as unknown[])[0]
+        : null
+    );
+    const headerComps = Array.isArray(headerComp?.competitors)
+      ? (headerComp!.competitors as unknown[]).map(asRecord).filter((x): x is Record<string, unknown> => Boolean(x))
+      : [];
+    const homeHeader = headerComps.find((c) => c.homeAway === "home") ?? headerComps[0];
+    const awayHeader = headerComps.find((c) => c.homeAway === "away") ?? headerComps[1];
+    const homeTeamId = String(asRecord(homeHeader?.team)?.id ?? "");
+    const awayTeamId = String(asRecord(awayHeader?.team)?.id ?? "");
+
+    const normalizeName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const homeNorm = normalizeName(match.home);
+    const awayNorm = normalizeName(match.away);
+
+    const isSameTeam = (entryId: string, entryName: string, targetId: string, targetNorm: string) => {
+      if (entryId && targetId && entryId === targetId) return true;
+      const eNorm = normalizeName(entryName);
+      return Boolean(eNorm && targetNorm && (eNorm === targetNorm || eNorm.includes(targetNorm) || targetNorm.includes(eNorm)));
+    };
+
+    const standingsGroups = Array.isArray(asRecord(raw.standings)?.groups)
+      ? (asRecord(raw.standings)!.groups as unknown[]).map(asRecord).filter((x): x is Record<string, unknown> => Boolean(x))
+      : [];
+    const allEntries: Array<Record<string, unknown>> = [];
+    for (const grp of standingsGroups) {
+      const entries = asRecord(grp.standings)?.entries;
+      if (Array.isArray(entries)) {
+        for (const ent of entries) {
+          const rec = asRecord(ent);
+          if (rec) allEntries.push(rec);
+        }
+      }
+    }
+
+    const fillFromStanding = (target: TelegramTeamSnapshot, teamId: string, targetNorm: string) => {
+      const found = allEntries.find((ent) =>
+        isSameTeam(String(ent.id ?? ""), String(ent.team ?? ""), teamId, targetNorm)
+      );
+      if (!found || !Array.isArray(found.stats)) return;
+      const stats = (found.stats as unknown[]).map(asRecord).filter((x): x is Record<string, unknown> => Boolean(x));
+      target.rank = pickStatNumber(stats, "rank");
+      target.points = pickStatNumber(stats, "points");
+      target.played = pickStatNumber(stats, "gamesPlayed");
+    };
+
+    fillFromStanding(baseContext.homeTeam!, homeTeamId, homeNorm);
+    fillFromStanding(baseContext.awayTeam!, awayTeamId, awayNorm);
+
+    // Boxscore: pre-match gives season goalsFor / goalsAgainst; live gives match stats
+    const boxTeams = Array.isArray(asRecord(raw.boxscore)?.teams)
+      ? (asRecord(raw.boxscore)!.teams as unknown[]).map(asRecord).filter((x): x is Record<string, unknown> => Boolean(x))
+      : [];
+    const homeBox = boxTeams.find((t) => t.homeAway === "home") ?? boxTeams[0];
+    const awayBox = boxTeams.find((t) => t.homeAway === "away") ?? boxTeams[1];
+    const homeStats = Array.isArray(homeBox?.statistics)
+      ? (homeBox!.statistics as unknown[]).map(asRecord).filter((x): x is Record<string, unknown> => Boolean(x))
+      : [];
+    const awayStats = Array.isArray(awayBox?.statistics)
+      ? (awayBox!.statistics as unknown[]).map(asRecord).filter((x): x is Record<string, unknown> => Boolean(x))
+      : [];
+
+    if (match.phase === "pre") {
+      const hGf = pickStatNumber(homeStats, "totalGoals");
+      const hGa = pickStatNumber(homeStats, "goalsConceded");
+      const aGf = pickStatNumber(awayStats, "totalGoals");
+      const aGa = pickStatNumber(awayStats, "goalsConceded");
+      if (hGf !== null) baseContext.homeTeam!.goalsFor = hGf;
+      if (hGa !== null) baseContext.homeTeam!.goalsAgainst = hGa;
+      if (aGf !== null) baseContext.awayTeam!.goalsFor = aGf;
+      if (aGa !== null) baseContext.awayTeam!.goalsAgainst = aGa;
+      if (baseContext.homeTeam!.played && baseContext.homeTeam!.played > 0 && hGf !== null && hGa !== null) {
+        baseContext.homeTeam!.goalsForPerGame = hGf / baseContext.homeTeam!.played;
+        baseContext.homeTeam!.goalsAgainstPerGame = hGa / baseContext.homeTeam!.played;
+      }
+      if (baseContext.awayTeam!.played && baseContext.awayTeam!.played > 0 && aGf !== null && aGa !== null) {
+        baseContext.awayTeam!.goalsForPerGame = aGf / baseContext.awayTeam!.played;
+        baseContext.awayTeam!.goalsAgainstPerGame = aGa / baseContext.awayTeam!.played;
+      }
+    } else if (match.phase === "in" && homeStats.length > 0 && awayStats.length > 0) {
+      const defs: Array<{ label: string; patterns: RegExp[] }> = [
+        { label: "Posse", patterns: [/^possessionPct$/i, /possession/i] },
+        { label: "Remates à baliza", patterns: [/^shotsOnTarget$/i, /shots on target/i] },
+        { label: "Remates totais", patterns: [/^totalShots$/i, /total shots/i] },
+        { label: "Cantos", patterns: [/^wonCorners$/i, /corners/i] },
+        { label: "Amarelos", patterns: [/^yellowCards$/i, /yellow cards/i] },
+        { label: "Vermelhos", patterns: [/^redCards$/i, /red cards/i] },
+      ];
+      const liveRows: TelegramLiveStatRow[] = [];
+      for (const def of defs) {
+        const hv = pickLiveStatDisplay(homeStats, def.patterns);
+        const av = pickLiveStatDisplay(awayStats, def.patterns);
+        if (hv !== null && av !== null) liveRows.push({ label: def.label, home: hv, away: av });
+      }
+      baseContext.liveStats = liveRows;
+    }
+
+    // Last 5 games sorted oldest -> newest (most recent on the right, matching example)
+    const lastFive = Array.isArray(raw.lastFiveGames)
+      ? (raw.lastFiveGames as unknown[]).map(asRecord).filter((x): x is Record<string, unknown> => Boolean(x))
+      : [];
+    const fillLastFive = (target: TelegramTeamSnapshot, teamId: string, targetNorm: string) => {
+      const block = lastFive.find((b) => {
+        const tm = asRecord(b.team);
+        return isSameTeam(String(tm?.id ?? ""), String(tm?.displayName ?? ""), teamId, targetNorm);
+      });
+      if (!block || !Array.isArray(block.events)) return;
+      const events = (block.events as unknown[])
+        .map(asRecord)
+        .filter((x): x is Record<string, unknown> => Boolean(x))
+        .filter((ev) => ev.gameResult === "W" || ev.gameResult === "D" || ev.gameResult === "L")
+        .sort((a, b) => Date.parse(String(a.gameDate ?? "")) - Date.parse(String(b.gameDate ?? "")));
+      if (events.length > 0) {
+        target.form = events.slice(-5).map((ev) => ev.gameResult as TelegramFormResult);
+      }
+    };
+    fillLastFive(baseContext.homeTeam!, homeTeamId, homeNorm);
+    fillLastFive(baseContext.awayTeam!, awayTeamId, awayNorm);
+
+    // Head-to-head (latest 4 finished matches)
+    const series = Array.isArray(raw.seasonseries)
+      ? (raw.seasonseries as unknown[]).map(asRecord).filter((x): x is Record<string, unknown> => Boolean(x))
+      : [];
+    const h2hEvents = Array.isArray(series[0]?.events)
+      ? (series[0]!.events as unknown[]).map(asRecord).filter((x): x is Record<string, unknown> => Boolean(x))
+      : [];
+    const h2h: TelegramH2HMatch[] = [];
+    for (const ev of h2hEvents) {
+      if (ev.status !== "post") continue;
+      const comps = Array.isArray(ev.competitors)
+        ? (ev.competitors as unknown[]).map(asRecord).filter((x): x is Record<string, unknown> => Boolean(x))
+        : [];
+      const h = comps.find((c) => c.homeAway === "home") ?? comps[0];
+      const a = comps.find((c) => c.homeAway === "away") ?? comps[1];
+      if (!h || !a) continue;
+      const hName = String(asRecord(h.team)?.displayName ?? "");
+      const aName = String(asRecord(a.team)?.displayName ?? "");
+      const hScore = String(h.score ?? "");
+      const aScore = String(a.score ?? "");
+      if (!hName || !aName || !hScore || !aScore) continue;
+      h2h.push({
+        dateLabel: formatH2HDateShort(String(ev.date ?? "")),
+        home: hName,
+        score: `${hScore}-${aScore}`,
+        away: aName,
+      });
+      if (h2h.length >= 4) break;
+    }
+    baseContext.h2h = h2h;
+  } catch {
+    // Keep base model context if ESPN summary is temporarily unavailable
+  }
+
+  return baseContext;
+}
+
+function inferMarketCodeFromReading(pickLabel: string, home: string, away: string): string {
+  if (pickLabel.includes("(1)")) return "1";
+  if (pickLabel.includes("(X)")) return "X";
+  if (pickLabel.includes("(2)")) return "2";
+  if (pickLabel.toLowerCase().includes(home.toLowerCase())) return "1";
+  if (pickLabel.toLowerCase().includes(away.toLowerCase())) return "2";
+  return "X";
+}
+
+function computeQuarterKellyForTracking(probability: number, odds: number): number | null {
+  if (!Number.isFinite(probability) || !Number.isFinite(odds) || odds <= 1) return null;
+  const b = odds - 1;
+  const fullKelly = (b * probability - (1 - probability)) / b;
+  if (fullKelly <= 0) return null;
+  return Number(Math.min(3, Math.max(0.25, fullKelly * 0.25 * 100)).toFixed(2));
+}
+
+/**
+ * Liquida automaticamente prognósticos guardados (pré-live e ao vivo)
+ * enviando 🟢 GREEN / 🔴 RED / ⚪ VOID como reply direto à mensagem original!
+ */
+async function settleTrackedPicks(
+  store: TelegramStore,
+  matches: MatchView[]
+): Promise<{ checked: number; settled: number }> {
+  const pending = (store.trackedPicks ?? []).filter((p) => !p.settledAt);
+  if (pending.length === 0) return { checked: 0, settled: 0 };
+
+  const byId = new Map<string, MatchView>();
+  for (const m of matches) byId.set(m.id, m);
+
+  let settled = 0;
+  for (const pick of pending) {
+    const match = byId.get(pick.matchId);
+    if (!match || (match.phase !== "in" && match.phase !== "post")) continue;
+    const hs = Number(match.homeScore);
+    const as = Number(match.awayScore);
+    if (!Number.isFinite(hs) || !Number.isFinite(as)) continue;
+    const outcome = evaluateTrackedPickOutcome(pick, hs, as, match.phase);
+    if (!outcome) continue;
+
+    if (!canSendToChat(store.rateLimits, pick.chatId, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) {
+      continue;
+    }
+    const mm = match.detail.match(/(?:^|\D)(\d{1,3})(?:\s*(?:\+|′|')|(?:st|nd|rd|th)\s*minute)/i);
+    const minute = mm ? Math.min(130, Number(mm[1])) : null;
+    const text = formatPickResultAlert(pick, outcome, {
+      homeScore: hs,
+      awayScore: as,
+      minute,
+      finished: match.phase === "post",
+    });
+    if (settled > 0) await sleep(1100);
+    const resp = await sendTelegramMessage(pick.chatId, text, {
+      replyToMessageId: pick.messageId,
+    });
+    if (resp.ok) {
+      recordChatSend(store.rateLimits, pick.chatId);
+      store.stats.sentCount += 1;
+      pick.outcome = outcome;
+      pick.settledAt = new Date().toISOString();
+      settled += 1;
+    } else {
+      store.stats.failedCount += 1;
+      store.stats.lastError = resp.error ?? `HTTP ${resp.status}`;
+    }
+  }
+  return { checked: pending.length, settled };
+}
+
 function buildPreLiveReadings(matches: MatchView[]): TelegramPreLiveReading[] {
   const now = Date.now();
   const readings: Array<TelegramPreLiveReading & { sortScore: number }> = [];
@@ -554,7 +942,7 @@ function buildPreLiveReadings(matches: MatchView[]): TelegramPreLiveReading[] {
     });
   }
   readings.sort((a, b) => b.sortScore - a.sortScore || a.kickoff.localeCompare(b.kickoff));
-  return readings.slice(0, 5).map(({ sortScore: _s, ...rest }) => rest);
+  return readings.slice(0, 3).map(({ sortScore: _s, ...rest }) => rest);
 }
 
 function buildLiveReading(
@@ -1219,48 +1607,87 @@ export async function runScheduledPreMatchDigest(options?: {
     decisionDiagnostics: scanResult.diagnostics,
     recipients: targets.length,
   }));
-  if (pool.length === 0) {
-    const radarAll = buildPreLiveReadings(scanResult.matches);
-    const radarFresh = radarAll.filter((r) => !store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")]);
-    let radarSent = 0;
-    let radarFailed = 0;
-    if (radarFresh.length > 0) {
-      const radarText = formatPreLiveRadarDigest(radarFresh, { appUrl });
-      for (let i = 0; i < targets.length; i++) {
-        const sub = targets[i];
+  const matchById = new Map<string, MatchView>();
+  for (const m of scanResult.matches) matchById.set(m.id, m);
+
+  // Settle any completed pre-live/live tracked picks from this scan's matches
+  await settleTrackedPicks(store, scanResult.matches);
+
+  const sendRadarCards = async (radarList: TelegramPreLiveReading[]) => {
+    let rSent = 0;
+    let rFailed = 0;
+    const cards: Array<{ reading: TelegramPreLiveReading; match?: MatchView; text: string }> = [];
+    for (const r of radarList.slice(0, 3)) {
+      const m = matchById.get(r.matchId);
+      const ctx = m ? await fetchTelegramRichContext(m) : undefined;
+      cards.push({
+        reading: r,
+        match: m,
+        text: formatPreLiveReadingCard({ ...r, context: ctx }, { appUrl }),
+      });
+    }
+    const tsNow = Date.now();
+    for (const sub of targets) {
+      for (const card of cards) {
         if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
-        if (i > 0) await sleep(1100);
-        const r = await sendTelegramMessage(sub.chatId, radarText);
-        if (r.ok) {
+        if (rSent > 0) await sleep(1100);
+        const resp = await sendTelegramMessage(sub.chatId, card.text);
+        if (resp.ok) {
           recordChatSend(store.rateLimits, sub.chatId);
           store.stats.sentCount += 1;
           store.stats.lastDigestAt = new Date().toISOString();
-          radarSent += 1;
+          rSent += 1;
+          store.sentKeys[computeAlertDedupeKey("pre", card.reading.matchId, "radar")] = tsNow;
+          if (card.match) {
+            store.trackedPicks.push({
+              id: `radar:${card.reading.matchId}:${sub.chatId}`,
+              chatId: sub.chatId,
+              messageId: resp.messageId ?? null,
+              matchId: card.reading.matchId,
+              leagueId: card.match.leagueId,
+              league: card.reading.league,
+              home: card.match.home,
+              away: card.match.away,
+              market: inferMarketCodeFromReading(card.reading.pickLabel, card.match.home, card.match.away),
+              selection: card.reading.pickLabel,
+              odds: card.reading.odd,
+              stakeUnits: null,
+              placedAt: new Date(tsNow).toISOString(),
+              placedPhase: "pre",
+              placedMinute: null,
+              placedScore: null,
+              settledAt: null,
+              outcome: null,
+            });
+          }
         } else {
           store.stats.failedCount += 1;
-          store.stats.lastError = r.error ?? `HTTP ${r.status}`;
-          radarFailed += 1;
+          store.stats.lastError = resp.error ?? `HTTP ${resp.status}`;
+          rFailed += 1;
         }
       }
-      if (radarSent > 0) {
-        const tsNow = Date.now();
-        for (const r of radarFresh) {
-          store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")] = tsNow;
-        }
-      }
-      store.lastScan!.result = radarSent > 0 ? "pre_live_radar_sent" : "radar_rate_limited";
+    }
+    return { sent: rSent, failed: rFailed, count: cards.length };
+  };
+
+  if (pool.length === 0) {
+    const radarAll = buildPreLiveReadings(scanResult.matches);
+    const radarFresh = radarAll.filter((r) => !store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")]);
+    if (radarFresh.length > 0) {
+      const rr = await sendRadarCards(radarFresh);
+      store.lastScan!.result = rr.sent > 0 ? "pre_live_radar_sent" : "radar_rate_limited";
       await persistStoreAsync(store);
       return {
         ok: true,
-        sent: radarSent,
-        failed: radarFailed,
-        picksIncluded: radarSent > 0 ? radarFresh.length : 0,
+        sent: rr.sent,
+        failed: rr.failed,
+        picksIncluded: rr.sent > 0 ? rr.count : 0,
         persistenceMode,
         source: scanResult.source,
         matchesScanned: scanResult.matchesCount,
         historyCount: scanResult.historyCount,
         diagnostics: scanResult.diagnostics,
-        ...(radarSent > 0 ? { reason: "pre_live_radar_sent" } : {}),
+        ...(rr.sent > 0 ? { reason: "pre_live_radar_sent" } : {}),
       };
     }
 
@@ -1297,72 +1724,85 @@ export async function runScheduledPreMatchDigest(options?: {
   let failed = 0;
   let maxPicksIncluded = 0;
   const newlySentKeys = new Set<string>();
+  const nowTs = Date.now();
+  const contextCache = new Map<string, TelegramRichContext>();
 
   for (let i = 0; i < targets.length; i++) {
     const sub = targets[i];
-    const gate = canSendToChat(store.rateLimits, sub.chatId);
-    if (!gate.allowed) continue;
-
     const filtered = filterAlertCandidates(pool, {
       minEv: Math.max(TELEGRAM_MIN_EV, sub.minEv),
       minEdge: TELEGRAM_MIN_EDGE,
       minHistoricalMatches: TELEGRAM_MIN_HISTORY,
-      maxPicks: 5,
+      maxPicks: 3,
       sentKeys: store.sentKeys,
       allowedLeagues: sub.leagues.length > 0 ? sub.leagues : undefined,
     });
     if (filtered.length === 0) continue;
 
-    if (i > 0) await sleep(1100);
-    const text = formatPreMatchDigest(filtered, { appUrl });
-    const r = await sendTelegramMessage(sub.chatId, text);
-    if (r.ok) {
-      recordChatSend(store.rateLimits, sub.chatId);
-      store.stats.sentCount += 1;
-      store.stats.lastDigestAt = new Date().toISOString();
-      sent += 1;
-      maxPicksIncluded = Math.max(maxPicksIncluded, filtered.length);
-      for (const p of filtered) {
-        newlySentKeys.add(computeAlertDedupeKey("pre", p.matchId || p.pickId, p.market));
+    let subSentCount = 0;
+    for (const p of filtered) {
+      if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
+      const match = matchById.get(p.matchId);
+      let ctx = contextCache.get(p.matchId);
+      if (!ctx && match) {
+        ctx = await fetchTelegramRichContext(match);
+        contextCache.set(p.matchId, ctx);
       }
-    } else {
-      store.stats.failedCount += 1;
-      store.stats.lastError = r.error ?? `HTTP ${r.status}`;
-      failed += 1;
+      if (sent > 0) await sleep(1100);
+      const cardText = formatSinglePickCard(
+        { ...p, book: p.book ?? match?.book ?? ctx?.book ?? null, context: ctx },
+        { appUrl }
+      );
+      const r = await sendTelegramMessage(sub.chatId, cardText);
+      if (r.ok) {
+        recordChatSend(store.rateLimits, sub.chatId);
+        store.stats.sentCount += 1;
+        store.stats.lastDigestAt = new Date().toISOString();
+        sent += 1;
+        subSentCount += 1;
+        newlySentKeys.add(computeAlertDedupeKey("pre", p.matchId || p.pickId, p.market));
+        if (match) {
+          store.trackedPicks.push({
+            id: `pre:${p.matchId}:${p.market}:${sub.chatId}`,
+            chatId: sub.chatId,
+            messageId: r.messageId ?? null,
+            matchId: p.matchId,
+            leagueId: match.leagueId,
+            league: p.league,
+            home: match.home,
+            away: match.away,
+            market: p.market,
+            selection: `${p.selection} (${p.market})`,
+            odds: p.odds,
+            stakeUnits: computeQuarterKellyForTracking(p.probability, p.odds),
+            placedAt: new Date(nowTs).toISOString(),
+            placedPhase: "pre",
+            placedMinute: null,
+            placedScore: null,
+            settledAt: null,
+            outcome: null,
+          });
+        }
+      } else {
+        store.stats.failedCount += 1;
+        store.stats.lastError = r.error ?? `HTTP ${r.status}`;
+        failed += 1;
+      }
     }
+    maxPicksIncluded = Math.max(maxPicksIncluded, subSentCount);
   }
 
-  const nowTs = Date.now();
   for (const k of newlySentKeys) store.sentKeys[k] = nowTs;
 
-  // Tier 2: When no strict value pick passed yet, send honest pre-live prognostics for unseen fixtures with real odds
+  // Tier 2: When no strict value pick passed yet, send honest rich pre-live prognostics for unseen fixtures with real odds
   if (sent === 0) {
     const radarAll = buildPreLiveReadings(scanResult.matches);
     const radarFresh = radarAll.filter((r) => !store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")]);
     if (radarFresh.length > 0) {
-      const radarText = formatPreLiveRadarDigest(radarFresh, { appUrl });
-      for (let i = 0; i < targets.length; i++) {
-        const sub = targets[i];
-        if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
-        if (i > 0) await sleep(1100);
-        const r = await sendTelegramMessage(sub.chatId, radarText);
-        if (r.ok) {
-          recordChatSend(store.rateLimits, sub.chatId);
-          store.stats.sentCount += 1;
-          store.stats.lastDigestAt = new Date().toISOString();
-          sent += 1;
-          maxPicksIncluded = Math.max(maxPicksIncluded, radarFresh.length);
-        } else {
-          store.stats.failedCount += 1;
-          store.stats.lastError = r.error ?? `HTTP ${r.status}`;
-          failed += 1;
-        }
-      }
-      if (sent > 0) {
-        for (const r of radarFresh) {
-          store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")] = nowTs;
-        }
-      }
+      const rr = await sendRadarCards(radarFresh);
+      sent += rr.sent;
+      failed += rr.failed;
+      maxPicksIncluded = Math.max(maxPicksIncluded, rr.sent > 0 ? rr.count : 0);
     }
   }
 
@@ -1531,6 +1971,7 @@ export async function runScheduledLiveScan() {
         if (!evaluation.shouldAlert) continue;
         const dedupeKey = computeAlertDedupeKey("live", `${match.id}:value:${side}`, "1X2");
         if (store.sentKeys[dedupeKey]) continue;
+        const liveCtx = await fetchTelegramRichContext(match);
         const alertText = formatLiveEdgeAlert(
           {
             eventId: `${match.id}:${side}`,
@@ -1544,6 +1985,7 @@ export async function runScheduledLiveScan() {
             modelProb,
             oldOdds: oldOdd,
             newOdds: newOdd,
+            context: liveCtx,
           },
           evaluation,
           appUrl
@@ -1560,6 +2002,26 @@ export async function runScheduledLiveScan() {
             store.stats.lastLiveAt = new Date().toISOString();
             sent++;
             liveAlertSent++;
+            store.trackedPicks.push({
+              id: `live:${match.id}:${side}:${sub.chatId}`,
+              chatId: sub.chatId,
+              messageId: r.messageId ?? null,
+              matchId: match.id,
+              leagueId: match.leagueId,
+              league: match.league,
+              home: match.home,
+              away: match.away,
+              market: side === "home" ? "1" : side === "draw" ? "X" : "2",
+              selection: sideLabels[side],
+              odds: newOdd,
+              stakeUnits: computeQuarterKellyForTracking(modelProb, newOdd),
+              placedAt: new Date(now).toISOString(),
+              placedPhase: "in",
+              placedMinute: minute || null,
+              placedScore: score,
+              settledAt: null,
+              outcome: null,
+            });
           } else {
             store.stats.failedCount++;
             store.stats.lastError = r.error ?? "Telegram HTTP " + r.status;
@@ -1574,7 +2036,8 @@ export async function runScheduledLiveScan() {
       const halfKey = minute <= 45 ? "1h" : "2h";
       const readKey = computeAlertDedupeKey("live", `${match.id}:read-${halfKey}`, "reading");
       if (!store.sentKeys[readKey]) {
-        const liveReading = buildLiveReading(match, minute, score, liveOdds);
+        const liveCtx = await fetchTelegramRichContext(match);
+        const liveReading = { ...buildLiveReading(match, minute, score, liveOdds), context: liveCtx };
         const readText = formatLiveReadingAlert(liveReading, appUrl);
         let readSent = 0;
         for (const sub of targets) {
@@ -1600,9 +2063,14 @@ export async function runScheduledLiveScan() {
   }
   const active=new Set(live.map(m=>m.id));
   for (const [id,snapshot] of Object.entries(store.liveSnapshots)) if (!active.has(id) && now-snapshot.updatedAt>86400000) delete store.liveSnapshots[id];
+
+  // Auto-settle any tracked pre-live/live picks (GREEN / RED / VOID reply to original tip message)
+  const settlement = await settleTrackedPicks(store, board.matches);
+  sent += settlement.settled;
+
   await persistStoreAsync(store);
   return {
-    ok:true,scanned:live.length,scoreChanges,oddsMoves,sent,failed,persistenceMode,
+    ok:true,scanned:live.length,scoreChanges,oddsMoves,sent,failed,settled:settlement.settled,persistenceMode,
     apiFootball: {
       keyConfigured: Boolean(apiFootballKey()),
       refresh: liveRefresh.reason,
@@ -1746,20 +2214,42 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
   } else if (parsed.command === "picks") {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
     const scanResult = await loadFootballCandidatesAsync(store);
+    const mById = new Map(scanResult.matches.map((m) => [m.id, m]));
     const valuePicks = filterAlertCandidates(scanResult.candidates, {
       minEv: Math.max(TELEGRAM_MIN_EV, prev.minEv),
       minEdge: TELEGRAM_MIN_EDGE,
       minHistoricalMatches: TELEGRAM_MIN_HISTORY,
-      maxPicks: 5,
+      maxPicks: 3,
     });
+    const outMessages: string[] = [];
     if (valuePicks.length > 0) {
-      reply = formatPreMatchDigest(valuePicks, { appUrl });
+      for (const p of valuePicks) {
+        const m = mById.get(p.matchId);
+        const ctx = m ? await fetchTelegramRichContext(m) : undefined;
+        outMessages.push(formatSinglePickCard({ ...p, book: p.book ?? m?.book ?? ctx?.book ?? null, context: ctx }, { appUrl }));
+      }
     } else {
       const readings = buildPreLiveReadings(scanResult.matches);
-      reply = readings.length > 0
-        ? formatPreLiveRadarDigest(readings, { appUrl })
-        : e("Sem jogos pré-live com odds disponíveis neste momento (ou feed temporariamente limitado). Tenta daqui a alguns minutos.");
+      if (readings.length > 0) {
+        for (const r of readings) {
+          const m = mById.get(r.matchId);
+          const ctx = m ? await fetchTelegramRichContext(m) : undefined;
+          outMessages.push(formatPreLiveReadingCard({ ...r, context: ctx }, { appUrl }));
+        }
+      } else {
+        outMessages.push(
+          e("Sem jogos pré-live com odds disponíveis neste momento (ou feed temporariamente limitado). Tenta daqui a alguns minutos.")
+        );
+      }
     }
+    for (let idx = 0; idx < outMessages.length; idx++) {
+      if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) break;
+      if (idx > 0) await sleep(1100);
+      const sentResp = await sendTelegramMessage(chatIdRaw, outMessages[idx]);
+      if (sentResp.ok) recordChatSend(store.rateLimits, chatIdRaw);
+    }
+    await persistStoreAsync(store);
+    return res.status(200).json({ ok: true, command: parsed.command, sent: outMessages.length });
   } else if (parsed.command === "live") {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
     const board = await fetchFootballBoardByDateDirect(todayUtcYyyymmdd(), await loadWorkspaceHistoricalResults(), {
@@ -1771,14 +2261,23 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     if (liveMatches.length === 0) {
       reply = e("Não há jogos das ligas monitorizadas ao vivo neste momento. Usa /picks para ver os próximos pré-live.");
     } else {
-      const topLive = liveMatches.slice(0, 3).map((m) => {
+      const outLive: string[] = [];
+      for (const m of liveMatches.slice(0, 3)) {
         const score = `${m.homeScore ?? 0}-${m.awayScore ?? 0}`;
         const mm = m.detail.match(/(?:^|\D)(\d{1,3})(?:\s*(?:\+|′|')|(?:st|nd|rd|th)\s*minute)/i);
         const minute = mm ? Math.min(130, Number(mm[1])) : 0;
         const liveOdds = matchApiFootballOdds(m, store.apiFootball.liveOdds)?.odds ?? null;
-        return formatLiveReadingAlert(buildLiveReading(m, minute, score, liveOdds), appUrl);
-      });
-      reply = topLive.join("\n\n");
+        const ctx = await fetchTelegramRichContext(m);
+        outLive.push(formatLiveReadingAlert({ ...buildLiveReading(m, minute, score, liveOdds), context: ctx }, appUrl));
+      }
+      for (let idx = 0; idx < outLive.length; idx++) {
+        if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) break;
+        if (idx > 0) await sleep(1100);
+        const sentResp = await sendTelegramMessage(chatIdRaw, outLive[idx]);
+        if (sentResp.ok) recordChatSend(store.rateLimits, chatIdRaw);
+      }
+      await persistStoreAsync(store);
+      return res.status(200).json({ ok: true, command: parsed.command, sent: outLive.length });
     }
   } else if (parsed.command === "status") {
     const preferenceStatus = e(
@@ -1787,7 +2286,16 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     const scanStatus = store.lastScan
       ? e(`Último scanner: ${store.lastScan.matchesScanned} jogos · ${store.lastScan.preMatchCount} pré-jogos · ${store.lastScan.missingOdds} sem odds · ${store.lastScan.historicalResults} resultados históricos · ${store.lastScan.rawCandidates} candidatos · ${store.lastScan.qualityEligible} elegíveis · ${store.lastScan.result}`)
       : e("Ainda não existe uma execução registada do scanner.");
-    reply = preferenceStatus + "\n" + scanStatus + "\n" + e("Pede /picks (pré-live) ou /live (ao vivo).");
+    const pendingCount = store.trackedPicks.filter((p) => !p.settledAt).length;
+    const settledCount = store.trackedPicks.filter((p) => p.settledAt).length;
+    reply =
+      preferenceStatus +
+      "\n" +
+      scanStatus +
+      "\n" +
+      e(`Acompanhamento GREEN/RED: ${pendingCount} em aberto · ${settledCount} liquidados.`) +
+      "\n" +
+      e("Pede /picks (pré-live) ou /live (ao vivo).");
   } else {
     reply = e("Comandos: /picks (pré-live agora), /live (ao vivo agora), /status (estado), /ev <n> (EV mín. %), /start (ativar), /stop (silenciar).");
   }

@@ -1,9 +1,67 @@
 /**
  * Motor puro de alertas Telegram da Marb0r0Bets (pré-jogo e ao vivo).
  * Zero dependências externas, compatível com Node 22 strip-types e Vercel Serverless.
- * Reutiliza os quality gates (edge >= 3 pp, EV >= 2%, amostra >= 30 jogos),
+ * Formata cartões ricos com bloco expansível (MarkdownV2 `**>...||`, Bot API 7.4+),
  * deduplicação determinística e rate limit por chat_id (respeitando ~1 msg/s do Telegram).
  */
+
+export type TelegramFormResult = "W" | "D" | "L";
+
+export type TelegramTeamSnapshot = {
+  name: string;
+  rank: number | null;
+  points: number | null;
+  played: number | null;
+  goalsFor: number | null;
+  goalsAgainst: number | null;
+  /** Últimos 5 resultados ordenados do mais antigo para o mais recente (o mais recente à direita). */
+  form: TelegramFormResult[];
+  goalsForPerGame?: number | null;
+  goalsAgainstPerGame?: number | null;
+  shotsOnTargetFor?: number | null;
+  shotsOnTargetAgainst?: number | null;
+  venueLabel?: "em casa" | "fora" | "época";
+};
+
+export type TelegramH2HMatch = {
+  dateLabel: string;
+  home: string;
+  score: string;
+  away: string;
+};
+
+export type TelegramMatchProbs = {
+  homePct: number;
+  drawPct: number;
+  awayPct: number;
+  over15Pct: number;
+  over25Pct: number;
+  over35Pct: number;
+  bttsPct: number;
+  homeXg: number;
+  awayXg: number;
+  leagueAvgGoals?: number | null;
+  modalScore?: string | null;
+  modalScorePct?: number | null;
+};
+
+export type TelegramLiveStatRow = {
+  label: string;
+  home: string;
+  away: string;
+};
+
+export type TelegramRichContext = {
+  homeTeam?: TelegramTeamSnapshot | null;
+  awayTeam?: TelegramTeamSnapshot | null;
+  h2h?: TelegramH2HMatch[];
+  probs?: TelegramMatchProbs | null;
+  book?: string | null;
+  thesis?: string | null;
+  liveStats?: TelegramLiveStatRow[];
+  minFairOdds?: number | null;
+  stakeUnits?: number | null;
+};
 
 export type TelegramAlertCandidate = {
   pickId: string;
@@ -21,6 +79,8 @@ export type TelegramAlertCandidate = {
   grade: "A+" | "A" | "B" | "C";
   degraded?: boolean;
   alternativeLine?: string | null;
+  book?: string | null;
+  context?: TelegramRichContext;
 };
 
 export type TelegramSubscriberPrefs = {
@@ -56,6 +116,7 @@ export type TelegramLiveEventInput = {
   newOdds: number;
   minEdge?: number;
   minEv?: number;
+  context?: TelegramRichContext;
 };
 
 export type LiveMovementEvaluation = {
@@ -83,6 +144,7 @@ export type TelegramPreLiveReading = {
   bttsPct: number;
   book: string | null;
   historicalMatches: number;
+  context?: TelegramRichContext;
 };
 
 export type TelegramLiveReading = {
@@ -98,7 +160,11 @@ export type TelegramLiveReading = {
   bttsPct: number;
   liveOdds: { home: number; draw: number; away: number } | null;
   historicalMatches: number;
+  context?: TelegramRichContext;
 };
+
+const MAX_TELEGRAM_MSG_CHARS = 3950;
+const DIVIDER = "───────────────";
 
 /** Escapa todos os caracteres reservados do modo MarkdownV2 oficial do Telegram. */
 export function escapeTelegramMarkdownV2(input: string): string {
@@ -134,6 +200,271 @@ function hasKey(
   if (!sentKeys) return false;
   if (sentKeys instanceof Set) return sentKeys.has(key);
   return typeof sentKeys[key] === "number" && Number.isFinite(sentKeys[key]);
+}
+
+/** Converte lista de resultados W/D/L em círculos coloridos (🟢🟡🔴). */
+export function formatFormDots(form: TelegramFormResult[]): string {
+  if (!Array.isArray(form) || form.length === 0) return "";
+  return form
+    .slice(-5)
+    .map((res) => (res === "W" ? "🟢" : res === "D" ? "🟡" : "🔴"))
+    .join("");
+}
+
+/** Barra visual de 5 blocos proporcional ao EV (ex.: +6.3% → ■■□□□). */
+export function formatValueBar(expectedValue: number): string {
+  const evPct = expectedValue * 100;
+  let filled = 1;
+  if (evPct >= 14) filled = 5;
+  else if (evPct >= 10) filled = 4;
+  else if (evPct >= 7) filled = 3;
+  else if (evPct >= 4) filled = 2;
+  else if (evPct < 1.5) filled = 0;
+  return "■".repeat(filled) + "□".repeat(5 - filled);
+}
+
+/**
+ * Formata um bloco expansível nativo do Telegram (Bot API 7.4+ MarkdownV2).
+ * Cada linha já deve vir com a formatação MarkdownV2 pretendida.
+ */
+export function formatExpandableQuote(lines: string[]): string {
+  if (!lines.length) return "";
+  const cleaned = [...lines];
+  while (cleaned.length > 0 && cleaned[0] === "") cleaned.shift();
+  while (cleaned.length > 0 && cleaned[cleaned.length - 1] === "") cleaned.pop();
+  if (!cleaned.length) return "";
+  return cleaned
+    .map((line, idx) => {
+      const prefix = idx === 0 ? "**>" : ">";
+      const suffix = idx === cleaned.length - 1 ? "||" : "";
+      return `${prefix}${line}${suffix}`;
+    })
+    .join("\n");
+}
+
+/** Formata data/hora em português europeu e fuso horário de Lisboa (ex.: "Seg 21/12 às 20:15"). */
+export function formatKickoffLisbon(iso: string): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "—";
+  try {
+    const weekday = d
+      .toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", weekday: "short" })
+      .replace(/\./g, "");
+    const wk = weekday.charAt(0).toUpperCase() + weekday.slice(1);
+    const dayMonth = d.toLocaleDateString("pt-PT", {
+      timeZone: "Europe/Lisbon",
+      day: "2-digit",
+      month: "2-digit",
+    });
+    const time = d.toLocaleTimeString("pt-PT", {
+      timeZone: "Europe/Lisbon",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    return `${wk} ${dayMonth} às ${time}`;
+  } catch {
+    return iso.slice(0, 16).replace("T", " ");
+  }
+}
+
+function buildAnalysisLines(context: TelegramRichContext | undefined): string[] {
+  if (!context) return [];
+  const e = escapeTelegramMarkdownV2;
+  const sections: string[][] = [];
+
+  // 1. Classificação e forma
+  const teamLines: string[] = [];
+  for (const t of [context.homeTeam, context.awayTeam]) {
+    if (!t) continue;
+    const parts: string[] = [];
+    if (typeof t.rank === "number" && t.rank > 0) parts.push(`*${e(`${t.rank}.º`)}*`);
+    if (typeof t.points === "number") parts.push(`*${e(`${t.points} pts`)}*`);
+    if (typeof t.goalsFor === "number" && typeof t.goalsAgainst === "number") {
+      parts.push(e(`${t.goalsFor}-${t.goalsAgainst}`));
+    }
+    const dots = formatFormDots(t.form);
+    if (dots) parts.push(dots);
+    if (parts.length > 0) {
+      teamLines.push(`${e(t.name)}: ${parts.join(" · ")}`);
+    }
+  }
+  if (teamLines.length > 0) {
+    sections.push([
+      `📋 *${e("Classificação e forma")}* _${e("(últimos 5, o mais recente à direita)")}_`,
+      ...teamLines,
+    ]);
+  }
+
+  // 2. Estatísticas ao vivo (quando em jogo)
+  if (Array.isArray(context.liveStats) && context.liveStats.length > 0) {
+    sections.push([
+      `⚡ *${e("Estatísticas ao vivo")}*`,
+      ...context.liveStats.slice(0, 6).map(
+        (row) => `${e(row.label)}: *${e(row.home)}* ${e("—")} *${e(row.away)}*`
+      ),
+    ]);
+  }
+
+  // 3. Esta época, por jogo
+  const seasonLines: string[] = [];
+  for (const t of [context.homeTeam, context.awayTeam]) {
+    if (!t) continue;
+    const hasGoals =
+      typeof t.goalsForPerGame === "number" && typeof t.goalsAgainstPerGame === "number";
+    const hasSot =
+      typeof t.shotsOnTargetFor === "number" && typeof t.shotsOnTargetAgainst === "number";
+    if (!hasGoals && !hasSot) continue;
+    const venue = t.venueLabel ? ` ${t.venueLabel}` : "";
+    const gamesTag = typeof t.played === "number" && t.played > 0 ? ` (${t.played} j)` : "";
+    const metrics: string[] = [];
+    if (hasGoals) {
+      metrics.push(
+        `golos ${t.goalsForPerGame!.toFixed(1)} marcados / ${t.goalsAgainstPerGame!.toFixed(1)} sofridos`
+      );
+    }
+    if (hasSot) {
+      metrics.push(
+        `remates à baliza ${t.shotsOnTargetFor!.toFixed(1)} feitos / ${t.shotsOnTargetAgainst!.toFixed(1)} sofridos`
+      );
+    }
+    seasonLines.push(e(`${t.name}${venue}${gamesTag}: ${metrics.join(" · ")}`));
+  }
+  if (seasonLines.length > 0) {
+    sections.push([`📈 *${e("Esta época, por jogo")}*`, ...seasonLines]);
+  }
+
+  // 4. Confronto direto (últimos jogos)
+  if (Array.isArray(context.h2h) && context.h2h.length > 0) {
+    sections.push([
+      `🔄 *${e("Confronto direto")}* _${e("(últimos jogos)")}_`,
+      ...context.h2h.slice(0, 4).map(
+        (g) => `${e(g.dateLabel)} ${e(g.home)} *${e(g.score)}* ${e(g.away)}`
+      ),
+    ]);
+  }
+
+  // 5. Probabilidades do modelo
+  if (context.probs) {
+    const p = context.probs;
+    const probLines = [
+      `🎯 *${e("Probabilidades do modelo")}*`,
+      `1 *${e(`${Math.round(p.homePct)}%`)}* · X *${e(`${Math.round(p.drawPct)}%`)}* · 2 *${e(`${Math.round(p.awayPct)}%`)}*`,
+      `${e("Mais de")} 1\\.5 *${e(`${Math.round(p.over15Pct)}%`)}* · 2\\.5 *${e(`${Math.round(p.over25Pct)}%`)}* · 3\\.5 *${e(`${Math.round(p.over35Pct)}%`)}*`,
+      `${e("Ambas marcam")} *${e(`${Math.round(p.bttsPct)}%`)}*`,
+    ];
+    const xgLine = `${e("Golos esperados")} *${e(p.homeXg.toFixed(2))} — ${e(p.awayXg.toFixed(2))}*`;
+    const modalPart =
+      p.modalScore && typeof p.modalScorePct === "number"
+        ? ` · ${e("resultado mais provável")} *${e(p.modalScore)}* \\(${e(`${Math.round(p.modalScorePct)}%`)}\\)`
+        : "";
+    probLines.push(`${xgLine}${modalPart}`);
+    sections.push(probLines);
+  }
+
+  const flat: string[] = [];
+  sections.forEach((sec, idx) => {
+    if (idx > 0) flat.push("");
+    flat.push(...sec);
+  });
+  return flat;
+}
+
+function buildDynamicThesisPt(params: {
+  isValue: boolean;
+  odds: number;
+  modelProbPct: number;
+  impliedProbPct: number;
+  evPct?: number;
+  context?: TelegramRichContext;
+}): string {
+  if (params.context?.thesis) return params.context.thesis;
+  const sentences: string[] = [];
+  const p = params.context?.probs;
+  if (p) {
+    const totalXg = p.homeXg + p.awayXg;
+    if (typeof p.leagueAvgGoals === "number" && p.leagueAvgGoals > 0) {
+      const cmp =
+        totalXg < p.leagueAvgGoals - 0.15
+          ? `abaixo da média da liga (${p.leagueAvgGoals.toFixed(1)})`
+          : totalXg > p.leagueAvgGoals + 0.15
+            ? `acima da média da liga (${p.leagueAvgGoals.toFixed(1)})`
+            : `em linha com a média da liga (${p.leagueAvgGoals.toFixed(1)})`;
+      sentences.push(`Esperam-se ${totalXg.toFixed(1)} golos, ${cmp}.`);
+    } else {
+      sentences.push(`Projeção total do modelo: ${totalXg.toFixed(1)} golos esperados.`);
+    }
+  }
+  const h = params.context?.homeTeam;
+  const a = params.context?.awayTeam;
+  if (
+    h &&
+    a &&
+    typeof h.shotsOnTargetAgainst === "number" &&
+    typeof a.shotsOnTargetFor === "number"
+  ) {
+    sentences.push(
+      `O ${h.name} sofre ${h.shotsOnTargetAgainst.toFixed(1)} remates à baliza por jogo e o ${a.name} cria ${a.shotsOnTargetFor.toFixed(1)}.`
+    );
+  } else if (
+    h &&
+    a &&
+    typeof h.goalsForPerGame === "number" &&
+    typeof a.goalsForPerGame === "number"
+  ) {
+    sentences.push(
+      `${h.name} marca ${h.goalsForPerGame.toFixed(1)}/j (sofre ${(h.goalsAgainstPerGame ?? 0).toFixed(1)}) e ${a.name} marca ${a.goalsForPerGame.toFixed(1)}/j (sofre ${(a.goalsAgainstPerGame ?? 0).toFixed(1)}).`
+    );
+  }
+  if (params.isValue && typeof params.evPct === "number") {
+    sentences.push(
+      `O modelo dá ${Math.round(params.modelProbPct)}% a esta aposta e a odd ${params.odds.toFixed(2)} implica só ${Math.round(params.impliedProbPct)}%, daí o valor de +${params.evPct.toFixed(1)}%.`
+    );
+  } else {
+    sentences.push(
+      `A odd ${params.odds.toFixed(2)} implica ${Math.round(params.impliedProbPct)}% sem margem; leitura informativa para acompanhar antes do pontapé de saída.`
+    );
+  }
+  return sentences.join(" ");
+}
+
+function clampTelegramLength(text: string): string {
+  if (text.length <= MAX_TELEGRAM_MSG_CHARS) return text;
+  const cut = text.slice(0, MAX_TELEGRAM_MSG_CHARS - 12);
+  // Ensure expandable quote stays closed if truncated inside one
+  const hasOpenQuote = cut.includes("**>") && !cut.trimEnd().endsWith("||");
+  return hasOpenQuote ? `${cut.replace(/[\s>\\]+$/, "")}\\.\\.\\.||` : `${cut.replace(/\\$/, "")}`;
+}
+
+function computeQuarterKellyUnits(probability: number, odds: number): number | null {
+  if (!Number.isFinite(probability) || !Number.isFinite(odds) || odds <= 1) return null;
+  const b = odds - 1;
+  const q = 1 - probability;
+  const fullKelly = (b * probability - q) / b;
+  if (fullKelly <= 0) return null;
+  // ¼-Kelly scaled to 100u bankroll, capped responsibly at 3.0u
+  const units = Math.min(3, Math.max(0.25, fullKelly * 0.25 * 100));
+  return Number(units.toFixed(2));
+}
+
+function formatSelectionHeading(selection: string, market: string): string {
+  const cleanSel = String(selection ?? "").trim();
+  const cleanMkt = String(market ?? "").trim();
+  const selLower = cleanSel.toLowerCase();
+  const mktLower = cleanMkt.toLowerCase();
+  if (!cleanMkt || selLower.includes(mktLower)) {
+    return cleanSel.toUpperCase();
+  }
+  if (
+    (/^(over|under)\s+\d/i.test(cleanMkt) && /(mais de|menos de)\s+\d/i.test(cleanSel)) ||
+    (/^btts/i.test(cleanMkt) && /ambas/i.test(cleanSel))
+  ) {
+    return cleanSel.toUpperCase();
+  }
+  if (cleanMkt === "1" || cleanMkt === "X" || cleanMkt === "2") {
+    return `${cleanSel.toUpperCase()} (${cleanMkt})`;
+  }
+  return `${cleanSel.toUpperCase()} · ${cleanMkt.toUpperCase()}`;
 }
 
 /**
@@ -237,11 +568,165 @@ function numBadge(index: number): string {
   return badges[index] ?? `${index + 1}.`;
 }
 
+/**
+ * Formata um cartão individual premium de pick de VALOR pré-jogo
+ * com bloco expansível nativo `🔎 Análise completa (toca para abrir)`.
+ */
+export function formatSinglePickCard(
+  pick: TelegramAlertCandidate,
+  options: { appUrl?: string | null } = {}
+): string {
+  const e = escapeTelegramMarkdownV2;
+  const impliedPct = (1 / pick.odds) * 100;
+  const modelPct = pick.probability * 100;
+  const evPct = pick.expectedValue * 100;
+  const minOdd =
+    typeof pick.context?.minFairOdds === "number" && pick.context.minFairOdds > 1
+      ? pick.context.minFairOdds
+      : Math.ceil((1.015 / Math.max(0.01, pick.probability)) * 100) / 100;
+  const stakeUnits =
+    typeof pick.context?.stakeUnits === "number" && pick.context.stakeUnits > 0
+      ? pick.context.stakeUnits
+      : computeQuarterKellyUnits(pick.probability, pick.odds);
+  const book = pick.book ?? pick.context?.book ?? "Mercado";
+  const kickoffLabel = formatKickoffLisbon(pick.kickoff);
+
+  const lines: string[] = [
+    `⚽ *${e(pick.match)}*`,
+    `🏆 ${e(pick.league)} · 🕐 ${e(kickoffLabel)}`,
+    e(DIVIDER),
+    "",
+    `🎯 *${e(formatSelectionHeading(pick.selection, pick.market))}*`,
+    `💰 Odd *${e(pick.odds.toFixed(2))}*`,
+    `🏦 Casa: *${e(book)}*`,
+    `🛑 ${e("Na tua casa de apostas, só aposta se a odd for")} *≥ ${e(minOdd.toFixed(2))}*`,
+  ];
+
+  if (stakeUnits !== null) {
+    lines.push(`💵 Stake: *${e(stakeUnits.toFixed(2).replace(".", ","))} u* _${e("(¼-Kelly)")}_`);
+  }
+
+  lines.push(
+    `📊 Valor *${e(`+${evPct.toFixed(1)}%`)}* ${formatValueBar(pick.expectedValue)}`,
+    `   ${e(`modelo ${Math.round(modelPct)}% vs casa de apostas ${Math.round(impliedPct)}%`)}`
+  );
+
+  if (pick.alternativeLine) {
+    lines.push(`🛡 ${e(`Proteção alternativa: ${pick.alternativeLine}`)}`);
+  }
+
+  const thesis = buildDynamicThesisPt({
+    isValue: true,
+    odds: pick.odds,
+    modelProbPct: modelPct,
+    impliedProbPct: impliedPct,
+    evPct,
+    context: pick.context,
+  });
+  lines.push("", `💡 ${e(thesis)}`);
+
+  const analysisLines = buildAnalysisLines(pick.context);
+  if (analysisLines.length > 0) {
+    lines.push(
+      "",
+      `🔎 *${e("Análise completa")}* _${e("(toca para abrir)")}_`,
+      formatExpandableQuote(analysisLines)
+    );
+  }
+
+  const safeUrl = isValidPublicHttpUrl(options.appUrl);
+  const footerParts = [`MARB0R0BETS · Confiança ${gradeLabelPt(pick.grade)}`];
+  if (safeUrl) footerParts.push(safeUrl);
+  lines.push("", `_${e(footerParts.join(" · "))}_ · _${e("Silenciar: /stop")}_`);
+
+  return clampTelegramLength(lines.join("\n"));
+}
+
+/**
+ * Formata um cartão individual de prognóstico pré-live (Tier 2 — leitura de mercado + modelo).
+ * Mantém a mesma qualidade visual, mas rotulado de forma 100% honesta (sem fingir EV/stake).
+ */
+export function formatPreLiveReadingCard(
+  reading: TelegramPreLiveReading,
+  options: { appUrl?: string | null } = {}
+): string {
+  const e = escapeTelegramMarkdownV2;
+  const book = reading.book ?? reading.context?.book ?? "Mercado";
+  const kickoffLabel = formatKickoffLisbon(reading.kickoff);
+  const fairOddRef = reading.fairProbPct > 1 ? 100 / reading.fairProbPct : reading.odd;
+
+  const lines: string[] = [
+    `⚽ *${e(reading.match)}*`,
+    `🏆 ${e(reading.league)} · 🕐 ${e(kickoffLabel)}`,
+    e(DIVIDER),
+    "",
+    `🎯 *${e(reading.pickLabel.toUpperCase())}*`,
+    `💰 Odd *${e(reading.odd.toFixed(2))}*`,
+    `🏦 Casa: *${e(book)}*`,
+    `⚖️ ${e("Odd justa de referência (sem margem):")} *${e(fairOddRef.toFixed(2))}*`,
+    `📊 ${e("PROGNÓSTICO PRÉ-LIVE")} _${e("(leitura de mercado + modelo)")}_`,
+    `   ${e(`mercado justo ${Math.round(reading.fairProbPct)}% · modelo ${Math.round(reading.modelProbPct)}%`)}`,
+  ];
+
+  if (reading.safeLine) {
+    lines.push(`🛡 ${e(`Proteção sugerida: ${reading.safeLine}`)}`);
+  }
+
+  const thesis = buildDynamicThesisPt({
+    isValue: false,
+    odds: reading.odd,
+    modelProbPct: reading.modelProbPct,
+    impliedProbPct: reading.fairProbPct,
+    context: reading.context ?? {
+      probs: {
+        homePct: 0,
+        drawPct: 0,
+        awayPct: 0,
+        over15Pct: 0,
+        over25Pct: reading.over25Pct,
+        over35Pct: 0,
+        bttsPct: reading.bttsPct,
+        homeXg: reading.xgHome,
+        awayXg: reading.xgAway,
+      },
+    },
+  });
+  lines.push("", `💡 ${e(thesis)}`);
+
+  const analysisLines = buildAnalysisLines(reading.context);
+  if (analysisLines.length > 0) {
+    lines.push(
+      "",
+      `🔎 *${e("Análise completa")}* _${e("(toca para abrir)")}_`,
+      formatExpandableQuote(analysisLines)
+    );
+  } else {
+    lines.push(
+      "",
+      `🔎 *${e("Resumo do modelo")}*`,
+      `${e("Golos esperados")} *${e(reading.xgHome.toFixed(2))} — ${e(reading.xgAway.toFixed(2))}* · ${e("Over 2.5")} *${e(`${Math.round(reading.over25Pct)}%`)}* · ${e("Ambas marcam")} *${e(`${Math.round(reading.bttsPct)}%`)}*`
+    );
+  }
+
+  const safeUrl = isValidPublicHttpUrl(options.appUrl);
+  const footer = [
+    `MARB0R0BETS · Amostra: ${reading.historicalMatches} jogos`,
+    "Sem edge estatístico confirmado (sem stake sugerido)",
+  ];
+  if (safeUrl) footer.push(safeUrl);
+  lines.push("", `_${e(footer.join(" · "))}_ · _${e("Pede /picks ou /live")}_`);
+
+  return clampTelegramLength(lines.join("\n"));
+}
+
 /** Formata o digest pré-jogo em MarkdownV2 seguro para o Telegram. */
 export function formatPreMatchDigest(
   picks: TelegramAlertCandidate[],
   options: { nowIso?: string; appUrl?: string | null } = {}
 ): string {
+  if (picks.length === 1) {
+    return formatSinglePickCard(picks[0], { appUrl: options.appUrl });
+  }
   const e = escapeTelegramMarkdownV2;
   const dateLabel = options.nowIso
     ? new Date(options.nowIso).toLocaleString("pt-PT", {
@@ -264,16 +749,21 @@ export function formatPreMatchDigest(
   const lines: string[] = [
     `*${e("MARB0R0BETS · PRÉ-JOGO")}*`,
     `_${e(dateLabel)}_`,
+    e(DIVIDER),
     "",
   ];
 
   picks.forEach((p, idx) => {
     const evStr = `${p.expectedValue >= 0 ? "+" : ""}${(p.expectedValue * 100).toFixed(1)}%`;
     const edgeStr = `${p.edge >= 0 ? "+" : ""}${(p.edge * 100).toFixed(1)}pp`;
-    lines.push(`${numBadge(idx)} ${e(`[${p.league}] ${p.match}`)}`);
-    lines.push(`   Mercado: *${e(`${p.selection} (${p.market})`)}*`);
-    lines.push(`   Odd: *${e(p.odds.toFixed(2))}* · EV: ${e(evStr)} · Edge: ${e(edgeStr)}`);
-    lines.push(`   Confiança: ${e(gradeLabelPt(p.grade))}${p.alternativeLine ? ` · Alt: ${e(p.alternativeLine)}` : ""}`);
+    lines.push(`${numBadge(idx)} *${e(p.match)}* · ${e(p.league)}`);
+    lines.push(`   🎯 *${e(formatSelectionHeading(p.selection, p.market))}*`);
+    lines.push(
+      `   💰 Odd *${e(p.odds.toFixed(2))}* · 📊 Valor *${e(evStr)}* ${formatValueBar(p.expectedValue)} · Edge ${e(edgeStr)}`
+    );
+    lines.push(
+      `   ${e(`Confiança: ${gradeLabelPt(p.grade)}`)}${p.alternativeLine ? ` · ${e(`Alt: ${p.alternativeLine}`)}` : ""}`
+    );
     lines.push("");
   });
 
@@ -289,10 +779,10 @@ export function formatPreMatchDigest(
     lines.push(`Abrir app: ${e(safeUrl)}`);
   }
   lines.push(`_${e("Verificar odd antes de apostar. Gestão disciplinada ¼-Kelly. Para silenciar: /stop")}_`);
-  return lines.join("\n");
+  return clampTelegramLength(lines.join("\n"));
 }
 
-/** Formata um alerta ao vivo em MarkdownV2 seguro para o Telegram. */
+/** Formata um alerta de valor ao vivo em MarkdownV2 seguro para o Telegram. */
 export function formatLiveEdgeAlert(
   event: TelegramLiveEventInput,
   evalResult: LiveMovementEvaluation,
@@ -300,28 +790,51 @@ export function formatLiveEdgeAlert(
 ): string {
   const e = escapeTelegramMarkdownV2;
   const moveWord = event.newOdds >= event.oldOdds ? "subiu" : "desceu";
+  const minOdd = Math.ceil((1.015 / Math.max(0.01, event.modelProb)) * 100) / 100;
+  const stakeUnits = computeQuarterKellyUnits(event.modelProb, event.newOdds);
   const lines = [
-    `*${e(`AO VIVO · ${event.minute}'`)}*`,
+    `🔴 *${e(`AO VIVO · ${event.minute}'`)}* — *${e(event.score)}*`,
+    `⚽ *${e(event.match)}*`,
+    `🏆 ${e(event.league)}`,
+    e(DIVIDER),
     "",
-    `${e(`[${event.league}] ${event.match}`)} — *${e(event.score)}*`,
-    `Mercado: *${e(`${event.selection} (${event.market})`)}* · Odd *${e(event.newOdds.toFixed(2))}*`,
-    `EV: *${e(`+${(evalResult.newEv * 100).toFixed(1)}%`)}* \\(era ${e(`${evalResult.oldEv >= 0 ? "+" : ""}${(evalResult.oldEv * 100).toFixed(1)}%`)}\\)`,
-    `Edge: *${e(`+${(evalResult.edge * 100).toFixed(1)}pp`)}* · odd ${e(`${moveWord} ${event.oldOdds.toFixed(2)} → ${event.newOdds.toFixed(2)}`)}`,
-    "",
-    `_${e("Janela curta — confirmar estado do jogo e odd atual antes de apostar.")}_`,
+    `🎯 *${e(formatSelectionHeading(event.selection, event.market))}*`,
+    `💰 Odd *${e(event.newOdds.toFixed(2))}* _${e(`(${moveWord} ${event.oldOdds.toFixed(2)} → ${event.newOdds.toFixed(2)})`)}_`,
+    `🛑 ${e("Só aposta se a odd estiver")} *≥ ${e(minOdd.toFixed(2))}*`,
   ];
+  if (stakeUnits !== null) {
+    lines.push(`💵 Stake: *${e(stakeUnits.toFixed(2).replace(".", ","))} u* _${e("(¼-Kelly)")}_`);
+  }
+  lines.push(
+    `📊 Valor *${e(`+${(evalResult.newEv * 100).toFixed(1)}%`)}* ${formatValueBar(evalResult.newEv)}`,
+    `   ${e(`modelo ${Math.round(event.modelProb * 100)}% vs casa de apostas ${Math.round(100 / event.newOdds)}% (edge +${(evalResult.edge * 100).toFixed(1)} pp)`)}`
+  );
+
+  const analysisLines = buildAnalysisLines(event.context);
+  if (analysisLines.length > 0) {
+    lines.push(
+      "",
+      `🔎 *${e("Análise completa")}* _${e("(toca para abrir)")}_`,
+      formatExpandableQuote(analysisLines)
+    );
+  }
+
+  lines.push("", `_${e("Janela curta — confirmar estado do jogo e odd atual antes de apostar.")}_`);
   const safeUrl = isValidPublicHttpUrl(appUrl);
   if (safeUrl) {
-    lines.push(`Abrir app: ${e(safeUrl)}`);
+    lines.push(`_${e(`MARB0R0BETS · ${safeUrl}`)}_`);
   }
-  return lines.join("\n");
+  return clampTelegramLength(lines.join("\n"));
 }
 
-/** Formata prognósticos pré-live baseados em odds reais de mercado + modelo (claramente rotulados). */
+/** Formata prognósticos pré-live (lista compacta usada quando enviado em lote). */
 export function formatPreLiveRadarDigest(
   readings: TelegramPreLiveReading[],
   options: { nowIso?: string; appUrl?: string | null } = {}
 ): string {
+  if (readings.length === 1) {
+    return formatPreLiveReadingCard(readings[0], { appUrl: options.appUrl });
+  }
   const e = escapeTelegramMarkdownV2;
   const dateLabel = options.nowIso
     ? new Date(options.nowIso).toLocaleString("pt-PT", {
@@ -342,26 +855,24 @@ export function formatPreLiveRadarDigest(
   const lines: string[] = [
     `*${e("MARB0R0BETS · PROGNÓSTICOS PRÉ-LIVE")}*`,
     `_${e(dateLabel)} · ${e("leitura de mercado + modelo")}_`,
+    e(DIVIDER),
     "",
   ];
 
   readings.forEach((r, idx) => {
-    const kickoffLabel = r.kickoff
-      ? new Date(r.kickoff).toLocaleString("pt-PT", {
-          timeZone: "Europe/Lisbon",
-          day: "2-digit",
-          month: "2-digit",
-          hour: "2-digit",
-          minute: "2-digit",
-        })
-      : "—";
+    const kickoffLabel = formatKickoffLisbon(r.kickoff);
     const totalXg = r.xgHome + r.xgAway;
-    lines.push(`${numBadge(idx)} ${e(`[${r.league}] ${r.match}`)} · ${e(kickoffLabel)}`);
-    lines.push(`   Tendência: *${e(r.pickLabel)}* @ *${e(r.odd.toFixed(2))}* \\(mercado justo ${e(r.fairProbPct.toFixed(0))}%\\)`);
-    if (r.safeLine) lines.push(`   Proteção: ${e(r.safeLine)}`);
-    lines.push(`   Golos: xG ${e(totalXg.toFixed(2))} · Over 2\\.5 ${e(r.over25Pct.toFixed(0))}% · BTTS ${e(r.bttsPct.toFixed(0))}%`);
+    lines.push(`${numBadge(idx)} *${e(r.match)}*`);
+    lines.push(`   🏆 ${e(r.league)} · 🕐 ${e(kickoffLabel)}`);
     lines.push(
-      `   _${e(`Fonte: ${r.book ?? "Mercado"} · Amostra histórica: ${r.historicalMatches} jogos`)}_`
+      `   🎯 *${e(r.pickLabel)}* @ *${e(r.odd.toFixed(2))}* \\(${e(`mercado justo ${Math.round(r.fairProbPct)}%`)}\\)`
+    );
+    if (r.safeLine) lines.push(`   🛡 ${e(r.safeLine)}`);
+    lines.push(
+      `   📈 ${e(`xG ${totalXg.toFixed(2)} · Over 2.5 ${Math.round(r.over25Pct)}% · BTTS ${Math.round(r.bttsPct)}%`)}`
+    );
+    lines.push(
+      `   _${e(`Casa: ${r.book ?? "Mercado"} · Amostra: ${r.historicalMatches} jogos`)}_`
     );
     lines.push("");
   });
@@ -371,28 +882,43 @@ export function formatPreLiveRadarDigest(
   lines.push(
     `_${e("Leitura informativa de pré-live (ainda sem edge estatístico confirmado). Pede /picks ou /live a qualquer momento.")}_`
   );
-  return lines.join("\n");
+  return clampTelegramLength(lines.join("\n"));
 }
 
-/** Formata leitura/prognóstico ao vivo com marcador, minuto, tendência e odds live quando disponíveis. */
+/** Formata leitura/prognóstico ao vivo com marcador, minuto, tendência e bloco expansível. */
 export function formatLiveReadingAlert(
   reading: TelegramLiveReading,
   appUrl?: string | null
 ): string {
   const e = escapeTelegramMarkdownV2;
   const lines = [
-    `*${e(`AO VIVO · PROGNÓSTICO ${reading.minute > 0 ? `${reading.minute}'` : ""}`.trim())}*`,
-    `${e(`[${reading.league}] ${reading.match}`)} — *${e(reading.score)}*`,
-    `Leitura: *${e(reading.trendLabel)}* \\(${e(reading.confidenceLabel)}\\)`,
-    `Tendência de golos: Over 2\\.5 ${e(reading.over25Pct.toFixed(0))}% · BTTS ${e(reading.bttsPct.toFixed(0))}%`,
+    `🔴 *${e(`AO VIVO${reading.minute > 0 ? ` · ${reading.minute}'` : ""}`)}* — *${e(reading.score)}*`,
+    `⚽ *${e(reading.match)}*`,
+    `🏆 ${e(reading.league)}`,
+    e(DIVIDER),
+    "",
+    `🎯 *${e(reading.trendLabel)}*`,
+    `📊 ${e(`Base: ${reading.confidenceLabel}`)}`,
+    `📈 ${e("Tendência de golos:")} Over 2\\.5 *${e(`${Math.round(reading.over25Pct)}%`)}* · ${e("Ambas marcam")} *${e(`${Math.round(reading.bttsPct)}%`)}*`,
     reading.liveOdds
-      ? `Odds live: 1 *${e(reading.liveOdds.home.toFixed(2))}* · X *${e(reading.liveOdds.draw.toFixed(2))}* · 2 *${e(reading.liveOdds.away.toFixed(2))}*`
-      : `Odds live: _${e("indisponíveis neste feed (análise baseada no estado do jogo)")}_`,
-    `_${e(`Base histórica: ${reading.historicalMatches} jogos · Confirmar estado e odd antes de apostar.`)}_`,
+      ? `💰 Odds live: 1 *${e(reading.liveOdds.home.toFixed(2))}* · X *${e(reading.liveOdds.draw.toFixed(2))}* · 2 *${e(reading.liveOdds.away.toFixed(2))}*`
+      : `💰 Odds live: _${e("indisponíveis neste feed")}_`,
   ];
+
+  const analysisLines = buildAnalysisLines(reading.context);
+  if (analysisLines.length > 0) {
+    lines.push(
+      "",
+      `🔎 *${e("Análise completa")}* _${e("(toca para abrir)")}_`,
+      formatExpandableQuote(analysisLines)
+    );
+  }
+
+  const footer = [`MARB0R0BETS · Amostra: ${reading.historicalMatches} jogos`, "Confirmar estado e odd antes de apostar."];
   const safeUrl = isValidPublicHttpUrl(appUrl);
-  if (safeUrl) lines.push(`Abrir app: ${e(safeUrl)}`);
-  return lines.join("\n");
+  if (safeUrl) footer.push(safeUrl);
+  lines.push("", `_${e(footer.join(" · "))}_`);
+  return clampTelegramLength(lines.join("\n"));
 }
 
 /**
@@ -456,3 +982,135 @@ export function parseBotCommand(text: string): {
   }
   return { command: null };
 }
+
+export type TelegramPickOutcome = "GREEN" | "RED" | "VOID";
+
+export type TelegramTrackedPick = {
+  id: string;
+  chatId: string;
+  messageId: number | null;
+  matchId: string;
+  leagueId: string;
+  league: string;
+  home: string;
+  away: string;
+  market: string;
+  selection: string;
+  odds: number;
+  stakeUnits: number | null;
+  placedAt: string;
+  placedPhase: "pre" | "in";
+  placedMinute: number | null;
+  placedScore: string | null;
+  settledAt: string | null;
+  outcome: TelegramPickOutcome | null;
+};
+
+/**
+ * Avalia de forma estritamente determinística o resultado de um prognóstico:
+ * - Em jogos ao vivo (`in`), só fecha mercados matematicamente decididos (ex.: Over já batido).
+ * - Em jogos terminados (`post`), liquida 1X2, dupla hipótese, DNB, Over/Under e Ambas Marcam.
+ */
+export function evaluateTrackedPickOutcome(
+  pick: Pick<TelegramTrackedPick, "market">,
+  homeScore: number,
+  awayScore: number,
+  phase: "in" | "post"
+): TelegramPickOutcome | null {
+  if (!Number.isFinite(homeScore) || !Number.isFinite(awayScore) || homeScore < 0 || awayScore < 0) {
+    return null;
+  }
+  const market = String(pick.market ?? "").trim().toLowerCase();
+  const total = homeScore + awayScore;
+
+  const overMatch = market.match(/^(?:over|mais\s+de)\s*(\d+(?:[.,]\d+)?)/i);
+  if (overMatch) {
+    const line = Number(overMatch[1].replace(",", "."));
+    if (!Number.isFinite(line)) return null;
+    if (total > line) return "GREEN";
+    if (phase === "post") return total === line ? "VOID" : "RED";
+    return null;
+  }
+
+  const underMatch = market.match(/^(?:under|menos\s+de)\s*(\d+(?:[.,]\d+)?)/i);
+  if (underMatch) {
+    const line = Number(underMatch[1].replace(",", "."));
+    if (!Number.isFinite(line)) return null;
+    if (total > line) return "RED";
+    if (phase === "post") return total === line ? "VOID" : "GREEN";
+    return null;
+  }
+
+  if (market === "btts" || market === "btts yes" || market === "ambas marcam" || market === "ambas sim") {
+    if (homeScore > 0 && awayScore > 0) return "GREEN";
+    return phase === "post" ? "RED" : null;
+  }
+  if (market === "btts no" || market === "ambas nao" || market === "ambas não") {
+    if (homeScore > 0 && awayScore > 0) return "RED";
+    return phase === "post" ? "GREEN" : null;
+  }
+
+  if (phase !== "post") return null;
+
+  if (market === "1") return homeScore > awayScore ? "GREEN" : "RED";
+  if (market === "x") return homeScore === awayScore ? "GREEN" : "RED";
+  if (market === "2") return awayScore > homeScore ? "GREEN" : "RED";
+  if (market === "1x") return homeScore >= awayScore ? "GREEN" : "RED";
+  if (market === "x2") return awayScore >= homeScore ? "GREEN" : "RED";
+  if (market === "12") return homeScore !== awayScore ? "GREEN" : "RED";
+  if (market === "dnb home" || market === "dnb 1") {
+    return homeScore > awayScore ? "GREEN" : homeScore === awayScore ? "VOID" : "RED";
+  }
+  if (market === "dnb away" || market === "dnb 2") {
+    return awayScore > homeScore ? "GREEN" : homeScore === awayScore ? "VOID" : "RED";
+  }
+
+  return null;
+}
+
+/**
+ * Formata a mensagem curta de liquidação GREEN / RED / VOID (ideal como reply à tip original).
+ */
+export function formatPickResultAlert(
+  pick: Pick<
+    TelegramTrackedPick,
+    "home" | "away" | "selection" | "odds" | "stakeUnits" | "placedPhase" | "placedMinute" | "placedScore"
+  >,
+  outcome: TelegramPickOutcome,
+  result: { homeScore: number; awayScore: number; minute?: number | null; finished?: boolean }
+): string {
+  const e = escapeTelegramMarkdownV2;
+  const badge =
+    outcome === "GREEN" ? "🟢 *GREEN*" : outcome === "RED" ? "🔴 *RED*" : "⚪ *VOID*";
+  const scoreNow = `${result.homeScore}-${result.awayScore}`;
+  const clockTag = result.finished
+    ? "FT"
+    : typeof result.minute === "number" && result.minute > 0
+      ? `${result.minute}'`
+      : "ao vivo";
+  const originTag =
+    pick.placedPhase === "in"
+      ? `tip aos ${pick.placedMinute ?? "?"}'${pick.placedScore ? `, com ${pick.placedScore}` : ""}`
+      : "pré-live";
+
+  const lines: string[] = [
+    `${badge} · *${e(pick.selection)}* @ *${e(pick.odds.toFixed(2))}*`,
+    `⚽ ${e(pick.home)} *${e(scoreNow)}* ${e(pick.away)} _${e(`(${clockTag}) (${originTag})`)}_`,
+  ];
+
+  if (typeof pick.stakeUnits === "number" && pick.stakeUnits > 0) {
+    if (outcome === "GREEN") {
+      const profit = pick.stakeUnits * (pick.odds - 1);
+      lines.push(`💵 *${e(`+${profit.toFixed(2).replace(".", ",")} u`)}* _${e("(¼-Kelly)")}_`);
+    } else if (outcome === "RED") {
+      lines.push(`💵 *${e(`-${pick.stakeUnits.toFixed(2).replace(".", ",")} u`)}* _${e("(¼-Kelly)")}_`);
+    } else {
+      lines.push(`💵 *${e("0,00 u")}* _${e("(devolvido)")}_`);
+    }
+  } else {
+    lines.push(`_${e("Leitura informativa (sem stake sugerido)")}_`);
+  }
+
+  return clampTelegramLength(lines.join("\n"));
+}
+

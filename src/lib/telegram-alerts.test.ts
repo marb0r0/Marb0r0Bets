@@ -5,11 +5,18 @@ import {
   computeAlertDedupeKey,
   escapeTelegramMarkdownV2,
   evaluateLiveOddsMovement,
+  evaluateTrackedPickOutcome,
   filterAlertCandidates,
+  formatExpandableQuote,
+  formatFormDots,
   formatLiveEdgeAlert,
   formatLiveReadingAlert,
+  formatPickResultAlert,
   formatPreLiveRadarDigest,
+  formatPreLiveReadingCard,
   formatPreMatchDigest,
+  formatSinglePickCard,
+  formatValueBar,
   isValidPublicHttpUrl,
   parseBotCommand,
   recordChatSend,
@@ -175,7 +182,7 @@ test("pre-live radar and live reading formatters escape content cleanly", () => 
     ],
     { nowIso: "2026-12-20T21:00:00Z", appUrl: "https://marb0ro-bets.vercel.app" }
   );
-  assert.ok(radar.includes("PROGNÓSTICOS PRÉ\\-LIVE"));
+  assert.ok(radar.includes("PROGNÓSTICO PRÉ\\-LIVE"));
   assert.ok(radar.includes("DraftKings"));
   assert.ok(radar.includes("/picks"));
 
@@ -196,3 +203,185 @@ test("pre-live radar and live reading formatters escape content cleanly", () => 
   assert.ok(liveRead.includes("AO VIVO"));
   assert.ok(liveRead.includes("1\\.52"));
 });
+
+test("formatFormDots, formatValueBar, and formatExpandableQuote render expected Telegram MarkdownV2", () => {
+  assert.equal(formatFormDots(["W", "D", "L", "W", "W"]), "🟢🟡🔴🟢🟢");
+  assert.equal(formatValueBar(0.063), "■■□□□");
+  assert.equal(formatValueBar(0.15), "■■■■■");
+  assert.equal(formatValueBar(0.01), "□□□□□");
+  assert.equal(formatExpandableQuote(["Linha 1", "Linha 2"]), "**>Linha 1\n>Linha 2||");
+});
+
+test("formatSinglePickCard and formatPreLiveReadingCard render rich expandable cards under 4096 chars", () => {
+  const richCtx = {
+    book: "1xBet",
+    homeTeam: {
+      name: "US Lecce",
+      rank: 15,
+      points: 13,
+      played: 14,
+      goalsFor: 14,
+      goalsAgainst: 28,
+      form: ["D", "L", "L", "W", "L"] as Array<"W" | "D" | "L">,
+      goalsForPerGame: 0.9,
+      goalsAgainstPerGame: 2.1,
+      venueLabel: "em casa" as const,
+    },
+    awayTeam: {
+      name: "FC Internazionale Milano",
+      rank: 2,
+      points: 34,
+      played: 14,
+      goalsFor: 43,
+      goalsAgainst: 24,
+      form: ["W", "D", "W", "D", "D"] as Array<"W" | "D" | "L">,
+      goalsForPerGame: 2.4,
+      goalsAgainstPerGame: 2.0,
+      venueLabel: "fora" as const,
+    },
+    h2h: [
+      { dateLabel: "21/02/26", home: "US Lecce", score: "0-2", away: "FC Internazionale Milano" },
+      { dateLabel: "14/01/26", home: "FC Internazionale Milano", score: "1-0", away: "US Lecce" },
+    ],
+    probs: {
+      homePct: 19,
+      drawPct: 21,
+      awayPct: 61,
+      over15Pct: 82,
+      over25Pct: 60,
+      over35Pct: 38,
+      bttsPct: 57,
+      homeXg: 1.05,
+      awayXg: 2.06,
+      leagueAvgGoals: 2.58,
+      modalScore: "1-2",
+      modalScorePct: 10,
+    },
+  };
+
+  const card = formatSinglePickCard(
+    baseCandidate({
+      match: "US Lecce vs FC Internazionale Milano",
+      league: "Serie A",
+      market: "Under 3.5",
+      selection: "Menos de 3.5 golos",
+      odds: 1.83,
+      probability: 0.62,
+      expectedValue: 0.063,
+      book: "1xBet",
+      context: richCtx,
+    }),
+    { appUrl: "https://marb0ro-bets.vercel.app" }
+  );
+  assert.ok(card.length < 4096);
+  assert.ok(card.includes("US Lecce vs FC Internazionale Milano"));
+  assert.ok(card.includes("1xBet"));
+  assert.ok(card.includes("Valor"));
+  assert.ok(card.includes("■■□□□"));
+  assert.ok(card.includes("Análise completa"));
+  assert.ok(card.includes("**>"));
+  assert.ok(card.endsWith("||") || card.includes("||"));
+  assert.ok(card.includes("🟡🔴🔴🟢🔴"));
+  assert.ok(card.includes("21/02/26"));
+  assert.ok(card.includes("1\\.05"));
+
+  const radarCard = formatPreLiveReadingCard({
+    matchId: "m-rad",
+    league: "Liga Portugal",
+    match: "Braga vs Académico de Viseu",
+    kickoff: "2026-12-22T20:15:00Z",
+    pickLabel: "Braga (1)",
+    safeLine: "Braga ou Empate (1X)",
+    odd: 1.41,
+    fairProbPct: 68.2,
+    modelProbPct: 58.0,
+    xgHome: 1.75,
+    xgAway: 0.85,
+    over25Pct: 52.0,
+    bttsPct: 48.0,
+    book: "DraftKings",
+    historicalMatches: 12,
+    context: richCtx,
+  });
+  assert.ok(radarCard.includes("PROGNÓSTICO PRÉ\\-LIVE"));
+  assert.ok(radarCard.includes("sem stake sugerido"));
+  assert.ok(radarCard.includes("**>"));
+});
+
+test("evaluateTrackedPickOutcome handles early live settlement and full-time markets honestly", () => {
+  // Live early decisions
+  assert.equal(evaluateTrackedPickOutcome({ market: "Over 1.5" }, 2, 0, "in"), "GREEN");
+  assert.equal(evaluateTrackedPickOutcome({ market: "Over 2.5" }, 1, 1, "in"), null);
+  assert.equal(evaluateTrackedPickOutcome({ market: "Under 2.5" }, 2, 1, "in"), "RED");
+  assert.equal(evaluateTrackedPickOutcome({ market: "Under 3.5" }, 1, 1, "in"), null);
+  assert.equal(evaluateTrackedPickOutcome({ market: "BTTS Yes" }, 1, 1, "in"), "GREEN");
+  assert.equal(evaluateTrackedPickOutcome({ market: "BTTS No" }, 1, 1, "in"), "RED");
+  assert.equal(evaluateTrackedPickOutcome({ market: "1" }, 2, 0, "in"), null);
+
+  // Full-time decisions
+  assert.equal(evaluateTrackedPickOutcome({ market: "1" }, 2, 1, "post"), "GREEN");
+  assert.equal(evaluateTrackedPickOutcome({ market: "2" }, 2, 1, "post"), "RED");
+  assert.equal(evaluateTrackedPickOutcome({ market: "X" }, 1, 1, "post"), "GREEN");
+  assert.equal(evaluateTrackedPickOutcome({ market: "1X" }, 1, 1, "post"), "GREEN");
+  assert.equal(evaluateTrackedPickOutcome({ market: "DNB Home" }, 1, 1, "post"), "VOID");
+  assert.equal(evaluateTrackedPickOutcome({ market: "Under 3.5" }, 1, 2, "post"), "GREEN");
+  assert.equal(evaluateTrackedPickOutcome({ market: "UnknownMarket" }, 1, 0, "post"), null);
+});
+
+test("formatPickResultAlert formats GREEN, RED, and VOID alerts clearly without fake stakes", () => {
+  const green = formatPickResultAlert(
+    {
+      home: "Burnley",
+      away: "Stoke City",
+      selection: "Stoke City · mais de 1.5 golos",
+      odds: 1.44,
+      stakeUnits: 2,
+      placedPhase: "in",
+      placedMinute: 32,
+      placedScore: "0-1",
+    },
+    "GREEN",
+    { homeScore: 2, awayScore: 3, minute: 73, finished: false }
+  );
+  assert.ok(green.includes("🟢 *GREEN*"));
+  assert.ok(green.includes("Burnley *2\\-3* Stoke City"));
+  assert.ok(green.includes("tip aos 32', com 0\\-1"));
+  assert.ok(green.includes("\\+0,88 u"));
+
+  const red = formatPickResultAlert(
+    {
+      home: "Burnley",
+      away: "Stoke City",
+      selection: "Stoke City (2)",
+      odds: 1.67,
+      stakeUnits: 1.5,
+      placedPhase: "pre",
+      placedMinute: null,
+      placedScore: null,
+    },
+    "RED",
+    { homeScore: 3, awayScore: 2, finished: true }
+  );
+  assert.ok(red.includes("🔴 *RED*"));
+  assert.ok(red.includes("FT"));
+  assert.ok(red.includes("pré\\-live"));
+  assert.ok(red.includes("\\-1,50 u"));
+
+  const voidNoStake = formatPickResultAlert(
+    {
+      home: "Braga",
+      away: "Vitória",
+      selection: "Braga (1)",
+      odds: 1.8,
+      stakeUnits: null,
+      placedPhase: "pre",
+      placedMinute: null,
+      placedScore: null,
+    },
+    "VOID",
+    { homeScore: 1, awayScore: 1, finished: true }
+  );
+  assert.ok(voidNoStake.includes("⚪ *VOID*"));
+  assert.ok(voidNoStake.includes("sem stake sugerido"));
+});
+
