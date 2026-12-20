@@ -22,6 +22,7 @@ import {
   evaluateLiveOddsMovement,
   evaluateTrackedPickOutcome,
   filterAlertCandidates,
+  formatDailySlateHeader,
   formatLiveEdgeAlert,
   formatLiveReadingAlert,
   formatPickResultAlert,
@@ -56,8 +57,20 @@ import {
 
 type TelegramStore = {
   sentKeys: Record<string, number>;
-  liveSnapshots: Record<string, { score: string; odds: { home: number; draw: number; away: number } | null; updatedAt: number }>;
+  liveSnapshots: Record<
+    string,
+    {
+      score: string;
+      homeScore?: number;
+      awayScore?: number;
+      phase?: "pre" | "in" | "post";
+      redCards?: { home: number; away: number } | null;
+      odds: { home: number; draw: number; away: number } | null;
+      updatedAt: number;
+    }
+  >;
   trackedPicks: TelegramTrackedPick[];
+  lastDailySlateDate: string | null;
   historyBackfillOffset: number;
   lastHistoryBackfillAt: string | null;
   lastNoPickReportAt: string | null;
@@ -127,6 +140,30 @@ const PRIORITY_LEAGUE_IDS = [
   "bra.1", "arg.1", "usa.1", "aus.1", "sau.1",
 ];
 
+const DAILY_SLATE_BATCH_SIZE = 8;
+const LIVE_CARDS_BATCH_SIZE = 8;
+const AUTO_CHAT_MAX_PER_HOUR = 60;
+
+function lisbonDateKey(input: string | Date = new Date()): string {
+  const d = typeof input === "string" ? new Date(input) : input;
+  if (!Number.isFinite(d.getTime())) return "";
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Lisbon",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(d);
+  } catch {
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+function lisbonShortDateLabel(dateKey: string): string {
+  const m = dateKey.match(/^\d{4}-(\d{2})-(\d{2})$/);
+  return m ? `${m[2]}/${m[1]}` : dateKey;
+}
+
 type PersistenceMode = "postgres" | "file" | "memory";
 
 function getPersistenceMode(): PersistenceMode {
@@ -139,6 +176,7 @@ function createEmptyStore(): TelegramStore {
     sentKeys: {},
     liveSnapshots: {},
     trackedPicks: [],
+    lastDailySlateDate: null,
     historyBackfillOffset: 0,
     lastHistoryBackfillAt: null,
     lastNoPickReportAt: null,
@@ -174,7 +212,8 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
   return {
     sentKeys: raw?.sentKeys && typeof raw.sentKeys === "object" ? raw.sentKeys : {},
     liveSnapshots: raw?.liveSnapshots && typeof raw.liveSnapshots === "object" ? raw.liveSnapshots : {},
-    trackedPicks: Array.isArray(raw?.trackedPicks) ? raw.trackedPicks.slice(-200) : [],
+    trackedPicks: Array.isArray(raw?.trackedPicks) ? raw.trackedPicks.slice(-250) : [],
+    lastDailySlateDate: typeof raw?.lastDailySlateDate === "string" ? raw.lastDailySlateDate : null,
     historyBackfillOffset: Number.isInteger(raw?.historyBackfillOffset) ? Math.max(0, Number(raw?.historyBackfillOffset)) : 0,
     lastHistoryBackfillAt: typeof raw?.lastHistoryBackfillAt === "string" ? raw.lastHistoryBackfillAt : null,
     lastNoPickReportAt: typeof raw?.lastNoPickReportAt === "string" ? raw.lastNoPickReportAt : null,
@@ -896,13 +935,17 @@ async function settleTrackedPicks(
   return { checked: pending.length, settled };
 }
 
-function buildPreLiveReadings(matches: MatchView[]): TelegramPreLiveReading[] {
+function buildPreLiveReadings(
+  matches: MatchView[],
+  options: { onlyLisbonDate?: string; limit?: number } = {}
+): TelegramPreLiveReading[] {
   const now = Date.now();
-  const readings: Array<TelegramPreLiveReading & { sortScore: number }> = [];
+  const readings: Array<TelegramPreLiveReading & { kickoffTs: number }> = [];
   for (const m of matches) {
     if (m.phase !== "pre") continue;
     const kickoffTs = Date.parse(m.kickoff);
     if (Number.isFinite(kickoffTs) && kickoffTs < now - 5 * 60 * 1000) continue;
+    if (options.onlyLisbonDate && lisbonDateKey(m.kickoff) !== options.onlyLisbonDate) continue;
     if (!m.odds || m.odds.home <= 1.01 || m.odds.draw <= 1.01 || m.odds.away <= 1.01) continue;
     const invH = 1 / m.odds.home;
     const invD = 1 / m.odds.draw;
@@ -920,8 +963,6 @@ function buildPreLiveReadings(matches: MatchView[]): TelegramPreLiveReading[] {
     outcomes.sort((a, b) => b.fair - a.fair);
     const best = outcomes[0];
     const safeLine = best.key !== "X" && best.fair < 0.62 ? best.safe : best.key !== "X" && best.fair < 0.72 ? `${best.key === "1" ? m.home : m.away} (DNB / Empate Anula)` : null;
-    const kickoffSoonBonus = Number.isFinite(kickoffTs) && kickoffTs - now <= 24 * 60 * 60 * 1000 ? 0.15 : 0;
-    const historyBonus = m.historicalMatches >= TELEGRAM_MIN_HISTORY ? 0.2 : 0;
     readings.push({
       matchId: m.id,
       league: m.league,
@@ -938,18 +979,144 @@ function buildPreLiveReadings(matches: MatchView[]): TelegramPreLiveReading[] {
       bttsPct: m.model.btts * 100,
       book: m.book,
       historicalMatches: m.historicalMatches,
-      sortScore: best.fair + kickoffSoonBonus + historyBonus,
+      kickoffTs: Number.isFinite(kickoffTs) ? kickoffTs : Number.MAX_SAFE_INTEGER,
     });
   }
-  readings.sort((a, b) => b.sortScore - a.sortScore || a.kickoff.localeCompare(b.kickoff));
-  return readings.slice(0, 3).map(({ sortScore: _s, ...rest }) => rest);
+  // Chronological kickoff order so the daily 00:01 slate reads cleanly from morning to night
+  readings.sort((a, b) => a.kickoffTs - b.kickoffTs || b.fairProbPct - a.fairProbPct);
+  const sliced = typeof options.limit === "number" && options.limit > 0 ? readings.slice(0, options.limit) : readings;
+  return sliced.map(({ kickoffTs: _k, ...rest }) => rest);
+}
+
+function parseRedCardsFromContext(ctx: TelegramRichContext | undefined): { home: number; away: number } | null {
+  const row = ctx?.liveStats?.find((r) => /vermelho/i.test(r.label));
+  if (!row) return null;
+  const h = Number(String(row.home).replace(/[^0-9]/g, ""));
+  const a = Number(String(row.away).replace(/[^0-9]/g, ""));
+  if (!Number.isFinite(h) || !Number.isFinite(a)) return null;
+  return { home: h, away: a };
+}
+
+function parseShotsOnTargetTotal(ctx: TelegramRichContext | undefined): number {
+  const row = ctx?.liveStats?.find((r) => /remates à baliza/i.test(r.label));
+  if (!row) return 0;
+  const h = Number(String(row.home).replace(/[^0-9]/g, ""));
+  const a = Number(String(row.away).replace(/[^0-9]/g, ""));
+  return (Number.isFinite(h) ? h : 0) + (Number.isFinite(a) ? a : 0);
+}
+
+function buildNextLiveCall(params: {
+  match: MatchView;
+  minute: number;
+  homeScore: number;
+  awayScore: number;
+  liveCtx?: TelegramRichContext;
+  trigger: "kickoff" | "goal" | "red_card" | "2h" | "on_demand";
+  scorerName?: string | null;
+  redTeamName?: string | null;
+  advTeamName?: string | null;
+}): { label: string; market: string | null; reason: string } {
+  const { match, minute, homeScore: hs, awayScore: as, liveCtx, trigger, scorerName, redTeamName, advTeamName } = params;
+  const total = hs + as;
+  const preTotalXg = (match.homeXg || 1.2) + (match.awayXg || 1.1);
+  const sot = parseShotsOnTargetTotal(liveCtx);
+  const paceHigh = preTotalXg >= 2.55 || sot >= Math.max(4, Math.round(minute / 10));
+
+  if (trigger === "red_card" && redTeamName && advTeamName) {
+    const nextLine = total + 0.5;
+    return {
+      label: `Mais de ${nextLine.toFixed(1)} golos`,
+      market: `Over ${nextLine.toFixed(1)}`,
+      reason: `${redTeamName} ficou reduzida a 10 jogadores aos ${minute || "?"}'. Com vantagem numérica, ${advTeamName} tende a criar mais volume e abrir espaços para golos.`,
+    };
+  }
+
+  if (trigger === "goal") {
+    const who = scorerName ? `Após o golo de ${scorerName} (${hs}-${as})` : `Com o marcador em ${hs}-${as}`;
+    if (minute <= 68 && (paceHigh || (hs > 0 && as > 0))) {
+      const nextLine = total + 0.5;
+      return {
+        label: `Mais de ${nextLine.toFixed(1)} golos`,
+        market: `Over ${nextLine.toFixed(1)}`,
+        reason: `${who}, ainda há tempo e ritmo ofensivo${sot > 0 ? ` (${sot} remates à baliza)` : ""} para surgir pelo menos mais 1 golo.`,
+      };
+    }
+    if ((hs === 0 || as === 0) && minute <= 65 && match.model.btts >= 0.48) {
+      return {
+        label: "Ambas marcam (Sim)",
+        market: "BTTS Yes",
+        reason: `${who}, a equipa em desvantagem tem de subir linhas e o modelo pré-jogo apontava ${Math.round(match.model.btts * 100)}% para ambas marcarem.`,
+      };
+    }
+    const underLine = total + 1.5;
+    return {
+      label: `Menos de ${underLine.toFixed(1)} golos`,
+      market: `Under ${underLine.toFixed(1)}`,
+      reason: `${who} já na fase adiantada (${minute || "?"}'), tendência para gestão de resultado e menor número de oportunidades claras.`,
+    };
+  }
+
+  if (total === 0 && minute >= 40 && !paceHigh) {
+    return {
+      label: "Menos de 2.5 golos",
+      market: "Under 2.5",
+      reason: `Jogo fechado (${hs}-${as}${sot > 0 ? `, só ${sot} remates à baliza` : ""}) — ritmo curto para 3 golos até ao apito final.`,
+    };
+  }
+
+  if (total >= 2 && minute <= 68) {
+    const nextLine = total + 0.5;
+    return {
+      label: `Mais de ${nextLine.toFixed(1)} golos`,
+      market: `Over ${nextLine.toFixed(1)}`,
+      reason: `Jogo aberto (${total} golos até aos ${minute || "?"}'${sot > 0 ? `, ${sot} remates à baliza` : ""}) com tendência para mais golos.`,
+    };
+  }
+
+  if (total === 0 && minute <= 35 && preTotalXg >= 2.5) {
+    return {
+      label: "Mais de 1.5 golos",
+      market: "Over 1.5",
+      reason: `Ainda cedo (${minute || "?"}') com projeção pré-jogo de ${preTotalXg.toFixed(1)} xG — margem forte para o marcador mexer.`,
+    };
+  }
+
+  if (hs > 0 && as === 0 && minute <= 65 && match.model.btts >= 0.52) {
+    return {
+      label: "Ambas marcam (Sim)",
+      market: "BTTS Yes",
+      reason: `${match.away} está atrás do marcador e o modelo dava ${Math.round(match.model.btts * 100)}% para ambas marcarem.`,
+    };
+  }
+  if (as > 0 && hs === 0 && minute <= 65 && match.model.btts >= 0.52) {
+    return {
+      label: "Ambas marcam (Sim)",
+      market: "BTTS Yes",
+      reason: `${match.home} está atrás do marcador em casa e o modelo dava ${Math.round(match.model.btts * 100)}% para ambas marcarem.`,
+    };
+  }
+
+  const fallbackLine = total + 0.5;
+  return {
+    label: minute <= 70 ? `Mais de ${fallbackLine.toFixed(1)} golos` : `Menos de ${(total + 1.5).toFixed(1)} golos`,
+    market: minute <= 70 ? `Over ${fallbackLine.toFixed(1)}` : `Under ${(total + 1.5).toFixed(1)}`,
+    reason:
+      minute <= 70
+        ? `Leitura baseada no estado atual (${hs}-${as} aos ${minute || "?"}') e projeção de ${preTotalXg.toFixed(1)} golos.`
+        : `Reta final (${hs}-${as} aos ${minute || "?"}') com margem curta para 2+ golos adicionais.`,
+  };
 }
 
 function buildLiveReading(
   match: MatchView,
   minute: number,
   score: string,
-  liveOdds: { home: number; draw: number; away: number } | null
+  liveOdds: { home: number; draw: number; away: number } | null,
+  extras?: {
+    eventBadge?: string;
+    nextCallLabel?: string | null;
+    nextCallReason?: string | null;
+  }
 ): TelegramLiveReading {
   const hs = Number(match.homeScore ?? 0);
   const as = Number(match.awayScore ?? 0);
@@ -987,6 +1154,9 @@ function buildLiveReading(
     bttsPct: liveBtts,
     liveOdds,
     historicalMatches: match.historicalMatches,
+    eventBadge: extras?.eventBadge,
+    nextCallLabel: extras?.nextCallLabel ?? null,
+    nextCallReason: extras?.nextCallReason ?? null,
   };
 }
 
@@ -1613,11 +1783,40 @@ export async function runScheduledPreMatchDigest(options?: {
   // Settle any completed pre-live/live tracked picks from this scan's matches
   await settleTrackedPicks(store, scanResult.matches);
 
+  const todayLisbon = lisbonDateKey();
+  const todayReadingsAll = buildPreLiveReadings(scanResult.matches, { onlyLisbonDate: todayLisbon });
+  const targetReadingsAll = todayReadingsAll.length > 0 ? todayReadingsAll : buildPreLiveReadings(scanResult.matches);
+  const usingTodaySlate = todayReadingsAll.length > 0;
+
+  // Send the opening daily cartaz header once per Lisbon calendar day as soon as today's games are ready
+  const maybeSendDailyHeader = async (totalGames: number, valueCount: number) => {
+    if (!usingTodaySlate || totalGames === 0 || store.lastDailySlateDate === todayLisbon) return;
+    const header = formatDailySlateHeader({
+      dateLabel: lisbonShortDateLabel(todayLisbon),
+      totalMatches: totalGames,
+      valueCount,
+      appUrl,
+    });
+    let headerSent = 0;
+    for (const sub of targets) {
+      if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
+      if (headerSent > 0) await sleep(1100);
+      const hr = await sendTelegramMessage(sub.chatId, header);
+      if (hr.ok) {
+        recordChatSend(store.rateLimits, sub.chatId);
+        store.stats.sentCount += 1;
+        headerSent += 1;
+      }
+    }
+    if (headerSent > 0) store.lastDailySlateDate = todayLisbon;
+  };
+
   const sendRadarCards = async (radarList: TelegramPreLiveReading[]) => {
     let rSent = 0;
     let rFailed = 0;
+    const batch = radarList.slice(0, DAILY_SLATE_BATCH_SIZE);
     const cards: Array<{ reading: TelegramPreLiveReading; match?: MatchView; text: string }> = [];
-    for (const r of radarList.slice(0, 3)) {
+    for (const r of batch) {
       const m = matchById.get(r.matchId);
       const ctx = m ? await fetchTelegramRichContext(m) : undefined;
       cards.push({
@@ -1629,7 +1828,7 @@ export async function runScheduledPreMatchDigest(options?: {
     const tsNow = Date.now();
     for (const sub of targets) {
       for (const card of cards) {
-        if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
+        if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
         if (rSent > 0) await sleep(1100);
         const resp = await sendTelegramMessage(sub.chatId, card.text);
         if (resp.ok) {
@@ -1671,9 +1870,9 @@ export async function runScheduledPreMatchDigest(options?: {
   };
 
   if (pool.length === 0) {
-    const radarAll = buildPreLiveReadings(scanResult.matches);
-    const radarFresh = radarAll.filter((r) => !store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")]);
+    const radarFresh = targetReadingsAll.filter((r) => !store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")]);
     if (radarFresh.length > 0) {
+      await maybeSendDailyHeader(targetReadingsAll.length, 0);
       const rr = await sendRadarCards(radarFresh);
       store.lastScan!.result = rr.sent > 0 ? "pre_live_radar_sent" : "radar_rate_limited";
       await persistStoreAsync(store);
@@ -1694,7 +1893,7 @@ export async function runScheduledPreMatchDigest(options?: {
     store.lastScan!.result = scanResult.historyCount === 0
       ? "no_candidates_historical_results_missing"
       : "no_candidates_after_quality_gates";
-    if (radarAll.length === 0) {
+    if (targetReadingsAll.length === 0) {
       await sendNoPickSupervisorReport(store, targets, {
         matches: scanResult.matchesCount,
         history: scanResult.historyCount,
@@ -1724,8 +1923,19 @@ export async function runScheduledPreMatchDigest(options?: {
   let failed = 0;
   let maxPicksIncluded = 0;
   const newlySentKeys = new Set<string>();
+  const sentValueMatchIds = new Set<string>();
   const nowTs = Date.now();
   const contextCache = new Map<string, TelegramRichContext>();
+
+  const totalValueEligible = filterAlertCandidates(pool, {
+    minEv: TELEGRAM_MIN_EV,
+    minEdge: TELEGRAM_MIN_EDGE,
+    minHistoricalMatches: TELEGRAM_MIN_HISTORY,
+    maxPicks: 10,
+  }).length;
+  if (targetReadingsAll.length > 0) {
+    await maybeSendDailyHeader(targetReadingsAll.length, totalValueEligible);
+  }
 
   for (let i = 0; i < targets.length; i++) {
     const sub = targets[i];
@@ -1733,7 +1943,7 @@ export async function runScheduledPreMatchDigest(options?: {
       minEv: Math.max(TELEGRAM_MIN_EV, sub.minEv),
       minEdge: TELEGRAM_MIN_EDGE,
       minHistoricalMatches: TELEGRAM_MIN_HISTORY,
-      maxPicks: 3,
+      maxPicks: DAILY_SLATE_BATCH_SIZE,
       sentKeys: store.sentKeys,
       allowedLeagues: sub.leagues.length > 0 ? sub.leagues : undefined,
     });
@@ -1741,7 +1951,7 @@ export async function runScheduledPreMatchDigest(options?: {
 
     let subSentCount = 0;
     for (const p of filtered) {
-      if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
+      if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
       const match = matchById.get(p.matchId);
       let ctx = contextCache.get(p.matchId);
       if (!ctx && match) {
@@ -1760,7 +1970,9 @@ export async function runScheduledPreMatchDigest(options?: {
         store.stats.lastDigestAt = new Date().toISOString();
         sent += 1;
         subSentCount += 1;
+        sentValueMatchIds.add(p.matchId);
         newlySentKeys.add(computeAlertDedupeKey("pre", p.matchId || p.pickId, p.market));
+        store.sentKeys[computeAlertDedupeKey("pre", p.matchId, "radar")] = nowTs;
         if (match) {
           store.trackedPicks.push({
             id: `pre:${p.matchId}:${p.market}:${sub.chatId}`,
@@ -1794,10 +2006,12 @@ export async function runScheduledPreMatchDigest(options?: {
 
   for (const k of newlySentKeys) store.sentKeys[k] = nowTs;
 
-  // Tier 2: When no strict value pick passed yet, send honest rich pre-live prognostics for unseen fixtures with real odds
-  if (sent === 0) {
-    const radarAll = buildPreLiveReadings(scanResult.matches);
-    const radarFresh = radarAll.filter((r) => !store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")]);
+  // Send honest pre-live cards for ALL remaining unseen games of the day (up to batch limit per cycle)
+  const remainingSlots = Math.max(0, DAILY_SLATE_BATCH_SIZE - sent);
+  if (remainingSlots > 0) {
+    const radarFresh = targetReadingsAll
+      .filter((r) => !sentValueMatchIds.has(r.matchId) && !store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")])
+      .slice(0, remainingSlots);
     if (radarFresh.length > 0) {
       const rr = await sendRadarCards(radarFresh);
       sent += rr.sent;
@@ -1913,35 +2127,143 @@ export async function runScheduledLiveScan() {
     ? await refreshApiFootballOdds(store, "live")
     : { refreshed: false, count: store.apiFootball.liveOdds.length, reason: "no_live_fixtures" };
   const now = Date.now(), appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
-  let scoreChanges=0, oddsMoves=0, sent=0, failed=0;
+  let scoreChanges = 0, oddsMoves = 0, sent = 0, failed = 0, liveCardsSent = 0;
   for (const match of live) {
-    const score = String(match.homeScore ?? 0) + "-" + String(match.awayScore ?? 0);
+    const hs = Number(match.homeScore ?? 0);
+    const as = Number(match.awayScore ?? 0);
+    const score = `${hs}-${as}`;
     const previous = store.liveSnapshots[match.id];
     const minuteMatch = match.detail.match(/(?:^|\D)(\d{1,3})(?:\s*(?:\+|′|')|(?:st|nd|rd|th)\s*minute)/i);
     const minute = minuteMatch ? Math.min(130, Number(minuteMatch[1])) : 0;
-    if (previous && previous.score !== score) {
-      scoreChanges++;
-      const key = computeAlertDedupeKey("live", match.id + ":score:" + score, "score");
-      if (!store.sentKeys[key]) {
-        const e = escapeTelegramMarkdownV2;
-        const lines = ["*"+e("MARB0R0BETS · GOLO / RESULTADO ALTERADO")+"*", e("["+match.league+"] "+match.home+" vs "+match.away), "Resultado: *"+e(score)+"*"];
-        if (minute) lines.push("Minuto: "+e(String(minute))+"'");
-        if (appUrl) lines.push("Abrir app: "+e(appUrl));
-        lines.push("_"+e("Atualização automática do marcador. Confirmar o estado do jogo.")+"_");
-        const msg = lines.join("\n");
-        let eventSent=0;
-        for (const sub of targets) {
-          if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
-          if (sent > 0) await sleep(1100);
-          const r = await sendTelegramMessage(sub.chatId, msg);
-          if (r.ok) { recordChatSend(store.rateLimits,sub.chatId); store.stats.sentCount++; store.stats.lastLiveAt=new Date().toISOString(); sent++; eventSent++; }
-          else { store.stats.failedCount++; store.stats.lastError=r.error ?? "Telegram HTTP "+r.status; failed++; }
-        }
-        if (eventSent) store.sentKeys[key]=now;
-      }
-    }
     // Only use API-Football in-play odds here. Never reuse ESPN closing prices as live odds.
     const liveOdds = matchApiFootballOdds(match, store.apiFootball.liveOdds)?.odds ?? null;
+
+    let cachedCtx: TelegramRichContext | null = null;
+    const ensureLiveCtx = async () => {
+      if (!cachedCtx) cachedCtx = await fetchTelegramRichContext(match);
+      return cachedCtx;
+    };
+
+    const sendReactiveLiveCard = async (params: {
+      dedupeKey: string;
+      eventBadge: string;
+      trigger: "kickoff" | "goal" | "red_card" | "2h";
+      scorerName?: string | null;
+      redTeamName?: string | null;
+      advTeamName?: string | null;
+    }) => {
+      if (liveCardsSent >= LIVE_CARDS_BATCH_SIZE || store.sentKeys[params.dedupeKey]) return;
+      const liveCtx = await ensureLiveCtx();
+      const nextCall = buildNextLiveCall({
+        match,
+        minute,
+        homeScore: hs,
+        awayScore: as,
+        liveCtx,
+        trigger: params.trigger,
+        scorerName: params.scorerName,
+        redTeamName: params.redTeamName,
+        advTeamName: params.advTeamName,
+      });
+      const reading = {
+        ...buildLiveReading(match, minute, score, liveOdds, {
+          eventBadge: params.eventBadge,
+          nextCallLabel: nextCall.label,
+          nextCallReason: nextCall.reason,
+        }),
+        context: liveCtx,
+      };
+      const text = formatLiveReadingAlert(reading, appUrl);
+      let eventSent = 0;
+      for (const sub of targets) {
+        if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
+        if (sent > 0) await sleep(1100);
+        const r = await sendTelegramMessage(sub.chatId, text);
+        if (r.ok) {
+          recordChatSend(store.rateLimits, sub.chatId);
+          store.stats.sentCount++;
+          store.stats.lastLiveAt = new Date().toISOString();
+          sent++;
+          liveCardsSent++;
+          eventSent++;
+          if (nextCall.market) {
+            store.trackedPicks.push({
+              id: `livecall:${match.id}:${params.trigger}:${score}:${minute}:${sub.chatId}`,
+              chatId: sub.chatId,
+              messageId: r.messageId ?? null,
+              matchId: match.id,
+              leagueId: match.leagueId,
+              league: match.league,
+              home: match.home,
+              away: match.away,
+              market: nextCall.market,
+              selection: `${match.home} vs ${match.away} · ${nextCall.label}`,
+              odds: liveOdds ? (nextCall.market === "1" ? liveOdds.home : nextCall.market === "2" ? liveOdds.away : 1.0) : 1.0,
+              stakeUnits: null,
+              placedAt: new Date(now).toISOString(),
+              placedPhase: "in",
+              placedMinute: minute || null,
+              placedScore: score,
+              settledAt: null,
+              outcome: null,
+            });
+          }
+        } else {
+          store.stats.failedCount++;
+          store.stats.lastError = r.error ?? "Telegram HTTP " + r.status;
+          failed++;
+        }
+      }
+      if (eventSent > 0) store.sentKeys[params.dedupeKey] = now;
+    };
+
+    // 1. Kickoff -> Live transition card
+    if (!previous || previous.phase === "pre") {
+      await sendReactiveLiveCard({
+        dedupeKey: computeAlertDedupeKey("live", `${match.id}:kickoff`, "start"),
+        eventBadge: "AO VIVO · PONTAPÉ DE SAÍDA",
+        trigger: "kickoff",
+      });
+    }
+
+    // 2. Goal / score change -> Instant goal + next-event prognostic card
+    if (previous && previous.score !== score) {
+      scoreChanges++;
+      const prevH = typeof previous.homeScore === "number" ? previous.homeScore : Number(previous.score.split("-")[0] ?? 0);
+      const prevA = typeof previous.awayScore === "number" ? previous.awayScore : Number(previous.score.split("-")[1] ?? 0);
+      const scorerName = hs > prevH ? match.home : as > prevA ? match.away : null;
+      await sendReactiveLiveCard({
+        dedupeKey: computeAlertDedupeKey("live", `${match.id}:score:${score}`, "goal"),
+        eventBadge: scorerName ? `GOLO · ${scorerName.toUpperCase()} MARCOU` : "GOLO · RESULTADO ALTERADO",
+        trigger: "goal",
+        scorerName,
+      });
+    }
+
+    // 3. Red card / important live event detection from ESPN summary boxscore
+    let currentRedCards = previous?.redCards ?? null;
+    if (liveCardsSent < LIVE_CARDS_BATCH_SIZE) {
+      const ctxForRed = await ensureLiveCtx();
+      const parsedRed = parseRedCardsFromContext(ctxForRed);
+      if (parsedRed) {
+        if (
+          previous?.redCards &&
+          (parsedRed.home > previous.redCards.home || parsedRed.away > previous.redCards.away)
+        ) {
+          const homeRed = parsedRed.home > previous.redCards.home;
+          await sendReactiveLiveCard({
+            dedupeKey: computeAlertDedupeKey("live", `${match.id}:red:${parsedRed.home}-${parsedRed.away}`, "red"),
+            eventBadge: `EXPULSÃO · ${homeRed ? match.home.toUpperCase() : match.away.toUpperCase()}`,
+            trigger: "red_card",
+            redTeamName: homeRed ? match.home : match.away,
+            advTeamName: homeRed ? match.away : match.home,
+          });
+        }
+        currentRedCards = parsedRed;
+      }
+    }
+
+    // 4. Live API-Football odds value edge alert (only when real in-play odds exist & move >= 5%)
     if (previous?.odds && liveOdds) {
       const sides = ["home", "draw", "away"] as const;
       const sideLabels = { home: match.home, draw: "Empate", away: match.away };
@@ -1971,7 +2293,7 @@ export async function runScheduledLiveScan() {
         if (!evaluation.shouldAlert) continue;
         const dedupeKey = computeAlertDedupeKey("live", `${match.id}:value:${side}`, "1X2");
         if (store.sentKeys[dedupeKey]) continue;
-        const liveCtx = await fetchTelegramRichContext(match);
+        const liveCtx = await ensureLiveCtx();
         const alertText = formatLiveEdgeAlert(
           {
             eventId: `${match.id}:${side}`,
@@ -1993,7 +2315,7 @@ export async function runScheduledLiveScan() {
         let liveAlertSent = 0;
         for (const sub of targets) {
           if (evaluation.newEv < sub.minEv) continue;
-          if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
+          if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
           if (sent > 0) await sleep(1100);
           const r = await sendTelegramMessage(sub.chatId, alertText);
           if (r.ok) {
@@ -2001,6 +2323,7 @@ export async function runScheduledLiveScan() {
             store.stats.sentCount++;
             store.stats.lastLiveAt = new Date().toISOString();
             sent++;
+            liveCardsSent++;
             liveAlertSent++;
             store.trackedPicks.push({
               id: `live:${match.id}:${side}:${sub.chatId}`,
@@ -2031,35 +2354,25 @@ export async function runScheduledLiveScan() {
         if (liveAlertSent > 0) store.sentKeys[dedupeKey] = now;
       }
     }
-    // Live prognostic reading (once per half, 15'-45' and 46'-80') so users get real live readings even without API-Football live odds
-    if (minute >= 15 && minute <= 80) {
-      const halfKey = minute <= 45 ? "1h" : "2h";
-      const readKey = computeAlertDedupeKey("live", `${match.id}:read-${halfKey}`, "reading");
-      if (!store.sentKeys[readKey]) {
-        const liveCtx = await fetchTelegramRichContext(match);
-        const liveReading = { ...buildLiveReading(match, minute, score, liveOdds), context: liveCtx };
-        const readText = formatLiveReadingAlert(liveReading, appUrl);
-        let readSent = 0;
-        for (const sub of targets) {
-          if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
-          if (sent > 0) await sleep(1100);
-          const r = await sendTelegramMessage(sub.chatId, readText);
-          if (r.ok) {
-            recordChatSend(store.rateLimits, sub.chatId);
-            store.stats.sentCount++;
-            store.stats.lastLiveAt = new Date().toISOString();
-            sent++;
-            readSent++;
-          } else {
-            store.stats.failedCount++;
-            store.stats.lastError = r.error ?? "Telegram HTTP " + r.status;
-            failed++;
-          }
-        }
-        if (readSent > 0) store.sentKeys[readKey] = now;
-      }
+
+    // 5. Second-half tactical prognostic update (46'-78', once per match)
+    if (minute >= 46 && minute <= 78) {
+      await sendReactiveLiveCard({
+        dedupeKey: computeAlertDedupeKey("live", `${match.id}:read-2h`, "reading"),
+        eventBadge: "AO VIVO · LEITURA DA 2.ª PARTE",
+        trigger: "2h",
+      });
     }
-    store.liveSnapshots[match.id]={score,odds:liveOdds,updatedAt:now};
+
+    store.liveSnapshots[match.id] = {
+      score,
+      homeScore: hs,
+      awayScore: as,
+      phase: "in",
+      redCards: currentRedCards,
+      odds: liveOdds,
+      updatedAt: now,
+    };
   }
   const active=new Set(live.map(m=>m.id));
   for (const [id,snapshot] of Object.entries(store.liveSnapshots)) if (!active.has(id) && now-snapshot.updatedAt>86400000) delete store.liveSnapshots[id];
@@ -2215,35 +2528,37 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
     const scanResult = await loadFootballCandidatesAsync(store);
     const mById = new Map(scanResult.matches.map((m) => [m.id, m]));
+    const todayLisbon = lisbonDateKey();
     const valuePicks = filterAlertCandidates(scanResult.candidates, {
       minEv: Math.max(TELEGRAM_MIN_EV, prev.minEv),
       minEdge: TELEGRAM_MIN_EDGE,
       minHistoricalMatches: TELEGRAM_MIN_HISTORY,
-      maxPicks: 3,
+      maxPicks: 8,
     });
     const outMessages: string[] = [];
-    if (valuePicks.length > 0) {
-      for (const p of valuePicks) {
-        const m = mById.get(p.matchId);
-        const ctx = m ? await fetchTelegramRichContext(m) : undefined;
-        outMessages.push(formatSinglePickCard({ ...p, book: p.book ?? m?.book ?? ctx?.book ?? null, context: ctx }, { appUrl }));
-      }
-    } else {
-      const readings = buildPreLiveReadings(scanResult.matches);
-      if (readings.length > 0) {
-        for (const r of readings) {
-          const m = mById.get(r.matchId);
-          const ctx = m ? await fetchTelegramRichContext(m) : undefined;
-          outMessages.push(formatPreLiveReadingCard({ ...r, context: ctx }, { appUrl }));
-        }
-      } else {
-        outMessages.push(
-          e("Sem jogos pré-live com odds disponíveis neste momento (ou feed temporariamente limitado). Tenta daqui a alguns minutos.")
-        );
-      }
+    const sentIds = new Set<string>();
+    for (const p of valuePicks) {
+      const m = mById.get(p.matchId);
+      const ctx = m ? await fetchTelegramRichContext(m) : undefined;
+      outMessages.push(formatSinglePickCard({ ...p, book: p.book ?? m?.book ?? ctx?.book ?? null, context: ctx }, { appUrl }));
+      sentIds.add(p.matchId);
+    }
+    const todayAll = buildPreLiveReadings(scanResult.matches, { onlyLisbonDate: todayLisbon });
+    const readings = (todayAll.length > 0 ? todayAll : buildPreLiveReadings(scanResult.matches))
+      .filter((r) => !sentIds.has(r.matchId))
+      .slice(0, Math.max(0, 8 - outMessages.length));
+    for (const r of readings) {
+      const m = mById.get(r.matchId);
+      const ctx = m ? await fetchTelegramRichContext(m) : undefined;
+      outMessages.push(formatPreLiveReadingCard({ ...r, context: ctx }, { appUrl }));
+    }
+    if (outMessages.length === 0) {
+      outMessages.push(
+        e("Sem jogos pré-live com odds disponíveis neste momento (ou feed temporariamente limitado). Tenta daqui a alguns minutos.")
+      );
     }
     for (let idx = 0; idx < outMessages.length; idx++) {
-      if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) break;
+      if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) break;
       if (idx > 0) await sleep(1100);
       const sentResp = await sendTelegramMessage(chatIdRaw, outMessages[idx]);
       if (sentResp.ok) recordChatSend(store.rateLimits, chatIdRaw);
@@ -2262,16 +2577,31 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       reply = e("Não há jogos das ligas monitorizadas ao vivo neste momento. Usa /picks para ver os próximos pré-live.");
     } else {
       const outLive: string[] = [];
-      for (const m of liveMatches.slice(0, 3)) {
-        const score = `${m.homeScore ?? 0}-${m.awayScore ?? 0}`;
+      for (const m of liveMatches.slice(0, 6)) {
+        const hs = Number(m.homeScore ?? 0);
+        const as = Number(m.awayScore ?? 0);
+        const score = `${hs}-${as}`;
         const mm = m.detail.match(/(?:^|\D)(\d{1,3})(?:\s*(?:\+|′|')|(?:st|nd|rd|th)\s*minute)/i);
         const minute = mm ? Math.min(130, Number(mm[1])) : 0;
         const liveOdds = matchApiFootballOdds(m, store.apiFootball.liveOdds)?.odds ?? null;
         const ctx = await fetchTelegramRichContext(m);
-        outLive.push(formatLiveReadingAlert({ ...buildLiveReading(m, minute, score, liveOdds), context: ctx }, appUrl));
+        const nextCall = buildNextLiveCall({ match: m, minute, homeScore: hs, awayScore: as, liveCtx: ctx, trigger: "on_demand" });
+        outLive.push(
+          formatLiveReadingAlert(
+            {
+              ...buildLiveReading(m, minute, score, liveOdds, {
+                eventBadge: "AO VIVO · PROGNÓSTICO",
+                nextCallLabel: nextCall.label,
+                nextCallReason: nextCall.reason,
+              }),
+              context: ctx,
+            },
+            appUrl
+          )
+        );
       }
       for (let idx = 0; idx < outLive.length; idx++) {
-        if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) break;
+        if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) break;
         if (idx > 0) await sleep(1100);
         const sentResp = await sendTelegramMessage(chatIdRaw, outLive[idx]);
         if (sentResp.ok) recordChatSend(store.rateLimits, chatIdRaw);

@@ -7,6 +7,7 @@ import {
   evaluateLiveOddsMovement,
   evaluateTrackedPickOutcome,
   filterAlertCandidates,
+  formatDailySlateHeader,
   formatExpandableQuote,
   formatFormDots,
   formatLiveEdgeAlert,
@@ -383,5 +384,74 @@ test("formatPickResultAlert formats GREEN, RED, and VOID alerts clearly without 
   );
   assert.ok(voidNoStake.includes("⚪ *VOID*"));
   assert.ok(voidNoStake.includes("sem stake sugerido"));
+
+  const liveGoalGreen = formatPickResultAlert(
+    {
+      home: "Benfica",
+      away: "Porto",
+      selection: "Benfica vs Porto · Mais de 2.5 golos",
+      odds: 1.0,
+      stakeUnits: null,
+      placedPhase: "in",
+      placedMinute: 38,
+      placedScore: "1-0",
+    },
+    "GREEN",
+    { homeScore: 2, awayScore: 1, minute: 71, finished: false }
+  );
+  assert.ok(liveGoalGreen.includes("🟢 *GREEN*"));
+  assert.ok(!liveGoalGreen.includes("@ *1\\.00*"));
+});
+
+test("formatDailySlateHeader and reactive live goal/red-card cards format cleanly", () => {
+  const header = formatDailySlateHeader({
+    dateLabel: "21/12",
+    totalMatches: 12,
+    valueCount: 2,
+    appUrl: "https://marb0ro-bets.vercel.app",
+  });
+  assert.ok(header.includes("CARTAZ DO DIA"));
+  assert.ok(header.includes("12 jogos"));
+  assert.ok(header.includes("2 com valor confirmado"));
+
+  const goalCard = formatLiveReadingAlert({
+    matchId: "m-benfica",
+    league: "Liga Portugal",
+    match: "Rio Ave vs Benfica",
+    minute: 38,
+    score: "0-1",
+    detail: "38'",
+    trendLabel: "Benfica em vantagem",
+    confidenceLabel: "modelo + estado do jogo",
+    over25Pct: 68,
+    bttsPct: 54,
+    liveOdds: null,
+    historicalMatches: 28,
+    eventBadge: "GOLO · BENFICA MARCOU",
+    nextCallLabel: "Mais de 1.5 golos",
+    nextCallReason: "Após o golo de Benfica (0-1), ainda há tempo e ritmo ofensivo para surgir pelo menos mais 1 golo.",
+  });
+  assert.ok(goalCard.includes("GOLO · BENFICA MARCOU · 38'"));
+  assert.ok(goalCard.includes("A seguir: MAIS DE 1\\.5 GOLOS"));
+
+  const redCard = formatLiveReadingAlert({
+    matchId: "m-red",
+    league: "Liga Portugal",
+    match: "Sporting vs Braga",
+    minute: 52,
+    score: "1-1",
+    detail: "52'",
+    trendLabel: "Jogo equilibrado",
+    confidenceLabel: "estado do jogo",
+    over25Pct: 75,
+    bttsPct: 100,
+    liveOdds: null,
+    historicalMatches: 20,
+    eventBadge: "EXPULSÃO · BRAGA",
+    nextCallLabel: "Mais de 2.5 golos",
+    nextCallReason: "Braga ficou reduzida a 10 jogadores aos 52'.",
+  });
+  assert.ok(redCard.includes("🚨"));
+  assert.ok(redCard.includes("EXPULSÃO · BRAGA"));
 });
 

@@ -160,6 +160,9 @@ export type TelegramLiveReading = {
   bttsPct: number;
   liveOdds: { home: number; draw: number; away: number } | null;
   historicalMatches: number;
+  eventBadge?: string;
+  nextCallLabel?: string | null;
+  nextCallReason?: string | null;
   context?: TelegramRichContext;
 };
 
@@ -885,25 +888,64 @@ export function formatPreLiveRadarDigest(
   return clampTelegramLength(lines.join("\n"));
 }
 
-/** Formata leitura/prognóstico ao vivo com marcador, minuto, tendência e bloco expansível. */
+/** Formata o cabeçalho do cartaz diário enviado às 00:01 (Europe/Lisbon). */
+export function formatDailySlateHeader(params: {
+  dateLabel: string;
+  totalMatches: number;
+  valueCount: number;
+  appUrl?: string | null;
+}): string {
+  const e = escapeTelegramMarkdownV2;
+  const safeUrl = isValidPublicHttpUrl(params.appUrl);
+  const lines = [
+    `📅 *${e(`MARB0R0BETS · CARTAZ DO DIA · ${params.dateLabel}`)}*`,
+    e(DIVIDER),
+    `⚽ ${e(`Hoje encontrei ${params.totalMatches} ${params.totalMatches === 1 ? "jogo" : "jogos"} com odds reais nas ligas monitorizadas.`)}`,
+    params.valueCount > 0
+      ? `📊 ${e(`${params.valueCount} com valor confirmado + leituras pré-live dos restantes.`)}`
+      : `📊 ${e("A enviar um cartão individual por cada jogo (ao vivo acompanho pontapé de saída, golos, expulsões e GREEN/RED).")}`,
+  ];
+  if (safeUrl) lines.push(`_${e(safeUrl)}_`);
+  return clampTelegramLength(lines.join("\n"));
+}
+
+/** Formata leitura/prognóstico ao vivo com marcador, minuto, evento e prognóstico do que pode acontecer a seguir. */
 export function formatLiveReadingAlert(
   reading: TelegramLiveReading,
   appUrl?: string | null
 ): string {
   const e = escapeTelegramMarkdownV2;
+  const heading = reading.eventBadge
+    ? `${reading.eventBadge}${reading.minute > 0 ? ` · ${reading.minute}'` : ""}`
+    : `AO VIVO${reading.minute > 0 ? ` · ${reading.minute}'` : ""}`;
+  const icon = reading.eventBadge?.includes("EXPULS")
+    ? "🚨"
+    : reading.eventBadge?.includes("GOLO")
+      ? "⚽"
+      : "🔴";
   const lines = [
-    `🔴 *${e(`AO VIVO${reading.minute > 0 ? ` · ${reading.minute}'` : ""}`)}* — *${e(reading.score)}*`,
+    `${icon} *${e(heading)}* — *${e(reading.score)}*`,
     `⚽ *${e(reading.match)}*`,
     `🏆 ${e(reading.league)}`,
     e(DIVIDER),
     "",
-    `🎯 *${e(reading.trendLabel)}*`,
-    `📊 ${e(`Base: ${reading.confidenceLabel}`)}`,
+  ];
+
+  if (reading.nextCallLabel) {
+    lines.push(`🎯 *${e(`A seguir: ${reading.nextCallLabel.toUpperCase()}`)}*`);
+    if (reading.nextCallReason) {
+      lines.push(`💡 ${e(reading.nextCallReason)}`);
+    }
+    lines.push("");
+  }
+
+  lines.push(
+    `📊 ${e(reading.trendLabel)} _${e(`(${reading.confidenceLabel})`)}_`,
     `📈 ${e("Tendência de golos:")} Over 2\\.5 *${e(`${Math.round(reading.over25Pct)}%`)}* · ${e("Ambas marcam")} *${e(`${Math.round(reading.bttsPct)}%`)}*`,
     reading.liveOdds
       ? `💰 Odds live: 1 *${e(reading.liveOdds.home.toFixed(2))}* · X *${e(reading.liveOdds.draw.toFixed(2))}* · 2 *${e(reading.liveOdds.away.toFixed(2))}*`
-      : `💰 Odds live: _${e("indisponíveis neste feed")}_`,
-  ];
+      : `💰 Odds live: _${e("indisponíveis neste feed")}_`
+  );
 
   const analysisLines = buildAnalysisLines(reading.context);
   if (analysisLines.length > 0) {
@@ -1093,8 +1135,9 @@ export function formatPickResultAlert(
       ? `tip aos ${pick.placedMinute ?? "?"}'${pick.placedScore ? `, com ${pick.placedScore}` : ""}`
       : "pré-live";
 
+  const oddSuffix = pick.odds > 1.01 ? ` @ *${e(pick.odds.toFixed(2))}*` : "";
   const lines: string[] = [
-    `${badge} · *${e(pick.selection)}* @ *${e(pick.odds.toFixed(2))}*`,
+    `${badge} · *${e(pick.selection)}*${oddSuffix}`,
     `⚽ ${e(pick.home)} *${e(scoreNow)}* ${e(pick.away)} _${e(`(${clockTag}) (${originTag})`)}_`,
   ];
 
