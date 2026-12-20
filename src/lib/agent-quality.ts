@@ -273,11 +273,21 @@ export type QualityGateInput = {
   consensusPct: number | null;
   historicalMatches: number;
   supervisorDecision?: "abster" | "observar" | "acompanhar" | null;
+  /** Optional decimal odds so EV is verified on the shrunk probability (not raw model prob). */
+  odds?: number | null;
+  /** Optional threshold overrides for non-strict/standard scan profiles; defaults match QUALITY_GATE_THRESHOLDS. */
+  thresholds?: {
+    minHistoricalMatches?: number;
+    minEdge?: number;
+    minExpectedValue?: number;
+  };
 };
 
 export type QualityGateResult = {
   pass: boolean;
   adjustedProbability: number;
+  residualEdge?: number;
+  residualExpectedValue?: number;
   reasons: string[];
   cautions: string[];
 };
@@ -286,6 +296,21 @@ export function applyQualityGate(input: QualityGateInput): QualityGateResult {
   const reasons: string[] = [];
   const cautions: string[] = [];
   const T = QUALITY_GATE_THRESHOLDS;
+  const minHistoricalMatches =
+    typeof input.thresholds?.minHistoricalMatches === "number" &&
+    Number.isFinite(input.thresholds.minHistoricalMatches)
+      ? input.thresholds.minHistoricalMatches
+      : T.minHistoricalMatches;
+  const minEdge =
+    typeof input.thresholds?.minEdge === "number" &&
+    Number.isFinite(input.thresholds.minEdge)
+      ? input.thresholds.minEdge
+      : T.minEdge;
+  const minExpectedValue =
+    typeof input.thresholds?.minExpectedValue === "number" &&
+    Number.isFinite(input.thresholds.minExpectedValue)
+      ? input.thresholds.minExpectedValue
+      : T.minExpectedValue;
 
   if (input.supervisorDecision === "abster") {
     return {
@@ -310,41 +335,50 @@ export function applyQualityGate(input: QualityGateInput): QualityGateResult {
   let edge = input.edge;
   if (input.marketFairProb !== null) edge = adjusted - input.marketFairProb;
 
-  // P0: amostra histórica insuficiente → não passa (docs: ≥30 jogos da liga)
-  if (input.historicalMatches < T.minHistoricalMatches) {
+  const hasValidOdds = typeof input.odds === "number" && Number.isFinite(input.odds) && input.odds > 1;
+  const effectiveEv = hasValidOdds ? adjusted * (input.odds as number) - 1 : input.expectedValue;
+
+  // P0: amostra histórica insuficiente → não passa (docs: ≥30 jogos da liga por defeito)
+  if (input.historicalMatches < minHistoricalMatches) {
     return {
       pass: false,
       adjustedProbability: adjusted,
+      residualEdge: edge,
+      residualExpectedValue: effectiveEv,
       reasons,
       cautions: [
         ...cautions,
-        `Histórico local ${input.historicalMatches} < ${T.minHistoricalMatches} jogos — amostra insuficiente para tip "apostar".`,
+        `Histórico local ${input.historicalMatches} < ${minHistoricalMatches} jogos — amostra insuficiente para tip "apostar".`,
       ],
     };
   }
 
   // Edge residual após shrinkage
-  if (edge < T.minEdge) {
+  if (edge < minEdge) {
     return {
       pass: false,
       adjustedProbability: adjusted,
+      residualEdge: edge,
+      residualExpectedValue: effectiveEv,
       reasons,
       cautions: [
         ...cautions,
-        `Edge residual < ${(T.minEdge * 100).toFixed(0)}% após ajuste — sem valor suficiente.`,
+        `Edge residual < ${(minEdge * 100).toFixed(1)}% após ajuste — sem valor suficiente.`,
       ],
     };
   }
 
-  // EV mínimo operacional
-  if (!Number.isFinite(input.expectedValue) || input.expectedValue < T.minExpectedValue) {
+  // EV mínimo operacional na probabilidade ajustada (nunca apenas na crua)
+  if (!Number.isFinite(effectiveEv) || effectiveEv < minExpectedValue) {
     return {
       pass: false,
       adjustedProbability: adjusted,
+      residualEdge: edge,
+      residualExpectedValue: effectiveEv,
       reasons,
       cautions: [
         ...cautions,
-        `EV ${(Number.isFinite(input.expectedValue) ? (input.expectedValue * 100).toFixed(1) : "n/d")}% < ${(T.minExpectedValue * 100).toFixed(0)}% — sem valor esperado suficiente.`,
+        `EV ${Number.isFinite(effectiveEv) ? (effectiveEv * 100).toFixed(1) : "n/d"}% < ${(minExpectedValue * 100).toFixed(1)}% após shrinkage — sem valor esperado suficiente.`,
       ],
     };
   }
@@ -360,13 +394,20 @@ export function applyQualityGate(input: QualityGateInput): QualityGateResult {
   }
 
   reasons.push(`Edge ${(edge * 100).toFixed(1)}% com probabilidade calibrada.`);
-  reasons.push(`EV ${(input.expectedValue * 100).toFixed(1)}%.`);
+  reasons.push(`EV ${(effectiveEv * 100).toFixed(1)}%.`);
   if (input.consensusPct !== null && input.consensusPct >= T.strongConsensusPct) {
     reasons.push(`Consenso agentes ${(input.consensusPct * 100).toFixed(0)}%.`);
   }
   reasons.push(`Amostra histórica sólida (${input.historicalMatches} jogos).`);
 
-  return { pass: true, adjustedProbability: adjusted, reasons, cautions };
+  return {
+    pass: true,
+    adjustedProbability: adjusted,
+    residualEdge: edge,
+    residualExpectedValue: effectiveEv,
+    reasons,
+    cautions,
+  };
 }
 
 export function buildConsensusMap(

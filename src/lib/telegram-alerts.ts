@@ -163,6 +163,11 @@ export type TelegramLiveReading = {
   eventBadge?: string;
   nextCallLabel?: string | null;
   nextCallReason?: string | null;
+  liveProbPct?: { home: number; draw: number; away: number } | null;
+  remainingXg?: { home: number; away: number } | null;
+  momentumNote?: string | null;
+  varFreezeAlert?: boolean;
+  trustGrade?: "Baixa" | "Moderada" | "Elevada";
   context?: TelegramRichContext;
 };
 
@@ -939,9 +944,24 @@ export function formatLiveReadingAlert(
     lines.push("");
   }
 
+  if (reading.varFreezeAlert) {
+    lines.push(`⚠️ *${e("Pausa/revisão VAR ativa — aguardar confirmação antes de entrar.")}*`, "");
+  }
+
   lines.push(
-    `📊 ${e(reading.trendLabel)} _${e(`(${reading.confidenceLabel})`)}_`,
+    `📊 ${e(reading.trendLabel)} _${e(`(${reading.confidenceLabel}${reading.trustGrade ? ` · confiança ${reading.trustGrade.toLowerCase()}` : ""})`)}_`,
+    ...(reading.liveProbPct
+      ? [
+          `🧮 ${e("Probabilidades live:")} 1 *${e(`${Math.round(reading.liveProbPct.home)}%`)}* · X *${e(`${Math.round(reading.liveProbPct.draw)}%`)}* · 2 *${e(`${Math.round(reading.liveProbPct.away)}%`)}*`,
+        ]
+      : []),
+    ...(reading.remainingXg
+      ? [
+          `⚡ ${e(`xG restante: ${(reading.remainingXg.home + reading.remainingXg.away).toFixed(2)} (${reading.remainingXg.home.toFixed(2)} — ${reading.remainingXg.away.toFixed(2)})`)}`,
+        ]
+      : []),
     `📈 ${e("Tendência de golos:")} Over 2\\.5 *${e(`${Math.round(reading.over25Pct)}%`)}* · ${e("Ambas marcam")} *${e(`${Math.round(reading.bttsPct)}%`)}*`,
+    ...(reading.momentumNote ? [`🔥 ${e(reading.momentumNote)}`] : []),
     reading.liveOdds
       ? `💰 Odds live: 1 *${e(reading.liveOdds.home.toFixed(2))}* · X *${e(reading.liveOdds.draw.toFixed(2))}* · 2 *${e(reading.liveOdds.away.toFixed(2))}*`
       : `💰 Odds live: _${e("indisponíveis neste feed")}_`
@@ -1042,6 +1062,8 @@ export type TelegramTrackedPick = {
   market: string;
   selection: string;
   odds: number;
+  /** Probabilidade estimada pelo modelo no momento do envio (0..1) para cálculo de Brier e viés. */
+  probability?: number | null;
   stakeUnits: number | null;
   placedAt: string;
   placedPhase: "pre" | "in";
@@ -1190,6 +1212,12 @@ export type TelegramMarketStats = {
   thresholdShift: number;
   /** Média móvel exponencial da taxa de acerto (0..1). */
   emaHitRate: number;
+  /** Métricas de calibração probabilística (Brier score e viés previsto − real). */
+  brierSum?: number;
+  predProbSum?: number;
+  predCount?: number;
+  avgBrier?: number | null;
+  calibrationBias?: number;
   updatedAt: string;
 };
 
@@ -1218,6 +1246,11 @@ const EMPTY_BUCKET_STATS = (nowIso: string): TelegramMarketStats => ({
   profitUnits: 0,
   thresholdShift: 0,
   emaHitRate: 0.55,
+  brierSum: 0,
+  predProbSum: 0,
+  predCount: 0,
+  avgBrier: null,
+  calibrationBias: 0,
   updatedAt: nowIso,
 });
 
@@ -1272,9 +1305,18 @@ function updateBucketStats(
   outcome: TelegramPickOutcome,
   odds: number,
   stakeUnits: number | null,
+  predictedProb: number | null | undefined,
   nowIso: string
 ): TelegramMarketStats {
-  const next: TelegramMarketStats = { ...bucket, updatedAt: nowIso };
+  const next: TelegramMarketStats = {
+    ...bucket,
+    brierSum: bucket.brierSum ?? 0,
+    predProbSum: bucket.predProbSum ?? 0,
+    predCount: bucket.predCount ?? 0,
+    avgBrier: bucket.avgBrier ?? null,
+    calibrationBias: bucket.calibrationBias ?? 0,
+    updatedAt: nowIso,
+  };
   if (outcome === "VOID") {
     next.voids += 1;
     return next;
@@ -1290,6 +1332,26 @@ function updateBucketStats(
     );
   }
 
+  // Calibração probabilística (Brier score & viés sobreconfiança = previsto - real)
+  if (
+    typeof predictedProb === "number" &&
+    Number.isFinite(predictedProb) &&
+    predictedProb > 0 &&
+    predictedProb < 1
+  ) {
+    const p = Math.max(0.01, Math.min(0.99, predictedProb));
+    next.predCount = (next.predCount ?? 0) + 1;
+    next.predProbSum = Number(((next.predProbSum ?? 0) + p).toFixed(4));
+    next.brierSum = Number(((next.brierSum ?? 0) + (p - hit) ** 2).toFixed(4));
+    next.avgBrier = Number((next.brierSum / next.predCount).toFixed(4));
+    // Smooth shrinkage toward 0 bias with prior weight 8 pseudo-games
+    const rawGap = next.predProbSum / next.predCount - (next.wins / Math.max(1, next.wins + next.losses));
+    const biasWeight = next.predCount / (next.predCount + 8);
+    next.calibrationBias = Number(
+      Math.max(-0.12, Math.min(0.15, rawGap * biasWeight)).toFixed(4)
+    );
+  }
+
   const alpha = 0.25;
   next.emaHitRate = Number((alpha * hit + (1 - alpha) * next.emaHitRate).toFixed(4));
 
@@ -1297,20 +1359,29 @@ function updateBucketStats(
   const decided = next.wins + next.losses;
   const shrunkRate = (next.wins + 4 * 0.55) / (decided + 4);
   if (decided >= 4) {
-    // Below 55% -> positive shift (stricter filter); above 64% -> gentle negative shift (higher priority)
-    const rawShift = (0.55 - shrunkRate) * 0.45;
-    next.thresholdShift = Number(Math.max(-0.04, Math.min(0.18, rawShift)).toFixed(4));
+    // Combine hit-rate deviation with ROI signal when staked bets exist
+    let rawShift = (0.55 - shrunkRate) * 0.45;
+    if (next.stakedCount >= 5) {
+      const avgRoiPerStake = next.profitUnits / next.stakedCount;
+      rawShift += Math.max(-0.04, Math.min(0.08, -avgRoiPerStake * 0.25));
+    }
+    if ((next.predCount ?? 0) >= 6 && (next.calibrationBias ?? 0) > 0.04) {
+      rawShift += Math.min(0.05, (next.calibrationBias ?? 0) * 0.5);
+    }
+    next.thresholdShift = Number(Math.max(-0.05, Math.min(0.20, rawShift)).toFixed(4));
   }
   return next;
 }
 
 /**
  * Regista um resultado liquidado (GREEN/RED/VOID) no motor de aprendizagem contínua.
- * Ajusta automaticamente o rigor e a prioridade por mercado, liga e fase (pré-live / ao vivo).
+ * Ajusta automaticamente o rigor, Brier score, viés de calibração e prioridade por mercado, liga e fase.
  */
 export function recordLearningOutcome(
   state: TelegramLearningState,
-  pick: Pick<TelegramTrackedPick, "market" | "league" | "placedPhase" | "odds" | "stakeUnits">,
+  pick: Pick<TelegramTrackedPick, "market" | "league" | "placedPhase" | "odds" | "stakeUnits"> & {
+    probability?: number | null;
+  },
   outcome: TelegramPickOutcome,
   nowIso = new Date().toISOString()
 ): TelegramLearningState {
@@ -1327,6 +1398,7 @@ export function recordLearningOutcome(
     outcome,
     pick.odds,
     pick.stakeUnits,
+    pick.probability,
     nowIso
   );
   state.byLeague[leagueKey] = updateBucketStats(
@@ -1334,6 +1406,7 @@ export function recordLearningOutcome(
     outcome,
     pick.odds,
     pick.stakeUnits,
+    pick.probability,
     nowIso
   );
   state.byPhase[phaseKey] = updateBucketStats(
@@ -1341,6 +1414,7 @@ export function recordLearningOutcome(
     outcome,
     pick.odds,
     pick.stakeUnits,
+    pick.probability,
     nowIso
   );
 
@@ -1349,6 +1423,24 @@ export function recordLearningOutcome(
     state.recentOutcomes = state.recentOutcomes.slice(-100);
   }
   return state;
+}
+
+/**
+ * Devolve o viés de sobreconfiança estimado (positivo = modelo superestima acerto)
+ * para subtrair automaticamente de previsões futuras na mesma liga/mercado/fase.
+ */
+export function getCalibratedProbabilityBias(
+  state: TelegramLearningState | undefined,
+  league: string,
+  market: string,
+  phase: "pre" | "in"
+): number {
+  if (!state) return 0;
+  const bucketKey = normalizeMarketBucket(market);
+  const bBias = state.byMarketBucket[bucketKey]?.calibrationBias ?? 0;
+  const lBias = state.byLeague[league]?.calibrationBias ?? 0;
+  const pBias = state.byPhase[phase]?.calibrationBias ?? 0;
+  return Number(Math.max(-0.08, Math.min(0.12, bBias * 0.55 + lBias * 0.25 + pBias * 0.2)).toFixed(4));
 }
 
 /**
@@ -1381,12 +1473,20 @@ export function getLearningScoreAdjustment(
       reason: `Mercado ${bucketKey} temporariamente restringido (${b.wins}G/${b.losses}R, EMA ${Math.round(b.emaHitRate * 100)}%).`,
     };
   }
+  const lDecided = l ? l.wins + l.losses : 0;
+  if (l && lDecided >= 8 && l.emaHitRate < 0.32 && (l.stakedCount < 5 || l.profitUnits < 0)) {
+    return {
+      adjustment,
+      avoid: true,
+      reason: `Liga ${league} temporariamente restringida (${l.wins}G/${l.losses}R, EMA ${Math.round(l.emaHitRate * 100)}%).`,
+    };
+  }
   return { adjustment, avoid: false, reason: null };
 }
 
 /**
- * Devolve um reforço adicional de edge mínimo exigido em pré-jogo para ligas/mercados
- * que tenham apresentado taxa de acerto abaixo da meta (0..+0.04).
+ * Devolve um reforço adicional de edge mínimo exigido para ligas/mercados
+ * que tenham apresentado taxa de acerto ou calibração abaixo da meta (0..+0.05).
  */
 export function getLearnedMinEdgeBoost(
   state: TelegramLearningState | undefined,
@@ -1397,7 +1497,8 @@ export function getLearnedMinEdgeBoost(
   const bucketKey = normalizeMarketBucket(market);
   const bShift = Math.max(0, state.byMarketBucket[bucketKey]?.thresholdShift ?? 0);
   const lShift = Math.max(0, state.byLeague[league]?.thresholdShift ?? 0);
-  return Number(Math.min(0.04, (bShift * 0.7 + lShift * 0.3) * 0.25).toFixed(4));
+  const biasBoost = Math.max(0, state.byMarketBucket[bucketKey]?.calibrationBias ?? 0) * 0.35;
+  return Number(Math.min(0.05, (bShift * 0.7 + lShift * 0.3) * 0.25 + biasBoost).toFixed(4));
 }
 
 function pctStr(wins: number, losses: number): string {
@@ -1415,6 +1516,13 @@ export function formatLearningSummary(
   const overallPct = pctStr(state.totalGreen, state.totalRed);
   const pre = state.byPhase.pre;
   const live = state.byPhase.in;
+  const totalProfit = Number((pre.profitUnits + live.profitUnits).toFixed(2));
+  const totalStaked = pre.stakedCount + live.stakedCount;
+  const totalPredCount = (pre.predCount ?? 0) + (live.predCount ?? 0);
+  const weightedBrier =
+    totalPredCount > 0
+      ? ((pre.brierSum ?? 0) + (live.brierSum ?? 0)) / totalPredCount
+      : null;
 
   const lines: string[] = [
     `🧠 *${e("MARB0R0BETS · APRENDIZAGEM CONTÍNUA")}*`,
@@ -1422,6 +1530,19 @@ export function formatLearningSummary(
     `📊 *${e("Resumo global")}*: 🟢 *${e(String(state.totalGreen))}* · 🔴 *${e(String(state.totalRed))}* · ⚪ *${e(String(state.totalVoid))}* \\(${e(`acerto ${overallPct} em ${decided} decididos`)}\\)`,
     `⏱ ${e("Pré-live:")} *${e(`${pre.wins}G/${pre.losses}R`)}* \\(${e(pctStr(pre.wins, pre.losses))}\\) · ${e("Ao vivo:")} *${e(`${live.wins}G/${live.losses}R`)}* \\(${e(pctStr(live.wins, live.losses))}\\)`,
   ];
+
+  if (totalStaked > 0) {
+    const sign = totalProfit >= 0 ? "+" : "";
+    lines.push(
+      `💵 ${e("Saldo com stake sugerido:")} *${e(`${sign}${totalProfit.toFixed(2).replace(".", ",")} u`)}* \\(${e(`${totalStaked} tips`)}\\)`
+    );
+  }
+  if (weightedBrier !== null && totalPredCount >= 4) {
+    const quality = weightedBrier <= 0.2 ? "excelente" : weightedBrier <= 0.24 ? "boa" : "a ajustar";
+    lines.push(
+      `🎯 ${e("Calibração (Brier):")} *${e(weightedBrier.toFixed(3))}* _${e(`(${quality} · quanto menor, melhor)`)}_`
+    );
+  }
 
   const marketEntries = Object.entries(state.byMarketBucket)
     .filter(([, s]) => s.wins + s.losses > 0)
@@ -1438,21 +1559,44 @@ export function formatLearningSummary(
             : s.thresholdShift < -0.01
               ? "⭐ prioridade"
               : "neutro";
+      const biasNote =
+        (s.predCount ?? 0) >= 6 && Math.abs(s.calibrationBias ?? 0) >= 0.03
+          ? ` · viés ${(s.calibrationBias ?? 0) > 0 ? "+" : ""}${Math.round((s.calibrationBias ?? 0) * 100)}pp`
+          : "";
       lines.push(
-        `   ${e(key)}: *${e(`${s.wins}G/${s.losses}R`)}* \\(${e(pctStr(s.wins, s.losses))}\\) · _${e(status)}_`
+        `   ${e(key)}: *${e(`${s.wins}G/${s.losses}R`)}* \\(${e(pctStr(s.wins, s.losses))}${e(biasNote)}\\) · _${e(status)}_`
       );
     }
   } else {
     lines.push(
       "",
-      `_${e("Ainda sem resultados liquidados suficientes. Assim que os primeiros jogos fecharem GREEN/RED, o motor ajusta pesos e rigor automaticamente.")}_`
+      `_${e("Ainda sem resultados liquidados suficientes. Assim que os primeiros jogos fecharem GREEN/RED, o motor ajusta pesos, Brier e rigor automaticamente.")}_`
     );
+  }
+
+  const leagueEntries = Object.entries(state.byLeague)
+    .filter(([, s]) => s.wins + s.losses >= 4)
+    .sort((a, b) => b[1].emaHitRate - a[1].emaHitRate);
+  if (leagueEntries.length > 0) {
+    lines.push("", `🏆 *${e("Ligas em destaque")}*`);
+    const topLeague = leagueEntries[0];
+    lines.push(
+      `   ⭐ ${e(topLeague[0])}: *${e(`${topLeague[1].wins}G/${topLeague[1].losses}R`)}* \\(${e(pctStr(topLeague[1].wins, topLeague[1].losses))}\\)`
+    );
+    if (leagueEntries.length > 1) {
+      const worstLeague = leagueEntries[leagueEntries.length - 1];
+      if (worstLeague[0] !== topLeague[0] && worstLeague[1].emaHitRate < 0.45) {
+        lines.push(
+          `   ⚠️ ${e(worstLeague[0])}: *${e(`${worstLeague[1].wins}G/${worstLeague[1].losses}R`)}* \\(${e(pctStr(worstLeague[1].wins, worstLeague[1].losses))}\\)`
+        );
+      }
+    }
   }
 
   const safeUrl = isValidPublicHttpUrl(appUrl);
   lines.push(
     "",
-    `_${e("Nota honesta: nenhum modelo garante 100% GREEN, mas o motor ajusta prioridades automaticamente com base nos teus resultados reais.")}_`
+    `_${e("Nota honesta: nenhum modelo garante 100% GREEN, mas o motor ajusta prioridades e calibra a sobreconfiança automaticamente com base nos teus resultados reais.")}_`
   );
   if (safeUrl) lines.push(`_${e(safeUrl)}_`);
   return clampTelegramLength(lines.join("\n"));

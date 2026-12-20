@@ -6,7 +6,7 @@ import {
   type ConfidenceGrade,
   type TipsterConfig,
 } from "./tipster-engine.ts";
-import { applyQualityGate } from "./agent-quality.ts";
+import { applyQualityGate, QUALITY_GATE_THRESHOLDS } from "./agent-quality.ts";
 import { supervisorTvdVeto } from "./agent-evolution.ts";
 import { minEdgeForOdds, shinFairProbabilities } from "./evolution-agents.ts";
 import {
@@ -231,23 +231,35 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         }
       }
 
+      const effectiveMinEdge =
+        options.minimumEdge === undefined && option.odds > 2.2
+          ? minEdgeForOdds(option.odds, minimumEdge)
+          : minimumEdge;
+
       const gate = applyQualityGate({
         probability: option.probability,
         marketFairProb: option.fair,
         edge: option.probability - option.fair,
         expectedValue: option.probability * option.odds - 1,
+        odds: option.odds,
         consensusPct: consensus,
         historicalMatches: match.historicalMatches,
         supervisorDecision: supervisor.decision === "observar" ? "observar" : "acompanhar",
+        thresholds: !tipsterMode
+          ? {
+              minHistoricalMatches:
+                options.minLeagueMatches !== undefined
+                  ? Math.min(options.minLeagueMatches, QUALITY_GATE_THRESHOLDS.minHistoricalMatches)
+                  : undefined,
+              minEdge: options.minimumEdge !== undefined ? effectiveMinEdge : undefined,
+              minExpectedValue: options.minimumExpectedValue,
+            }
+          : undefined,
       });
 
       const probability = gate.adjustedProbability;
       const edge = probability - option.fair;
       const expectedValue = probability * option.odds - 1;
-      const effectiveMinEdge =
-        options.minimumEdge === undefined && option.odds > 2.2
-          ? minEdgeForOdds(option.odds, minimumEdge)
-          : minimumEdge;
 
       if (!gate.pass || edge < effectiveMinEdge || expectedValue < minimumExpectedValue) continue;
 

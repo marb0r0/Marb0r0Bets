@@ -117,34 +117,46 @@ export function calibrateProbability(
   market: string,
   rawProb: number
 ): { probability: number; note: string } {
+  const safeRaw = Math.max(0.02, Math.min(0.98, clamp01(rawProb)));
   const cal = loadCalibration(storage);
   const key = `${league}|${market}`;
   const entry = cal[key];
   if (!entry) return { probability: clamp01(rawProb), note: "Sem calibração liga×mercado." };
-  const bi = binIndex(rawProb);
+  const bi = binIndex(safeRaw);
   const b = entry.bins[bi];
-  if (b.n < 8) {
-    let n = b.n;
-    let y = b.sumY;
+  const priorStrength = 20;
+
+  // Use smooth Empirical Bayes shrinkage: w = n / (n + priorStrength)
+  // Avoids sharp cliff jumps (e.g. n=7 -> 0% vs n=8 -> 60% noisy weight)
+  let n = b.n;
+  let y = b.sumY;
+  let label = `Calibrado (EB) liga×mercado n=${b.n}.`;
+  if (n < 12) {
+    // Pool neighboring bins with half weight for stability when the exact bin is sparse
+    let poolN = b.n;
+    let poolY = b.sumY;
     if (bi > 0) {
-      n += entry.bins[bi - 1].n;
-      y += entry.bins[bi - 1].sumY;
+      poolN += entry.bins[bi - 1].n * 0.5;
+      poolY += entry.bins[bi - 1].sumY * 0.5;
     }
     if (bi < 9) {
-      n += entry.bins[bi + 1].n;
-      y += entry.bins[bi + 1].sumY;
+      poolN += entry.bins[bi + 1].n * 0.5;
+      poolY += entry.bins[bi + 1].sumY * 0.5;
     }
-    if (n < 8) return { probability: clamp01(rawProb), note: `Calibração frágil (n=${n}).` };
-    const emp = y / n;
-    return {
-      probability: 0.55 * clamp01(rawProb) + 0.45 * emp,
-      note: `Calibrado (suave) liga×mercado n=${n}.`,
-    };
+    if (poolN < 6) {
+      return { probability: clamp01(rawProb), note: `Calibração frágil (n=${Math.round(poolN)}).` };
+    }
+    n = poolN;
+    y = poolY;
+    label = `Calibrado (suave EB) liga×mercado n≈${Math.round(poolN)}.`;
   }
-  const emp = b.sumY / b.n;
+
+  const emp = y / n;
+  const empWeight = n / (n + priorStrength);
+  const calibrated = Math.max(0.02, Math.min(0.98, (1 - empWeight) * safeRaw + empWeight * emp));
   return {
-    probability: 0.4 * clamp01(rawProb) + 0.6 * emp,
-    note: `Calibrado liga×mercado n=${b.n}.`,
+    probability: Number(calibrated.toFixed(4)),
+    note: label,
   };
 }
 

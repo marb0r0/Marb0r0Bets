@@ -137,3 +137,41 @@ test("engineVotesToAgentVotes skips neutro", () => {
   assert.equal(votes.length, 1);
   assert.equal(votes[0].side, "home");
 });
+
+test("applyQualityGate rejects raw EV when residual EV after shrinkage is below threshold", () => {
+  // Raw model=0.62 vs market=0.54 at odd=1.655 gives raw EV = +2.61% (>= 2%),
+  // but with n=30 (< fullSample=35) shrinkage pulls probability to 0.6149 => residual EV = +1.76% (< 2%)
+  const shrunk = applyQualityGate({
+    probability: 0.62,
+    marketFairProb: 0.54,
+    edge: 0.08,
+    expectedValue: 0.62 * 1.655 - 1,
+    odds: 1.655,
+    consensusPct: 0.72,
+    historicalMatches: 30,
+  });
+  assert.equal(shrunk.pass, false);
+  assert.ok(shrunk.residualExpectedValue !== undefined);
+  assert.ok(shrunk.residualExpectedValue < QUALITY_GATE_THRESHOLDS.minExpectedValue);
+  assert.ok(shrunk.cautions.some((c) => c.includes("após shrinkage")));
+});
+
+test("applyQualityGate honors explicit thresholds override for non-tipster profiles", () => {
+  const relaxed = applyQualityGate({
+    probability: 0.6,
+    marketFairProb: 0.53,
+    edge: 0.07,
+    expectedValue: 0.11,
+    odds: 1.85,
+    consensusPct: 0.7,
+    historicalMatches: 18,
+    thresholds: {
+      minHistoricalMatches: 12,
+      minEdge: 0.03,
+      minExpectedValue: 0.015,
+    },
+  });
+  assert.equal(relaxed.pass, true);
+  assert.ok(relaxed.residualExpectedValue !== undefined && relaxed.residualExpectedValue >= 0.015);
+});
+

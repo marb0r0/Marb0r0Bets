@@ -20,6 +20,7 @@ import {
   formatPreMatchDigest,
   formatSinglePickCard,
   formatValueBar,
+  getCalibratedProbabilityBias,
   getLearnedMinEdgeBoost,
   getLearningScoreAdjustment,
   hasActiveTrackedPickForMatch,
@@ -524,5 +525,88 @@ test("continuous learning tracks outcomes, pauses weak markets, boosts strong on
   assert.ok(summary.includes("⭐ prioridade"));
   assert.ok(summary.includes("nenhum modelo garante 100% GREEN"));
 });
+
+test("continuous learning computes Brier score, calibration bias, league throttling, and enhanced live card", () => {
+  const state = createEmptyLearningState("2026-12-20T12:00:00Z");
+
+  // 8 overconfident predictions on Serie A / Over 2.5 (predicted 0.80, hit only 2/8 = 0.25)
+  for (let i = 0; i < 8; i++) {
+    recordLearningOutcome(
+      state,
+      {
+        market: "Over 2.5",
+        league: "Serie A",
+        placedPhase: "in",
+        odds: 1.85,
+        stakeUnits: 1,
+        probability: 0.8,
+      },
+      i < 2 ? "GREEN" : "RED",
+      `2026-12-20T1${i}:00:00Z`
+    );
+  }
+  const bias = getCalibratedProbabilityBias(state, "Serie A", "Over 2.5", "in");
+  assert.ok(bias > 0.04 && bias <= 0.12);
+
+  const brier = state.byMarketBucket["OVER"]?.avgBrier ?? null;
+  assert.ok(brier !== null && brier > 0.3);
+
+  // League-level auto-throttle after 8 decided picks with poor EMA and negative units
+  const leagueAdj = getLearningScoreAdjustment(state, "Serie A", "1", "pre");
+  assert.equal(leagueAdj.avoid, true);
+  assert.ok(leagueAdj.adjustment < 0);
+
+  // Add a strong league to verify top/bottom leagues + Brier + units in summary
+  for (let i = 0; i < 5; i++) {
+    recordLearningOutcome(
+      state,
+      {
+        market: "Under 3.5",
+        league: "Liga Portugal",
+        placedPhase: "pre",
+        odds: 1.9,
+        stakeUnits: 1,
+        probability: 0.62,
+      },
+      i < 4 ? "GREEN" : "RED",
+      `2026-12-20T2${i % 4}:00:00Z`
+    );
+  }
+  const summary = formatLearningSummary(state, "https://marb0ro-bets.vercel.app");
+  assert.ok(summary.includes("Brier"));
+  assert.ok(summary.includes("viés"));
+  assert.ok(summary.includes("Ligas"));
+  assert.ok(summary.includes("Serie A"));
+  assert.ok(summary.includes("Liga Portugal"));
+
+  // Enriched live card renders Dixon-Coles remaining xG, live prob, momentum, and VAR freeze alert
+  const liveCard = formatLiveReadingAlert({
+    matchId: "m-var",
+    league: "Premier League",
+    match: "Arsenal vs Liverpool",
+    minute: 63,
+    score: "1-1",
+    detail: "63'",
+    trendLabel: "Pressão do Arsenal",
+    confidenceLabel: "modelo live Dixon-Coles",
+    over25Pct: 71,
+    bttsPct: 100,
+    liveOdds: { home: 2.1, draw: 3.3, away: 3.6 },
+    historicalMatches: 35,
+    nextCallLabel: "Mais de 2.5 golos",
+    nextCallReason: "Ritmo elevado de remates enquadrados.",
+    liveProbPct: { home: 44, draw: 29, away: 27 },
+    remainingXg: { home: 0.85, away: 0.57 },
+    momentumNote: "Arsenal dominou os últimos 15' (4 remates)",
+    varFreezeAlert: true,
+    trustGrade: "B",
+  });
+  assert.ok(liveCard.includes("44%"));
+  assert.ok(liveCard.includes("1\\.42"));
+  assert.ok(liveCard.includes("0\\.85"));
+  assert.ok(liveCard.includes("VAR"));
+  assert.ok(liveCard.includes("Arsenal dominou"));
+});
+
 
 

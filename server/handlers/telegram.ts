@@ -5,13 +5,18 @@ import path from "node:path";
 import { buildDecisionScan } from "../../src/lib/decision-engine.ts";
 import { TIPSTER_STANDARD } from "../../src/lib/tipster-engine.ts";
 import {
+  calculateLiveForecast,
   collectCompletedMatchesForLedger,
+  computeMarketConsensus,
   fetchFootballBoardByDateDirect,
   getLeaguePrior,
   scoreMatrix,
   topExactScores,
+  type LiveForecast,
+  type MatchDetail,
   type MatchView,
 } from "../../src/lib/football.ts";
+import { shinFairProbabilities } from "../../src/lib/evolution-agents.ts";
 import { fetchSoccerSummaryRaw } from "../../src/lib/espn-cache.ts";
 import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
@@ -30,6 +35,7 @@ import {
   formatPickResultAlert,
   formatPreLiveReadingCard,
   formatSinglePickCard,
+  getCalibratedProbabilityBias,
   getLearnedMinEdgeBoost,
   getLearningScoreAdjustment,
   hasActiveTrackedPickForMatch,
@@ -1023,14 +1029,12 @@ function buildPreLiveReadings(
     if (Number.isFinite(kickoffTs) && kickoffTs < now - 5 * 60 * 1000) continue;
     if (options.onlyLisbonDate && lisbonDateKey(m.kickoff) !== options.onlyLisbonDate) continue;
     if (!m.odds || m.odds.home <= 1.01 || m.odds.draw <= 1.01 || m.odds.away <= 1.01) continue;
-    const invH = 1 / m.odds.home;
-    const invD = 1 / m.odds.draw;
-    const invA = 1 / m.odds.away;
-    const overround = invH + invD + invA;
-    if (!Number.isFinite(overround) || overround <= 0) continue;
-    const fairH = invH / overround;
-    const fairD = invD / overround;
-    const fairA = invA / overround;
+    const shin = shinFairProbabilities([m.odds.home, m.odds.draw, m.odds.away]);
+    if (![shin.home, shin.draw, shin.away].every((v) => Number.isFinite(v) && v > 0)) continue;
+    const consensus = computeMarketConsensus(m);
+    const fairH = consensus ? consensus.fairMarket.home : shin.home;
+    const fairD = consensus ? consensus.fairMarket.draw : shin.draw;
+    const fairA = consensus ? consensus.fairMarket.away : shin.away;
     const outcomes = [
       { key: "1" as const, label: `${m.home} (1)`, odd: m.odds.home, fair: fairH, model: m.modelRaw.home, safe: `${m.home} ou Empate (1X)` },
       { key: "X" as const, label: "Empate (X)", odd: m.odds.draw, fair: fairD, model: m.modelRaw.draw, safe: null },
@@ -1038,7 +1042,13 @@ function buildPreLiveReadings(
     ];
     outcomes.sort((a, b) => b.fair - a.fair);
     const best = outcomes[0];
-    const safeLine = best.key !== "X" && best.fair < 0.62 ? best.safe : best.key !== "X" && best.fair < 0.72 ? `${best.key === "1" ? m.home : m.away} (DNB / Empate Anula)` : null;
+    // Protect with 1X/X2 whenever draw risk is elevated (>=27%) or favourite prob < 62%
+    const safeLine =
+      best.key !== "X" && (best.fair < 0.62 || fairD >= 0.27)
+        ? best.safe
+        : best.key !== "X" && best.fair < 0.72
+          ? `${best.key === "1" ? m.home : m.away} (DNB / Empate Anula)`
+          : null;
     readings.push({
       matchId: m.id,
       league: m.league,
@@ -1048,7 +1058,7 @@ function buildPreLiveReadings(
       safeLine,
       odd: best.odd,
       fairProbPct: best.fair * 100,
-      modelProbPct: best.model * 100,
+      modelProbPct: (consensus ? consensus[best.key === "1" ? "home" : best.key === "X" ? "draw" : "away"] : best.model) * 100,
       xgHome: m.homeXg,
       xgAway: m.awayXg,
       over25Pct: m.model.over25 * 100,
@@ -1062,6 +1072,33 @@ function buildPreLiveReadings(
   readings.sort((a, b) => a.kickoffTs - b.kickoffTs || b.fairProbPct - a.fairProbPct);
   const sliced = typeof options.limit === "number" && options.limit > 0 ? readings.slice(0, options.limit) : readings;
   return sliced.map(({ kickoffTs: _k, ...rest }) => rest);
+}
+
+function buildStatsForLiveForecast(
+  ctx: TelegramRichContext | undefined
+): MatchDetail["statistics"] | undefined {
+  if (!ctx?.liveStats?.length) return undefined;
+  const rows: MatchDetail["statistics"] = [];
+  for (const s of ctx.liveStats) {
+    if (/posse/i.test(s.label)) rows.push({ name: "Possession", home: s.home, away: s.away, category: "Possession" });
+    else if (/baliza/i.test(s.label)) rows.push({ name: "Shots on Target", home: s.home, away: s.away, category: "Shots" });
+    else if (/totais/i.test(s.label)) rows.push({ name: "Total Shots", home: s.home, away: s.away, category: "Shots" });
+    else if (/canto/i.test(s.label)) rows.push({ name: "Corners", home: s.home, away: s.away, category: "Corners" });
+    else if (/amarelo/i.test(s.label)) rows.push({ name: "Yellow Cards", home: s.home, away: s.away, category: "Discipline" });
+    else if (/vermelho/i.test(s.label)) rows.push({ name: "Red Cards", home: s.home, away: s.away, category: "Discipline" });
+  }
+  return rows.length > 0 ? rows : undefined;
+}
+
+function computeLiveForecastSafe(
+  match: MatchView,
+  ctx?: TelegramRichContext
+): LiveForecast | null {
+  try {
+    return calculateLiveForecast(match, buildStatsForLiveForecast(ctx));
+  } catch {
+    return null;
+  }
 }
 
 function parseRedCardsFromContext(ctx: TelegramRichContext | undefined): { home: number; away: number } | null {
@@ -1087,13 +1124,14 @@ function buildNextLiveCall(params: {
   homeScore: number;
   awayScore: number;
   liveCtx?: TelegramRichContext;
+  liveForecast?: LiveForecast | null;
   trigger: "kickoff" | "goal" | "red_card" | "2h" | "on_demand";
   scorerName?: string | null;
   redTeamName?: string | null;
   advTeamName?: string | null;
   learning?: TelegramLearningState;
-}): { label: string; market: string | null; reason: string } {
-  const { match, minute, homeScore: hs, awayScore: as, liveCtx, trigger, scorerName, redTeamName, advTeamName, learning } = params;
+}): { label: string; market: string | null; reason: string; probability?: number | null } {
+  const { match, minute, homeScore: hs, awayScore: as, liveCtx, liveForecast, trigger, scorerName, redTeamName, advTeamName, learning } = params;
   const total = hs + as;
   const preTotalXg = (match.homeXg || 1.2) + (match.awayXg || 1.1);
   const sot = parseShotsOnTargetTotal(liveCtx);
@@ -1192,9 +1230,33 @@ function buildNextLiveCall(params: {
     });
   }
 
+  const findLiveMarketProb = (marketCode: string): number | null => {
+    if (!liveForecast) return null;
+    const m = marketCode.toLowerCase();
+    const overMatch = m.match(/^over\s+(\d+(?:\.\d+)?)$/);
+    if (overMatch) {
+      const target = `Over ${overMatch[1].replace(".", ",")}`;
+      return liveForecast.markets.find((mk) => mk.name === target)?.probability ?? null;
+    }
+    const underMatch = m.match(/^under\s+(\d+(?:\.\d+)?)$/);
+    if (underMatch) {
+      const target = `Under ${underMatch[1].replace(".", ",")}`;
+      return liveForecast.markets.find((mk) => mk.name === target)?.probability ?? null;
+    }
+    if (m === "btts yes") {
+      return liveForecast.markets.find((mk) => mk.name === "BTTS — Sim")?.probability ?? null;
+    }
+    return null;
+  };
+
   const scored = candidates.map((cand) => {
     const learn = getLearningScoreAdjustment(learning, match.league, cand.market, "in");
-    return { cand, learn, score: cand.baseScore + learn.adjustment };
+    const bias = getCalibratedProbabilityBias(learning, match.league, cand.market, "in");
+    const rawProb = findLiveMarketProb(cand.market);
+    const calProb = rawProb !== null ? Math.max(0.05, Math.min(0.95, rawProb - bias)) : null;
+    // Blend real Dixon-Coles live probability with heuristic tactical trigger score
+    const effectiveBase = calProb !== null ? 0.55 * calProb + 0.45 * cand.baseScore : cand.baseScore;
+    return { cand, learn, calProb, score: effectiveBase + learn.adjustment };
   });
   const allowed = scored.filter((item) => !item.learn.avoid);
   const pool = allowed.length > 0 ? allowed : scored;
@@ -1203,6 +1265,9 @@ function buildNextLiveCall(params: {
   const avoidedNames = scored.filter((item) => item.learn.avoid).map((item) => item.cand.market);
 
   let reason = winner.cand.reason;
+  if (winner.calProb !== null) {
+    reason += ` (modelo live: ${Math.round(winner.calProb * 100)}%)`;
+  }
   if (allowed.length === 0 && winner.learn.reason) {
     reason += ` (${winner.learn.reason})`;
   } else if (avoidedNames.length > 0 && winner.cand.market !== avoidedNames[0]) {
@@ -1215,6 +1280,7 @@ function buildNextLiveCall(params: {
     label: winner.cand.label,
     market: winner.cand.market,
     reason,
+    probability: winner.calProb,
   };
 }
 
@@ -1227,12 +1293,15 @@ function buildLiveReading(
     eventBadge?: string;
     nextCallLabel?: string | null;
     nextCallReason?: string | null;
+    liveForecast?: LiveForecast | null;
   }
 ): TelegramLiveReading {
   const hs = Number(match.homeScore ?? 0);
   const as = Number(match.awayScore ?? 0);
   const diff = hs - as;
   const totalGoals = hs + as;
+  const fc = extras?.liveForecast ?? null;
+
   let trendLabel = "Jogo equilibrado";
   if (diff >= 2) trendLabel = `${match.home} controla com margem confortável`;
   else if (diff === 1) trendLabel = minute >= 70 ? `${match.home} em vantagem na reta final` : `${match.home} em vantagem`;
@@ -1242,15 +1311,29 @@ function buildLiveReading(
   else if (totalGoals >= 2 && minute <= 60) trendLabel = "Jogo aberto (tendência de mais golos)";
 
   const confidenceLabel =
-    match.historicalMatches >= TELEGRAM_MIN_HISTORY && liveOdds
-      ? "modelo + odds live"
-      : match.historicalMatches >= TELEGRAM_MIN_HISTORY
-        ? "modelo + estado do jogo"
-        : "estado do jogo";
+    fc && liveOdds
+      ? "Dixon-Coles live + odds"
+      : fc
+        ? "Dixon-Coles live"
+        : match.historicalMatches >= TELEGRAM_MIN_HISTORY && liveOdds
+          ? "modelo + odds live"
+          : "estado do jogo";
 
   const remainingFactor = minute > 0 ? Math.max(0.15, (95 - Math.min(90, minute)) / 90) : 0.7;
-  const liveOver25 = totalGoals >= 3 ? 100 : Math.min(96, Math.max(8, (match.model.over25 * 100) * (0.45 + 0.55 * remainingFactor) + (totalGoals * 22)));
-  const liveBtts = hs > 0 && as > 0 ? 100 : Math.min(95, Math.max(8, (match.model.btts * 100) * (0.4 + 0.6 * remainingFactor) + (totalGoals > 0 ? 18 : 0)));
+  const fcOver25 = fc?.markets.find((mk) => mk.name === "Over 2,5")?.probability;
+  const fcBtts = fc?.markets.find((mk) => mk.name === "BTTS — Sim")?.probability;
+  const liveOver25 =
+    totalGoals >= 3
+      ? 100
+      : typeof fcOver25 === "number"
+        ? Math.round(fcOver25 * 100)
+        : Math.min(96, Math.max(8, (match.model.over25 * 100) * (0.45 + 0.55 * remainingFactor) + (totalGoals * 22)));
+  const liveBtts =
+    hs > 0 && as > 0
+      ? 100
+      : typeof fcBtts === "number"
+        ? Math.round(fcBtts * 100)
+        : Math.min(95, Math.max(8, (match.model.btts * 100) * (0.4 + 0.6 * remainingFactor) + (totalGoals > 0 ? 18 : 0)));
 
   return {
     matchId: match.id,
@@ -1268,6 +1351,17 @@ function buildLiveReading(
     eventBadge: extras?.eventBadge,
     nextCallLabel: extras?.nextCallLabel ?? null,
     nextCallReason: extras?.nextCallReason ?? null,
+    liveProbPct: fc
+      ? {
+          home: fc.probabilities.home * 100,
+          draw: fc.probabilities.draw * 100,
+          away: fc.probabilities.away * 100,
+        }
+      : null,
+    remainingXg: fc ? fc.remainingXg : null,
+    momentumNote: fc?.momentumNote ?? null,
+    varFreezeAlert: Boolean(fc?.varFreezeAlert),
+    trustGrade: fc?.liveTrustGrade,
   };
 }
 
@@ -1962,6 +2056,7 @@ export async function runScheduledPreMatchDigest(options?: {
               market: inferMarketCodeFromReading(card.reading.pickLabel, card.match.home, card.match.away),
               selection: card.reading.pickLabel,
               odds: card.reading.odd,
+              probability: Number((card.reading.modelProbPct / 100).toFixed(4)),
               stakeUnits: null,
               placedAt: new Date(tsNow).toISOString(),
               placedPhase: "pre",
@@ -2108,6 +2203,7 @@ export async function runScheduledPreMatchDigest(options?: {
             market: p.market,
             selection: `${p.selection} (${p.market})`,
             odds: p.odds,
+            probability: Number(p.probability.toFixed(4)),
             stakeUnits: computeQuarterKellyForTracking(p.probability, p.odds),
             placedAt: new Date(nowTs).toISOString(),
             placedPhase: "pre",
@@ -2286,12 +2382,14 @@ export async function runScheduledLiveScan() {
       );
       if (eligibleTargets.length === 0) return;
       const liveCtx = await ensureLiveCtx();
+      const liveForecast = computeLiveForecastSafe(match, liveCtx);
       const nextCall = buildNextLiveCall({
         match,
         minute,
         homeScore: hs,
         awayScore: as,
         liveCtx,
+        liveForecast,
         trigger: params.trigger,
         scorerName: params.scorerName,
         redTeamName: params.redTeamName,
@@ -2303,6 +2401,7 @@ export async function runScheduledLiveScan() {
           eventBadge: params.eventBadge,
           nextCallLabel: nextCall.label,
           nextCallReason: nextCall.reason,
+          liveForecast,
         }),
         context: liveCtx,
       };
@@ -2332,6 +2431,7 @@ export async function runScheduledLiveScan() {
               market: nextCall.market,
               selection: `${match.home} vs ${match.away} · ${nextCall.label}`,
               odds: liveOdds ? (nextCall.market === "1" ? liveOdds.home : nextCall.market === "2" ? liveOdds.away : 1.0) : 1.0,
+              probability: nextCall.probability ?? null,
               stakeUnits: null,
               placedAt: new Date(now).toISOString(),
               placedPhase: "in",
@@ -2407,7 +2507,15 @@ export async function runScheduledLiveScan() {
         if (Math.abs((newOdd - oldOdd) / oldOdd) < 0.05) continue;
         oddsMoves++;
         if (match.historicalMatches < TELEGRAM_MIN_HISTORY) continue;
-        const modelProb = match.modelRaw?.[side] ?? 0;
+        const liveCtx = await ensureLiveCtx();
+        const liveForecast = computeLiveForecastSafe(match, liveCtx);
+        // Never compare pre-match modelRaw against live in-play odds! Freeze during VAR or desync.
+        if (!liveForecast || liveForecast.varFreezeAlert || liveForecast.scoreReconciled === false) continue;
+        const sideMarket = side === "home" ? "1" : side === "draw" ? "X" : "2";
+        const bias = getCalibratedProbabilityBias(store.learning, match.league, sideMarket, "in");
+        const modelProb = Math.max(0.01, Math.min(0.99, liveForecast.probabilities[side] - bias));
+        const shinLive = shinFairProbabilities([liveOdds.home, liveOdds.draw, liveOdds.away]);
+        const shinLiveEdge = modelProb - shinLive[side];
         const evaluation = evaluateLiveOddsMovement({
           eventId: `${match.id}:${side}`,
           matchId: match.id,
@@ -2424,9 +2532,8 @@ export async function runScheduledLiveScan() {
           minEv: TELEGRAM_MIN_EV,
         });
         if (!evaluation.shouldAlert) continue;
-        const sideMarket = side === "home" ? "1" : side === "draw" ? "X" : "2";
         const edgeBoost = getLearnedMinEdgeBoost(store.learning, match.league, sideMarket);
-        if (evaluation.edge < TELEGRAM_MIN_EDGE + edgeBoost) continue;
+        if (shinLiveEdge < TELEGRAM_MIN_EDGE + edgeBoost) continue;
         const dedupeKey = computeAlertDedupeKey("live", `${match.id}:value:${side}`, "1X2");
         if (store.sentKeys[dedupeKey]) continue;
         const eligibleLiveTargets = targets.filter(
@@ -2435,7 +2542,6 @@ export async function runScheduledLiveScan() {
             !hasActiveTrackedPickForMatch(store.trackedPicks, match.id, sub.chatId, "in")
         );
         if (eligibleLiveTargets.length === 0) continue;
-        const liveCtx = await ensureLiveCtx();
         const alertText = formatLiveEdgeAlert(
           {
             eventId: `${match.id}:${side}`,
@@ -2451,7 +2557,7 @@ export async function runScheduledLiveScan() {
             newOdds: newOdd,
             context: liveCtx,
           },
-          evaluation,
+          { ...evaluation, edge: shinLiveEdge },
           appUrl
         );
         let liveAlertSent = 0;
@@ -2478,6 +2584,7 @@ export async function runScheduledLiveScan() {
               market: sideMarket,
               selection: sideLabels[side],
               odds: newOdd,
+              probability: Number(modelProb.toFixed(4)),
               stakeUnits: computeQuarterKellyForTracking(modelProb, newOdd),
               placedAt: new Date(now).toISOString(),
               placedPhase: "in",
@@ -2722,7 +2829,8 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
         const minute = mm ? Math.min(130, Number(mm[1])) : 0;
         const liveOdds = matchApiFootballOdds(m, store.apiFootball.liveOdds)?.odds ?? null;
         const ctx = await fetchTelegramRichContext(m);
-        const nextCall = buildNextLiveCall({ match: m, minute, homeScore: hs, awayScore: as, liveCtx: ctx, trigger: "on_demand", learning: store.learning });
+        const liveForecast = computeLiveForecastSafe(m, ctx);
+        const nextCall = buildNextLiveCall({ match: m, minute, homeScore: hs, awayScore: as, liveCtx: ctx, liveForecast, trigger: "on_demand", learning: store.learning });
         outLive.push(
           formatLiveReadingAlert(
             {
@@ -2730,6 +2838,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
                 eventBadge: "AO VIVO · PROGNÓSTICO",
                 nextCallLabel: nextCall.label,
                 nextCallReason: nextCall.reason,
+                liveForecast,
               }),
               context: ctx,
             },
