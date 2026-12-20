@@ -24,7 +24,7 @@
       "destination": "/api/router?__route=$1"
     },
     {
-      "source": "/((?!api/|assets/|sw\\.js$|manifest\\.webmanifest$|workbox-|favicon|apple-touch-icon|pwa-|icon\\.svg|robots\\.txt).*)",
+      "source": "/((?!api/|assets/|sw\\.js$|manifest\\.webmanifest$|workbox-|favicon|apple-touch-icon|pwa-|icon\\.svg|theme-init\\.js|robots\\.txt).*)",
       "destination": "/index.html"
     }
   ],
