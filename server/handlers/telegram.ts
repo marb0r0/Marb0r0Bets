@@ -20,6 +20,14 @@ import { shinFairProbabilities } from "../../src/lib/evolution-agents.ts";
 import { fetchSoccerSummaryRaw } from "../../src/lib/espn-cache.ts";
 import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
+import { evaluateQuant50Suite } from "../../src/lib/quant-innovations.ts";
+import {
+  computeAutonomousStudySnapshot,
+  createEmptyStudySnapshot,
+  formatAutonomousStudyReport,
+  sanitizeHistoricalLedger,
+  type AutonomousStudySnapshot,
+} from "../autonomous-study.ts";
 import {
   canSendToChat,
   computeAlertDedupeKey,
@@ -28,7 +36,8 @@ import {
   evaluateLiveOddsMovement,
   evaluateTrackedPickOutcome,
   filterAlertCandidates,
-  formatDailySlateHeader,
+  formatDailySummaryAlert,
+  formatFullDailySlateMessages,
   formatLearningSummary,
   formatLiveEdgeAlert,
   formatLiveReadingAlert,
@@ -86,6 +95,8 @@ type TelegramStore = {
   trackedPicks: TelegramTrackedPick[];
   learning: TelegramLearningState;
   lastDailySlateDate: string | null;
+  lastDailySummaryDate: string | null;
+  studyState: AutonomousStudySnapshot;
   historyBackfillOffset: number;
   lastHistoryBackfillAt: string | null;
   lastNoPickReportAt: string | null;
@@ -179,6 +190,30 @@ function lisbonShortDateLabel(dateKey: string): string {
   return m ? `${m[2]}/${m[1]}` : dateKey;
 }
 
+function lisbonHourMinute(input: Date = new Date()): { dateKey: string; hour: number; minute: number } {
+  const dateKey = lisbonDateKey(input);
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Europe/Lisbon",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(input);
+    const hour = Number(parts.find((p) => p.type === "hour")?.value ?? input.getUTCHours()) % 24;
+    const minute = Number(parts.find((p) => p.type === "minute")?.value ?? input.getUTCMinutes());
+    return { dateKey, hour, minute };
+  } catch {
+    return { dateKey, hour: input.getUTCHours(), minute: input.getUTCMinutes() };
+  }
+}
+
+function lisbonDateOffsetKey(daysOffset: number): string {
+  const d = new Date();
+  d.setUTCHours(12, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + daysOffset);
+  return lisbonDateKey(d);
+}
+
 type PersistenceMode = "postgres" | "file" | "memory";
 
 function getPersistenceMode(): PersistenceMode {
@@ -193,6 +228,8 @@ function createEmptyStore(): TelegramStore {
     trackedPicks: [],
     learning: createEmptyLearningState(),
     lastDailySlateDate: null,
+    lastDailySummaryDate: null,
+    studyState: createEmptyStudySnapshot(),
     historyBackfillOffset: 0,
     lastHistoryBackfillAt: null,
     lastNoPickReportAt: null,
@@ -231,6 +268,11 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
     trackedPicks: Array.isArray(raw?.trackedPicks) ? raw.trackedPicks.slice(-250) : [],
     learning: normalizeLearningState(raw?.learning),
     lastDailySlateDate: typeof raw?.lastDailySlateDate === "string" ? raw.lastDailySlateDate : null,
+    lastDailySummaryDate: typeof raw?.lastDailySummaryDate === "string" ? raw.lastDailySummaryDate : null,
+    studyState:
+      raw?.studyState && typeof raw.studyState === "object"
+        ? { ...createEmptyStudySnapshot(), ...raw.studyState }
+        : createEmptyStudySnapshot(),
     historyBackfillOffset: Number.isInteger(raw?.historyBackfillOffset) ? Math.max(0, Number(raw?.historyBackfillOffset)) : 0,
     lastHistoryBackfillAt: typeof raw?.lastHistoryBackfillAt === "string" ? raw.lastHistoryBackfillAt : null,
     lastNoPickReportAt: typeof raw?.lastNoPickReportAt === "string" ? raw.lastNoPickReportAt : null,
@@ -1019,10 +1061,11 @@ async function settleTrackedPicks(
 
 function buildPreLiveReadings(
   matches: MatchView[],
-  options: { onlyLisbonDate?: string; limit?: number } = {}
+  options: { onlyLisbonDate?: string; limit?: number; study?: AutonomousStudySnapshot; learning?: TelegramLearningState; trackedPicks?: TelegramTrackedPick[] } = {}
 ): TelegramPreLiveReading[] {
   const now = Date.now();
   const readings: Array<TelegramPreLiveReading & { kickoffTs: number }> = [];
+  const totalPre = matches.filter((x) => x.phase === "pre" && x.odds).length;
   for (const m of matches) {
     if (m.phase !== "pre") continue;
     const kickoffTs = Date.parse(m.kickoff);
@@ -1042,13 +1085,43 @@ function buildPreLiveReadings(
     ];
     outcomes.sort((a, b) => b.fair - a.fair);
     const best = outcomes[0];
+    const leagueProfile = options.study?.leagueProfiles?.[m.leagueId];
+    const modelProbForBest = consensus ? consensus[best.key === "1" ? "home" : best.key === "X" ? "draw" : "away"] : best.model;
+    const q50 = evaluateQuant50Suite({
+      phase: "pre",
+      league: m.league,
+      market: best.key,
+      odds: best.odd,
+      fairOddsProb: best.fair,
+      odds1x2: m.odds,
+      modelProb: modelProbForBest,
+      modelTriple: m.modelRaw,
+      marketTriple: { home: fairH, draw: fairD, away: fairA },
+      historicalMatches: m.historicalMatches,
+      historicalHomeMatches: m.historicalHomeMatches,
+      historicalAwayMatches: m.historicalAwayMatches,
+      homeXg: m.homeXg,
+      awayXg: m.awayXg,
+      leagueAvgGoals: leagueProfile?.avgGoals ?? options.study?.globalAvgGoals ?? null,
+      leagueDrawRate: leagueProfile?.drawRate ?? options.study?.globalDrawRate ?? null,
+      leagueHomeAdvGoals: leagueProfile?.homeAdvGoals ?? null,
+      over25Prob: m.model.over25,
+      bttsProb: m.model.btts,
+      kickoffIso: m.kickoff,
+      calibrationBias: options.learning ? getCalibratedProbabilityBias(options.learning, m.league, best.key, "pre") : null,
+      rollingBrier: options.study?.rollingBrier ?? null,
+      rollingLogLoss: options.study?.rollingLogLoss ?? null,
+      driftScore: options.study?.driftScore ?? null,
+      multipleTestsCount: Math.max(1, totalPre),
+      leakageChecked: true,
+    });
     // Protect with 1X/X2 whenever draw risk is elevated (>=27%) or favourite prob < 62%
     const safeLine =
       best.key !== "X" && (best.fair < 0.62 || fairD >= 0.27)
         ? best.safe
         : best.key !== "X" && best.fair < 0.72
           ? `${best.key === "1" ? m.home : m.away} (DNB / Empate Anula)`
-          : null;
+          : q50.recommendedProtection;
     readings.push({
       matchId: m.id,
       league: m.league,
@@ -1058,13 +1131,16 @@ function buildPreLiveReadings(
       safeLine,
       odd: best.odd,
       fairProbPct: best.fair * 100,
-      modelProbPct: (consensus ? consensus[best.key === "1" ? "home" : best.key === "X" ? "draw" : "away"] : best.model) * 100,
+      modelProbPct: q50.adjustedProb * 100,
       xgHome: m.homeXg,
       xgAway: m.awayXg,
       over25Pct: m.model.over25 * 100,
       bttsPct: m.model.btts * 100,
       book: m.book,
       historicalMatches: m.historicalMatches,
+      innovationScore: q50.innovationScore,
+      innovationGrade: q50.grade,
+      innovationNote: q50.topBullish[0] ?? q50.topCautions[0] ?? null,
       kickoffTs: Number.isFinite(kickoffTs) ? kickoffTs : Number.MAX_SAFE_INTEGER,
     });
   }
@@ -1566,31 +1642,38 @@ function scanMatchesToCandidates(
 }
 
 /**
- * Recolhe resultados ESPN de um dia histórico por ciclo e grava-os no workspace.
- * A rotação gradual evita dezenas de pedidos a cada execução do cron gratuito.
+ * Recolhe resultados ESPN automaticamente (sempre os últimos jogos de ontem + hoje + backfill profundo 180 dias),
+ * higieniza duplicados/inválidos, persiste em Postgres (ou ficheiro local) e executa estudo autónomo completo.
  */
-async function backfillHistoricalResults(store: TelegramStore): Promise<{ date: string; fetched: number; total: number; persisted: boolean }> {
-  if (!process.env.DATABASE_URL?.trim()) {
-    return { date: "", fetched: 0, total: 0, persisted: false };
-  }
-  const lastCount = store.lastScan?.historicalResults ?? 0;
+async function backfillHistoricalResults(
+  store: TelegramStore,
+  options: { force?: boolean } = {}
+): Promise<{ date: string; fetched: number; total: number; persisted: boolean; study?: AutonomousStudySnapshot }> {
+  const lastCount = store.studyState?.totalMatches || store.lastScan?.historicalResults || 0;
   const isBootstrapping = lastCount < BACKFILL_BOOTSTRAP_TARGET;
   const cooldown = isBootstrapping ? BACKFILL_BOOTSTRAP_COOLDOWN_MS : BACKFILL_MATURE_COOLDOWN_MS;
   const lastBackfill = Date.parse(store.lastHistoryBackfillAt ?? "");
-  if (Number.isFinite(lastBackfill) && Date.now() - lastBackfill < cooldown) {
-    return { date: "", fetched: 0, total: 0, persisted: false };
+  if (!options.force && Number.isFinite(lastBackfill) && Date.now() - lastBackfill < cooldown) {
+    return { date: "", fetched: 0, total: lastCount, persisted: false, study: store.studyState };
   }
 
-  const daysToFetch = isBootstrapping ? BACKFILL_BOOTSTRAP_DAYS_PER_RUN : 1;
+  // Always refresh yesterday first so recent form & settlement stay exact, plus advance 180-day deep archive
+  const datesToFetch: string[] = [];
+  const fmtUtc = (offsetDays: number) => {
+    const t = new Date();
+    t.setUTCHours(0, 0, 0, 0);
+    t.setUTCDate(t.getUTCDate() - offsetDays);
+    return `${t.getUTCFullYear()}${String(t.getUTCMonth() + 1).padStart(2, "0")}${String(t.getUTCDate()).padStart(2, "0")}`;
+  };
+  datesToFetch.push(fmtUtc(1)); // ontem
+  let offset = store.historyBackfillOffset % 180;
+  const deepDate = fmtUtc(Math.max(2, offset + 1));
+  if (!datesToFetch.includes(deepDate)) datesToFetch.push(deepDate);
+
   const completed: HistoricalMatchResult[] = [];
   const fetchedDates: string[] = [];
-  let offset = store.historyBackfillOffset % 45;
   try {
-    for (let step = 0; step < daysToFetch; step++) {
-      const target = new Date();
-      target.setUTCHours(0, 0, 0, 0);
-      target.setUTCDate(target.getUTCDate() - offset - 1);
-      const date = `${target.getUTCFullYear()}${String(target.getUTCMonth() + 1).padStart(2, "0")}${String(target.getUTCDate()).padStart(2, "0")}`;
+    for (const date of datesToFetch) {
       const board = await fetchFootballBoardByDateDirect(date, [], {
         leagueIds: PRIORITY_LEAGUE_IDS,
         workers: 2,
@@ -1598,55 +1681,91 @@ async function backfillHistoricalResults(store: TelegramStore): Promise<{ date: 
       });
       if (board.feedStatus === "unavailable") {
         console.warn(JSON.stringify({ event: "telegram_history_backfill_feed_unavailable", date }));
-        if (step === 0) return { date, fetched: 0, total: 0, persisted: false };
-        break;
+        continue;
       }
       completed.push(...collectCompletedMatchesForLedger(board.matches));
       fetchedDates.push(date);
-      offset = (offset + 1) % 45;
+    }
+    offset = (offset + 1) % 180;
+
+    let existing: HistoricalMatchResult[] = [];
+    let persisted = false;
+    let historicalResults: HistoricalMatchResult[] = [];
+    let duplicatesRemoved = 0;
+    let invalidDropped = 0;
+
+    if (process.env.DATABASE_URL?.trim()) {
+      const sql = getSql();
+      await ensureWorkspaceTable(sql);
+      const rows = (await sql`
+        SELECT payload FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1
+      `) as Array<{ payload?: Record<string, unknown> }>;
+      const payload = rows[0]?.payload && typeof rows[0].payload === "object" ? rows[0].payload : {};
+      existing = Array.isArray(payload.historicalResults) ? (payload.historicalResults as HistoricalMatchResult[]) : [];
+      const sanitized = sanitizeHistoricalLedger([...existing, ...completed], 15_000);
+      historicalResults = sanitized.results;
+      duplicatesRemoved = sanitized.duplicatesRemoved;
+      invalidDropped = sanitized.invalidDropped;
+      const updatedPayload = { ...payload, historicalResults };
+      await sql`
+        INSERT INTO marborobets_workspace (workspace_key, payload, updated_at, revision)
+        VALUES ('primary', ${JSON.stringify(updatedPayload)}::jsonb, NOW(), 1)
+        ON CONFLICT (workspace_key)
+        DO UPDATE SET
+          payload = jsonb_set(
+            COALESCE(marborobets_workspace.payload, '{}'::jsonb),
+            '{historicalResults}',
+            ${JSON.stringify(historicalResults)}::jsonb,
+            true
+          ),
+          updated_at = NOW(),
+          revision = COALESCE(marborobets_workspace.revision, 0) + 1
+      `;
+      persisted = true;
+    } else if (!IS_SERVERLESS_VERCEL) {
+      const statePath = path.join(DEFAULT_DATA_DIR, "state-store.json");
+      let prevObj: Record<string, unknown> = {};
+      if (fs.existsSync(statePath)) {
+        try {
+          prevObj = JSON.parse(fs.readFileSync(statePath, "utf-8")) as Record<string, unknown>;
+        } catch {
+          prevObj = {};
+        }
+      }
+      existing = Array.isArray(prevObj.historicalResults) ? (prevObj.historicalResults as HistoricalMatchResult[]) : [];
+      const sanitized = sanitizeHistoricalLedger([...existing, ...completed], 15_000);
+      historicalResults = sanitized.results;
+      duplicatesRemoved = sanitized.duplicatesRemoved;
+      invalidDropped = sanitized.invalidDropped;
+      fs.mkdirSync(DEFAULT_DATA_DIR, { recursive: true });
+      fs.writeFileSync(statePath, JSON.stringify({ ...prevObj, historicalResults }, null, 2));
+      persisted = true;
+    } else {
+      const sanitized = sanitizeHistoricalLedger(completed, 15_000);
+      historicalResults = sanitized.results;
+      duplicatesRemoved = sanitized.duplicatesRemoved;
+      invalidDropped = sanitized.invalidDropped;
     }
 
-    const sql = getSql();
-    await ensureWorkspaceTable(sql);
-    const rows = (await sql`
-      SELECT payload FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1
-    `) as Array<{ payload?: Record<string, unknown> }>;
-    const payload = rows[0]?.payload && typeof rows[0].payload === "object" ? rows[0].payload : {};
-    const existing = Array.isArray(payload.historicalResults) ? payload.historicalResults as HistoricalMatchResult[] : [];
-    const merged = new Map<string, HistoricalMatchResult>();
-    for (const item of [...existing, ...completed]) {
-      if (!item || typeof item !== "object") continue;
-      const key = [item.leagueId, item.kickoff, item.home?.toLowerCase(), item.away?.toLowerCase()].join("|");
-      if (key.includes("undefined")) continue;
-      merged.set(key, item);
-    }
-    const historicalResults = [...merged.values()].slice(-5000);
-    const updatedPayload = { ...payload, historicalResults };
-    await sql`
-      INSERT INTO marborobets_workspace (workspace_key, payload, updated_at, revision)
-      VALUES ('primary', ${JSON.stringify(updatedPayload)}::jsonb, NOW(), 1)
-      ON CONFLICT (workspace_key)
-      DO UPDATE SET
-        payload = jsonb_set(
-          COALESCE(marborobets_workspace.payload, '{}'::jsonb),
-          '{historicalResults}',
-          ${JSON.stringify(historicalResults)}::jsonb,
-          true
-        ),
-        updated_at = NOW(),
-        revision = COALESCE(marborobets_workspace.revision, 0) + 1
-    `;
+    const addedCount = Math.max(0, historicalResults.length - existing.length);
+    const study = computeAutonomousStudySnapshot(historicalResults, store.trackedPicks, {
+      duplicatesRemoved,
+      invalidDropped,
+      lastBackfillAdded: addedCount,
+      lastBackfillDates: fetchedDates,
+    });
+    store.studyState = study;
     store.historyBackfillOffset = offset;
     store.lastHistoryBackfillAt = new Date().toISOString();
     await persistStoreAsync(store);
-    return { date: fetchedDates.join(","), fetched: completed.length, total: historicalResults.length, persisted: true };
+    return { date: fetchedDates.join(","), fetched: addedCount, total: historicalResults.length, persisted, study };
   } catch (err) {
     console.error(JSON.stringify({
       event: "telegram_history_backfill_error",
       date: fetchedDates.join(","),
       message: err instanceof Error ? err.message : String(err),
     }));
-    return { date: fetchedDates.join(","), fetched: 0, total: 0, persisted: false };
+    return { date: fetchedDates.join(","), fetched: 0, total: lastCount, persisted: false, study: store.studyState };
   }
 }
 
@@ -1867,7 +1986,7 @@ async function loadFootballCandidatesAsync(store: TelegramStore): Promise<Candid
  */
 export async function runScheduledPreMatchDigest(options?: {
   candidates?: TelegramAlertCandidate[];
-  mode?: "digest" | "test";
+  mode?: "digest" | "test" | "summary" | "slate";
 }): Promise<{
   ok: boolean;
   sent: number;
@@ -1989,31 +2108,161 @@ export async function runScheduledPreMatchDigest(options?: {
   await settleTrackedPicks(store, scanResult.matches, { fetchYesterdayIfMissing: true, appUrl });
 
   const todayLisbon = lisbonDateKey();
-  const todayReadingsAll = buildPreLiveReadings(scanResult.matches, { onlyLisbonDate: todayLisbon });
-  const targetReadingsAll = todayReadingsAll.length > 0 ? todayReadingsAll : buildPreLiveReadings(scanResult.matches);
+  const lisbonClock = lisbonHourMinute();
+  const todayReadingsAll = buildPreLiveReadings(scanResult.matches, {
+    onlyLisbonDate: todayLisbon,
+    study: store.studyState,
+    learning: store.learning,
+    trackedPicks: store.trackedPicks,
+  });
+  const targetReadingsAll =
+    todayReadingsAll.length > 0
+      ? todayReadingsAll
+      : buildPreLiveReadings(scanResult.matches, {
+          study: store.studyState,
+          learning: store.learning,
+          trackedPicks: store.trackedPicks,
+        });
   const usingTodaySlate = todayReadingsAll.length > 0;
 
-  // Send the opening daily cartaz header once per Lisbon calendar day as soon as today's games are ready
-  const maybeSendDailyHeader = async (totalGames: number, valueCount: number) => {
-    if (!usingTodaySlate || totalGames === 0 || store.lastDailySlateDate === todayLisbon) return;
-    const header = formatDailySlateHeader({
-      dateLabel: lisbonShortDateLabel(todayLisbon),
-      totalMatches: totalGames,
-      valueCount,
+  // Send the FULL daily cartaz (00:01) listing ALL matches to monitor/bet for the Lisbon day
+  const sendFullDailySlate = async (
+    readings: TelegramPreLiveReading[],
+    valueIds: string[],
+    dateKey: string,
+    force = false
+  ): Promise<{ sent: number; failed: number }> => {
+    if (!force && (readings.length === 0 || store.lastDailySlateDate === dateKey)) return { sent: 0, failed: 0 };
+    const messages = formatFullDailySlateMessages({
+      dateLabel: lisbonShortDateLabel(dateKey),
+      readings,
+      valueMatchIds: valueIds,
+      studyMatchesCount: store.studyState?.totalMatches || scanResult.historyCount,
+      studyQualityScore: store.studyState?.dataQualityScore,
       appUrl,
     });
-    let headerSent = 0;
+    let sSent = 0;
+    let sFailed = 0;
     for (const sub of targets) {
-      if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
-      if (headerSent > 0) await sleep(1100);
-      const hr = await sendTelegramMessage(sub.chatId, header);
-      if (hr.ok) {
-        recordChatSend(store.rateLimits, sub.chatId);
-        store.stats.sentCount += 1;
-        headerSent += 1;
+      for (const msgText of messages) {
+        if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
+        if (sSent > 0) await sleep(1100);
+        const hr = await sendTelegramMessage(sub.chatId, msgText);
+        if (hr.ok) {
+          recordChatSend(store.rateLimits, sub.chatId);
+          store.stats.sentCount += 1;
+          sSent += 1;
+        } else {
+          store.stats.failedCount += 1;
+          store.stats.lastError = hr.error ?? `HTTP ${hr.status}`;
+          sFailed += 1;
+        }
       }
     }
-    if (headerSent > 0) store.lastDailySlateDate = todayLisbon;
+    if (sSent > 0 && !force) store.lastDailySlateDate = dateKey;
+    return { sent: sSent, failed: sFailed };
+  };
+
+  // Send the 23:59 End-of-Day summary with every pick placed that Lisbon day + autonomous study update
+  const sendDailySummary = async (dateKey: string, force = false): Promise<{ sent: number; failed: number }> => {
+    if (!force && store.lastDailySummaryDate === dateKey) return { sent: 0, failed: 0 };
+    const dayPicks = store.trackedPicks.filter((p) => lisbonDateKey(p.placedAt) === dateKey);
+    const messages = formatDailySummaryAlert({
+      dateLabel: lisbonShortDateLabel(dateKey),
+      picks: dayPicks,
+      study: store.studyState?.totalMatches
+        ? {
+            totalMatches: store.studyState.totalMatches,
+            dataQualityScore: store.studyState.dataQualityScore,
+            lastBackfillAdded: store.studyState.lastBackfillAdded,
+            leaguesReadyCount: store.studyState.leaguesReadyCount,
+            driftNote: store.studyState.driftNote,
+            rollingBrier: store.studyState.rollingBrier,
+          }
+        : null,
+      appUrl,
+    });
+    let sSent = 0;
+    let sFailed = 0;
+    for (const sub of targets) {
+      const subPicks = dayPicks.filter((p) => p.chatId === sub.chatId);
+      const subMsgs =
+        subPicks.length === dayPicks.length
+          ? messages
+          : formatDailySummaryAlert({
+              dateLabel: lisbonShortDateLabel(dateKey),
+              picks: subPicks,
+              study: store.studyState?.totalMatches
+                ? {
+                    totalMatches: store.studyState.totalMatches,
+                    dataQualityScore: store.studyState.dataQualityScore,
+                    lastBackfillAdded: store.studyState.lastBackfillAdded,
+                    leaguesReadyCount: store.studyState.leaguesReadyCount,
+                    driftNote: store.studyState.driftNote,
+                    rollingBrier: store.studyState.rollingBrier,
+                  }
+                : null,
+              appUrl,
+            });
+      for (const msgText of subMsgs) {
+        if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
+        if (sSent > 0) await sleep(1100);
+        const sr = await sendTelegramMessage(sub.chatId, msgText);
+        if (sr.ok) {
+          recordChatSend(store.rateLimits, sub.chatId);
+          store.stats.sentCount += 1;
+          sSent += 1;
+        } else {
+          store.stats.failedCount += 1;
+          store.stats.lastError = sr.error ?? `HTTP ${sr.status}`;
+          sFailed += 1;
+        }
+      }
+    }
+    if (sSent > 0 && !force) store.lastDailySummaryDate = dateKey;
+    return { sent: sSent, failed: sFailed };
+  };
+
+  if (options?.mode === "summary") {
+    const resSummary = await sendDailySummary(todayLisbon, true);
+    await persistStoreAsync(store);
+    return {
+      ok: resSummary.sent > 0,
+      sent: resSummary.sent,
+      failed: resSummary.failed,
+      picksIncluded: store.trackedPicks.filter((p) => lisbonDateKey(p.placedAt) === todayLisbon).length,
+      persistenceMode,
+      reason: "daily_summary_sent",
+    };
+  }
+
+  if (options?.mode === "slate") {
+    const valIds = pool.map((c) => c.matchId);
+    const resSlate = await sendFullDailySlate(targetReadingsAll, valIds, todayLisbon, true);
+    await persistStoreAsync(store);
+    return {
+      ok: resSlate.sent > 0,
+      sent: resSlate.sent,
+      failed: resSlate.failed,
+      picksIncluded: targetReadingsAll.length,
+      persistenceMode,
+      reason: "daily_slate_sent",
+    };
+  }
+
+  // Auto-trigger 23:59 End-of-Day Summary (window 23:55–23:59 Lisbon, or 00:00–00:09 for yesterday if cron arrived slightly late)
+  const isEndOfDayWindow = lisbonClock.hour === 23 && lisbonClock.minute >= 55;
+  const isLateMidnightCatchup = lisbonClock.hour === 0 && lisbonClock.minute <= 9;
+  if (isEndOfDayWindow) {
+    await sendDailySummary(todayLisbon, false);
+  } else if (isLateMidnightCatchup) {
+    const yesterdayLisbon = lisbonDateOffsetKey(-1);
+    await sendDailySummary(yesterdayLisbon, false);
+  }
+
+  const maybeSendDailyHeader = async (_totalGames: number, _valueCount: number) => {
+    if (!usingTodaySlate || targetReadingsAll.length === 0 || store.lastDailySlateDate === todayLisbon) return;
+    await sendFullDailySlate(targetReadingsAll, pool.map((c) => c.matchId), todayLisbon, false);
   };
 
   const sendRadarCards = async (radarList: TelegramPreLiveReading[]) => {
@@ -2296,6 +2545,20 @@ async function handleStatus(req: ApiRequest, res: ApiResponse) {
       lastRequest: store.apiFootball.lastRequest,
     },
     stats: store.stats,
+    lastDailySlateDate: store.lastDailySlateDate,
+    lastDailySummaryDate: store.lastDailySummaryDate,
+    study: {
+      updatedAt: store.studyState.updatedAt,
+      totalMatches: store.studyState.totalMatches,
+      dateSpanDays: store.studyState.dateSpanDays,
+      leaguesReadyCount: store.studyState.leaguesReadyCount,
+      dataQualityScore: store.studyState.dataQualityScore,
+      driftScore: store.studyState.driftScore,
+      driftNote: store.studyState.driftNote,
+      rollingBrier: store.studyState.rollingBrier,
+      rollingLogLoss: store.studyState.rollingLogLoss,
+      lastBackfillAdded: store.studyState.lastBackfillAdded,
+    },
   });
 }
 
@@ -2317,7 +2580,9 @@ async function handleDispatch(req: ApiRequest, res: ApiResponse) {
   }
 
   const body = req.method === "POST" ? parseJsonBody(req) : null;
-  const mode = body?.mode === "test" ? "test" : "digest";
+  const rawMode = String(body?.mode ?? "");
+  const mode: "digest" | "test" | "summary" | "slate" =
+    rawMode === "test" || rawMode === "summary" || rawMode === "slate" ? rawMode : "digest";
   const candidates = Array.isArray(body?.candidates)
     ? (body.candidates as TelegramAlertCandidate[])
     : undefined;
@@ -2325,6 +2590,28 @@ async function handleDispatch(req: ApiRequest, res: ApiResponse) {
   const result = await runScheduledPreMatchDigest({ mode, candidates });
   res.setHeader("Cache-Control", "no-store");
   return res.status(result.reason === "telegram_not_configured" ? 503 : 200).json(result);
+}
+
+async function handleStudy(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== "GET" && req.method !== "POST") {
+    return sendMethodNotAllowed(res, "GET, POST");
+  }
+  if (req.method === "POST") {
+    if (!isAuthorizedUiOrCron(req)) return res.status(401).json({ error: "unauthorized" });
+    if (!isAuthorizedCron(req) && !requireSameOrigin(req, res)) return;
+  }
+  const store = await hydrateStoreAsync();
+  if (req.method === "POST") {
+    const syncRes = await backfillHistoricalResults(store, { force: true });
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).json({ ok: true, ...syncRes });
+  }
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(200).json({
+    ok: true,
+    persistenceMode: getPersistenceMode(),
+    study: store.studyState,
+  });
 }
 
 
@@ -2855,6 +3142,75 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       await persistStoreAsync(store);
       return res.status(200).json({ ok: true, command: parsed.command, sent: outLive.length });
     }
+  } else if (parsed.command === "hoje") {
+    const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+    const scanResult = await loadFootballCandidatesAsync(store);
+    const todayLisbon = lisbonDateKey();
+    const todayList = buildPreLiveReadings(scanResult.matches, {
+      onlyLisbonDate: todayLisbon,
+      study: store.studyState,
+      learning: store.learning,
+      trackedPicks: store.trackedPicks,
+    });
+    const list =
+      todayList.length > 0
+        ? todayList
+        : buildPreLiveReadings(scanResult.matches, {
+            study: store.studyState,
+            learning: store.learning,
+            trackedPicks: store.trackedPicks,
+          });
+    const msgs = formatFullDailySlateMessages({
+      dateLabel: lisbonShortDateLabel(todayLisbon),
+      readings: list,
+      valueMatchIds: scanResult.candidates.map((c) => c.matchId),
+      studyMatchesCount: store.studyState?.totalMatches || scanResult.historyCount,
+      studyQualityScore: store.studyState?.dataQualityScore,
+      appUrl,
+    });
+    for (let idx = 0; idx < msgs.length; idx++) {
+      if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) break;
+      if (idx > 0) await sleep(1100);
+      const sentResp = await sendTelegramMessage(chatIdRaw, msgs[idx]);
+      if (sentResp.ok) recordChatSend(store.rateLimits, chatIdRaw);
+    }
+    await persistStoreAsync(store);
+    return res.status(200).json({ ok: true, command: parsed.command, sent: msgs.length });
+  } else if (parsed.command === "resumo") {
+    const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+    const todayLisbon = lisbonDateKey();
+    const dayPicks = store.trackedPicks.filter(
+      (p) => p.chatId === chatIdRaw && lisbonDateKey(p.placedAt) === todayLisbon
+    );
+    const msgs = formatDailySummaryAlert({
+      dateLabel: lisbonShortDateLabel(todayLisbon),
+      picks: dayPicks,
+      study: store.studyState?.totalMatches
+        ? {
+            totalMatches: store.studyState.totalMatches,
+            dataQualityScore: store.studyState.dataQualityScore,
+            lastBackfillAdded: store.studyState.lastBackfillAdded,
+            leaguesReadyCount: store.studyState.leaguesReadyCount,
+            driftNote: store.studyState.driftNote,
+            rollingBrier: store.studyState.rollingBrier,
+          }
+        : null,
+      appUrl,
+    });
+    for (let idx = 0; idx < msgs.length; idx++) {
+      if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) break;
+      if (idx > 0) await sleep(1100);
+      const sentResp = await sendTelegramMessage(chatIdRaw, msgs[idx]);
+      if (sentResp.ok) recordChatSend(store.rateLimits, chatIdRaw);
+    }
+    await persistStoreAsync(store);
+    return res.status(200).json({ ok: true, command: parsed.command, sent: msgs.length });
+  } else if (parsed.command === "estudo") {
+    const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+    if (store.studyState.totalMatches === 0) {
+      await backfillHistoricalResults(store, { force: true });
+    }
+    reply = formatAutonomousStudyReport(store.studyState, appUrl);
   } else if (parsed.command === "stats") {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
     reply = formatLearningSummary(store.learning, appUrl);
@@ -2872,11 +3228,13 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       "\n" +
       scanStatus +
       "\n" +
+      e(`Estudo autónomo: ${store.studyState.totalMatches} jogos · Qualidade ${store.studyState.dataQualityScore}/100 · ${store.studyState.leaguesReadyCount} ligas prontas · Suite Quant-50 ativa.`) +
+      "\n" +
       e(`Acompanhamento: ${pendingCount} em aberto · ${settledCount} liquidados (🟢 ${store.learning.totalGreen} / 🔴 ${store.learning.totalRed} / ⚪ ${store.learning.totalVoid}).`) +
       "\n" +
-      e("Pede /picks (pré-live), /live (ao vivo) ou /stats (aprendizagem).");
+      e("Pede /hoje (lista completa), /picks, /live, /resumo (fecho), /estudo ou /stats.");
   } else {
-    reply = e("Comandos: /picks (pré-live agora), /live (ao vivo agora), /stats (aprendizagem e GREEN/RED), /status (estado), /ev <n> (EV mín. %), /start (ativar), /stop (silenciar).");
+    reply = e("Comandos: /hoje (lista total do dia), /picks (pré-live), /live (ao vivo), /resumo (fecho 23:59), /estudo (histórico autónomo), /stats (aprendizagem), /status, /ev <n>, /start, /stop.");
   }
 
   await persistStoreAsync(store);
@@ -2928,6 +3286,7 @@ export default async function telegramHandler(req: ApiRequest, res: ApiResponse)
   const action = readQueryString(req, "action") || "status";
   if (action === "status") return handleStatus(req, res);
   if (action === "dispatch") return handleDispatch(req, res);
+  if (action === "study") return handleStudy(req, res);
   if (action === "live-scan") return handleLiveScan(req, res);
   if (action === "live-webhook") return handleLiveWebhook(req, res);
   if (action === "webhook") return handleBotWebhook(req, res);

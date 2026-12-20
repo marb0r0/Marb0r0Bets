@@ -144,6 +144,9 @@ export type TelegramPreLiveReading = {
   bttsPct: number;
   book: string | null;
   historicalMatches: number;
+  innovationScore?: number;
+  innovationGrade?: "A+" | "A" | "B" | "C" | "BLOQUEADO";
+  innovationNote?: string | null;
   context?: TelegramRichContext;
 };
 
@@ -1020,7 +1023,7 @@ export function recordChatSend(
 
 /** Interpreta comandos de subscritor recebidos no webhook do bot Telegram. */
 export function parseBotCommand(text: string): {
-  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | null;
+  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | null;
   value?: number;
 } {
   const clean = String(text ?? "").trim();
@@ -1033,6 +1036,15 @@ export function parseBotCommand(text: string): {
   if (cmd === "/ajuda" || cmd === "/help") return { command: "ajuda" };
   if (cmd === "/picks" || cmd === "/tips" || cmd === "/pre" || cmd === "/prelive" || cmd === "/prognosticos") {
     return { command: "picks" };
+  }
+  if (cmd === "/hoje" || cmd === "/lista" || cmd === "/cartaz" || cmd === "/slate") {
+    return { command: "hoje" };
+  }
+  if (cmd === "/resumo" || cmd === "/fecho" || cmd === "/summary") {
+    return { command: "resumo" };
+  }
+  if (cmd === "/estudo" || cmd === "/historico" || cmd === "/study") {
+    return { command: "estudo" };
   }
   if (cmd === "/live" || cmd === "/aovivo") return { command: "live" };
   if (cmd === "/stats" || cmd === "/aprender" || cmd === "/resultados" || cmd === "/aprendizagem") {
@@ -1071,6 +1083,7 @@ export type TelegramTrackedPick = {
   placedScore: string | null;
   settledAt: string | null;
   outcome: TelegramPickOutcome | null;
+  innovationScore?: number | null;
 };
 
 /**
@@ -1601,5 +1614,243 @@ export function formatLearningSummary(
   if (safeUrl) lines.push(`_${e(safeUrl)}_`);
   return clampTelegramLength(lines.join("\n"));
 }
+
+/**
+ * Gera o cartão completo das 00:01 com a LISTA TOTAL de jogos monitorizados do dia.
+ * Divide automaticamente em múltiplas mensagens (<3900 caracteres) para nunca cortar nenhum jogo.
+ */
+export function formatFullDailySlateMessages(params: {
+  dateLabel: string;
+  readings: TelegramPreLiveReading[];
+  valueMatchIds?: Set<string> | string[];
+  studyMatchesCount?: number;
+  studyQualityScore?: number;
+  appUrl?: string | null;
+}): string[] {
+  const e = escapeTelegramMarkdownV2;
+  const valueSet =
+    params.valueMatchIds instanceof Set
+      ? params.valueMatchIds
+      : new Set(params.valueMatchIds ?? []);
+  const items = params.readings;
+  const valueCount = items.filter((r) => valueSet.has(r.matchId)).length;
+
+  const headerLines = [
+    `🗓️ *${e(`CARTAZ COMPLETO DO DIA · ${params.dateLabel}`)}* _${e("(00:01)")}_`,
+    `━━━━━━━━━━━━━━━━━━`,
+    `📋 Total de jogos na lista: *${e(String(items.length))}* · Valor confirmado: *${e(String(valueCount))}*`,
+    `⚙️ Suite *${e("Quant-50")}* ativa` +
+      (typeof params.studyMatchesCount === "number" && params.studyMatchesCount > 0
+        ? ` · Base histórica: *${e(`${params.studyMatchesCount}j`)}*${typeof params.studyQualityScore === "number" ? ` \\(${e(`${params.studyQualityScore}/100`)}\\)` : ""}`
+        : ""),
+    "",
+  ];
+
+  if (items.length === 0) {
+    headerLines.push(`_${e("Sem jogos pré-live com odds disponíveis neste momento. O scanner volta a verificar a cada 5 minutos.")}_`);
+    return [clampTelegramLength(headerLines.join("\n"))];
+  }
+
+  const timeFmt = new Intl.DateTimeFormat("pt-PT", {
+    timeZone: "Europe/Lisbon",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  const entryBlocks = items.map((r, idx) => {
+    const t = Number.isFinite(Date.parse(r.kickoff)) ? timeFmt.format(new Date(r.kickoff)) : "--:--";
+    const isValue = valueSet.has(r.matchId);
+    const badge = isValue ? "💎" : r.innovationGrade === "A+" || r.innovationGrade === "A" ? "🟢" : "🔵";
+    const qTag =
+      typeof r.innovationScore === "number"
+        ? ` · Q50 *${e(String(Math.round(r.innovationScore)))}*${r.innovationGrade ? `\\(${e(r.innovationGrade)}\\)` : ""}`
+        : "";
+    const safeTag = r.safeLine ? `\n   🛡 _${e(r.safeLine)}_` : "";
+    return `${badge} *${e(`${idx + 1}.`)}* ${e(t)} · *${e(r.match)}* _${e(`(${r.league})`)}_\n   🎯 ${e(r.pickLabel)} @ *${e(r.odd.toFixed(2))}* · Mod *${e(`${Math.round(r.modelProbPct)}%`)}*${qTag}${safeTag}`;
+  });
+
+  const messages: string[] = [];
+  let current = headerLines.join("\n");
+  for (const block of entryBlocks) {
+    const candidate = `${current}\n\n${block}`;
+    if (candidate.length > 3800 && current.length > 0) {
+      messages.push(current);
+      current = `🗓️ *${e(`CARTAZ ${params.dateLabel} (continuação)`)}*\n━━━━━━━━━━━━━━━━━━\n\n${block}`;
+    } else {
+      current = candidate;
+    }
+  }
+
+  const safeUrl = isValidPublicHttpUrl(params.appUrl);
+  const footerLines = [
+    "",
+    `━━━━━━━━━━━━━━━━━━`,
+    `_${e("Ao longo do dia o bot envia os cards individuais + alertas ao vivo (sem repetir jogos até liquidar GREEN/RED). Às 23:59 recebes o resumo completo.")}_`,
+    ...(safeUrl ? [`🔗 ${e(safeUrl)}`] : []),
+  ].join("\n");
+
+  if (current.length + footerLines.length > 3950) {
+    messages.push(current);
+    messages.push(footerLines.trim());
+  } else {
+    messages.push(`${current}\n${footerLines}`);
+  }
+  return messages.map((m) => clampTelegramLength(m));
+}
+
+/**
+ * Gera o cartão das 23:59 com o RESUMO COMPLETO DO DIA (todas as entradas, resultados e estudo autónomo).
+ */
+export function formatDailySummaryAlert(params: {
+  dateLabel: string;
+  picks: TelegramTrackedPick[];
+  study?: {
+    totalMatches: number;
+    dataQualityScore: number;
+    lastBackfillAdded: number;
+    leaguesReadyCount: number;
+    driftNote: string;
+    rollingBrier: number | null;
+  } | null;
+  appUrl?: string | null;
+}): string[] {
+  const e = escapeTelegramMarkdownV2;
+  const picks = params.picks;
+  let green = 0;
+  let red = 0;
+  let voidCount = 0;
+  let pending = 0;
+  let stakedCount = 0;
+  let profitUnits = 0;
+  let stakedUnits = 0;
+  let q50Sum = 0;
+  let q50Count = 0;
+  const byMarket = new Map<string, { g: number; r: number; u: number }>();
+
+  for (const p of picks) {
+    if (typeof p.innovationScore === "number" && Number.isFinite(p.innovationScore)) {
+      q50Sum += p.innovationScore;
+      q50Count += 1;
+    }
+    const mKey = normalizeMarketBucket(p.market);
+    const mAgg = byMarket.get(mKey) ?? { g: 0, r: 0, u: 0 };
+
+    if (!p.settledAt || !p.outcome) {
+      pending += 1;
+    } else if (p.outcome === "GREEN") {
+      green += 1;
+      mAgg.g += 1;
+      if (typeof p.stakeUnits === "number" && p.stakeUnits > 0 && p.odds > 1.01) {
+        const gain = p.stakeUnits * (p.odds - 1);
+        profitUnits += gain;
+        stakedUnits += p.stakeUnits;
+        stakedCount += 1;
+        mAgg.u += gain;
+      }
+    } else if (p.outcome === "RED") {
+      red += 1;
+      mAgg.r += 1;
+      if (typeof p.stakeUnits === "number" && p.stakeUnits > 0) {
+        profitUnits -= p.stakeUnits;
+        stakedUnits += p.stakeUnits;
+        stakedCount += 1;
+        mAgg.u -= p.stakeUnits;
+      }
+    } else {
+      voidCount += 1;
+    }
+    byMarket.set(mKey, mAgg);
+  }
+
+  const decided = green + red;
+  const hitRate = decided > 0 ? `${Math.round((green / decided) * 100)}%` : "—";
+  const roi = stakedUnits > 0 ? `${profitUnits >= 0 ? "+" : ""}${((profitUnits / stakedUnits) * 100).toFixed(1)}%` : "—";
+  const unitStr = stakedCount > 0 ? `${profitUnits >= 0 ? "+" : ""}${profitUnits.toFixed(2).replace(".", ",")} u` : "informativo";
+
+  const headerLines = [
+    `🌙 *${e(`RESUMO DO DIA · ${params.dateLabel}`)}* _${e("(23:59)")}_`,
+    `━━━━━━━━━━━━━━━━━━`,
+    `📊 Total de entradas: *${e(String(picks.length))}*`,
+    `🟢 GREEN: *${e(String(green))}* · 🔴 RED: *${e(String(red))}* · ⚪ VOID: *${e(String(voidCount))}* · ⏳ Aberto: *${e(String(pending))}*`,
+    `🎯 Taxa de acerto: *${e(hitRate)}* · Resultado: *${e(unitStr)}*${stakedUnits > 0 ? ` \\(ROI *${e(roi)}*\\)` : ""}`,
+  ];
+  if (q50Count > 0) {
+    headerLines.push(`⚙️ Score médio Quant\\-50: *${e(`${(q50Sum / q50Count).toFixed(1)}/100`)}*`);
+  }
+
+  const marketRows = [...byMarket.entries()].filter(([, m]) => m.g + m.r > 0);
+  if (marketRows.length > 0) {
+    marketRows.sort((a, b) => b[1].g / (b[1].g + b[1].r) - a[1].g / (a[1].g + a[1].r));
+    headerLines.push(
+      `📌 Melhor mercado: *${e(marketRows[0][0])}* \\(${e(`${marketRows[0][1].g}G/${marketRows[0][1].r}R`)}\\)`
+    );
+    if (marketRows.length > 1) {
+      const worst = marketRows[marketRows.length - 1];
+      if (worst[0] !== marketRows[0][0]) {
+        headerLines.push(
+          `⚠️ Mais difícil: *${e(worst[0])}* \\(${e(`${worst[1].g}G/${worst[1].r}R`)}\\)`
+        );
+      }
+    }
+  }
+
+  const entryBlocks = picks.map((p) => {
+    const icon = p.outcome === "GREEN" ? "🟢" : p.outcome === "RED" ? "🔴" : p.outcome === "VOID" ? "⚪" : "⏳";
+    const phase = p.placedPhase === "in" ? `LIVE ${p.placedMinute ?? "?"}'` : "PRÉ";
+    const oddPart = p.odds > 1.01 ? ` @ ${p.odds.toFixed(2)}` : "";
+    let uPart = "";
+    if (typeof p.stakeUnits === "number" && p.stakeUnits > 0 && p.outcome) {
+      if (p.outcome === "GREEN") uPart = ` · +${(p.stakeUnits * (p.odds - 1)).toFixed(2)}u`;
+      else if (p.outcome === "RED") uPart = ` · -${p.stakeUnits.toFixed(2)}u`;
+      else uPart = " · 0u";
+    }
+    return `${icon} *${e(phase)}* · ${e(`${p.home} vs ${p.away}`)}\n   ${e(`${p.selection}${oddPart}${uPart}`)}`;
+  });
+
+  const studyLines: string[] = [];
+  if (params.study) {
+    studyLines.push(
+      "",
+      `🧠 *${e("Estudo autónomo de hoje")}*`,
+      `📚 Base histórica: *${e(`${params.study.totalMatches} jogos`)}* \\(Qualidade *${e(`${params.study.dataQualityScore}/100`)}* · ${e(`${params.study.leaguesReadyCount} ligas prontas`)}\\)`,
+      `🔄 Novos jogos recolhidos: *${e(`+${params.study.lastBackfillAdded}`)}*` +
+        (params.study.rollingBrier !== null ? ` · Brier *${e(params.study.rollingBrier.toFixed(3))}*` : ""),
+      `🧭 ${e(params.study.driftNote)}`
+    );
+  }
+
+  const safeUrl = isValidPublicHttpUrl(params.appUrl);
+  const footerLines = [
+    ...studyLines,
+    "",
+    `_${e("Às 00:01 recebes a nova lista completa do dia. Nenhum modelo garante 100% GREEN — gestão de banca acima de tudo.")}_`,
+    ...(safeUrl ? [`🔗 ${e(safeUrl)}`] : []),
+  ].join("\n");
+
+  if (picks.length === 0) {
+    headerLines.push("", `_${e("Não houve entradas registadas hoje.")}_`, footerLines);
+    return [clampTelegramLength(headerLines.join("\n"))];
+  }
+
+  const messages: string[] = [];
+  let current = `${headerLines.join("\n")}\n\n📝 *${e("Lista de apostas do dia:")}*`;
+  for (const block of entryBlocks) {
+    const candidate = `${current}\n${block}`;
+    if (candidate.length > 3800) {
+      messages.push(current);
+      current = `🌙 *${e(`RESUMO ${params.dateLabel} (continuação)`)}*\n━━━━━━━━━━━━━━━━━━\n${block}`;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current.length + footerLines.length > 3950) {
+    messages.push(current);
+    messages.push(footerLines.trim());
+  } else {
+    messages.push(`${current}\n${footerLines}`);
+  }
+  return messages.map((m) => clampTelegramLength(m));
+}
+
 
 

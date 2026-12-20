@@ -40,6 +40,20 @@ type TelegramStatus = {
     lastLiveAt: string | null;
     lastError: string | null;
   };
+  lastDailySlateDate?: string | null;
+  lastDailySummaryDate?: string | null;
+  study?: {
+    updatedAt: string;
+    totalMatches: number;
+    dateSpanDays: number;
+    leaguesReadyCount: number;
+    dataQualityScore: number;
+    driftScore: number;
+    driftNote: string;
+    rollingBrier: number | null;
+    rollingLogLoss: number | null;
+    lastBackfillAdded: number;
+  };
 };
 
 const dateFmt = new Intl.DateTimeFormat("pt-PT", {
@@ -257,6 +271,26 @@ export default function TelegramAlertsCard() {
 
         <div className="kpi-card">
           <div className="kpi-head">
+            <span>Estudo autónomo · Q50</span>
+            <Activity size={16} />
+          </div>
+          <strong className="mono-num">
+            {status?.study ? `${status.study.totalMatches} jogos` : "A iniciar"}
+          </strong>
+          <small>
+            {status?.study
+              ? `Qualidade ${status.study.dataQualityScore}/100 · ${status.study.leaguesReadyCount} ligas prontas (A/B)`
+              : "Recolha automática em segundo plano"}
+          </small>
+          <small>
+            {status?.study?.rollingBrier != null
+              ? `Brier ${status.study.rollingBrier.toFixed(3)} · 50 sinais ativos`
+              : "Suite Quant-50 ativa · grátis"}
+          </small>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
             <span>Último envio</span>
             <CheckCircle2 size={16} />
           </div>
@@ -292,12 +326,12 @@ export default function TelegramAlertsCard() {
             <code>API_FOOTBALL_KEY</code> nas variáveis de ambiente da Vercel. Nunca coloques tokens no código nem no frontend.
           </li>
           <li>
-            O workflow <code>telegram-scheduler.yml</code> faz a análise pré-jogo e a monitorização
-            de resultados a cada 5 minutos, sem servidor ligado e sem custo. O backup Vercel corre
-            diariamente. Se já usas <strong>cron-job.org</strong>, podes mantê-lo como reforço a cada
-            minuto; não é obrigatório. Comandos: <code>/picks</code>, <code>/live</code>,{" "}
-            <code>/stats</code>, <code>/start</code>, <code>/stop</code>, <code>/status</code>,{" "}
-            <code>/ev 3</code> e <code>/ajuda</code>.
+            O workflow <code>telegram-scheduler.yml</code> envia a lista completa às{" "}
+            <strong>00:01</strong>, monitoriza jogos ao vivo e histórico autónomo a cada 5 minutos e
+            envia o resumo completo às <strong>23:59</strong> (hora de Lisboa), sem precisares de
+            abrir a app. Comandos: <code>/hoje</code>, <code>/picks</code>, <code>/live</code>,{" "}
+            <code>/resumo</code>, <code>/estudo</code>, <code>/stats</code>, <code>/start</code>,{" "}
+            <code>/stop</code>, <code>/status</code> e <code>/ev 3</code>.
           </li>
         </ol>
       </details>

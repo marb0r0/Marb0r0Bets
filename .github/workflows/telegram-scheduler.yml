@@ -5,7 +5,10 @@ on:
     # Daily full slate trigger at 00:01 Europe/Lisbon (00:01 UTC in winter, 23:01 UTC in summer).
     - cron: "1 0 * * *"
     - cron: "1 23 * * *"
-    # Staggered 5-minute polling for live events (kickoff, goals, red cards, GREEN/RED) and remaining daily cards.
+    # Daily end-of-day summary trigger at 23:59 Europe/Lisbon (23:59 UTC in winter, 22:59 UTC in summer).
+    - cron: "59 23 * * *"
+    - cron: "59 22 * * *"
+    # Staggered 5-minute polling for live events (kickoff, goals, red cards, GREEN/RED), autonomous historical study, and pre-live cards.
     # GitHub free-tier schedules are best effort and may be delayed.
     - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
 

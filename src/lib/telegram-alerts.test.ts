@@ -9,8 +9,10 @@ import {
   evaluateTrackedPickOutcome,
   filterAlertCandidates,
   formatDailySlateHeader,
+  formatDailySummaryAlert,
   formatExpandableQuote,
   formatFormDots,
+  formatFullDailySlateMessages,
   formatLearningSummary,
   formatLiveEdgeAlert,
   formatLiveReadingAlert,
@@ -607,6 +609,162 @@ test("continuous learning computes Brier score, calibration bias, league throttl
   assert.ok(liveCard.includes("VAR"));
   assert.ok(liveCard.includes("Arsenal dominou"));
 });
+
+test("parseBotCommand handles /hoje /resumo /estudo and 00:01 full slate + 23:59 summary format completely", () => {
+  assert.deepEqual(parseBotCommand("/hoje"), { command: "hoje" });
+  assert.deepEqual(parseBotCommand("/cartaz@marb0ro_bot"), { command: "hoje" });
+  assert.deepEqual(parseBotCommand("/resumo"), { command: "resumo" });
+  assert.deepEqual(parseBotCommand("/fecho"), { command: "resumo" });
+  assert.deepEqual(parseBotCommand("/estudo"), { command: "estudo" });
+  assert.deepEqual(parseBotCommand("/historico"), { command: "estudo" });
+
+  // 30 matches must chunk across multiple <4096-char messages without dropping ANY match
+  const thirtyReadings = Array.from({ length: 30 }, (_, i) => ({
+    matchId: `m-${i + 1}`,
+    league: "Liga Teste",
+    match: `EquipaCasa${i + 1} vs EquipaFora${i + 1}`,
+    kickoff: `2026-12-21T${String(10 + Math.floor(i / 3)).padStart(2, "0")}:00:00Z`,
+    pickLabel: `EquipaCasa${i + 1} (1)`,
+    safeLine: i % 2 === 0 ? `EquipaCasa${i + 1} ou Empate (1X)` : null,
+    odd: 1.85,
+    fairProbPct: 52,
+    modelProbPct: 58,
+    xgHome: 1.6,
+    xgAway: 1.1,
+    over25Pct: 52,
+    bttsPct: 48,
+    book: "1xBet",
+    historicalMatches: 40,
+    innovationScore: 68,
+    innovationGrade: "A" as const,
+  }));
+  const slateMsgs = formatFullDailySlateMessages({
+    dateLabel: "21/12",
+    readings: thirtyReadings,
+    valueMatchIds: ["m-1", "m-15"],
+    studyMatchesCount: 1840,
+    studyQualityScore: 82,
+    appUrl: "https://marb0ro-bets.vercel.app",
+  });
+  assert.ok(slateMsgs.length >= 2);
+  const joinedSlate = slateMsgs.join("\n");
+  assert.ok(slateMsgs.every((m) => m.length < 4096));
+  assert.ok(joinedSlate.includes("EquipaCasa1 vs EquipaFora1"));
+  assert.ok(joinedSlate.includes("EquipaCasa30 vs EquipaFora30"));
+  assert.ok(joinedSlate.includes("Total de jogos na lista: *30*"));
+  assert.ok(joinedSlate.includes("1840j"));
+
+  // 23:59 daily summary with GREEN, RED, VOID, and PENDING picks + study snapshot
+  const summaryMsgs = formatDailySummaryAlert({
+    dateLabel: "21/12",
+    picks: [
+      {
+        id: "p1",
+        chatId: "-1001",
+        messageId: 1,
+        matchId: "m1",
+        leagueId: "por.1",
+        league: "Liga Portugal",
+        home: "Benfica",
+        away: "Estoril",
+        market: "1",
+        selection: "Benfica (1)",
+        odds: 1.5,
+        stakeUnits: 2,
+        placedAt: "2026-12-21T00:02:00Z",
+        placedPhase: "pre",
+        placedMinute: null,
+        placedScore: null,
+        settledAt: "2026-12-21T21:00:00Z",
+        outcome: "GREEN",
+        innovationScore: 76,
+      },
+      {
+        id: "p2",
+        chatId: "-1001",
+        messageId: 2,
+        matchId: "m2",
+        leagueId: "eng.1",
+        league: "Premier League",
+        home: "Arsenal",
+        away: "Chelsea",
+        market: "Over 2.5",
+        selection: "Mais de 2.5 golos",
+        odds: 1.9,
+        stakeUnits: 1,
+        placedAt: "2026-12-21T18:35:00Z",
+        placedPhase: "in",
+        placedMinute: 35,
+        placedScore: "0-0",
+        settledAt: "2026-12-21T20:00:00Z",
+        outcome: "RED",
+        innovationScore: 60,
+      },
+      {
+        id: "p3",
+        chatId: "-1001",
+        messageId: 3,
+        matchId: "m3",
+        leagueId: "esp.1",
+        league: "La Liga",
+        home: "Sevilla",
+        away: "Betis",
+        market: "DNB Home",
+        selection: "Sevilla (DNB)",
+        odds: 1.75,
+        stakeUnits: 1,
+        placedAt: "2026-12-21T20:00:00Z",
+        placedPhase: "pre",
+        placedMinute: null,
+        placedScore: null,
+        settledAt: "2026-12-21T22:00:00Z",
+        outcome: "VOID",
+        innovationScore: 62,
+      },
+      {
+        id: "p4",
+        chatId: "-1001",
+        messageId: 4,
+        matchId: "m4",
+        leagueId: "usa.1",
+        league: "MLS",
+        home: "LAFC",
+        away: "Seattle",
+        market: "1",
+        selection: "LAFC (1)",
+        odds: 1.8,
+        stakeUnits: null,
+        placedAt: "2026-12-21T23:30:00Z",
+        placedPhase: "in",
+        placedMinute: 20,
+        placedScore: "0-0",
+        settledAt: null,
+        outcome: null,
+      },
+    ],
+    study: {
+      totalMatches: 1852,
+      dataQualityScore: 84,
+      lastBackfillAdded: 12,
+      leaguesReadyCount: 14,
+      driftNote: "Estável (golos 2.68/j · empate 25%).",
+      rollingBrier: 0.214,
+    },
+    appUrl: "https://marb0ro-bets.vercel.app",
+  });
+  const sumText = summaryMsgs.join("\n");
+  assert.ok(summaryMsgs.every((m) => m.length < 4096));
+  assert.ok(sumText.includes("RESUMO DO DIA · 21/12"));
+  assert.ok(sumText.includes("GREEN: *1*"));
+  assert.ok(sumText.includes("RED: *1*"));
+  assert.ok(sumText.includes("VOID: *1*"));
+  assert.ok(sumText.includes("Aberto: *1*"));
+  assert.ok(sumText.includes("0,00 u"));
+  assert.ok(sumText.includes("66\\.0/100"));
+  assert.ok(sumText.includes("1852 jogos"));
+  assert.ok(sumText.includes("\\+12"));
+});
+
 
 
 
