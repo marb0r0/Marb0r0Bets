@@ -86,6 +86,16 @@ const DEDUPE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const LIVE_SCAN_CACHE_TTL_MS = 60_000;
 const CHAT_ID_REGEX = /^-?\d{4,20}$/;
 
+const TELEGRAM_MIN_EDGE = 0.025;
+const TELEGRAM_MIN_EV = 0.015;
+const TELEGRAM_MIN_HISTORY = 15;
+const TELEGRAM_MIN_ODDS = 1.35;
+const TELEGRAM_MAX_ODDS = 3.5;
+const BACKFILL_BOOTSTRAP_TARGET = 1500;
+const BACKFILL_BOOTSTRAP_COOLDOWN_MS = 3 * 60 * 1000;
+const BACKFILL_MATURE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const BACKFILL_BOOTSTRAP_DAYS_PER_RUN = 2;
+
 type PersistenceMode = "postgres" | "file" | "memory";
 
 function getPersistenceMode(): PersistenceMode {
@@ -320,7 +330,7 @@ function getTargetSubscribers(store: TelegramStore, kind: "pre" | "live"): Teleg
       active: true,
       preMatch: true,
       live: true,
-      minEv: 0.02,
+      minEv: TELEGRAM_MIN_EV,
       leagues: [],
       updatedAt: new Date().toISOString(),
     });
@@ -401,15 +411,15 @@ async function sendNoPickSupervisorReport(
   ) return 0;
   const e = escapeTelegramMarkdownV2;
   const qualified = details.candidates.filter((c) =>
-    !c.degraded && c.grade !== "C" && c.historicalMatches >= 15 &&
-    c.edge >= 0.025 && c.expectedValue >= 0.015
+    !c.degraded && c.grade !== "C" && c.historicalMatches >= TELEGRAM_MIN_HISTORY &&
+    c.edge >= TELEGRAM_MIN_EDGE && c.expectedValue >= TELEGRAM_MIN_EV
   ).length;
   const rejected = {
-    lowHistory: details.candidates.filter((c) => c.historicalMatches < 15).length,
+    lowHistory: details.candidates.filter((c) => c.historicalMatches < TELEGRAM_MIN_HISTORY).length,
     degraded: details.candidates.filter((c) => c.degraded).length,
     gradeC: details.candidates.filter((c) => c.grade === "C").length,
-    lowEdge: details.candidates.filter((c) => c.edge < 0.025).length,
-    lowEv: details.candidates.filter((c) => c.expectedValue < 0.015).length,
+    lowEdge: details.candidates.filter((c) => c.edge < TELEGRAM_MIN_EDGE).length,
+    lowEv: details.candidates.filter((c) => c.expectedValue < TELEGRAM_MIN_EV).length,
   };
   const topCandidate = details.candidates[0];
   const candidateSummary = topCandidate
@@ -479,12 +489,16 @@ let liveScanCache: {
   diagnostics: CandidateScanDiagnostics;
 } | null = null;
 
-function todayUtcYyyymmdd(): string {
-  const now = new Date();
+function utcYyyymmddOffset(daysOffset = 0): string {
+  const now = new Date(Date.now() + daysOffset * 86_400_000);
   const y = now.getUTCFullYear();
   const m = String(now.getUTCMonth() + 1).padStart(2, "0");
   const d = String(now.getUTCDate()).padStart(2, "0");
   return `${y}${m}${d}`;
+}
+
+function todayUtcYyyymmdd(): string {
+  return utcYyyymmddOffset(0);
 }
 
 function apiFootballKey(): string {
@@ -611,7 +625,7 @@ function applyApiFootballPreOdds(
   const now = Date.now();
   let recovered = 0;
   const enriched = matches.map((match) => {
-    if (match.phase !== "pre") return match;
+    if (match.phase !== "pre" || match.odds) return match;
     const item = matchApiFootballOdds(match, store.apiFootball.preOdds);
     if (!item) return match;
     const updatedAt = Date.parse(item.updatedAt);
@@ -629,18 +643,20 @@ function scanMatchesToCandidates(
 ): TelegramAlertCandidate[] {
   const scan = buildDecisionScan(matches, {
     tipsterMode: false,
-    minimumOdds: 1.35,
+    minimumOdds: TELEGRAM_MIN_ODDS,
     minimumProbability: 45,
-    minimumEdge: 0.025,
-    minimumExpectedValue: 0.015,
-    minLeagueMatches: 15,
+    minimumEdge: TELEGRAM_MIN_EDGE,
+    minimumExpectedValue: TELEGRAM_MIN_EV,
+    minLeagueMatches: TELEGRAM_MIN_HISTORY,
     maxDataAgeMs: 18 * 60 * 60 * 1000,
     tipsterConfig: {
       ...TIPSTER_STANDARD,
-      minProbability: 0.48,
-      minEdge: 0.025,
-      minExpectedValue: 0.015,
-      minHistoricalSample: 15,
+      minOdds: TELEGRAM_MIN_ODDS,
+      maxOdds: TELEGRAM_MAX_ODDS,
+      minProbability: 0.45,
+      minEdge: TELEGRAM_MIN_EDGE,
+      minExpectedValue: TELEGRAM_MIN_EV,
+      minHistoricalSample: TELEGRAM_MIN_HISTORY,
       minHistoricalRoi: -0.08,
     },
     generatedAt,
@@ -681,22 +697,35 @@ async function backfillHistoricalResults(store: TelegramStore): Promise<{ date: 
   if (!process.env.DATABASE_URL?.trim()) {
     return { date: "", fetched: 0, total: 0, persisted: false };
   }
+  const lastCount = store.lastScan?.historicalResults ?? 0;
+  const isBootstrapping = lastCount < BACKFILL_BOOTSTRAP_TARGET;
+  const cooldown = isBootstrapping ? BACKFILL_BOOTSTRAP_COOLDOWN_MS : BACKFILL_MATURE_COOLDOWN_MS;
   const lastBackfill = Date.parse(store.lastHistoryBackfillAt ?? "");
-  if (Number.isFinite(lastBackfill) && Date.now() - lastBackfill < 6 * 60 * 60 * 1000) {
+  if (Number.isFinite(lastBackfill) && Date.now() - lastBackfill < cooldown) {
     return { date: "", fetched: 0, total: 0, persisted: false };
   }
-  const offset = store.historyBackfillOffset % 30;
-  const target = new Date();
-  target.setUTCHours(0, 0, 0, 0);
-  target.setUTCDate(target.getUTCDate() - offset - 1);
-  const date = `${target.getUTCFullYear()}${String(target.getUTCMonth() + 1).padStart(2, "0")}${String(target.getUTCDate()).padStart(2, "0")}`;
+
+  const daysToFetch = isBootstrapping ? BACKFILL_BOOTSTRAP_DAYS_PER_RUN : 1;
+  const completed: HistoricalMatchResult[] = [];
+  const fetchedDates: string[] = [];
+  let offset = store.historyBackfillOffset % 45;
   try {
-    const board = await fetchFootballBoardByDateDirect(date, []);
-    if (board.feedStatus === "unavailable") {
-      console.warn(JSON.stringify({ event: "telegram_history_backfill_feed_unavailable", date }));
-      return { date, fetched: 0, total: 0, persisted: false };
+    for (let step = 0; step < daysToFetch; step++) {
+      const target = new Date();
+      target.setUTCHours(0, 0, 0, 0);
+      target.setUTCDate(target.getUTCDate() - offset - 1);
+      const date = `${target.getUTCFullYear()}${String(target.getUTCMonth() + 1).padStart(2, "0")}${String(target.getUTCDate()).padStart(2, "0")}`;
+      const board = await fetchFootballBoardByDateDirect(date, []);
+      if (board.feedStatus === "unavailable") {
+        console.warn(JSON.stringify({ event: "telegram_history_backfill_feed_unavailable", date }));
+        if (step === 0) return { date, fetched: 0, total: 0, persisted: false };
+        break;
+      }
+      completed.push(...collectCompletedMatchesForLedger(board.matches));
+      fetchedDates.push(date);
+      offset = (offset + 1) % 45;
     }
-    const completed = collectCompletedMatchesForLedger(board.matches);
+
     const sql = getSql();
     await ensureWorkspaceTable(sql);
     const rows = (await sql`
@@ -727,17 +756,17 @@ async function backfillHistoricalResults(store: TelegramStore): Promise<{ date: 
         updated_at = NOW(),
         revision = COALESCE(marborobets_workspace.revision, 0) + 1
     `;
-    store.historyBackfillOffset = (offset + 1) % 30;
+    store.historyBackfillOffset = offset;
     store.lastHistoryBackfillAt = new Date().toISOString();
     await persistStoreAsync(store);
-    return { date, fetched: completed.length, total: historicalResults.length, persisted: true };
+    return { date: fetchedDates.join(","), fetched: completed.length, total: historicalResults.length, persisted: true };
   } catch (err) {
     console.error(JSON.stringify({
       event: "telegram_history_backfill_error",
-      date,
+      date: fetchedDates.join(","),
       message: err instanceof Error ? err.message : String(err),
     }));
-    return { date, fetched: 0, total: 0, persisted: false };
+    return { date: fetchedDates.join(","), fetched: 0, total: 0, persisted: false };
   }
 }
 
@@ -784,25 +813,37 @@ async function applyStoredOddsFallback(matches: MatchView[]): Promise<{ matches:
 }
 
 async function loadWorkspaceHistoricalResults(): Promise<HistoricalMatchResult[]> {
-  if (!process.env.DATABASE_URL?.trim()) return [];
+  if (process.env.DATABASE_URL?.trim()) {
+    try {
+      const sql = getSql();
+      await ensureWorkspaceTable(sql);
+      const rows = (await sql`
+        SELECT payload->'historicalResults' AS results
+        FROM marborobets_workspace
+        WHERE workspace_key = 'primary'
+        LIMIT 1
+      `) as Array<{ results?: unknown }>;
+      const list = rows[0]?.results;
+      return Array.isArray(list) ? (list as HistoricalMatchResult[]) : [];
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          event: "telegram_historical_results_read_error",
+          message: err instanceof Error ? err.message : String(err),
+        })
+      );
+      return [];
+    }
+  }
+  if (IS_SERVERLESS_VERCEL) return [];
   try {
-    const sql = getSql();
-    await ensureWorkspaceTable(sql);
-    const rows = (await sql`
-      SELECT payload->'historicalResults' AS results
-      FROM marborobets_workspace
-      WHERE workspace_key = 'primary'
-      LIMIT 1
-    `) as Array<{ results?: unknown }>;
-    const list = rows[0]?.results;
-    return Array.isArray(list) ? (list as HistoricalMatchResult[]) : [];
-  } catch (err) {
-    console.error(
-      JSON.stringify({
-        event: "telegram_historical_results_read_error",
-        message: err instanceof Error ? err.message : String(err),
-      })
-    );
+    const statePath = path.join(DEFAULT_DATA_DIR, "state-store.json");
+    if (!fs.existsSync(statePath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(statePath, "utf-8")) as { historicalResults?: unknown };
+    return Array.isArray(parsed.historicalResults)
+      ? (parsed.historicalResults as HistoricalMatchResult[])
+      : [];
+  } catch {
     return [];
   }
 }
@@ -857,11 +898,32 @@ async function loadFootballCandidatesAsync(store: TelegramStore): Promise<Candid
 
   try {
     const history = await loadWorkspaceHistoricalResults();
-    const board = await fetchFootballBoardByDateDirect(today, history);
-    const apiOddsRefresh = await refreshApiFootballOdds(store, "pre");
-    const apiOdds = applyApiFootballPreOdds(board.matches, store);
+    const dates = [utcYyyymmddOffset(0), utcYyyymmddOffset(1), utcYyyymmddOffset(2)];
+    const boards = await Promise.all(dates.map((d) => fetchFootballBoardByDateDirect(d, history)));
+    const matchById = new Map<string, MatchView>();
+    let anyAvailable = false;
+    let anyPartial = false;
+    let latestGeneratedAt = new Date().toISOString();
+    for (const b of boards) {
+      if (b.feedStatus === "available") anyAvailable = true;
+      else if (b.feedStatus === "partial") anyPartial = true;
+      if (b.generatedAt && b.generatedAt > latestGeneratedAt) latestGeneratedAt = b.generatedAt;
+      for (const m of b.matches) {
+        if (!matchById.has(m.id)) matchById.set(m.id, m);
+      }
+    }
+    const mergedMatches = [...matchById.values()];
+    const feedStatus: "available" | "partial" | "unavailable" | "empty" = anyAvailable
+      ? anyPartial ? "partial" : mergedMatches.length ? "available" : "empty"
+      : anyPartial ? "partial" : "unavailable";
+
+    const missingPreBeforeApi = mergedMatches.filter((m) => m.phase === "pre" && !m.odds).length;
+    const apiOddsRefresh = missingPreBeforeApi > 0
+      ? await refreshApiFootballOdds(store, "pre")
+      : { refreshed: false, count: store.apiFootball.preOdds.length, reason: "espn_odds_complete" };
+    const apiOdds = applyApiFootballPreOdds(mergedMatches, store);
     const oddsFallback = await applyStoredOddsFallback(apiOdds.matches);
-    const candidates = scanMatchesToCandidates(oddsFallback.matches, board.generatedAt, board.feedStatus);
+    const candidates = scanMatchesToCandidates(oddsFallback.matches, latestGeneratedAt, feedStatus);
     if (apiOdds.recovered > 0 || oddsFallback.recovered > 0) {
       console.info(JSON.stringify({
         event: "telegram_odds_sources_applied",
@@ -877,14 +939,14 @@ async function loadFootballCandidatesAsync(store: TelegramStore): Promise<Candid
       date: today,
       candidates,
       historyCount: history.length,
-      matchesCount: board.matches.length,
+      matchesCount: mergedMatches.length,
       diagnostics: lastDecisionScanDiagnostics,
     };
     return {
       candidates,
       source: apiOdds.recovered > 0 ? "api-football" : "live-espn",
       historyCount: history.length,
-      matchesCount: board.matches.length,
+      matchesCount: mergedMatches.length,
       diagnostics: lastDecisionScanDiagnostics,
     };
   } catch (err) {
@@ -1003,8 +1065,8 @@ export async function runScheduledPreMatchDigest(options?: {
 
   const pool = scanResult.candidates;
   const qualityEligible = pool.filter((c) =>
-    !c.degraded && c.grade !== "C" && c.historicalMatches >= 30 &&
-    c.edge >= 0.03 && c.expectedValue >= 0.02
+    !c.degraded && c.grade !== "C" && c.historicalMatches >= TELEGRAM_MIN_HISTORY &&
+    c.edge >= TELEGRAM_MIN_EDGE && c.expectedValue >= TELEGRAM_MIN_EV
   ).length;
   store.lastScan = {
     at: new Date().toISOString(),
@@ -1066,9 +1128,9 @@ export async function runScheduledPreMatchDigest(options?: {
     if (!gate.allowed) continue;
 
     const filtered = filterAlertCandidates(pool, {
-      minEv: Math.max(0.02, sub.minEv),
-      minEdge: 0.03,
-      minHistoricalMatches: 30,
+      minEv: Math.max(TELEGRAM_MIN_EV, sub.minEv),
+      minEdge: TELEGRAM_MIN_EDGE,
+      minHistoricalMatches: TELEGRAM_MIN_HISTORY,
       maxPicks: 5,
       sentKeys: store.sentKeys,
       allowedLeagues: sub.leagues.length > 0 ? sub.leagues : undefined,
@@ -1227,10 +1289,71 @@ export async function runScheduledLiveScan() {
     // Only use API-Football in-play odds here. Never reuse ESPN closing prices as live odds.
     const liveOdds = matchApiFootballOdds(match, store.apiFootball.liveOdds)?.odds ?? null;
     if (previous?.odds && liveOdds) {
-      const moved = (["home", "draw", "away"] as const).some((side) =>
-        Math.abs((liveOdds[side] - previous.odds![side]) / previous.odds![side]) >= 0.05
-      );
-      if (moved) oddsMoves++;
+      const sides = ["home", "draw", "away"] as const;
+      const sideLabels = { home: match.home, draw: "Empate", away: match.away };
+      for (const side of sides) {
+        const oldOdd = previous.odds[side];
+        const newOdd = liveOdds[side];
+        if (!Number.isFinite(oldOdd) || oldOdd <= 1 || !Number.isFinite(newOdd) || newOdd <= 1) continue;
+        if (Math.abs((newOdd - oldOdd) / oldOdd) < 0.05) continue;
+        oddsMoves++;
+        if (match.historicalMatches < TELEGRAM_MIN_HISTORY) continue;
+        const modelProb = match.modelRaw?.[side] ?? 0;
+        const evaluation = evaluateLiveOddsMovement({
+          eventId: `${match.id}:${side}`,
+          matchId: match.id,
+          match: `${match.home} vs ${match.away}`,
+          league: match.league,
+          minute,
+          score,
+          market: "1X2",
+          selection: sideLabels[side],
+          modelProb,
+          oldOdds: oldOdd,
+          newOdds: newOdd,
+          minEdge: TELEGRAM_MIN_EDGE,
+          minEv: TELEGRAM_MIN_EV,
+        });
+        if (!evaluation.shouldAlert) continue;
+        const dedupeKey = computeAlertDedupeKey("live", `${match.id}:value:${side}`, "1X2");
+        if (store.sentKeys[dedupeKey]) continue;
+        const alertText = formatLiveEdgeAlert(
+          {
+            eventId: `${match.id}:${side}`,
+            matchId: match.id,
+            match: `${match.home} vs ${match.away}`,
+            league: match.league,
+            minute,
+            score,
+            market: "1X2",
+            selection: sideLabels[side],
+            modelProb,
+            oldOdds: oldOdd,
+            newOdds: newOdd,
+          },
+          evaluation,
+          appUrl
+        );
+        let liveAlertSent = 0;
+        for (const sub of targets) {
+          if (evaluation.newEv < sub.minEv) continue;
+          if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
+          if (sent > 0) await sleep(1100);
+          const r = await sendTelegramMessage(sub.chatId, alertText);
+          if (r.ok) {
+            recordChatSend(store.rateLimits, sub.chatId);
+            store.stats.sentCount++;
+            store.stats.lastLiveAt = new Date().toISOString();
+            sent++;
+            liveAlertSent++;
+          } else {
+            store.stats.failedCount++;
+            store.stats.lastError = r.error ?? "Telegram HTTP " + r.status;
+            failed++;
+          }
+        }
+        if (liveAlertSent > 0) store.sentKeys[dedupeKey] = now;
+      }
     }
     store.liveSnapshots[match.id]={score,odds:liveOdds,updatedAt:now};
   }
@@ -1364,7 +1487,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     prev.active = true;
     prev.updatedAt = new Date().toISOString();
     store.subscribers[chatIdRaw] = prev;
-    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Vais receber digests pré-jogo e alertas ao vivo filtrados pelos quality gates (EV ≥ 2%, edge ≥ 3 pp).")}\n\n${e("Comandos: /status · /ev 4 · /stop · /ajuda")}`;
+    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Vais receber digests pré-jogo (hoje + próximos 2 dias) e alertas ao vivo filtrados pelos quality gates (EV ≥ 1,5%, edge ≥ 2,5 pp, amostra ≥ 15 jogos).")}\n\n${e("Comandos: /status · /ev 4 · /stop · /ajuda")}`;
   } else if (parsed.command === "stop") {
     prev.active = false;
     prev.updatedAt = new Date().toISOString();

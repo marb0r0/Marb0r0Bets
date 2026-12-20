@@ -144,8 +144,8 @@ export default function TelegramAlertsCard() {
             Alertas automáticos Telegram (grátis)
           </h3>
           <p>
-            Scanner pré-jogo e monitor live a cada 5 minutos via GitHub Actions, com backup diário Vercel.
-            Só envia tips quando há odds válidas e passam os filtros de qualidade.
+            Analisa hoje + próximos 2 dias (pré-jogo) e jogos ao vivo a cada 5 minutos.
+            Envia tips assim que passam os filtros (EV ≥ 1,5%, edge ≥ 2,5 pp, amostra ≥ 15 jogos) com histórico automático.
           </p>
         </div>
         <div className="toolbar-actions">
