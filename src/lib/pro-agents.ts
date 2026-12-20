@@ -66,6 +66,7 @@ export function createEmptyProAgentsState(nowIso = new Date().toISOString()): Pr
 
 export function normalizeProAgentsState(raw: unknown, nowIso = new Date().toISOString()): ProAgentsMetaState {
   const base = createEmptyProAgentsState(nowIso);
+  const weights = { ...DEFAULT_FAMILY_WEIGHTS };
   if (!raw || typeof raw !== "object") return base;
   const obj = raw as Partial<ProAgentsMetaState>;
   if (obj.families && typeof obj.families === "object") {
@@ -80,7 +81,12 @@ export function normalizeProAgentsState(raw: unknown, nowIso = new Date().toISOS
         weight: clamp(Number(f.weight ?? DEFAULT_FAMILY_WEIGHTS[fam]), WEIGHT_FLOOR, WEIGHT_CEIL),
         updatedAt: typeof f.updatedAt === "string" ? f.updatedAt : nowIso,
       };
+      weights[fam] = base.families[fam].weight;
     }
+  }
+  const normalizedWeights = renormalizeBoundedWeights(weights);
+  for (const fam of ALL_AGENT_FAMILIES) {
+    base.families[fam].weight = normalizedWeights[fam];
   }
   base.totalUpdates = Math.max(0, Number(obj.totalUpdates ?? 0));
   base.lastUpdatedAt = typeof obj.lastUpdatedAt === "string" ? obj.lastUpdatedAt : nowIso;
@@ -88,15 +94,29 @@ export function normalizeProAgentsState(raw: unknown, nowIso = new Date().toISOS
 }
 
 function renormalizeBoundedWeights(weights: Record<QuantFamily, number>): Record<QuantFamily, number> {
-  const bounded = {} as Record<QuantFamily, number>;
-  let sum = 0;
-  for (const fam of ALL_AGENT_FAMILIES) {
-    bounded[fam] = clamp(weights[fam], WEIGHT_FLOOR, WEIGHT_CEIL);
-    sum += bounded[fam];
+  const values = ALL_AGENT_FAMILIES.map((fam) =>
+    Number.isFinite(weights[fam]) && weights[fam] > 0 ? weights[fam] : DEFAULT_FAMILY_WEIGHTS[fam]
+  );
+  let low = Math.min(...values) - WEIGHT_CEIL;
+  let high = Math.max(...values) - WEIGHT_FLOOR;
+
+  // Project onto the capped simplex so normalization cannot break either bound.
+  for (let i = 0; i < 80; i++) {
+    const offset = (low + high) / 2;
+    const sum = values.reduce(
+      (total, value) => total + clamp(value - offset, WEIGHT_FLOOR, WEIGHT_CEIL),
+      0
+    );
+    if (sum > 1) low = offset;
+    else high = offset;
   }
-  if (sum <= 0) return { ...DEFAULT_FAMILY_WEIGHTS };
-  for (const fam of ALL_AGENT_FAMILIES) {
-    bounded[fam] = Number((bounded[fam] / sum).toFixed(4));
+
+  const bounded = {} as Record<QuantFamily, number>;
+  const offset = (low + high) / 2;
+  for (let i = 0; i < ALL_AGENT_FAMILIES.length; i++) {
+    bounded[ALL_AGENT_FAMILIES[i]] = Number(
+      clamp(values[i] - offset, WEIGHT_FLOOR, WEIGHT_CEIL).toFixed(4)
+    );
   }
   return bounded;
 }
