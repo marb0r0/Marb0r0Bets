@@ -16,6 +16,7 @@ import {
 import { AGENT_PHASES, AGENT_REGISTRY, type AgentPhase } from "./agents.ts";
 import {
   decorrelateAgentVotes,
+  isOutcomeVoter,
   indexHistoricalRecordsByLeague,
   runEvolutionAgentsForMatch,
   type IndexedHistoricalContext,
@@ -2855,7 +2856,9 @@ export function runMatchAgents(
 
   const breakdown = { "1": 0, X: 0, "2": 0, neutro: 0 };
   for (const v of allVotes) {
-    if (v.status === "executed") breakdown[v.vote]++;
+    if (v.status !== "executed") continue;
+    // Value/stake detectors are not outcome predictors: count them as neutral in the 1X2 breakdown.
+    breakdown[isOutcomeVoter(v) ? v.vote : "neutro"]++;
   }
   const executedAgents = allVotes.filter((v) => v.status === "executed").length;
   const decisiveVotes = breakdown["1"] + breakdown.X + breakdown["2"];

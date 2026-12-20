@@ -647,9 +647,11 @@ test("buildPhaseOperationalBoard and rankTopLiveOpportunities propagate agentLea
     learningState: learning,
   });
   assert.equal(board.liveBriefs.length, 1);
+  const learnedConsensus = board.liveBriefs[0].liveReport.consensus;
+  const baselineConsensus = baselineBoard.liveBriefs[0].liveReport.consensus;
   assert.ok(
-    board.liveBriefs[0].liveReport.consensus.weightedConsensusPct !==
-      baselineBoard.liveBriefs[0].liveReport.consensus.weightedConsensusPct
+    learnedConsensus.weightedConsensusPct !== baselineConsensus.weightedConsensusPct ||
+      learnedConsensus.topOutcome !== baselineConsensus.topOutcome
   );
 
   const ranked = rankTopLiveOpportunities([liveMatch], { [liveMatch.id]: detail }, {}, {

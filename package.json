@@ -13,7 +13,8 @@
     "test": "node --experimental-strip-types --test",
     "test:lib": "node --experimental-strip-types --test src/lib/*.test.ts",
     "test:all": "node --experimental-strip-types --test 'src/**/*.test.ts' 'src/**/*.test.mjs' 'server/*.test.ts'",
-    "verify": "npm run lint && npm run typecheck:server && npm run test:all && npm run build"
+    "verify": "npm run lint && npm run typecheck:server && npm run test:all && npm run build",
+    "bench:agents": "node --experimental-strip-types scripts/agent-benchmark.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

@@ -8,6 +8,15 @@ import { evaluatePropMarketOutcome } from "./props-markets.ts";
 export const AGENT_AUDIT_LEDGER_KEY = "marb0ro-bets:agent-audit-ledger:v1";
 export const AGENT_LEARNING_STATE_KEY = "marb0ro-bets:agent-learning-state:v1";
 
+/** Shrinkage constant k in n/(n+k) for per-agent learned weights. */
+export const AGENT_WEIGHT_SHRINK_K = 30;
+/** Minimum resolved votes before an agent can be labelled "penalizado"/"reforçado". */
+export const AGENT_STATUS_MIN_RESOLVED = 20;
+/** Quarantine: this many resolved votes with Brier at/above the threshold retires the agent. */
+export const AGENT_QUARANTINE_MIN_RESOLVED = 40;
+export const AGENT_QUARANTINE_BRIER = 0.28;
+export const AGENT_QUARANTINE_WEIGHT = 0.1;
+
 export type AgentVoteSnapshot = {
   id: string;
   agent: string;
@@ -1186,17 +1195,26 @@ export function recomputeAgentLearningState(
     const brier = acc.brierSum / denom;
     const avgConf = acc.confSum / denom;
     const gapPp = (hitRate - avgConf) * 100;
-    // Shrink toward neutral weight 1.0 until sample reaches ~14 observations
-    const shrink = Math.min(1, acc.resolved / 14);
+    // Empirical-Bayes style shrinkage toward neutral weight 1.0: n/(n+30) (n=14 → 0.32, n=60 → 0.67).
+    // The previous n/14 let a handful of results swing a weight by ±40%, which is mostly noise.
+    const shrink = acc.resolved / (acc.resolved + AGENT_WEIGHT_SHRINK_K);
     // Reference baseline Brier ~0.235, hitRate ~0.50
     const brierSignal = (0.235 - brier) * 2.2;
     const hitSignal = (hitRate - 0.5) * 0.55;
     const rawDelta = (brierSignal * 0.65 + hitSignal * 0.35) * shrink;
-    const learnedWeight = Number(clamp(1.0 + rawDelta, 0.45, 1.4).toFixed(3));
+    // Automatic retirement: an agent that stays clearly worse than a coin-flip-level Brier after a real
+    // sample is quarantined (near-zero weight) instead of keeping a 45% vote forever.
+    const quarantined =
+      acc.resolved >= AGENT_QUARANTINE_MIN_RESOLVED && brier >= AGENT_QUARANTINE_BRIER;
+    const learnedWeight = quarantined
+      ? AGENT_QUARANTINE_WEIGHT
+      : Number(clamp(1.0 + rawDelta, 0.45, 1.4).toFixed(3));
+    // Status needs a minimum sample so a streak of 5 results cannot label an agent.
+    const statusMin = AGENT_STATUS_MIN_RESOLVED;
     const status: AgentPerformanceStat["status"] =
-      acc.resolved >= 5 && (brier >= 0.27 || hitRate <= 0.42)
+      quarantined || (acc.resolved >= statusMin && (brier >= 0.27 || hitRate <= 0.42))
         ? "penalizado"
-        : acc.resolved >= 5 && brier <= 0.21 && hitRate >= 0.56
+        : acc.resolved >= statusMin && brier <= 0.21 && hitRate >= 0.56
           ? "reforçado"
           : "neutro";
 

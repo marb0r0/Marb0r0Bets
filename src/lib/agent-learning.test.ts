@@ -167,7 +167,8 @@ test("captures pre-match & live predictions, settles outcomes, and classifies er
 
 test("recomputes learned agent weights, penalizes erratic agents, and feeds back into pre-match & live engines", () => {
   const history: DailyAgentPredictionRecord[] = [];
-  for (let i = 0; i < 10; i++) {
+  // 40 settled picks: enough sample for statuses (>=20) and for the quarantine rule (>=40).
+  for (let i = 0; i < 40; i++) {
     history.push({
       id: `pre:h-${i}`,
       date: "2026-11-20",
@@ -190,9 +191,9 @@ test("recomputes learned agent weights, penalizes erratic agents, and feeds back
         { id: "evo-elo", agent: "Modelo Elo", family: "Modelo de golos", vote: "2", confidence: 0.75, status: "executed" },
         { id: "hist-strength", agent: "Força Histórica", family: "Modelo de golos", vote: "1", confidence: 0.85, status: "executed" },
       ],
-      status: i < 2 ? "won" : "lost", // 2/10 hit rate at 72% prob => heavy overconfidence + hist-strength erred 8/10 while evo-elo hit 8/10
-      actualOutcome: i < 2 ? "1" : "2",
-      finalScore: i < 2 ? { home: 2, away: 1 } : { home: 0, away: 2 },
+      status: i < 8 ? "won" : "lost", // 8/40 hit rate at 72% prob => heavy overconfidence + hist-strength erred 80% while evo-elo hit 80%
+      actualOutcome: i < 8 ? "1" : "2",
+      finalScore: i < 8 ? { home: 2, away: 1 } : { home: 0, away: 2 },
       settledAt: "2026-11-20T20:00:00Z",
     });
   }

@@ -1,6 +1,7 @@
 import type { LiveForecast, MatchDetail, MatchView, TeamLineup } from "./football.ts";
 import type { AgentLearningState } from "./agent-learning.ts";
 import type { MatchEvolutionDiagnostics } from "./evolution-agents.ts";
+import { isOutcomeVoter } from "./evolution-agents.ts";
 import type { MatchPropsForecast } from "./props-markets.ts";
 import type {
   AgentConsensusVote,
@@ -2529,7 +2530,9 @@ export function evaluatePrecisionMetaConsensus(params: {
 }): PrecisionMetaConsensus {
   const { votes, decorrelatedConsensus, reliabilityTotal, marketGapWarning } = params;
   const executed = votes.filter((v) => v.status === "executed");
-  const decisive = executed.filter((v) => v.vote === "1" || v.vote === "X" || v.vote === "2");
+  const decisive = executed.filter(
+    (v) => isOutcomeVoter(v) && (v.vote === "1" || v.vote === "X" || v.vote === "2")
+  );
   const topOutcome = decorrelatedConsensus.topOutcome;
 
   const agreeingFamilySet = new Set<string>();

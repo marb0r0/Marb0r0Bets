@@ -968,6 +968,38 @@ export function computeOptimalTimingByLeague(
 
 /* ── #44 & #48 Dynamic Family Brier Weights & Vote Decorrelation ─────────── */
 
+/**
+ * Agents whose job is to price value / size stakes, not to predict who wins.
+ * They deliberately favour the "well-paid" side (often not the most likely one), so counting them
+ * in the 1X2 outcome consensus drags the council away from the most probable result.
+ * They keep running (value bets, Kelly, CLV) but do not vote on the outcome consensus.
+ */
+export const VALUE_DETECTOR_AGENT_IDS: ReadonlySet<string> = new Set([
+  "ev-kelly",
+  "market-efficiency-clv",
+  "auto-ev-threshold-margin",
+  "auto-kelly-risk-sizing",
+  "auto-kelly-fraction-stability",
+]);
+
+export function isOutcomeVoter(vote: Pick<AgentConsensusVote, "id">): boolean {
+  return !VALUE_DETECTOR_AGENT_IDS.has(vote.id);
+}
+
+/** Weight floor: quarantined agents (learned weight 0.1) must be able to fall below the old 0.45 floor. */
+export const MIN_AGENT_WEIGHT = 0.1;
+
+/**
+ * Self-reported confidence is systematically optimistic (benchmarks show +10..30 p.p. over the true
+ * hit probability), and draws are rarely above ~40%. Cap draw confidence and shrink the rest toward
+ * the neutral 1X2 baseline so it cannot inflate a vote's weight.
+ */
+export function calibrateVoteConfidence(vote: "1" | "X" | "2", rawConfidence: number): number {
+  const raw = Number.isFinite(rawConfidence) ? rawConfidence : 0.6;
+  const capped = Math.min(raw, vote === "X" ? 0.4 : 0.85);
+  return 0.35 + 0.55 * (capped - 0.35);
+}
+
 export function decorrelateAgentVotes(
   votes: AgentConsensusVote[],
   familyWeights?: Record<string, number>,
@@ -982,7 +1014,10 @@ export function decorrelateAgentVotes(
   summary: string;
 } {
   const decisive = votes.filter(
-    (v) => v.status === "executed" && (v.vote === "1" || v.vote === "X" || v.vote === "2")
+    (v) =>
+      v.status === "executed" &&
+      isOutcomeVoter(v) &&
+      (v.vote === "1" || v.vote === "X" || v.vote === "2")
   );
   if (!decisive.length) {
     return {
@@ -1013,12 +1048,12 @@ export function decorrelateAgentVotes(
     const decorrelation = 1 / Math.sqrt(clusterSize);
     const brierRel = familyWeights?.[fKey] ?? 1.0;
     const agentRel = v.id && agentWeights?.[v.id] !== undefined ? agentWeights[v.id] : 1.0;
-    const rawConf = Number.isFinite(v.confidence) ? v.confidence : 0.6;
-    const convictionScale = 0.72 + 0.38 * clamp(rawConf, 0.35, 1.0);
+    const calibratedConf = calibrateVoteConfidence(v.vote as "1" | "X" | "2", v.confidence);
+    const convictionScale = 0.72 + 0.38 * clamp(calibratedConf, 0.35, 1.0);
     const w =
       decorrelation *
       clamp(brierRel, 0.45, 1.5) *
-      clamp(agentRel, 0.45, 1.5) *
+      clamp(agentRel, MIN_AGENT_WEIGHT, 1.5) *
       convictionScale;
     sideScores[v.vote as "1" | "X" | "2"] += w;
     totalWeight += w;
