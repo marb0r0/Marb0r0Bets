@@ -113,7 +113,7 @@ const NAV_GROUPS: Array<{
   items: Array<{ label: Page; icon: typeof LayoutDashboard }>;
 }> = [
   {
-    group: "Análise diária",
+    group: "Prognósticos",
     items: [
       { label: "Visão geral", icon: LayoutDashboard },
       { label: "Jogos e mercados", icon: Crosshair },
@@ -121,19 +121,11 @@ const NAV_GROUPS: Array<{
     ],
   },
   {
-    group: "Dados e modalidades",
+    group: "Agentes e banca",
     items: [
       { label: "Equipas e ligas", icon: Trophy },
-      { label: "Outras modalidades", icon: Activity },
-      { label: "Slots Betclic", icon: Sparkles },
-    ],
-  },
-  {
-    group: "Modelos e registo",
-    items: [
       { label: "Modelos e auditoria", icon: BrainCircuit },
       { label: "As minhas apostas", icon: Wallet },
-      { label: "1 a 1 milhão", icon: Rocket },
     ],
   },
 ];

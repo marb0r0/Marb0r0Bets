@@ -606,35 +606,21 @@ export function formatSinglePickCard(
     `⚽ *${e(pick.match)}*`,
     `🏆 ${e(pick.league)} · 🕐 ${e(kickoffLabel)}`,
     e(DIVIDER),
-    "",
     `🎯 *${e(formatSelectionHeading(pick.selection, pick.market))}*`,
-    `💰 Odd *${e(pick.odds.toFixed(2))}*`,
-    `🏦 Casa: *${e(book)}*`,
-    `🛑 ${e("Na tua casa de apostas, só aposta se a odd for")} *≥ ${e(minOdd.toFixed(2))}*`,
+    `💰 Odd *${e(pick.odds.toFixed(2))}* · ${e(book)} · ${e("Mín.")} *${e(minOdd.toFixed(2))}*`,
   ];
 
   if (stakeUnits !== null) {
-    lines.push(`💵 Stake: *${e(stakeUnits.toFixed(2).replace(".", ","))} u* _${e("(¼-Kelly)")}_`);
+    lines.push(`💵 *${e(stakeUnits.toFixed(2).replace(".", ","))} u* _${e("(¼-Kelly)")}_ · Valor *${e(`+${evPct.toFixed(1)}%`)}* ${formatValueBar(pick.expectedValue)}`);
+  } else {
+    lines.push(`📊 Valor *${e(`+${evPct.toFixed(1)}%`)}* ${formatValueBar(pick.expectedValue)}`);
   }
 
-  lines.push(
-    `📊 Valor *${e(`+${evPct.toFixed(1)}%`)}* ${formatValueBar(pick.expectedValue)}`,
-    `   ${e(`modelo ${Math.round(modelPct)}% vs casa de apostas ${Math.round(impliedPct)}%`)}`
-  );
+  lines.push(`   ${e(`modelo ${Math.round(modelPct)}% vs implícita ${Math.round(impliedPct)}%`)}`);
 
   if (pick.alternativeLine) {
-    lines.push(`🛡 ${e(`Proteção alternativa: ${pick.alternativeLine}`)}`);
+    lines.push(`🛡 ${e(pick.alternativeLine)}`);
   }
-
-  const thesis = buildDynamicThesisPt({
-    isValue: true,
-    odds: pick.odds,
-    modelProbPct: modelPct,
-    impliedProbPct: impliedPct,
-    evPct,
-    context: pick.context,
-  });
-  lines.push("", `💡 ${e(thesis)}`);
 
   const analysisLines = buildAnalysisLines(pick.context);
   if (analysisLines.length > 0) {
@@ -646,9 +632,9 @@ export function formatSinglePickCard(
   }
 
   const safeUrl = isValidPublicHttpUrl(options.appUrl);
-  const footerParts = [`MARB0R0BETS · Confiança ${gradeLabelPt(pick.grade)}`];
+  const footerParts = [`MARB0R0BETS · ${gradeLabelPt(pick.grade)}`];
   if (safeUrl) footerParts.push(safeUrl);
-  lines.push("", `_${e(footerParts.join(" · "))}_ · _${e("Silenciar: /stop")}_`);
+  lines.push("", `_${e(footerParts.join(" · "))}_`);
 
   return clampTelegramLength(lines.join("\n"));
 }
@@ -670,39 +656,17 @@ export function formatPreLiveReadingCard(
     `⚽ *${e(reading.match)}*`,
     `🏆 ${e(reading.league)} · 🕐 ${e(kickoffLabel)}`,
     e(DIVIDER),
-    "",
     `🎯 *${e(reading.pickLabel.toUpperCase())}*`,
-    `💰 Odd *${e(reading.odd.toFixed(2))}*`,
-    `🏦 Casa: *${e(book)}*`,
-    `⚖️ ${e("Odd justa de referência (sem margem):")} *${e(fairOddRef.toFixed(2))}*`,
-    `📊 ${e("PROGNÓSTICO PRÉ-LIVE")} _${e("(leitura de mercado + modelo)")}_`,
-    `   ${e(`mercado justo ${Math.round(reading.fairProbPct)}% · modelo ${Math.round(reading.modelProbPct)}%`)}`,
+    `💰 Odd *${e(reading.odd.toFixed(2))}* · ${e(book)} · ${e("Justa")} *${e(fairOddRef.toFixed(2))}*`,
+    `📊 ${e("PROGNÓSTICO PRÉ-LIVE")} · ${e(`Mod ${Math.round(reading.modelProbPct)}% vs Merc ${Math.round(reading.fairProbPct)}%`)}`,
   ];
 
   if (reading.safeLine) {
-    lines.push(`🛡 ${e(`Proteção sugerida: ${reading.safeLine}`)}`);
+    lines.push(`🛡 ${e(`Proteção: ${reading.safeLine}`)}`);
   }
-
-  const thesis = buildDynamicThesisPt({
-    isValue: false,
-    odds: reading.odd,
-    modelProbPct: reading.modelProbPct,
-    impliedProbPct: reading.fairProbPct,
-    context: reading.context ?? {
-      probs: {
-        homePct: 0,
-        drawPct: 0,
-        awayPct: 0,
-        over15Pct: 0,
-        over25Pct: reading.over25Pct,
-        over35Pct: 0,
-        bttsPct: reading.bttsPct,
-        homeXg: reading.xgHome,
-        awayXg: reading.xgAway,
-      },
-    },
-  });
-  lines.push("", `💡 ${e(thesis)}`);
+  if (typeof reading.innovationScore === "number") {
+    lines.push(`⚙️ Q50 *${e(String(Math.round(reading.innovationScore)))}*${reading.innovationGrade ? ` \\(${e(reading.innovationGrade)}\\)` : ""}`);
+  }
 
   const analysisLines = buildAnalysisLines(reading.context);
   if (analysisLines.length > 0) {
@@ -713,19 +677,14 @@ export function formatPreLiveReadingCard(
     );
   } else {
     lines.push(
-      "",
-      `🔎 *${e("Resumo do modelo")}*`,
-      `${e("Golos esperados")} *${e(reading.xgHome.toFixed(2))} — ${e(reading.xgAway.toFixed(2))}* · ${e("Over 2.5")} *${e(`${Math.round(reading.over25Pct)}%`)}* · ${e("Ambas marcam")} *${e(`${Math.round(reading.bttsPct)}%`)}*`
+      `📈 xG *${e(reading.xgHome.toFixed(2))}—${e(reading.xgAway.toFixed(2))}* · O2\\.5 *${e(`${Math.round(reading.over25Pct)}%`)}* · BTTS *${e(`${Math.round(reading.bttsPct)}%`)}*`
     );
   }
 
   const safeUrl = isValidPublicHttpUrl(options.appUrl);
-  const footer = [
-    `MARB0R0BETS · Amostra: ${reading.historicalMatches} jogos`,
-    "Sem edge estatístico confirmado (sem stake sugerido)",
-  ];
+  const footer = [`${reading.historicalMatches}j`, "sem stake sugerido"];
   if (safeUrl) footer.push(safeUrl);
-  lines.push("", `_${e(footer.join(" · "))}_ · _${e("Pede /picks ou /live")}_`);
+  lines.push("", `_${e(footer.join(" · "))}_`);
 
   return clampTelegramLength(lines.join("\n"));
 }
@@ -1023,7 +982,7 @@ export function recordChatSend(
 
 /** Interpreta comandos de subscritor recebidos no webhook do bot Telegram. */
 export function parseBotCommand(text: string): {
-  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | null;
+  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | null;
   value?: number;
 } {
   const clean = String(text ?? "").trim();
@@ -1045,6 +1004,12 @@ export function parseBotCommand(text: string): {
   }
   if (cmd === "/estudo" || cmd === "/historico" || cmd === "/study") {
     return { command: "estudo" };
+  }
+  if (cmd === "/grupo" || cmd === "/regras" || cmd === "/welcome" || cmd === "/pin") {
+    return { command: "grupo" };
+  }
+  if (cmd === "/auditoria" || cmd === "/matriz" || cmd === "/audit" || cmd === "/agentes") {
+    return { command: "auditoria" };
   }
   if (cmd === "/live" || cmd === "/aovivo") return { command: "live" };
   if (cmd === "/stats" || cmd === "/aprender" || cmd === "/resultados" || cmd === "/aprendizagem") {
@@ -1851,6 +1816,78 @@ export function formatDailySummaryAlert(params: {
   }
   return messages.map((m) => clampTelegramLength(m));
 }
+
+/** Mensagem oficial fixável para profissionalizar o grupo Telegram (`/grupo`). */
+export function formatGroupWelcomeCard(appUrl?: string | null): string {
+  const e = escapeTelegramMarkdownV2;
+  const safeUrl = isValidPublicHttpUrl(appUrl);
+  const lines = [
+    `📌 *${e("MARB0R0BETS · GUIA DO CANAL")}*`,
+    e(DIVIDER),
+    `🗓️ *${e("00:01")}* — ${e("Lista completa dos jogos monitorizados do dia")}`,
+    `🔴 *${e("Ao vivo")}* — ${e("Alertas automáticos (golo, expulsão, valor live) sem repetir jogo até liquidar")}`,
+    `🟢 *${e("Fecho")}* — ${e("Liquidação automática GREEN / RED / VOID")}`,
+    `🌙 *${e("23:59")}* — ${e("Resumo diário com acerto, ROI e estudo autónomo")}`,
+    "",
+    `🛡 *${e("Disciplina obrigatória:")}*`,
+    `• ${e("Respeita a odd mínima indicada e o limite ¼-Kelly")}`,
+    `• ${e("Série negativa ativa travão automático (-50% stake)")}`,
+    `• ${e("Linhas protegidas (1X/X2/DNB) sempre que o risco de empate é alto")}`,
+    `• ${e("Nenhum sistema garante 65% ou 100% todos os dias — foca no longo prazo")}`,
+    "",
+    `⌨️ ${e("Comandos: /hoje · /picks · /live · /resumo · /stats · /estudo · /auditoria")}`,
+    ...(safeUrl ? ["", `🔗 ${e(safeUrl)}`] : []),
+  ];
+  return clampTelegramLength(lines.join("\n"));
+}
+
+/** Relatório compacto da matriz de 1.024 regras e pesos Online Hedge dos 7 agentes (`/auditoria`). */
+export function formatAudit1024Report(params: {
+  totalChecks: number;
+  passCount: number;
+  tuneCount: number;
+  addCount: number;
+  removeCount: number;
+  healthScore: number;
+  topRemovals: string[];
+  topAdditions: string[];
+  topTunes: string[];
+  agentWeights?: Array<{ family: string; weight: number; emaBrier: number }>;
+  appUrl?: string | null;
+}): string {
+  const e = escapeTelegramMarkdownV2;
+  const lines: string[] = [
+    `🧪 *${e(`AUDITORIA · ${params.totalChecks} REGRAS`)}*`,
+    e(DIVIDER),
+    `🏅 Saúde global: *${e(`${params.healthScore}/100`)}*`,
+    `✅ ${e(`PASS: ${params.passCount}`)} · ⚙️ ${e(`AJUSTAR: ${params.tuneCount}`)} · ➕ ${e(`ADD: ${params.addCount}`)} · ⛔ ${e(`RETIRAR: ${params.removeCount}`)}`,
+  ];
+
+  if (params.agentWeights?.length) {
+    lines.push("", `🤖 *${e("Pesos vivos dos 7 agentes (Hedge):")}*`);
+    for (const a of params.agentWeights) {
+      lines.push(`   ${e(a.family)}: *${e(`${Math.round(a.weight * 100)}%`)}* \\(Brier ${e(a.emaBrier.toFixed(3))}\\)`);
+    }
+  }
+
+  if (params.topRemovals.length > 0) {
+    lines.push("", `⛔ *${e("A retirar / pausar:")}*`);
+    for (const r of params.topRemovals.slice(0, 3)) lines.push(`   • ${e(r)}`);
+  }
+  if (params.topTunes.length > 0) {
+    lines.push("", `⚙️ *${e("A ajustar:")}*`);
+    for (const t of params.topTunes.slice(0, 3)) lines.push(`   • ${e(t)}`);
+  }
+  if (params.topAdditions.length > 0) {
+    lines.push("", `➕ *${e("A reforçar:")}*`);
+    for (const a of params.topAdditions.slice(0, 3)) lines.push(`   • ${e(a)}`);
+  }
+
+  const safeUrl = isValidPublicHttpUrl(params.appUrl);
+  if (safeUrl) lines.push("", `🔗 ${e(safeUrl)}`);
+  return clampTelegramLength(lines.join("\n"));
+}
+
 
 
 

@@ -8,11 +8,13 @@ import {
   evaluateLiveOddsMovement,
   evaluateTrackedPickOutcome,
   filterAlertCandidates,
+  formatAudit1024Report,
   formatDailySlateHeader,
   formatDailySummaryAlert,
   formatExpandableQuote,
   formatFormDots,
   formatFullDailySlateMessages,
+  formatGroupWelcomeCard,
   formatLearningSummary,
   formatLiveEdgeAlert,
   formatLiveReadingAlert,
@@ -123,7 +125,7 @@ test("formatters produce valid non-empty messages with safe URL validation", () 
   });
   assert.ok(digest.includes("MARB0R0BETS"));
   assert.ok(digest.includes("marb0ro\\-bets\\.vercel\\.app"));
-  assert.ok(digest.includes("/stop"));
+  assert.ok(digest.includes("Valor"));
 
   const liveInput = {
     eventId: "e1",
@@ -197,7 +199,7 @@ test("pre-live radar and live reading formatters escape content cleanly", () => 
   );
   assert.ok(radar.includes("PROGNÓSTICO PRÉ\\-LIVE"));
   assert.ok(radar.includes("DraftKings"));
-  assert.ok(radar.includes("/picks"));
+  assert.ok(radar.includes("sem stake sugerido"));
 
   const liveRead = formatLiveReadingAlert({
     matchId: "m-live",
@@ -764,6 +766,43 @@ test("parseBotCommand handles /hoje /resumo /estudo and 00:01 full slate + 23:59
   assert.ok(sumText.includes("1852 jogos"));
   assert.ok(sumText.includes("\\+12"));
 });
+
+test("parseBotCommand handles /grupo and /auditoria and renders clean professional group/audit cards", () => {
+  assert.deepEqual(parseBotCommand("/grupo"), { command: "grupo" });
+  assert.deepEqual(parseBotCommand("/regras@marb0ro_bot"), { command: "grupo" });
+  assert.deepEqual(parseBotCommand("/auditoria"), { command: "auditoria" });
+  assert.deepEqual(parseBotCommand("/agentes"), { command: "auditoria" });
+
+  const welcome = formatGroupWelcomeCard("https://marb0ro-bets.vercel.app");
+  assert.ok(welcome.includes("GUIA DO CANAL"));
+  assert.ok(welcome.includes("00:01"));
+  assert.ok(welcome.includes("23:59"));
+  assert.ok(welcome.includes("/auditoria"));
+  assert.ok(welcome.length < 4096);
+
+  const audit = formatAudit1024Report({
+    totalChecks: 1024,
+    passCount: 612,
+    tuneCount: 210,
+    addCount: 150,
+    removeCount: 52,
+    healthScore: 71,
+    topRemovals: ["quarentena_curta · 1X2_Casa (2.20-3.50)"],
+    topAdditions: ["Recolha de calibração para DC"],
+    topTunes: ["Escalar 1X2 para linha protegida"],
+    agentWeights: [
+      { family: "mercado", weight: 0.24, emaBrier: 0.21 },
+      { family: "forca_xg", weight: 0.19, emaBrier: 0.22 },
+    ],
+    appUrl: "https://marb0ro-bets.vercel.app",
+  });
+  assert.ok(audit.includes("1024 REGRAS"));
+  assert.ok(audit.includes("71/100"));
+  assert.ok(audit.includes("mercado"));
+  assert.ok(audit.includes("RETIRAR: 52"));
+  assert.ok(audit.length < 4096);
+});
+
 
 
 

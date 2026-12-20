@@ -22,6 +22,15 @@ import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
 import { evaluateQuant50Suite } from "../../src/lib/quant-innovations.ts";
 import {
+  ALL_AGENT_FAMILIES,
+  createEmptyProAgentsState,
+  normalizeProAgentsState,
+  selectHighAccuracyLine,
+  updateProAgentsHedge,
+  type ProAgentsMetaState,
+} from "../../src/lib/pro-agents.ts";
+import { runQuantMatrix1024Audit } from "../../src/lib/quant-matrix-1000.ts";
+import {
   computeAutonomousStudySnapshot,
   createEmptyStudySnapshot,
   formatAutonomousStudyReport,
@@ -36,8 +45,10 @@ import {
   evaluateLiveOddsMovement,
   evaluateTrackedPickOutcome,
   filterAlertCandidates,
+  formatAudit1024Report,
   formatDailySummaryAlert,
   formatFullDailySlateMessages,
+  formatGroupWelcomeCard,
   formatLearningSummary,
   formatLiveEdgeAlert,
   formatLiveReadingAlert,
@@ -94,6 +105,7 @@ type TelegramStore = {
   >;
   trackedPicks: TelegramTrackedPick[];
   learning: TelegramLearningState;
+  proAgents: ProAgentsMetaState;
   lastDailySlateDate: string | null;
   lastDailySummaryDate: string | null;
   studyState: AutonomousStudySnapshot;
@@ -227,6 +239,7 @@ function createEmptyStore(): TelegramStore {
     liveSnapshots: {},
     trackedPicks: [],
     learning: createEmptyLearningState(),
+    proAgents: createEmptyProAgentsState(),
     lastDailySlateDate: null,
     lastDailySummaryDate: null,
     studyState: createEmptyStudySnapshot(),
@@ -267,6 +280,7 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
     liveSnapshots: raw?.liveSnapshots && typeof raw.liveSnapshots === "object" ? raw.liveSnapshots : {},
     trackedPicks: Array.isArray(raw?.trackedPicks) ? raw.trackedPicks.slice(-250) : [],
     learning: normalizeLearningState(raw?.learning),
+    proAgents: normalizeProAgentsState(raw?.proAgents),
     lastDailySlateDate: typeof raw?.lastDailySlateDate === "string" ? raw.lastDailySlateDate : null,
     lastDailySummaryDate: typeof raw?.lastDailySummaryDate === "string" ? raw.lastDailySummaryDate : null,
     studyState:
@@ -1024,6 +1038,9 @@ async function settleTrackedPicks(
       pick.outcome = outcome;
       pick.settledAt = new Date().toISOString();
       recordLearningOutcome(store.learning, pick, outcome, pick.settledAt);
+      if ((outcome === "GREEN" || outcome === "RED") && typeof pick.probability === "number" && Number.isFinite(pick.probability)) {
+        updateProAgentsHedge(store.proAgents, outcome, pick.probability, undefined, pick.settledAt);
+      }
       settledChatIds.add(pick.chatId);
       settled += 1;
     } else {
@@ -1115,10 +1132,18 @@ function buildPreLiveReadings(
       multipleTestsCount: Math.max(1, totalPre),
       leakageChecked: true,
     });
-    // Protect with 1X/X2 whenever draw risk is elevated (>=27%) or favourite prob < 62%
+    // High-accuracy escalation (>=65% target): escalates borderline 1X2 picks to 1X/X2 or DNB
+    const haLine = selectHighAccuracyLine({
+      home: m.home,
+      away: m.away,
+      bestKey: best.key,
+      modelTriple: m.modelRaw,
+      odds1x2: m.odds,
+      targetProb: 0.65,
+    });
     const safeLine =
-      best.key !== "X" && (best.fair < 0.62 || fairD >= 0.27)
-        ? best.safe
+      haLine.escalatedToProtected && best.key !== "X"
+        ? `${haLine.selectionLabel} (~${Math.round(haLine.estimatedProb * 100)}%)`
         : best.key !== "X" && best.fair < 0.72
           ? `${best.key === "1" ? m.home : m.away} (DNB / Empate Anula)`
           : q50.recommendedProtection;
@@ -3205,6 +3230,37 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     }
     await persistStoreAsync(store);
     return res.status(200).json({ ok: true, command: parsed.command, sent: msgs.length });
+  } else if (parsed.command === "grupo") {
+    const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+    reply = formatGroupWelcomeCard(appUrl);
+  } else if (parsed.command === "auditoria") {
+    const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+    const audit = runQuantMatrix1024Audit({
+      totalMatches: store.studyState.totalMatches,
+      leaguesReadyCount: store.studyState.leaguesReadyCount,
+      driftScore: store.studyState.driftScore,
+      rollingBrier: store.studyState.rollingBrier,
+      learning: store.learning,
+      proAgents: store.proAgents,
+      leagueProfiles: store.studyState.leagueProfiles,
+    });
+    reply = formatAudit1024Report({
+      totalChecks: audit.totalChecks,
+      passCount: audit.passCount,
+      tuneCount: audit.tuneCount,
+      addCount: audit.addCount,
+      removeCount: audit.removeCount,
+      healthScore: audit.healthScore,
+      topRemovals: audit.topRemovals,
+      topAdditions: audit.topAdditions,
+      topTunes: audit.topTunes,
+      agentWeights: ALL_AGENT_FAMILIES.map((fam) => ({
+        family: fam,
+        weight: store.proAgents.families[fam]?.weight ?? 0.14,
+        emaBrier: store.proAgents.families[fam]?.emaBrier ?? 0.23,
+      })).sort((a, b) => b.weight - a.weight),
+      appUrl,
+    });
   } else if (parsed.command === "estudo") {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
     if (store.studyState.totalMatches === 0) {
@@ -3218,23 +3274,18 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     const preferenceStatus = e(
       `Estado: ${prev.active ? "ATIVO" : "SILENCIADO"} · Pré-jogo: ${prev.preMatch ? "Sim" : "Não"} · Ao vivo: ${prev.live ? "Sim" : "Não"} · EV mín.: +${(prev.minEv * 100).toFixed(1)}%`
     );
-    const scanStatus = store.lastScan
-      ? e(`Último scanner: ${store.lastScan.matchesScanned} jogos · ${store.lastScan.preMatchCount} pré-jogos · ${store.lastScan.missingOdds} sem odds · ${store.lastScan.historicalResults} resultados históricos · ${store.lastScan.rawCandidates} candidatos · ${store.lastScan.qualityEligible} elegíveis · ${store.lastScan.result}`)
-      : e("Ainda não existe uma execução registada do scanner.");
     const pendingCount = store.trackedPicks.filter((p) => !p.settledAt).length;
     const settledCount = store.trackedPicks.filter((p) => p.settledAt).length;
     reply =
       preferenceStatus +
       "\n" +
-      scanStatus +
+      e(`Estudo: ${store.studyState.totalMatches} jogos · Qualidade ${store.studyState.dataQualityScore}/100 · ${store.studyState.leaguesReadyCount} ligas A/B · 1024 regras ativas.`) +
       "\n" +
-      e(`Estudo autónomo: ${store.studyState.totalMatches} jogos · Qualidade ${store.studyState.dataQualityScore}/100 · ${store.studyState.leaguesReadyCount} ligas prontas · Suite Quant-50 ativa.`) +
+      e(`Picks: ${pendingCount} abertos · ${settledCount} liquidados (🟢 ${store.learning.totalGreen} / 🔴 ${store.learning.totalRed} / ⚪ ${store.learning.totalVoid}).`) +
       "\n" +
-      e(`Acompanhamento: ${pendingCount} em aberto · ${settledCount} liquidados (🟢 ${store.learning.totalGreen} / 🔴 ${store.learning.totalRed} / ⚪ ${store.learning.totalVoid}).`) +
-      "\n" +
-      e("Pede /hoje (lista completa), /picks, /live, /resumo (fecho), /estudo ou /stats.");
+      e("Comandos: /hoje · /picks · /live · /resumo · /stats · /estudo · /auditoria · /grupo");
   } else {
-    reply = e("Comandos: /hoje (lista total do dia), /picks (pré-live), /live (ao vivo), /resumo (fecho 23:59), /estudo (histórico autónomo), /stats (aprendizagem), /status, /ev <n>, /start, /stop.");
+    reply = e("Comandos: /hoje · /picks · /live · /resumo · /stats · /estudo · /auditoria · /grupo · /ev <n> · /start · /stop");
   }
 
   await persistStoreAsync(store);

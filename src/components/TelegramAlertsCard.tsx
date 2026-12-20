@@ -328,10 +328,10 @@ export default function TelegramAlertsCard() {
           <li>
             O workflow <code>telegram-scheduler.yml</code> envia a lista completa às{" "}
             <strong>00:01</strong>, monitoriza jogos ao vivo e histórico autónomo a cada 5 minutos e
-            envia o resumo completo às <strong>23:59</strong> (hora de Lisboa), sem precisares de
-            abrir a app. Comandos: <code>/hoje</code>, <code>/picks</code>, <code>/live</code>,{" "}
-            <code>/resumo</code>, <code>/estudo</code>, <code>/stats</code>, <code>/start</code>,{" "}
-            <code>/stop</code>, <code>/status</code> e <code>/ev 3</code>.
+            envia o resumo completo às <strong>23:59</strong> (Lisboa), sem precisares de abrir a
+            app. Comandos: <code>/hoje</code>, <code>/picks</code>, <code>/live</code>,{" "}
+            <code>/resumo</code>, <code>/stats</code>, <code>/estudo</code>,{" "}
+            <code>/auditoria</code> e <code>/grupo</code>.
           </li>
         </ol>
       </details>
