@@ -1,5 +1,10 @@
 import { calibrateProbability } from "./agent-evolution.ts";
 import type { MatchView } from "./football.ts";
+import {
+  buildScoreMatrix,
+  evaluateSameMatchCombination,
+  type CanonicalMarketKey,
+} from "./market-dependency.ts";
 import { computeStakePct, TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
 import type { SlipPick } from "../types.ts";
 
@@ -54,6 +59,26 @@ function extractMarketNameCandidate(pick: SlipPick): string {
   if (head) return head;
   const parts = pick.id.split(":");
   return parts[parts.length - 1] ?? "";
+}
+
+function toCanonicalMarket(pick: SlipPick): CanonicalMarketKey | null {
+  const side = extractSideKey(pick);
+  if (side) return side;
+  const norm = `${extractMarketNameCandidate(pick)} ${pick.selection ?? ""}`
+    .toLowerCase()
+    .replace(",", ".");
+  if (/\b1x\b/.test(norm)) return "1X";
+  if (/\bx2\b/.test(norm)) return "X2";
+  if (/\b12\b/.test(norm)) return "12";
+  if (/(over|mais de)\s*1\.5/.test(norm)) return "O1.5";
+  if (/(under|menos de)\s*1\.5/.test(norm)) return "U1.5";
+  if (/(over|mais de)\s*2\.5/.test(norm)) return "O2.5";
+  if (/(under|menos de)\s*2\.5/.test(norm)) return "U2.5";
+  if (/(over|mais de)\s*3\.5/.test(norm)) return "O3.5";
+  if (/(under|menos de)\s*3\.5/.test(norm)) return "U3.5";
+  if (/btts.*(n[aã]o|no)|ambas.*n[aã]o/.test(norm)) return "BTTS_NO";
+  if (/btts.*(sim|yes)|ambas.*(marcam|sim)/.test(norm)) return "BTTS_YES";
+  return null;
 }
 
 export function evaluateParlaySlip(
@@ -161,15 +186,53 @@ export function evaluateParlaySlip(
   }
 
   let correlationScale = 1;
-  for (const entry of matchCounts.values()) {
+  let mutuallyExclusiveDetected = false;
+  const picksByMatch = new Map<string, SlipPick[]>();
+  for (const p of picks) {
+    const arr = picksByMatch.get(p.matchId) ?? [];
+    arr.push(p);
+    picksByMatch.set(p.matchId, arr);
+  }
+
+  for (const [matchId, entry] of matchCounts.entries()) {
     if (entry.count > 1) {
-      warnings.push({
-        type: "same-match",
-        severity: "high",
-        label: entry.label,
-        count: entry.count,
-      });
-      correlationScale *= Math.pow(0.8, entry.count - 1);
+      const m = matchById.get(matchId);
+      const groupPicks = picksByMatch.get(matchId) ?? [];
+      const canonical = groupPicks
+        .map((gp) => toCanonicalMarket(gp))
+        .filter((k): k is CanonicalMarketKey => k !== null);
+
+      if (m && canonical.length >= 2 && Number.isFinite(m.homeXg) && Number.isFinite(m.awayXg)) {
+        const matrix = buildScoreMatrix(m.homeXg, m.awayXg);
+        const combo = evaluateSameMatchCombination(matrix, canonical);
+        if (combo.mutuallyExclusive) {
+          mutuallyExclusiveDetected = true;
+          correlationScale = 0;
+          warnings.push({
+            type: "same-match",
+            severity: "high",
+            label: `${entry.label} (combinação mutuamente exclusiva / impossível)`,
+            count: entry.count,
+          });
+        } else {
+          const boundedRatio = Math.min(1.85, Math.max(0.25, combo.correlationRatio));
+          correlationScale *= boundedRatio;
+          warnings.push({
+            type: "same-match",
+            severity: "high",
+            label: combo.warning ? `${entry.label} · ${combo.warning}` : entry.label,
+            count: entry.count,
+          });
+        }
+      } else {
+        warnings.push({
+          type: "same-match",
+          severity: "high",
+          label: entry.label,
+          count: entry.count,
+        });
+        correlationScale *= Math.pow(0.8, entry.count - 1);
+      }
     }
   }
 
@@ -198,16 +261,24 @@ export function evaluateParlaySlip(
 
   if (allProbabilitiesKnown && totalBookOdds > 1) {
     rawJointProb = legs.reduce((acc, l) => acc * (l.probability ?? 1), 1);
-    adjustedJointProb = Math.min(0.985, Math.max(0.002, rawJointProb * correlationScale));
-    fairParlayOdds = +(1 / adjustedJointProb).toFixed(2);
-    parlayEv = adjustedJointProb * totalBookOdds - 1;
-    parlayEdgePp = (adjustedJointProb - 1 / totalBookOdds) * 100;
+    if (mutuallyExclusiveDetected) {
+      adjustedJointProb = 0;
+      fairParlayOdds = null;
+      parlayEv = -1;
+      parlayEdgePp = (-1 / totalBookOdds) * 100;
+      suggestedPct = 0;
+    } else {
+      adjustedJointProb = Math.min(0.985, Math.max(0.002, rawJointProb * correlationScale));
+      fairParlayOdds = +(1 / adjustedJointProb).toFixed(2);
+      parlayEv = adjustedJointProb * totalBookOdds - 1;
+      parlayEdgePp = (adjustedJointProb - 1 / totalBookOdds) * 100;
 
-    const rawKellyPct = computeStakePct(adjustedJointProb, totalBookOdds, cfg, 1);
-    suggestedPct =
-      picks.length >= 2
-        ? Math.min(cfg.maxStakePct * 0.65, rawKellyPct * 0.5)
-        : rawKellyPct;
+      const rawKellyPct = computeStakePct(adjustedJointProb, totalBookOdds, cfg, 1);
+      suggestedPct =
+        picks.length >= 2
+          ? Math.min(cfg.maxStakePct * 0.65, rawKellyPct * 0.5)
+          : rawKellyPct;
+    }
   }
 
   let suggestedEuro =

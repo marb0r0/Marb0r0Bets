@@ -39,9 +39,11 @@ import {
 } from "./live-ledger.ts";
 import {
   AGENT_AUDIT_LEDGER_KEY,
+  AGENT_AUDIT_LEDGER_MAX_RECORDS,
   AGENT_LEARNING_STATE_KEY,
   loadAgentAuditLedger,
   loadAgentLearningState,
+  mergeImmutableAgentSnapshots,
   saveAgentAuditLedger,
   saveAgentLearningState,
   type AgentLearningState,
@@ -403,11 +405,11 @@ export async function hydrateFromServer(
     ).slice(-10000) as MultiSportForecastLedgerRecord[];
     safeStorageSetArray(storage, MULTI_SPORT_FORECAST_LEDGER_KEY, mergedMultiSportForecasts);
 
-    const mergedAgentAudits = mergeArrayById(
-      localAgentAudits as Array<DailyAgentPredictionRecord & Record<string, unknown>>,
-      remote.agentAuditRecords,
-      "id"
-    ).slice(-4000) as DailyAgentPredictionRecord[];
+    const mergedAgentAudits = mergeImmutableAgentSnapshots(
+      localAgentAudits,
+      remote.agentAuditRecords ?? [],
+      AGENT_AUDIT_LEDGER_MAX_RECORDS
+    );
     saveAgentAuditLedger(storage, mergedAgentAudits);
 
     let mergedLearningState = localLearningState;

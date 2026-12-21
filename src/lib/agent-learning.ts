@@ -102,6 +102,11 @@ export type DailyAgentPredictionRecord = {
   rootCauseLabel?: string;
   lessonNote?: string;
   weightDeltasApplied?: string[];
+  /** Fase 1 (imutabilidade): versão e ciclo de vida do snapshot pré-jogo. */
+  snapshotVersion?: number;
+  snapshotStage?: "initial" | "update" | "final_pre";
+  previousSnapshotId?: string | null;
+  isLatestSnapshot?: boolean;
 };
 
 export type AgentPerformanceStat = {
@@ -302,15 +307,90 @@ export function loadAgentAuditLedger(storage: Storage): DailyAgentPredictionReco
   }
 }
 
+export const AGENT_AUDIT_LEDGER_MAX_RECORDS = 4000;
+
 export function saveAgentAuditLedger(
   storage: Storage,
   records: DailyAgentPredictionRecord[]
 ): void {
   try {
-    storage.setItem(AGENT_AUDIT_LEDGER_KEY, JSON.stringify(records.slice(-400)));
+    storage.setItem(
+      AGENT_AUDIT_LEDGER_KEY,
+      JSON.stringify(records.slice(-AGENT_AUDIT_LEDGER_MAX_RECORDS))
+    );
   } catch {
     // storage may be unavailable
   }
+}
+
+/**
+ * Funde snapshots locais e do servidor preservando imutabilidade por ID:
+ * nunca sobrescreve probabilidade, odds ou votos de um snapshot já criado.
+ */
+export function mergeImmutableAgentSnapshots(
+  local: DailyAgentPredictionRecord[],
+  remote: DailyAgentPredictionRecord[] | undefined | null,
+  maxRecords = AGENT_AUDIT_LEDGER_MAX_RECORDS
+): DailyAgentPredictionRecord[] {
+  const byId = new Map<string, DailyAgentPredictionRecord>();
+  const combined = [
+    ...(Array.isArray(local) ? local : []),
+    ...(Array.isArray(remote) ? remote : []),
+  ];
+  for (const rec of combined) {
+    if (!rec || typeof rec.id !== "string") continue;
+    const existing = byId.get(rec.id);
+    if (!existing) {
+      byId.set(rec.id, rec);
+      continue;
+    }
+    // Só permite avançar estado de liquidação (pending -> won/lost/void), nunca alterar a previsão original
+    if (existing.status === "pending" && rec.status !== "pending") {
+      byId.set(rec.id, {
+        ...existing,
+        status: rec.status,
+        actualOutcome: rec.actualOutcome,
+        finalScore: rec.finalScore,
+        settledAt: rec.settledAt,
+        rootCause: rec.rootCause,
+        rootCauseLabel: rec.rootCauseLabel,
+        lessonNote: rec.lessonNote,
+        weightDeltasApplied: rec.weightDeltasApplied,
+        specialistForecasts: existing.specialistForecasts,
+      });
+    }
+  }
+  return [...byId.values()]
+    .sort((a, b) => Date.parse(a.capturedAt) - Date.parse(b.capturedAt))
+    .slice(-maxRecords);
+}
+
+/** Devolve apenas o snapshot pré-jogo mais recente por jogo (para relatórios sem dupla contagem). */
+export function getLatestPreMatchSnapshots(
+  records: DailyAgentPredictionRecord[]
+): DailyAgentPredictionRecord[] {
+  const latestByMatch = new Map<string, DailyAgentPredictionRecord>();
+  const nonPre: DailyAgentPredictionRecord[] = [];
+  for (const rec of records) {
+    if (rec.phase !== "pre") {
+      nonPre.push(rec);
+      continue;
+    }
+    const prev = latestByMatch.get(rec.matchId);
+    if (!prev) {
+      latestByMatch.set(rec.matchId, rec);
+      continue;
+    }
+    const prevVer = prev.snapshotVersion ?? 1;
+    const curVer = rec.snapshotVersion ?? 1;
+    if (
+      curVer > prevVer ||
+      (curVer === prevVer && Date.parse(rec.capturedAt) > Date.parse(prev.capturedAt))
+    ) {
+      latestByMatch.set(rec.matchId, rec);
+    }
+  }
+  return [...latestByMatch.values(), ...nonPre];
 }
 
 export function loadAgentLearningState(storage: Storage): AgentLearningState {
@@ -388,18 +468,50 @@ export function upsertPreMatchAgentPrediction(
     return { records: current, changed: false };
   }
 
-  const id = `pre:${match.id}`;
-  const idx = current.findIndex((r) => r.id === id);
+  const capturedAt = input.capturedAt ?? new Date().toISOString();
+  const capturedTs = Date.parse(capturedAt);
+  const kickoffTs = Date.parse(match.kickoff);
+  const minsToKickoff =
+    Number.isFinite(kickoffTs) && Number.isFinite(capturedTs)
+      ? (kickoffTs - capturedTs) / 60_000
+      : null;
+
+  // Procurar todos os snapshots pré-jogo anteriores deste mesmo jogo
+  const matchSnapshots = current.filter((r) => r.phase === "pre" && r.matchId === match.id);
+  const prev =
+    matchSnapshots.length > 0
+      ? matchSnapshots.reduce((best, r) => {
+          const bv = best.snapshotVersion ?? 1;
+          const rv = r.snapshotVersion ?? 1;
+          if (rv > bv) return r;
+          if (rv === bv && Date.parse(r.capturedAt) > Date.parse(best.capturedAt)) return r;
+          return best;
+        })
+      : null;
+
+  if (prev && prev.status !== "pending") {
+    return { records: current, changed: false };
+  }
+
+  const nextVersion = prev ? (prev.snapshotVersion ?? 1) + 1 : 1;
+  const stage: "initial" | "update" | "final_pre" =
+    nextVersion === 1
+      ? "initial"
+      : minsToKickoff !== null && minsToKickoff <= 45 && minsToKickoff >= -5
+        ? "final_pre"
+        : "update";
+
+  const id = nextVersion === 1 ? `pre:${match.id}` : `pre:${match.id}:v${nextVersion}`;
   const entry: DailyAgentPredictionRecord = {
     id,
-    date: toLisbonDateKey(match.kickoff || input.capturedAt || new Date().toISOString()),
+    date: toLisbonDateKey(match.kickoff || capturedAt),
     phase: "pre",
     matchId: match.id,
     match: `${match.home} vs ${match.away}`,
     league: match.league,
     leagueId: match.leagueId,
     kickoff: match.kickoff,
-    capturedAt: input.capturedAt ?? new Date().toISOString(),
+    capturedAt,
     market: input.market,
     selection: input.selection,
     category: "Resultado 1X2",
@@ -417,29 +529,43 @@ export function upsertPreMatchAgentPrediction(
     specialistForecasts: (input.specialistForecasts ?? []).filter(isValidSpecialistForecast),
     contextFlags: input.contextFlags,
     status: "pending",
+    snapshotVersion: nextVersion,
+    snapshotStage: stage,
+    previousSnapshotId: prev ? prev.id : null,
+    isLatestSnapshot: true,
   };
 
-  if (idx < 0) {
-    return { records: [...current, entry].slice(-4000), changed: true };
+  if (!prev) {
+    return {
+      records: [...current, entry].slice(-AGENT_AUDIT_LEDGER_MAX_RECORDS),
+      changed: true,
+    };
   }
 
-  const prev = current[idx];
-  if (prev.status !== "pending") {
-    return { records: current, changed: false };
-  }
-  // Only refresh pending pre-match record if telemetry/action became richer (e.g. ESPN context loaded or odds appeared)
+  // Só cria nova versão se houver informação realmente nova/mais rica (NUNCA altera o snapshot anterior!)
   const upgraded =
     (entry.odds !== null && prev.odds === null) ||
     entry.reliabilityScore > prev.reliabilityScore + 2 ||
     entry.votes.filter((v) => v.status === "executed").length >
       prev.votes.filter((v) => v.status === "executed").length ||
     specialistForecastsChanged(prev.specialistForecasts, entry.specialistForecasts) ||
-    (entry.action === "apostar" && prev.action !== "apostar");
+    (entry.action === "apostar" && prev.action !== "apostar") ||
+    (stage === "final_pre" && prev.snapshotStage !== "final_pre");
 
   if (!upgraded) return { records: current, changed: false };
-  const next = [...current];
-  next[idx] = { ...entry, capturedAt: prev.capturedAt };
-  return { records: next, changed: true };
+
+  // Marca apenas o flag de navegação `isLatestSnapshot = false` nos antigos —
+  // probabilidade, odds, votos, capturedAt e contexto do snapshot original ficam 100% IMUTÁVEIS.
+  const next = current.map((rec) =>
+    rec.phase === "pre" && rec.matchId === match.id && rec.isLatestSnapshot !== false
+      ? { ...rec, isLatestSnapshot: false }
+      : rec
+  );
+  next.push(entry);
+  return {
+    records: next.slice(-AGENT_AUDIT_LEDGER_MAX_RECORDS),
+    changed: true,
+  };
 }
 
 export type LiveAgentCaptureInput = {

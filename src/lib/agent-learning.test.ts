@@ -6,6 +6,8 @@ import {
   buildDailyAgentReports,
   captureLiveAgentPrediction,
   exportDailyReportsCsv,
+  getLatestPreMatchSnapshots,
+  mergeImmutableAgentSnapshots,
   recomputeAgentLearningState,
   settleAgentAuditLedger,
   upsertPreMatchAgentPrediction,
@@ -633,7 +635,7 @@ test("ignores malformed persisted specialist forecasts without poisoning learnin
   ));
 });
 
-test("refreshes pending specialist forecasts when probabilities change without changing count", () => {
+test("appends immutable snapshot version when pending specialist forecasts change and marks final_pre", () => {
   const match = makePreMatch("specialist-refresh", "2026-11-24T18:00:00Z");
   const initial = upsertPreMatchAgentPrediction([], {
     match,
@@ -642,6 +644,7 @@ test("refreshes pending specialist forecasts when probabilities change without c
     probability: 0.7,
     action: "observar",
     reliabilityScore: 70,
+    capturedAt: "2026-11-24T12:00:00Z",
     votes: [],
     specialistForecasts: [
       { specialist: "Especialista BTTS", group: "Ambas marcam", market: "BTTS — Sim", probability: 0.61 },
@@ -655,6 +658,7 @@ test("refreshes pending specialist forecasts when probabilities change without c
     probability: 0.7,
     action: "observar",
     reliabilityScore: 70,
+    capturedAt: "2026-11-24T14:00:00Z",
     votes: [],
     specialistForecasts: [
       { specialist: "Especialista BTTS", group: "Ambas marcam", market: "BTTS — Sim", probability: 0.68 },
@@ -663,8 +667,88 @@ test("refreshes pending specialist forecasts when probabilities change without c
   });
 
   assert.equal(refreshed.changed, true);
-  assert.equal(refreshed.records[0].specialistForecasts?.length, 2);
-  assert.equal(refreshed.records[0].specialistForecasts?.[0].probability, 0.68);
+  assert.equal(refreshed.records.length, 2);
+  // Snapshot original permanece 100% imutável
+  assert.equal(refreshed.records[0].snapshotVersion, 1);
+  assert.equal(refreshed.records[0].snapshotStage, "initial");
+  assert.equal(refreshed.records[0].isLatestSnapshot, false);
+  assert.equal(refreshed.records[0].specialistForecasts?.[0].probability, 0.61);
+  // Nova versão criada como snapshot independente
+  assert.equal(refreshed.records[1].id, `pre:${match.id}:v2`);
+  assert.equal(refreshed.records[1].snapshotVersion, 2);
+  assert.equal(refreshed.records[1].snapshotStage, "update");
+  assert.equal(refreshed.records[1].previousSnapshotId, refreshed.records[0].id);
+  assert.equal(refreshed.records[1].isLatestSnapshot, true);
+  assert.equal(refreshed.records[1].specialistForecasts?.[0].probability, 0.68);
+
+  // Últimos 45 min geram snapshot final_pre
+  const finalPre = upsertPreMatchAgentPrediction(refreshed.records, {
+    match,
+    market: "1",
+    selection: "Vitória Benfica",
+    probability: 0.73,
+    action: "apostar",
+    reliabilityScore: 75,
+    capturedAt: "2026-11-24T17:30:00Z",
+    votes: [],
+    specialistForecasts: [
+      { specialist: "Especialista BTTS", group: "Ambas marcam", market: "BTTS — Sim", probability: 0.68 },
+    ],
+  });
+  assert.equal(finalPre.changed, true);
+  assert.equal(finalPre.records.length, 3);
+  assert.equal(finalPre.records[2].snapshotStage, "final_pre");
+  assert.equal(finalPre.records[2].snapshotVersion, 3);
+  assert.equal(finalPre.records[2].isLatestSnapshot, true);
+
+  const latestOnly = getLatestPreMatchSnapshots(finalPre.records);
+  assert.equal(latestOnly.length, 1);
+  assert.equal(latestOnly[0].snapshotVersion, 3);
+});
+
+test("mergeImmutableAgentSnapshots never overwrites original probability or odds during sync", () => {
+  const local: DailyAgentPredictionRecord[] = [
+    {
+      id: "pre:m-sync",
+      date: "2026-11-24",
+      phase: "pre",
+      matchId: "m-sync",
+      match: "Benfica vs Braga",
+      league: "Primeira Liga",
+      leagueId: "por.1",
+      kickoff: "2026-11-24T18:00:00Z",
+      capturedAt: "2026-11-24T12:00:00Z",
+      market: "1",
+      selection: "Vitória Benfica",
+      category: "Resultado 1X2",
+      probability: 0.62,
+      odds: 1.85,
+      action: "apostar",
+      reliabilityScore: 74,
+      votes: [],
+      status: "pending",
+      snapshotVersion: 1,
+      snapshotStage: "initial",
+      isLatestSnapshot: true,
+    },
+  ];
+  const remote: DailyAgentPredictionRecord[] = [
+    {
+      ...local[0],
+      probability: 0.91, // tentativa de mutação remota que deve ser ignorada
+      odds: 2.5,
+      status: "won",
+      actualOutcome: "1",
+      finalScore: "2-0",
+      settledAt: "2026-11-24T20:00:00Z",
+    },
+  ];
+  const merged = mergeImmutableAgentSnapshots(local, remote);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].probability, 0.62);
+  assert.equal(merged[0].odds, 1.85);
+  assert.equal(merged[0].status, "won");
+  assert.equal(merged[0].finalScore, "2-0");
 });
 
 test("continuous learning prioritizes recent form via recency decay, builds specialist bias, and blocks degraded pre-match markets", () => {

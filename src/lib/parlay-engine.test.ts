@@ -184,5 +184,35 @@ describe("evaluateParlaySlip", () => {
     assert.equal(res.allProbabilitiesKnown, true);
     assert.equal(res.legs[0].probability, 0.68);
   });
+
+  it("blocks mutually exclusive same-match combinations (1 + 2) with zero joint probability", () => {
+    const m = fakeMatch({ id: "m-mutex", homeXg: 1.6, awayXg: 1.2 });
+    const picks: SlipPick[] = [
+      {
+        id: "m-mutex:1",
+        matchId: "m-mutex",
+        match: "Benfica vs Braga",
+        league: "Primeira Liga",
+        market: "1 · Benfica",
+        selection: "Benfica",
+        odds: 1.85,
+      },
+      {
+        id: "m-mutex:2",
+        matchId: "m-mutex",
+        match: "Benfica vs Braga",
+        league: "Primeira Liga",
+        market: "2 · Braga",
+        selection: "Braga",
+        odds: 4.2,
+      },
+    ];
+    const res = evaluateParlaySlip(picks, [m], { bankroll: 1000 });
+    assert.equal(res.adjustedJointProb, 0);
+    assert.equal(res.fairParlayOdds, null);
+    assert.equal(res.parlayEv, -1);
+    assert.equal(res.suggestedEuro, 0);
+    assert.ok(res.warnings.some((w) => w.label.includes("exclusiva")));
+  });
 });
 
