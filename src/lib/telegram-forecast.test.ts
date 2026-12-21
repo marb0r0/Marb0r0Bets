@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { runMatchAgents } from "./agent-engine.ts";
 import { anchorMatchToMarket, calculateLiveForecast, forecastProbabilities, type MatchView } from "./football.ts";
 import { formatFullDailySlateMessages, formatLiveReadingAlert, formatPreLiveReadingCard } from "./telegram-alerts.ts";
 import { buildPreLiveReading, pickLiveCall } from "./telegram-forecast.ts";
@@ -41,4 +42,15 @@ test("live calls follow the live model and never invent a percentage", () => {
     confidenceLabel: "y", over25Pct: 50, bttsPct: 40, liveOdds: null, historicalMatches: 64,
     nextCallLabel: call.label, nextCallReason: call.reason,
   }).includes("A seguir"));
+});
+
+test("a favourite priced by the market is not flagged because the form model disagrees", () => {
+  const sporting = anchorMatchToMarket({
+    ...pre, modelSource: "recent-form", historicalMatches: 0, home: "Sporting CP", away: "Estoril",
+    modelRaw: { home: 0.437, draw: 0.294, away: 0.27 }, odds: { home: 1.18, draw: 8, away: 12 },
+  });
+  const report = runMatchAgents(sporting);
+  assert.doesNotMatch(report.recommendation.headline, /Evitar|divergência/);
+  assert.equal(report.recommendation.stakePct, 0);
+  assert.ok(!formatPreLiveReadingCard(buildPreLiveReading(sporting)!).includes("nosso modelo"));
 });

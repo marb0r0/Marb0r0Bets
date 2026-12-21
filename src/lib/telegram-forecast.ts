@@ -42,7 +42,8 @@ export function buildPreLiveReading(match: MatchView, now = Date.now()): Telegra
     over25Pct: match.model.over25 * 100,
     bttsPct: match.model.btts * 100,
     book: match.book,
-    historicalMatches: match.historicalMatches,
+    // Só com histórico da liga a segunda opinião do modelo merece ser mostrada
+    historicalMatches: match.modelSource === "historical-strength" ? match.historicalMatches : 0,
     agentSnapshot: {
       mercado: Number(consensus.topProbability.toFixed(4)),
       forca_xg: Number(match.modelRaw[side].toFixed(4)),

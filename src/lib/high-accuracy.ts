@@ -546,8 +546,8 @@ export function buildHighAccuracyCorePicks(
       continue;
     }
 
-    // Exclude matches with material divergence vs market (aligned with superviseForecast)
-    if (fairMarket) {
+    // A divergência só exclui o jogo quando o modelo das equipas pesa na previsão publicada
+    if (fairMarket && match.consensus?.modelWeight !== 0) {
       const sup = supervisorTvdVeto({
         model: match.modelRaw,
         market: fairMarket,

@@ -42,7 +42,7 @@ A diferença para o mercado da previsão anterior era de +0,0077 ±0,0022. O pes
 | Casa marca | 0,5109 | 0,4989 |
 | Fora marca | 0,5955 | 0,5810 |
 
-Alta Precisão (`npm run backtest:core`, 15 ligas): 20 866 picks, 84,6% previsto e 84,6% real. Antes eram 17 278 picks com 84,5%. ROI de -3,8% nas 4296 com odds: o acerto é fiável, o lucro não.
+Alta Precisão (`npm run backtest:core`, 15 ligas): 20 986 picks, 84,6% previsto e 84,6% real. Antes eram 17 278 picks com 84,5%. ROI de -3,8% nas 4331 com odds: o acerto é fiável, o lucro não.
 
 ## O que valem os votos dos agentes
 
