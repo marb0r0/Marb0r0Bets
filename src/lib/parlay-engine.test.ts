@@ -43,7 +43,9 @@ describe("evaluateParlaySlip", () => {
         probability: 0.64,
       },
     ];
-    const res = evaluateParlaySlip(picks, [m], { bankroll: 1000, dailyRemaining: 120 });
+    const blocked = evaluateParlaySlip(picks, [m], { bankroll: 1000, dailyRemaining: 120, modelEdgeValidated: false });
+    assert.equal(blocked.suggestedEuro, 0);
+    const res = evaluateParlaySlip(picks, [m], { bankroll: 1000, dailyRemaining: 120, modelEdgeValidated: true });
     assert.equal(res.allProbabilitiesKnown, true);
     assert.equal(res.kellyModeLabel, "¼-Kelly");
     assert.ok(res.parlayEv !== null && res.parlayEv > 0.09);

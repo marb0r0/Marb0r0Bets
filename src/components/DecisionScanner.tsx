@@ -22,6 +22,7 @@ import {
   calculateHistoricalMarketPerformance,
 } from "../lib/decision-engine";
 import { gradeLabel, TIPSTER_STRICT, type ConfidenceGrade } from "../lib/tipster-engine";
+import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../lib/model-evidence";
 import { addTipEntry, loadTipJournal } from "../lib/tip-journal";
 import type { LineAlert } from "../lib/line-alerts";
 import { collectLineAlerts } from "../lib/line-alerts";
@@ -602,7 +603,7 @@ export default function DecisionScanner({
     () =>
       optimizeSimultaneousPortfolio(
         ruled
-          .filter((item) => item.action !== "ignorar" && item.adjustedExpectedValue > 0)
+          .filter((item) => item.action !== "ignorar" && item.adjustedExpectedValue > 0 && item.adjustedStakePct > 0)
           .map((item) => ({
             id: `${item.matchId}:${item.market}`,
             matchId: item.matchId,
@@ -611,7 +612,7 @@ export default function DecisionScanner({
             label: `${item.match} · ${item.selection}`,
             probability: item.adjustedProbability,
             odds: item.odds,
-            maxStakePct: item.adjustedStakePct > 0 ? item.adjustedStakePct : TIPSTER_STRICT.maxStakePct,
+            maxStakePct: item.adjustedStakePct,
           })),
         {
           maxSingleStakePct: TIPSTER_STRICT.maxStakePct,
@@ -838,6 +839,12 @@ export default function DecisionScanner({
         >
           <Wallet size={16} />
           <span>{bankMsg.text}</span>
+        </div>
+      )}
+      {!MODEL_EVIDENCE.validated && (
+        <div className="notice-box" role="status">
+          <ShieldCheck size={16} />
+          <span>{UNVALIDATED_MODEL_NOTE}</span>
         </div>
       )}
       {scan.blockedReason && (

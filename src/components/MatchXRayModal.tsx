@@ -30,6 +30,7 @@ import { calibrateProbability, lineMovementAgent } from "../lib/agent-evolution"
 import { runMarketDebate } from "../lib/market-debate";
 import { superviseForecast } from "../lib/supervisor";
 import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
+import { MODEL_EVIDENCE } from "../lib/model-evidence";
 import { getExposureStatus } from "../lib/bankroll";
 import { placeTipStakeOnServer } from "../lib/bankroll-remote";
 import { addTipEntry } from "../lib/tip-journal";
@@ -407,7 +408,7 @@ export default function MatchXRayModal({
     sideInfo.fairProb !== null ? calibrated.probability - sideInfo.fairProb : null;
   const ev = oddVal !== null ? calibrated.probability * oddVal - 1 : null;
   const kellyPct =
-    oddVal !== null ? computeStakePct(calibrated.probability, oddVal, TIPSTER_STRICT, 1) : 0;
+    MODEL_EVIDENCE.validated && oddVal !== null ? computeStakePct(calibrated.probability, oddVal, TIPSTER_STRICT, 1) : 0;
   const kellyEuro = exposure ? +(exposure.bankroll * kellyPct).toFixed(2) : 0;
   const clv =
     oddVal !== null && sideInfo.closeOdds !== null
@@ -725,7 +726,7 @@ export default function MatchXRayModal({
                   <strong>
                     {ev === null ? "—" : `${ev >= 0 ? "+" : ""}${pct(ev)}`}
                   </strong>
-                  <small>{graded ? `Grau ${graded.grade}` : "Sem odds verificadas"}</small>
+                  <small>{!MODEL_EVIDENCE.validated ? "Modelo não validado: stake 0" : graded ? `Grau ${graded.grade}` : "Sem odds verificadas"}</small>
                 </div>
               </div>
 

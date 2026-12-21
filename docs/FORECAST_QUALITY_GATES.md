@@ -32,3 +32,17 @@ As previsões de outras modalidades continuam exploratórias e bloqueadas para r
 ## Backtest walk-forward contra o mercado
 
 `npm run backtest:model -- epoca1.csv epoca2.csv` avalia o modelo histórico contra as probabilidades de fecho sem margem (Shin), usando CSV do football-data.co.uk. Cada jogo só vê jogos anteriores. O peso do blend modelo/mercado é ajustado na primeira metade das previsões e avaliado na segunda, com Brier, Log Loss, RPS e intervalo de confiança bootstrap emparelhado. Só deve ser tratado como evidência de vantagem se o IC95% da diferença de Log Loss ficar abaixo de zero. As métricas estão em `src/lib/forecast-metrics.ts`.
+
+## Backtest das picks (dezembro de 2026)
+
+`npm run backtest:picks -- Matches.csv` passa jogos passados pelo motor real e mede acerto previsto, acerto real e ROI. Dados: `Matches.csv` de github.com/xgabora/Club-Football-Match-Data-2000-2025, 15 ligas, odds Bet365, stake fixa, julho de 2020 a setembro de 2026.
+
+| Motor | Picks | Acerto previsto | Acerto real | ROI (IC95%) |
+|---|---|---|---|---|
+| Anterior (modelo cru, meia-vida 75 dias) | 2587 | 65,5% | 50,7% | -5,0% [-8,7; -1,3] |
+| Atual (ensemble, meia-vida 365 dias) | 281 | 62,6% | 61,6% | +7,6% [-2,6; +17,6] |
+| Atual, só jogos desde julho de 2024 | 93 | 62,5% | 55,9% | -3,3% [-21,5; +14,0] |
+
+A meia-vida e o prior foram escolhidos com jogos até junho de 2024, por isso só a última linha é um teste limpo. Não há vantagem comprovada: `MODEL_EVIDENCE.validated` (`src/lib/model-evidence.ts`) fica a falso, e os candidatos aparecem em observação com stake 0. Só deve passar a verdadeiro com o IC95% do ROI acima de zero em jogos que não serviram para afinar.
+
+O teste do motor anterior usou 500 dias de histórico por jogo e o do atual 730. Não são simulados os votos dos agentes, lesões, movimento de linha nem o limite diário de tips.

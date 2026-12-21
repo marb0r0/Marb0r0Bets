@@ -11,6 +11,7 @@ import { evaluateParlaySlip, formatSlipAuditText } from "../lib/parlay-engine";
 import { optimizeSimultaneousPortfolio } from "../lib/portfolio-optimizer";
 import { addTipEntry } from "../lib/tip-journal";
 import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
+import { MODEL_EVIDENCE } from "../lib/model-evidence";
 import AICopilotCard from "./AICopilotCard";
 import type { Page, SlipPick } from "../types";
 
@@ -538,7 +539,9 @@ export function BetSlipPanel({
                 <strong>{euro.format(stats.exposure.weeklyRemaining)}</strong>
                 {stats.suggestedEuro > 0
                   ? ` · ${parlay.kellyModeLabel} sugere ${euro.format(stats.suggestedEuro)} (${(stats.suggestedPct * 100).toFixed(2)}%)`
-                  : stats.allProbsKnown
+                  : !MODEL_EVIDENCE.validated
+                    ? " · Sem stake sugerida: modelo sem vantagem comprovada."
+                    : stats.allProbsKnown
                     ? " · Edge insuficiente para Kelly positivo."
                     : ""}
               </span>
@@ -562,7 +565,7 @@ export function BetSlipPanel({
             </div>
           )}
 
-          {stats.portfolioOpt.allocations.length > 0 && (
+          {MODEL_EVIDENCE.validated && stats.portfolioOpt.allocations.length > 0 && (
             <div className="quant-portfolio-card">
               <div className="quant-portfolio-head">
                 <strong>Alocação Simultânea Kelly (Covariância)</strong>

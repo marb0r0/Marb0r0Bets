@@ -17,7 +17,8 @@
     "check:size": "node scripts/check-file-size.mjs",
     "verify": "npm run lint && npm run typecheck:server && npm run test:all && npm run build && npm run check:bundle && npm run check:size",
     "bench:agents": "node --experimental-strip-types scripts/agent-benchmark.ts",
-    "backtest:model": "node --experimental-strip-types scripts/backtest-model.ts"
+    "backtest:model": "node --experimental-strip-types scripts/backtest-model.ts",
+    "backtest:picks": "node --experimental-strip-types scripts/backtest-picks.ts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
