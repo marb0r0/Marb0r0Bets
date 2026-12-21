@@ -5,6 +5,8 @@
  * deduplicação determinística e rate limit por chat_id (respeitando ~1 msg/s do Telegram).
  */
 
+import { compareOpportunities } from "./opportunity-rank.ts";
+
 export type TelegramFormResult = "W" | "D" | "L";
 
 export type TelegramTeamSnapshot = {
@@ -513,7 +515,7 @@ export function filterAlertCandidates(
     return true;
   });
 
-  valid.sort((a, b) => b.expectedValue - a.expectedValue || b.edge - a.edge);
+  valid.sort((a, b) => compareOpportunities(a, b));
   return valid.slice(0, maxPicks);
 }
 

@@ -85,6 +85,34 @@ test("filterAlertCandidates enforces quality gates, deduplication, and EV orderi
   assert.equal(picks[1].matchId, "m-good-1");
 });
 
+test("filterAlertCandidates ranks preferred-band A+ above a higher-EV longshot", () => {
+  const picks = filterAlertCandidates(
+    [
+      baseCandidate({
+        matchId: "lottery",
+        odds: 8.4,
+        expectedValue: 0.16,
+        edge: 0.05,
+        grade: "B",
+        historicalMatches: 32,
+        probability: 0.14,
+      }),
+      baseCandidate({
+        matchId: "sharp",
+        odds: 1.92,
+        expectedValue: 0.055,
+        edge: 0.04,
+        grade: "A+",
+        historicalMatches: 96,
+        probability: 0.55,
+      }),
+    ],
+    { maxPicks: 2 }
+  );
+  assert.equal(picks[0].matchId, "sharp");
+  assert.equal(picks[1].matchId, "lottery");
+});
+
 test("evaluateLiveOddsMovement accepts valid post-move edge and blocks collapsed edge", () => {
   const good = evaluateLiveOddsMovement({
     eventId: "e1",
