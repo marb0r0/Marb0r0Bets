@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
-export const GEMINI_MODEL = "gemini-4-hydrogen";
+export const GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const GEMINI_FALLBACK_MODELS = ["gemini-helium", "gemini-4-hydrogen"] as const;
 export const MAX_CONTEXT_BYTES = 24_000;
 const MAX_CACHE_ENTRIES = 200;
 
@@ -308,7 +309,11 @@ function stableCacheKey(task: AiTask, context: Record<string, unknown>, question
   return `${task}:${hash}`;
 }
 
-function normalizeParsedPayload(task: AiTask, parsed: Record<string, unknown>): AiAnalysisResult {
+function normalizeParsedPayload(
+  task: AiTask,
+  parsed: Record<string, unknown>,
+  modelUsed = GEMINI_MODEL
+): AiAnalysisResult {
   const verdictRaw = typeof parsed.verdict === "string" ? parsed.verdict.toLowerCase().trim() : "cautela";
   const verdict: AiVerdict =
     verdictRaw === "favoravel" || verdictRaw === "cautela" || verdictRaw === "abster"
@@ -356,7 +361,7 @@ function normalizeParsedPayload(task: AiTask, parsed: Record<string, unknown>): 
       300
     ),
     nextAction: str(parsed.nextAction, "Confirmar odds e contexto antes de executar.", 240),
-    model: GEMINI_MODEL,
+    model: modelUsed,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -384,9 +389,20 @@ function isQuotaError(err: unknown): boolean {
   return msg.includes("429") || msg.includes("quota") || msg.includes("resource_exhausted");
 }
 
+function isInvalidKeyError(err: unknown): boolean {
+  const status = (err as { status?: number; statusCode?: number })?.status ??
+    (err as { statusCode?: number })?.statusCode;
+  if (status === 401 || status === 403) return true;
+  const msg = err instanceof Error ? err.message.toLowerCase() : "";
+  return msg.includes("api_key_invalid") || msg.includes("api key not valid") || msg.includes("permission_denied");
+}
+
 export type AiGenerateFn = (prompt: string) => Promise<string | undefined>;
 
-async function defaultGenerateWithGemini(prompt: string, apiKey: string): Promise<string | undefined> {
+async function defaultGenerateWithGemini(
+  prompt: string,
+  apiKey: string
+): Promise<{ text: string | undefined; model: string }> {
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -396,20 +412,39 @@ async function defaultGenerateWithGemini(prompt: string, apiKey: string): Promis
     },
   });
 
-  const response = await ai.models.generateContent({
-    model: GEMINI_MODEL,
-    contents: prompt,
-    config: {
-      systemInstruction: SYSTEM_INSTRUCTION_PT,
-      responseMimeType: "application/json",
-      responseSchema: AI_RESPONSE_SCHEMA,
-      thinkingConfig: {
-        thinkingLevel: ThinkingLevel.LOW,
-      },
-    },
-  });
+  const modelChain = [GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS];
+  let lastError: unknown;
 
-  return response.text;
+  for (const model of modelChain) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction: SYSTEM_INSTRUCTION_PT,
+          responseMimeType: "application/json",
+          responseSchema: AI_RESPONSE_SCHEMA,
+          thinkingConfig: {
+            thinkingLevel: ThinkingLevel.LOW,
+          },
+          abortSignal: AbortSignal.timeout(12_000),
+        },
+      });
+      if (response.text && response.text.trim().length > 0) {
+        return { text: response.text, model };
+      }
+      lastError = new Error("empty_ai_response");
+    } catch (err) {
+      lastError = err;
+      if (isInvalidKeyError(err) || isQuotaError(err)) {
+        throw err;
+      }
+      const status = (err as { status?: number })?.status ?? "timeout_or_network";
+      console.warn("ai model fallback triggered:", model, status);
+    }
+  }
+
+  throw lastError ?? new Error("empty_ai_response");
 }
 
 export async function runAiAnalysis(
@@ -427,7 +462,7 @@ export async function runAiAnalysis(
     throw new AiServiceError(
       503,
       "missing_gemini_api_key",
-      "A chave GEMINI_API_KEY não está configurada no servidor (Settings > Secrets)."
+      "A chave GEMINI_API_KEY não está configurada neste ambiente. Define GEMINI_API_KEY nas Environment Variables da Vercel (e faz redeploy) ou em Settings > Secrets."
     );
   }
 
@@ -441,27 +476,44 @@ export async function runAiAnalysis(
 
   const prompt = buildPrompt(input.task, input.context, input.question);
   const sleep = deps?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  const generator: AiGenerateFn = deps?.generate ?? ((p) => defaultGenerateWithGemini(p, key));
 
   let rawText: string | undefined;
+  let modelUsed = GEMINI_MODEL;
   let lastError: unknown;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  if (deps?.generate) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        rawText = await deps.generate(prompt);
+        if (rawText && rawText.trim().length > 0) break;
+        lastError = new Error("empty_ai_response");
+      } catch (err) {
+        lastError = err;
+        if (attempt < 2 && isRetryableError(err)) {
+          await sleep(350 * 2 ** attempt);
+          continue;
+        }
+        break;
+      }
+    }
+  } else {
     try {
-      rawText = await generator(prompt);
-      if (rawText && rawText.trim().length > 0) break;
-      lastError = new Error("empty_ai_response");
+      const res = await defaultGenerateWithGemini(prompt, key);
+      rawText = res.text;
+      modelUsed = res.model;
     } catch (err) {
       lastError = err;
-      if (attempt < 2 && isRetryableError(err)) {
-        await sleep(350 * 2 ** attempt);
-        continue;
-      }
-      break;
     }
   }
 
   if (!rawText || !rawText.trim()) {
+    if (isInvalidKeyError(lastError)) {
+      throw new AiServiceError(
+        401,
+        "gemini_invalid_api_key",
+        "A chave GEMINI_API_KEY é inválida ou não tem permissão. Confirma o valor configurado no servidor."
+      );
+    }
     if (isQuotaError(lastError)) {
       throw new AiServiceError(
         429,
@@ -469,10 +521,12 @@ export async function runAiAnalysis(
         "Limite temporário de pedidos à IA atingido. Tenta novamente dentro de instantes."
       );
     }
+    const errMsg = lastError instanceof Error ? lastError.message.slice(0, 120) : "unknown";
+    console.error("ai analyze failed:", errMsg);
     throw new AiServiceError(
       502,
       "gemini_upstream_error",
-      "Não foi possível obter uma análise válida da IA neste momento."
+      "Não foi possível obter uma análise válida da IA neste momento. Tenta novamente dentro de instantes."
     );
   }
 
@@ -495,7 +549,7 @@ export async function runAiAnalysis(
     );
   }
 
-  const result = normalizeParsedPayload(input.task, parsed);
+  const result = normalizeParsedPayload(input.task, parsed, modelUsed);
 
   if (aiCache.size >= MAX_CACHE_ENTRIES) {
     const oldestKey = aiCache.keys().next().value;
