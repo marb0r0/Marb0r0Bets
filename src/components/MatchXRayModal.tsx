@@ -31,6 +31,7 @@ import { runMarketDebate } from "../lib/market-debate";
 import { superviseForecast } from "../lib/supervisor";
 import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
 import { MODEL_EVIDENCE } from "../lib/model-evidence";
+import BetclicOddsBox from "./BetclicOddsBox";
 import { getExposureStatus } from "../lib/bankroll";
 import { placeTipStakeOnServer } from "../lib/bankroll-remote";
 import { addTipEntry } from "../lib/tip-journal";
@@ -760,6 +761,8 @@ export default function MatchXRayModal({
                   )}
                 </div>
               )}
+
+              {m.phase === "pre" && <BetclicOddsBox key={m.id} match={m} slip={slip} togglePick={togglePick} />}
 
               {matrix.length > 0 && (
                 <div className="two-col-grid">

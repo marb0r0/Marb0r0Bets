@@ -49,6 +49,7 @@ import {
   type PropLineMarket,
 } from "../lib/props-markets";
 import LiveValueCalculator from "./LiveValueCalculator";
+import BetclicOddsBox from "./BetclicOddsBox";
 import {
   LeagueBoardView,
   QuantTableView,
@@ -1234,6 +1235,8 @@ export function MatchCard({
           )}
         </div>
       </div>
+
+      {m.phase === "pre" && <BetclicOddsBox match={m} slip={slip} togglePick={togglePick} />}
 
       {/* Expandable Match Drawer */}
       {expanded && (
