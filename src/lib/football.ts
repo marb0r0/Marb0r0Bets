@@ -1594,14 +1594,24 @@ export function translateFootballStatName(raw:string):string{
   if(key.includes("redcard"))return "Cartões vermelhos";
   if(key.includes("foul"))return "Faltas";
   if(key.includes("offside"))return "Foras de jogo";
-  if(key.includes("save"))return "Defesas";
+  if(key==="saves"||key==="save")return "Defesas";
+  if(key.includes("savepct")||key.includes("savepercentage"))return "% de defesas";
+  if(key.includes("save"))return raw;
   if(key==="accuratepasses")return "Passes certos";
   if(key==="totalpasses")return "Passes totais";
   if(key.includes("passaccuracy")||key.includes("passingaccuracy"))return "Eficácia de passe";
-  if(key.includes("tackle"))return "Desarmes";
-  if(key.includes("interception"))return "Interceções";
-  if(key.includes("clearance"))return "Alívios";
+  if(key==="wontackles"||key==="effectivetackles"||key==="tackleswon")return "Desarmes ganhos";
+  if(key==="tacklepercentage"||key==="tacklepct"||key==="tacklesuccessrate")return "Eficácia de desarme";
+  if(key==="tackles"||key==="totaltackles")return "Desarmes totais";
+  if(key.includes("tackle"))return raw;
+  if(key==="interceptions"||key==="interception")return "Interceções";
+  if(key.includes("interception"))return raw;
+  if(key==="effectiveclearance"||key==="effectiveclearances")return "Alívios eficazes";
+  if(key==="totalclearance"||key==="totalclearances"||key==="clearances"||key==="clearance")return "Alívios totais";
+  if(key.includes("clearance"))return raw;
+  if(key.includes("accuratecross"))return "Cruzamentos certos";
   if(key.includes("cross"))return "Cruzamentos";
+  if(key.includes("accuratelongball"))return "Bolas longas certas";
   if(key.includes("longball"))return "Bolas longas";
   return raw;
 }
@@ -1651,7 +1661,8 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
         const home=teams.find(t=>t.homeAway==="home")??teams[0]!,away=teams.find(t=>t.homeAway==="away")??teams[1]!;
         const stats=(team:Record<string,unknown>)=>{const result=new Map<string,Record<string,unknown>>();for(const raw of array(team.statistics)){const item=record(raw);if(item)result.set(String(item.name??item.abbreviation??""),item);}return result;};
         const hs=stats(home),as=stats(away);
-        for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null){const rawLabel=String(value.displayName??name);statistics.push({name:translateFootballStatName(rawLabel),home:h,away:a,category:statisticCategory(String(value.name??rawLabel))});}}
+        const seenStatKeys=new Set<string>();
+        for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null){const rawLabel=String(value.displayName??name);const translated=translateFootballStatName(rawLabel);const category=statisticCategory(String(value.name??rawLabel));const dedupeKey=`${category}::${translated.toLowerCase()}`;if(seenStatKeys.has(dedupeKey))continue;seenStatKeys.add(dedupeKey);statistics.push({name:translated,home:h,away:a,category});}}
       }
 
       const rosters=array(payload?.rosters).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));

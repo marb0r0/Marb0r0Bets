@@ -1,5 +1,12 @@
 import crypto from "node:crypto";
 import { matchApiFootballOdds, parseApiFootballOdds, type ApiFootballOddsRecord } from "../api-football.ts";
+import {
+  lisbonDateKey,
+  lisbonDateOffsetKey,
+  lisbonHourMinute,
+  lisbonShortDateLabel,
+  safeEqualSecret,
+} from "./telegram/helpers.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { buildDecisionScan } from "../../src/lib/decision-engine.ts";
@@ -193,50 +200,6 @@ const PRIORITY_LEAGUE_IDS = [
 const DAILY_SLATE_BATCH_SIZE = 8;
 const LIVE_CARDS_BATCH_SIZE = 8;
 const AUTO_CHAT_MAX_PER_HOUR = 60;
-
-function lisbonDateKey(input: string | Date = new Date()): string {
-  const d = typeof input === "string" ? new Date(input) : input;
-  if (!Number.isFinite(d.getTime())) return "";
-  try {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Europe/Lisbon",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(d);
-  } catch {
-    return d.toISOString().slice(0, 10);
-  }
-}
-
-function lisbonShortDateLabel(dateKey: string): string {
-  const m = dateKey.match(/^\d{4}-(\d{2})-(\d{2})$/);
-  return m ? `${m[2]}/${m[1]}` : dateKey;
-}
-
-function lisbonHourMinute(input: Date = new Date()): { dateKey: string; hour: number; minute: number } {
-  const dateKey = lisbonDateKey(input);
-  try {
-    const parts = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Europe/Lisbon",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).formatToParts(input);
-    const hour = Number(parts.find((p) => p.type === "hour")?.value ?? input.getUTCHours()) % 24;
-    const minute = Number(parts.find((p) => p.type === "minute")?.value ?? input.getUTCMinutes());
-    return { dateKey, hour, minute };
-  } catch {
-    return { dateKey, hour: input.getUTCHours(), minute: input.getUTCMinutes() };
-  }
-}
-
-function lisbonDateOffsetKey(daysOffset: number): string {
-  const d = new Date();
-  d.setUTCHours(12, 0, 0, 0);
-  d.setUTCDate(d.getUTCDate() + daysOffset);
-  return lisbonDateKey(d);
-}
 
 type PersistenceMode = "postgres" | "file" | "memory";
 
@@ -434,14 +397,6 @@ async function persistStoreAsync(store: TelegramStore): Promise<void> {
     }
   }
   persistStore(store);
-}
-
-function safeEqualSecret(actual: string, expected: string): boolean {
-  if (!actual || !expected) return false;
-  const a = Buffer.from(actual, "utf-8");
-  const b = Buffer.from(expected, "utf-8");
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
 }
 
 function readHeader(req: ApiRequest, name: string): string {

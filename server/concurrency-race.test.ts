@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { applyBankrollSettlement, BankrollSettlementError } from "./bankroll-settlement.ts";
 import { applyBankrollPlacement, BankrollPlacementError } from "./bankroll-placement.ts";
-import { hashPasswordScrypt, passwordMatches } from "./auth.ts";
+import { createSessionToken, hasValidSession, hashPasswordScrypt, passwordMatches } from "./auth.ts";
 import {
   mergeImmutableAgentSnapshots,
   type DailyAgentPredictionRecord,
@@ -159,5 +159,30 @@ test("scrypt password hash verifies valid password and rejects invalid or malfor
     else process.env.APP_ACCESS_PASSWORD_HASH = prevHash;
     if (prevPass === undefined) delete process.env.APP_ACCESS_PASSWORD;
     else process.env.APP_ACCESS_PASSWORD = prevPass;
+  }
+});
+
+test("bumping APP_SESSION_VERSION invalidates previously issued session cookies immediately", () => {
+  const prevSecret = process.env.APP_SESSION_SECRET;
+  const prevPass = process.env.APP_ACCESS_PASSWORD;
+  const prevVer = process.env.APP_SESSION_VERSION;
+  try {
+    process.env.APP_SESSION_SECRET = "s".repeat(40);
+    process.env.APP_ACCESS_PASSWORD = "p".repeat(20);
+    process.env.APP_SESSION_VERSION = "1";
+    const tokenV1 = createSessionToken();
+    assert.equal(hasValidSession({ headers: { cookie: `mb_session=${tokenV1}` } }), true);
+
+    process.env.APP_SESSION_VERSION = "2";
+    assert.equal(hasValidSession({ headers: { cookie: `mb_session=${tokenV1}` } }), false);
+    const tokenV2 = createSessionToken();
+    assert.equal(hasValidSession({ headers: { cookie: `mb_session=${tokenV2}` } }), true);
+  } finally {
+    if (prevSecret === undefined) delete process.env.APP_SESSION_SECRET;
+    else process.env.APP_SESSION_SECRET = prevSecret;
+    if (prevPass === undefined) delete process.env.APP_ACCESS_PASSWORD;
+    else process.env.APP_ACCESS_PASSWORD = prevPass;
+    if (prevVer === undefined) delete process.env.APP_SESSION_VERSION;
+    else process.env.APP_SESSION_VERSION = prevVer;
   }
 });

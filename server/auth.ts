@@ -45,9 +45,15 @@ export function clearSessionCookie(): string {
   ].join("; ");
 }
 
+function activeSessionVersion(): string {
+  const raw = (process.env.APP_SESSION_VERSION || "1").trim();
+  return /^[a-z0-9_-]{1,16}$/i.test(raw) ? raw : "1";
+}
+
 export function createSessionToken(): string {
   const expires = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
-  const payload = `${expires}.${randomBytes(18).toString("base64url")}`;
+  const version = activeSessionVersion();
+  const payload = `${expires}.${randomBytes(18).toString("base64url")}.${version}`;
   return `${payload}.${signature(payload)}`;
 }
 
@@ -64,11 +70,16 @@ export function hasValidSession(req: Pick<ApiRequest, "headers">): boolean {
       : cookies.find((part) => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1));
   if (!token) return false;
   const parts = token.split(".");
-  if (parts.length !== 3) return false;
-  const payload = `${parts[0]}.${parts[1]}`;
+  // Support 4-part versioned tokens (expires.nonce.version.sig) and legacy 3-part tokens when version === "1".
+  if (parts.length !== 4 && parts.length !== 3) return false;
+  const sig = parts[parts.length - 1] ?? "";
+  const payload = parts.slice(0, -1).join(".");
   const expected = Buffer.from(signature(payload));
-  const supplied = Buffer.from(parts[2] ?? "");
+  const supplied = Buffer.from(sig);
   if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) return false;
+  const expectedVersion = activeSessionVersion();
+  const tokenVersion = parts.length === 4 ? parts[2] : "1";
+  if (tokenVersion !== expectedVersion) return false;
   const expires = Number(parts[0]);
   return Number.isSafeInteger(expires) && expires > Math.floor(Date.now() / 1000);
 }

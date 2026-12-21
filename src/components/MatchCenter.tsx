@@ -1664,8 +1664,8 @@ export function MatchCard({
                         <div className="espn-stats-grid">
                           {activeDetail.statistics
                             .filter((x) => x.category === category)
-                            .map((stat) => (
-                              <div className="espn-stat-row" key={stat.name}>
+                            .map((stat, statIdx) => (
+                              <div className="espn-stat-row" key={`${category}:${stat.name}:${statIdx}`}>
                                 <b>{stat.home}</b>
                                 <span>{stat.name}</span>
                                 <b>{stat.away}</b>

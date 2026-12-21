@@ -11,6 +11,9 @@ import {
   buildEvidenceSnapshot,
   type ClosingLineLookupItem,
 } from "../lib/evidence-summary";
+import { buildAbstentionReport } from "../lib/abstention-report";
+import { EmptyState } from "./StateViews";
+import ResponsibleGamingFooter from "./ResponsibleGamingFooter";
 
 function triggerDownload(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
@@ -35,6 +38,10 @@ export default function EvidenceAndGlossaryPanel({
   const snapshot = useMemo(
     () => buildEvidenceSnapshot(auditRecords, closingLines, { windowDays: 30 }),
     [auditRecords, closingLines]
+  );
+  const abstention = useMemo(
+    () => buildAbstentionReport(auditRecords),
+    [auditRecords]
   );
 
   const handleExportJson = () => {
@@ -146,13 +153,32 @@ export default function EvidenceAndGlossaryPanel({
       </div>
 
       <div className="card" style={{ padding: "16px" }}>
+        <h3 style={{ margin: "0 0 8px", fontSize: "1rem" }}>
+          Porque não há pick hoje (abstenções agregadas)
+        </h3>
+        <p className="muted" style={{ margin: "0 0 10px", fontSize: "0.86rem" }}>
+          {abstention.summaryText}
+        </p>
+        {abstention.reasons.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+            {abstention.reasons.map((item) => (
+              <span key={item.code} className="badge mono-num">
+                {item.label}: {item.count} ({item.pct.toFixed(0)}%)
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="card" style={{ padding: "16px" }}>
         <h3 style={{ margin: "0 0 10px", fontSize: "1rem" }}>
           Evidência walk-forward por liga e mercado (30d)
         </h3>
         {!snapshot.slices.length ? (
-          <p className="muted" style={{ margin: 0 }}>
-            Ainda não existem previsões resolvidas nos últimos 30 dias para calcular intervalos de confiança e Brier por liga.
-          </p>
+          <EmptyState
+            title="Sem amostra resolvida nos últimos 30 dias"
+            description="Quando os prognósticos pré-jogo forem liquidados, esta tabela apresenta Brier, Log Loss, intervalos de confiança de 95% e eventuais suspensões automáticas."
+          />
         ) : (
           <div className="table-wrap">
             <table>
@@ -252,6 +278,8 @@ export default function EvidenceAndGlossaryPanel({
           </div>
         )}
       </div>
+
+      <ResponsibleGamingFooter />
     </div>
   );
 }

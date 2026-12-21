@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../hooks/useFocusTrap";
 import {
   Activity,
   BrainCircuit,
@@ -102,6 +103,7 @@ export default function MatchXRayModal({
   const [agentVoteFilter, setAgentVoteFilter] = useState<"all" | "1" | "X" | "2" | "neutro">("all");
   const [agentFamilyFilter, setAgentFamilyFilter] = useState<string>("all");
   const lastSideMatchIdRef = useRef<string | null>(null);
+  const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(m));
 
   useEffect(() => {
     setFeedback(null);
@@ -502,7 +504,7 @@ export default function MatchXRayModal({
   return (
     <div className="xray-overlay" role="dialog" aria-modal="true" aria-label={`Raio-X ${m.home} vs ${m.away}`}>
       <button type="button" className="xray-backdrop" aria-label="Fechar Raio-X" onClick={onClose} />
-      <div className="xray-modal">
+      <div className="xray-modal" ref={dialogRef}>
         <div className="xray-head">
           <div>
             <span className="eyebrow">
