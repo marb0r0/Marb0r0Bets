@@ -1,18 +1,9 @@
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { runQuantLabComparison, type QuantLabReport } from "../src/lib/quant-lab.ts";
 import { escapeTelegramMarkdownV2, isValidPublicHttpUrl, type TelegramTrackedPick } from "../src/lib/telegram-alerts.ts";
+import type { LeagueQualityTier, LeagueStudyProfile } from "../src/lib/study-types.ts";
 
-export type LeagueQualityTier = "A" | "B" | "C" | "quarentena";
-
-export type LeagueStudyProfile = {
-  leagueId: string;
-  matches: number;
-  avgGoals: number;
-  homeAdvGoals: number;
-  drawRate: number;
-  tier: LeagueQualityTier;
-  latestKickoff: string | null;
-};
+export type { LeagueQualityTier, LeagueStudyProfile };
 
 export type AutonomousStudySnapshot = {
   updatedAt: string;

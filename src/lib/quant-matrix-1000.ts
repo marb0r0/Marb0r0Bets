@@ -1,4 +1,4 @@
-import type { LeagueStudyProfile } from "../../server/autonomous-study.ts";
+import type { LeagueStudyProfile } from "./study-types.ts";
 import type { TelegramLearningState } from "./telegram-alerts.ts";
 import type { ProAgentsMetaState } from "./pro-agents.ts";
 

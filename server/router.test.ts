@@ -137,3 +137,42 @@ test("closing-lines and bankroll routes reject invalid methods via router", asyn
   await router({ method: "POST", url: "/api/router?__route=betclic-slots", headers: {} }, slotsPost);
   assert.equal(slotsPost.statusCode, 405);
 });
+
+test("getClientAddress prefers x-vercel-forwarded-for when present", () => {
+  assert.equal(
+    getClientAddress({
+      headers: {
+        "x-vercel-forwarded-for": "198.51.100.42, 10.0.0.2",
+        "x-forwarded-for": "203.0.113.99",
+      },
+    }),
+    "198.51.100.42"
+  );
+});
+
+test("telegram GET metadata/audit/study endpoints and slots operational endpoints require auth when configured", async () => {
+  const prevPass = process.env.APP_ACCESS_PASSWORD;
+  const prevSec = process.env.APP_SESSION_SECRET;
+  process.env.APP_ACCESS_PASSWORD = "strong-test-password-1234";
+  process.env.APP_SESSION_SECRET = "s".repeat(40);
+  try {
+    for (const route of ["telegram/status", "telegram/audit", "telegram/study"]) {
+      const res = createMockResponse();
+      await router({ method: "GET", url: `/api/router?__route=${route}`, headers: {} }, res);
+      assert.equal(res.statusCode, 401, `${route} should return 401 without session`);
+      assert.equal(res.headers["Cache-Control"], "no-store");
+    }
+
+    for (const qs of ["coverage=1", "lookup=sweet-bonanza", "refresh=1"]) {
+      const res = createMockResponse();
+      await router({ method: "GET", url: `/api/router?__route=betclic-slots&${qs}`, headers: {} }, res);
+      assert.equal(res.statusCode, 401, `betclic-slots?${qs} should return 401 without session`);
+      assert.equal(res.headers["Cache-Control"], "no-store");
+    }
+  } finally {
+    if (prevPass === undefined) delete process.env.APP_ACCESS_PASSWORD;
+    else process.env.APP_ACCESS_PASSWORD = prevPass;
+    if (prevSec === undefined) delete process.env.APP_SESSION_SECRET;
+    else process.env.APP_SESSION_SECRET = prevSec;
+  }
+});

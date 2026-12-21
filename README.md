@@ -14,7 +14,7 @@ Aplicação independente de inteligência desportiva, com dados de jogos reais, 
 - ESPN: endpoints públicos não oficiais, sem chave, sujeitos a alterações.
 - SportsAPI: plano gratuito, chave sem cartão; a quota publicada no pricing é 100 pedidos/dia e 10/minuto, com histórico de 7 dias. A aplicação usa cache de 6 horas para calendário e 30 minutos para o feed de jogos em direto, para preservar a quota.
 - GGScore: chave gratuita sem cartão, 3 pedidos/dia. A aplicação consulta apenas o calendário de CS2 e aplica cache de 12 horas. O plano gratuito não fornece feed de rondas em direto.
-- Não é usado Apify, PandaScore pago, API-Sports pago ou qualquer serviço com faturação obrigatória.
+- Não é obrigatório usar Apify, PandaScore pago, API-Sports pago ou qualquer serviço com faturação. Existe suporte opcional para `API_FOOTBALL_KEY` / `APISPORTS_KEY` (ex.: plano gratuito da API-Football para enriquecer odds nos alertas Telegram), mas a aplicação funciona sem essas chaves.
 - Os planos gratuitos e os respetivos limites podem mudar; confirma sempre a página de preços do fornecedor.
 
 ## Configuração das chaves gratuitas
@@ -25,15 +25,16 @@ Cria uma chave gratuita em:
 Na Vercel, abre **Project → Settings → Environment Variables** e adiciona:
 - `SPORTS_API_KEY` — chave gratuita da SportsAPI.
 - `GGSCORE_API_KEY` — chave gratuita da GGScore.
+- `API_FOOTBALL_KEY` (ou alias `APISPORTS_KEY`) — opcional, para fallback de odds nos alertas Telegram.
 
 Adiciona as variáveis a Production e Preview e volta a fazer deploy. Não coloques estas chaves em variáveis `VITE_*`, no código do navegador, nem em commits. Sem estas chaves, a aplicação mantém os outros feeds e indica que a integração gratuita ainda não está configurada.
 
 ## Requisitos e execução local
 - Node.js 22+
-- npm
+- Bun (recomendado — o repositório usa `bun.lock`, tal como o CI) ou npm
 
 ```bash
-npm install
+bun install --frozen-lockfile
 npm run dev
 ```
 
@@ -44,7 +45,7 @@ npm run build
 npm run preview
 ```
 
-As rotas `/api/*` e `/health` são encaminhadas na Vercel por um único ponto de entrada serverless (`api/router.ts`), que despacha para os handlers tipados em `server/handlers/` e protege todas as chaves no servidor (mantendo o deploy bem abaixo do limite de 12 funções do plano Hobby). O repositório usa `bun.lock` (compatível com Vercel e CI via Bun).
+As rotas `/api/*` e `/health` são encaminhadas na Vercel por um único ponto de entrada serverless (`api/router.ts`), que despacha para os handlers tipados em `server/handlers/` e protege todas as chaves no servidor (mantendo o deploy bem abaixo do limite de 12 funções do plano Hobby). O agendamento automático do Telegram corre através do workflow único `.github/workflows/telegram-scheduler.yml` (que também suporta disparo manual para `setup_webhook` e `send_test`).
 
 
 ## Segurança e persistência do espaço privado
@@ -54,8 +55,9 @@ A aplicação protege a área de trabalho e as APIs de histórico com uma sessã
 1. Cria uma base de dados PostgreSQL gratuita em [Neon](https://neon.tech/) e copia a connection string.
 2. Em **Vercel → Project → Settings → Environment Variables**, define:
    - `DATABASE_URL` — connection string do Neon.
-   - `APP_ACCESS_PASSWORD` — palavra-passe forte e exclusiva para entrar na app (mínimo 16 caracteres, gerada por um gestor de palavras-passe).
+   - `APP_ACCESS_PASSWORD_HASH` *(recomendado)* — hash `scrypt:<salt>:<hash>` da palavra-passe de acesso (ou, em alternativa legacy, `APP_ACCESS_PASSWORD` com pelo menos 16 caracteres).
    - `APP_SESSION_SECRET` — segredo aleatório com pelo menos 32 bytes, diferente da palavra-passe.
+   - `APP_SESSION_VERSION` — opcional (por omissão `1`); alterar este valor invalida imediatamente todas as sessões ativas.
    - `GEMINI_API_KEY` — chave opcional da API Gemini para o Copiloto IA (sempre no servidor).
 3. Define as variáveis em Production e Preview e volta a publicar a aplicação.
 
