@@ -33,7 +33,10 @@ function consumeFallbackLoginAttempt(addressKey: string): { allowed: boolean; re
     for (const [k, v] of fallbackAttempts.entries()) {
       if (now - v.startedAt > LOGIN_WINDOW_MS) fallbackAttempts.delete(k);
     }
-    if (fallbackAttempts.size > MAX_FALLBACK_KEYS) fallbackAttempts.clear();
+    if (fallbackAttempts.size > MAX_FALLBACK_KEYS) {
+      const oldest = fallbackAttempts.keys().next().value;
+      if (oldest) fallbackAttempts.delete(oldest);
+    }
   }
   const existing = fallbackAttempts.get(addressKey);
   if (!existing || now - existing.startedAt >= LOGIN_WINDOW_MS) {

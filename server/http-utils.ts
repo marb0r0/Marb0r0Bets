@@ -59,6 +59,14 @@ export function sendMethodNotAllowed(res: ApiResponse, allowed: string): unknown
 }
 
 export function getClientAddress(req: ApiRequest): string {
+  const vercelForwarded = req.headers?.["x-vercel-forwarded-for"];
+  const rawVercel = Array.isArray(vercelForwarded) ? vercelForwarded[0] : vercelForwarded;
+  if (typeof rawVercel === "string" && rawVercel.trim()) {
+    const firstIp = rawVercel.split(",")[0]?.trim() ?? "";
+    if (/^[a-fA-F0-9:.]{3,64}$/.test(firstIp)) {
+      return firstIp;
+    }
+  }
   const forwarded = req.headers?.["x-forwarded-for"];
   const rawForwarded = Array.isArray(forwarded) ? forwarded[0] : forwarded;
   if (typeof rawForwarded === "string" && rawForwarded.trim()) {

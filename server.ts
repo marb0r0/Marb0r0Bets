@@ -11,7 +11,15 @@ import { clearSessionCookie, createSessionToken, getSessionCookieName, hasValidS
 import { applyBankrollPlacement, BankrollPlacementError, preserveCommittedBankroll } from "./server/bankroll-placement.ts";
 import { applyBankrollSettlement, BankrollSettlementError } from "./server/bankroll-settlement.ts";
 import { fetchEspnJsonWithServerCache, isServerEspnRateLimited, isValidDateYyyymmdd, isValidSlug, registerEspnProxyRoutes } from "./server/espn-proxy.ts";
-import { applySecurityHeaders } from "./server/http-utils.ts";
+import {
+  applySecurityHeaders,
+  checkRateLimit,
+  getClientAddress,
+  type ApiHandler,
+  type ApiRequest,
+  type ApiResponse,
+  type QueryValue,
+} from "./server/http-utils.ts";
 import { mergeById } from "./server/workspace.ts";
 import { AGENT_AUDIT_LEDGER_MAX_RECORDS, mergeImmutableAgentSnapshots, type DailyAgentPredictionRecord } from "./src/lib/agent-learning.ts";
 import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
@@ -145,10 +153,31 @@ function persistApiCache() {
   writeJsonFile("api-cache.json", pruned);
 }
 
+function toApiRequest(req: Request, queryOverride?: Record<string, QueryValue>): ApiRequest {
+  const query: Record<string, QueryValue> = queryOverride ? { ...queryOverride } : {};
+  if (!queryOverride && req.query) {
+    for (const [key, val] of Object.entries(req.query)) {
+      if (typeof val === "string") {
+        query[key] = val;
+      } else if (Array.isArray(val)) {
+        query[key] = val.filter((item): item is string => typeof item === "string");
+      }
+    }
+  }
+  return {
+    method: req.method,
+    url: req.originalUrl || req.url,
+    headers: req.headers,
+    query,
+    body: req.body,
+    socket: req.socket,
+  };
+}
+
 async function runWithServerCache(
   cacheKey: string,
   ttlMs: number,
-  handler: (req: Request, res: Response) => Promise<unknown>,
+  handler: ApiHandler,
   req: Request,
   res: Response
 ) {
@@ -161,11 +190,10 @@ async function runWithServerCache(
   }
 
   let capturedStatus = 200;
-  let capturedBody: unknown = null;
   let sent = false;
 
-  const proxyRes = {
-    setHeader(name: string, value: string | string[]) {
+  const proxyRes: ApiResponse = {
+    setHeader(name: string, value: string) {
       res.setHeader(name, value);
       return this;
     },
@@ -175,7 +203,6 @@ async function runWithServerCache(
       return this;
     },
     json(body: unknown) {
-      capturedBody = body;
       sent = true;
       if (capturedStatus >= 200 && capturedStatus < 300 && ttlMs > 0) {
         apiCache.set(cacheKey, {
@@ -189,9 +216,9 @@ async function runWithServerCache(
       res.setHeader("X-Cache", "MISS");
       return res.json(body);
     },
-  } as unknown as Response;
+  };
 
-  await handler(req, proxyRes);
+  await handler(toApiRequest(req), proxyRes);
   if (!sent && !res.headersSent) {
     res.status(502).json({ error: "upstream_no_response" });
   }
@@ -435,7 +462,7 @@ async function startServer() {
 
   app.all("/api/cs2", (req: Request, res: Response) => {
     if (req.method !== "GET") {
-      void cs2Handler(req, res);
+      void cs2Handler(toApiRequest(req), res as unknown as ApiResponse);
       return;
     }
     void runWithServerCache("cs2:upcoming", 12 * 60 * 60 * 1000, cs2Handler, req, res);
@@ -443,7 +470,7 @@ async function startServer() {
 
   app.all("/api/multi-sport", (req: Request, res: Response) => {
     if (req.method !== "GET") {
-      void multiSportHandler(req, res);
+      void multiSportHandler(toApiRequest(req), res as unknown as ApiResponse);
       return;
     }
     const sport = String(req.query.sport ?? "");
@@ -459,7 +486,7 @@ async function startServer() {
 
   app.all("/api/multi-sport-live", (req: Request, res: Response) => {
     if (req.method !== "GET") {
-      void multiSportLiveHandler(req, res);
+      void multiSportLiveHandler(toApiRequest(req), res as unknown as ApiResponse);
       return;
     }
     void runWithServerCache("multi-sport-live", 30 * 60 * 1000, multiSportLiveHandler, req, res);
@@ -612,6 +639,11 @@ async function startServer() {
       return res.status(200).json({ authenticated: true, authEnabled: false });
     }
     if (!requireSameOrigin(req, res)) return;
+    const rate = checkRateLimit(`local-login:${getClientAddress(req as never)}`, 10, 15 * 60 * 1000);
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.retryAfter));
+      return res.status(429).json({ error: "too_many_login_attempts", retryAfter: rate.retryAfter });
+    }
     if (!passwordMatches(req.body?.password)) return res.status(401).json({ error: "invalid_credentials" });
     res.setHeader("Set-Cookie", getSessionCookieName() + "=" + createSessionToken() + "; " + sessionCookieOptions());
     return res.status(200).json({ authenticated: true });

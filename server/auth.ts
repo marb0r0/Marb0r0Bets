@@ -131,9 +131,11 @@ export function isAuthConfigured(): boolean {
   return Boolean(hasPassword && (process.env.APP_SESSION_SECRET || "").length >= 32);
 }
 
+type JsonStatusResponse = { status(code: number): { json(body: unknown): unknown } };
+
 export function requireSameOrigin(
   req: Pick<ApiRequest, "headers">,
-  res: Pick<ApiResponse, "status">
+  res: JsonStatusResponse
 ): boolean {
   const originHeader = req.headers?.origin;
   const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
@@ -165,7 +167,7 @@ export function requireSameOrigin(
 
 export function requireSession(
   req: Pick<ApiRequest, "headers">,
-  res: Pick<ApiResponse, "status">
+  res: JsonStatusResponse
 ): boolean {
   if (!isAuthConfigured()) {
     res.status(503).json({ error: "auth_not_configured" });

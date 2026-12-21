@@ -10,6 +10,7 @@ import {
   type SlotEnrichmentApiResponse,
   type SlotMatchResult,
 } from "../../src/lib/slot-enrichment.ts";
+import { hasValidSession, isAuthConfigured } from "../auth.ts";
 import {
   applySecurityHeaders,
   checkRateLimit,
@@ -292,6 +293,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   const refreshParam = readQueryString(req, "refresh");
   const forceRefresh = refreshParam === "1" || refreshParam === "true";
+  const coverageRequested = readQueryString(req, "coverage") === "1";
+  const lookupRequested = Boolean(readQueryString(req, "lookup"));
+
+  if ((forceRefresh || coverageRequested || lookupRequested) && (isAuthConfigured() || IS_SERVERLESS_VERCEL)) {
+    if (!hasValidSession(req)) {
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(401).json({ error: "unauthorized" });
+    }
+  }
 
   if (forceRefresh) {
     const rate = checkRateLimit(`betclic-refresh:${getClientAddress(req)}`, 6, 60_000);
@@ -302,11 +312,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
   }
 
-  if (readQueryString(req, "coverage") === "1") {
+  if (coverageRequested) {
     return handleCoverageSummary(res);
   }
 
-  if (readQueryString(req, "lookup")) {
+  if (lookupRequested) {
     return handleSlotLookup(req, res, forceRefresh);
   }
 

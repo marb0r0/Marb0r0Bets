@@ -9,7 +9,7 @@
     "start": "NODE_ENV=production node --env-file-if-exists=.env --import tsx server.ts",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "tsc --noEmit",
-    "typecheck:server": "tsc --ignoreConfig --noEmit --skipLibCheck --module ESNext --moduleResolution bundler --allowImportingTsExtensions --target ES2022 --strict false api/router.ts server/*.ts server/handlers/*.ts",
+    "typecheck:server": "tsc -p tsconfig.server.json --noEmit",
     "test": "node --experimental-strip-types --test",
     "test:lib": "node --experimental-strip-types --test src/lib/*.test.ts",
     "test:all": "node --experimental-strip-types --test 'src/**/*.test.ts' 'src/**/*.test.mjs' 'server/*.test.ts'",

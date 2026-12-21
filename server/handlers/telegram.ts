@@ -2668,11 +2668,14 @@ export async function runScheduledPreMatchDigest(options?: {
 
 async function handleStatus(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
+  res.setHeader("Cache-Control", "no-store");
+  if (!isAuthorizedUiOrCron(req)) {
+    return res.status(401).json({ error: "unauthorized" });
+  }
   const store = await hydrateStoreAsync();
   const tokenSet = Boolean((process.env.TELEGRAM_BOT_TOKEN ?? "").trim());
   const defaultChatCount = getDefaultChatIds().length;
   const activeSubs = getTargetSubscribers(store, "pre").length;
-  res.setHeader("Cache-Control", "no-store");
   return res.status(200).json({
     configured: tokenSet && (defaultChatCount > 0 || activeSubs > 0),
     botTokenConfigured: tokenSet,
@@ -2734,9 +2737,12 @@ async function handleStatus(req: ApiRequest, res: ApiResponse) {
 
 async function handleAudit(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
+  res.setHeader("Cache-Control", "no-store");
+  if (!isAuthorizedUiOrCron(req)) {
+    return res.status(401).json({ error: "unauthorized" });
+  }
   const store = await hydrateStoreAsync();
   const summary = summarizePredictionAuditArchive(store.predictionAudit ?? []);
-  res.setHeader("Cache-Control", "no-store");
   return res.status(200).json({
     ok: true,
     persistenceMode: getPersistenceMode(),
@@ -2789,17 +2795,14 @@ async function handleStudy(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "GET" && req.method !== "POST") {
     return sendMethodNotAllowed(res, "GET, POST");
   }
-  if (req.method === "POST") {
-    if (!isAuthorizedUiOrCron(req)) return res.status(401).json({ error: "unauthorized" });
-    if (!isAuthorizedCron(req) && !requireSameOrigin(req, res)) return;
-  }
+  res.setHeader("Cache-Control", "no-store");
+  if (!isAuthorizedUiOrCron(req)) return res.status(401).json({ error: "unauthorized" });
+  if (req.method === "POST" && !isAuthorizedCron(req) && !requireSameOrigin(req, res)) return;
   const store = await hydrateStoreAsync();
   if (req.method === "POST") {
     const syncRes = await backfillHistoricalResults(store, { force: true });
-    res.setHeader("Cache-Control", "no-store");
     return res.status(200).json({ ok: true, ...syncRes });
   }
-  res.setHeader("Cache-Control", "no-store");
   return res.status(200).json({
     ok: true,
     persistenceMode: getPersistenceMode(),
@@ -3177,15 +3180,16 @@ export async function runScheduledLiveScan() {
 }
 
 async function handleLiveScan(req: ApiRequest, res: ApiResponse) {
-  if (req.method !== "POST") return sendMethodNotAllowed(res,"POST");
-  if (!isAuthorizedCron(req)) return res.status(401).json({error:"unauthorized"});
-  const result=await runScheduledLiveScan();
-  res.setHeader("Cache-Control","no-store");
-  return res.status(result.reason==="telegram_not_configured"?503:200).json(result);
+  if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
+  res.setHeader("Cache-Control", "no-store");
+  if (!isAuthorizedCron(req)) return res.status(401).json({ error: "unauthorized" });
+  const result = await runScheduledLiveScan();
+  return res.status(result.reason === "telegram_not_configured" ? 503 : 200).json(result);
 }
 
 async function handleLiveWebhook(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
+  res.setHeader("Cache-Control", "no-store");
   if (!isAuthorizedWebhook(req, "TELEGRAM_WEBHOOK_SECRET") && !isAuthorizedCron(req)) {
     return res.status(401).json({ error: "unauthorized" });
   }
@@ -3569,21 +3573,31 @@ async function handleSetupWebhook(req: ApiRequest, res: ApiResponse) {
   }
 
   const webhookUrl = `${publicUrl}/api/telegram/webhook`;
-  const resp = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      url: webhookUrl,
-      secret_token: webhookSecret,
-      allowed_updates: ["message", "channel_post"],
-    }),
-  });
-  const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; description?: string };
-  return res.status(resp.ok && data.ok ? 200 : 502).json({
-    ok: Boolean(resp.ok && data.ok),
-    webhookUrl,
-    description: data.description ?? null,
-  });
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({
+        url: webhookUrl,
+        secret_token: webhookSecret,
+        allowed_updates: ["message", "channel_post"],
+      }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+    return res.status(resp.ok && data.ok ? 200 : 502).json({
+      ok: Boolean(resp.ok && data.ok),
+      webhookUrl,
+      description: data.description ?? null,
+    });
+  } catch (error) {
+    return res.status(502).json({
+      ok: false,
+      webhookUrl,
+      error: "telegram_upstream_error",
+      description: error instanceof Error ? error.message.slice(0, 140) : "request_failed",
+    });
+  }
 }
 
 export default async function telegramHandler(req: ApiRequest, res: ApiResponse) {
