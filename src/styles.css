@@ -7690,3 +7690,44 @@ td.num-col,
     font-size: 20px;
   }
 }
+
+/* Odds Betclic escritas à mão */
+.betclic-box {
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.betclic-box summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.betclic-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0 10px;
+}
+
+.betclic-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.betclic-cell label {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.betclic-cell input {
+  width: 100%;
+}
+
+@media (max-width: 720px) {
+  .betclic-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -25,6 +25,7 @@ Cria uma chave gratuita em:
 Na Vercel, abre **Project → Settings → Environment Variables** e adiciona:
 - `SPORTS_API_KEY` — chave gratuita da SportsAPI.
 - `GGSCORE_API_KEY` — chave gratuita da GGScore.
+- `ODDSPAPI_KEY` — opcional, chave gratuita da OddsPapi. Com sessão iniciada, `/api/betclic-source` indica se essa fonte tem a Betclic.
 - `API_FOOTBALL_KEY` (ou alias `APISPORTS_KEY`) — opcional, para fallback de odds nos alertas Telegram.
 
 Adiciona as variáveis a Production e Preview e volta a fazer deploy. Não coloques estas chaves em variáveis `VITE_*`, no código do navegador, nem em commits. Sem estas chaves, a aplicação mantém os outros feeds e indica que a integração gratuita ainda não está configurada.
