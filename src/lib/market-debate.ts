@@ -1,3 +1,4 @@
+import { MODEL_EVIDENCE, UNVALIDATED_AGENT_NOTE } from "./model-evidence.ts";
 import type { MatchView, MarketProbability } from "./football.ts";
 import type { MatchAgentContext } from "./agent-engine.ts";
 import { shinFairProbabilities } from "./evolution-agents.ts";
@@ -350,8 +351,10 @@ function debateMarket(
 
 export function runMarketDebate(
   match: MatchView,
-  context?: MatchAgentContext | null
+  context?: MatchAgentContext | null,
+  options?: { modelEdgeValidated?: boolean }
 ): MatchMarketVerdict {
+  const modelEdgeValidated = options?.modelEdgeValidated ?? MODEL_EVIDENCE.validated;
   const formEligible =
     match.formHome.replace(/[^WDL]/gi, "").length >= 3 &&
     match.formAway.replace(/[^WDL]/gi, "").length >= 3;
@@ -452,6 +455,19 @@ export function runMarketDebate(
     : historyEligible
       ? 35
       : 15;
+
+  if (selected && !modelEdgeValidated) {
+    return {
+      matchId: match.id,
+      match: `${match.home} vs ${match.away}`,
+      debates: debates.map((debate) => ({ ...debate, kellyFraction: 0 })),
+      selection: null,
+      decision: "sem aposta",
+      reason: `Valor teórico em ${selected.market}, só para observação. ${UNVALIDATED_AGENT_NOTE}`,
+      confidenceScore,
+      formContext,
+    };
+  }
 
   const reason = selected
     ? `Apostar em ${selected.market} (${selected.consensus}/3 agentes a favor): probabilidade ${pct(selected.probability)} supera o mercado justo em +${(selected.edge * 100).toFixed(1)} p.p., odd ${selected.odds.toFixed(2)}, EV +${(selected.expectedValue * 100).toFixed(1)}% e gestão ¼-Kelly ${pct(selected.kellyFraction)} (limiar ${pct(selected.threshold)}).`

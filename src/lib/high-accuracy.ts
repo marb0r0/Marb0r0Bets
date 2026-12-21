@@ -24,6 +24,7 @@ import {
 } from "./evolution-agents.ts";
 import type { MatchView } from "./football.ts";
 import type { PrecisionMetaConsensus } from "./autonomous-agents.ts";
+import { calibrateMarketProbability, MIN_USEFUL_FAIR_ODDS } from "./market-calibration.ts";
 import type { ClosingLineItem } from "./server-sync.ts";
 
 const clamp01 = (value: number) =>
@@ -449,8 +450,6 @@ const CORE_MARKETS = [
   "12",
   "Casa +1 (incl. empate)",
   "Fora +1 (incl. empate)",
-  "Casa 0.0 (DNB)",
-  "Fora 0.0 (DNB)",
   "Over 1,5",
   "Over 2,5",
   "Under 2,5",
@@ -691,14 +690,12 @@ export function buildHighAccuracyCorePicks(
                     ? `${match.home} +1 (incl. empate)`
                     : mktName === "Fora +1 (incl. empate)"
                       ? `${match.away} +1 (incl. empate)`
-                      : mktName === "Casa 0.0 (DNB)"
-                        ? `${match.home} 0.0 (Empate anula)`
-                        : mktName === "Fora 0.0 (DNB)"
-                          ? `${match.away} 0.0 (Empate anula)`
-                          : mktName;
+                      : mktName;
       }
 
       if (prob === null || !Number.isFinite(prob)) continue;
+      prob = calibrateMarketProbability("core", mktName, prob);
+      if (prob === null) continue;
 
       // Apply weather & availability context modifiers when ESPN summary is loaded
       let contextScoreAdj = 0;
@@ -724,14 +721,12 @@ export function buildHighAccuracyCorePicks(
         mktName === "1" ||
         mktName === "1X" ||
         mktName === "Casa +1 (incl. empate)" ||
-        mktName === "Casa 0.0 (DNB)" ||
         mktName === "Casa over 0,5" ||
         mktName === "Casa sem sofrer";
       const isAwayFavorableMkt =
         mktName === "2" ||
         mktName === "X2" ||
         mktName === "Fora +1 (incl. empate)" ||
-        mktName === "Fora 0.0 (DNB)" ||
         mktName === "Fora over 0,5" ||
         mktName === "Fora sem sofrer";
 
@@ -802,7 +797,7 @@ export function buildHighAccuracyCorePicks(
         }
       }
 
-      if (prob < minProbability) continue;
+      if (prob < minProbability || 1 / prob < MIN_USEFUL_FAIR_ODDS) continue;
 
       // Require non-negative consensus/agreement check & no severe opposing steam for straight 1/2
       if (mktName === "1" || mktName === "2") {
@@ -994,7 +989,8 @@ export function buildHighAccuracyCorePicks(
     // Surface high-confidence multi-market specialist & prop opportunities from preMatchStudy (AH/DNB, Corners, SoT, Cards, Scorers)
     const studyOpps = options.reportsByMatchId?.[match.id]?.preMatchStudy?.topOpportunities ?? [];
     for (const opp of studyOpps) {
-      if (opp.probability < minProbability) continue;
+      const probability = calibrateMarketProbability("study", opp.market, opp.probability);
+      if (probability === null || probability < minProbability || 1 / probability < MIN_USEFUL_FAIR_ODDS) continue;
       if (degradedSet.has(`${match.league}::${opp.market}`)) {
         degradedExcludedCount++;
         continue;
@@ -1060,7 +1056,7 @@ export function buildHighAccuracyCorePicks(
         0,
         Math.min(
           100,
-          Math.round(opp.studyScore * 0.65 + opp.probability * 35 + precisionBonus)
+          Math.round(opp.studyScore * 0.65 + probability * 35 + precisionBonus)
         )
       );
 
@@ -1072,11 +1068,14 @@ export function buildHighAccuracyCorePicks(
         kickoff: match.kickoff,
         market: opp.market,
         selection: opp.selection,
-        tier: opp.probability >= 0.8 ? "Elite ≥80%" : "Alta ≥74%",
-        probability: Number(opp.probability.toFixed(4)),
-        fairOdds: opp.fairOdds ?? Number((1 / Math.max(0.05, opp.probability)).toFixed(2)),
+        tier: probability >= 0.8 ? "Elite ≥80%" : "Alta ≥74%",
+        probability: Number(probability.toFixed(4)),
+        fairOdds: Number((1 / probability).toFixed(2)),
         bookOdds: opp.bookOdds,
-        bookEdge: opp.expectedValue,
+        bookEdge:
+          opp.bookOdds !== null
+            ? Number((probability - (opp.marketImpliedProbability ?? 1 / opp.bookOdds)).toFixed(4))
+            : null,
         modelAgreement: agreement,
         historicalMatches: match.historicalMatches,
         leagueMarketHitRate,

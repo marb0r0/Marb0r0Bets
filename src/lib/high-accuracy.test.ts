@@ -509,6 +509,34 @@ test("buildHighAccuracyCorePicks surfaces multi-market preMatchStudy picks backe
   assert.equal(cornerPick.tier, "Elite ≥80%");
 });
 
-
-
-
+test("buildHighAccuracyCorePicks drops picks whose fair odds are too low to pay and reports edge, not EV", async () => {
+  const { runMatchAgents } = await import("./agent-engine.ts");
+  const report = runMatchAgents(baseMatch, null, null);
+  assert.ok(report.preMatchStudy);
+  const opportunity = (id: string, market: string, probability: number, bookOdds: number | null) => ({
+    id, category: "Cantos" as const, market, selection: market, probability, fairOdds: 1 / probability, bookOdds,
+    marketImpliedProbability: null, edge: null, expectedValue: 0.5, kellyPct: 0, studyScore: 90,
+    confidenceLabel: "Elite" as const, thesis: "", backingFactors: [], cautionFlags: [],
+  });
+  const scan = buildHighAccuracyCorePicks([baseMatch], {
+    now: Date.parse("2026-01-01T00:00:00Z"),
+    maxPerMatch: 50,
+    reportsByMatchId: {
+      [baseMatch.id]: {
+        ...report,
+        preMatchStudy: {
+          ...report.preMatchStudy,
+          topOpportunities: [
+            opportunity("ok", "Cantos Over 7,5", 0.84, 1.3),
+            opportunity("unknown", "Mercado sem amostra", 0.9, null),
+          ],
+        },
+      },
+    },
+  });
+  assert.ok(scan.picks.every((p) => 1 / p.probability >= 1.09));
+  assert.ok(!scan.picks.some((p) => p.market === "Mercado sem amostra"));
+  const corners = scan.picks.find((p) => p.market === "Cantos Over 7,5");
+  assert.ok(corners && corners.bookEdge !== null);
+  assert.ok(Math.abs(corners.bookEdge - (corners.probability - 1 / 1.3)) < 0.001);
+});

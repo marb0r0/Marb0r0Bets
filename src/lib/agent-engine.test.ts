@@ -36,7 +36,7 @@ test("incoherent market probabilities force low confidence",()=>{const report=ru
 test("missing odds force low confidence even with sufficient history",()=>{const report=runMatchAgents(withMarketConsensus({...base,odds:null}));assert.equal(report.confidence,"baixa");});
 
 test("computes 5-pillar reliability breakdown, entropy, overround, form streaks, and Kelly sizing",()=>{
-  const report=runMatchAgents(withMarketConsensus(base));
+  const report=runMatchAgents(withMarketConsensus(base),null,null,{modelEdgeValidated:true});
   assert.ok(report.reliabilityScore>=60);
   assert.equal(report.reliabilityBreakdown.formScore,20);
   assert.equal(report.reliabilityBreakdown.coherenceScore,20);
@@ -85,7 +85,12 @@ test("blockingFlags stays empty on valid historical match so supervisor does not
 
 test("only evidence-backed value can create a bet; consensus alone remains observational",()=>{
   const valueMatch={...base,modelRaw:{home:0.72,draw:0.18,away:0.10},odds:{home:1.75,draw:3.9,away:4.8},markets:[{name:"1",probability:0.72,group:"Resultado"},{name:"X2",probability:0.28,group:"Dupla hipótese"}]};
-  const valueReport=runMatchAgents(withMarketConsensus(valueMatch));
+  const blocked=runMatchAgents(withMarketConsensus(valueMatch),null,null,{modelEdgeValidated:false});
+  assert.equal(blocked.recommendation.action,"observar");
+  assert.equal(blocked.recommendation.stakePct,0);
+  assert.equal(blocked.kellyFraction,0);
+  assert.ok(blocked.valueBets.every((b)=>!b.actionable&&b.quarterKellyPct===0));
+  const valueReport=runMatchAgents(withMarketConsensus(valueMatch),null,null,{modelEdgeValidated:true});
   assert.equal(valueReport.recommendation.action,"apostar");
   assert.equal(valueReport.recommendation.targetOutcome,"1");
   assert.equal(valueReport.recommendation.targetOdds,1.75);
