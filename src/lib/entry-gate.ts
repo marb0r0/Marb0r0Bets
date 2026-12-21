@@ -1,3 +1,5 @@
+import { sampleShrinkFactor } from "./forecast-metrics.ts";
+
 // Single unified entry gate for actionable recommendations + bankroll ledger reconciliation.
 // Enforces: >=30 league games, edge >=3 pp, EV >=2%, odd >1.40, valid market binding.
 
@@ -20,6 +22,8 @@ export interface EntryGateInput {
   isMultiSportLocked?: boolean;
   observationMode?: boolean;
   quarterKellyFraction?: number;
+  /** Menor número de jogos históricos entre as duas equipas; quando indicado, encolhe a stake. */
+  minTeamMatches?: number;
 }
 
 export interface EntryGateDecision {
@@ -95,8 +99,9 @@ export function evaluateUnifiedEntryGate(input: EntryGateInput): EntryGateDecisi
     const b = (input.odds as number) - 1;
     const rawKelly = Math.max(0, (b * input.modelProb - (1 - input.modelProb)) / b);
     const quarterKelly = rawKelly * 0.25;
+    const shrink = typeof input.minTeamMatches === "number" ? sampleShrinkFactor(input.minTeamMatches) : 1;
     recommendedStakePct = Number(
-      Math.min(ENTRY_GATE_DEFAULTS.quarterKellyCap, input.quarterKellyFraction ?? quarterKelly).toFixed(4)
+      (Math.min(ENTRY_GATE_DEFAULTS.quarterKellyCap, input.quarterKellyFraction ?? quarterKelly) * shrink).toFixed(4)
     );
   }
 

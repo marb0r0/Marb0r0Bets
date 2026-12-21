@@ -113,3 +113,12 @@ test("buildAbstentionReport summarizes why no pick was emitted", () => {
   assert.equal(report.abstainedCount, 2);
   assert.equal(report.reasons.length, 2);
 });
+
+test("stake é encolhida quando as equipas têm pouca amostra histórica", () => {
+  const base = { leagueMatches: 80, modelProb: 0.55, fairMarketProb: 0.48, odds: 2.2 };
+  const full = evaluateUnifiedEntryGate(base);
+  const small = evaluateUnifiedEntryGate({ ...base, minTeamMatches: 15 });
+  assert.ok(full.allowed && small.allowed);
+  assert.ok(small.recommendedStakePct < full.recommendedStakePct);
+  assert.equal(evaluateUnifiedEntryGate({ ...base, minTeamMatches: 500 }).recommendedStakePct, full.recommendedStakePct);
+});

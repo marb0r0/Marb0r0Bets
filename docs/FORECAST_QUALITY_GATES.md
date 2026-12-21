@@ -28,3 +28,7 @@ Não foram criados mais agentes artificiais nem chamadas a modelos de linguagem 
 Este trabalho reduz a exposição a previsões frágeis e usa o mercado como referência estatística; não prova, por si só, que o modelo tenha vantagem preditiva ou que a taxa de acerto aumente. A confirmação real exige resultados fora da amostra, snapshots pré-jogo imutáveis, avaliação walk-forward e comparação em Brier/Log Loss no mesmo conjunto de eventos.
 
 As previsões de outras modalidades continuam exploratórias e bloqueadas para recomendações até passarem os gates próprios de calibração multi-desporto já documentados em `MULTISPORT_VALIDATION.md`. Não há garantia de lucro nem de sucesso de qualquer prognóstico.
+
+## Backtest walk-forward contra o mercado
+
+`npm run backtest:model -- epoca1.csv epoca2.csv` avalia o modelo histórico contra as probabilidades de fecho sem margem (Shin), usando CSV do football-data.co.uk. Cada jogo só vê jogos anteriores. O peso do blend modelo/mercado é ajustado na primeira metade das previsões e avaliado na segunda, com Brier, Log Loss, RPS e intervalo de confiança bootstrap emparelhado. Só deve ser tratado como evidência de vantagem se o IC95% da diferença de Log Loss ficar abaixo de zero. As métricas estão em `src/lib/forecast-metrics.ts`.
