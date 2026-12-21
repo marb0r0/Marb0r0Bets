@@ -1,5 +1,5 @@
 import { hasValidSession, isAuthConfigured } from "../auth.ts";
-import { getSql } from "../db.ts";
+import { classifyDbError, getSql } from "../db.ts";
 import { validateServerEnv } from "../env.ts";
 import { getEspnProxyStats } from "../espn-proxy.ts";
 import { buildOpsAlerts, feedResilience } from "../feed-resilience.ts";
@@ -29,15 +29,20 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const envReport = validateServerEnv();
     let dbLatencyMs: number | null = null;
     let dbOk = false;
+    let dbErrorReason: string | null = null;
+    let dbErrorCode: string | null = null;
     if (process.env.DATABASE_URL) {
       const start = Date.now();
       try {
         await getSql()`SELECT 1`;
         dbLatencyMs = Date.now() - start;
         dbOk = true;
-      } catch {
+      } catch (err) {
         dbLatencyMs = Date.now() - start;
         dbOk = false;
+        const diag = classifyDbError(err);
+        dbErrorReason = diag.reason;
+        dbErrorCode = diag.code;
       }
     }
     const espnCache = getEspnProxyStats();
@@ -58,6 +63,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       ggscoreConfigured: Boolean(process.env.GGSCORE_API_KEY),
       dbOk,
       dbLatencyMs,
+      ...(dbErrorReason ? { dbErrorReason } : {}),
+      ...(dbErrorCode ? { dbErrorCode } : {}),
       uptimeSec: Math.round(process.uptime()),
       nodeVersion: process.version,
       env: envReport,

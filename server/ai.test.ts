@@ -200,4 +200,23 @@ test("validateAiAnalyzeRequest and runAiAnalysis support new tasks and isolate c
   assert.match(prompts[1], /Porque falharam os jogos live\?/);
 });
 
+test("runAiAnalysis maps abort/timeout errors to 504 gemini_timeout", async () => {
+  clearAiCache();
+  await assert.rejects(
+    () =>
+      runAiAnalysis(
+        { task: "match_live", context: { match: "Benfica vs Sporting", minute: 62 } },
+        {
+          generate: async () => {
+            const err = new Error("This operation was aborted");
+            err.name = "AbortError";
+            throw err;
+          },
+          sleep: async () => {},
+        }
+      ),
+    (err: unknown) => err instanceof AiServiceError && err.status === 504 && err.code === "gemini_timeout"
+  );
+});
+
 

@@ -397,6 +397,34 @@ function isInvalidKeyError(err: unknown): boolean {
   return msg.includes("api_key_invalid") || msg.includes("api key not valid") || msg.includes("permission_denied");
 }
 
+type RaceAttempt = {
+  model: string;
+  hedgeDelayMs: number;
+  retryDelayMs?: number;
+};
+
+const HEDGE_PLAN: readonly RaceAttempt[] = [
+  { model: GEMINI_MODEL, hedgeDelayMs: 0 },
+  { model: "gemini-helium", hedgeDelayMs: 2_500 },
+  { model: GEMINI_MODEL, hedgeDelayMs: 6_000, retryDelayMs: 650 },
+  { model: "gemini-helium", hedgeDelayMs: 6_500, retryDelayMs: 650 },
+  { model: "gemini-4-hydrogen", hedgeDelayMs: 9_500 },
+];
+const TOTAL_AI_TIMEOUT_MS = 22_000;
+
+function isTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const name = (err as { name?: string }).name?.toLowerCase() ?? "";
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    name === "aborterror" ||
+    name === "timeouterror" ||
+    msg.includes("aborted") ||
+    msg.includes("timeout") ||
+    msg.includes("timed out")
+  );
+}
+
 export type AiGenerateFn = (prompt: string) => Promise<string | undefined>;
 
 async function defaultGenerateWithGemini(
@@ -412,39 +440,111 @@ async function defaultGenerateWithGemini(
     },
   });
 
-  const modelChain = [GEMINI_MODEL, ...GEMINI_FALLBACK_MODELS];
+  const controllers = HEDGE_PLAN.map(() => new AbortController());
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  const started = HEDGE_PLAN.map(() => false);
+  const attemptsSummary: string[] = [];
+  let settled = false;
   let lastError: unknown;
+  let completedCount = 0;
 
-  for (const model of modelChain) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction: SYSTEM_INSTRUCTION_PT,
-          responseMimeType: "application/json",
-          responseSchema: AI_RESPONSE_SCHEMA,
-          thinkingConfig: {
-            thinkingLevel: ThinkingLevel.LOW,
+  const abortAll = () => {
+    for (const timer of timers) clearTimeout(timer);
+    for (const controller of controllers) controller.abort();
+  };
+
+  return new Promise<{ text: string | undefined; model: string }>((resolve, reject) => {
+    const overallTimer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      abortAll();
+      const timeoutErr = new Error("This operation was aborted (AI deadline exceeded)");
+      timeoutErr.name = "TimeoutError";
+      console.warn("ai hedged race timed out:", attemptsSummary.join(", ") || "no_attempts_completed");
+      reject(timeoutErr);
+    }, TOTAL_AI_TIMEOUT_MS);
+    timers.push(overallTimer);
+
+    const scheduleAttempt = (index: number, delayMs: number) => {
+      if (settled || index >= HEDGE_PLAN.length || started[index]) return;
+      if (delayMs <= 0) {
+        launchAttempt(index);
+        return;
+      }
+      const timer = setTimeout(() => launchAttempt(index), delayMs);
+      timers.push(timer);
+    };
+
+    const launchAttempt = (index: number) => {
+      if (settled || index >= HEDGE_PLAN.length || started[index]) return;
+      started[index] = true;
+      const { model } = HEDGE_PLAN[index];
+      const t0 = Date.now();
+
+      ai.models
+        .generateContent({
+          model,
+          contents: prompt,
+          config: {
+            systemInstruction: SYSTEM_INSTRUCTION_PT,
+            responseMimeType: "application/json",
+            responseSchema: AI_RESPONSE_SCHEMA,
+            maxOutputTokens: 2048,
+            thinkingConfig: {
+              thinkingLevel: ThinkingLevel.LOW,
+            },
+            abortSignal: controllers[index].signal,
           },
-          abortSignal: AbortSignal.timeout(12_000),
-        },
-      });
-      if (response.text && response.text.trim().length > 0) {
-        return { text: response.text, model };
-      }
-      lastError = new Error("empty_ai_response");
-    } catch (err) {
-      lastError = err;
-      if (isInvalidKeyError(err) || isQuotaError(err)) {
-        throw err;
-      }
-      const status = (err as { status?: number })?.status ?? "timeout_or_network";
-      console.warn("ai model fallback triggered:", model, status);
-    }
-  }
+        })
+        .then((response) => {
+          if (settled) return;
+          const text = response.text;
+          if (text && text.trim().length > 0) {
+            settled = true;
+            abortAll();
+            resolve({ text, model });
+            return;
+          }
+          completedCount += 1;
+          lastError = new Error("empty_ai_response");
+          attemptsSummary.push(`${model}:empty@${Date.now() - t0}ms`);
+          const next = index + 1;
+          if (next < HEDGE_PLAN.length) scheduleAttempt(next, HEDGE_PLAN[next].retryDelayMs ?? 0);
+          if (completedCount >= HEDGE_PLAN.length) {
+            settled = true;
+            abortAll();
+            reject(lastError);
+          }
+        })
+        .catch((err) => {
+          if (settled) return;
+          if (isInvalidKeyError(err) || isQuotaError(err)) {
+            settled = true;
+            abortAll();
+            reject(err);
+            return;
+          }
+          completedCount += 1;
+          lastError = err;
+          const status = (err as { status?: number })?.status ?? (isTimeoutError(err) ? "timeout" : "error");
+          attemptsSummary.push(`${model}:${status}@${Date.now() - t0}ms`);
+          console.warn("ai model fallback triggered:", model, status);
+          const next = index + 1;
+          if (next < HEDGE_PLAN.length) scheduleAttempt(next, HEDGE_PLAN[next].retryDelayMs ?? 0);
+          if (completedCount >= HEDGE_PLAN.length) {
+            settled = true;
+            abortAll();
+            console.warn("ai hedged race exhausted:", attemptsSummary.join(", "));
+            reject(lastError);
+          }
+        });
+    };
 
-  throw lastError ?? new Error("empty_ai_response");
+    // Launch primary immediately and schedule hedged backups / transient-503 retries.
+    for (let i = 0; i < HEDGE_PLAN.length; i++) {
+      scheduleAttempt(i, HEDGE_PLAN[i].hedgeDelayMs);
+    }
+  });
 }
 
 export async function runAiAnalysis(
@@ -519,6 +619,14 @@ export async function runAiAnalysis(
         429,
         "gemini_quota_exceeded",
         "Limite temporário de pedidos à IA atingido. Tenta novamente dentro de instantes."
+      );
+    }
+    if (isTimeoutError(lastError)) {
+      console.error("ai analyze timed out");
+      throw new AiServiceError(
+        504,
+        "gemini_timeout",
+        "A análise da IA demorou demasiado a responder. Tenta novamente."
       );
     }
     const errMsg = lastError instanceof Error ? lastError.message.slice(0, 120) : "unknown";

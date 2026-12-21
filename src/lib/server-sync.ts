@@ -754,6 +754,14 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
       body = JSON.stringify(payload);
     }
 
+    const nonRetryableDbReasons = new Set([
+      "db_not_configured",
+      "db_invalid_url",
+      "db_auth_failed",
+      "db_permission_denied",
+      "db_read_only",
+      "db_quota_exceeded",
+    ]);
     const retryableStatus = (status: number) =>
       status === 408 || status === 409 || status === 425 || status === 429 || status >= 500;
     for (let attempt = 0; attempt < 4; attempt++) {
@@ -769,6 +777,10 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
           if (nextEtag) lastStateEtag = nextEtag;
           broadcastStateSync();
           return true;
+        }
+        if (resp.status === 503) {
+          const errBody = (await resp.clone().json().catch(() => null)) as { reason?: string } | null;
+          if (errBody?.reason && nonRetryableDbReasons.has(errBody.reason)) return false;
         }
         if (!retryableStatus(resp.status) || attempt === 3) return false;
       } catch {
@@ -811,19 +823,27 @@ export async function trackBoardClosingLines(matches: MatchView[]): Promise<void
   }
 }
 
+let inFlightClosingLinesFetch: Promise<Record<string, ClosingLineItem>> | null = null;
+
 export async function fetchClosingLinesMap(): Promise<Record<string, ClosingLineItem>> {
-  try {
-    const resp = await fetch("/api/closing-lines", { cache: "no-store", credentials: "same-origin" });
-    if (!resp.ok) return {};
-    const data = (await resp.json()) as { items?: ClosingLineItem[] };
-    const map: Record<string, ClosingLineItem> = {};
-    for (const item of data.items ?? []) {
-      if (item && typeof item.matchId === "string") map[item.matchId] = item;
+  if (inFlightClosingLinesFetch) return inFlightClosingLinesFetch;
+  inFlightClosingLinesFetch = (async () => {
+    try {
+      const resp = await fetch("/api/closing-lines", { cache: "no-store", credentials: "same-origin" });
+      if (!resp.ok) return {};
+      const data = (await resp.json()) as { items?: ClosingLineItem[] };
+      const map: Record<string, ClosingLineItem> = {};
+      for (const item of data.items ?? []) {
+        if (item && typeof item.matchId === "string") map[item.matchId] = item;
+      }
+      return map;
+    } catch {
+      return {};
+    } finally {
+      inFlightClosingLinesFetch = null;
     }
-    return map;
-  } catch {
-    return {};
-  }
+  })();
+  return inFlightClosingLinesFetch;
 }
 
 export function applyClosingLinesToLedgers(

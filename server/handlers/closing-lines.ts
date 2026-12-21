@@ -1,5 +1,5 @@
 import { requireSameOrigin, requireSession } from "../auth.ts";
-import { ensureClosingLinesTable, getSql } from "../db.ts";
+import { classifyDbError, ensureClosingLinesTable, getSql, runWithSchemaEnsure } from "../db.ts";
 import {
   applySecurityHeaders,
   checkRateLimit,
@@ -96,54 +96,72 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     try {
       const sql = getSql();
-      await ensureClosingLinesTable(sql);
-      let updated = 0;
+      const updated = await runWithSchemaEnsure(
+        () => ensureClosingLinesTable(sql),
+        async () => {
+          let count = 0;
 
-      if (preIds.length > 0) {
-        const upserted = (await sql`
-          INSERT INTO marborobets_closing_lines (match_id, payload, updated_at)
-          SELECT u.match_id, u.payload::jsonb, NOW()
-          FROM UNNEST(${preIds}::text[], ${prePayloads}::text[]) AS u(match_id, payload)
-          ON CONFLICT (match_id) DO UPDATE SET
-            payload = CASE
-              WHEN marborobets_closing_lines.payload->>'lockedAt' IS NULL
-              THEN jsonb_set(
-                jsonb_set(marborobets_closing_lines.payload, '{latestOdds}', EXCLUDED.payload->'latestOdds'),
-                '{updatedAt}', to_jsonb(${updatedAtIso}::text)
-              )
-              ELSE marborobets_closing_lines.payload
-            END,
-            updated_at = NOW()
-          RETURNING match_id
-        `) as Array<{ match_id: string }>;
-        updated += upserted.length;
-      }
+          if (preIds.length > 0) {
+            const upserted = (await sql`
+              INSERT INTO marborobets_closing_lines (match_id, payload, updated_at)
+              SELECT u.match_id, u.payload::jsonb, NOW()
+              FROM UNNEST(${preIds}::text[], ${prePayloads}::text[]) AS u(match_id, payload)
+              ON CONFLICT (match_id) DO UPDATE SET
+                payload = CASE
+                  WHEN marborobets_closing_lines.payload->>'lockedAt' IS NULL
+                  THEN jsonb_set(
+                    jsonb_set(marborobets_closing_lines.payload, '{latestOdds}', EXCLUDED.payload->'latestOdds'),
+                    '{updatedAt}', to_jsonb(${updatedAtIso}::text)
+                  )
+                  ELSE marborobets_closing_lines.payload
+                END,
+                updated_at = NOW()
+              RETURNING match_id
+            `) as Array<{ match_id: string }>;
+            count += upserted.length;
+          }
 
-      if (lockIds.length > 0) {
-        const locked = (await sql`
-          UPDATE marborobets_closing_lines
-          SET
-            payload = jsonb_set(
-              jsonb_set(
-                jsonb_set(payload, '{closingOdds}', payload->'latestOdds'),
-                '{lockedAt}', to_jsonb(${updatedAtIso}::text)
-              ),
-              '{updatedAt}', to_jsonb(${updatedAtIso}::text)
-            ),
-            updated_at = NOW()
-          WHERE match_id = ANY(${lockIds}::text[])
-            AND payload->>'lockedAt' IS NULL
-            AND payload->'closingOdds' IS NOT DISTINCT FROM 'null'::jsonb
-            AND jsonb_typeof(payload->'latestOdds') = 'object'
-          RETURNING match_id
-        `) as Array<{ match_id: string }>;
-        updated += locked.length;
-      }
+          if (lockIds.length > 0) {
+            const locked = (await sql`
+              UPDATE marborobets_closing_lines
+              SET
+                payload = jsonb_set(
+                  jsonb_set(
+                    jsonb_set(payload, '{closingOdds}', payload->'latestOdds'),
+                    '{lockedAt}', to_jsonb(${updatedAtIso}::text)
+                  ),
+                  '{updatedAt}', to_jsonb(${updatedAtIso}::text)
+                ),
+                updated_at = NOW()
+              WHERE match_id = ANY(${lockIds}::text[])
+                AND payload->>'lockedAt' IS NULL
+                AND payload->'closingOdds' IS NOT DISTINCT FROM 'null'::jsonb
+                AND jsonb_typeof(payload->'latestOdds') = 'object'
+              RETURNING match_id
+            `) as Array<{ match_id: string }>;
+            count += locked.length;
+          }
+
+          return count;
+        }
+      );
 
       return res.status(200).json({ updated });
     } catch (error) {
-      console.error("closing line write error", error);
-      return res.status(503).json({ error: "closing_lines_storage_unavailable" });
+      const diag = classifyDbError(error);
+      console.error(
+        JSON.stringify({
+          event: "closing_lines_storage_error",
+          method: req.method,
+          reason: diag.reason,
+          code: diag.code,
+        })
+      );
+      return res.status(503).json({
+        error: "closing_lines_storage_unavailable",
+        reason: diag.reason,
+        ...(diag.code ? { code: diag.code } : {}),
+      });
     }
   }
 
@@ -157,16 +175,31 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   try {
     const sql = getSql();
-    await ensureClosingLinesTable(sql);
-    const rows = (Number.isFinite(sinceMs)
-      ? await sql`SELECT payload FROM marborobets_closing_lines
-          WHERE updated_at > ${new Date(sinceMs).toISOString()}::timestamptz
-          ORDER BY updated_at DESC LIMIT ${limit}`
-      : await sql`SELECT payload FROM marborobets_closing_lines
-          ORDER BY updated_at DESC LIMIT ${limit}`) as Array<{ payload: Record<string, unknown> }>;
+    const rows = (await runWithSchemaEnsure(
+      () => ensureClosingLinesTable(sql),
+      () =>
+        Number.isFinite(sinceMs)
+          ? sql`SELECT payload FROM marborobets_closing_lines
+              WHERE updated_at > ${new Date(sinceMs).toISOString()}::timestamptz
+              ORDER BY updated_at DESC LIMIT ${limit}`
+          : sql`SELECT payload FROM marborobets_closing_lines
+              ORDER BY updated_at DESC LIMIT ${limit}`
+    )) as Array<{ payload: Record<string, unknown> }>;
     return res.status(200).json({ items: rows.map((row) => row.payload), updatedAt: new Date().toISOString() });
   } catch (error) {
-    console.error("closing line read error", error);
-    return res.status(503).json({ error: "closing_lines_storage_unavailable" });
+    const diag = classifyDbError(error);
+    console.error(
+      JSON.stringify({
+        event: "closing_lines_storage_error",
+        method: req.method,
+        reason: diag.reason,
+        code: diag.code,
+      })
+    );
+    return res.status(503).json({
+      error: "closing_lines_storage_unavailable",
+      reason: diag.reason,
+      ...(diag.code ? { code: diag.code } : {}),
+    });
   }
 }

@@ -1,5 +1,5 @@
 import { requireSameOrigin, requireSession } from "../auth.ts";
-import { ensureWorkspaceTable, getSql } from "../db.ts";
+import { classifyDbError, ensureWorkspaceTable, getSql, runWithSchemaEnsure } from "../db.ts";
 import { persistWorkspace } from "../workspace-persistence.ts";
 import { applyBankrollPlacement, BankrollPlacementError } from "../bankroll-placement.ts";
 import { applyBankrollSettlement, BankrollSettlementError } from "../bankroll-settlement.ts";
@@ -55,21 +55,24 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   try {
     const sql = getSql();
-    await ensureWorkspaceTable(sql);
     const repository = createWorkspaceRepository(sql);
 
     let committed:
       | ReturnType<typeof applyBankrollPlacement>
       | ReturnType<typeof applyBankrollSettlement>
       | undefined;
-    const result = await persistWorkspace(repository, body, (current: Record<string, unknown>) => {
-      const nextCommitted =
-        action === "place"
-          ? applyBankrollPlacement(current, body)
-          : applyBankrollSettlement(current, body);
-      committed = nextCommitted;
-      return nextCommitted.payload;
-    });
+    const result = await runWithSchemaEnsure(
+      () => ensureWorkspaceTable(sql),
+      () =>
+        persistWorkspace(repository, body, (current: Record<string, unknown>) => {
+          const nextCommitted =
+            action === "place"
+              ? applyBankrollPlacement(current, body)
+              : applyBankrollSettlement(current, body);
+          committed = nextCommitted;
+          return nextCommitted.payload;
+        })
+    );
     if (!result.ok || !committed) {
       res.setHeader("Retry-After", "1");
       return res.status(409).json({
@@ -98,9 +101,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (error instanceof BankrollPlacementError || error instanceof BankrollSettlementError) {
       return res.status(error.status).json({ error: error.code, message: error.message });
     }
-    console.error(`bankroll ${action} error`, error);
+    const diag = classifyDbError(error);
+    console.error(
+      JSON.stringify({
+        event: "bankroll_storage_error",
+        action,
+        reason: diag.reason,
+        code: diag.code,
+      })
+    );
     return res.status(503).json({
       error: "bankroll_storage_unavailable",
+      reason: diag.reason,
+      ...(diag.code ? { code: diag.code } : {}),
       message:
         action === "place"
           ? "Não foi possível confirmar a stake no servidor."

@@ -1,5 +1,5 @@
 import { requireSameOrigin, requireSession } from "../auth.ts";
-import { ensureWorkspaceTable, getSql, mergeById } from "../db.ts";
+import { classifyDbError, ensureWorkspaceTable, getSql, mergeById, runWithSchemaEnsure } from "../db.ts";
 import { persistWorkspace } from "../workspace-persistence.ts";
 import { preserveCommittedBankroll } from "../bankroll-placement.ts";
 import { createWorkspaceRepository } from "../workspace-repository.ts";
@@ -315,10 +315,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   try {
     const sql = getSql();
-    await ensureWorkspaceTable(sql);
 
     if (req.method === "GET") {
-      const rows = (await sql`SELECT payload FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`) as Array<{
+      const rows = (await runWithSchemaEnsure(
+        () => ensureWorkspaceTable(sql),
+        () => sql`SELECT payload FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`
+      )) as Array<{
         payload?: Dict;
       }>;
       const current = rows[0]?.payload && typeof rows[0].payload === "object" ? rows[0].payload : {};
@@ -335,7 +337,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (!body) return res.status(400).json({ error: "invalid_payload" });
 
     const repository = createWorkspaceRepository(sql);
-    const result = await persistWorkspace(repository, body, mergeWorkspace);
+    const result = await runWithSchemaEnsure(
+      () => ensureWorkspaceTable(sql),
+      () => persistWorkspace(repository, body, mergeWorkspace)
+    );
     if (result.ok) {
       const etag = computeEtag(result.payload);
       res.setHeader("ETag", etag);
@@ -348,7 +353,19 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       message: "O estado foi alterado em simultâneo. Volta a tentar.",
     });
   } catch (error) {
-    console.error("workspace persistence error", error);
-    return res.status(503).json({ error: "workspace_storage_unavailable" });
+    const diag = classifyDbError(error);
+    console.error(
+      JSON.stringify({
+        event: "workspace_storage_error",
+        method: req.method,
+        reason: diag.reason,
+        code: diag.code,
+      })
+    );
+    return res.status(503).json({
+      error: "workspace_storage_unavailable",
+      reason: diag.reason,
+      ...(diag.code ? { code: diag.code } : {}),
+    });
   }
 }
