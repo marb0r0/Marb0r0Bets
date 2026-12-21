@@ -46,3 +46,23 @@ As previsões de outras modalidades continuam exploratórias e bloqueadas para r
 A meia-vida e o prior foram escolhidos com jogos até junho de 2024, por isso só a última linha é um teste limpo. Não há vantagem comprovada: `MODEL_EVIDENCE.validated` (`src/lib/model-evidence.ts`) fica a falso, e os candidatos aparecem em observação com stake 0. Só deve passar a verdadeiro com o IC95% do ROI acima de zero em jogos que não serviram para afinar.
 
 O teste do motor anterior usou 500 dias de histórico por jogo e o do atual 730. Não são simulados os votos dos agentes, lesões, movimento de linha nem o limite diário de tips.
+
+## Backtest da Alta Precisão (dezembro de 2026)
+
+`npm run backtest:core -- Matches.csv --from=2024-07-01 --history-days=550` corre o motor com os agentes em jogos posteriores à afinação (15 ligas, duas picks por jogo).
+
+| Motor | Picks | Acerto previsto | Acerto real | Desvio médio por mercado | ROI onde há odds |
+|---|---|---|---|---|---|
+| Anterior | 17 441 | 87,5% | 86,9% | 1,56 pp | -4,1% (896 picks, odd média 1,08) |
+| Atual | 17 278 | 84,4% | 84,5% | 0,86 pp | -4,8% (3155 picks, odd média 1,14) |
+
+- **Correção por mercado** (`src/lib/market-calibration.ts`): ajustada com jogos até junho de 2024. Os mais inflacionados eram Under 2,5, BTTS, Over 2,5, Cantos Under 10,5 e Cartões por equipa.
+- **Odd justa mínima de 1,10:** abaixo disso a pick acerta quase sempre, mas não paga. Por isso o acerto médio desce.
+- **Mercados sem amostra** (menos de 250 jogos de treino) deixam de aparecer como Alta Precisão.
+- **Sem vantagem comprovada:** a taxa de acerto é fiável, o lucro não. A maioria dos mercados (handicap +1, golos por equipa, cantos, cartões, remates) não tem odds históricas para medir ROI.
+
+Dupla hipótese usa a odd que resulta de dividir a stake pelas duas odds 1X2. Não são simuladas lesões, meteorologia, movimento de linha nem a aprendizagem guardada no browser.
+
+### Recomendação 1X2 dos agentes
+
+O mesmo percurso, com a ação "Apostar" de `runMatchAgents` (separador Veredictos & +EV): 4012 apostas desde julho de 2024, acerto previsto 34,2%, real 28,8%, ROI -11,8% (IC95% [-16,6; -7,0]). Enquanto `MODEL_EVIDENCE.validated` for falso, os agentes e o juiz de mercados mostram estes casos como valor teórico em observação, com Kelly 0.

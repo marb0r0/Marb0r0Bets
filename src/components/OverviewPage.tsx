@@ -49,6 +49,7 @@ import type { PrecisionMetaConsensus } from "../lib/autonomous-agents";
 import { superviseForecast } from "../lib/supervisor";
 import { buildDailyBriefingAiContext } from "../lib/ai-copilot";
 import { buildHighAccuracyCorePicks } from "../lib/high-accuracy";
+import { HIT_RATE_NOTE } from "../lib/market-calibration";
 import { selectOverviewSpotlight } from "../lib/overview-spotlight";
 import {
   synthesizeLiveCouncil,
@@ -1323,6 +1324,7 @@ export default function OverviewPage({
             </div>
           ) : (
             <div className="stack-md">
+              <p className="muted-inline">{HIT_RATE_NOTE}</p>
               <div className="desk-core-bar">
                 <span className="muted-inline mono-num">
                   {highAccuracyScan.eliteCount} seleções Elite ≥80% · Média {highAccuracyScan.averageProbability !== null ? pct(highAccuracyScan.averageProbability) : "—"}
@@ -1423,7 +1425,7 @@ export default function OverviewPage({
                               "—"
                             )}
                           </td>
-                          <td className="mono-num num-col">≤ {pick.fairOdds.toFixed(2)}</td>
+                          <td className="mono-num num-col">≥ {pick.fairOdds.toFixed(2)}</td>
                           <td className="mono-num num-col">
                             {pick.modelAgreement !== null ? pct(pick.modelAgreement) : "—"}
                           </td>

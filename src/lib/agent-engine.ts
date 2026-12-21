@@ -1,3 +1,4 @@
+import { MODEL_EVIDENCE, UNVALIDATED_AGENT_NOTE } from "./model-evidence.ts";
 import {
   calculateLiveForecast,
   calculateMarketProbabilities,
@@ -1215,6 +1216,8 @@ export type RunMatchAgentsOptions = {
   liveDetail?: MatchDetail | null;
   familyWeights?: Record<string, number>;
   learningState?: AgentLearningState | null;
+  /** Se falso, nenhuma recomendação 1X2 passa a aposta e as frações Kelly ficam a 0. */
+  modelEdgeValidated?: boolean;
 };
 
 export function runMatchAgents(
@@ -1223,6 +1226,7 @@ export function runMatchAgents(
   calibration?: CalibrationSnapshot | null,
   options?: RunMatchAgentsOptions
 ): MatchAgentReport {
+  const modelEdgeValidated = options?.modelEdgeValidated ?? MODEL_EVIDENCE.validated;
   let resolvedLearning: AgentLearningState | null = options?.learningState ?? null;
   if (!resolvedLearning && typeof window !== "undefined") {
     try {
@@ -1406,7 +1410,7 @@ export function runMatchAgents(
     const minimumOddsForTwoPctEv = 1.02 / candidate.probability;
     const b = candidate.odds - 1;
     const fullKelly = (candidate.probability * candidate.odds - 1) / b;
-    const quarterKellyPct = Number(Math.max(0, Math.min(0.05, fullKelly * 0.25)).toFixed(4));
+    const quarterKellyPct = modelEdgeValidated ? Number(Math.max(0, Math.min(0.05, fullKelly * 0.25)).toFixed(4)) : 0;
     const mathematicallyQualified = candidate.edge >= 0.03 && candidate.ev >= 0.02;
     const outcome: ValueBetCandidate["outcome"] = candidate.key === "home" ? "1" : candidate.key === "draw" ? "X" : "2";
     const candidateCode = outcome;
@@ -1415,7 +1419,7 @@ export function runMatchAgents(
       return trimmed === candidateCode ||
         (trimmed.includes(`(${candidateCode})`) && trimmed.toLowerCase().includes(match.league.toLowerCase()));
     }));
-    const actionable = mathematicallyQualified && confidenceEvidence && !marketGapWarning &&
+    const actionable = modelEdgeValidated && mathematicallyQualified && confidenceEvidence && !marketGapWarning &&
       !candidateDegraded && blockingFlags.length === 0;
     const reasons = [
       `Edge de ${(candidate.edge * 100).toFixed(1)} p.p. face à probabilidade de mercado sem margem.`,
@@ -1424,6 +1428,7 @@ export function runMatchAgents(
       ...(marketGapWarning ? ["Divergência excessiva entre modelo e mercado: entrada bloqueada."] : []),
       ...(candidateDegraded ? ["Calibração do mercado degradada: entrada bloqueada."] : []),
       ...(blockingFlags.length ? ["Existem bloqueios de qualidade de dados."] : []),
+      ...(!modelEdgeValidated ? [UNVALIDATED_AGENT_NOTE] : []),
     ];
     return [{
       outcome,
@@ -2625,11 +2630,11 @@ export function runMatchAgents(
     const minimumOddsForTwoPctEv = 1.02 / candidate.probability;
     const b = candidate.odds - 1;
     const fullKelly = (candidate.probability * candidate.odds - 1) / b;
-    const quarterKellyPct = Number(Math.max(0, Math.min(0.05, fullKelly * 0.25)).toFixed(4));
+    const quarterKellyPct = modelEdgeValidated ? Number(Math.max(0, Math.min(0.05, fullKelly * 0.25)).toFixed(4)) : 0;
     const mathematicallyQualified = candidate.edge >= 0.03 && candidate.ev >= 0.02;
     const outcome: ValueBetCandidate["outcome"] = candidate.key === "home" ? "1" : candidate.key === "draw" ? "X" : "2";
     const candidateDegraded = isTargetCodeDegraded(outcome);
-    const actionable = mathematicallyQualified && confidenceEvidence && !marketGapWarning &&
+    const actionable = modelEdgeValidated && mathematicallyQualified && confidenceEvidence && !marketGapWarning &&
       !candidateDegraded && blockingFlags.length === 0;
     const reasons = [
       `Edge de ${(candidate.edge * 100).toFixed(1)} p.p. face à probabilidade de mercado sem margem.`,
@@ -2638,6 +2643,7 @@ export function runMatchAgents(
       ...(marketGapWarning ? ["Divergência excessiva entre modelo e mercado: entrada bloqueada."] : []),
       ...(candidateDegraded ? ["Calibração do mercado degradada: entrada bloqueada."] : []),
       ...(blockingFlags.length ? ["Existem bloqueios de qualidade de dados."] : []),
+      ...(!modelEdgeValidated ? [UNVALIDATED_AGENT_NOTE] : []),
     ];
     return [{
       outcome,
@@ -2790,7 +2796,7 @@ export function runMatchAgents(
       opProtectiveAdjustments.push(`Stake ×0,72 por ${precisionMeta.trapVetoes} vetos anti-armadilha`);
     }
   }
-  const opBestKelly = opTargetMarketDegraded
+  const opBestKelly = opTargetMarketDegraded || !modelEdgeValidated
     ? 0
     : Number(Math.max(0, Math.min(0.05, adjustedOpKelly)).toFixed(4));
 
@@ -2975,8 +2981,10 @@ export function runMatchAgents(
           : match.consensus.away
       : null;
     recommendation = {
-      action: "apostar",
-      headline: meetsThreshold75 && topOutcomeConsensus === code
+      action: modelEdgeValidated ? "apostar" : "observar",
+      headline: !modelEdgeValidated
+        ? `Valor teórico por validar: ${opBest.label} (${code})`
+        : meetsThreshold75 && topOutcomeConsensus === code
         ? `Apostar em: ${opBest.label} (${code}) · Consenso ${consensusPct.toFixed(0)}%`
         : `Apostar em: ${opBest.label} (${code})`,
       targetOutcome: code,
@@ -2993,9 +3001,9 @@ export function runMatchAgents(
         precisionMeta.summary,
         `Valor matemático (+EV): odd ${opBest.odds.toFixed(2)} oferece EV +${(opBest.ev! * 100).toFixed(1)}% (modelo ${pct(opBest.probability)} vs mercado justo ${pct(operationalFair[opBest.key])}, margem +${(opBest.edge * 100).toFixed(1)} p.p.).`,
         ...contextReasons,
-        `Gestão de banca: fração ¼-Kelly de ${(opBestKelly * 100).toFixed(1)}% · Fiabilidade dos agentes ${reliabilityTotal}/100 (${reliabilityBreakdown.grade}).`,
+        `${modelEdgeValidated ? `Gestão de banca: fração ¼-Kelly de ${(opBestKelly * 100).toFixed(1)}% · ` : ""}Fiabilidade dos agentes ${reliabilityTotal}/100 (${reliabilityBreakdown.grade}).`,
       ],
-      caution: opCaution,
+      caution: modelEdgeValidated ? opCaution : [UNVALIDATED_AGENT_NOTE, opCaution].filter(Boolean).join(" "),
     };
   } else if (meetsThreshold75 && topOutcomeConsensus && topSelectionConsensus && !marketGapWarning) {
     const key = topOutcomeConsensus === "1" ? "home" : topOutcomeConsensus === "X" ? "draw" : "away";
@@ -3388,7 +3396,7 @@ export function runMatchAgents(
       );
       if (degraded) return;
       const kellyPct =
-        !marketGapWarning && cfg.bookOdds && expectedValue !== null && expectedValue >= 0.02 && (edge ?? 0) >= 0.025
+        modelEdgeValidated && !marketGapWarning && cfg.bookOdds && expectedValue !== null && expectedValue >= 0.02 && (edge ?? 0) >= 0.025
           ? Number((quarterKelly(prob, cfg.bookOdds) * 100).toFixed(1))
           : 0;
 

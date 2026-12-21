@@ -56,6 +56,7 @@ import {
   buildHighAccuracyCorePicks,
   enhanceDecisionCandidates,
 } from "../lib/high-accuracy";
+import { HIT_RATE_NOTE } from "../lib/market-calibration";
 import { evaluatePortfolioRisk } from "../lib/portfolio-risk";
 import { runScannerClosingTick } from "../lib/scanner-side-effects";
 import type { ClosingLineItem } from "../lib/server-sync";
@@ -1051,6 +1052,11 @@ export default function DecisionScanner({
             </span>
           </div>
 
+          <div className="notice-box" role="note">
+            <ShieldCheck size={16} />
+            <span>{HIT_RATE_NOTE}</span>
+          </div>
+
           {!visibleCorePicks.length ? (
             <div className="empty-box">
               {highAccuracyScan.picks.length > 0
@@ -1126,7 +1132,7 @@ export default function DecisionScanner({
                           <strong className="text-positive">{percent(pick.probability)}</strong>
                         </td>
                         <td className="mono-num num-col">
-                          ≤ {pick.fairOdds.toFixed(2)}
+                          ≥ {pick.fairOdds.toFixed(2)}
                           {realOdd !== null && (
                             <small className={pick.bookEdge !== null && pick.bookEdge >= 0 ? "text-positive" : undefined}>
                               Book @{realOdd.toFixed(2)}
