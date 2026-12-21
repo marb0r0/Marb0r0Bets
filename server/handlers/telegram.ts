@@ -20,12 +20,23 @@ import { shinFairProbabilities } from "../../src/lib/evolution-agents.ts";
 import { fetchSoccerSummaryRaw } from "../../src/lib/espn-cache.ts";
 import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
-import { evaluateQuant50Suite } from "../../src/lib/quant-innovations.ts";
+import { evaluateQuant50Suite, type QuantFamily } from "../../src/lib/quant-innovations.ts";
+import { evaluateFootballEvolutionModel } from "../../src/lib/football-evolution.ts";
+import {
+  appendAuditRecord,
+  createPredictionAuditRecord,
+  settleAuditArchiveByPickId,
+  summarizePredictionAuditArchive,
+  type PredictionAuditRecord,
+} from "../../src/lib/prediction-audit.ts";
 import {
   ALL_AGENT_FAMILIES,
   createEmptyProAgentsState,
+  extractFamilyProbabilitiesFromQuant50,
   normalizeProAgentsState,
+  recordAgentErrorPostMortem,
   selectHighAccuracyLine,
+  shouldAbstainFromPick,
   updateProAgentsHedge,
   type ProAgentsMetaState,
 } from "../../src/lib/pro-agents.ts";
@@ -104,6 +115,7 @@ type TelegramStore = {
     }
   >;
   trackedPicks: TelegramTrackedPick[];
+  predictionAudit: PredictionAuditRecord[];
   learning: TelegramLearningState;
   proAgents: ProAgentsMetaState;
   lastDailySlateDate: string | null;
@@ -238,6 +250,7 @@ function createEmptyStore(): TelegramStore {
     sentKeys: {},
     liveSnapshots: {},
     trackedPicks: [],
+    predictionAudit: [],
     learning: createEmptyLearningState(),
     proAgents: createEmptyProAgentsState(),
     lastDailySlateDate: null,
@@ -279,6 +292,7 @@ function normalizeStore(raw: Partial<TelegramStore> | null | undefined): Telegra
     sentKeys: raw?.sentKeys && typeof raw.sentKeys === "object" ? raw.sentKeys : {},
     liveSnapshots: raw?.liveSnapshots && typeof raw.liveSnapshots === "object" ? raw.liveSnapshots : {},
     trackedPicks: Array.isArray(raw?.trackedPicks) ? raw.trackedPicks.slice(-250) : [],
+    predictionAudit: Array.isArray(raw?.predictionAudit) ? raw.predictionAudit.slice(-600) : [],
     learning: normalizeLearningState(raw?.learning),
     proAgents: normalizeProAgentsState(raw?.proAgents),
     lastDailySlateDate: typeof raw?.lastDailySlateDate === "string" ? raw.lastDailySlateDate : null,
@@ -1038,9 +1052,42 @@ async function settleTrackedPicks(
       pick.outcome = outcome;
       pick.settledAt = new Date().toISOString();
       recordLearningOutcome(store.learning, pick, outcome, pick.settledAt);
-      if ((outcome === "GREEN" || outcome === "RED") && typeof pick.probability === "number" && Number.isFinite(pick.probability)) {
-        updateProAgentsHedge(store.proAgents, outcome, pick.probability, undefined, pick.settledAt);
+      const savedProb =
+        typeof pick.probability === "number" && Number.isFinite(pick.probability)
+          ? pick.probability
+          : pick.odds > 1.01
+            ? Math.max(0.05, Math.min(0.95, 1 / pick.odds))
+            : null;
+      const savedFamilyProbs = pick.agentSnapshot as Partial<Record<QuantFamily, number>> | undefined;
+      let rootCause: string | null = null;
+      if ((outcome === "GREEN" || outcome === "RED") && savedProb !== null) {
+        updateProAgentsHedge(store.proAgents, outcome, savedProb, savedFamilyProbs, pick.settledAt);
+        const pm = recordAgentErrorPostMortem(store.proAgents, {
+          outcome,
+          match: `${pick.home} vs ${pick.away}`,
+          league: pick.league,
+          market: pick.market,
+          phase: pick.placedPhase,
+          odds: pick.odds,
+          ensembleProb: savedProb,
+          fairOddsProb: pick.fairOddsProb ?? (pick.odds > 1.01 ? 1 / pick.odds : null),
+          familyProbs: savedFamilyProbs,
+          homeScore: hs,
+          awayScore: as,
+          driftScore: store.studyState.driftScore,
+          nowIso: pick.settledAt,
+        });
+        rootCause = pm.rootCause;
       }
+      store.predictionAudit = Array.isArray(store.predictionAudit) ? store.predictionAudit : [];
+      settleAuditArchiveByPickId(store.predictionAudit, pick.id, {
+        outcome,
+        settledAt: pick.settledAt,
+        homeScore: hs,
+        awayScore: as,
+        minute,
+        errorRootCause: rootCause,
+      });
       settledChatIds.add(pick.chatId);
       settled += 1;
     } else {
@@ -1103,7 +1150,29 @@ function buildPreLiveReadings(
     outcomes.sort((a, b) => b.fair - a.fair);
     const best = outcomes[0];
     const leagueProfile = options.study?.leagueProfiles?.[m.leagueId];
-    const modelProbForBest = consensus ? consensus[best.key === "1" ? "home" : best.key === "X" ? "draw" : "away"] : best.model;
+    const learnedTemp = options.study?.quantLab?.recommendedTemperature ?? 1;
+    const isCup = /taca|taça|copa|cup|coppa|fa\b/i.test(`${m.leagueId} ${m.league}`);
+    const evo = evaluateFootballEvolutionModel({
+      baseLambdaHome: Math.max(0.35, m.homeXg || 1.25),
+      baseLambdaAway: Math.max(0.3, m.awayXg || 1.05),
+      leagueAvgGoals: leagueProfile?.avgGoals ?? options.study?.globalAvgGoals ?? null,
+      isCupKnockout: isCup,
+      temperature: learnedTemp,
+    });
+    const evoTriple = {
+      home: evo.probabilities.home,
+      draw: evo.probabilities.draw,
+      away: evo.probabilities.away,
+    };
+    const blendedTriple = {
+      home: m.modelRaw.home * 0.55 + evoTriple.home * 0.45,
+      draw: m.modelRaw.draw * 0.55 + evoTriple.draw * 0.45,
+      away: m.modelRaw.away * 0.55 + evoTriple.away * 0.45,
+    };
+    const modelProbForBest = consensus
+      ? consensus[best.key === "1" ? "home" : best.key === "X" ? "draw" : "away"] * 0.65 +
+        evoTriple[best.key === "1" ? "home" : best.key === "X" ? "draw" : "away"] * 0.35
+      : blendedTriple[best.key === "1" ? "home" : best.key === "X" ? "draw" : "away"];
     const q50 = evaluateQuant50Suite({
       phase: "pre",
       league: m.league,
@@ -1112,18 +1181,18 @@ function buildPreLiveReadings(
       fairOddsProb: best.fair,
       odds1x2: m.odds,
       modelProb: modelProbForBest,
-      modelTriple: m.modelRaw,
+      modelTriple: blendedTriple,
       marketTriple: { home: fairH, draw: fairD, away: fairA },
       historicalMatches: m.historicalMatches,
       historicalHomeMatches: m.historicalHomeMatches,
       historicalAwayMatches: m.historicalAwayMatches,
-      homeXg: m.homeXg,
-      awayXg: m.awayXg,
+      homeXg: evo.lambdaHome,
+      awayXg: evo.lambdaAway,
       leagueAvgGoals: leagueProfile?.avgGoals ?? options.study?.globalAvgGoals ?? null,
       leagueDrawRate: leagueProfile?.drawRate ?? options.study?.globalDrawRate ?? null,
       leagueHomeAdvGoals: leagueProfile?.homeAdvGoals ?? null,
-      over25Prob: m.model.over25,
-      bttsProb: m.model.btts,
+      over25Prob: evo.probabilities.over25,
+      bttsProb: evo.probabilities.btts,
       kickoffIso: m.kickoff,
       calibrationBias: options.learning ? getCalibratedProbabilityBias(options.learning, m.league, best.key, "pre") : null,
       rollingBrier: options.study?.rollingBrier ?? null,
@@ -1132,12 +1201,13 @@ function buildPreLiveReadings(
       multipleTestsCount: Math.max(1, totalPre),
       leakageChecked: true,
     });
+    const familyProbs = extractFamilyProbabilitiesFromQuant50(q50.adjustedProb, q50);
     // High-accuracy escalation (>=65% target): escalates borderline 1X2 picks to 1X/X2 or DNB
     const haLine = selectHighAccuracyLine({
       home: m.home,
       away: m.away,
       bestKey: best.key,
-      modelTriple: m.modelRaw,
+      modelTriple: blendedTriple,
       odds1x2: m.odds,
       targetProb: 0.65,
     });
@@ -1157,15 +1227,17 @@ function buildPreLiveReadings(
       odd: best.odd,
       fairProbPct: best.fair * 100,
       modelProbPct: q50.adjustedProb * 100,
-      xgHome: m.homeXg,
-      xgAway: m.awayXg,
-      over25Pct: m.model.over25 * 100,
-      bttsPct: m.model.btts * 100,
+      xgHome: evo.lambdaHome,
+      xgAway: evo.lambdaAway,
+      over25Pct: evo.probabilities.over25 * 100,
+      bttsPct: evo.probabilities.btts * 100,
       book: m.book,
       historicalMatches: m.historicalMatches,
       innovationScore: q50.innovationScore,
       innovationGrade: q50.grade,
       innovationNote: q50.topBullish[0] ?? q50.topCautions[0] ?? null,
+      agentSnapshot: familyProbs,
+      uncertaintyBoost: evo.uncertaintyBoost,
       kickoffTs: Number.isFinite(kickoffTs) ? kickoffTs : Number.MAX_SAFE_INTEGER,
     });
   }
@@ -2318,8 +2390,33 @@ export async function runScheduledPreMatchDigest(options?: {
           rSent += 1;
           store.sentKeys[computeAlertDedupeKey("pre", card.reading.matchId, "radar")] = tsNow;
           if (card.match) {
+            const pickId = `radar:${card.reading.matchId}:${sub.chatId}`;
+            const marketCode = inferMarketCodeFromReading(card.reading.pickLabel, card.match.home, card.match.away);
+            const emittedAt = new Date(tsNow).toISOString();
+            const auditRec = createPredictionAuditRecord({
+              pickId,
+              matchId: card.reading.matchId,
+              leagueId: card.match.leagueId,
+              league: card.reading.league,
+              home: card.match.home,
+              away: card.match.away,
+              phase: "pre",
+              market: marketCode,
+              selection: card.reading.pickLabel,
+              odds: card.reading.odd,
+              fairOddsProb: card.reading.fairProbPct / 100,
+              modelProb: card.reading.modelProbPct / 100,
+              calibratedProb: card.reading.modelProbPct / 100,
+              historicalMatches: card.match.historicalMatches,
+              innovationScore: card.reading.innovationScore ?? null,
+              emittedAt,
+              kickoff: card.match.kickoff,
+              odds1x2: card.match.odds,
+              agentSnapshot: card.reading.agentSnapshot as Partial<Record<QuantFamily, number>> | undefined,
+            });
+            store.predictionAudit = appendAuditRecord(store.predictionAudit, auditRec);
             pushTrackedPickUnique(store, {
-              id: `radar:${card.reading.matchId}:${sub.chatId}`,
+              id: pickId,
               chatId: sub.chatId,
               messageId: resp.messageId ?? null,
               matchId: card.reading.matchId,
@@ -2327,12 +2424,16 @@ export async function runScheduledPreMatchDigest(options?: {
               league: card.reading.league,
               home: card.match.home,
               away: card.match.away,
-              market: inferMarketCodeFromReading(card.reading.pickLabel, card.match.home, card.match.away),
+              market: marketCode,
               selection: card.reading.pickLabel,
               odds: card.reading.odd,
               probability: Number((card.reading.modelProbPct / 100).toFixed(4)),
+              fairOddsProb: Number((card.reading.fairProbPct / 100).toFixed(4)),
+              agentSnapshot: card.reading.agentSnapshot,
+              auditId: auditRec.auditId,
+              innovationScore: card.reading.innovationScore ?? null,
               stakeUnits: null,
-              placedAt: new Date(tsNow).toISOString(),
+              placedAt: emittedAt,
               placedPhase: "pre",
               placedMinute: null,
               placedScore: null,
@@ -2444,6 +2545,44 @@ export async function runScheduledPreMatchDigest(options?: {
       if (hasActiveTrackedPickForMatch(store.trackedPicks, p.matchId, sub.chatId, "pre")) continue;
       if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
       const match = matchById.get(p.matchId);
+      const readingMatch = targetReadingsAll.find((rd) => rd.matchId === p.matchId);
+      const abstention = shouldAbstainFromPick(store.proAgents, {
+        modelProb: p.probability,
+        fairOddsProb: p.odds > 1.01 ? 1 / p.odds : null,
+        familyProbs: readingMatch?.agentSnapshot as Partial<Record<QuantFamily, number>> | undefined,
+        driftScore: store.studyState.driftScore,
+        historicalMatches: p.historicalMatches,
+        uncertaintyBoost: readingMatch?.uncertaintyBoost ?? 0,
+        edge: p.edge,
+      });
+      if (abstention.abstain) {
+        if (match) {
+          const absRec = createPredictionAuditRecord({
+            pickId: `abstain:pre:${p.matchId}:${p.market}:${sub.chatId}`,
+            matchId: p.matchId,
+            leagueId: match.leagueId,
+            league: p.league,
+            home: match.home,
+            away: match.away,
+            phase: "pre",
+            market: p.market,
+            selection: `${p.selection} (${p.market})`,
+            odds: p.odds,
+            fairOddsProb: p.odds > 1.01 ? 1 / p.odds : null,
+            modelProb: p.probability,
+            edge: p.edge,
+            ev: p.expectedValue,
+            historicalMatches: p.historicalMatches,
+            kickoff: match.kickoff,
+            odds1x2: match.odds,
+            agentSnapshot: readingMatch?.agentSnapshot as Partial<Record<QuantFamily, number>> | undefined,
+            abstained: true,
+            abstainReason: abstention.reasons.join("; ") || "Risco agregado elevado",
+          });
+          store.predictionAudit = appendAuditRecord(store.predictionAudit, absRec);
+        }
+        continue;
+      }
       let ctx = contextCache.get(p.matchId);
       if (!ctx && match) {
         ctx = await fetchTelegramRichContext(match);
@@ -2465,8 +2604,36 @@ export async function runScheduledPreMatchDigest(options?: {
         newlySentKeys.add(computeAlertDedupeKey("pre", p.matchId || p.pickId, p.market));
         store.sentKeys[computeAlertDedupeKey("pre", p.matchId, "radar")] = nowTs;
         if (match) {
+          const pickId = `pre:${p.matchId}:${p.market}:${sub.chatId}`;
+          const emittedAt = new Date(nowTs).toISOString();
+          const fairProb = p.odds > 1.01 ? 1 / p.odds : null;
+          const snap = (readingMatch?.agentSnapshot as Partial<Record<QuantFamily, number>> | undefined) ?? undefined;
+          const auditRec = createPredictionAuditRecord({
+            pickId,
+            matchId: p.matchId,
+            leagueId: match.leagueId,
+            league: p.league,
+            home: match.home,
+            away: match.away,
+            phase: "pre",
+            market: p.market,
+            selection: `${p.selection} (${p.market})`,
+            odds: p.odds,
+            fairOddsProb: fairProb,
+            modelProb: p.probability,
+            calibratedProb: p.probability,
+            edge: p.edge,
+            ev: p.expectedValue,
+            historicalMatches: p.historicalMatches,
+            innovationScore: readingMatch?.innovationScore ?? null,
+            emittedAt,
+            kickoff: match.kickoff,
+            odds1x2: match.odds,
+            agentSnapshot: snap,
+          });
+          store.predictionAudit = appendAuditRecord(store.predictionAudit, auditRec);
           pushTrackedPickUnique(store, {
-            id: `pre:${p.matchId}:${p.market}:${sub.chatId}`,
+            id: pickId,
             chatId: sub.chatId,
             messageId: r.messageId ?? null,
             matchId: p.matchId,
@@ -2478,8 +2645,12 @@ export async function runScheduledPreMatchDigest(options?: {
             selection: `${p.selection} (${p.market})`,
             odds: p.odds,
             probability: Number(p.probability.toFixed(4)),
+            fairOddsProb: fairProb ? Number(fairProb.toFixed(4)) : null,
+            agentSnapshot: snap,
+            auditId: auditRec.auditId,
+            innovationScore: readingMatch?.innovationScore ?? null,
             stakeUnits: computeQuarterKellyForTracking(p.probability, p.odds),
-            placedAt: new Date(nowTs).toISOString(),
+            placedAt: emittedAt,
             placedPhase: "pre",
             placedMinute: null,
             placedScore: null,
@@ -2583,7 +2754,49 @@ async function handleStatus(req: ApiRequest, res: ApiResponse) {
       rollingBrier: store.studyState.rollingBrier,
       rollingLogLoss: store.studyState.rollingLogLoss,
       lastBackfillAdded: store.studyState.lastBackfillAdded,
+      quantLab: store.studyState.quantLab
+        ? {
+            winnerModel: store.studyState.quantLab.winnerModel,
+            recommendedTemperature: store.studyState.quantLab.recommendedTemperature,
+            walkForwardEvaluated: store.studyState.quantLab.walkForwardEvaluated,
+          }
+        : null,
     },
+    audit: (() => {
+      const summary = summarizePredictionAuditArchive(store.predictionAudit ?? []);
+      return {
+        integrityScore: summary.integrityScore,
+        totalRecords: summary.totalRecords,
+        settledRecords: summary.settledRecords,
+        abstainedRecords: summary.abstainedRecords,
+        withAgentSnapshotPct: summary.withAgentSnapshotPct,
+        totalErrorsAnalyzed: store.proAgents.totalErrorsAnalyzed ?? 0,
+        abstentionThreshold: store.proAgents.abstentionThreshold ?? 0,
+      };
+    })(),
+  });
+}
+
+async function handleAudit(req: ApiRequest, res: ApiResponse) {
+  if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
+  const store = await hydrateStoreAsync();
+  const summary = summarizePredictionAuditArchive(store.predictionAudit ?? []);
+  res.setHeader("Cache-Control", "no-store");
+  return res.status(200).json({
+    ok: true,
+    persistenceMode: getPersistenceMode(),
+    integrity: summary,
+    quantLab: store.studyState.quantLab ?? null,
+    errorLearning: {
+      totalErrorsAnalyzed: store.proAgents.totalErrorsAnalyzed ?? 0,
+      abstentionThreshold: store.proAgents.abstentionThreshold ?? 0,
+      families: ALL_AGENT_FAMILIES.map((fam) => ({
+        family: fam,
+        ...store.proAgents.families[fam],
+      })),
+      latestLessons: (store.proAgents.errorLessons ?? []).slice(-15).reverse(),
+    },
+    recentRecords: (store.predictionAudit ?? []).slice(-20).reverse(),
   });
 }
 
@@ -2731,8 +2944,30 @@ export async function runScheduledLiveScan() {
           liveCardsSent++;
           eventSent++;
           if (nextCall.market) {
+            const pickId = `livecall:${match.id}:${params.trigger}:${score}:${minute}:${sub.chatId}`;
+            const liveOdd = liveOdds ? (nextCall.market === "1" ? liveOdds.home : nextCall.market === "2" ? liveOdds.away : 1.0) : 1.0;
+            const emittedAt = new Date(now).toISOString();
+            const liveProb = nextCall.probability ?? 0.55;
+            const liveAudit = createPredictionAuditRecord({
+              pickId,
+              matchId: match.id,
+              leagueId: match.leagueId,
+              league: match.league,
+              home: match.home,
+              away: match.away,
+              phase: "in",
+              market: nextCall.market,
+              selection: `${match.home} vs ${match.away} · ${nextCall.label}`,
+              odds: liveOdd,
+              modelProb: liveProb,
+              historicalMatches: match.historicalMatches,
+              emittedAt,
+              kickoff: match.kickoff,
+              agentSnapshot: { ao_vivo: liveProb, mercado: liveOdd > 1.01 ? 1 / liveOdd : liveProb, forca_xg: match.model.over25 },
+            });
+            store.predictionAudit = appendAuditRecord(store.predictionAudit, liveAudit);
             pushTrackedPickUnique(store, {
-              id: `livecall:${match.id}:${params.trigger}:${score}:${minute}:${sub.chatId}`,
+              id: pickId,
               chatId: sub.chatId,
               messageId: r.messageId ?? null,
               matchId: match.id,
@@ -2742,10 +2977,12 @@ export async function runScheduledLiveScan() {
               away: match.away,
               market: nextCall.market,
               selection: `${match.home} vs ${match.away} · ${nextCall.label}`,
-              odds: liveOdds ? (nextCall.market === "1" ? liveOdds.home : nextCall.market === "2" ? liveOdds.away : 1.0) : 1.0,
+              odds: liveOdd,
               probability: nextCall.probability ?? null,
+              agentSnapshot: liveAudit.agentSnapshot,
+              auditId: liveAudit.auditId,
               stakeUnits: null,
-              placedAt: new Date(now).toISOString(),
+              placedAt: emittedAt,
               placedPhase: "in",
               placedMinute: minute || null,
               placedScore: score,
@@ -2884,8 +3121,38 @@ export async function runScheduledLiveScan() {
             sent++;
             liveCardsSent++;
             liveAlertSent++;
+            const pickId = `live:${match.id}:${side}:${sub.chatId}`;
+            const emittedAt = new Date(now).toISOString();
+            const liveSnap: Partial<Record<QuantFamily, number>> = {
+              ao_vivo: Number(modelProb.toFixed(4)),
+              mercado: Number(shinLive[side].toFixed(4)),
+              forca_xg: Number(match.modelRaw[side].toFixed(4)),
+            };
+            const liveAudit = createPredictionAuditRecord({
+              pickId,
+              matchId: match.id,
+              leagueId: match.leagueId,
+              league: match.league,
+              home: match.home,
+              away: match.away,
+              phase: "in",
+              market: sideMarket,
+              selection: sideLabels[side],
+              odds: newOdd,
+              fairOddsProb: shinLive[side],
+              modelProb,
+              calibratedProb: modelProb,
+              edge: shinLiveEdge,
+              ev: evaluation.newEv,
+              historicalMatches: match.historicalMatches,
+              emittedAt,
+              kickoff: match.kickoff,
+              odds1x2: liveOdds,
+              agentSnapshot: liveSnap,
+            });
+            store.predictionAudit = appendAuditRecord(store.predictionAudit, liveAudit);
             pushTrackedPickUnique(store, {
-              id: `live:${match.id}:${side}:${sub.chatId}`,
+              id: pickId,
               chatId: sub.chatId,
               messageId: r.messageId ?? null,
               matchId: match.id,
@@ -2897,8 +3164,11 @@ export async function runScheduledLiveScan() {
               selection: sideLabels[side],
               odds: newOdd,
               probability: Number(modelProb.toFixed(4)),
+              fairOddsProb: Number(shinLive[side].toFixed(4)),
+              agentSnapshot: liveSnap,
+              auditId: liveAudit.auditId,
               stakeUnits: computeQuarterKellyForTracking(modelProb, newOdd),
-              placedAt: new Date(now).toISOString(),
+              placedAt: emittedAt,
               placedPhase: "in",
               placedMinute: minute || null,
               placedScore: score,
@@ -3244,6 +3514,8 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       proAgents: store.proAgents,
       leagueProfiles: store.studyState.leagueProfiles,
     });
+    const integrity = summarizePredictionAuditArchive(store.predictionAudit ?? []);
+    const ql = store.studyState.quantLab;
     reply = formatAudit1024Report({
       totalChecks: audit.totalChecks,
       passCount: audit.passCount,
@@ -3258,7 +3530,33 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
         family: fam,
         weight: store.proAgents.families[fam]?.weight ?? 0.14,
         emaBrier: store.proAgents.families[fam]?.emaBrier ?? 0.23,
+        errorStreak: store.proAgents.families[fam]?.errorStreak ?? 0,
       })).sort((a, b) => b.weight - a.weight),
+      auditIntegrity: {
+        integrityScore: integrity.integrityScore,
+        totalRecords: integrity.totalRecords,
+        settledRecords: integrity.settledRecords,
+        abstainedRecords: integrity.abstainedRecords,
+        withAgentSnapshotPct: integrity.withAgentSnapshotPct,
+        tamperedRecords: integrity.tamperedRecords,
+      },
+      quantLabSummary: ql
+        ? {
+            winnerModel: ql.winnerModel,
+            temperature: ql.recommendedTemperature,
+            walkForwardEvaluated: ql.walkForwardEvaluated,
+            logLoss: ql.models[0]?.logLoss ?? null,
+          }
+        : undefined,
+      errorLearningSummary: {
+        totalErrorsAnalyzed: store.proAgents.totalErrorsAnalyzed ?? 0,
+        abstentionThreshold: store.proAgents.abstentionThreshold ?? 0,
+        latestLessons: (store.proAgents.errorLessons ?? []).slice(-3).map((l) => ({
+          match: l.match,
+          rootCause: l.rootCause,
+          worstFamilies: l.worstFamilies,
+        })),
+      },
       appUrl,
     });
   } else if (parsed.command === "estudo") {
@@ -3336,6 +3634,7 @@ async function handleSetupWebhook(req: ApiRequest, res: ApiResponse) {
 export default async function telegramHandler(req: ApiRequest, res: ApiResponse) {
   const action = readQueryString(req, "action") || "status";
   if (action === "status") return handleStatus(req, res);
+  if (action === "audit") return handleAudit(req, res);
   if (action === "dispatch") return handleDispatch(req, res);
   if (action === "study") return handleStudy(req, res);
   if (action === "live-scan") return handleLiveScan(req, res);

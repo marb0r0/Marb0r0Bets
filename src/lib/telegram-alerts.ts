@@ -147,6 +147,8 @@ export type TelegramPreLiveReading = {
   innovationScore?: number;
   innovationGrade?: "A+" | "A" | "B" | "C" | "BLOQUEADO";
   innovationNote?: string | null;
+  agentSnapshot?: Partial<Record<string, number>>;
+  uncertaintyBoost?: number;
   context?: TelegramRichContext;
 };
 
@@ -1049,6 +1051,12 @@ export type TelegramTrackedPick = {
   settledAt: string | null;
   outcome: TelegramPickOutcome | null;
   innovationScore?: number | null;
+  /** Snapshot real das probabilidades por família de agente no momento do envio. */
+  agentSnapshot?: Partial<Record<string, number>>;
+  /** Probabilidade justa de mercado (Shin) no momento do envio. */
+  fairOddsProb?: number | null;
+  /** ID do registo imutável SHA-256 em `predictionAudit`. */
+  auditId?: string | null;
 };
 
 /**
@@ -1852,7 +1860,26 @@ export function formatAudit1024Report(params: {
   topRemovals: string[];
   topAdditions: string[];
   topTunes: string[];
-  agentWeights?: Array<{ family: string; weight: number; emaBrier: number }>;
+  agentWeights?: Array<{ family: string; weight: number; emaBrier: number; errorStreak?: number }>;
+  auditIntegrity?: {
+    integrityScore: number;
+    totalRecords: number;
+    settledRecords: number;
+    abstainedRecords: number;
+    withAgentSnapshotPct: number;
+    tamperedRecords: number;
+  };
+  quantLabSummary?: {
+    winnerModel: string | null;
+    temperature: number;
+    walkForwardEvaluated: number;
+    logLoss?: number | null;
+  };
+  errorLearningSummary?: {
+    totalErrorsAnalyzed: number;
+    abstentionThreshold: number;
+    latestLessons: Array<{ match: string; rootCause: string; worstFamilies: string[] }>;
+  };
   appUrl?: string | null;
 }): string {
   const e = escapeTelegramMarkdownV2;
@@ -1863,10 +1890,36 @@ export function formatAudit1024Report(params: {
     `✅ ${e(`PASS: ${params.passCount}`)} · ⚙️ ${e(`AJUSTAR: ${params.tuneCount}`)} · ➕ ${e(`ADD: ${params.addCount}`)} · ⛔ ${e(`RETIRAR: ${params.removeCount}`)}`,
   ];
 
+  if (params.auditIntegrity) {
+    const ai = params.auditIntegrity;
+    lines.push(
+      `🔐 Integridade SHA\\-256: *${e(`${ai.integrityScore}/100`)}* · ${e(`${ai.totalRecords} reg. (${ai.settledRecords} liq. · ${ai.abstainedRecords} abst.)`)}`
+    );
+  }
+  const ql = params.quantLabSummary;
+  if (ql?.winnerModel) {
+    lines.push(
+      `📐 Lab Quant: *${e(ql.winnerModel)}* · T *${e(ql.temperature.toFixed(2))}* · ${e(`${ql.walkForwardEvaluated}j WF`)}` +
+        (typeof ql.logLoss === "number" ? ` · LL ${e(ql.logLoss.toFixed(3))}` : "")
+    );
+  }
+
   if (params.agentWeights?.length) {
     lines.push("", `🤖 *${e("Pesos vivos dos 7 agentes (Hedge):")}*`);
     for (const a of params.agentWeights) {
-      lines.push(`   ${e(a.family)}: *${e(`${Math.round(a.weight * 100)}%`)}* \\(Brier ${e(a.emaBrier.toFixed(3))}\\)`);
+      const errTag = (a.errorStreak ?? 0) >= 2 ? ` · ⚠️${a.errorStreak}R` : "";
+      lines.push(`   ${e(a.family)}: *${e(`${Math.round(a.weight * 100)}%`)}* \\(Brier ${e(a.emaBrier.toFixed(3))}${e(errTag)}\\)`);
+    }
+  }
+
+  if (params.errorLearningSummary) {
+    const el = params.errorLearningSummary;
+    lines.push(
+      "",
+      `🧠 *${e(`Aprendizagem por erro: ${el.totalErrorsAnalyzed} pós-mortes`)}* · Abstinência: *${e(`${Math.round(el.abstentionThreshold * 100)}%`)}*`
+    );
+    for (const l of el.latestLessons.slice(-2).reverse()) {
+      lines.push(`   • ${e(`${l.match}: ${l.rootCause} → [${l.worstFamilies.join(", ")}]`)}`);
     }
   }
 

@@ -1,9 +1,11 @@
-import type { QuantFamily } from "./quant-innovations.ts";
+import type { Quant50Evaluation, QuantFamily } from "./quant-innovations.ts";
 
 /**
- * Meta-aprendizagem profissional dos 7 agentes especialistas (Online Hedge / Multiplicative Weights).
- * Atualiza os pesos de cada família com base no arrependimento real (Brier score) após cada tip liquidada,
- * com decaimento temporal e limites seguros [0.06, 0.30] para impedir colapso ou overfitting.
+ * Meta-aprendizagem profissional dos 7 agentes especialistas (Fase 4 — Inteligência Adaptativa).
+ * - Online Hedge (Multiplicative Weights) com penalização reforçada nos agentes que falham
+ * - Aprendizagem obrigatória de pós-morte em CADA erro (RED) com classificação da causa raiz
+ * - Calibração com fator de esquecimento exponencial (inspirada em finite-sample/streamcal)
+ * - Gate de abstinência seletiva (inspirado em Adilmp/jevcal) para evitar entradas frágeis
  */
 
 export const ALL_AGENT_FAMILIES: QuantFamily[] = [
@@ -26,24 +28,58 @@ export const DEFAULT_FAMILY_WEIGHTS: Record<QuantFamily, number> = {
   meta_aprendizagem: 0.12,
 };
 
+export type ErrorRootCause =
+  | "overconfidence"
+  | "market_disagreement"
+  | "low_sample"
+  | "red_card_variance"
+  | "draw_trap"
+  | "drift_regime"
+  | "goal_pace_miss"
+  | "variance_normal";
+
+export type AgentErrorLesson = {
+  at: string;
+  match: string;
+  league: string;
+  market: string;
+  phase: "pre" | "in";
+  odds: number;
+  ensembleProb: number;
+  rootCause: ErrorRootCause;
+  worstFamilies: QuantFamily[];
+  correctiveAction: string;
+};
+
 export type FamilyMetaStats = {
   observations: number;
   brierSum: number;
   regretSum: number;
   emaBrier: number;
   weight: number;
+  /** Campos de aprendizagem por erro (Fase 4). */
+  errorCount?: number;
+  errorStreak?: number;
+  maxErrorStreak?: number;
+  lastErrorAt?: string | null;
+  calibrationBias?: number; // streamcal: pred - actual (+ = sobreconfiante)
+  overconfidenceCuts?: number;
   updatedAt: string;
 };
 
 export type ProAgentsMetaState = {
   families: Record<QuantFamily, FamilyMetaStats>;
   totalUpdates: number;
+  totalErrorsAnalyzed?: number;
+  abstentionThreshold?: number; // 0.0..0.35 (sobe com erros seguidos, desce suavemente com GREEN)
+  errorLessons?: AgentErrorLesson[];
   lastUpdatedAt: string;
 };
 
 const WEIGHT_FLOOR = 0.06;
 const WEIGHT_CEIL = 0.3;
-const HEDGE_ETA = 0.85; // taxa conservadora de aprendizagem
+const HEDGE_ETA = 0.9; // taxa conservadora com penalização reforçada para erros
+const MAX_ERROR_LESSONS = 100;
 
 function clamp(x: number, lo: number, hi: number): number {
   return Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : lo;
@@ -58,10 +94,23 @@ export function createEmptyProAgentsState(nowIso = new Date().toISOString()): Pr
       regretSum: 0,
       emaBrier: 0.23,
       weight: DEFAULT_FAMILY_WEIGHTS[fam],
+      errorCount: 0,
+      errorStreak: 0,
+      maxErrorStreak: 0,
+      lastErrorAt: null,
+      calibrationBias: 0,
+      overconfidenceCuts: 0,
       updatedAt: nowIso,
     };
   }
-  return { families, totalUpdates: 0, lastUpdatedAt: nowIso };
+  return {
+    families,
+    totalUpdates: 0,
+    totalErrorsAnalyzed: 0,
+    abstentionThreshold: 0,
+    errorLessons: [],
+    lastUpdatedAt: nowIso,
+  };
 }
 
 export function normalizeProAgentsState(raw: unknown, nowIso = new Date().toISOString()): ProAgentsMetaState {
@@ -79,6 +128,12 @@ export function normalizeProAgentsState(raw: unknown, nowIso = new Date().toISOS
         regretSum: Number.isFinite(Number(f.regretSum)) ? Number(f.regretSum) : 0,
         emaBrier: clamp(Number(f.emaBrier ?? 0.23), 0.01, 0.99),
         weight: clamp(Number(f.weight ?? DEFAULT_FAMILY_WEIGHTS[fam]), WEIGHT_FLOOR, WEIGHT_CEIL),
+        errorCount: Math.max(0, Math.round(Number(f.errorCount ?? 0))),
+        errorStreak: Math.max(0, Math.round(Number(f.errorStreak ?? 0))),
+        maxErrorStreak: Math.max(0, Math.round(Number(f.maxErrorStreak ?? 0))),
+        lastErrorAt: typeof f.lastErrorAt === "string" ? f.lastErrorAt : null,
+        calibrationBias: clamp(Number(f.calibrationBias ?? 0), -0.4, 0.4),
+        overconfidenceCuts: Math.max(0, Math.round(Number(f.overconfidenceCuts ?? 0))),
         updatedAt: typeof f.updatedAt === "string" ? f.updatedAt : nowIso,
       };
       weights[fam] = base.families[fam].weight;
@@ -89,6 +144,9 @@ export function normalizeProAgentsState(raw: unknown, nowIso = new Date().toISOS
     base.families[fam].weight = normalizedWeights[fam];
   }
   base.totalUpdates = Math.max(0, Number(obj.totalUpdates ?? 0));
+  base.totalErrorsAnalyzed = Math.max(0, Math.round(Number(obj.totalErrorsAnalyzed ?? 0)));
+  base.abstentionThreshold = clamp(Number(obj.abstentionThreshold ?? 0), 0, 0.35);
+  base.errorLessons = Array.isArray(obj.errorLessons) ? obj.errorLessons.slice(-MAX_ERROR_LESSONS) : [];
   base.lastUpdatedAt = typeof obj.lastUpdatedAt === "string" ? obj.lastUpdatedAt : nowIso;
   return base;
 }
@@ -122,8 +180,37 @@ function renormalizeBoundedWeights(weights: Record<QuantFamily, number>): Record
 }
 
 /**
+ * Extrai probabilidades reais e distintas por família de agente a partir
+ * dos 50 sinais avaliados em `Quant50Evaluation`.
+ * Elimina o problema de atribuir exatamente o mesmo Brier a todas as famílias.
+ */
+export function extractFamilyProbabilitiesFromQuant50(
+  baseProb: number,
+  q50: Pick<Quant50Evaluation, "signals">
+): Record<QuantFamily, number> {
+  const pBase = clamp(baseProb, 0.04, 0.96);
+  const out = {} as Record<QuantFamily, number>;
+  for (const fam of ALL_AGENT_FAMILIES) {
+    const famSignals = q50.signals.filter((s) => s.family === fam && s.confidence > 0);
+    if (famSignals.length === 0) {
+      out[fam] = Number(pBase.toFixed(4));
+      continue;
+    }
+    let weightedDelta = 0;
+    let totalConf = 0;
+    for (const s of famSignals) {
+      weightedDelta += s.delta * s.confidence;
+      totalConf += s.confidence;
+    }
+    const meanShift = totalConf > 0 ? (weightedDelta / totalConf) * 2.2 : 0;
+    out[fam] = Number(clamp(pBase + clamp(meanShift, -0.14, 0.14), 0.03, 0.97).toFixed(4));
+  }
+  return out;
+}
+
+/**
  * Atualiza os pesos das 7 famílias através do algoritmo Online Hedge (multiplicative weights)
- * usando Brier score real após liquidação GREEN/RED.
+ * usando Brier score real após liquidação GREEN/RED e fator de esquecimento `streamcal`.
  */
 export function updateProAgentsHedge(
   state: ProAgentsMetaState,
@@ -144,6 +231,12 @@ export function updateProAgentsHedge(
       regretSum: 0,
       emaBrier: 0.23,
       weight: DEFAULT_FAMILY_WEIGHTS[fam],
+      errorCount: 0,
+      errorStreak: 0,
+      maxErrorStreak: 0,
+      lastErrorAt: null,
+      calibrationBias: 0,
+      overconfidenceCuts: 0,
       updatedAt: nowIso,
     };
     const pFam = clamp(familyProbs?.[fam] ?? pEns, 0.02, 0.98);
@@ -152,16 +245,22 @@ export function updateProAgentsHedge(
     const decayedObs = prev.observations + 1;
     const alpha = Math.max(0.08, Math.min(0.25, 2 / (decayedObs + 6)));
     const nextEma = prev.emaBrier * (1 - alpha) + famBrier * alpha;
-    // Multiplicative weight update penalizando famílias com pior Brier
-    const scaledPenalty = Math.exp(-HEDGE_ETA * Math.max(-0.25, Math.min(0.25, regret * 2.5)));
+    // Calibração streaming (streamcal) com esquecimento exponencial
+    const prevBias = Number.isFinite(prev.calibrationBias) ? Number(prev.calibrationBias) : 0;
+    const nextBias = clamp(prevBias * 0.92 + (pFam - y) * 0.08, -0.4, 0.4);
+    // Multiplicative weight update penalizando famílias com pior Brier (mais severo em RED sobreconfiante)
+    const errorBoost = outcome === "RED" && pFam >= 0.6 ? 1.4 : 1.0;
+    const scaledPenalty = Math.exp(-HEDGE_ETA * errorBoost * Math.max(-0.25, Math.min(0.28, regret * 2.8)));
     const candidateW = prev.weight * scaledPenalty;
 
     state.families[fam] = {
+      ...prev,
       observations: decayedObs,
       brierSum: Number((prev.brierSum + famBrier).toFixed(5)),
       regretSum: Number((prev.regretSum + regret).toFixed(5)),
       emaBrier: Number(nextEma.toFixed(4)),
       weight: candidateW,
+      calibrationBias: Number(nextBias.toFixed(4)),
       updatedAt: nowIso,
     };
     nextWeights[fam] = candidateW;
@@ -174,6 +273,260 @@ export function updateProAgentsHedge(
   state.totalUpdates += 1;
   state.lastUpdatedAt = nowIso;
   return state;
+}
+
+/**
+ * Classifica a causa raiz de um erro (RED) para aprendizagem direcionada por agente.
+ */
+export function classifyErrorRootCause(input: {
+  market: string;
+  ensembleProb: number;
+  fairOddsProb?: number | null;
+  historicalMatches?: number;
+  homeScore?: number;
+  awayScore?: number;
+  driftScore?: number;
+  hadRedCard?: boolean;
+}): ErrorRootCause {
+  if (input.hadRedCard) return "red_card_variance";
+  if ((input.historicalMatches ?? 30) < 15) return "low_sample";
+  if ((input.driftScore ?? 0) >= 0.52) return "drift_regime";
+  const m = input.market.trim().toLowerCase();
+  if (
+    (m === "1" || m === "2") &&
+    typeof input.homeScore === "number" &&
+    typeof input.awayScore === "number" &&
+    input.homeScore === input.awayScore
+  ) {
+    return "draw_trap";
+  }
+  if (
+    typeof input.fairOddsProb === "number" &&
+    Number.isFinite(input.fairOddsProb) &&
+    input.ensembleProb - input.fairOddsProb >= 0.08
+  ) {
+    return "market_disagreement";
+  }
+  if (input.ensembleProb >= 0.65) return "overconfidence";
+  if (/^(over|under|btts)/i.test(m)) return "goal_pace_miss";
+  return "variance_normal";
+}
+
+function correctiveActionForCause(cause: ErrorRootCause): string {
+  switch (cause) {
+    case "overconfidence":
+      return "Aumentar temperatura T e reduzir peso dos agentes que sobre-estimaram acima de 65%.";
+    case "market_disagreement":
+      return "Reforçar peso de mercado justo (Shin) e exigir maior consenso antes de contrariar odds.";
+    case "low_sample":
+      return "Subir mínimo de amostra histórica e restringir stake nesta liga.";
+    case "red_card_variance":
+      return "Variância de expulsão registada — penalização atenuada para evitar overfitting.";
+    case "draw_trap":
+      return "Priorizar proteção 1X/X2 ou DNB em jogos equilibrados com risco de empate.";
+    case "drift_regime":
+      return "Mudança de regime ativa — acelerar esquecimento (streamcal) e elevar abstinência.";
+    case "goal_pace_miss":
+      return "Rever projeção de xG/remates à baliza antes de novas linhas de golos.";
+    default:
+      return "Ajuste suave Hedge aplicado; variância normal monitorizada.";
+  }
+}
+
+/**
+ * Aprendizagem obrigatória pós-morte executada em TODA liquidação GREEN/RED.
+ * Em RED: identifica os piores agentes, penaliza os seus pesos, incrementa
+ * errorStreak, grava a lição em `errorLessons` e aperta o gate de abstinência.
+ * Em GREEN: reduz suavemente `errorStreak` e `abstentionThreshold`.
+ */
+export function recordAgentErrorPostMortem(
+  state: ProAgentsMetaState,
+  input: {
+    outcome: "GREEN" | "RED";
+    match: string;
+    league: string;
+    market: string;
+    phase: "pre" | "in";
+    odds: number;
+    ensembleProb: number;
+    fairOddsProb?: number | null;
+    familyProbs?: Partial<Record<QuantFamily, number>>;
+    historicalMatches?: number;
+    homeScore?: number;
+    awayScore?: number;
+    driftScore?: number;
+    hadRedCard?: boolean;
+    nowIso?: string;
+  }
+): { rootCause: ErrorRootCause | null; worstFamilies: QuantFamily[]; lesson: AgentErrorLesson | null } {
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  state.errorLessons = Array.isArray(state.errorLessons) ? state.errorLessons : [];
+  const prevAbstain = clamp(state.abstentionThreshold ?? 0, 0, 0.35);
+
+  if (input.outcome === "GREEN") {
+    // Recuperação suave quando acerta
+    for (const fam of ALL_AGENT_FAMILIES) {
+      const f = state.families[fam];
+      if (!f) continue;
+      f.errorStreak = Math.max(0, (f.errorStreak ?? 0) - 1);
+      f.updatedAt = nowIso;
+    }
+    state.abstentionThreshold = Number(clamp(prevAbstain - 0.015, 0, 0.35).toFixed(4));
+    state.lastUpdatedAt = nowIso;
+    return { rootCause: null, worstFamilies: [], lesson: null };
+  }
+
+  // outcome === "RED" -> Pós-morte obrigatório!
+  const rootCause = classifyErrorRootCause({
+    market: input.market,
+    ensembleProb: input.ensembleProb,
+    fairOddsProb: input.fairOddsProb,
+    historicalMatches: input.historicalMatches,
+    homeScore: input.homeScore,
+    awayScore: input.awayScore,
+    driftScore: input.driftScore,
+    hadRedCard: input.hadRedCard,
+  });
+
+  const pEns = clamp(input.ensembleProb, 0.02, 0.98);
+  const scored: Array<{ fam: QuantFamily; pFam: number; brier: number }> = [];
+  for (const fam of ALL_AGENT_FAMILIES) {
+    const pFam = clamp(input.familyProbs?.[fam] ?? pEns, 0.02, 0.98);
+    scored.push({ fam, pFam, brier: pFam ** 2 }); // y=0 -> brier = p^2
+  }
+  scored.sort((a, b) => b.brier - a.brier);
+  const worstBrier = scored[0]?.brier ?? 0;
+  const hasSpread = scored[0] && scored[scored.length - 1] && scored[0].brier - scored[scored.length - 1].brier > 0.008;
+  const worstFamilies = hasSpread
+    ? scored.filter((s) => worstBrier - s.brier <= 0.015).map((s) => s.fam).slice(0, 3)
+    : scored.slice(0, 2).map((s) => s.fam);
+
+  // Penalização adicional nas famílias culpadas (mais leve se foi apenas cartão vermelho)
+  const severity = rootCause === "red_card_variance" ? 0.35 : rootCause === "overconfidence" ? 1.0 : 0.7;
+  const nextW = {} as Record<QuantFamily, number>;
+  for (const fam of ALL_AGENT_FAMILIES) {
+    const f = state.families[fam];
+    if (!f) continue;
+    const isOffender = worstFamilies.includes(fam);
+    if (isOffender) {
+      f.errorCount = (f.errorCount ?? 0) + 1;
+      f.errorStreak = (f.errorStreak ?? 0) + 1;
+      f.maxErrorStreak = Math.max(f.maxErrorStreak ?? 0, f.errorStreak);
+      f.lastErrorAt = nowIso;
+      if (rootCause === "overconfidence") {
+        f.overconfidenceCuts = (f.overconfidenceCuts ?? 0) + 1;
+      }
+      f.weight = f.weight * (1 - 0.06 * severity);
+    }
+    f.updatedAt = nowIso;
+    nextW[fam] = f.weight;
+  }
+  const normalized = renormalizeBoundedWeights(nextW);
+  for (const fam of ALL_AGENT_FAMILIES) {
+    state.families[fam].weight = normalized[fam];
+  }
+
+  state.totalErrorsAnalyzed = (state.totalErrorsAnalyzed ?? 0) + 1;
+  const abstainBump = rootCause === "red_card_variance" ? 0.005 : rootCause === "overconfidence" || rootCause === "drift_regime" ? 0.035 : 0.02;
+  state.abstentionThreshold = Number(clamp(prevAbstain + abstainBump, 0, 0.35).toFixed(4));
+
+  const lesson: AgentErrorLesson = {
+    at: nowIso,
+    match: input.match,
+    league: input.league,
+    market: input.market,
+    phase: input.phase,
+    odds: Number((Number.isFinite(input.odds) ? input.odds : 1).toFixed(2)),
+    ensembleProb: Number(pEns.toFixed(3)),
+    rootCause,
+    worstFamilies,
+    correctiveAction: correctiveActionForCause(rootCause),
+  };
+  state.errorLessons.push(lesson);
+  if (state.errorLessons.length > MAX_ERROR_LESSONS) {
+    state.errorLessons = state.errorLessons.slice(-MAX_ERROR_LESSONS);
+  }
+  state.lastUpdatedAt = nowIso;
+
+  return { rootCause, worstFamilies, lesson };
+}
+
+/**
+ * Gate de abstinência seletiva (Fase 4 — inspirado em Adilmp/jevcal).
+ * Decide se é matematicamente mais sensato ABSTER-SE de um jogo ruidoso
+ * com base em: entropia, discordância entre os 7 agentes, drift de regime,
+ * sobreconfiança/erros seguidos e incerteza contextual.
+ */
+export function shouldAbstainFromPick(
+  state: ProAgentsMetaState,
+  input: {
+    modelProb: number;
+    fairOddsProb?: number | null;
+    familyProbs?: Partial<Record<QuantFamily, number>>;
+    driftScore?: number | null;
+    historicalMatches?: number;
+    uncertaintyBoost?: number;
+    edge?: number | null;
+  }
+): { abstain: boolean; riskScore: number; reasons: string[] } {
+  const reasons: string[] = [];
+  let riskScore = 0;
+
+  // 1. Discordância entre agentes
+  if (input.familyProbs) {
+    const vals = Object.values(input.familyProbs).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+    if (vals.length >= 3) {
+      const mean = vals.reduce((s, v) => s + v, 0) / vals.length;
+      const variance = vals.reduce((s, v) => s + (v - mean) ** 2, 0) / vals.length;
+      const std = Math.sqrt(variance);
+      if (std >= 0.065) {
+        riskScore += 0.25;
+        reasons.push(`Alta discordância entre agentes (σ=${(std * 100).toFixed(1)} pp)`);
+      }
+    }
+  }
+
+  // 2. Drift de regime estatístico
+  if (typeof input.driftScore === "number" && input.driftScore >= 0.55) {
+    riskScore += 0.22;
+    reasons.push("Regime da liga em mudança (drift elevado)");
+  }
+
+  // 3. Incerteza contextual (ausências/dérbi/taça/fadiga da Fase 3)
+  if (typeof input.uncertaintyBoost === "number" && input.uncertaintyBoost > 0) {
+    riskScore += Math.min(0.25, input.uncertaintyBoost);
+    if (input.uncertaintyBoost >= 0.08) reasons.push("Incerteza contextual elevada (ausências/taça/dérbi)");
+  }
+
+  // 4. Sequência de erros nos agentes principais
+  const maxStreak = Math.max(0, ...ALL_AGENT_FAMILIES.map((fam) => state.families[fam]?.errorStreak ?? 0));
+  if (maxStreak >= 3) {
+    riskScore += Math.min(0.25, (maxStreak - 2) * 0.08);
+    reasons.push(`Sequência de erros ativa (${maxStreak} seguidos)`);
+  }
+
+  // 5. Divergência extrema contra mercado eficiente (sinal comum de erro de modelo)
+  if (typeof input.fairOddsProb === "number" && input.modelProb - input.fairOddsProb >= 0.14) {
+    riskScore += 0.24;
+    reasons.push("Divergência excessiva vs odd justa (risco de erro de modelo)");
+  }
+
+  // 6. Amostra muito curta
+  if (typeof input.historicalMatches === "number" && input.historicalMatches < 12) {
+    riskScore += 0.25;
+    reasons.push("Amostra histórica curta (<12 jogos)");
+  }
+
+  const adaptive = clamp(state.abstentionThreshold ?? 0, 0, 0.35);
+  const effectiveThreshold = Math.max(0.32, 0.56 - adaptive * 0.65);
+  const edgeRelief = typeof input.edge === "number" && input.edge >= 0.06 ? 0.08 : 0;
+  const finalRisk = Number(clamp(riskScore - edgeRelief, 0, 1).toFixed(3));
+
+  return {
+    abstain: finalRisk >= effectiveThreshold,
+    riskScore: finalRisk,
+    reasons,
+  };
 }
 
 /**

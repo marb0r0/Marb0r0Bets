@@ -1,4 +1,5 @@
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
+import { runQuantLabComparison, type QuantLabReport } from "../src/lib/quant-lab.ts";
 import { escapeTelegramMarkdownV2, isValidPublicHttpUrl, type TelegramTrackedPick } from "../src/lib/telegram-alerts.ts";
 
 export type LeagueQualityTier = "A" | "B" | "C" | "quarentena";
@@ -32,6 +33,7 @@ export type AutonomousStudySnapshot = {
   leagueProfiles: Record<string, LeagueStudyProfile>;
   lastBackfillAdded: number;
   lastBackfillDates: string[];
+  quantLab?: QuantLabReport | null;
 };
 
 export function createEmptyStudySnapshot(nowIso = new Date().toISOString()): AutonomousStudySnapshot {
@@ -292,6 +294,7 @@ export function computeAutonomousStudySnapshot(
     leagueProfiles,
     lastBackfillAdded: options.lastBackfillAdded ?? 0,
     lastBackfillDates: options.lastBackfillDates ?? [],
+    quantLab: runQuantLabComparison(rows, { maxMatches: 500, nowIso }),
   };
 }
 
@@ -329,6 +332,13 @@ export function formatAutonomousStudyReport(
   if (study.lastBackfillAdded > 0 || study.lastBackfillDates.length > 0) {
     lines.push(
       `🔄 Última recolha: *${e(`+${study.lastBackfillAdded} jogos`)}* \\(${e(study.lastBackfillDates.join(", ") || "ok")}\\)`
+    );
+  }
+
+  if (study.quantLab?.winnerModel) {
+    const win = study.quantLab.models[0];
+    lines.push(
+      `🧪 Lab Quant \\(walk\\-forward\\): *${e(study.quantLab.winnerModel)}* · LL *${e(win.logLoss.toFixed(3))}* · Brier *${e(win.brierScore.toFixed(3))}* · T *${e(study.quantLab.recommendedTemperature.toFixed(2))}*`
     );
   }
 

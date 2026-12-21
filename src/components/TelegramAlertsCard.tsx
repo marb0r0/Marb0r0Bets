@@ -53,6 +53,20 @@ type TelegramStatus = {
     rollingBrier: number | null;
     rollingLogLoss: number | null;
     lastBackfillAdded: number;
+    quantLab?: {
+      winnerModel: string | null;
+      recommendedTemperature: number;
+      walkForwardEvaluated: number;
+    } | null;
+  };
+  audit?: {
+    integrityScore: number;
+    totalRecords: number;
+    settledRecords: number;
+    abstainedRecords: number;
+    withAgentSnapshotPct: number;
+    totalErrorsAnalyzed: number;
+    abstentionThreshold: number;
   };
 };
 
@@ -286,6 +300,26 @@ export default function TelegramAlertsCard() {
             {status?.study?.rollingBrier != null
               ? `Brier ${status.study.rollingBrier.toFixed(3)} · 50 sinais ativos`
               : "Suite Quant-50 ativa · grátis"}
+          </small>
+        </div>
+
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Auditoria · Lab · Erros</span>
+            <CheckCircle2 size={16} />
+          </div>
+          <strong className="mono-num">
+            {status?.audit ? `${status.audit.integrityScore}/100` : "100/100"}
+          </strong>
+          <small>
+            {status?.audit
+              ? `${status.audit.totalRecords} reg. · ${status.audit.totalErrorsAnalyzed} pós-mortes · abst. ${Math.round(status.audit.abstentionThreshold * 100)}%`
+              : "Log imutável SHA-256 ativo"}
+          </small>
+          <small>
+            {status?.study?.quantLab?.winnerModel
+              ? `Lab: ${status.study.quantLab.winnerModel} · T=${status.study.quantLab.recommendedTemperature.toFixed(2)}`
+              : "Walk-forward a acumular histórico"}
           </small>
         </div>
 
