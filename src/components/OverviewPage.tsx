@@ -707,7 +707,7 @@ export default function OverviewPage({
             {highAccuracyScan.picks.length} · {directValueBetCount}
           </strong>
           <small className="mono-num">
-            {highAccuracyScan.eliteCount} Elite ≥80% · {consensus75Verdicts.length} consenso &gt;75%
+            {highAccuracyScan.eliteCount} Elite ≥80% · {consensus75Verdicts.length} com acordo &gt;75%
           </small>
         </div>
       </section>
@@ -764,7 +764,7 @@ export default function OverviewPage({
             className={deskTab === "consensus75" ? "seg-tab active" : "seg-tab"}
             onClick={() => selectDeskTab("consensus75")}
           >
-            Consenso &gt;75% <span className="tab-num">{consensus75Verdicts.length}</span>
+            Acordo dos agentes &gt;75% <span className="tab-num">{consensus75Verdicts.length}</span>
           </button>
           <button
             type="button"

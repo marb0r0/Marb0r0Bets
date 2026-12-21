@@ -786,7 +786,7 @@ function AgentDecisionsView({
             className={onlyConsensus75 ? "toggle-btn active" : "toggle-btn"}
             onClick={() => setOnlyConsensus75((v) => !v)}
           >
-            Só Consenso &gt;75% ({consensus75Count})
+            Só acordo &gt;75% ({consensus75Count})
           </button>
           <button
             type="button"
@@ -1061,19 +1061,15 @@ function AgentDecisionsView({
                 {r.forecastAvailable && r.probabilities && r.topPick ? (
                   <div className="stack-md">
                     <p className="card-body-text">
-                      Modelo puro 1X2: Casa <b>{pct(r.probabilities.home)}</b> · Empate{" "}
+                      Previsão 1X2: Casa <b>{pct(r.probabilities.home)}</b> · Empate{" "}
                       <b>{pct(r.probabilities.draw)}</b> · Fora <b>{pct(r.probabilities.away)}</b> — Tendência:{" "}
                       <b>{r.topPick.label}</b>
                     </p>
                     {rawMatch?.consensus && (
                       <p className="card-body-text">
-                        Consenso Modelo+Mercado ({Math.round(rawMatch.consensus.modelWeight * 100)}%/
-                        {Math.round((1 - rawMatch.consensus.modelWeight) * 100)}%):{" "}
-                        <b>
-                          {rawMatch.consensus.topOutcome} · {rawMatch.consensus.topSelection} (
-                          {pct(rawMatch.consensus.topProbability)})
-                        </b>{" "}
-                        · Acordo {pct(rawMatch.consensus.marketAgreement)}
+                        Só o nosso modelo: Casa <b>{pct(rawMatch.modelRaw.home)}</b> · Empate{" "}
+                        <b>{pct(rawMatch.modelRaw.draw)}</b> · Fora <b>{pct(rawMatch.modelRaw.away)}</b>{" "}
+                        · Acordo com o mercado {pct(rawMatch.consensus.marketAgreement)}
                         {rawMatch.consensus.highConfluence ? " · Alta confluência" : ""}
                       </p>
                     )}
@@ -1194,7 +1190,7 @@ function AgentDecisionsView({
                       <strong>
                         Votação do Conselho de {r.agentConsensus.totalAgents} Agentes ({r.agentConsensus.consensusPct.toFixed(1)}% ·{" "}
                         {r.agentConsensus.votesForTop}/{r.agentConsensus.decisiveVotes} decisivos
-                        {r.agentConsensus.meetsThreshold75 ? " · Consenso > 75%" : ""})
+                        {r.agentConsensus.meetsThreshold75 ? " · Acordo > 75%" : ""})
                       </strong>
                       {r.decorrelatedConsensus && (
                         <p className="muted-inline mt-xs">

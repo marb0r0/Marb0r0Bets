@@ -1,86 +1,121 @@
 /**
- * Correção de probabilidade por mercado das picks de Alta Precisão.
+ * Correção de probabilidade por mercado.
  *
  * Cada par [a, b] corrige o modelo: logit(p corrigida) = a + b * logit(p). Foi ajustado com jogos
- * até junho de 2024 e verificado em jogos posteriores. Ver docs/FORECAST_QUALITY_GATES.md.
+ * até junho de 2024 e verificado em jogos posteriores. Ver docs/AGENT_ARCHITECTURE.md.
  * Um mercado sem entrada não teve amostra suficiente e não pode ser apresentado como Alta Precisão.
+ *
+ * Os mercados de golos têm duas versões: com odds de mais/menos golos o total vem do preço e quase não
+ * precisa de correção; sem elas vem do modelo das equipas, que exagera mais.
  */
 type Correction = readonly [intercept: number, slope: number];
+type Table = Readonly<Record<string, Correction>>;
 
 /** Mercados calculados diretamente da matriz de golos. */
-const CORE_CORRECTIONS: Readonly<Record<string, Correction>> = {
-  "1": [0.018, 1.145],
-  "12": [-0.124, 1.13],
-  "1X": [-0.025, 1.07],
-  "2": [0.127, 1.165],
-  "BTTS — Não": [-0.028, 0.474],
-  "BTTS — Sim": [-0.052, 0.604],
-  "Casa +1 (incl. empate)": [0.074, 1.01],
-  "Casa over 0,5": [0.194, 0.826],
-  "Casa sem sofrer": [-0.216, 0.89],
-  "Fora +1 (incl. empate)": [0.107, 0.986],
-  "Fora over 0,5": [0.113, 0.792],
-  "Over 1,5": [0.337, 0.599],
-  "Over 2,5": [-0.083, 0.672],
-  "Under 2,5": [0.122, 0.445],
-  "Under 3,5": [0.445, 0.607],
-  "X2": [-0.036, 1.094],
+const CORE: Table = {
+  "1": [0.052, 1.052],
+  "12": [-0.174, 1.138],
+  "1X": [-0.044, 1.111],
+  "2": [0.076, 1.108],
+  "BTTS — Não": [-0.025, 0.854],
+  "BTTS — Sim": [0.049, 1],
+  "Casa +1 (incl. empate)": [0.028, 1.037],
+  "Casa over 0,5": [-0.054, 1.106],
+  "Casa sem sofrer": [-0.158, 1.028],
+  "Fora +1 (incl. empate)": [-0.019, 1.08],
+  "Fora over 0,5": [-0.017, 1.056],
+  "Over 1,5": [-0.124, 1.102],
+  "Over 2,5": [0.033, 1.086],
+  "Under 2,5": [0.009, 1.078],
+  "Under 3,5": [-0.115, 1.131],
+  "X2": [-0.008, 1.077],
+};
+const CORE_WITHOUT_GOALS_ODDS: Table = {
+  "BTTS — Não": [-0.123, 0.922],
+  "BTTS — Sim": [-0.061, 0.689],
+  "Casa +1 (incl. empate)": [0.055, 1.048],
+  "Casa over 0,5": [0.019, 0.945],
+  "Casa sem sofrer": [-0.165, 1.008],
+  "Fora +1 (incl. empate)": [0.007, 1.093],
+  "Fora over 0,5": [-0.028, 0.931],
+  "Over 1,5": [0.188, 0.719],
+  "Over 2,5": [-0.084, 0.781],
+  "Under 2,5": [0.106, 0.779],
+  "Under 3,5": [0.299, 0.817],
 };
 
 /** Mercados propostos pelo estudo pré-jogo dos agentes. */
-const STUDY_CORRECTIONS: Readonly<Record<string, Correction>> = {
-  "1": [-0.159, 0.94],
-  "1X": [-0.069, 1.108],
-  "BTTS — Sim": [-0.222, 0.637],
-  "Cantos Over 7,5": [0.01, 0.899],
-  "Cantos Over 8,5": [-0.033, 0.955],
-  "Cantos Under 10,5": [-0.135, 0.809],
-  "Cartões Over 2,5": [0.041, 0.978],
-  "Cartões Over 3,5": [0.004, 0.898],
-  "Cartões Under 3,5": [-0.246, 0.686],
-  "Cartões Under 4,5": [-0.09, 0.773],
-  "Cartões Under 5,5": [-0.055, 1.053],
-  "Casa +1.0 (AH)": [0.286, 1.116],
-  "Casa -1.0 (AH)": [0.209, 1.07],
-  "Casa 0.0 (DNB)": [0.002, 1.108],
-  "Casa Cantos Over 4,5": [0.047, 1.145],
-  "Casa Cartões Over 1,5": [-0.094, 0.841],
-  "Casa Remates Enq. Over 3,5": [0.134, 1.22],
-  "Casa over 0,5": [0.26, 0.9],
-  "Casa over 1,5": [-0.041, 0.921],
-  "Fora +1.0 (AH)": [0.212, 1.104],
-  "Fora 0.0 (DNB)": [0.077, 1.043],
-  "Fora Cantos Over 3,5": [-0.065, 0.934],
-  "Fora Cartões Over 1,5": [0.042, 0.887],
-  "Fora Remates Enq. Over 2,5": [-0.18, 1.045],
-  "Fora over 0,5": [0.103, 1.03],
-  "Fora over 1,5": [0.044, 0.998],
-  "Over 1,5": [-0.035, 0.922],
-  "Over 2,5": [-0.164, 0.874],
-  "Remates Enq. Over 6,5": [-0.044, 0.975],
-  "Remates Enq. Over 7,5": [-0.036, 0.977],
-  "Remates Enq. Under 8,5": [-0.052, 0.825],
-  "Remates Enq. Under 9,5": [-0.052, 0.969],
-  "Under 2,5": [-0.166, 0.677],
-  "X2": [0.005, 1.079],
+const STUDY: Table = {
+  "1": [0.094, 1.095],
+  "1X": [0.073, 1.002],
+  "Cantos Over 7,5": [0.083, 0.86],
+  "Cantos Over 8,5": [-0.105, 0.912],
+  "Cantos Under 10,5": [-0.109, 0.851],
+  "Cartões Over 2,5": [0.085, 0.964],
+  "Cartões Over 3,5": [0.063, 0.921],
+  "Cartões Under 3,5": [-0.254, 0.621],
+  "Cartões Under 4,5": [-0.107, 0.832],
+  "Cartões Under 5,5": [0.057, 0.988],
+  "Casa +1.0 (AH)": [-0.02, 1.032],
+  "Casa -1.0 (AH)": [-0.014, 1.067],
+  "Casa 0.0 (DNB)": [0.059, 1.014],
+  "Casa Cantos Over 4,5": [0.026, 1.131],
+  "Casa Cartões Over 1,5": [-0.107, 0.873],
+  "Casa Remates Enq. Over 3,5": [0.198, 1.163],
+  "Casa over 0,5": [0.036, 1.031],
+  "Casa over 1,5": [0.074, 1.065],
+  "Fora +1.0 (AH)": [0.032, 1.021],
+  "Fora 0.0 (DNB)": [0.02, 1.069],
+  "Fora Cantos Over 3,5": [0.061, 0.81],
+  "Fora Cartões Over 1,5": [0.035, 0.916],
+  "Fora Remates Enq. Over 2,5": [-0.203, 1.101],
+  "Fora over 0,5": [-0.045, 1.058],
+  "Fora over 1,5": [0.043, 1.062],
+  "Over 1,5": [0.05, 1.043],
+  "Remates Enq. Over 6,5": [-0.029, 0.921],
+  "Remates Enq. Over 7,5": [-0.032, 0.93],
+  "Remates Enq. Under 8,5": [-0.05, 0.892],
+  "Remates Enq. Under 9,5": [-0.067, 0.978],
+  "Under 3,5": [0.017, 1.048],
+  "X2": [-0.037, 1.079],
 };
+const STUDY_WITHOUT_GOALS_ODDS: Table = {
+  "BTTS — Sim": [-0.163, 0.814],
+  "Casa +1.0 (AH)": [-0.02, 1.063],
+  "Casa -1.0 (AH)": [-0.082, 1.082],
+  "Casa 0.0 (DNB)": [0.061, 1.021],
+  "Casa over 0,5": [0.06, 0.978],
+  "Casa over 1,5": [-0.105, 1.07],
+  "Fora +1.0 (AH)": [0.095, 1.042],
+  "Fora 0.0 (DNB)": [0.006, 1.108],
+  "Fora over 0,5": [0.006, 0.932],
+  "Fora over 1,5": [-0.015, 0.956],
+  "Over 1,5": [-0.126, 0.819],
+  "Over 2,5": [-0.029, 0.737],
+  "Under 2,5": [0.059, 1.018],
+};
+
+const lookup = (table: Table, market: string): Correction | undefined =>
+  Object.prototype.hasOwnProperty.call(table, market) ? table[market] : undefined;
 
 /** Abaixo desta odd justa a pick acerta quase sempre, mas não paga o risco. */
 export const MIN_USEFUL_FAIR_ODDS = 1.1;
 
 /** Medido em jogos de jul/2024 a set/2026, 15 ligas, com `npm run backtest:core`. */
 export const HIT_RATE_NOTE =
-  "Acertar muito não é o mesmo que ganhar dinheiro. Em 17 278 picks deste tipo o acerto foi de 84,5%, " +
-  "mas nas 3155 com odds conhecidas (média 1,14) o retorno foi de -4,8%. " +
+  "Acertar muito não é o mesmo que ganhar dinheiro. Em 20 866 picks deste tipo o acerto foi de 84,6%, " +
+  "mas nas 4296 com odds conhecidas o retorno foi de -3,8%. " +
   "Só têm valor se a tua casa pagar mais do que a odd justa.";
 
 export function calibrateMarketProbability(
   source: "core" | "study",
   market: string,
-  probability: number
+  probability: number,
+  hasGoalsOdds: boolean
 ): number | null {
-  const table = source === "core" ? CORE_CORRECTIONS : STUDY_CORRECTIONS;
-  const correction = Object.prototype.hasOwnProperty.call(table, market) ? table[market] : undefined;
+  const correction =
+    (hasGoalsOdds ? undefined : lookup(source === "core" ? CORE_WITHOUT_GOALS_ODDS : STUDY_WITHOUT_GOALS_ODDS, market)) ??
+    lookup(source === "core" ? CORE : STUDY, market);
   if (!correction || !Number.isFinite(probability)) return null;
   const [a, b] = correction;
   const p = Math.min(0.985, Math.max(0.015, probability));

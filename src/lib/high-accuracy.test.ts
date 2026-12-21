@@ -489,6 +489,7 @@ test("buildHighAccuracyCorePicks surfaces multi-market preMatchStudy picks backe
               cautionFlags: [],
               supportingAgentsCount: 12,
               supportingAgentHitRate: 0.78,
+              calibrated: true,
             },
             ...rep.preMatchStudy.topOpportunities,
           ],
@@ -527,7 +528,7 @@ test("buildHighAccuracyCorePicks drops picks whose fair odds are too low to pay 
         preMatchStudy: {
           ...report.preMatchStudy,
           topOpportunities: [
-            opportunity("ok", "Cantos Over 7,5", 0.84, 1.3),
+            { ...opportunity("ok", "Cantos Over 7,5", 0.84, 1.3), calibrated: true },
             opportunity("unknown", "Mercado sem amostra", 0.9, null),
           ],
         },

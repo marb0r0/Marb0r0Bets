@@ -284,12 +284,14 @@ export default function DecisionScanner({
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      const items: Array<{ match: string; selection: string; consensusPct: number; matchId: string }> = [];
+      const items: Array<{ match: string; selection: string; probability: number; matchId: string }> = [];
       for (const r of agentReports) {
         const pct = consensusMap[r.matchId];
         if (typeof pct !== "number" || pct < 0.75) continue;
         const m = matchById.get(r.matchId);
         const outcome = r.agentConsensus?.topOutcome;
+        const probability = r.probabilities?.[outcome === "1" ? "home" : outcome === "2" ? "away" : "draw"];
+        if (!outcome || probability === undefined) continue;
         const selection =
           outcome === "1"
             ? m?.home ?? "Casa"
@@ -302,7 +304,7 @@ export default function DecisionScanner({
           matchId: r.matchId,
           match: m ? `${m.home} vs ${m.away}` : r.match || r.matchId,
           selection: String(selection),
-          consensusPct: pct > 1 ? pct / 100 : pct,
+          probability,
         });
       }
       if (items.length) notifyStrongConsensus(items, window.localStorage);

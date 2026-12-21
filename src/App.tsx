@@ -36,6 +36,7 @@ import {
   type LiveTelemetrySnapshot,
   type MatchDetail,
   type MatchView,
+  forecastProbabilities,
 } from "./lib/football";
 import {
   buildCalibrationSnapshot,
@@ -1098,9 +1099,11 @@ export default function App() {
         (m.formHome.replace(/[^WDL]/gi, "").length >= 3 &&
           m.formAway.replace(/[^WDL]/gi, "").length >= 3) ||
         (m.modelSource === "historical-strength" && m.historicalMatches >= 8);
-      const targetModelVersion =
-        m.modelSource === "historical-strength"
-          ? "poisson-dixon-coles-opponent-venue-v4"
+      const forecast = forecastProbabilities(m);
+      const targetModelVersion = m.consensus
+        ? "market-anchored-v5"
+        : m.modelSource === "historical-strength"
+          ? "shot-strength-v5"
           : "recent-form-fallback-v1";
       const buildMarketSnapshot = () =>
         Object.fromEntries(
@@ -1132,9 +1135,9 @@ export default function App() {
           match: `${m.home} vs ${m.away}`,
           league: m.league,
           kickoff: m.kickoff,
-          home: m.modelRaw.home,
-          draw: m.modelRaw.draw,
-          away: m.modelRaw.away,
+          home: forecast.home,
+          draw: forecast.draw,
+          away: forecast.away,
           capturedAt: new Date().toISOString(),
           modelVersion: targetModelVersion,
           markets: buildMarketSnapshot(),
@@ -1153,11 +1156,11 @@ export default function App() {
         // Upgrade temporary pre-bootstrap form-only estimate before kickoff once league history loads
         next[index] = {
           ...next[index],
-          home: m.modelRaw.home,
-          draw: m.modelRaw.draw,
-          away: m.modelRaw.away,
+          home: forecast.home,
+          draw: forecast.draw,
+          away: forecast.away,
           capturedAt: new Date().toISOString(),
-          modelVersion: "poisson-dixon-coles-opponent-venue-v4",
+          modelVersion: targetModelVersion,
           markets: buildMarketSnapshot(),
         };
         changed = true;

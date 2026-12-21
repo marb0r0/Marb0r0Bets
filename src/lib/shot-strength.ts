@@ -1,0 +1,132 @@
+/**
+ * Força das equipas atualizada jogo a jogo, com remates e golos.
+ *
+ * Cada resultado corrige o ataque e a defesa das duas equipas em proporção ao que surpreendeu.
+ * O desempenho de um jogo é metade golos e metade golos esperados pelos remates, porque os remates
+ * são menos sujeitos ao acaso. Sem remates publicados usa só os golos.
+ * Parâmetros escolhidos com jogos até junho de 2024: ver docs/AGENT_ARCHITECTURE.md.
+ */
+import type { HistoricalMatchResult, HistoricalStrengthEstimate, TeamStrengthFixture } from "./team-strength.ts";
+
+const SHOT_WEIGHT = 0.5;
+const GOALS_PER_SHOT_ON_TARGET = 0.29;
+const GOALS_PER_SHOT_OFF_TARGET = 0.035;
+const LEARNING_RATE = 0.035;
+const NEW_TEAM_BOOST = 3;
+const NEW_TEAM_FADE_MATCHES = 6;
+const LEAGUE_LEARNING_RATE = 0.003;
+const LEAGUE_PRIOR_MATCHES = 40;
+const PRIOR_HOME_GOALS = 1.52;
+const PRIOR_AWAY_GOALS = 1.22;
+export const SHOT_STRENGTH_RHO = -0.06;
+
+const MIN_LEAGUE_MATCHES = 8;
+const MIN_TEAM_MATCHES = 3;
+
+const key = (value: string) => value.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase("en");
+
+type PreparedRow = { at: number; home: string; away: string; row: HistoricalMatchResult };
+const prepared = new WeakMap<HistoricalMatchResult[], { size: number; leagues: Map<string, PreparedRow[]> }>();
+
+function leagueRows(records: HistoricalMatchResult[], leagueId: string): PreparedRow[] {
+  let index = prepared.get(records);
+  if (!index || index.size !== records.length) {
+    const leagues = new Map<string, PreparedRow[]>();
+    for (const row of records) {
+      const at = Date.parse(row?.kickoff);
+      if (!Number.isFinite(at) || !row.home || !row.away || !row.leagueId) continue;
+      if (!(row.homeGoals >= 0 && row.homeGoals <= 30 && row.awayGoals >= 0 && row.awayGoals <= 30)) continue;
+      const league = key(row.leagueId);
+      const list = leagues.get(league) ?? [];
+      list.push({ at, home: key(row.home), away: key(row.away), row });
+      leagues.set(league, list);
+    }
+    for (const list of leagues.values()) list.sort((a, b) => a.at - b.at);
+    index = { size: records.length, leagues };
+    prepared.set(records, index);
+  }
+  return index.leagues.get(key(leagueId)) ?? [];
+}
+
+/** Golos que o desempenho merecia: mistura de golos reais e qualidade dos remates. */
+export function performanceGoals(goals: number, onTarget?: number, total?: number): number {
+  if (typeof onTarget !== "number" || typeof total !== "number" || !(total > 0) || onTarget > total) return goals;
+  const fromShots = GOALS_PER_SHOT_ON_TARGET * onTarget + GOALS_PER_SHOT_OFF_TARGET * (total - onTarget);
+  return (1 - SHOT_WEIGHT) * goals + SHOT_WEIGHT * fromShots;
+}
+
+export function estimateShotStrength(
+  records: HistoricalMatchResult[],
+  fixture: TeamStrengthFixture
+): HistoricalStrengthEstimate {
+  const at = Date.parse(fixture.kickoff);
+  const home = key(fixture.home);
+  const away = key(fixture.away);
+  const past = leagueRows(records, fixture.leagueId).filter((item) => item.at < at);
+  const played = (team: string) => past.reduce((n, item) => n + (item.home === team || item.away === team ? 1 : 0), 0);
+  const homeMatches = played(home);
+  const awayMatches = played(away);
+  const reason =
+    !Number.isFinite(at) || !home || !away || home === away
+      ? "Jogo de referência inválido."
+      : past.length < MIN_LEAGUE_MATCHES
+        ? "Histórico da liga insuficiente."
+        : homeMatches < MIN_TEAM_MATCHES || awayMatches < MIN_TEAM_MATCHES
+          ? "Histórico individual das equipas insuficiente."
+          : null;
+  if (reason) {
+    return {
+      eligible: false, reason, leagueMatches: past.length, homeMatches, awayMatches,
+      homeAttack: null, homeDefence: null, awayAttack: null, awayDefence: null, homeXg: null, awayXg: null,
+    };
+  }
+
+  const sum = (pick: (row: HistoricalMatchResult) => number) => past.reduce((s, item) => s + pick(item.row), 0);
+  const leagueMean = (total: number, prior: number) =>
+    Math.log((total + prior * LEAGUE_PRIOR_MATCHES) / (past.length + LEAGUE_PRIOR_MATCHES));
+  let homeBase = leagueMean(sum((row) => row.homeGoals), PRIOR_HOME_GOALS);
+  let awayBase = leagueMean(sum((row) => row.awayGoals), PRIOR_AWAY_GOALS);
+
+  type Rating = { attack: number; defence: number; matches: number };
+  const ratings = new Map<string, Rating>();
+  const rating = (team: string): Rating => {
+    let value = ratings.get(team);
+    if (!value) ratings.set(team, (value = { attack: 0, defence: 0, matches: 0 }));
+    return value;
+  };
+  const rate = (team: Rating) => LEARNING_RATE * (1 + NEW_TEAM_BOOST * Math.exp(-team.matches / NEW_TEAM_FADE_MATCHES));
+
+  for (const item of past) {
+    const h = rating(item.home);
+    const a = rating(item.away);
+    const { row } = item;
+    const homeError =
+      performanceGoals(row.homeGoals, row.homeShotsOnTarget, row.homeTotalShots) - Math.exp(homeBase + h.attack + a.defence);
+    const awayError =
+      performanceGoals(row.awayGoals, row.awayShotsOnTarget, row.awayTotalShots) - Math.exp(awayBase + a.attack + h.defence);
+    const homeRate = rate(h);
+    const awayRate = rate(a);
+    h.attack += homeRate * homeError;
+    a.defence += awayRate * homeError;
+    a.attack += awayRate * awayError;
+    h.defence += homeRate * awayError;
+    homeBase += LEAGUE_LEARNING_RATE * 2 * homeError;
+    awayBase += LEAGUE_LEARNING_RATE * 2 * awayError;
+    h.matches += 1;
+    a.matches += 1;
+  }
+
+  const h = rating(home);
+  const a = rating(away);
+  const clampXg = (value: number) => Number(Math.min(6, Math.max(0.15, value)).toFixed(3));
+  return {
+    eligible: true, reason: null, leagueMatches: past.length, homeMatches, awayMatches,
+    homeAttack: Math.exp(h.attack), homeDefence: Math.exp(h.defence),
+    awayAttack: Math.exp(a.attack), awayDefence: Math.exp(a.defence),
+    homeXg: clampXg(Math.exp(homeBase + h.attack + a.defence)),
+    awayXg: clampXg(Math.exp(awayBase + a.attack + h.defence)),
+    leagueHomeAvg: Number(Math.exp(homeBase).toFixed(3)),
+    leagueAwayAvg: Number(Math.exp(awayBase).toFixed(3)),
+    empiricalRho: SHOT_STRENGTH_RHO,
+  };
+}

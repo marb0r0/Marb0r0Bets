@@ -93,6 +93,7 @@ function toMatch(f: Fixture, odds: Prices): MatchView {
     modelRaw: { home: 0.4, draw: 0.3, away: 0.3 }, markets: [], homeXg: 1.4, awayXg: 1.1,
     odds: { home: odds[0], draw: odds[1], away: odds[2] }, book: "backtest",
     modelSource: "recent-form", historicalMatches: 0,
+    marketTotal: f.over25 && f.under25 && option("goals-odds") !== "no" ? { line: 2.5, over: f.over25, under: f.under25 } : null,
   };
 }
 

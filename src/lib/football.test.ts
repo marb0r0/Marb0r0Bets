@@ -42,7 +42,7 @@ const fixture = (historicalMatches: number): MatchView => {
     historicalHomeMatches: 15,
     historicalAwayMatches: 15,
   };
-  return { ...base, consensus: computeMarketConsensus(base) };
+  return { ...base, consensus: computeMarketConsensus(base, 0.55) };
 };
 
 test("value scanner requires at least 30 historical matches and a market-aware ensemble", () => {

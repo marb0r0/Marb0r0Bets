@@ -1,5 +1,6 @@
-import { estimateHistoricalTeamStrength, type HistoricalMatchResult } from "./team-strength.ts";
-import { FOOTBALL_STRENGTH_PARAMS } from "./model-evidence.ts";
+import type { HistoricalMatchResult } from "./team-strength.ts";
+import { MARKET_FORECAST_MODEL_WEIGHT } from "./model-evidence.ts";
+import { estimateShotStrength, SHOT_STRENGTH_RHO } from "./shot-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
 import { mulberry32 } from "./prng.ts";
@@ -36,6 +37,8 @@ export type MatchView = {
   modelSource: "recent-form" | "historical-strength"; historicalMatches: number;
   historicalHomeMatches?: number; historicalAwayMatches?: number;
   consensus?: MatchConsensus | null;
+  /** Over/under goals price, when the source publishes both sides. */
+  marketTotal?: MarketTotal | null;
 };
 export type Board = {
   generatedAt: string; matches: MatchView[]; source: string;
@@ -93,11 +96,13 @@ export const COMPETITIONS = [
 type Competition = typeof COMPETITIONS[number];
 type AmericanSide = { close?: { odds?: string }; open?: { odds?: string } };
 type AmericanOdds = { moneyline?: { home?: AmericanSide; draw?: AmericanSide; away?: AmericanSide } };
+type EspnTotalSide = { close?: { line?: string; odds?: string } };
+type EspnTotal = { over?: EspnTotalSide; under?: EspnTotalSide };
 type EspnEvent = {
   id?: string; date?: string; status?: {type?:{state?:string;shortDetail?:string;detail?:string}};
   competitions?: Array<{competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{displayName?:string;abbreviation?:string}}>;
     status?:{type?:{state?:string;shortDetail?:string;detail?:string}};
-    odds?:Array<{provider?:{name?:string};overUnder?:number;moneyline?:{
+    odds?:Array<{provider?:{name?:string};overUnder?:number;total?:EspnTotal;moneyline?:{
       home?:{close?:{odds?:string};open?:{odds?:string}};
       draw?:{close?:{odds?:string};open?:{odds?:string}};
       away?:{close?:{odds?:string};open?:{odds?:string}};
@@ -957,11 +962,12 @@ function shinDeVigTriple(iH:number,iD:number,iA:number):[number,number,number] {
 }
 /**
  * Combines independent model probabilities with Shin vig-free market implied probabilities
- * using a logarithmic opinion pool weighted by statistical evidence depth.
+ * using a logarithmic opinion pool. The default weight is the one with the lowest out-of-sample log loss.
  * Strictly read-only: never alters `modelRaw`, `model`, or `markets` so `+EV` edge detection remains pure.
  */
 export function computeMarketConsensus(
-  match: Pick<MatchView, "home" | "away" | "modelRaw" | "odds" | "modelSource" | "historicalMatches"> & { phase?: Phase }
+  match: Pick<MatchView, "home" | "away" | "modelRaw" | "odds" | "modelSource" | "historicalMatches"> & { phase?: Phase },
+  modelWeight: number = MARKET_FORECAST_MODEL_WEIGHT
 ): MatchConsensus | null {
   if (match.phase && match.phase !== "pre") return null;
   const odds = match.odds;
@@ -981,24 +987,13 @@ export function computeMarketConsensus(
   const [fH, fD, fA] = shinDeVigTriple(iH, iD, iA);
 
   const tvd = 0.5 * (Math.abs(mH - fH) + Math.abs(mD - fD) + Math.abs(mA - fA));
-  const baseModelWeight = match.modelSource === "historical-strength"
-    ? (match.historicalMatches >= 60 ? 0.55 : match.historicalMatches >= 30 ? 0.45 : 0.35)
-    : 0.25;
-  // When raw model strongly disagrees with vig-free closing prices (TVD > 10 p.p.), pull consensus closer to market
-  const modelWeight = tvd > 0.1
-    ? Number((baseModelWeight * Math.max(0.35, 1 - (tvd - 0.1) * 2.4)).toFixed(4))
-    : baseModelWeight;
-  const marketWeight = 1 - modelWeight;
-
-  const poolH = Math.pow(Math.max(1e-6, mH), modelWeight) * Math.pow(Math.max(1e-6, fH), marketWeight);
-  const poolD = Math.pow(Math.max(1e-6, mD), modelWeight) * Math.pow(Math.max(1e-6, fD), marketWeight);
-  const poolA = Math.pow(Math.max(1e-6, mA), modelWeight) * Math.pow(Math.max(1e-6, fA), marketWeight);
-  const poolTotal = poolH + poolD + poolA;
+  // Any weight given to the team model made the forecast worse out of sample (docs/AGENT_ARCHITECTURE.md).
+  const pool = [[mH, fH], [mD, fD], [mA, fA]].map(
+    ([model, market]) => Math.pow(Math.max(1e-6, model), modelWeight) * Math.pow(Math.max(1e-6, market), 1 - modelWeight)
+  );
+  const poolTotal = pool.reduce((s, v) => s + v, 0);
   if (!Number.isFinite(poolTotal) || poolTotal <= 0) return null;
-
-  const home = poolH / poolTotal;
-  const draw = poolD / poolTotal;
-  const away = poolA / poolTotal;
+  const [home, draw, away] = pool.map((v) => v / poolTotal);
 
   const marketAgreement = Number(Math.max(0, Math.min(1, 1 - tvd)).toFixed(4));
 
@@ -1032,23 +1027,92 @@ export function computeMarketConsensus(
   };
 }
 
+export type MarketTotal = { line: number; over: number; under: number };
+
+/** The 1X2 forecast the app publishes: market price without margin, or the team model when there are no odds. */
+export function forecastProbabilities(
+  match: Pick<MatchView, "modelRaw" | "consensus" | "phase">
+): { home: number; draw: number; away: number } {
+  const c = match.phase === "pre" ? match.consensus : null;
+  return c ? { home: c.home, draw: c.draw, away: c.away } : { ...match.modelRaw };
+}
+
+function bisect(low: number, high: number, tooLow: (value: number) => boolean): number {
+  let lo = low, hi = high;
+  for (let i = 0; i < 20; i++) {
+    const mid = (lo + hi) / 2;
+    if (tooLow(mid)) lo = mid; else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/** Share of the stake settled as won for "over", ignoring pushes. Quarter lines split in two. */
+function overShare(total: number, line: number): number {
+  const halves = Number.isInteger(line * 2) ? [line] : [line - 0.25, line + 0.25];
+  const share = halves.map((half) => {
+    let under = 0, push = 0;
+    for (let k = 0; k <= half; k++) {
+      if (k === half) push = poisson(k, total); else under += poisson(k, total);
+    }
+    return (1 - under - push) / (1 - push);
+  });
+  return share.reduce((s, v) => s + v, 0) / share.length;
+}
+
+/** Expected total goals implied by the over/under price without margin. */
+export function impliedTotalGoals(total: MarketTotal | null | undefined): number | null {
+  if (!total || !(total.line >= 0.5 && total.line <= 7.5) || !Number.isInteger(total.line * 4)) return null;
+  if (!(total.over > 1) || !(total.under > 1)) return null;
+  const over = 1 / total.over, under = 1 / total.under;
+  if (over + under < 1 || over + under > 1.18) return null;
+  const target = over / (over + under);
+  return bisect(0.6, 7, (goals) => overShare(goals, total.line) < target);
+}
+
+/**
+ * Ties the goal model to the price: the total comes from the over/under odds (or the team model when missing)
+ * and is split between the teams so that the 1X2 matches the market. Every goals market then derives from the
+ * same distribution. `modelRaw` stays independent for audit.
+ */
+export function anchorMatchToMarket(match: MatchView): MatchView {
+  const consensus = computeMarketConsensus(match);
+  if (!consensus) return { ...match, consensus };
+  const total = Math.min(6.5, Math.max(0.8, impliedTotalGoals(match.marketTotal) ?? match.homeXg + match.awayXg));
+  const target = consensus.home - consensus.away;
+  const split = (gap: number) => scoreMatrix((total + gap) / 2, (total - gap) / 2, SHOT_STRENGTH_RHO);
+  const limit = total - 0.2;
+  const gap = bisect(-limit, limit, (value) => {
+    const fit = summarize(split(value));
+    return fit.home - fit.away < target;
+  });
+  const fitted = split(gap);
+  const fit = summarize(fitted);
+  const matrix = fitted.map((row, h) => row.map((p, a) =>
+    p * (h > a ? consensus.home / fit.home : h === a ? consensus.draw / fit.draw : consensus.away / fit.away)));
+  return {
+    ...match,
+    consensus,
+    homeXg: Number(((total + gap) / 2).toFixed(3)),
+    awayXg: Number(((total - gap) / 2).toFixed(3)),
+    model: summarize(matrix),
+    markets: calculateMarketProbabilities(matrix),
+  };
+}
+
 export function applyHistoricalStrengthToMatch(match: MatchView, records: HistoricalMatchResult[]): MatchView {
   if ((match.phase !== "pre" && match.phase !== "in") || !Array.isArray(records) || records.length === 0) {
-    const base: MatchView = { ...match, modelSource: "recent-form", historicalMatches: 0, historicalHomeMatches: 0, historicalAwayMatches: 0 };
-    return { ...base, consensus: computeMarketConsensus(base) };
+    return anchorMatchToMarket({ ...match, modelSource: "recent-form", historicalMatches: 0, historicalHomeMatches: 0, historicalAwayMatches: 0 });
   }
-  const estimate = estimateHistoricalTeamStrength(
+  const estimate = estimateShotStrength(
     records,
-    { leagueId: match.leagueId, kickoff: match.kickoff, home: match.home, away: match.away },
-    FOOTBALL_STRENGTH_PARAMS
+    { leagueId: match.leagueId, kickoff: match.kickoff, home: match.home, away: match.away }
   );
   if (!estimate.eligible || estimate.homeXg === null || estimate.awayXg === null) {
-    const base: MatchView = { ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches, historicalHomeMatches: estimate.homeMatches, historicalAwayMatches: estimate.awayMatches };
-    return { ...base, consensus: computeMarketConsensus(base) };
+    return anchorMatchToMarket({ ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches, historicalHomeMatches: estimate.homeMatches, historicalAwayMatches: estimate.awayMatches });
   }
-  const matrix = scoreMatrix(estimate.homeXg, estimate.awayXg, estimate.empiricalRho ?? -0.1);
+  const matrix = scoreMatrix(estimate.homeXg, estimate.awayXg, SHOT_STRENGTH_RHO);
   const result = summarize(matrix);
-  const upgraded: MatchView = {
+  return anchorMatchToMarket({
     ...match,
     homeXg: estimate.homeXg,
     awayXg: estimate.awayXg,
@@ -1059,8 +1123,7 @@ export function applyHistoricalStrengthToMatch(match: MatchView, records: Histor
     historicalMatches: estimate.leagueMatches,
     historicalHomeMatches: estimate.homeMatches,
     historicalAwayMatches: estimate.awayMatches
-  };
-  return { ...upgraded, consensus: computeMarketConsensus(upgraded) };
+  });
 }
 
 /** Extracts finished matches with verified integer scores so board loads automatically enrich historical strength ratings. */
@@ -1104,6 +1167,11 @@ export function readOdds(odds:AmericanOdds|undefined):MarketOdds{
   const home=pick(ml.home),draw=pick(ml.draw),away=pick(ml.away);
   return home&&draw&&away?{home,draw,away}:null;
 }
+export function readTotal(total:EspnTotal|undefined,fallbackLine?:number):MarketTotal|null{
+  const over=americanToDecimal(total?.over?.close?.odds),under=americanToDecimal(total?.under?.close?.odds);
+  const line=Number(String(total?.over?.close?.line??fallbackLine??"").replace(/[^0-9.]/g,""));
+  return over&&under&&line>0?{line,over,under}:null;
+}
 function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatchResult[]):MatchView|null{
   const comp=event.competitions?.[0],sides=comp?.competitors??[];
   const home=sides.find(x=>x.homeAway==="home")??sides[0],away=sides.find(x=>x.homeAway==="away")??sides[1];
@@ -1117,6 +1185,7 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
     kickoff:event.date??"",phase,detail:status?.shortDetail??status?.detail??"",
     homeScore:Number.isFinite(hs)?hs:null,awayScore:Number.isFinite(as)?as:null,
     formHome:home.form??"",formAway:away.form??"",...model,odds:readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null,
+    marketTotal:readTotal(comp?.odds?.[0]?.total,comp?.odds?.[0]?.overUnder),
     modelSource:"recent-form",historicalMatches:0};
   return applyHistoricalStrengthToMatch(mapped, history);
 }

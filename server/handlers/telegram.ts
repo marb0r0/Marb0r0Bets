@@ -15,7 +15,6 @@ import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evid
 import {
   calculateLiveForecast,
   collectCompletedMatchesForLedger,
-  computeMarketConsensus,
   fetchFootballBoardByDateDirect,
   getLeaguePrior,
   scoreMatrix,
@@ -25,11 +24,11 @@ import {
   type MatchView,
 } from "../../src/lib/football.ts";
 import { shinFairProbabilities } from "../../src/lib/evolution-agents.ts";
+import { buildPreLiveReading, pickLiveCall } from "../../src/lib/telegram-forecast.ts";
 import { fetchSoccerSummaryRaw } from "../../src/lib/espn-cache.ts";
 import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
-import { evaluateQuant50Suite, type QuantFamily } from "../../src/lib/quant-innovations.ts";
-import { evaluateFootballEvolutionModel } from "../../src/lib/football-evolution.ts";
+import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
 import {
   appendAuditRecord,
   createPredictionAuditRecord,
@@ -40,10 +39,8 @@ import {
 import {
   ALL_AGENT_FAMILIES,
   createEmptyProAgentsState,
-  extractFamilyProbabilitiesFromQuant50,
   normalizeProAgentsState,
   recordAgentErrorPostMortem,
-  selectHighAccuracyLine,
   shouldAbstainFromPick,
   updateProAgentsHedge,
   type ProAgentsMetaState,
@@ -940,7 +937,7 @@ function inferMarketCodeFromReading(pickLabel: string, home: string, away: strin
 }
 
 function computeQuarterKellyForTracking(probability: number, odds: number): number | null {
-  if (!Number.isFinite(probability) || !Number.isFinite(odds) || odds <= 1) return null;
+  if (!MODEL_EVIDENCE.validated || !Number.isFinite(probability) || !Number.isFinite(odds) || odds <= 1) return null;
   const b = odds - 1;
   const fullKelly = (b * probability - (1 - probability)) / b;
   if (fullKelly <= 0) return null;
@@ -1103,126 +1100,14 @@ async function settleTrackedPicks(
 
 function buildPreLiveReadings(
   matches: MatchView[],
-  options: { onlyLisbonDate?: string; limit?: number; study?: AutonomousStudySnapshot; learning?: TelegramLearningState; trackedPicks?: TelegramTrackedPick[] } = {}
+  options: { onlyLisbonDate?: string } = {}
 ): TelegramPreLiveReading[] {
   const now = Date.now();
-  const readings: Array<TelegramPreLiveReading & { kickoffTs: number }> = [];
-  const totalPre = matches.filter((x) => x.phase === "pre" && x.odds).length;
-  for (const m of matches) {
-    if (m.phase !== "pre") continue;
-    const kickoffTs = Date.parse(m.kickoff);
-    if (Number.isFinite(kickoffTs) && kickoffTs < now - 5 * 60 * 1000) continue;
-    if (options.onlyLisbonDate && lisbonDateKey(m.kickoff) !== options.onlyLisbonDate) continue;
-    if (!m.odds || m.odds.home <= 1.01 || m.odds.draw <= 1.01 || m.odds.away <= 1.01) continue;
-    const shin = shinFairProbabilities([m.odds.home, m.odds.draw, m.odds.away]);
-    if (![shin.home, shin.draw, shin.away].every((v) => Number.isFinite(v) && v > 0)) continue;
-    const consensus = computeMarketConsensus(m);
-    const fairH = consensus ? consensus.fairMarket.home : shin.home;
-    const fairD = consensus ? consensus.fairMarket.draw : shin.draw;
-    const fairA = consensus ? consensus.fairMarket.away : shin.away;
-    const outcomes = [
-      { key: "1" as const, label: `${m.home} (1)`, odd: m.odds.home, fair: fairH, model: m.modelRaw.home, safe: `${m.home} ou Empate (1X)` },
-      { key: "X" as const, label: "Empate (X)", odd: m.odds.draw, fair: fairD, model: m.modelRaw.draw, safe: null },
-      { key: "2" as const, label: `${m.away} (2)`, odd: m.odds.away, fair: fairA, model: m.modelRaw.away, safe: `${m.away} ou Empate (X2)` },
-    ];
-    outcomes.sort((a, b) => b.fair - a.fair);
-    const best = outcomes[0];
-    const leagueProfile = options.study?.leagueProfiles?.[m.leagueId];
-    const learnedTemp = options.study?.quantLab?.recommendedTemperature ?? 1;
-    const isCup = /taca|taça|copa|cup|coppa|fa\b/i.test(`${m.leagueId} ${m.league}`);
-    const evo = evaluateFootballEvolutionModel({
-      baseLambdaHome: Math.max(0.35, m.homeXg || 1.25),
-      baseLambdaAway: Math.max(0.3, m.awayXg || 1.05),
-      leagueAvgGoals: leagueProfile?.avgGoals ?? options.study?.globalAvgGoals ?? null,
-      isCupKnockout: isCup,
-      temperature: learnedTemp,
-    });
-    const evoTriple = {
-      home: evo.probabilities.home,
-      draw: evo.probabilities.draw,
-      away: evo.probabilities.away,
-    };
-    const blendedTriple = {
-      home: m.modelRaw.home * 0.55 + evoTriple.home * 0.45,
-      draw: m.modelRaw.draw * 0.55 + evoTriple.draw * 0.45,
-      away: m.modelRaw.away * 0.55 + evoTriple.away * 0.45,
-    };
-    const modelProbForBest = consensus
-      ? consensus[best.key === "1" ? "home" : best.key === "X" ? "draw" : "away"] * 0.65 +
-        evoTriple[best.key === "1" ? "home" : best.key === "X" ? "draw" : "away"] * 0.35
-      : blendedTriple[best.key === "1" ? "home" : best.key === "X" ? "draw" : "away"];
-    const q50 = evaluateQuant50Suite({
-      phase: "pre",
-      league: m.league,
-      market: best.key,
-      odds: best.odd,
-      fairOddsProb: best.fair,
-      odds1x2: m.odds,
-      modelProb: modelProbForBest,
-      modelTriple: blendedTriple,
-      marketTriple: { home: fairH, draw: fairD, away: fairA },
-      historicalMatches: m.historicalMatches,
-      historicalHomeMatches: m.historicalHomeMatches,
-      historicalAwayMatches: m.historicalAwayMatches,
-      homeXg: evo.lambdaHome,
-      awayXg: evo.lambdaAway,
-      leagueAvgGoals: leagueProfile?.avgGoals ?? options.study?.globalAvgGoals ?? null,
-      leagueDrawRate: leagueProfile?.drawRate ?? options.study?.globalDrawRate ?? null,
-      leagueHomeAdvGoals: leagueProfile?.homeAdvGoals ?? null,
-      over25Prob: evo.probabilities.over25,
-      bttsProb: evo.probabilities.btts,
-      kickoffIso: m.kickoff,
-      calibrationBias: options.learning ? getCalibratedProbabilityBias(options.learning, m.league, best.key, "pre") : null,
-      rollingBrier: options.study?.rollingBrier ?? null,
-      rollingLogLoss: options.study?.rollingLogLoss ?? null,
-      driftScore: options.study?.driftScore ?? null,
-      multipleTestsCount: Math.max(1, totalPre),
-      leakageChecked: true,
-    });
-    const familyProbs = extractFamilyProbabilitiesFromQuant50(q50.adjustedProb, q50);
-    // High-accuracy escalation (>=65% target): escalates borderline 1X2 picks to 1X/X2 or DNB
-    const haLine = selectHighAccuracyLine({
-      home: m.home,
-      away: m.away,
-      bestKey: best.key,
-      modelTriple: blendedTriple,
-      odds1x2: m.odds,
-      targetProb: 0.65,
-    });
-    const safeLine =
-      haLine.escalatedToProtected && best.key !== "X"
-        ? `${haLine.selectionLabel} (~${Math.round(haLine.estimatedProb * 100)}%)`
-        : best.key !== "X" && best.fair < 0.72
-          ? `${best.key === "1" ? m.home : m.away} (DNB / Empate Anula)`
-          : q50.recommendedProtection;
-    readings.push({
-      matchId: m.id,
-      league: m.league,
-      match: `${m.home} vs ${m.away}`,
-      kickoff: m.kickoff,
-      pickLabel: best.label,
-      safeLine,
-      odd: best.odd,
-      fairProbPct: best.fair * 100,
-      modelProbPct: q50.adjustedProb * 100,
-      xgHome: evo.lambdaHome,
-      xgAway: evo.lambdaAway,
-      over25Pct: evo.probabilities.over25 * 100,
-      bttsPct: evo.probabilities.btts * 100,
-      book: m.book,
-      historicalMatches: m.historicalMatches,
-      innovationScore: q50.innovationScore,
-      innovationGrade: q50.grade,
-      innovationNote: q50.topBullish[0] ?? q50.topCautions[0] ?? null,
-      agentSnapshot: familyProbs,
-      uncertaintyBoost: evo.uncertaintyBoost,
-      kickoffTs: Number.isFinite(kickoffTs) ? kickoffTs : Number.MAX_SAFE_INTEGER,
-    });
-  }
-  // Chronological kickoff order so the daily 00:01 slate reads cleanly from morning to night
-  readings.sort((a, b) => a.kickoffTs - b.kickoffTs || b.fairProbPct - a.fairProbPct);
-  const sliced = typeof options.limit === "number" && options.limit > 0 ? readings.slice(0, options.limit) : readings;
-  return sliced.map(({ kickoffTs: _k, ...rest }) => rest);
+  return matches
+    .filter((m) => !options.onlyLisbonDate || lisbonDateKey(m.kickoff) === options.onlyLisbonDate)
+    .filter((m) => !(Date.parse(m.kickoff) < now - 5 * 60 * 1000))
+    .flatMap((m) => buildPreLiveReading(m, now) ?? [])
+    .sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff) || b.fairProbPct - a.fairProbPct);
 }
 
 function buildStatsForLiveForecast(
@@ -1267,172 +1152,6 @@ function parseShotsOnTargetTotal(ctx: TelegramRichContext | undefined): number {
   const h = Number(String(row.home).replace(/[^0-9]/g, ""));
   const a = Number(String(row.away).replace(/[^0-9]/g, ""));
   return (Number.isFinite(h) ? h : 0) + (Number.isFinite(a) ? a : 0);
-}
-
-function buildNextLiveCall(params: {
-  match: MatchView;
-  minute: number;
-  homeScore: number;
-  awayScore: number;
-  liveCtx?: TelegramRichContext;
-  liveForecast?: LiveForecast | null;
-  trigger: "kickoff" | "goal" | "red_card" | "2h" | "on_demand";
-  scorerName?: string | null;
-  redTeamName?: string | null;
-  advTeamName?: string | null;
-  learning?: TelegramLearningState;
-}): { label: string; market: string | null; reason: string; probability?: number | null } {
-  const { match, minute, homeScore: hs, awayScore: as, liveCtx, liveForecast, trigger, scorerName, redTeamName, advTeamName, learning } = params;
-  const total = hs + as;
-  const preTotalXg = (match.homeXg || 1.2) + (match.awayXg || 1.1);
-  const sot = parseShotsOnTargetTotal(liveCtx);
-  const paceHigh = preTotalXg >= 2.55 || sot >= Math.max(4, Math.round(minute / 10));
-  const nextOverLine = total + 0.5;
-  const safeUnderLine = total + 1.5;
-
-  type LiveCallCand = { label: string; market: string; reason: string; baseScore: number };
-  const candidates: LiveCallCand[] = [];
-  const pushUnique = (cand: LiveCallCand) => {
-    if (!candidates.some((c) => c.market === cand.market)) candidates.push(cand);
-  };
-
-  if (trigger === "red_card" && redTeamName && advTeamName) {
-    pushUnique({
-      label: `Mais de ${nextOverLine.toFixed(1)} golos`,
-      market: `Over ${nextOverLine.toFixed(1)}`,
-      reason: `${redTeamName} ficou reduzida a 10 jogadores aos ${minute || "?"}'. Com vantagem numérica, ${advTeamName} tende a criar mais volume e abrir espaços para golos.`,
-      baseScore: 0.72,
-    });
-    if (minute >= 55) {
-      pushUnique({
-        label: `Menos de ${safeUnderLine.toFixed(1)} golos`,
-        market: `Under ${safeUnderLine.toFixed(1)}`,
-        reason: `Apesar da expulsão de ${redTeamName}, o tempo útil já está curto (${minute || "?"}') para 2+ golos adicionais.`,
-        baseScore: 0.54,
-      });
-    }
-  } else if (trigger === "goal") {
-    const who = scorerName ? `Após o golo de ${scorerName} (${hs}-${as})` : `Com o marcador em ${hs}-${as}`;
-    pushUnique({
-      label: `Mais de ${nextOverLine.toFixed(1)} golos`,
-      market: `Over ${nextOverLine.toFixed(1)}`,
-      reason: `${who}, ainda há tempo e ritmo ofensivo${sot > 0 ? ` (${sot} remates à baliza)` : ""} para surgir pelo menos mais 1 golo.`,
-      baseScore: minute <= 68 && (paceHigh || (hs > 0 && as > 0)) ? 0.68 : minute <= 60 ? 0.55 : 0.42,
-    });
-    if (hs === 0 || as === 0) {
-      pushUnique({
-        label: "Ambas marcam (Sim)",
-        market: "BTTS Yes",
-        reason: `${who}, a equipa em desvantagem tem de subir linhas e o modelo pré-jogo apontava ${Math.round(match.model.btts * 100)}% para ambas marcarem.`,
-        baseScore: minute <= 65 && match.model.btts >= 0.48 ? 0.63 : 0.46,
-      });
-    }
-    pushUnique({
-      label: `Menos de ${safeUnderLine.toFixed(1)} golos`,
-      market: `Under ${safeUnderLine.toFixed(1)}`,
-      reason: `${who} já na fase adiantada (${minute || "?"}'), tendência para gestão de resultado e menor número de oportunidades claras.`,
-      baseScore: minute > 68 ? 0.66 : !paceHigh && minute >= 45 ? 0.57 : 0.44,
-    });
-  } else {
-    if (total === 0 && minute >= 40 && !paceHigh) {
-      pushUnique({
-        label: "Menos de 2.5 golos",
-        market: "Under 2.5",
-        reason: `Jogo fechado (${hs}-${as}${sot > 0 ? `, só ${sot} remates à baliza` : ""}) — ritmo curto para 3 golos até ao apito final.`,
-        baseScore: 0.68,
-      });
-    }
-    if (total >= 2 && minute <= 68) {
-      pushUnique({
-        label: `Mais de ${nextOverLine.toFixed(1)} golos`,
-        market: `Over ${nextOverLine.toFixed(1)}`,
-        reason: `Jogo aberto (${total} golos até aos ${minute || "?"}'${sot > 0 ? `, ${sot} remates à baliza` : ""}) com tendência para mais golos.`,
-        baseScore: 0.67,
-      });
-    }
-    if (total === 0 && minute <= 35) {
-      pushUnique({
-        label: "Mais de 1.5 golos",
-        market: "Over 1.5",
-        reason: `Ainda cedo (${minute || "?"}') com projeção pré-jogo de ${preTotalXg.toFixed(1)} xG — margem forte para o marcador mexer.`,
-        baseScore: preTotalXg >= 2.5 ? 0.66 : 0.54,
-      });
-    }
-    if ((hs > 0 && as === 0) || (as > 0 && hs === 0)) {
-      const trailingTeam = hs > 0 ? match.away : match.home;
-      pushUnique({
-        label: "Ambas marcam (Sim)",
-        market: "BTTS Yes",
-        reason: `${trailingTeam} está atrás do marcador e o modelo dava ${Math.round(match.model.btts * 100)}% para ambas marcarem.`,
-        baseScore: minute <= 65 && match.model.btts >= 0.52 ? 0.64 : 0.47,
-      });
-    }
-    pushUnique({
-      label: `Mais de ${nextOverLine.toFixed(1)} golos`,
-      market: `Over ${nextOverLine.toFixed(1)}`,
-      reason: `Leitura baseada no estado atual (${hs}-${as} aos ${minute || "?"}') e projeção de ${preTotalXg.toFixed(1)} golos.`,
-      baseScore: minute <= 70 ? 0.58 : 0.41,
-    });
-    pushUnique({
-      label: `Menos de ${safeUnderLine.toFixed(1)} golos`,
-      market: `Under ${safeUnderLine.toFixed(1)}`,
-      reason: `Reta final (${hs}-${as} aos ${minute || "?"}') com margem curta para 2+ golos adicionais.`,
-      baseScore: minute > 70 ? 0.65 : !paceHigh ? 0.53 : 0.43,
-    });
-  }
-
-  const findLiveMarketProb = (marketCode: string): number | null => {
-    if (!liveForecast) return null;
-    const m = marketCode.toLowerCase();
-    const overMatch = m.match(/^over\s+(\d+(?:\.\d+)?)$/);
-    if (overMatch) {
-      const target = `Over ${overMatch[1].replace(".", ",")}`;
-      return liveForecast.markets.find((mk) => mk.name === target)?.probability ?? null;
-    }
-    const underMatch = m.match(/^under\s+(\d+(?:\.\d+)?)$/);
-    if (underMatch) {
-      const target = `Under ${underMatch[1].replace(".", ",")}`;
-      return liveForecast.markets.find((mk) => mk.name === target)?.probability ?? null;
-    }
-    if (m === "btts yes") {
-      return liveForecast.markets.find((mk) => mk.name === "BTTS — Sim")?.probability ?? null;
-    }
-    return null;
-  };
-
-  const scored = candidates.map((cand) => {
-    const learn = getLearningScoreAdjustment(learning, match.league, cand.market, "in");
-    const bias = getCalibratedProbabilityBias(learning, match.league, cand.market, "in");
-    const rawProb = findLiveMarketProb(cand.market);
-    const calProb = rawProb !== null ? Math.max(0.05, Math.min(0.95, rawProb - bias)) : null;
-    // Blend real Dixon-Coles live probability with heuristic tactical trigger score
-    const effectiveBase = calProb !== null ? 0.55 * calProb + 0.45 * cand.baseScore : cand.baseScore;
-    return { cand, learn, calProb, score: effectiveBase + learn.adjustment };
-  });
-  const allowed = scored.filter((item) => !item.learn.avoid);
-  const pool = allowed.length > 0 ? allowed : scored;
-  pool.sort((a, b) => b.score - a.score);
-  const winner = pool[0];
-  const avoidedNames = scored.filter((item) => item.learn.avoid).map((item) => item.cand.market);
-
-  let reason = winner.cand.reason;
-  if (winner.calProb !== null) {
-    reason += ` (modelo live: ${Math.round(winner.calProb * 100)}%)`;
-  }
-  if (allowed.length === 0 && winner.learn.reason) {
-    reason += ` (${winner.learn.reason})`;
-  } else if (avoidedNames.length > 0 && winner.cand.market !== avoidedNames[0]) {
-    reason += " (alternativa escolhida pela aprendizagem recente).";
-  } else if (winner.learn.adjustment >= 0.015) {
-    reason += " (priorizado pela aprendizagem recente).";
-  }
-
-  return {
-    label: winner.cand.label,
-    market: winner.cand.market,
-    reason,
-    probability: winner.calProb,
-  };
 }
 
 function buildLiveReading(
@@ -2190,20 +1909,11 @@ export async function runScheduledPreMatchDigest(options?: {
 
   const todayLisbon = lisbonDateKey();
   const lisbonClock = lisbonHourMinute();
-  const todayReadingsAll = buildPreLiveReadings(scanResult.matches, {
-    onlyLisbonDate: todayLisbon,
-    study: store.studyState,
-    learning: store.learning,
-    trackedPicks: store.trackedPicks,
-  });
+  const todayReadingsAll = buildPreLiveReadings(scanResult.matches, { onlyLisbonDate: todayLisbon });
   const targetReadingsAll =
     todayReadingsAll.length > 0
       ? todayReadingsAll
-      : buildPreLiveReadings(scanResult.matches, {
-          study: store.studyState,
-          learning: store.learning,
-          trackedPicks: store.trackedPicks,
-        });
+      : buildPreLiveReadings(scanResult.matches);
   const usingTodaySlate = todayReadingsAll.length > 0;
 
   // Send the FULL daily cartaz (00:01) listing ALL matches to monitor/bet for the Lisbon day
@@ -2219,7 +1929,6 @@ export async function runScheduledPreMatchDigest(options?: {
       readings,
       valueMatchIds: valueIds,
       studyMatchesCount: store.studyState?.totalMatches || scanResult.historyCount,
-      studyQualityScore: store.studyState?.dataQualityScore,
       appUrl,
     });
     let sSent = 0;
@@ -2389,10 +2098,9 @@ export async function runScheduledPreMatchDigest(options?: {
               selection: card.reading.pickLabel,
               odds: card.reading.odd,
               fairOddsProb: card.reading.fairProbPct / 100,
-              modelProb: card.reading.modelProbPct / 100,
-              calibratedProb: card.reading.modelProbPct / 100,
+              modelProb: card.reading.fairProbPct / 100,
+              calibratedProb: card.reading.fairProbPct / 100,
               historicalMatches: card.match.historicalMatches,
-              innovationScore: card.reading.innovationScore ?? null,
               emittedAt,
               kickoff: card.match.kickoff,
               odds1x2: card.match.odds,
@@ -2411,11 +2119,10 @@ export async function runScheduledPreMatchDigest(options?: {
               market: marketCode,
               selection: card.reading.pickLabel,
               odds: card.reading.odd,
-              probability: Number((card.reading.modelProbPct / 100).toFixed(4)),
+              probability: Number((card.reading.fairProbPct / 100).toFixed(4)),
               fairOddsProb: Number((card.reading.fairProbPct / 100).toFixed(4)),
               agentSnapshot: card.reading.agentSnapshot,
               auditId: auditRec.auditId,
-              innovationScore: card.reading.innovationScore ?? null,
               stakeUnits: null,
               placedAt: emittedAt,
               placedPhase: "pre",
@@ -2536,7 +2243,6 @@ export async function runScheduledPreMatchDigest(options?: {
         familyProbs: readingMatch?.agentSnapshot as Partial<Record<QuantFamily, number>> | undefined,
         driftScore: store.studyState.driftScore,
         historicalMatches: p.historicalMatches,
-        uncertaintyBoost: readingMatch?.uncertaintyBoost ?? 0,
         edge: p.edge,
       });
       if (abstention.abstain) {
@@ -2609,7 +2315,6 @@ export async function runScheduledPreMatchDigest(options?: {
             edge: p.edge,
             ev: p.expectedValue,
             historicalMatches: p.historicalMatches,
-            innovationScore: readingMatch?.innovationScore ?? null,
             emittedAt,
             kickoff: match.kickoff,
             odds1x2: match.odds,
@@ -2632,7 +2337,6 @@ export async function runScheduledPreMatchDigest(options?: {
             fairOddsProb: fairProb ? Number(fairProb.toFixed(4)) : null,
             agentSnapshot: snap,
             auditId: auditRec.auditId,
-            innovationScore: readingMatch?.innovationScore ?? null,
             stakeUnits: computeQuarterKellyForTracking(p.probability, p.odds),
             placedAt: emittedAt,
             placedPhase: "pre",
@@ -2895,17 +2599,13 @@ export async function runScheduledLiveScan() {
       if (eligibleTargets.length === 0) return;
       const liveCtx = await ensureLiveCtx();
       const liveForecast = computeLiveForecastSafe(match, liveCtx);
-      const nextCall = buildNextLiveCall({
+      const nextCall = pickLiveCall({
         match,
         minute,
         homeScore: hs,
         awayScore: as,
-        liveCtx,
-        liveForecast,
-        trigger: params.trigger,
-        scorerName: params.scorerName,
-        redTeamName: params.redTeamName,
-        advTeamName: params.advTeamName,
+        shotsOnTarget: parseShotsOnTargetTotal(liveCtx),
+        forecast: liveForecast,
         learning: store.learning,
       });
       const reading = {
@@ -2930,11 +2630,11 @@ export async function runScheduledLiveScan() {
           sent++;
           liveCardsSent++;
           eventSent++;
-          if (nextCall.market) {
+          if (nextCall.market && nextCall.probability !== null) {
             const pickId = `livecall:${match.id}:${params.trigger}:${score}:${minute}:${sub.chatId}`;
             const liveOdd = liveOdds ? (nextCall.market === "1" ? liveOdds.home : nextCall.market === "2" ? liveOdds.away : 1.0) : 1.0;
             const emittedAt = new Date(now).toISOString();
-            const liveProb = nextCall.probability ?? 0.55;
+            const liveProb = nextCall.probability;
             const liveAudit = createPredictionAuditRecord({
               pickId,
               matchId: match.id,
@@ -2965,7 +2665,7 @@ export async function runScheduledLiveScan() {
               market: nextCall.market,
               selection: `${match.home} vs ${match.away} · ${nextCall.label}`,
               odds: liveOdd,
-              probability: nextCall.probability ?? null,
+              probability: nextCall.probability,
               agentSnapshot: liveAudit.agentSnapshot,
               auditId: liveAudit.auditId,
               stakeUnits: null,
@@ -3323,7 +3023,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     prev.active = true;
     prev.updatedAt = new Date().toISOString();
     store.subscribers[chatIdRaw] = prev;
-    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Recebes automaticamente prognósticos pré-live (cartaz diário às 00:01) e ao vivo (sem repetir jogos até liquidar GREEN/RED).")}\n\n${e("Comandos: /picks · /live · /stats · /status · /ev 3 · /stop · /ajuda")}`;
+    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Recebes a lista de jogos às 00:01, prognósticos antes de cada jogo, alertas ao vivo e o resumo às 23:59.")}\n\n${e("/hoje: todos os jogos do dia · /picks: os 8 mais prováveis · /live: jogos a decorrer · /resumo: resultados de hoje · /stats: acerto até agora · /stop: silenciar")}`;
   } else if (parsed.command === "stop") {
     prev.active = false;
     prev.updatedAt = new Date().toISOString();
@@ -3360,6 +3060,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     const todayAll = buildPreLiveReadings(scanResult.matches, { onlyLisbonDate: todayLisbon });
     const readings = (todayAll.length > 0 ? todayAll : buildPreLiveReadings(scanResult.matches))
       .filter((r) => !sentIds.has(r.matchId))
+      .sort((a, b) => b.fairProbPct - a.fairProbPct)
       .slice(0, Math.max(0, 8 - outMessages.length));
     for (const r of readings) {
       const m = mById.get(r.matchId);
@@ -3400,7 +3101,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
         const liveOdds = matchApiFootballOdds(m, store.apiFootball.liveOdds)?.odds ?? null;
         const ctx = await fetchTelegramRichContext(m);
         const liveForecast = computeLiveForecastSafe(m, ctx);
-        const nextCall = buildNextLiveCall({ match: m, minute, homeScore: hs, awayScore: as, liveCtx: ctx, liveForecast, trigger: "on_demand", learning: store.learning });
+        const nextCall = pickLiveCall({ match: m, minute, homeScore: hs, awayScore: as, shotsOnTarget: parseShotsOnTargetTotal(ctx), forecast: liveForecast, learning: store.learning });
         outLive.push(
           formatLiveReadingAlert(
             {
@@ -3429,26 +3130,16 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
     const scanResult = await loadFootballCandidatesAsync(store);
     const todayLisbon = lisbonDateKey();
-    const todayList = buildPreLiveReadings(scanResult.matches, {
-      onlyLisbonDate: todayLisbon,
-      study: store.studyState,
-      learning: store.learning,
-      trackedPicks: store.trackedPicks,
-    });
+    const todayList = buildPreLiveReadings(scanResult.matches, { onlyLisbonDate: todayLisbon });
     const list =
       todayList.length > 0
         ? todayList
-        : buildPreLiveReadings(scanResult.matches, {
-            study: store.studyState,
-            learning: store.learning,
-            trackedPicks: store.trackedPicks,
-          });
+        : buildPreLiveReadings(scanResult.matches);
     const msgs = formatFullDailySlateMessages({
       dateLabel: lisbonShortDateLabel(todayLisbon),
       readings: list,
       valueMatchIds: scanResult.candidates.filter((c) => !c.degraded).map((c) => c.matchId),
       studyMatchesCount: store.studyState?.totalMatches || scanResult.historyCount,
-      studyQualityScore: store.studyState?.dataQualityScore,
       appUrl,
     });
     for (let idx = 0; idx < msgs.length; idx++) {
@@ -3565,7 +3256,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     reply =
       preferenceStatus +
       "\n" +
-      e(`Estudo: ${store.studyState.totalMatches} jogos · Qualidade ${store.studyState.dataQualityScore}/100 · ${store.studyState.leaguesReadyCount} ligas A/B · 1024 regras ativas.`) +
+      e(`Estudo: ${store.studyState.totalMatches} jogos · Qualidade ${store.studyState.dataQualityScore}/100 · ${store.studyState.leaguesReadyCount} ligas A/B.`) +
       "\n" +
       e(`Picks: ${pendingCount} abertos · ${settledCount} liquidados (🟢 ${store.learning.totalGreen} / 🔴 ${store.learning.totalRed} / ⚪ ${store.learning.totalVoid}).`) +
       "\n" +

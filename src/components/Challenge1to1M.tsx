@@ -477,8 +477,8 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
                   : m.consensus.fairMarket.draw
               : null;
             const calibratedProb =
-              fairMarketProb !== null && fairMarketProb > 0.02 && fairMarketProb < 0.98
-                ? Math.min(0.98, Math.max(0.05, 0.55 * modelSideProb + 0.45 * fairMarketProb))
+              fairMarketProb !== null
+                ? fairMarketProb
                 : Math.min(0.98, Math.max(0.05, modelSideProb > 0 ? modelSideProb : consensus));
 
             upsertMatchCandidate({

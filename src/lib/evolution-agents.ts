@@ -1,3 +1,4 @@
+import { AGREEMENT_NOTE, votingFamily } from "./agent-evidence.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import type {
   AgentConsensusVote,
@@ -1034,7 +1035,7 @@ export function decorrelateAgentVotes(
   // Count how many decisive votes come from each family cluster to dampen redundant signals (1/sqrt(k))
   const familyCounts = new Map<string, number>();
   for (const v of decisive) {
-    const fKey = (v.family || "geral").toLowerCase();
+    const fKey = votingFamily(v);
     familyCounts.set(fKey, (familyCounts.get(fKey) ?? 0) + 1);
   }
   const decisiveFamiliesCount = familyCounts.size;
@@ -1043,7 +1044,7 @@ export function decorrelateAgentVotes(
   let totalWeight = 0;
 
   for (const v of decisive) {
-    const fKey = (v.family || "geral").toLowerCase();
+    const fKey = votingFamily(v);
     const clusterSize = familyCounts.get(fKey) ?? 1;
     const decorrelation = 1 / Math.sqrt(clusterSize);
     const brierRel = familyWeights?.[fKey] ?? 1.0;
@@ -1086,7 +1087,7 @@ export function decorrelateAgentVotes(
     weightedMeetsThreshold75,
     decisiveFamiliesCount,
     fractured,
-    summary: `Consenso decorrelacionado (${decisiveFamiliesCount} fam. · Brier×convicção): ${pct.toFixed(1)}% em ${top.code} (peso efetivo ${totalWeight.toFixed(1)}).`,
+    summary: `Acordo dos agentes: ${pct.toFixed(0)}% em ${top.code}, contando ${decisiveFamiliesCount} famílias de sinais diferentes. ${AGREEMENT_NOTE}`,
   };
 }
 
