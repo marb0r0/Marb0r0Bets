@@ -23,9 +23,23 @@ export default function AccessGate({ status, onAuthenticated }: Props) {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        setError(response.status === 503
-          ? "A autenticação ainda não está configurada no servidor."
-          : "Palavra-passe incorreta. Tenta novamente.");
+        const errCode = typeof data?.error === "string" ? data.error : "";
+        if (errCode === "login_temporarily_unavailable") {
+          setError("O serviço de login está temporariamente indisponível. Tenta novamente dentro de instantes.");
+        } else if (response.status === 503 || errCode === "auth_not_configured") {
+          setError("A autenticação ainda não está configurada no servidor (verifica APP_ACCESS_PASSWORD, APP_SESSION_SECRET e DATABASE_URL).");
+        } else if (response.status === 429 || errCode === "too_many_login_attempts") {
+          const secs = Number(data?.retryAfter) || 0;
+          setError(
+            secs > 0
+              ? `Demasiadas tentativas. Tenta novamente em ${Math.ceil(secs / 60)} min.`
+              : "Demasiadas tentativas. Tenta novamente mais tarde."
+          );
+        } else if (response.status === 403) {
+          setError("Pedido bloqueado pela validação de origem. Atualiza a página e tenta novamente.");
+        } else {
+          setError("Palavra-passe incorreta. Tenta novamente.");
+        }
         return;
       }
       setPassword("");
