@@ -34,4 +34,4 @@ export const votingFamily = (vote: { id?: string; family?: string }): string =>
  * Mesmo quando 75% ou mais dos agentes independentes concordavam com o favorito, este ganhou 58,7% das
  * vezes contra 58,4% previstos pelo mercado: o acordo não acrescenta probabilidade.
  */
-export const AGREEMENT_NOTE = "O acordo entre agentes não é a probabilidade de acertar: essa vem do preço do mercado.";
+export const AGREEMENT_NOTE = "O acordo entre agentes não é a probabilidade de acertar: essa é a percentagem indicada no jogo.";

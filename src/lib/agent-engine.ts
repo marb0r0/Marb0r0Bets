@@ -1376,8 +1376,10 @@ export function runMatchAgents(
     blockingFlags.push(msg);
   }
 
+  // Com a previsão no preço do mercado, a discordância do modelo das equipas é só uma segunda opinião.
+  const publishesMarketPrice = marketAnchored && match.consensus?.modelWeight === 0;
   const marketGapWarning =
-    fair && rawModelProbabilities
+    fair && rawModelProbabilities && !publishesMarketPrice
       ? Math.max(
           Math.abs(rawModelProbabilities.home - fair.home),
           Math.abs(rawModelProbabilities.draw - fair.draw),

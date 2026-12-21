@@ -810,7 +810,6 @@ export function MatchCard({
     [m, activeDetail, context, previousTelemetry, degradedLiveCategories, learningState]
   );
   const liveForecast = liveReport?.forecast ?? null;
-  const forecast = forecastProbabilities(m);
   const agentReport = useMemo(
     () =>
       precomputedReport ??
@@ -819,6 +818,8 @@ export function MatchCard({
         : null),
     [precomputedReport, m, context, activeDetail, learningState]
   );
+  // Sem odds os agentes ajustam o modelo: a barra e o texto mostram o mesmo número.
+  const forecast = (m.phase === "pre" && agentReport?.probabilities) || forecastProbabilities(m);
 
   const cardPropsForecast = useMemo(() => {
     if (!expanded) return agentReport?.propsForecast ?? liveReport?.propsForecast ?? null;

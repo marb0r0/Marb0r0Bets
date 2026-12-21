@@ -103,8 +103,8 @@ export const MIN_USEFUL_FAIR_ODDS = 1.1;
 
 /** Medido em jogos de jul/2024 a set/2026, 15 ligas, com `npm run backtest:core`. */
 export const HIT_RATE_NOTE =
-  "Acertar muito não é o mesmo que ganhar dinheiro. Em 20 866 picks deste tipo o acerto foi de 84,6%, " +
-  "mas nas 4296 com odds conhecidas o retorno foi de -3,8%. " +
+  "Acertar muito não é o mesmo que ganhar dinheiro. Em 20 986 picks deste tipo o acerto foi de 84,6%, " +
+  "mas nas 4331 com odds conhecidas o retorno foi de -3,8%. " +
   "Só têm valor se a tua casa pagar mais do que a odd justa.";
 
 export function calibrateMarketProbability(
