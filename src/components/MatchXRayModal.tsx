@@ -20,6 +20,7 @@ import {
   type LiveTelemetrySnapshot,
   type MatchDetail,
   type MatchView,
+  forecastProbabilities,
 } from "../lib/football";
 import { evaluateQuarterAsianHandicap } from "../lib/forecast-ensemble";
 import { runLiveMatchAgents, runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
@@ -291,7 +292,7 @@ export default function MatchXRayModal({
     if (!m || !agentReport) return null;
     return superviseForecast({
       match: `${m.home} vs ${m.away}`,
-      forecast: agentReport.probabilities ?? m.modelRaw,
+      forecast: agentReport.probabilities ?? forecastProbabilities(m),
       marketFair: m.consensus?.fairMarket ?? null,
       dataQuality: [
         ...(m.modelSource === "recent-form" ? ["Amostra histórica curta — a usar forma recente."] : []),
@@ -581,10 +582,10 @@ export default function MatchXRayModal({
                 {(["1", "X", "2"] as const).map((side) => {
                   const p =
                     side === "1"
-                      ? m.modelRaw.home
+                      ? forecastProbabilities(m).home
                       : side === "X"
-                        ? m.modelRaw.draw
-                        : m.modelRaw.away;
+                        ? forecastProbabilities(m).draw
+                        : forecastProbabilities(m).away;
                   const o =
                     side === "1"
                       ? m.odds?.home

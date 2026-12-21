@@ -1,7 +1,7 @@
 import { Clock, Crosshair, Trophy } from "lucide-react";
 import type { LiveMatchAgentReport, MatchAgentReport } from "../lib/agent-engine";
 import type { SuperiorAgentSynthesis } from "../lib/agent-intelligence";
-import type { MatchView } from "../lib/football";
+import { forecastProbabilities, type MatchView } from "../lib/football";
 import { findBestEligiblePick, pct, type SlipPick } from "../types";
 
 export type MatchBoardViewProps = {
@@ -115,9 +115,9 @@ function QuickOddsButtons({
     >
       {(
         [
-          { key: "1", selection: m.home, odds: m.odds.home, prob: m.modelRaw.home },
-          { key: "X", selection: "Empate", odds: m.odds.draw, prob: m.modelRaw.draw },
-          { key: "2", selection: m.away, odds: m.odds.away, prob: m.modelRaw.away },
+          { key: "1", selection: m.home, odds: m.odds.home, prob: forecastProbabilities(m).home },
+          { key: "X", selection: "Empate", odds: m.odds.draw, prob: forecastProbabilities(m).draw },
+          { key: "2", selection: m.away, odds: m.odds.away, prob: forecastProbabilities(m).away },
         ] as const
       ).map((opt) => {
         const pick: SlipPick = {
@@ -185,7 +185,7 @@ export function QuantTableView({
             const probs =
               m.phase === "in" && live?.forecast
                 ? live.forecast.probabilities
-                : m.modelRaw;
+                : forecastProbabilities(m);
 
             return (
               <tr
@@ -325,7 +325,7 @@ export function LeagueBoardView({
                 {consensus75Count > 0 && (
                   <>
                     <span aria-hidden="true">·</span>
-                    <span>{consensus75Count} consenso &gt;75%</span>
+                    <span>{consensus75Count} com acordo &gt;75%</span>
                   </>
                 )}
                 <span aria-hidden="true">·</span>
@@ -432,7 +432,7 @@ export function TacticalMuralView({
         const probs =
           m.phase === "in" && live?.forecast
             ? live.forecast.probabilities
-            : m.modelRaw;
+            : forecastProbabilities(m);
 
         return (
           <article

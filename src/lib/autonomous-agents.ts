@@ -2707,29 +2707,6 @@ export function refinePreMatchProbabilitiesWithAutonomousAgents(params: {
     }
   }
 
-  // 7. Multi-family decorrelated agent quorum nudge (strictly bounded)
-  if (
-    decorrelatedConsensus.decisiveFamiliesCount >= 5 &&
-    decorrelatedConsensus.topOutcome &&
-    decorrelatedConsensus.weightedConsensusPct >= 78
-  ) {
-    const strength = clamp((decorrelatedConsensus.weightedConsensusPct - 62) / 100, 0, 0.35);
-    const nudge = 0.072 * strength;
-    if (decorrelatedConsensus.topOutcome === "1") sideLogitShift += nudge;
-    else if (decorrelatedConsensus.topOutcome === "2") sideLogitShift -= nudge;
-    else drawLogitShift += nudge;
-  } else if (
-    decorrelatedConsensus.decisiveFamiliesCount >= 3 &&
-    decorrelatedConsensus.topOutcome &&
-    decorrelatedConsensus.weightedConsensusPct >= 66
-  ) {
-    const strength = clamp((decorrelatedConsensus.weightedConsensusPct - 62) / 100, 0, 0.35);
-    const nudge = 0.06 * strength;
-    if (decorrelatedConsensus.topOutcome === "1") sideLogitShift += nudge;
-    else if (decorrelatedConsensus.topOutcome === "2") sideLogitShift -= nudge;
-    else drawLogitShift += nudge;
-  }
-
   // Cap net logit shift strictly so probabilities remain anchored and well-calibrated
   sideLogitShift = clamp(sideLogitShift, -0.14, 0.14);
   drawLogitShift = clamp(drawLogitShift, -0.08, 0.1);

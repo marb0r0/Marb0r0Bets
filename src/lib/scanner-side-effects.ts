@@ -41,14 +41,11 @@ export function notifyScannerActionable(
 
 export function notifyScannerStrongConsensus(
   storage: Storage | null | undefined,
-  items: Array<{ match: string; selection: string; consensusPct: number; matchId: string }>
+  items: Array<{ match: string; selection: string; probability: number; matchId: string }>
 ): number {
   if (!storage) return 0;
   try {
-    return notifyStrongConsensus(
-      items.filter((i) => i.consensusPct >= 0.75),
-      storage
-    );
+    return notifyStrongConsensus(items, storage);
   } catch {
     return 0;
   }

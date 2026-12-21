@@ -16,7 +16,8 @@ import { emptyAgentLearningState } from "./agent-learning.ts";
 import { buildHistoricalTelemetryForecast } from "./historical-team-stats.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 const base: MatchView = {id:"1",league:"Liga",leagueId:"por.1",home:"Casa",away:"Fora",kickoff:"2099-01-01T18:00:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,formHome:"WWWDW",formAway:"WDDWL",model:{home:.8,draw:.1,away:.1,over25:.6,btts:.4},modelRaw:{home:.8,draw:.1,away:.1},markets:[{name:"1",probability:.8,group:"Resultado"},{name:"X2",probability:.2,group:"Dupla hipótese"}],homeXg:2,awayXg:.5,odds:{home:1.5,draw:5,away:7},book:"Book",modelSource:"historical-strength",historicalMatches:30,historicalHomeMatches:15,historicalAwayMatches:15};
-const withMarketConsensus=(match: MatchView): MatchView =>({...match,consensus:computeMarketConsensus(match)});
+// Peso explícito: estes testes exercitam os filtros de valor, que com o preço do mercado sozinho nunca abrem.
+const withMarketConsensus=(match: MatchView): MatchView =>({...match,consensus:computeMarketConsensus(match,0.55)});
 test("pre-match report cache invalidates when an interior historical result changes", () => {
   const fixture = withMarketConsensus({ ...base, id: "history-cache-audit" });
   const history: HistoricalMatchResult[] = [
@@ -150,7 +151,7 @@ test("125-agent consensus detects >75% agreement even without odds and rejects s
   assert.equal(strongNoOdds.agentConsensus.meetsThreshold75,true);
   assert.ok(strongNoOdds.agentConsensus.consensusPct>75);
   assert.equal(strongNoOdds.agentConsensus.topOutcome,"1");
-  assert.match(strongNoOdds.recommendation.headline,/Consenso >75%/);
+  assert.match(strongNoOdds.recommendation.headline,/^Sem odds · Vitória Casa: \d/);
 
   const splitVotes = [
     ...(["1", "1", "1", "1"] as const).map((vote, i) => ({ id: `home-${i}`, agent: `Home ${i}`, family: `home-family-${i}`, status: "executed" as const, vote, confidence: 0.6, reason: "home" })),

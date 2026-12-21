@@ -209,15 +209,15 @@ export function notifyActionableTips(
 }
 
 export function notifyStrongConsensus(
-  items: Array<{ match: string; selection: string; consensusPct: number; matchId: string }>,
+  items: Array<{ match: string; selection: string; probability: number; matchId: string }>,
   storage?: Storage | null
 ): number {
   if (!getNotifyCategoryPrefs(storage).consensus) return 0;
   let sent = 0;
   for (const item of items) {
-    if (item.consensusPct < 0.75) continue;
+    if (item.probability < 0.65) continue;
     const ok = sendLocalNotification({
-      title: `Consenso ${(item.consensusPct * 100).toFixed(0)}%`,
+      title: `${(item.probability * 100).toFixed(0)}% de probabilidade`,
       body: `${item.match} → ${item.selection}`,
       tag: `cons-${item.matchId}`,
       dedupKey: `cons:${item.matchId}`,

@@ -254,11 +254,15 @@ test("recomputes learned agent weights, penalizes erratic agents, and feeds back
 
   // Verify runMatchAgents keeps rawModelProbabilities pure while applying calibration to probabilities
   const futureMatch = makePreMatch("f1", "2099-05-01T18:00:00Z", { league: "Liga Teste" });
-  const enrichedFuture = { ...futureMatch, consensus: computeMarketConsensus(futureMatch) };
+  const enrichedFuture = { ...futureMatch, odds: null, consensus: null };
   const uncalibrated = runMatchAgents(enrichedFuture, null, null, { learningState: null });
   const calibrated = runMatchAgents(enrichedFuture, null, null, { learningState: state });
   assert.deepEqual(calibrated.rawModelProbabilities, uncalibrated.rawModelProbabilities);
   assert.ok(calibrated.probabilities!.home < uncalibrated.probabilities!.home);
+  // With odds the published forecast is the market price: local learning must not move it
+  const priced = { ...futureMatch, consensus: computeMarketConsensus(futureMatch) };
+  const pricedReport = runMatchAgents(priced, null, null, { learningState: state });
+  assert.ok(Math.abs(pricedReport.probabilities!.home - priced.consensus!.home) < 1e-9);
 
   // Verify penalized live category loses priority or score in runLiveMatchAgents
   const liveTest: MatchView = {

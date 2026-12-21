@@ -22,7 +22,7 @@ import {
   optimizePortfolioStakes,
   shinFairProbabilities,
 } from "./evolution-agents.ts";
-import type { MatchView } from "./football.ts";
+import { forecastProbabilities, impliedTotalGoals, type MatchView } from "./football.ts";
 import type { PrecisionMetaConsensus } from "./autonomous-agents.ts";
 import { calibrateMarketProbability, MIN_USEFUL_FAIR_ODDS } from "./market-calibration.ts";
 import type { ClosingLineItem } from "./server-sync.ts";
@@ -125,7 +125,7 @@ export function enhanceDecisionCandidates<T extends DecisionCandidate>(
     const evolutionCautions: string[] = [];
 
     const baseTriple: ProbabilityTriple = match
-      ? { ...match.modelRaw }
+      ? forecastProbabilities(match)
       : {
           home: candidate.market === "1" ? candidate.probability : (1 - candidate.probability) / 2,
           draw: candidate.market === "X" ? candidate.probability : (1 - candidate.probability) / 2,
@@ -610,7 +610,7 @@ export function buildHighAccuracyCorePicks(
           : modelProb;
         if (match.consensus) {
           rationale.push(
-            `Blended modelo+mercado (${(prob * 100).toFixed(1)}% · acordo ${(match.consensus.marketAgreement * 100).toFixed(0)}%).`
+            `Preço do mercado sem margem: ${(prob * 100).toFixed(1)}%.`
           );
         }
         if (steamHome?.steamSupport) {
@@ -627,7 +627,7 @@ export function buildHighAccuracyCorePicks(
           : modelProb;
         if (match.consensus) {
           rationale.push(
-            `Blended modelo+mercado (${(prob * 100).toFixed(1)}% · acordo ${(match.consensus.marketAgreement * 100).toFixed(0)}%).`
+            `Preço do mercado sem margem: ${(prob * 100).toFixed(1)}%.`
           );
         }
         if (steamAway?.steamSupport) {
@@ -694,7 +694,7 @@ export function buildHighAccuracyCorePicks(
       }
 
       if (prob === null || !Number.isFinite(prob)) continue;
-      prob = calibrateMarketProbability("core", mktName, prob);
+      prob = calibrateMarketProbability("core", mktName, prob, impliedTotalGoals(match.marketTotal) !== null);
       if (prob === null) continue;
 
       // Apply weather & availability context modifiers when ESPN summary is loaded
@@ -989,8 +989,8 @@ export function buildHighAccuracyCorePicks(
     // Surface high-confidence multi-market specialist & prop opportunities from preMatchStudy (AH/DNB, Corners, SoT, Cards, Scorers)
     const studyOpps = options.reportsByMatchId?.[match.id]?.preMatchStudy?.topOpportunities ?? [];
     for (const opp of studyOpps) {
-      const probability = calibrateMarketProbability("study", opp.market, opp.probability);
-      if (probability === null || probability < minProbability || 1 / probability < MIN_USEFUL_FAIR_ODDS) continue;
+      const { probability } = opp;
+      if (!opp.calibrated || probability < minProbability || 1 / probability < MIN_USEFUL_FAIR_ODDS) continue;
       if (degradedSet.has(`${match.league}::${opp.market}`)) {
         degradedExcludedCount++;
         continue;

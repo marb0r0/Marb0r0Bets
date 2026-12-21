@@ -1,0 +1,37 @@
+/**
+ * O que cada agente acrescenta, medido em 21 890 jogos de 13 ligas (jul/2021 a set/2026).
+ *
+ * Estes agentes votaram no favorito do mercado em 80% ou mais dos seus votos: repetem uma informação
+ * que o preço já tem. No consenso contam juntos como uma única família, para que dezenas de cópias da
+ * mesma opinião não pareçam dezenas de confirmações. Ver docs/AGENT_ARCHITECTURE.md.
+ */
+const FAVOURITE_FOLLOWERS: ReadonlySet<string> = new Set([
+  "auto-anti-trap-meta-supervisor", "auto-asian-ah-quarter-split", "auto-both-score-chaos-guard",
+  "auto-cards-discipline-tension", "auto-consensus-convergence-audit", "auto-corner-differential-pressure",
+  "auto-corners-line-over-under", "auto-corners-setpiece-pace", "auto-double-chance-draw-shield",
+  "auto-double-chance-safety", "auto-elo-poisson-confluence", "auto-entropy-precision-gate",
+  "auto-european-handicap-ceiling", "auto-extreme-edge-skeptic", "auto-favorite-margin-gap",
+  "auto-first-goal-leverage", "auto-form-streak-polarity", "auto-goal-dominance-ratio",
+  "auto-handicap-spread-value", "auto-historical-sample-floor", "auto-home-clean-sheet-shield",
+  "auto-home-fortress", "auto-implied-odds-tier", "auto-kelly-fraction-stability", "auto-kelly-risk-sizing",
+  "auto-market-model-convergence", "auto-multi-model-quorum", "auto-no-coinflip-guard", "auto-scoring-floor",
+  "auto-shin-favorite-longshot-filter", "auto-sot-efficiency-edge", "auto-sot-finishing-volume",
+  "auto-tail-edge-guard", "auto-team-total-over15-edge", "auto-underdog-value-guard", "auto-vig-health",
+  "auto-win-to-nil-specialist", "auto-xpts-alignment", "auto-zip-draw-inflation", "btts-clean-sheet",
+  "calibration-audit", "coherence-entropy", "evo-elo", "evo-shin", "evo-zip-weibull", "fair-market",
+  "goals-totals-master", "hist-strength", "log-pool",
+]);
+
+export const FAVOURITE_FAMILY = "seguem o favorito";
+
+export const followsFavourite = (agentId: string): boolean => FAVOURITE_FOLLOWERS.has(agentId);
+
+/** Família usada para contar votos: os que repetem o favorito formam uma só. */
+export const votingFamily = (vote: { id?: string; family?: string }): string =>
+  vote.id && followsFavourite(vote.id) ? FAVOURITE_FAMILY : (vote.family || "geral").toLowerCase();
+
+/**
+ * Mesmo quando 75% ou mais dos agentes independentes concordavam com o favorito, este ganhou 58,7% das
+ * vezes contra 58,4% previstos pelo mercado: o acordo não acrescenta probabilidade.
+ */
+export const AGREEMENT_NOTE = "O acordo entre agentes não é a probabilidade de acertar: essa vem do preço do mercado.";

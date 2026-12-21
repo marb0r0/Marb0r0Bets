@@ -31,7 +31,7 @@ test("scanner-side-effects handles empty storage and runs closing tick safely", 
   assert.ok(count >= 0);
   assert.equal(
     notifyScannerStrongConsensus(storage, [
-      { match: "A vs B", selection: "Casa", consensusPct: 0.5, matchId: "m1" },
+      { match: "A vs B", selection: "Casa", probability: 0.5, matchId: "m1" },
     ]),
     0
   );

@@ -1,8 +1,10 @@
 import { MODEL_EVIDENCE, UNVALIDATED_AGENT_NOTE } from "./model-evidence.ts";
+import { calibrateMarketProbability } from "./market-calibration.ts";
 import {
   calculateLiveForecast,
   calculateMarketProbabilities,
   COMPETITIONS,
+  impliedTotalGoals,
   isEspnRateLimited,
   isFullTimeMarketSettled,
   noteEspnBlocked,
@@ -276,6 +278,8 @@ export type PreMatchMarketOpportunity = {
   cautionFlags: string[];
   supportingAgentsCount?: number;
   supportingAgentHitRate?: number | null;
+  /** A probabilidade foi corrigida com resultados reais deste mercado. */
+  calibrated?: boolean;
 };
 
 export type PreMatchMultiMarketStudy = {
@@ -1280,9 +1284,12 @@ export function runMatchAgents(
         }
       : rawModelProbabilities
     : null;
-  const learnedCalib = baseOperationalProbs
+  // Com odds, a previsão é o preço do mercado sem margem: nenhum ajuste dos agentes ou da aprendizagem
+  // local a melhorou em jogos novos. Sem odds, os ajustes aplicam-se ao modelo das equipas.
+  const marketAnchored = consensusIsValid && Boolean(match.consensus);
+  const learnedCalib = baseOperationalProbs && !marketAnchored
     ? applyLearnedCalibration(baseOperationalProbs, match.league, resolvedLearning)
-    : { probabilities: null, appliedNotes: [] as string[] };
+    : { probabilities: baseOperationalProbs, appliedNotes: [] as string[] };
   const probabilities = learnedCalib.probabilities;
   const outcomes = probabilities
     ? [
@@ -1339,7 +1346,7 @@ export function runMatchAgents(
     dataQuality.push("Odds 1X2 completas não fornecidas pela ESPN");
   if (forecastAvailable && consensusIsValid && match.consensus) {
     dataQuality.push(
-      `Ensemble ativo: modelo independente ${Math.round(match.consensus.modelWeight * 100)}% / mercado sem margem ${Math.round((1 - match.consensus.modelWeight) * 100)}%; previsão bruta preservada para auditoria.`
+      "Previsão ancorada no preço do mercado sem margem; o modelo das equipas fica como segunda opinião."
     );
   }
 
@@ -2567,7 +2574,7 @@ export function runMatchAgents(
   });
 
   const autonomousPreRefinement =
-    probabilities && forecastAvailable
+    probabilities && forecastAvailable && !marketAnchored
       ? refinePreMatchProbabilitiesWithAutonomousAgents({
           baseProbabilities: probabilities,
           match,
@@ -2923,7 +2930,7 @@ export function runMatchAgents(
       const modelProb = operationalProbabilities[k];
       recommendation = {
         action: "observar",
-        headline: `Consenso >75% (${consensusPct.toFixed(0)}%): ${topOutcomeConsensus === "X" ? "Empate" : `Vitória ${topSelectionConsensus}`} · Sem odds`,
+        headline: `Sem odds · ${topOutcomeConsensus === "X" ? "Empate" : `Vitória ${topSelectionConsensus}`}: ${pct(modelProb)} de probabilidade`,
         targetOutcome: topOutcomeConsensus,
         targetPick: `${topOutcomeConsensus} · ${topSelectionConsensus}`,
         targetSelection: topSelectionConsensus,
@@ -3014,7 +3021,7 @@ export function runMatchAgents(
     const consProb = match.consensus ? match.consensus[key] : null;
     recommendation = {
       action: "observar",
-      headline: `Consenso elevado — observar: ${topOutcomeConsensus === "X" ? "Empate" : `Vitória ${topSelectionConsensus}`}`,
+      headline: `${topOutcomeConsensus === "X" ? "Empate" : `Vitória ${topSelectionConsensus}`}: ${pct(operationalProbabilities[topOutcomeConsensus === "1" ? "home" : topOutcomeConsensus === "X" ? "draw" : "away"])} de probabilidade · observar`,
       targetOutcome: topOutcomeConsensus,
       targetPick: `${topOutcomeConsensus} · ${topSelectionConsensus}`,
       targetSelection: topSelectionConsensus,
@@ -3993,7 +4000,20 @@ export function runMatchAgents(
       }
     }
 
-    const topOpportunities: PreMatchMarketOpportunity[] = picked.map(({ eqKey: _e, conflictKey: _c, ...rest }) => rest);
+    const topOpportunities: PreMatchMarketOpportunity[] = picked.map(({ eqKey: _e, conflictKey: _c, ...rest }) => {
+      const corrected = calibrateMarketProbability("study", rest.market, rest.probability, impliedTotalGoals(match.marketTotal) !== null);
+      if (corrected === null) return { ...rest, calibrated: false };
+      const expectedValue = rest.bookOdds !== null ? Number((corrected * rest.bookOdds - 1).toFixed(4)) : null;
+      return {
+        ...rest,
+        calibrated: true,
+        probability: Number(corrected.toFixed(4)),
+        fairOdds: Number((1 / corrected).toFixed(2)),
+        edge: rest.marketImpliedProbability !== null ? Number((corrected - rest.marketImpliedProbability).toFixed(4)) : null,
+        expectedValue,
+        kellyPct: expectedValue !== null && expectedValue >= 0.02 ? rest.kellyPct : 0,
+      };
+    });
     const bestPick = topOpportunities[0] ?? null;
 
     const tacticalProfile =

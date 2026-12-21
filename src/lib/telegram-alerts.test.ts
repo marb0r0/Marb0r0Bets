@@ -637,15 +637,12 @@ test("parseBotCommand handles /hoje /resumo /estudo and 00:01 full slate + 23:59
     bttsPct: 48,
     book: "1xBet",
     historicalMatches: 40,
-    innovationScore: 68,
-    innovationGrade: "A" as const,
   }));
   const slateMsgs = formatFullDailySlateMessages({
     dateLabel: "21/12",
     readings: thirtyReadings,
     valueMatchIds: ["m-1", "m-15"],
     studyMatchesCount: 1840,
-    studyQualityScore: 82,
     appUrl: "https://marb0ro-bets.vercel.app",
   });
   assert.ok(slateMsgs.length >= 2);
@@ -762,7 +759,6 @@ test("parseBotCommand handles /hoje /resumo /estudo and 00:01 full slate + 23:59
   assert.ok(sumText.includes("VOID: *1*"));
   assert.ok(sumText.includes("Aberto: *1*"));
   assert.ok(sumText.includes("0,00 u"));
-  assert.ok(sumText.includes("66\\.0/100"));
   assert.ok(sumText.includes("1852 jogos"));
   assert.ok(sumText.includes("\\+12"));
 });

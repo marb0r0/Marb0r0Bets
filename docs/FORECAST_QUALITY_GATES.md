@@ -31,7 +31,9 @@ As previsões de outras modalidades continuam exploratórias e bloqueadas para r
 
 ## Backtest walk-forward contra o mercado
 
-`npm run backtest:model -- epoca1.csv epoca2.csv` avalia o modelo histórico contra as probabilidades de fecho sem margem (Shin), usando CSV do football-data.co.uk. Cada jogo só vê jogos anteriores. O peso do blend modelo/mercado é ajustado na primeira metade das previsões e avaliado na segunda, com Brier, Log Loss, RPS e intervalo de confiança bootstrap emparelhado. Só deve ser tratado como evidência de vantagem se o IC95% da diferença de Log Loss ficar abaixo de zero. As métricas estão em `src/lib/forecast-metrics.ts`.
+`npm run backtest:model -- Matches.csv` compara o modelo das equipas com o mercado sem margem (Shin) em Brier, Log Loss e RPS, com IC95% por bootstrap emparelhado. Cada jogo só vê jogos anteriores. Resultados e arquitetura atual em `AGENT_ARCHITECTURE.md`.
+
+As secções seguintes registam a versão anterior, com até 55% de modelo na mistura.
 
 ## Backtest das picks (dezembro de 2026)
 

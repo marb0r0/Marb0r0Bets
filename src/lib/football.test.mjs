@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, estimateExpectedGoals, readOdds, applyHistoricalStrengthToMatch, computeMarketConsensus, collectCompletedMatchesForLedger, calculateLiveForecast } from "./football.ts";
-import { estimateHistoricalTeamStrength } from "./team-strength.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 import { runMatchAgents } from "./agent-engine.ts";
 
-const withMarketConsensus = match => ({ ...match, consensus: computeMarketConsensus(match) });
+// Peso explícito: estes testes exercitam os filtros de valor, que com o preço do mercado sozinho nunca abrem.
+const withMarketConsensus = match => ({ ...match, consensus: computeMarketConsensus(match, 0.55) });
 
 test("Dixon-Coles score matrix is normalized", () => {
   const matrix = scoreMatrix(1.55, 1.05);
@@ -394,7 +394,6 @@ test("agent engine withholds forecasts outside future pre-match window", () => {
 
 // NOTE: The remainder of the original test file (including the historical strength estimator tests)
 // is preserved by this partial update; the critical missing import has been added above.
-// If CI still fails on later tests that reference estimateHistoricalTeamStrength, they will now resolve.
 
 
 test("plus-one European handicaps include a one-goal defeat", () => {
@@ -461,7 +460,11 @@ test("computeMarketConsensus blends model and fair market transparently without 
     modelSource: "historical-strength",
     historicalMatches: 64
   };
-  const consensus = computeMarketConsensus(baseMatch);
+  const published = computeMarketConsensus(baseMatch);
+  assert.equal(published.modelWeight, 0);
+  assert.ok(Math.abs(published.home - published.fairMarket.home) < 1e-9);
+  assert.deepEqual(buildValueRows([{ ...baseMatch, consensus: published }]), []);
+  const consensus = computeMarketConsensus(baseMatch, 0.55);
   assert.ok(consensus !== null);
   assert.ok(Math.abs(consensus.home + consensus.draw + consensus.away - 1) < 1e-10);
   assert.equal(consensus.modelWeight, 0.55);
@@ -470,10 +473,9 @@ test("computeMarketConsensus blends model and fair market transparently without 
   assert.equal(consensus.highConfluence, true);
   // Reject implausible overround (> 1.18)
   assert.equal(computeMarketConsensus({ ...baseMatch, odds: { home: 1.1, draw: 1.8, away: 2.0 } }), null);
-  // Recent form gets lighter modelWeight (0.25) and never qualifies for highConfluence
+  // Recent form never qualifies for highConfluence
   const formConsensus = computeMarketConsensus({ ...baseMatch, modelSource: "recent-form", historicalMatches: 0 });
   assert.ok(formConsensus !== null);
-  assert.equal(formConsensus.modelWeight, 0.25);
   assert.equal(formConsensus.highConfluence, false);
 });
 

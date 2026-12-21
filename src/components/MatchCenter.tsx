@@ -24,6 +24,7 @@ import {
   type MatchTimelineEventType,
   type MatchView,
   type TeamLineup,
+  forecastProbabilities,
 } from "../lib/football";
 import {
   rankTopLiveOpportunities,
@@ -271,8 +272,8 @@ export default function MatchCenter({
         );
       }
       if (sortBy === "probability") {
-        const pA = Math.max(a.modelRaw.home, a.modelRaw.draw, a.modelRaw.away);
-        const pB = Math.max(b.modelRaw.home, b.modelRaw.draw, b.modelRaw.away);
+        const pA = Math.max(...Object.values(forecastProbabilities(a)));
+        const pB = Math.max(...Object.values(forecastProbabilities(b)));
         return pB - pA;
       }
       const evA = repA?.preMatchStudy?.bestPick?.expectedValue ?? repA?.recommendation.expectedValue ?? -99;
@@ -430,7 +431,7 @@ export default function MatchCenter({
             <option value="kickoff">Ordenar: Hora / Ordem ESPN</option>
             <option value="conviction">Ordenar: Convicção Conselho (A+ → D)</option>
             <option value="reliability">Ordenar: Fiabilidade</option>
-            <option value="consensus">Ordenar: Consenso Agentes</option>
+            <option value="consensus">Ordenar: Acordo dos agentes</option>
             <option value="probability">Ordenar: Probabilidade 1X2</option>
             <option value="ev">Ordenar: Valor (+EV)</option>
           </select>
@@ -442,7 +443,7 @@ export default function MatchCenter({
             aria-pressed={onlyEliteConviction}
             title="Mostrar apenas jogos com grau A+ ou A e pelo menos 4/6 portões de certeza verificados"
           >
-            Máxima Certeza A+/A ({eliteConvictionIds.size})
+            Mais sinais a favor A+/A ({eliteConvictionIds.size})
           </button>
 
           <button
@@ -452,7 +453,7 @@ export default function MatchCenter({
             aria-pressed={onlyConsensus75}
             title="Mostrar apenas jogos onde >75% dos agentes especialistas concordam"
           >
-            Consenso &gt;75% ({consensus75Ids.size})
+            Acordo &gt;75% ({consensus75Ids.size})
           </button>
 
           <button
@@ -809,6 +810,7 @@ export function MatchCard({
     [m, activeDetail, context, previousTelemetry, degradedLiveCategories, learningState]
   );
   const liveForecast = liveReport?.forecast ?? null;
+  const forecast = forecastProbabilities(m);
   const agentReport = useMemo(
     () =>
       precomputedReport ??
@@ -982,7 +984,7 @@ export function MatchCard({
               <>
                 <span aria-hidden="true">·</span>
                 <span className="consensus75-inline mono-num">
-                  Consenso Agentes {agentReport.agentConsensus.consensusPct.toFixed(0)}% ({agentReport.agentConsensus.topOutcome})
+                  Agentes de acordo no {agentReport.agentConsensus.topOutcome} ({agentReport.agentConsensus.consensusPct.toFixed(0)}% dos votos)
                 </span>
               </>
             )}
@@ -1058,32 +1060,30 @@ export function MatchCard({
         <div className="prob-bar" aria-label="Distribuição de probabilidade 1X2">
           <div
             className="prob-seg prob-home"
-            style={{ width: `${(m.modelRaw.home * 100).toFixed(1)}%` }}
+            style={{ width: `${(forecast.home * 100).toFixed(1)}%` }}
           />
           <div
             className="prob-seg prob-draw"
-            style={{ width: `${(m.modelRaw.draw * 100).toFixed(1)}%` }}
+            style={{ width: `${(forecast.draw * 100).toFixed(1)}%` }}
           />
           <div
             className="prob-seg prob-away"
-            style={{ width: `${(m.modelRaw.away * 100).toFixed(1)}%` }}
+            style={{ width: `${(forecast.away * 100).toFixed(1)}%` }}
           />
         </div>
         <div className="prob-labels">
-          <span>1 ({m.home}): <b>{pct(m.modelRaw.home)}</b></span>
-          <span>X (Empate): <b>{pct(m.modelRaw.draw)}</b></span>
-          <span>2 ({m.away}): <b>{pct(m.modelRaw.away)}</b></span>
+          <span>1 ({m.home}): <b>{pct(forecast.home)}</b></span>
+          <span>X (Empate): <b>{pct(forecast.draw)}</b></span>
+          <span>2 ({m.away}): <b>{pct(forecast.away)}</b></span>
         </div>
         {m.consensus && m.phase === "pre" && (
           <div className="consensus-line mono-num">
             <span>
-              Consenso ({Math.round(m.consensus.modelWeight * 100)}% modelo /{" "}
-              {Math.round((1 - m.consensus.modelWeight) * 100)}% mercado · acordo{" "}
-              {pct(m.consensus.marketAgreement)}):
+              Só o nosso modelo (acordo com o mercado {pct(m.consensus.marketAgreement)}):
             </span>
             <span>
-              1 <b>{pct(m.consensus.home)}</b> · X <b>{pct(m.consensus.draw)}</b> · 2{" "}
-              <b>{pct(m.consensus.away)}</b>
+              1 <b>{pct(m.modelRaw.home)}</b> · X <b>{pct(m.modelRaw.draw)}</b> · 2{" "}
+              <b>{pct(m.modelRaw.away)}</b>
             </span>
           </div>
         )}
@@ -1122,7 +1122,7 @@ export function MatchCard({
           ) : agentReport && agentReport.agentConsensus.meetsThreshold75 ? (
             <>
               <span className="eligible-kicker">
-                Consenso &gt;75% ({agentReport.agentConsensus.votesForTop}/{agentReport.agentConsensus.decisiveVotes} agentes · {agentReport.agentConsensus.consensusPct.toFixed(1)}%) · Fiabilidade {agentReport.reliabilityScore}/100
+                Agentes de acordo: {agentReport.agentConsensus.votesForTop} de {agentReport.agentConsensus.decisiveVotes} · Fiabilidade {agentReport.reliabilityScore}/100
               </span>
               <strong>{agentReport.recommendation.headline}</strong>
               <small>{agentReport.recommendation.reasons[0]}</small>
@@ -1190,10 +1190,10 @@ export function MatchCard({
               ).map((opt) => {
                 const prob =
                   opt.key === "1"
-                    ? m.modelRaw.home
+                    ? forecast.home
                     : opt.key === "X"
-                      ? m.modelRaw.draw
-                      : m.modelRaw.away;
+                      ? forecast.draw
+                      : forecast.away;
                 const pick: SlipPick = {
                   id: `${m.id}:${opt.key}`,
                   matchId: m.id,

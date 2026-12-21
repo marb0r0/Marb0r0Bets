@@ -4,7 +4,7 @@ import type {
   MatchAgentContext,
   MatchAgentReport,
 } from "./agent-engine.ts";
-import type { MatchView } from "./football.ts";
+import { forecastProbabilities, type MatchView } from "./football.ts";
 
 export type ConvictionTier = "A+" | "A" | "B" | "C" | "D";
 
@@ -457,7 +457,7 @@ export function synthesizePreMatchCouncil(
   const { shannonEntropy, polarizationIndex, counts, topOutcome: voteTop, consensusPct } =
     computeEntropyAndPolarization(votes);
 
-  const probs = report.probabilities ?? match.modelRaw;
+  const probs = report.probabilities ?? forecastProbabilities(match);
   const modelOrdered = (
     [
       ["1", probs.home],

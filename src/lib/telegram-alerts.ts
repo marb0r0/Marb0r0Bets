@@ -4,6 +4,7 @@
  * Formata cartões ricos com bloco expansível (MarkdownV2 `**>...||`, Bot API 7.4+),
  * deduplicação determinística e rate limit por chat_id (respeitando ~1 msg/s do Telegram).
  */
+import { MODEL_EVIDENCE } from "./model-evidence.ts";
 
 export type TelegramFormResult = "W" | "D" | "L";
 
@@ -144,11 +145,9 @@ export type TelegramPreLiveReading = {
   bttsPct: number;
   book: string | null;
   historicalMatches: number;
-  innovationScore?: number;
-  innovationGrade?: "A+" | "A" | "B" | "C" | "BLOQUEADO";
-  innovationNote?: string | null;
+  /** Previsão 1X2 publicada, em percentagem. */
+  probabilities?: { home: number; draw: number; away: number };
   agentSnapshot?: Partial<Record<string, number>>;
-  uncertaintyBoost?: number;
   context?: TelegramRichContext;
 };
 
@@ -450,6 +449,8 @@ function clampTelegramLength(text: string): string {
 }
 
 function computeQuarterKellyUnits(probability: number, odds: number): number | null {
+  // Sem vantagem comprovada fora da amostra não se sugere quantia (ver model-evidence.ts)
+  if (!MODEL_EVIDENCE.validated) return null;
   if (!Number.isFinite(probability) || !Number.isFinite(odds) || odds <= 1) return null;
   const b = odds - 1;
   const q = 1 - probability;
@@ -658,16 +659,22 @@ export function formatPreLiveReadingCard(
     `⚽ *${e(reading.match)}*`,
     `🏆 ${e(reading.league)} · 🕐 ${e(kickoffLabel)}`,
     e(DIVIDER),
-    `🎯 *${e(reading.pickLabel.toUpperCase())}*`,
-    `💰 Odd *${e(reading.odd.toFixed(2))}* · ${e(book)} · ${e("Justa")} *${e(fairOddRef.toFixed(2))}*`,
-    `📊 ${e("PROGNÓSTICO PRÉ-LIVE")} · ${e(`Mod ${Math.round(reading.modelProbPct)}% vs Merc ${Math.round(reading.fairProbPct)}%`)}`,
+    `🎯 *${e(reading.pickLabel.toUpperCase())}* · *${e(`${Math.round(reading.fairProbPct)}%`)}*`,
+    `💰 Odd *${e(reading.odd.toFixed(2))}* · ${e(book)} · ${e("só compensa acima de")} *${e(fairOddRef.toFixed(2))}*`,
   ];
 
   if (reading.safeLine) {
-    lines.push(`🛡 ${e(`Proteção: ${reading.safeLine}`)}`);
+    lines.push(`🛡 ${e(`Mais segura: ${reading.safeLine}`)}`);
   }
-  if (typeof reading.innovationScore === "number") {
-    lines.push(`⚙️ Q50 *${e(String(Math.round(reading.innovationScore)))}*${reading.innovationGrade ? ` \\(${e(reading.innovationGrade)}\\)` : ""}`);
+  const p = reading.probabilities;
+  if (p) {
+    lines.push(`📊 1 *${e(`${Math.round(p.home)}%`)}* · X *${e(`${Math.round(p.draw)}%`)}* · 2 *${e(`${Math.round(p.away)}%`)}*`);
+  }
+  lines.push(
+    `📈 ${e("Golos esperados")} *${e(reading.xgHome.toFixed(1))}—${e(reading.xgAway.toFixed(1))}* · ${e("+2.5")} *${e(`${Math.round(reading.over25Pct)}%`)}* · ${e("ambas marcam")} *${e(`${Math.round(reading.bttsPct)}%`)}*`
+  );
+  if (reading.historicalMatches > 0) {
+    lines.push(`🤖 ${e(`Só o nosso modelo dava ${Math.round(reading.modelProbPct)}%${Math.abs(reading.modelProbPct - reading.fairProbPct) >= 12 ? ": discorda do mercado, joga com cautela" : ""}`)}`);
   }
 
   const analysisLines = buildAnalysisLines(reading.context);
@@ -677,14 +684,10 @@ export function formatPreLiveReadingCard(
       `🔎 *${e("Análise completa")}* _${e("(toca para abrir)")}_`,
       formatExpandableQuote(analysisLines)
     );
-  } else {
-    lines.push(
-      `📈 xG *${e(reading.xgHome.toFixed(2))}—${e(reading.xgAway.toFixed(2))}* · O2\\.5 *${e(`${Math.round(reading.over25Pct)}%`)}* · BTTS *${e(`${Math.round(reading.bttsPct)}%`)}*`
-    );
   }
 
   const safeUrl = isValidPublicHttpUrl(options.appUrl);
-  const footer = [`${reading.historicalMatches}j`, "sem stake sugerido"];
+  const footer = ["PROGNÓSTICO PRÉ-LIVE", "sem stake sugerido"];
   if (safeUrl) footer.push(safeUrl);
   lines.push("", `_${e(footer.join(" · "))}_`);
 
@@ -750,7 +753,7 @@ export function formatPreMatchDigest(
   if (safeUrl) {
     lines.push(`Abrir app: ${e(safeUrl)}`);
   }
-  lines.push(`_${e("Verificar odd antes de apostar. Gestão disciplinada ¼-Kelly. Para silenciar: /stop")}_`);
+  lines.push(`_${e("Verificar odd antes de apostar. Para silenciar: /stop")}_`);
   return clampTelegramLength(lines.join("\n"));
 }
 
@@ -778,7 +781,7 @@ export function formatLiveEdgeAlert(
     lines.push(`💵 Stake: *${e(stakeUnits.toFixed(2).replace(".", ","))} u* _${e("(¼-Kelly)")}_`);
   }
   lines.push(
-    `📊 Valor *${e(`+${(evalResult.newEv * 100).toFixed(1)}%`)}* ${formatValueBar(evalResult.newEv)}`,
+    `📊 ${e("Diferença para o modelo")} *${e(`+${(evalResult.newEv * 100).toFixed(1)}%`)}* _${e("(sinal por validar, sem stake)")}_`,
     `   ${e(`modelo ${Math.round(event.modelProb * 100)}% vs casa de apostas ${Math.round(100 / event.newOdds)}% (edge +${(evalResult.edge * 100).toFixed(1)} pp)`)}`
   );
 
@@ -1597,7 +1600,6 @@ export function formatFullDailySlateMessages(params: {
   readings: TelegramPreLiveReading[];
   valueMatchIds?: Set<string> | string[];
   studyMatchesCount?: number;
-  studyQualityScore?: number;
   appUrl?: string | null;
 }): string[] {
   const e = escapeTelegramMarkdownV2;
@@ -1611,13 +1613,18 @@ export function formatFullDailySlateMessages(params: {
   const headerLines = [
     `🗓️ *${e(`CARTAZ COMPLETO DO DIA · ${params.dateLabel}`)}* _${e("(00:01)")}_`,
     `━━━━━━━━━━━━━━━━━━`,
-    `📋 Total de jogos na lista: *${e(String(items.length))}* · Valor confirmado: *${e(String(valueCount))}*`,
-    `⚙️ Suite *${e("Quant-50")}* ativa` +
-      (typeof params.studyMatchesCount === "number" && params.studyMatchesCount > 0
-        ? ` · Base histórica: *${e(`${params.studyMatchesCount}j`)}*${typeof params.studyQualityScore === "number" ? ` \\(${e(`${params.studyQualityScore}/100`)}\\)` : ""}`
-        : ""),
-    "",
+    `📋 Total de jogos na lista: *${e(String(items.length))}*${valueCount > 0 ? ` · 💎 ${e(`${valueCount} a rever por preço`)}` : ""}` +
+      (params.studyMatchesCount ? ` · Histórico: *${e(`${params.studyMatchesCount}j`)}*` : ""),
+    `⭐ ${e("65% ou mais")} · 🔵 ${e("50 a 64%")} · ⚪ ${e("jogo equilibrado")}`,
   ];
+  const favourites = items.filter((r) => r.fairProbPct >= 65).sort((a, b) => b.fairProbPct - a.fairProbPct).slice(0, 5);
+  if (favourites.length > 0) {
+    headerLines.push(
+      "",
+      `🏅 *${e("Mais prováveis do dia")}*`,
+      ...favourites.map((r) => `   ${e(`${Math.round(r.fairProbPct)}%`)} · *${e(r.pickLabel)}* @ ${e(r.odd.toFixed(2))}`)
+    );
+  }
 
   if (items.length === 0) {
     headerLines.push(`_${e("Sem jogos pré-live com odds disponíveis neste momento. O scanner volta a verificar a cada 5 minutos.")}_`);
@@ -1633,13 +1640,9 @@ export function formatFullDailySlateMessages(params: {
   const entryBlocks = items.map((r, idx) => {
     const t = Number.isFinite(Date.parse(r.kickoff)) ? timeFmt.format(new Date(r.kickoff)) : "--:--";
     const isValue = valueSet.has(r.matchId);
-    const badge = isValue ? "💎" : r.innovationGrade === "A+" || r.innovationGrade === "A" ? "🟢" : "🔵";
-    const qTag =
-      typeof r.innovationScore === "number"
-        ? ` · Q50 *${e(String(Math.round(r.innovationScore)))}*${r.innovationGrade ? `\\(${e(r.innovationGrade)}\\)` : ""}`
-        : "";
+    const badge = isValue ? "💎" : r.fairProbPct >= 65 ? "⭐" : r.fairProbPct >= 50 ? "🔵" : "⚪";
     const safeTag = r.safeLine ? `\n   🛡 _${e(r.safeLine)}_` : "";
-    return `${badge} *${e(`${idx + 1}.`)}* ${e(t)} · *${e(r.match)}* _${e(`(${r.league})`)}_\n   🎯 ${e(r.pickLabel)} @ *${e(r.odd.toFixed(2))}* · Mod *${e(`${Math.round(r.modelProbPct)}%`)}*${qTag}${safeTag}`;
+    return `${badge} *${e(`${idx + 1}.`)}* ${e(t)} · *${e(r.match)}* _${e(`(${r.league})`)}_\n   🎯 ${e(r.pickLabel)} @ *${e(r.odd.toFixed(2))}* · *${e(`${Math.round(r.fairProbPct)}%`)}*${safeTag}`;
   });
 
   const messages: string[] = [];
@@ -1658,7 +1661,7 @@ export function formatFullDailySlateMessages(params: {
   const footerLines = [
     "",
     `━━━━━━━━━━━━━━━━━━`,
-    `_${e("Ao longo do dia o bot envia os cards individuais + alertas ao vivo (sem repetir jogos até liquidar GREEN/RED). Às 23:59 recebes o resumo completo.")}_`,
+    `_${e("A percentagem vem do preço do mercado sem margem. Acertar muito não chega para ganhar: compara sempre com a odd da tua casa.")}_`,
     ...(safeUrl ? [`🔗 ${e(safeUrl)}`] : []),
   ].join("\n");
 
@@ -1696,14 +1699,14 @@ export function formatDailySummaryAlert(params: {
   let stakedCount = 0;
   let profitUnits = 0;
   let stakedUnits = 0;
-  let q50Sum = 0;
-  let q50Count = 0;
+  let expectedSum = 0;
+  let expectedCount = 0;
   const byMarket = new Map<string, { g: number; r: number; u: number }>();
 
   for (const p of picks) {
-    if (typeof p.innovationScore === "number" && Number.isFinite(p.innovationScore)) {
-      q50Sum += p.innovationScore;
-      q50Count += 1;
+    if (typeof p.probability === "number" && (p.outcome === "GREEN" || p.outcome === "RED")) {
+      expectedSum += p.probability;
+      expectedCount += 1;
     }
     const mKey = normalizeMarketBucket(p.market);
     const mAgg = byMarket.get(mKey) ?? { g: 0, r: 0, u: 0 };
@@ -1747,8 +1750,8 @@ export function formatDailySummaryAlert(params: {
     `🟢 GREEN: *${e(String(green))}* · 🔴 RED: *${e(String(red))}* · ⚪ VOID: *${e(String(voidCount))}* · ⏳ Aberto: *${e(String(pending))}*`,
     `🎯 Taxa de acerto: *${e(hitRate)}* · Resultado: *${e(unitStr)}*${stakedUnits > 0 ? ` \\(ROI *${e(roi)}*\\)` : ""}`,
   ];
-  if (q50Count > 0) {
-    headerLines.push(`⚙️ Score médio Quant\\-50: *${e(`${(q50Sum / q50Count).toFixed(1)}/100`)}*`);
+  if (expectedCount >= 5) {
+    headerLines.push(`⚖️ ${e("O bot previa acertar")} *${e(`${Math.round((expectedSum / expectedCount) * 100)}%`)}* ${e(`em ${expectedCount} entradas liquidadas`)}`);
   }
 
   const marketRows = [...byMarket.entries()].filter(([, m]) => m.g + m.r > 0);
@@ -1796,7 +1799,7 @@ export function formatDailySummaryAlert(params: {
   const footerLines = [
     ...studyLines,
     "",
-    `_${e("Às 00:01 recebes a nova lista completa do dia. Nenhum modelo garante 100% GREEN — gestão de banca acima de tudo.")}_`,
+    `_${e("Às 00:01 recebes a lista do novo dia. Um dia bom ou mau não prova nada: olha para o acerto ao longo de muitos jogos.")}_`,
     ...(safeUrl ? [`🔗 ${e(safeUrl)}`] : []),
   ].join("\n");
 
@@ -1835,12 +1838,12 @@ export function formatGroupWelcomeCard(appUrl?: string | null): string {
     `🗓️ *${e("00:01")}* — ${e("Lista completa dos jogos monitorizados do dia")}`,
     `🔴 *${e("Ao vivo")}* — ${e("Alertas automáticos (golo, expulsão, valor live) sem repetir jogo até liquidar")}`,
     `🟢 *${e("Fecho")}* — ${e("Liquidação automática GREEN / RED / VOID")}`,
-    `🌙 *${e("23:59")}* — ${e("Resumo diário com acerto, ROI e estudo autónomo")}`,
+    `🌙 *${e("23:59")}* — ${e("Resumo diário: o que acertou, o que falhou e o acerto que o bot previa")}`,
     "",
     `🛡 *${e("Disciplina obrigatória:")}*`,
-    `• ${e("Respeita a odd mínima indicada e o limite ¼-Kelly")}`,
-    `• ${e("Série negativa ativa travão automático (-50% stake)")}`,
-    `• ${e("Linhas protegidas (1X/X2/DNB) sempre que o risco de empate é alto")}`,
+    `• ${e("Só apostes se a tua casa pagar mais do que a odd mínima indicada")}`,
+    `• ${e("O bot não sugere quantias: ainda não há vantagem comprovada")}`,
+    `• ${e("Cada jogo traz também a linha mais segura, com a odd justa")}`,
     `• ${e("Nenhum sistema garante 65% ou 100% todos os dias — foca no longo prazo")}`,
     "",
     `⌨️ ${e("Comandos: /hoje · /picks · /live · /resumo · /stats · /estudo · /auditoria")}`,

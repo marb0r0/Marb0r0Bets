@@ -1,5 +1,5 @@
 import { calibrateProbability } from "./agent-evolution.ts";
-import type { MatchView } from "./football.ts";
+import { forecastProbabilities, type MatchView } from "./football.ts";
 import {
   buildScoreMatrix,
   evaluateSameMatchCombination,
@@ -115,9 +115,9 @@ export function evaluateParlaySlip(
     let fairOdds: number | null = null;
 
     if (m && side) {
-      const raw =
-        side === "1" ? m.modelRaw.home : side === "X" ? m.modelRaw.draw : m.modelRaw.away;
-      prob = storage
+      const forecast = forecastProbabilities(m);
+      const raw = side === "1" ? forecast.home : side === "X" ? forecast.draw : forecast.away;
+      prob = storage && !m.consensus
         ? calibrateProbability(storage, m.league, side, raw).probability
         : raw;
       const fairMarket = m.consensus?.fairMarket;
