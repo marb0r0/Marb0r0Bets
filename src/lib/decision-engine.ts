@@ -16,6 +16,8 @@ import {
   type MultiBookConsensus,
 } from "./multi-book-odds.ts";
 import { computeBetclicEdgeSummary } from "./forecast-ensemble.ts";
+import { isValidTriple } from "./forecast-metrics.ts";
+import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "./model-evidence.ts";
 
 export type DecisionCandidate = {
   matchId: string;
@@ -79,6 +81,8 @@ export type DecisionScanOptions = {
   degradedMarkets?: string[];
   /** Mínimo opcional de jogos históricos da liga antes de emitir aposta ativa. */
   minLeagueMatches?: number;
+  /** Vantagem do modelo comprovada fora da amostra. Se falso, os candidatos ficam em observação com stake 0. */
+  modelEdgeValidated?: boolean;
 };
 
 const isProbability = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1;
@@ -96,6 +100,7 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
 
   const minimumOdds = options.minimumOdds ?? cfg.minOdds;
   const maxOdds = cfg.maxOdds;
+  const modelEdgeValidated = options.modelEdgeValidated ?? MODEL_EVIDENCE.validated;
   const startingProbability = options.startingProbability ?? Math.round(cfg.minProbability * 100 + 15);
   const minimumProbability = options.minimumProbability ?? Math.round(cfg.minProbability * 100);
   const minimumEdge = options.minimumEdge ?? cfg.minEdge;
@@ -203,10 +208,13 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
 
     if (supervisor.decision === "abster") continue;
 
+    // O supervisor compara o modelo cru com o mercado; edge, EV e stake usam o ensemble.
+    const operational = isValidTriple(match.consensus) ? match.consensus : modelProbs;
+
     const optionsByMarket = [
-      { market: "1" as const, selection: match.home, odds: match.odds.home, probability: modelProbs.home, fair: fair[0] },
-      { market: "X" as const, selection: "Empate", odds: match.odds.draw, probability: modelProbs.draw, fair: fair[1] },
-      { market: "2" as const, selection: match.away, odds: match.odds.away, probability: modelProbs.away, fair: fair[2] }
+      { market: "1" as const, selection: match.home, odds: match.odds.home, probability: operational.home, fair: fair[0] },
+      { market: "X" as const, selection: "Empate", odds: match.odds.draw, probability: operational.draw, fair: fair[1] },
+      { market: "2" as const, selection: match.away, odds: match.odds.away, probability: operational.away, fair: fair[2] }
     ];
 
     for (const option of optionsByMarket) {
@@ -281,9 +289,9 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         multiBookNote: multi?.note,
         lineDirection,
         modelTriple: {
-          home: modelProbs.home,
-          draw: modelProbs.draw,
-          away: modelProbs.away,
+          home: operational.home,
+          draw: operational.draw,
+          away: operational.away,
         },
       });
     }
@@ -393,6 +401,14 @@ export function buildDecisionScan(matches: MatchView[], options: DecisionScanOpt
         extraCautions.push(
           `Amostra de liga insuficiente (${candidate.historicalMatches} < ${options.minLeagueMatches} jogos) — manter em observação.`
         );
+      }
+
+      if (!modelEdgeValidated) {
+        if (finalAction === "apostar" || finalAction === "stake_reduzido") {
+          finalAction = "observar";
+        }
+        finalStakePct = 0;
+        extraCautions.push(UNVALIDATED_MODEL_NOTE);
       }
 
       const side = marketToSide(candidate.market);

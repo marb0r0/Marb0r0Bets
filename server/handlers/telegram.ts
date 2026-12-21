@@ -11,6 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildDecisionScan } from "../../src/lib/decision-engine.ts";
 import { TIPSTER_STANDARD } from "../../src/lib/tipster-engine.ts";
+import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evidence.ts";
 import {
   calculateLiveForecast,
   collectCompletedMatchesForLedger,
@@ -569,6 +570,7 @@ async function sendNoPickSupervisorReport(
     e(`Candidatos com EV/edge/amostra suficientes: ${qualified}`),
     e(`Rejeitados — histórico: ${rejected.lowHistory} · degradados: ${rejected.degraded} · grau C: ${rejected.gradeC} · edge baixo: ${rejected.lowEdge} · EV baixo: ${rejected.lowEv}`),
     e(candidateSummary),
+    ...(MODEL_EVIDENCE.validated ? [] : [e(UNVALIDATED_MODEL_NOTE)]),
     e(`Pré-jogos: ${details.diagnostics?.preMatchCount ?? 0} · Sem odds: ${details.diagnostics?.missingOddsCount ?? 0} · Odds inválidas: ${details.diagnostics?.invalidPriceCount ?? 0}`),
     e(`Notas do motor: ${details.diagnostics?.blockedReason ?? "sem bloqueio de feed/atualidade"} · Limiar: ${details.diagnostics?.threshold ?? "não atingido"}`),
     e(`Estado: ${details.reason}`),
@@ -2289,7 +2291,7 @@ export async function runScheduledPreMatchDigest(options?: {
   }
 
   if (options?.mode === "slate") {
-    const valIds = pool.map((c) => c.matchId);
+    const valIds = pool.filter((c) => !c.degraded).map((c) => c.matchId);
     const resSlate = await sendFullDailySlate(targetReadingsAll, valIds, todayLisbon, true);
     await persistStoreAsync(store);
     return {
@@ -2314,7 +2316,7 @@ export async function runScheduledPreMatchDigest(options?: {
 
   const maybeSendDailyHeader = async (_totalGames: number, _valueCount: number) => {
     if (!usingTodaySlate || targetReadingsAll.length === 0 || store.lastDailySlateDate === todayLisbon) return;
-    await sendFullDailySlate(targetReadingsAll, pool.map((c) => c.matchId), todayLisbon, false);
+    await sendFullDailySlate(targetReadingsAll, pool.filter((c) => !c.degraded).map((c) => c.matchId), todayLisbon, false);
   };
 
   const sendRadarCards = async (radarList: TelegramPreLiveReading[]) => {
@@ -3417,7 +3419,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     const msgs = formatFullDailySlateMessages({
       dateLabel: lisbonShortDateLabel(todayLisbon),
       readings: list,
-      valueMatchIds: scanResult.candidates.map((c) => c.matchId),
+      valueMatchIds: scanResult.candidates.filter((c) => !c.degraded).map((c) => c.matchId),
       studyMatchesCount: store.studyState?.totalMatches || scanResult.historyCount,
       studyQualityScore: store.studyState?.dataQualityScore,
       appUrl,

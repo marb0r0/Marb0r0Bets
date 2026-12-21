@@ -14,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { estimateHistoricalTeamStrength, type HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { scoreMatrix, summarize } from "../src/lib/football.ts";
+import { FOOTBALL_STRENGTH_PARAMS } from "../src/lib/model-evidence.ts";
 import { shinFairProbabilities } from "../src/lib/evolution-agents.ts";
 import {
   fitBlendWeight,
@@ -110,7 +111,7 @@ function main(): void {
     for (let k = i; k < j; k++) {
       const f = fixtures[k];
       if (history.length < warmup || !f.odds) continue;
-      const est = estimateHistoricalTeamStrength(history, f, { halfLifeDays: arg("half-life", 75) });
+      const est = estimateHistoricalTeamStrength(history, f, { halfLifeDays: arg("half-life", FOOTBALL_STRENGTH_PARAMS.halfLifeDays), priorWeight: arg("prior", FOOTBALL_STRENGTH_PARAMS.priorWeight) });
       if (!est.eligible || est.homeXg === null || est.awayXg === null) continue;
       const result = summarize(scoreMatrix(est.homeXg, est.awayXg, est.empiricalRho ?? -0.1));
       const model: Triple = { home: result.home, draw: result.draw, away: result.away };

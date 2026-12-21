@@ -1,4 +1,5 @@
 import { estimateHistoricalTeamStrength, type HistoricalMatchResult } from "./team-strength.ts";
+import { FOOTBALL_STRENGTH_PARAMS } from "./model-evidence.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
 import { mulberry32 } from "./prng.ts";
@@ -1039,7 +1040,7 @@ export function applyHistoricalStrengthToMatch(match: MatchView, records: Histor
   const estimate = estimateHistoricalTeamStrength(
     records,
     { leagueId: match.leagueId, kickoff: match.kickoff, home: match.home, away: match.away },
-    { halfLifeDays: 75 }
+    FOOTBALL_STRENGTH_PARAMS
   );
   if (!estimate.eligible || estimate.homeXg === null || estimate.awayXg === null) {
     const base: MatchView = { ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches, historicalHomeMatches: estimate.homeMatches, historicalAwayMatches: estimate.awayMatches };

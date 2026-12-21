@@ -200,3 +200,37 @@ test("attaches DNB or AH -0.25 alternative protection when draw risk is high", (
   assert.ok((scan.candidates[0].alternativeLine?.fairOdds ?? 0) > 1);
 });
 
+const consensusMatch = () => match({
+  historicalMatches: 60,
+  odds: { home: 2.0, draw: 3.6, away: 4.0 },
+  modelRaw: { home: .64, draw: .2, away: .16 },
+  markets: [
+    { name: "1", probability: .64, group: "Resultado" },
+    { name: "X", probability: .2, group: "Resultado" },
+    { name: "2", probability: .16, group: "Resultado" }
+  ],
+  consensus: {
+    home: .56, draw: .24, away: .2, fairMarket: { home: .48, draw: .27, away: .25 }, overround: 1.03,
+    modelWeight: .5, marketAgreement: .84, topOutcome: "1", topSelection: "Casa FC", topProbability: .56,
+    sameFavorite: true, highConfluence: true
+  }
+});
+const consensusOptions = {
+  now: Date.parse("2026-11-18T00:00:00Z"), tipsterMode: false,
+  minimumProbability: 50, minimumEdge: .03, minimumExpectedValue: .02
+};
+
+test("prices candidates with the model/market ensemble, not the raw model", () => {
+  const scan = buildDecisionScan([consensusMatch()], { ...consensusOptions, modelEdgeValidated: true });
+  assert.equal(scan.candidates.length, 1);
+  assert.equal(scan.candidates[0].probability, .56);
+  assert.ok(scan.candidates[0].recommendedStakePct > 0);
+});
+
+test("keeps candidates in observation with zero stake until the model edge is proven", () => {
+  const scan = buildDecisionScan([consensusMatch()], { ...consensusOptions, modelEdgeValidated: false });
+  assert.equal(scan.candidates.length, 1);
+  assert.equal(scan.candidates[0].action, "observar");
+  assert.equal(scan.candidates[0].recommendedStakePct, 0);
+  assert.ok(scan.candidates[0].cautions.some((c) => /sem vantagem comprovada/i.test(c)));
+});

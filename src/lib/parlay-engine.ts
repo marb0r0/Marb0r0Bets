@@ -6,6 +6,7 @@ import {
   type CanonicalMarketKey,
 } from "./market-dependency.ts";
 import { computeStakePct, TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
+import { MODEL_EVIDENCE } from "./model-evidence.ts";
 import type { SlipPick } from "../types.ts";
 
 export type CorrelationWarning = {
@@ -89,10 +90,13 @@ export function evaluateParlaySlip(
     dailyRemaining?: number;
     storage?: Storage | null;
     config?: TipsterConfig;
+    /** Se falso, não é sugerida stake. */
+    modelEdgeValidated?: boolean;
   }
 ): ParlayEvaluation {
   const cfg = options?.config ?? TIPSTER_STRICT;
   const bankroll = options?.bankroll ?? 0;
+  const modelEdgeValidated = options?.modelEdgeValidated ?? MODEL_EVIDENCE.validated;
   const dailyRemaining = options?.dailyRemaining ?? bankroll;
   const storage = options?.storage ?? null;
   const matchById = new Map(matches.map((m) => [m.id, m]));
@@ -280,6 +284,8 @@ export function evaluateParlaySlip(
           : rawKellyPct;
     }
   }
+
+  if (!modelEdgeValidated) suggestedPct = 0;
 
   let suggestedEuro =
     bankroll > 0 && suggestedPct > 0 ? +(bankroll * suggestedPct).toFixed(2) : 0;
