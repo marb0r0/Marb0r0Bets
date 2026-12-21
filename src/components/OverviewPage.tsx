@@ -50,6 +50,7 @@ import { superviseForecast } from "../lib/supervisor";
 import { buildDailyBriefingAiContext } from "../lib/ai-copilot";
 import { buildHighAccuracyCorePicks } from "../lib/high-accuracy";
 import { HIT_RATE_NOTE } from "../lib/market-calibration";
+import { MODEL_EVIDENCE } from "../lib/model-evidence";
 import { selectOverviewSpotlight } from "../lib/overview-spotlight";
 import {
   synthesizeLiveCouncil,
@@ -488,7 +489,7 @@ export default function OverviewPage({
               month: "long",
             })}
           </div>
-          <h2>Sinais verificados com valor matemático real.</h2>
+          <h2>Jogos, probabilidades e preços num só lugar.</h2>
           <p>
             Cruza Dixon–Coles, consenso sem margem e {RUNTIME_PREGAME_COUNT} agentes em tempo real para isolar apenas o essencial.
           </p>
@@ -583,8 +584,8 @@ export default function OverviewPage({
                 </strong>
               </div>
               <div>
-                <span>{spotlight.ev !== null ? "EV esperado" : "Fiabilidade"}</span>
-                <strong className={spotlight.ev !== null && spotlight.ev >= 0.02 ? "text-positive" : ""}>
+                <span>{spotlight.ev !== null ? "EV teórico" : "Fiabilidade"}</span>
+                <strong className={MODEL_EVIDENCE.validated && spotlight.ev !== null && spotlight.ev >= 0.02 ? "text-positive" : ""}>
                   {spotlight.ev !== null
                     ? `${spotlight.ev >= 0 ? "+" : ""}${(spotlight.ev * 100).toFixed(1)}%`
                     : `${spotlight.reliabilityScore}/100`}

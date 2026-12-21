@@ -1,6 +1,6 @@
 import { requireSameOrigin, requireSession } from "../auth.ts";
 import { classifyDbError, ensureWorkspaceTable, getSql, mergeById, runWithSchemaEnsure } from "../db.ts";
-import { persistWorkspace } from "../workspace-persistence.ts";
+import { persistWorkspace, revisionEtag, sameWorkspace } from "../workspace-persistence.ts";
 import { preserveCommittedBankroll } from "../bankroll-placement.ts";
 import { createWorkspaceRepository } from "../workspace-repository.ts";
 import {
@@ -11,7 +11,6 @@ import {
 import {
   applySecurityHeaders,
   checkRateLimit,
-  computeEtag,
   getClientAddress,
   matchesIfNoneMatch,
   parseJsonBody,
@@ -317,19 +316,28 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const sql = getSql();
 
     if (req.method === "GET") {
+      // Lê primeiro só a revisão: a maioria dos pedidos não traz alterações e o conteúdo tem vários MB.
+      if (req.headers?.["if-none-match"]) {
+        const versions = (await runWithSchemaEnsure(
+          () => ensureWorkspaceTable(sql),
+          () => sql`SELECT revision FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`
+        )) as Array<{ revision?: number | string }>;
+        const currentEtag = revisionEtag(versions[0]?.revision);
+        if (matchesIfNoneMatch(req, currentEtag) && typeof res.end === "function") {
+          res.setHeader("ETag", currentEtag);
+          res.status(304);
+          return res.end();
+        }
+      }
       const rows = (await runWithSchemaEnsure(
         () => ensureWorkspaceTable(sql),
-        () => sql`SELECT payload FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`
+        () => sql`SELECT payload, revision FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1`
       )) as Array<{
         payload?: Dict;
+        revision?: number | string;
       }>;
       const current = rows[0]?.payload && typeof rows[0].payload === "object" ? rows[0].payload : {};
-      const etag = computeEtag(current);
-      res.setHeader("ETag", etag);
-      if (matchesIfNoneMatch(req, etag) && typeof res.end === "function") {
-        res.status(304);
-        return res.end();
-      }
+      res.setHeader("ETag", revisionEtag(rows[0]?.revision));
       return res.status(200).json(current);
     }
 
@@ -339,11 +347,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const repository = createWorkspaceRepository(sql);
     const result = await runWithSchemaEnsure(
       () => ensureWorkspaceTable(sql),
-      () => persistWorkspace(repository, body, mergeWorkspace)
+      () => persistWorkspace(repository, body, mergeWorkspace, undefined, sameWorkspace)
     );
     if (result.ok) {
-      const etag = computeEtag(result.payload);
-      res.setHeader("ETag", etag);
+      res.setHeader("ETag", revisionEtag(result.revision));
+      res.setHeader("X-Previous-ETag", revisionEtag(result.previousRevision));
       return res.status(200).json(result.payload);
     }
 
@@ -365,6 +373,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     return res.status(503).json({
       error: "workspace_storage_unavailable",
       reason: diag.reason,
+      ...(diag.quota ? { quota: diag.quota } : {}),
       ...(diag.code ? { code: diag.code } : {}),
     });
   }

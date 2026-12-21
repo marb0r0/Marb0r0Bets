@@ -279,7 +279,9 @@ export default function TelegramAlertsCard() {
               ? `Último erro: ${status.apiFootball.lastError}`
               : status?.apiFootball?.remaining !== null && status?.apiFootball?.remaining !== undefined
                 ? `${status.apiFootball.remaining} pedidos restantes segundo a API`
-                : "A quota só começa a ser consumida depois de ligar a chave"}
+                : status?.apiFootball?.keyConfigured
+                  ? "Quota ainda sem consumo registado"
+                  : "A quota só começa a ser consumida depois de ligar a chave"}
           </small>
         </div>
 

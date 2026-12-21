@@ -331,15 +331,33 @@ function hydrateStore(): TelegramStore {
   return memoryStore;
 }
 
+/** Última versão lida ou gravada na base de dados, para não a voltar a descarregar sem alterações. */
+let storeSnapshot: { json: string; updatedAt: string } | null = null;
+
 async function hydrateStoreAsync(): Promise<TelegramStore> {
   if (process.env.DATABASE_URL?.trim()) {
     try {
       const sql = getSql();
       await ensureTelegramStoreTable(sql);
+      if (storeSnapshot) {
+        const versions = (await sql`
+          SELECT updated_at::text AS updated_at FROM marborobets_telegram_store WHERE store_key = 'default' LIMIT 1
+        `) as Array<{ updated_at?: string }>;
+        if (versions[0]?.updated_at === storeSnapshot.updatedAt) {
+          memoryStore = normalizeStore(JSON.parse(storeSnapshot.json) as Partial<TelegramStore>);
+          hydrated = true;
+          return memoryStore;
+        }
+      }
       const rows = (await sql`
-        SELECT payload FROM marborobets_telegram_store WHERE store_key = 'default' LIMIT 1
-      `) as Array<{ payload?: Partial<TelegramStore> }>;
+        SELECT payload, updated_at::text AS updated_at
+        FROM marborobets_telegram_store WHERE store_key = 'default' LIMIT 1
+      `) as Array<{ payload?: Partial<TelegramStore>; updated_at?: string }>;
+      storeSnapshot = null;
       if (rows[0]?.payload) {
+        if (rows[0].updated_at) {
+          storeSnapshot = { json: JSON.stringify(rows[0].payload), updatedAt: rows[0].updated_at };
+        }
         memoryStore = normalizeStore(rows[0].payload);
       } else {
         memoryStore = createEmptyStore();
@@ -381,12 +399,15 @@ async function persistStoreAsync(store: TelegramStore): Promise<void> {
       const sql = getSql();
       await ensureTelegramStoreTable(sql);
       const payloadJson = JSON.stringify(store);
-      await sql`
+      if (storeSnapshot?.json === payloadJson) return;
+      const saved = (await sql`
         INSERT INTO marborobets_telegram_store (store_key, payload, updated_at)
         VALUES ('default', ${payloadJson}::jsonb, NOW())
         ON CONFLICT (store_key)
         DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()
-      `;
+        RETURNING updated_at::text AS updated_at
+      `) as Array<{ updated_at?: string }>;
+      storeSnapshot = saved[0]?.updated_at ? { json: payloadJson, updatedAt: saved[0].updated_at } : null;
       return;
     } catch (err) {
       console.error(
@@ -1752,29 +1773,26 @@ async function backfillHistoricalResults(
       const sql = getSql();
       await ensureWorkspaceTable(sql);
       const rows = (await sql`
-        SELECT payload FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1
-      `) as Array<{ payload?: Record<string, unknown> }>;
-      const payload = rows[0]?.payload && typeof rows[0].payload === "object" ? rows[0].payload : {};
-      existing = Array.isArray(payload.historicalResults) ? (payload.historicalResults as HistoricalMatchResult[]) : [];
+        SELECT payload->'historicalResults' AS results
+        FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1
+      `) as Array<{ results?: unknown }>;
+      existing = Array.isArray(rows[0]?.results) ? (rows[0].results as HistoricalMatchResult[]) : [];
       const sanitized = sanitizeHistoricalLedger([...existing, ...completed], 15_000);
       historicalResults = sanitized.results;
       duplicatesRemoved = sanitized.duplicatesRemoved;
       invalidDropped = sanitized.invalidDropped;
-      const updatedPayload = { ...payload, historicalResults };
-      await sql`
-        INSERT INTO marborobets_workspace (workspace_key, payload, updated_at, revision)
-        VALUES ('primary', ${JSON.stringify(updatedPayload)}::jsonb, NOW(), 1)
-        ON CONFLICT (workspace_key)
-        DO UPDATE SET
-          payload = jsonb_set(
-            COALESCE(marborobets_workspace.payload, '{}'::jsonb),
-            '{historicalResults}',
-            ${JSON.stringify(historicalResults)}::jsonb,
-            true
-          ),
-          updated_at = NOW(),
-          revision = COALESCE(marborobets_workspace.revision, 0) + 1
-      `;
+      if (JSON.stringify(historicalResults) !== JSON.stringify(existing)) {
+        await sql`
+          INSERT INTO marborobets_workspace (workspace_key, payload, updated_at, revision)
+          VALUES ('primary', ${JSON.stringify({ historicalResults })}::jsonb, NOW(), 1)
+          ON CONFLICT (workspace_key)
+          DO UPDATE SET
+            payload = COALESCE(marborobets_workspace.payload, '{}'::jsonb) || EXCLUDED.payload,
+            updated_at = NOW(),
+            revision = COALESCE(marborobets_workspace.revision, 0) + 1
+        `;
+      }
+      historyCache = { at: Date.now(), results: historicalResults };
       persisted = true;
     } else if (!IS_SERVERLESS_VERCEL) {
       const statePath = path.join(DEFAULT_DATA_DIR, "state-store.json");
@@ -1825,6 +1843,8 @@ async function backfillHistoricalResults(
 
 async function applyStoredOddsFallback(matches: MatchView[]): Promise<{ matches: MatchView[]; recovered: number }> {
   if (!process.env.DATABASE_URL?.trim()) return { matches, recovered: 0 };
+  const missingIds = matches.filter((match) => match.phase === "pre" && !match.odds).map((match) => match.id);
+  if (!missingIds.length) return { matches, recovered: 0 };
   const now = Date.now();
   try {
     const sql = getSql();
@@ -1832,8 +1852,8 @@ async function applyStoredOddsFallback(matches: MatchView[]): Promise<{ matches:
     const rows = (await sql`
       SELECT match_id, payload
       FROM marborobets_closing_lines
-      ORDER BY updated_at DESC
-      LIMIT 5000
+      WHERE match_id = ANY(${missingIds}::text[])
+        AND updated_at > NOW() - INTERVAL '6 hours'
     `) as Array<{ match_id: string; payload?: Record<string, unknown> }>;
     const stored = new Map<string, { odds: { home: number; draw: number; away: number } }>();
     for (const row of rows) {
@@ -1865,8 +1885,13 @@ async function applyStoredOddsFallback(matches: MatchView[]): Promise<{ matches:
   }
 }
 
+/** O histórico tem vários MB e muda poucas vezes por dia: basta relê-lo de hora a hora. */
+const HISTORY_CACHE_TTL_MS = 60 * 60 * 1000;
+let historyCache: { at: number; results: HistoricalMatchResult[] } | null = null;
+
 async function loadWorkspaceHistoricalResults(): Promise<HistoricalMatchResult[]> {
   if (process.env.DATABASE_URL?.trim()) {
+    if (historyCache && Date.now() - historyCache.at < HISTORY_CACHE_TTL_MS) return historyCache.results;
     try {
       const sql = getSql();
       await ensureWorkspaceTable(sql);
@@ -1877,7 +1902,9 @@ async function loadWorkspaceHistoricalResults(): Promise<HistoricalMatchResult[]
         LIMIT 1
       `) as Array<{ results?: unknown }>;
       const list = rows[0]?.results;
-      return Array.isArray(list) ? (list as HistoricalMatchResult[]) : [];
+      const results = Array.isArray(list) ? (list as HistoricalMatchResult[]) : [];
+      if (results.length) historyCache = { at: Date.now(), results };
+      return results;
     } catch (err) {
       console.error(
         JSON.stringify({

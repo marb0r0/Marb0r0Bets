@@ -384,6 +384,10 @@ test("computeSlotSessionRiskMetrics evaluates risk of ruin, safe bet presets, an
   assert.equal(deepBank.riskOfRuin20SpinsPct, 0);
   assert.ok(deepBank.maxSafeBetPerSpinEur >= smallBank.maxSafeBetPerSpinEur);
   assert.ok(smallBank.maxSafeBetPerSpinEur >= 0.1);
+  assert.ok(deepBank.maxSafeBetPerSpinEur <= 120 * 0.02 + 1e-9);
+  for (const slot of BETCLIC_PT_SLOTS) {
+    assert.ok(computeSlotSessionRiskMetrics(slot, { sessionBudget: 20 }).maxSafeBetPerSpinEur <= 0.4 + 1e-9);
+  }
   assert.ok(deepBank.recommendedStopLossEur > 0 && deepBank.recommendedStopLossEur <= 120);
   assert.ok(deepBank.recommendedTakeProfitEur > 120);
   assert.equal(deepBank.bankrollHealthLabel, "Confortável");

@@ -94,8 +94,31 @@ import {
 let lastStateEtag: string | null = null;
 const SYNC_CHANNEL_NAME = "marb0ro-bets-sync-v1";
 
+export type SyncFailure = { reason: string; quota?: "transfer" | "compute" | "storage"; at: number };
+let lastSyncFailure: SyncFailure | null = null;
+/** Com a quota esgotada insistir não ajuda: volta a tentar só passado este tempo. */
+const QUOTA_PAUSE_MS = 10 * 60_000;
+
 export function resetServerSyncEtag(): void {
   lastStateEtag = null;
+  lastSyncFailure = null;
+  closingLinesCache = {};
+  closingLinesSince = null;
+}
+
+export function getSyncFailure(): SyncFailure | null {
+  return lastSyncFailure;
+}
+
+export function isSyncPaused(now = Date.now()): boolean {
+  return lastSyncFailure?.reason === "db_quota_exceeded" && now - lastSyncFailure.at < QUOTA_PAUSE_MS;
+}
+
+async function recordSyncFailure(resp: Response): Promise<string | null> {
+  const body = (await resp.clone().json().catch(() => null)) as Partial<SyncFailure> | null;
+  const reason = typeof body?.reason === "string" ? body.reason : null;
+  lastSyncFailure = { reason: reason ?? `http_${resp.status}`, at: Date.now(), ...(body?.quota ? { quota: body.quota } : {}) };
+  return reason;
 }
 
 export function broadcastStateSync(): void {
@@ -304,6 +327,7 @@ export async function hydrateFromServer(
       headers,
     });
     if (resp.status === 304) {
+      lastSyncFailure = null;
       return {
         forecastRecords: localForecasts,
         liveForecastRecords: localLiveForecasts,
@@ -314,6 +338,7 @@ export async function hydrateFromServer(
       };
     }
     if (!resp.ok) {
+      await recordSyncFailure(resp);
       return {
         forecastRecords: localForecasts,
         liveForecastRecords: localLiveForecasts,
@@ -325,6 +350,7 @@ export async function hydrateFromServer(
     }
     const nextEtag = resp.headers?.get?.("ETag");
     if (nextEtag) lastStateEtag = nextEtag;
+    lastSyncFailure = null;
     const remote = (await resp.json()) as ServerWorkspaceState;
 
     const mergedBets = mergeArrayById(loadBetLedger(storage), remote.betLedger, "id");
@@ -774,13 +800,16 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
         });
         if (resp.ok) {
           const nextEtag = resp.headers?.get?.("ETag");
-          if (nextEtag) lastStateEtag = nextEtag;
-          broadcastStateSync();
+          const previousEtag = resp.headers?.get?.("X-Previous-ETag");
+          // Se outro dispositivo gravou entretanto, mantém o ETag antigo para ir buscar essas alterações.
+          if (nextEtag && (!previousEtag || previousEtag === lastStateEtag)) lastStateEtag = nextEtag;
+          lastSyncFailure = null;
+          if (!previousEtag || previousEtag !== nextEtag) broadcastStateSync();
           return true;
         }
         if (resp.status === 503) {
-          const errBody = (await resp.clone().json().catch(() => null)) as { reason?: string } | null;
-          if (errBody?.reason && nonRetryableDbReasons.has(errBody.reason)) return false;
+          const reason = await recordSyncFailure(resp);
+          if (reason && nonRetryableDbReasons.has(reason)) return false;
         }
         if (!retryableStatus(resp.status) || attempt === 3) return false;
       } catch {
@@ -823,22 +852,31 @@ export async function trackBoardClosingLines(matches: MatchView[]): Promise<void
   }
 }
 
+let closingLinesCache: Record<string, ClosingLineItem> = {};
+let closingLinesSince: string | null = null;
 let inFlightClosingLinesFetch: Promise<Record<string, ClosingLineItem>> | null = null;
 
 export async function fetchClosingLinesMap(): Promise<Record<string, ClosingLineItem>> {
   if (inFlightClosingLinesFetch) return inFlightClosingLinesFetch;
   inFlightClosingLinesFetch = (async () => {
     try {
-      const resp = await fetch("/api/closing-lines", { cache: "no-store", credentials: "same-origin" });
-      if (!resp.ok) return {};
-      const data = (await resp.json()) as { items?: ClosingLineItem[] };
-      const map: Record<string, ClosingLineItem> = {};
+      // Depois da primeira leitura pede só as linhas alteradas, com dois minutos de sobreposição.
+      const url = closingLinesSince
+        ? `/api/closing-lines?since=${encodeURIComponent(closingLinesSince)}`
+        : "/api/closing-lines";
+      const resp = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+      if (!resp.ok) return closingLinesCache;
+      const data = (await resp.json()) as { items?: ClosingLineItem[]; updatedAt?: string };
+      const map: Record<string, ClosingLineItem> = { ...closingLinesCache };
       for (const item of data.items ?? []) {
         if (item && typeof item.matchId === "string") map[item.matchId] = item;
       }
+      closingLinesCache = map;
+      const serverTime = Date.parse(data.updatedAt ?? "");
+      if (Number.isFinite(serverTime)) closingLinesSince = new Date(serverTime - 120_000).toISOString();
       return map;
     } catch {
-      return {};
+      return closingLinesCache;
     } finally {
       inFlightClosingLinesFetch = null;
     }

@@ -1080,7 +1080,8 @@ export default function SportsHub({
               <Database size={16} />
               <span>
                 Fontes opcionais sem resposta ou chave não configurada:{" "}
-                {board.failedCompetitions.join(" · ")}. Todos os feeds ESPN ativos continuam disponíveis.
+                {board.failedCompetitions.join(" · ")}.
+                {board.events.length > 0 ? " As restantes fontes continuam disponíveis." : ""}
               </span>
             </div>
           )}

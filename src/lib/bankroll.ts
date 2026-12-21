@@ -4,6 +4,8 @@ import { TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
 import { pauseForDrawdown } from "./tipster-rules.ts";
 import { recordBet, settleBet, attachClosingOdds } from "./bet-ledger.ts";
 
+const euroPt = (value: number) => `${value.toFixed(2).replace(".", ",")} €`;
+
 export const BANKROLL_KEY = "marb0ro-bets:bankroll:v1";
 export const BANKROLL_BETS_KEY = "marb0ro-bets:bankroll-bets:v1";
 export const BANKROLL_SETTLEMENT_JOURNAL_KEY = "marb0ro-bets:bankroll-settlement-journal:v1";
@@ -490,13 +492,13 @@ export function placeTipStake(
   let stake = +(snap.bankroll * pct).toFixed(2);
   if (stake < 0.5) stake = Math.min(status.dailyRemaining, Math.max(0.5, snap.bankroll * 0.002));
   if (stake > status.dailyRemaining) {
-    return { ok: false, message: `Stake ${stake.toFixed(2)}€ excede restante diário ${status.dailyRemaining.toFixed(2)}€.` };
+    return { ok: false, message: `Stake ${euroPt(stake)} excede restante diário ${euroPt(status.dailyRemaining)}.` };
   }
   if (stake > status.weeklyRemaining) {
-    return { ok: false, message: `Stake ${stake.toFixed(2)}€ excede restante semanal ${status.weeklyRemaining.toFixed(2)}€.` };
+    return { ok: false, message: `Stake ${euroPt(stake)} excede restante semanal ${euroPt(status.weeklyRemaining)}.` };
   }
   if (stake > status.exposureRemaining) {
-    return { ok: false, message: `Stake ${stake.toFixed(2)}€ excede exposição restante ${status.exposureRemaining.toFixed(2)}€.` };
+    return { ok: false, message: `Stake ${euroPt(stake)} excede exposição restante ${euroPt(status.exposureRemaining)}.` };
   }
   const id = input.tipId || `bet:${input.matchId}:${input.market}:${Date.now()}`;
   const existing = loadBankrollBets(storage);
@@ -543,7 +545,7 @@ export function placeTipStake(
     stake,
     snap: nextSnap,
     bet: persistedBet,
-    message: `Stake ${stake.toFixed(2)}€ (${(pct * 100).toFixed(2)}%) registada · exposição ${nextSnap.openExposure.toFixed(2)}€.`,
+    message: `Stake ${euroPt(stake)} (${(pct * 100).toFixed(2)}%) registada · exposição ${euroPt(nextSnap.openExposure)}.`,
   };
 }
 
@@ -636,7 +638,7 @@ export function getExposureStatus(
     dailyUsedPct: maxDaily > 0 ? dailyStaked / maxDaily : 0,
     canBet,
     message: canBet
-      ? `Disponível hoje: ${dailyRemaining.toFixed(2)} € · Semana: ${weeklyRemaining.toFixed(2)} € · DD ${(drawdownPct * 100).toFixed(1)}%`
+      ? `Disponível hoje: ${euroPt(dailyRemaining)} · Semana: ${euroPt(weeklyRemaining)} · DD ${(drawdownPct * 100).toFixed(1)}%`
       : weeklyRemaining < minUnit
         ? "Stop-Loss semanal atingido — proteger banca até próxima semana."
         : "Exposição diária esgotada — proteger banca.",

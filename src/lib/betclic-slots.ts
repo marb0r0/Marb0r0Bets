@@ -1094,7 +1094,9 @@ export function computeSlotSessionRiskMetrics(
     metrics.budgetSpins <= 20 ? riskOfRuinSessionPct : 0;
 
   let maxSafeBetPerSpinEur = 0.1;
-  const targetEffectiveSpins = 0.65 * metrics.spinsFor50Pct;
+  // Só é apresentada como limite prudente uma aposta que dê pelo menos 75% de hipótese de bónus
+  // antes de esgotar a banca e que não passe de 2% da banca por spin.
+  const targetEffectiveSpins = metrics.spinsFor75Pct;
   for (const preset of BETCLIC_BET_PRESETS_EUR) {
     const spinCost = preset * costFactor;
     const strictSpins = Math.floor(budget / spinCost);
@@ -1102,7 +1104,7 @@ export function computeSlotSessionRiskMetrics(
       strictSpins,
       Math.round(strictSpins / (1 - baseRetention))
     );
-    if (effectiveSpins >= targetEffectiveSpins) {
+    if (effectiveSpins >= targetEffectiveSpins && spinCost <= budget * 0.02 + 1e-9) {
       maxSafeBetPerSpinEur = preset;
     }
   }

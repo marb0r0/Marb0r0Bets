@@ -7655,3 +7655,38 @@ td.num-col,
   background: var(--surface-hover);
 }
 
+
+/* Alinhamentos e cortes em ecrãs estreitos */
+.breadcrumb strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.view-mode-bar .segmented-tabs {
+  margin: 0;
+}
+
+.notice-box + .segmented-tabs,
+.table-wrap + .notice-box {
+  margin-top: 16px;
+}
+
+.kpi-card strong {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .form-card > .subpanel-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  main select {
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .kpi-card strong {
+    font-size: 20px;
+  }
+}

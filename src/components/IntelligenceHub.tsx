@@ -79,6 +79,14 @@ import EvidenceAndGlossaryPanel from "./EvidenceAndGlossaryPanel";
 import type { ClosingLineLookupItem } from "../lib/evidence-summary";
 import { pct, type ForecastRecord } from "../types";
 
+const LIVE_PHASE_LABEL: Record<string, string> = {
+  "first-half": "1.ª parte",
+  halftime: "Intervalo",
+  "second-half": "2.ª parte",
+  "late-game": "Reta final",
+  "extra-time": "Prolongamento",
+};
+
 export type HubTab = "decisions" | "daily" | "evidence" | "calibration" | "history" | "catalog" | "innovations";
 
 const CALIBRATION_CHART_MARGIN = { top: 10, right: 16, left: -12, bottom: 0 };
@@ -610,7 +618,7 @@ function AgentDecisionsView({
                     <div>
                       <strong>{brief.match}</strong>
                       <span className="muted-inline">
-                        {brief.league} · {brief.detail} · Fase: {brief.phaseId} · Fiabilidade live{" "}
+                        {brief.league} · {brief.detail} · Fase: {LIVE_PHASE_LABEL[brief.phaseId] ?? brief.phaseId} · Fiabilidade live{" "}
                         <b className="mono-num">{lr.reliabilityScore}/100</b> ({rel.grade}) ·{" "}
                         {lr.executedAgents}/{lr.totalAgents} agentes ·{" "}
                         {brief.forecast.volatilityLevel ?? "Controlada"}

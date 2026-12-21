@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { persistWorkspace, type WorkspaceRepository } from "./workspace-persistence.ts";
+import { persistWorkspace, revisionEtag, sameWorkspace, type WorkspaceRepository } from "./workspace-persistence.ts";
 
 type TestPayload = { entries?: string[] };
 type TestInput = { entry: string };
@@ -93,4 +93,20 @@ test("returns a conflict after the bounded retry budget", async () => {
   assert.deepEqual(result, { ok: false, conflict: true });
   assert.equal(reads, 3);
   assert.equal(unsafeFallbackCalled, false);
+});
+
+test("does not write when the merged state is the same, whatever the key order or timestamp", async () => {
+  let writes = 0;
+  const repository: WorkspaceRepository = {
+    async read() { return { payload: { b: { y: 1, x: 2 }, a: [1], updatedAt: "2026-01-01" }, revision: 7 }; },
+    async insertIfAbsent() { writes += 1; return true; },
+    async compareAndSwap() { writes += 1; return true; },
+  };
+  const same = await persistWorkspace(repository, {}, () => ({ a: [1], b: { x: 2, y: 1 }, updatedAt: "2026-02-02" }), 5, sameWorkspace);
+  assert.ok(same.ok && !same.written && same.revision === 7);
+  assert.equal(writes, 0);
+  const changed = await persistWorkspace(repository, {}, () => ({ a: [2] }), 5, sameWorkspace);
+  assert.ok(changed.ok && changed.written && changed.revision === 8 && changed.previousRevision === 7);
+  assert.equal(writes, 1);
+  assert.equal(revisionEtag("8"), '"r8"');
 });
