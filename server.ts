@@ -7,12 +7,13 @@ import cs2Handler from "./server/handlers/cs2.ts";
 import multiSportHandler from "./server/handlers/multi-sport.ts";
 import multiSportLiveHandler from "./server/handlers/multi-sport-live.ts";
 import { AiServiceError, runAiAnalysis } from "./server/ai.ts";
-import { clearSessionCookie, createSessionToken, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, SESSION_COOKIE, sessionCookieOptions } from "./server/auth.ts";
+import { clearSessionCookie, createSessionToken, getSessionCookieName, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, sessionCookieOptions } from "./server/auth.ts";
 import { applyBankrollPlacement, BankrollPlacementError, preserveCommittedBankroll } from "./server/bankroll-placement.ts";
 import { applyBankrollSettlement, BankrollSettlementError } from "./server/bankroll-settlement.ts";
 import { fetchEspnJsonWithServerCache, isServerEspnRateLimited, isValidDateYyyymmdd, isValidSlug, registerEspnProxyRoutes } from "./server/espn-proxy.ts";
 import { applySecurityHeaders } from "./server/http-utils.ts";
 import { mergeById } from "./server/workspace.ts";
+import { AGENT_AUDIT_LEDGER_MAX_RECORDS, mergeImmutableAgentSnapshots, type DailyAgentPredictionRecord } from "./src/lib/agent-learning.ts";
 import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
 import betclicSlotsHandler from "./server/handlers/betclic-slots.ts";
 import telegramHandler, { runScheduledPreMatchDigest } from "./server/handlers/telegram.ts";
@@ -612,7 +613,7 @@ async function startServer() {
     }
     if (!requireSameOrigin(req, res)) return;
     if (!passwordMatches(req.body?.password)) return res.status(401).json({ error: "invalid_credentials" });
-    res.setHeader("Set-Cookie", SESSION_COOKIE + "=" + createSessionToken() + "; " + sessionCookieOptions());
+    res.setHeader("Set-Cookie", getSessionCookieName() + "=" + createSessionToken() + "; " + sessionCookieOptions());
     return res.status(200).json({ authenticated: true });
   });
 
@@ -622,7 +623,7 @@ async function startServer() {
       return res.status(200).json({ authenticated: true, authEnabled: false });
     }
     if (!requireSameOrigin(req, res)) return;
-    res.setHeader("Set-Cookie", SESSION_COOKIE + "=; " + clearSessionCookie());
+    res.setHeader("Set-Cookie", getSessionCookieName() + "=; " + clearSessionCookie());
     return res.status(200).json({ authenticated: false });
   });
 
@@ -663,7 +664,11 @@ async function startServer() {
       forecastRecords: mergeById(prevWorkspaceState.forecastRecords, body.forecastRecords, "id", 2000),
       liveForecastRecords: mergeById(prevWorkspaceState.liveForecastRecords ?? [], body.liveForecastRecords, "id", 3000),
       multiSportForecastRecords: mergeById(prevWorkspaceState.multiSportForecastRecords ?? [], body.multiSportForecastRecords, "id", 10000),
-      agentAuditRecords: mergeById(prevWorkspaceState.agentAuditRecords ?? [], body.agentAuditRecords, "id", 400),
+      agentAuditRecords: mergeImmutableAgentSnapshots(
+        (prevWorkspaceState.agentAuditRecords ?? []) as DailyAgentPredictionRecord[],
+        body.agentAuditRecords as DailyAgentPredictionRecord[] | undefined,
+        AGENT_AUDIT_LEDGER_MAX_RECORDS
+      ) as unknown as Array<Record<string, unknown>>,
       agentLearningState:
         body.agentLearningState && typeof body.agentLearningState === "object"
           ? (() => {

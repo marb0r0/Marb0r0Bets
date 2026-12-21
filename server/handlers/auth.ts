@@ -2,11 +2,11 @@ import { createHmac } from "node:crypto";
 import {
   clearSessionCookie,
   createSessionToken,
+  getSessionCookieName,
   hasValidSession,
   isAuthConfigured,
   passwordMatches,
   requireSameOrigin,
-  SESSION_COOKIE,
   sessionCookieOptions,
 } from "../auth.ts";
 import { ensureLoginAttemptsTable, getSql } from "../db.ts";
@@ -107,7 +107,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       if (!passwordMatches(password)) {
         return res.status(401).json({ error: "invalid_credentials" });
       }
-      res.setHeader("Set-Cookie", `${SESSION_COOKIE}=${createSessionToken()}; ${sessionCookieOptions()}`);
+      res.setHeader("Set-Cookie", `${getSessionCookieName()}=${createSessionToken()}; ${sessionCookieOptions()}`);
       return res.status(200).json({ authenticated: true });
     } catch (error) {
       console.error("login rate limit error", error);
@@ -118,7 +118,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (action === "logout") {
     if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
     if (!requireSameOrigin(req, res)) return;
-    res.setHeader("Set-Cookie", `${SESSION_COOKIE}=; ${clearSessionCookie()}`);
+    res.setHeader("Set-Cookie", `${getSessionCookieName()}=; ${clearSessionCookie()}`);
     return res.status(200).json({ authenticated: false });
   }
 

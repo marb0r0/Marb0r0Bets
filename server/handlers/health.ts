@@ -1,6 +1,8 @@
 import { hasValidSession, isAuthConfigured } from "../auth.ts";
 import { getSql } from "../db.ts";
+import { validateServerEnv } from "../env.ts";
 import { getEspnProxyStats } from "../espn-proxy.ts";
+import { buildOpsAlerts, feedResilience } from "../feed-resilience.ts";
 import {
   applySecurityHeaders,
   readQueryString,
@@ -16,7 +18,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   const base = {
     ok: true,
-    mode: "production",
+    mode: process.env.VERCEL_ENV === "preview" ? "preview" : "production",
     runtime: "vercel",
     authConfigured: isAuthConfigured(),
     databaseConfigured: Boolean(process.env.DATABASE_URL),
@@ -24,6 +26,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   };
 
   if (readQueryString(req, "deep") === "1" && hasValidSession(req)) {
+    const envReport = validateServerEnv();
     let dbLatencyMs: number | null = null;
     let dbOk = false;
     if (process.env.DATABASE_URL) {
@@ -37,13 +40,30 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         dbOk = false;
       }
     }
-    return res.status(200).json({
+    const espnCache = getEspnProxyStats();
+    const feeds = feedResilience.getAllSnapshots(Date.now(), {
+      espn: espnCache.maxDataAgeSec,
+    });
+    const alerts = buildOpsAlerts({
+      dbOk,
+      envEnvironment: envReport.environment,
+      productionReady: envReport.productionReady,
+      feeds,
+    });
+    const overallOk = dbOk && (envReport.environment !== "production" || envReport.productionReady);
+    return res.status(overallOk ? 200 : 503).json({
       ...base,
+      ok: overallOk,
       sportsApiConfigured: Boolean(process.env.SPORTS_API_KEY),
       ggscoreConfigured: Boolean(process.env.GGSCORE_API_KEY),
       dbOk,
       dbLatencyMs,
-      espnCache: getEspnProxyStats(),
+      uptimeSec: Math.round(process.uptime()),
+      nodeVersion: process.version,
+      env: envReport,
+      espnCache,
+      feeds,
+      alerts,
     });
   }
 

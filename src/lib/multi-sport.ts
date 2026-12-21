@@ -1279,6 +1279,23 @@ export function evaluateMultiSportEvent(
     enrichment?.familyWeights,
     enrichment?.agentWeights
   );
+  const validationReport = enrichment?.validationReport;
+  const walkForwardEvidence =
+    validationReport &&
+    validationReport.eligible &&
+    typeof validationReport.model.brier === "number" &&
+    typeof validationReport.market.brier === "number" &&
+    typeof validationReport.model.logLoss === "number" &&
+    typeof validationReport.market.logLoss === "number"
+      ? {
+          sampleSize: validationReport.model.observations,
+          brier: validationReport.model.brier,
+          marketBrier: validationReport.market.brier,
+          logLoss: validationReport.model.logLoss,
+          marketLogLoss: validationReport.market.logLoss,
+        }
+      : null;
+
   const qualityGate = applySportQualityGate({
     sport: event.sport,
     edge: exploratoryEdge ? Math.max(0, exploratoryEdge.edge) : 0,
@@ -1289,6 +1306,7 @@ export function evaluateMultiSportEvent(
     consensusPct: preliminaryConsensus.rawHomePct !== null
       ? preliminaryConsensus.weightedConsensusPct / 100
       : null,
+    walkForwardEvidence,
   });
 
   const specializedCouncil = evaluateSpecializedMultiSportAgents({
@@ -1341,6 +1359,7 @@ export function evaluateMultiSportEvent(
       decorrelatedConsensus.weightedConsensusPct > 0
         ? decorrelatedConsensus.weightedConsensusPct / 100
         : null,
+    walkForwardEvidence,
   });
 
   // 5-Pillar Reliability Breakdown matching Football architecture

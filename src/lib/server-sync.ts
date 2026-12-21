@@ -659,7 +659,7 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
       closingOdds = [];
     }
 
-    const agentAuditRecords = loadAgentAuditLedger(storage).slice(-400);
+    const agentAuditRecords = loadAgentAuditLedger(storage).slice(-AGENT_AUDIT_LEDGER_MAX_RECORDS);
     const agentLearningState = storage.getItem(AGENT_LEARNING_STATE_KEY)
       ? loadAgentLearningState(storage)
       : null;

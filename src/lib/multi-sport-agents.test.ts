@@ -122,12 +122,20 @@ test("closed-loop computeMultiSportAgentWeights reinforces winning agents and pe
 });
 
 test("applies expanded sport quality gates for hockey, nfl, mlb, and mma", () => {
+  const validEvidence = {
+    sampleSize: 120,
+    brier: 0.2,
+    marketBrier: 0.22,
+    logLoss: 0.58,
+    marketLogLoss: 0.61,
+  };
   const nhlPass = applySportQualityGate({
     sport: "hockey",
     edge: 0.045,
     probability: 0.61,
     historicalMatches: 18,
     consensusPct: 0.76,
+    walkForwardEvidence: validEvidence,
   });
   assert.equal(nhlPass.pass, true);
   assert.equal(nhlPass.cautions.length, 0);
@@ -141,6 +149,7 @@ test("applies expanded sport quality gates for hockey, nfl, mlb, and mma", () =>
     consensusPct: 0.6,
   });
   assert.equal(nflBlocked.pass, false);
+  assert.equal(nflBlocked.lockedMultiSport, true);
   assert.ok(nflBlocked.cautions.length >= 1);
 
   const nflWithCautions = applySportQualityGate({
@@ -149,7 +158,9 @@ test("applies expanded sport quality gates for hockey, nfl, mlb, and mma", () =>
     probability: 0.5,
     historicalMatches: 5,
     consensusPct: 0.5,
+    walkForwardEvidence: validEvidence,
   });
+  assert.equal(nflWithCautions.pass, false);
   assert.ok(nflWithCautions.cautions.length >= 3);
 });
 
@@ -231,10 +242,10 @@ test("unlocks validated recommendation only when validationReport.eligible is tr
       validationReport: {
         sport: "basketball",
         competition: null,
-        model: { observations: 40, brier: 0.19, logLoss: 0.57, accuracy: 0.72 },
-        market: { observations: 40, brier: 0.22, logLoss: 0.62, accuracy: 0.65 },
+        model: { observations: 120, brier: 0.19, logLoss: 0.57, accuracy: 0.72 },
+        market: { observations: 120, brier: 0.22, logLoss: 0.62, accuracy: 0.65 },
         eligible: true,
-        reason: "40 jogos resolvidos fora da amostra.",
+        reason: "120 jogos resolvidos fora da amostra.",
       },
     }
   );

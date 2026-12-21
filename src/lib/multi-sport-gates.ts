@@ -142,30 +142,89 @@ export function getSportGateConfig(sport?: string | null): SportGateConfig {
   return DEFAULTS[resolveSportKind(sport)];
 }
 
+export type WalkForwardEvidence = {
+  sampleSize: number;
+  brier: number;
+  marketBrier: number;
+  logLoss: number;
+  marketLogLoss: number;
+};
+
 export type SportGateInput = {
   sport?: string | null;
   edge: number;
   probability: number;
   historicalMatches: number;
   consensusPct: number | null;
+  odds?: number | null;
+  /** Divergência absoluta modelo vs mercado justo (0..1) */
+  marketDivergenceAbs?: number | null;
+  /** Obrigatório para desbloquear picks multi-desporto (n>=100, superior ao mercado em walk-forward). */
+  walkForwardEvidence?: WalkForwardEvidence | null;
 };
 
 export type SportGateResult = {
   pass: boolean;
+  lockedMultiSport: boolean;
   config: SportGateConfig;
   cautions: string[];
   reasons: string[];
 };
 
+export function hasValidMultiSportEvidence(ev?: WalkForwardEvidence | null): boolean {
+  if (!ev) return false;
+  return (
+    Number.isFinite(ev.sampleSize) &&
+    ev.sampleSize >= 100 &&
+    Number.isFinite(ev.brier) &&
+    Number.isFinite(ev.marketBrier) &&
+    Number.isFinite(ev.logLoss) &&
+    Number.isFinite(ev.marketLogLoss) &&
+    ev.brier < ev.marketBrier &&
+    ev.logLoss < ev.marketLogLoss
+  );
+}
+
 export function applySportQualityGate(input: SportGateInput): SportGateResult {
   const config = getSportGateConfig(input.sport);
   const cautions: string[] = [];
   const reasons: string[] = [];
-  if (input.edge < config.minEdge) {
+
+  // P0: manter bloqueio multi-desporto até superioridade ao mercado sem margem (n>=100, walk-forward)
+  if (config.sport !== "football" && !hasValidMultiSportEvidence(input.walkForwardEvidence)) {
     return {
       pass: false,
+      lockedMultiSport: true,
       config,
-      cautions: [`Edge < ${(config.minEdge * 100).toFixed(1)}% para ${config.label}.`],
+      cautions: [
+        `${config.label} bloqueado (P0): requer validação walk-forward com n≥100 e Brier/LogLoss superiores ao mercado sem margem.`,
+      ],
+      reasons,
+    };
+  }
+
+  // Regras reforçadas de fronteira P0
+  if (typeof input.odds === "number" && Number.isFinite(input.odds) && input.odds < 1.4) {
+    return {
+      pass: false,
+      lockedMultiSport: false,
+      config,
+      cautions: [`Odd ${input.odds.toFixed(2)} abaixo do mínimo operacional (1.40).`],
+      reasons,
+    };
+  }
+  if (
+    typeof input.marketDivergenceAbs === "number" &&
+    Number.isFinite(input.marketDivergenceAbs) &&
+    input.marketDivergenceAbs >= 0.2
+  ) {
+    return {
+      pass: false,
+      lockedMultiSport: false,
+      config,
+      cautions: [
+        `Divergência extrema modelo vs mercado (${(input.marketDivergenceAbs * 100).toFixed(1)} pp ≥ 20 pp).`,
+      ],
       reasons,
     };
   }
@@ -175,11 +234,31 @@ export function applySportQualityGate(input: SportGateInput): SportGateResult {
     );
   }
   if (input.historicalMatches < config.minHistoricalMatches) {
-    cautions.push(`Histórico < ${config.minHistoricalMatches} (${config.label}).`);
+    cautions.push(
+      `Amostra histórica insuficiente (${input.historicalMatches} < ${config.minHistoricalMatches} para ${config.label}).`
+    );
   }
   if (input.consensusPct !== null && input.consensusPct < config.minConsensus) {
     cautions.push(`Consenso < ${(config.minConsensus * 100).toFixed(0)}% para ${config.label}.`);
   }
+  if (input.historicalMatches < config.minHistoricalMatches) {
+    return {
+      pass: false,
+      lockedMultiSport: false,
+      config,
+      cautions,
+      reasons,
+    };
+  }
+  if (input.edge < config.minEdge) {
+    return {
+      pass: false,
+      lockedMultiSport: false,
+      config,
+      cautions: [`Edge < ${(config.minEdge * 100).toFixed(1)}% para ${config.label}.`, ...cautions],
+      reasons,
+    };
+  }
   reasons.push(`Gate ${config.label}: edge ${(input.edge * 100).toFixed(1)}%.`);
-  return { pass: true, config, cautions, reasons };
+  return { pass: true, lockedMultiSport: false, config, cautions, reasons };
 }

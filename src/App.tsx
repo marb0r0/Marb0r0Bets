@@ -2037,6 +2037,7 @@ export default function App() {
                   liveForecastRecords={liveForecastRecords}
                   agentAuditRecords={agentAuditRecords}
                   agentLearningState={agentLearningState}
+                  closingLines={closingLines}
                   activeTab={intelligenceTab}
                   onTabChange={setIntelligenceTab}
                   onRecalibrateLearning={() => {

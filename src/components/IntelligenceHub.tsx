@@ -75,9 +75,11 @@ import {
   buildPerformanceAiContext,
 } from "../lib/ai-copilot";
 import AICopilotCard from "./AICopilotCard";
+import EvidenceAndGlossaryPanel from "./EvidenceAndGlossaryPanel";
+import type { ClosingLineLookupItem } from "../lib/evidence-summary";
 import { pct, type ForecastRecord } from "../types";
 
-export type HubTab = "decisions" | "daily" | "calibration" | "history" | "catalog" | "innovations";
+export type HubTab = "decisions" | "daily" | "evidence" | "calibration" | "history" | "catalog" | "innovations";
 
 const CALIBRATION_CHART_MARGIN = { top: 10, right: 16, left: -12, bottom: 0 };
 const CALIBRATION_Y_DOMAIN: [number, number] = [0, 100];
@@ -131,6 +133,7 @@ export default function IntelligenceHub({
   batchBusy: externalBatchBusy,
   onEnrichSingle,
   onEnrichBatch,
+  closingLines = {},
 }: {
   matches: MatchView[];
   opportunities: ValueRow[];
@@ -150,6 +153,7 @@ export default function IntelligenceHub({
   batchBusy?: boolean;
   onEnrichSingle?: (match: MatchView) => void;
   onEnrichBatch?: () => void;
+  closingLines?: Record<string, ClosingLineLookupItem>;
 }) {
   const [internalTab, setInternalTab] = useState<HubTab>("decisions");
   const tab = activeTab ?? internalTab;
@@ -193,6 +197,15 @@ export default function IntelligenceHub({
           onClick={() => setTab("daily")}
         >
           Relatório ({settledAuditCount}/{agentAuditRecords.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "evidence"}
+          className={tab === "evidence" ? "seg-tab active" : "seg-tab"}
+          onClick={() => setTab("evidence")}
+        >
+          Evidência
         </button>
         <button
           type="button"
@@ -252,6 +265,12 @@ export default function IntelligenceHub({
           auditRecords={agentAuditRecords}
           learningState={agentLearningState}
           onRecalibrateLearning={onRecalibrateLearning}
+        />
+      )}
+      {tab === "evidence" && (
+        <EvidenceAndGlossaryPanel
+          auditRecords={agentAuditRecords}
+          closingLines={closingLines}
         />
       )}
       {tab === "calibration" && (

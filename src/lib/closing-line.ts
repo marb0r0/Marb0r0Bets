@@ -6,6 +6,88 @@ export function computeClv(entryOdds: number, closingOdds: number): number | nul
   return entryOdds / closingOdds - 1;
 }
 
+export type ClvStatus = "captured" | "missing_entry" | "missing_closing" | "invalid_odds";
+
+export type ClvMeasurement = {
+  status: ClvStatus;
+  clv: number | null;
+  label: string;
+};
+
+/** Distingue explicitamente "sem linha de fecho" de "CLV = 0.0%". */
+export function evaluateClvStatus(
+  entryOdds: number | null | undefined,
+  closingOdds: number | null | undefined
+): ClvMeasurement {
+  if (entryOdds === null || entryOdds === undefined) {
+    return { status: "missing_entry", clv: null, label: "Sem odd de entrada" };
+  }
+  if (closingOdds === null || closingOdds === undefined) {
+    return { status: "missing_closing", clv: null, label: "Sem linha de fecho" };
+  }
+  if (!Number.isFinite(entryOdds) || !Number.isFinite(closingOdds) || entryOdds <= 1 || closingOdds <= 1) {
+    return { status: "invalid_odds", clv: null, label: "Odds inválidas" };
+  }
+  const clv = Number((entryOdds / closingOdds - 1).toFixed(5));
+  const pct = (clv * 100).toFixed(2);
+  const sign = clv > 0 ? "+" : "";
+  return { status: "captured", clv, label: `CLV ${sign}${pct}%` };
+}
+
+export type ClvCoverageSummary = {
+  total: number;
+  capturedCount: number;
+  exactZeroCount: number;
+  missingClosingCount: number;
+  missingEntryCount: number;
+  invalidCount: number;
+  coveragePct: number;
+  meetsTarget: boolean;
+  avgClv: number | null;
+};
+
+/** Mede cobertura de CLV (meta P0: >=95%) separando zeros reais de linhas em falta. */
+export function summarizeClvCoverage(
+  items: Array<{ entryOdds?: number | null; closingOdds?: number | null }>,
+  targetPct = 95
+): ClvCoverageSummary {
+  let capturedCount = 0;
+  let exactZeroCount = 0;
+  let missingClosingCount = 0;
+  let missingEntryCount = 0;
+  let invalidCount = 0;
+  let clvSum = 0;
+
+  for (const item of items) {
+    const m = evaluateClvStatus(item.entryOdds, item.closingOdds);
+    if (m.status === "captured" && m.clv !== null) {
+      capturedCount += 1;
+      clvSum += m.clv;
+      if (Math.abs(m.clv) < 1e-6) exactZeroCount += 1;
+    } else if (m.status === "missing_closing") {
+      missingClosingCount += 1;
+    } else if (m.status === "missing_entry") {
+      missingEntryCount += 1;
+    } else {
+      invalidCount += 1;
+    }
+  }
+
+  const total = items.length;
+  const coveragePct = total > 0 ? Number(((capturedCount / total) * 100).toFixed(1)) : 0;
+  return {
+    total,
+    capturedCount,
+    exactZeroCount,
+    missingClosingCount,
+    missingEntryCount,
+    invalidCount,
+    coveragePct,
+    meetsTarget: total > 0 && coveragePct >= targetPct,
+    avgClv: capturedCount > 0 ? Number((clvSum / capturedCount).toFixed(5)) : null,
+  };
+}
+
 export type OddsSnapshot = {
   matchId: string;
   capturedAt: string;

@@ -13,7 +13,8 @@
     "test": "node --experimental-strip-types --test",
     "test:lib": "node --experimental-strip-types --test src/lib/*.test.ts",
     "test:all": "node --experimental-strip-types --test 'src/**/*.test.ts' 'src/**/*.test.mjs' 'server/*.test.ts'",
-    "verify": "npm run lint && npm run typecheck:server && npm run test:all && npm run build",
+    "check:bundle": "node scripts/check-bundle-budget.mjs",
+    "verify": "npm run lint && npm run typecheck:server && npm run test:all && npm run build && npm run check:bundle",
     "bench:agents": "node --experimental-strip-types scripts/agent-benchmark.ts"
   },
   "dependencies": {

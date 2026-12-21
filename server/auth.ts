@@ -1,8 +1,15 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import type { ApiRequest, ApiResponse } from "./http-utils.ts";
 
 export const SESSION_COOKIE = "mb_session";
+const PROD_HOST_SESSION_COOKIE = "__Host-mb_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+
+export function getSessionCookieName(): string {
+  return process.env.VERCEL_ENV === "production"
+    ? PROD_HOST_SESSION_COOKIE
+    : SESSION_COOKIE;
+}
 
 function secret(): string {
   return process.env.APP_SESSION_SECRET || "";
@@ -17,22 +24,24 @@ function digestValue(value: string): Buffer {
 }
 
 export function sessionCookieOptions(): string {
+  const isProd = process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
   return [
     "Path=/",
     "HttpOnly",
     "SameSite=Lax",
     "Max-Age=" + SESSION_TTL_SECONDS,
-    ...(process.env.NODE_ENV === "production" ? ["Secure"] : []),
+    ...(isProd ? ["Secure"] : []),
   ].join("; ");
 }
 
 export function clearSessionCookie(): string {
+  const isProd = process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
   return [
     "Path=/",
     "HttpOnly",
     "SameSite=Lax",
     "Max-Age=0",
-    ...(process.env.NODE_ENV === "production" ? ["Secure"] : []),
+    ...(isProd ? ["Secure"] : []),
   ].join("; ");
 }
 
@@ -46,11 +55,13 @@ export function hasValidSession(req: Pick<ApiRequest, "headers">): boolean {
   if (!isAuthConfigured()) return false;
   const cookieHeader = req.headers?.cookie;
   const raw = Array.isArray(cookieHeader) ? cookieHeader.join("; ") : String(cookieHeader || "");
-  const token = raw
-    .split(";")
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${SESSION_COOKIE}=`))
-    ?.slice(SESSION_COOKIE.length + 1);
+  const activeName = getSessionCookieName();
+  const cookies = raw.split(";").map((part) => part.trim());
+  const token =
+    cookies.find((part) => part.startsWith(`${activeName}=`))?.slice(activeName.length + 1) ??
+    (process.env.VERCEL_ENV === "production"
+      ? undefined
+      : cookies.find((part) => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1));
   if (!token) return false;
   const parts = token.split(".");
   if (parts.length !== 3) return false;
@@ -62,18 +73,51 @@ export function hasValidSession(req: Pick<ApiRequest, "headers">): boolean {
   return Number.isSafeInteger(expires) && expires > Math.floor(Date.now() / 1000);
 }
 
+const SCRYPT_KEY_LENGTH = 64;
+
+export function hashPasswordScrypt(password: string): string {
+  const salt = randomBytes(16).toString("hex");
+  const derived = scryptSync(password, salt, SCRYPT_KEY_LENGTH).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+function verifyScryptHash(stored: string, candidate: string): boolean {
+  const parts = stored.split(":");
+  if (parts.length !== 3 || parts[0] !== "scrypt") return false;
+  const [, saltHex, hashHex] = parts;
+  if (!saltHex || !hashHex || !/^[0-9a-f]+$/i.test(saltHex) || !/^[0-9a-f]+$/i.test(hashHex)) {
+    return false;
+  }
+  const expected = Buffer.from(hashHex, "hex");
+  if (expected.length < 32) return false;
+  try {
+    const derived = scryptSync(candidate, saltHex, expected.length);
+    return derived.length === expected.length && timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
 export function passwordMatches(candidate: unknown): boolean {
+  if (typeof candidate !== "string" || !candidate) return false;
+  const configuredHash = (process.env.APP_ACCESS_PASSWORD_HASH || "").trim();
+  if (configuredHash) {
+    return verifyScryptHash(configuredHash, candidate);
+  }
   const configured = process.env.APP_ACCESS_PASSWORD || "";
-  if (configured.length < 16 || typeof candidate !== "string" || !candidate) return false;
-  // Hash both sides with SHA-256 so timingSafeEqual always compares fixed 32-byte buffers.
+  if (configured.startsWith("scrypt:")) {
+    return verifyScryptHash(configured, candidate);
+  }
+  if (configured.length < 16) return false;
+  // Legacy fallback: hash both sides with SHA-256 so timingSafeEqual always compares fixed 32-byte buffers.
   return timingSafeEqual(digestValue(configured), digestValue(candidate));
 }
 
 export function isAuthConfigured(): boolean {
-  return Boolean(
-    (process.env.APP_ACCESS_PASSWORD || "").length >= 16 &&
-      (process.env.APP_SESSION_SECRET || "").length >= 32
-  );
+  const hasPassword =
+    Boolean((process.env.APP_ACCESS_PASSWORD_HASH || "").trim().startsWith("scrypt:")) ||
+    (process.env.APP_ACCESS_PASSWORD || "").length >= 16;
+  return Boolean(hasPassword && (process.env.APP_SESSION_SECRET || "").length >= 32);
 }
 
 export function requireSameOrigin(

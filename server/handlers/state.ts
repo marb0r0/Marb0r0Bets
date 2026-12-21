@@ -4,6 +4,11 @@ import { persistWorkspace } from "../workspace-persistence.ts";
 import { preserveCommittedBankroll } from "../bankroll-placement.ts";
 import { createWorkspaceRepository } from "../workspace-repository.ts";
 import {
+  AGENT_AUDIT_LEDGER_MAX_RECORDS,
+  mergeImmutableAgentSnapshots,
+  type DailyAgentPredictionRecord,
+} from "../../src/lib/agent-learning.ts";
+import {
   applySecurityHeaders,
   checkRateLimit,
   computeEtag,
@@ -21,7 +26,7 @@ const limits: Record<string, number> = {
   forecastRecords: 2000,
   liveForecastRecords: 3000,
   multiSportForecastRecords: 10000,
-  agentAuditRecords: 400,
+  agentAuditRecords: AGENT_AUDIT_LEDGER_MAX_RECORDS,
   oddsSnapshots: 2000,
   closingOdds: 2000,
   historicalResults: 5000,
@@ -79,6 +84,14 @@ function mergeTimestampedField(
 function mergeWorkspace(current: Dict, body: Dict): Dict {
   const next: Dict = {};
   for (const [key, limit] of Object.entries(limits)) {
+    if (key === "agentAuditRecords") {
+      next[key] = mergeImmutableAgentSnapshots(
+        Array.isArray(current[key]) ? (current[key] as DailyAgentPredictionRecord[]) : [],
+        Array.isArray(body[key]) ? (body[key] as DailyAgentPredictionRecord[]) : [],
+        limit
+      );
+      continue;
+    }
     next[key] = mergeById(
       current[key],
       body[key],

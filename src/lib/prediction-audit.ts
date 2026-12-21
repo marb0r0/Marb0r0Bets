@@ -52,6 +52,10 @@ export type PredictionAuditRecord = {
   emittedAt: string;
   kickoff: string | null;
   antiLeakageOk: boolean;
+  /** Optional versioned metadata included in canonical hash when provided */
+  modelVersion?: string | null;
+  configHash?: string | null;
+  features?: Record<string, number | string | boolean | null>;
   agentSnapshot: Partial<Record<QuantFamily, number>>;
   dataIntegrityFlags: DataIntegrityFlag[];
   abstained: boolean;
@@ -105,6 +109,9 @@ export type CreateAuditRecordInput = {
   emittedAt?: string;
   kickoff?: string | null;
   odds1x2?: { home: number; draw: number; away: number } | null;
+  modelVersion?: string | null;
+  configHash?: string | null;
+  features?: Record<string, number | string | boolean | null>;
   agentSnapshot?: Partial<Record<QuantFamily, number>>;
   abstained?: boolean;
   abstainReason?: string | null;
@@ -132,6 +139,9 @@ export function computeAuditPayloadHash(record: {
   modelProb: number;
   emittedAt: string;
   agentSnapshot: Partial<Record<QuantFamily, number>>;
+  modelVersion?: string | null;
+  configHash?: string | null;
+  features?: Record<string, number | string | boolean | null>;
 }): string {
   const sortedSnapshot: Record<string, number> = {};
   for (const key of Object.keys(record.agentSnapshot).sort()) {
@@ -140,7 +150,7 @@ export function computeAuditPayloadHash(record: {
       sortedSnapshot[key] = Number(val.toFixed(4));
     }
   }
-  const canonical = JSON.stringify({
+  const base: Record<string, unknown> = {
     pickId: record.pickId,
     matchId: record.matchId,
     leagueId: record.leagueId,
@@ -150,7 +160,22 @@ export function computeAuditPayloadHash(record: {
     modelProb: Number((Number.isFinite(record.modelProb) ? record.modelProb : 0).toFixed(4)),
     emittedAt: record.emittedAt,
     agentSnapshot: sortedSnapshot,
-  });
+  };
+  if (record.modelVersion) base.modelVersion = record.modelVersion;
+  if (record.configHash) base.configHash = record.configHash;
+  if (record.features && Object.keys(record.features).length > 0) {
+    const sortedFeatures: Record<string, number | string | boolean | null> = {};
+    for (const key of Object.keys(record.features).sort()) {
+      const val = record.features[key];
+      if (typeof val === "number" && Number.isFinite(val)) {
+        sortedFeatures[key] = Number(val.toFixed(4));
+      } else if (typeof val === "string" || typeof val === "boolean" || val === null) {
+        sortedFeatures[key] = val;
+      }
+    }
+    base.features = sortedFeatures;
+  }
+  const canonical = JSON.stringify(base);
   return pureSha256Hex(canonical).slice(0, 24);
 }
 
@@ -271,6 +296,25 @@ export function createPredictionAuditRecord(input: CreateAuditRecordInput): Pred
   const odds = Number.isFinite(input.odds) ? Number(input.odds.toFixed(3)) : 0;
   const modelProb = Number(clamp(input.modelProb, 0.01, 0.99).toFixed(4));
 
+  const cleanFeatures =
+    input.features && typeof input.features === "object" && !Array.isArray(input.features)
+      ? (() => {
+          const out: Record<string, number | string | boolean | null> = {};
+          for (const [k, v] of Object.entries(input.features)) {
+            if (typeof v === "number" && Number.isFinite(v)) out[k] = Number(v.toFixed(4));
+            else if (typeof v === "string" || typeof v === "boolean" || v === null) out[k] = v;
+          }
+          return Object.keys(out).length > 0 ? out : undefined;
+        })()
+      : undefined;
+
+  const modelVersion = typeof input.modelVersion === "string" && input.modelVersion.trim()
+    ? input.modelVersion.trim()
+    : undefined;
+  const configHash = typeof input.configHash === "string" && input.configHash.trim()
+    ? input.configHash.trim()
+    : undefined;
+
   const payloadHash = computeAuditPayloadHash({
     pickId: input.pickId,
     matchId: input.matchId,
@@ -281,6 +325,9 @@ export function createPredictionAuditRecord(input: CreateAuditRecordInput): Pred
     modelProb,
     emittedAt,
     agentSnapshot: cleanSnapshot,
+    ...(modelVersion ? { modelVersion } : {}),
+    ...(configHash ? { configHash } : {}),
+    ...(cleanFeatures ? { features: cleanFeatures } : {}),
   });
 
   const auditId = `aud:${payloadHash.slice(0, 12)}`;
@@ -332,6 +379,9 @@ export function createPredictionAuditRecord(input: CreateAuditRecordInput): Pred
     emittedAt,
     kickoff: input.kickoff ?? null,
     antiLeakageOk,
+    ...(modelVersion ? { modelVersion } : {}),
+    ...(configHash ? { configHash } : {}),
+    ...(cleanFeatures ? { features: cleanFeatures } : {}),
     agentSnapshot: cleanSnapshot,
     dataIntegrityFlags: flags,
     abstained: Boolean(input.abstained),
@@ -351,6 +401,9 @@ export function verifyAuditRecordHash(record: PredictionAuditRecord): boolean {
     modelProb: record.modelProb,
     emittedAt: record.emittedAt,
     agentSnapshot: record.agentSnapshot ?? {},
+    ...(record.modelVersion ? { modelVersion: record.modelVersion } : {}),
+    ...(record.configHash ? { configHash: record.configHash } : {}),
+    ...(record.features ? { features: record.features } : {}),
   });
   return expected === record.payloadHash;
 }

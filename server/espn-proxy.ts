@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Express, Request, Response } from "express";
+import { feedResilience } from "./feed-resilience.ts";
 
 type ServerEspnCacheEntry = {
   body: unknown;
@@ -123,7 +124,16 @@ export function noteServerEspnBlocked(ms = SERVER_RATE_LIMIT_COOLDOWN_MS): void 
 
 export function getEspnProxyStats() {
   const totalLookups = proxyStats.hits + proxyStats.misses + proxyStats.stales;
-  const cooldownMs = Math.max(0, serverRateLimitedUntil - Date.now());
+  const now = Date.now();
+  const cooldownMs = Math.max(0, serverRateLimitedUntil - now);
+  let oldestCachedAt: number | null = null;
+  for (const entry of cacheStore.values()) {
+    if (entry.staleUntil > now && (oldestCachedAt === null || entry.cachedAt < oldestCachedAt)) {
+      oldestCachedAt = entry.cachedAt;
+    }
+  }
+  const maxDataAgeSec =
+    oldestCachedAt !== null ? Math.max(0, Math.floor((now - oldestCachedAt) / 1000)) : null;
   return {
     entries: cacheStore.size,
     hits: proxyStats.hits,
@@ -135,6 +145,8 @@ export function getEspnProxyStats() {
     hitRate: totalLookups > 0 ? Number((proxyStats.hits / totalLookups).toFixed(4)) : null,
     rateLimited: cooldownMs > 0,
     rateLimitCooldownSeconds: Math.ceil(cooldownMs / 1000),
+    maxDataAgeSec,
+    circuit: feedResilience.getSnapshot("espn", { nowMs: now, maxDataAgeSec }).state,
   };
 }
 
@@ -149,6 +161,7 @@ export function resetServerEspnProxyForTests(): void {
   proxyStats.errors = 0;
   proxyStats.invalidJson = 0;
   proxyStats.timeouts = 0;
+  feedResilience.reset();
 }
 
 export function isValidSlug(value: string): boolean {
@@ -213,6 +226,7 @@ export async function fetchEspnJsonWithServerCache(options: {
   const existing = cacheStore.get(options.cacheKey);
   if (existing && existing.expiresAt > now) {
     proxyStats.hits += 1;
+    feedResilience.recordCacheHit("espn");
     return { status: 200, body: existing.body, cacheHeader: "HIT", cachedAt: existing.cachedAt };
   }
 
@@ -250,8 +264,14 @@ export async function fetchEspnJsonWithServerCache(options: {
       });
       if (resp.status === 403 || resp.status === 429) {
         noteServerEspnBlocked();
+        feedResilience.recordFailure("espn", {
+          code: `espn_${resp.status}`,
+          isRateLimit: true,
+          retryAfterMs: SERVER_RATE_LIMIT_COOLDOWN_MS,
+        });
         if (staleCandidate) {
           proxyStats.stales += 1;
+          feedResilience.recordStaleServed("espn");
           return {
             status: 200,
             body: staleCandidate.body,
@@ -268,8 +288,12 @@ export async function fetchEspnJsonWithServerCache(options: {
         };
       }
       if (!resp.ok) {
+        if (resp.status >= 500) {
+          feedResilience.recordFailure("espn", { code: `espn_${resp.status}` });
+        }
         if (staleCandidate) {
           proxyStats.stales += 1;
+          feedResilience.recordStaleServed("espn");
           return {
             status: 200,
             body: staleCandidate.body,
@@ -341,14 +365,20 @@ export async function fetchEspnJsonWithServerCache(options: {
         schedulePersistDisk();
       }
       proxyStats.misses += 1;
+      feedResilience.recordSuccess("espn", ts);
       return { status: 200, body: payload, cacheHeader: "MISS", cachedAt: ts };
     } catch (error) {
       const isTimeout =
         error instanceof Error &&
         (error.name === "TimeoutError" || error.name === "AbortError");
       if (isTimeout) proxyStats.timeouts += 1;
+      feedResilience.recordFailure("espn", {
+        code: isTimeout ? "espn_timeout" : "espn_fetch_failed",
+        isTimeout,
+      });
       if (staleCandidate) {
         proxyStats.stales += 1;
+        feedResilience.recordStaleServed("espn");
         return {
           status: 200,
           body: staleCandidate.body,
