@@ -1,3 +1,4 @@
+import { timelineLinePt } from "../lib/timeline-text";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -1044,8 +1045,7 @@ export function MatchCard({
                 {ev.clock || "LIVE"} · {EVENT_TYPE_LABEL[ev.type]}
               </span>
               <span className="live-ticker-text">
-                {ev.text}
-                {ev.team ? ` (${ev.team})` : ""}
+                {timelineLinePt(ev.text, ev.team)}
               </span>
             </div>
           ))}
@@ -1695,8 +1695,7 @@ export function MatchCard({
                         {EVENT_TYPE_LABEL[event.type]}
                       </span>
                       <span className="timeline-event-text">
-                        {event.text}
-                        {event.team ? ` · ${event.team}` : ""}
+                        {timelineLinePt(event.text, event.team)}
                       </span>
                     </div>
                   ))}

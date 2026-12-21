@@ -18,9 +18,18 @@ import {
   type PlayerStatistic,
   type SquadPlayer,
   type TeamSeasonMetric,
+  standingColumns,
 } from "../lib/team-data";
 import { buildTeamScoutAiContext } from "../lib/ai-copilot";
 import AICopilotCard from "./AICopilotCard";
+
+/** As mensagens de rede do browser vêm em inglês e sem contexto. */
+function feedErrorPt(error: unknown, fallback: string): string {
+  if (!(error instanceof Error) || !error.message) return fallback;
+  return /failed to fetch|networkerror|load failed|aborted|timed? ?out/i.test(error.message)
+    ? "A ESPN não respondeu. Tenta de novo dentro de momentos."
+    : error.message;
+}
 
 type TeamTab = "standings" | "team" | "squad";
 
@@ -85,8 +94,8 @@ export default function TeamHub() {
         : undefined;
     })();
   const selectedOfficialStanding = standings.find((x) => x.teamId === teamId);
-  const standingStatKeys = useMemo(
-    () => [...new Set(standings.flatMap((row) => Object.keys(row.stats)))],
+  const standingCols = useMemo(
+    () => standingColumns(standings),
     [standings]
   );
   const table = useMemo(() => buildHistoricalTeamTable(records, leagueId), [records, leagueId]);
@@ -130,7 +139,7 @@ export default function TeamHub() {
       .catch((e) => {
         if (active)
           setError(
-            e instanceof Error ? e.message : "Não foi possível carregar as equipas."
+            feedErrorPt(e, "Não foi possível carregar as equipas.")
           );
       })
       .finally(() => {
@@ -152,9 +161,7 @@ export default function TeamHub() {
           setError(
             (current) =>
               current ||
-              (e instanceof Error
-                ? e.message
-                : "Não foi possível carregar a classificação oficial.")
+              (feedErrorPt(e, "Não foi possível carregar a classificação oficial."))
           );
       })
       .finally(() => {
@@ -190,7 +197,7 @@ export default function TeamHub() {
       .catch((e) => {
         if (active)
           setError(
-            e instanceof Error ? e.message : "Não foi possível carregar o plantel."
+            feedErrorPt(e, "Não foi possível carregar o plantel.")
           );
       })
       .finally(() => {
@@ -225,9 +232,7 @@ export default function TeamHub() {
       .catch((e) => {
         if (active)
           setTeamSeasonMessage(
-            e instanceof Error
-              ? e.message
-              : "Não foi possível carregar as estatísticas avançadas."
+            feedErrorPt(e, "Não foi possível carregar as estatísticas avançadas.")
           );
       })
       .finally(() => {
@@ -260,9 +265,7 @@ export default function TeamHub() {
       .catch((e) => {
         if (active)
           setComparisonTeamMessage(
-            e instanceof Error
-              ? e.message
-              : "Não foi possível carregar as estatísticas da segunda equipa."
+            feedErrorPt(e, "Não foi possível carregar as estatísticas da segunda equipa.")
           );
       })
       .finally(() => {
@@ -295,9 +298,7 @@ export default function TeamHub() {
       .catch((e) => {
         if (active)
           setPlayerStatsMessage(
-            e instanceof Error
-              ? e.message
-              : "Não foi possível carregar as estatísticas individuais."
+            feedErrorPt(e, "Não foi possível carregar as estatísticas individuais.")
           );
       })
       .finally(() => {
@@ -330,7 +331,7 @@ export default function TeamHub() {
       .catch((e) => {
         if (active)
           setComparisonMessage(
-            e instanceof Error ? e.message : "Não foi possível carregar a comparação."
+            feedErrorPt(e, "Não foi possível carregar a comparação.")
           );
       })
       .finally(() => {
@@ -392,6 +393,8 @@ export default function TeamHub() {
           <label htmlFor="team-search">Procurar equipa</label>
           <input
             id="team-search"
+            type="search"
+            className="text-input"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filtrar clube…"
@@ -485,9 +488,9 @@ export default function TeamHub() {
                   <thead>
                     <tr>
                       <th>Equipa</th>
-                      {standingStatKeys.map((key) => (
-                        <th key={key}>
-                          {key.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}
+                      {standingCols.map((col) => (
+                        <th key={col.key} title={col.label}>
+                          {col.short}
                         </th>
                       ))}
                     </tr>
@@ -504,7 +507,7 @@ export default function TeamHub() {
                             {row.teamName}
                           </button>
                         </td>
-                        {standingStatKeys.map((key) => (
+                        {standingCols.map(({ key }) => (
                           <td key={key} className="mono-num">
                             {row.stats[key] ?? "—"}
                           </td>
@@ -695,10 +698,10 @@ export default function TeamHub() {
 
               {selectedOfficialStanding && (
                 <div className="mini-stat-grid">
-                  {Object.entries(selectedOfficialStanding.stats).map(([key, value]) => (
-                    <div className="mini-stat" key={key}>
-                      <span>{key.replace(/([A-Z])/g, " $1").replace(/_/g, " ")}</span>
-                      <strong>{value}</strong>
+                  {standingColumns([selectedOfficialStanding]).map((col) => (
+                    <div className="mini-stat" key={col.key}>
+                      <span>{col.label}</span>
+                      <strong>{selectedOfficialStanding.stats[col.key]}</strong>
                     </div>
                   ))}
                 </div>

@@ -26,6 +26,8 @@ export interface DbErrorDiagnostic {
   code: string | null;
   retryable: boolean;
   needsSchema: boolean;
+  /** Que limite do plano foi atingido, quando o fornecedor o indica. */
+  quota?: "transfer" | "compute" | "storage";
 }
 
 function normalizeDatabaseUrl(raw: string | undefined): string {
@@ -89,7 +91,20 @@ export function classifyDbError(error: unknown): DbErrorDiagnostic {
     msg.includes("storage limit") ||
     msg.includes("data transfer")
   ) {
-    return { reason: "db_quota_exceeded", code: rawCode, retryable: false, needsSchema: false };
+    const quota = msg.includes("transfer")
+      ? "transfer"
+      : msg.includes("compute")
+        ? "compute"
+        : msg.includes("storage") || rawCode === "53100"
+          ? "storage"
+          : undefined;
+    return {
+      reason: "db_quota_exceeded",
+      code: rawCode,
+      retryable: false,
+      needsSchema: false,
+      ...(quota ? { quota } : {}),
+    };
   }
   if (
     rawCode === "42P01" ||

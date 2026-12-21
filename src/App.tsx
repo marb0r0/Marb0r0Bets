@@ -97,7 +97,9 @@ import { loadTipJournal } from "./lib/tip-journal";
 import {
   applyClosingLinesToLedgers,
   fetchClosingLinesMap,
+  getSyncFailure,
   hydrateFromServer,
+  isSyncPaused,
   pushStateToServer,
   SLIP_UPDATED_AT_KEY,
   STAKE_UPDATED_AT_KEY,
@@ -190,15 +192,21 @@ export default function App() {
   const slipMountRef = useRef(false);
   const suppressSlipSyncRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
+  const lastPushAtRef = useRef(0);
   const syncGenRef = useRef(0);
   const [syncStatus, setSyncStatus] = useState<"syncing" | "synced" | "error">("syncing");
   const scheduleServerPush = useCallback(() => {
     if (typeof window === "undefined") return;
+    if (isSyncPaused()) return;
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     const gen = ++syncGenRef.current;
-    setSyncStatus("syncing");
+    // Cada gravação lê o estado completo na base de dados: no máximo uma por minuto.
+    // Entretanto os dados já estão guardados neste browser.
+    const wait = Math.max(1200, lastPushAtRef.current + 60_000 - Date.now());
     syncTimerRef.current = window.setTimeout(() => {
       syncTimerRef.current = null;
+      lastPushAtRef.current = Date.now();
+      setSyncStatus("syncing");
       void pushStateToServer(window.localStorage).then((synced) => {
         if (gen !== syncGenRef.current) return;
         setSyncStatus(synced ? "synced" : "error");
@@ -326,6 +334,8 @@ export default function App() {
     return () => { active = false; };
   }, []);
 
+  const syncFailure = syncStatus === "error" ? getSyncFailure() : null;
+
   const signOut = async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
@@ -342,6 +352,7 @@ export default function App() {
 
     const runHydration = (pushAfter: boolean) => {
       if (!active || hydrateInFlight) return;
+      if (!pushAfter && isSyncPaused()) return;
       if (!pushAfter && syncTimerRef.current !== null) return;
       hydrateInFlight = true;
       lastHydratedAt = Date.now();
@@ -1649,7 +1660,9 @@ export default function App() {
                   ? "Guardado"
                   : syncStatus === "syncing"
                     ? "A sincronizar…"
-                    : "Erro de sync"}
+                    : syncFailure?.reason === "db_quota_exceeded"
+                      ? "Só neste browser"
+                      : "Erro de sync"}
               </span>
             </small>
           </div>
@@ -1866,6 +1879,24 @@ export default function App() {
                 <RefreshCw size={13} className={refreshing ? "spin" : ""} />
                 Tentar novamente
               </button>
+            </div>
+          )}
+
+          {syncFailure?.reason === "db_quota_exceeded" && (
+            <div className="notice-box" role="alert">
+              <Database size={16} />
+              <span>
+                A base de dados atingiu o limite do plano
+                {syncFailure.quota === "transfer"
+                  ? " (transferência de dados)"
+                  : syncFailure.quota === "compute"
+                    ? " (tempo de computação)"
+                    : syncFailure.quota === "storage"
+                      ? " (armazenamento)"
+                      : ""}
+                . Os teus dados ficam guardados neste browser, mas não passam para outros dispositivos nem para o
+                Telegram até a quota ser reposta no Neon.
+              </span>
             </div>
           )}
 

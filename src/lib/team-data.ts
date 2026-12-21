@@ -395,3 +395,25 @@ export async function fetchTeamSeasonStatistics(leagueId: string, teamId: string
   teamSeasonInflight.set(seasonKey, task);
   return task;
 }
+
+/** Colunas da classificação pela ordem habitual; o resto que a ESPN envia é interno e não se mostra. */
+const STANDING_COLUMNS: ReadonlyArray<readonly [key: string, short: string, label: string]> = [
+  ["rank", "#", "Posição"],
+  ["gamesPlayed", "J", "Jogos"],
+  ["wins", "V", "Vitórias"],
+  ["ties", "E", "Empates"],
+  ["losses", "D", "Derrotas"],
+  ["pointsFor", "GM", "Golos marcados"],
+  ["pointsAgainst", "GS", "Golos sofridos"],
+  ["pointDifferential", "DG", "Diferença de golos"],
+  ["points", "Pts", "Pontos"],
+];
+
+export type StandingColumn = { key: string; short: string; label: string };
+
+export function standingColumns(rows: ReadonlyArray<{ stats: Record<string, string> }>): StandingColumn[] {
+  const keys = new Set(rows.flatMap((row) => Object.keys(row.stats)));
+  const known = STANDING_COLUMNS.filter(([key]) => keys.has(key)).map(([key, short, label]) => ({ key, short, label }));
+  // Fontes com outros nomes continuam a aparecer, em vez de a tabela ficar vazia.
+  return known.length ? known : [...keys].map((key) => ({ key, short: key, label: key }));
+}

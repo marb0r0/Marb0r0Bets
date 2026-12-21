@@ -187,3 +187,10 @@ test("reuses fresh competition team cache and coalesces concurrent requests", as
     globalThis.fetch = previous;
   }
 });
+
+test("standings show the usual columns in order and hide ESPN internals",async()=>{
+  const {standingColumns}=await import("./team-data.ts");
+  const cols=standingColumns([{stats:{gamesPlayed:"14",losses:"0",pointDifferential:"+25",points:"40",pointsAgainst:"9",pointsFor:"34",ties:"1",wins:"13",advanced:"0",deductions:"0",ppg:"0",rank:"1",rankChange:"0",overall:"13-1-0"}}]);
+  assert.deepEqual(cols.map(c=>c.short),["#","J","V","E","D","GM","GS","DG","Pts"]);
+  assert.deepEqual(standingColumns([{stats:{custom:"1"}}]).map(c=>c.key),["custom"]);
+});

@@ -1233,7 +1233,7 @@ export default function SlotsBetclic({
               disabled={Math.abs(betPerSpin - selectedRisk.maxSafeBetPerSpinEur) < 0.005}
             >
               <span>
-                Aplicar €{selectedRisk.maxSafeBetPerSpinEur.toFixed(2).replace(".", ",")}/spin segura
+                Aplicar €{selectedRisk.maxSafeBetPerSpinEur.toFixed(2).replace(".", ",")}/spin (máx. prudente)
               </span>
             </button>
           </div>
