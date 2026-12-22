@@ -888,7 +888,7 @@ export function shinDeVigTriple(iH:number,iD:number,iA:number):[number,number,nu
  * Strictly read-only: never alters `modelRaw`, `model`, or `markets` so `+EV` edge detection remains pure.
  */
 /** Correção de resultados baixos quando os golos vêm das odds; a calibração dos mercados foi medida com este valor. */
-const MARKET_RHO = -0.06;
+export const MARKET_RHO = -0.06;
 
 export function computeMarketConsensus(
   match: Pick<MatchView, "home" | "away" | "modelRaw" | "odds" | "modelSource" | "historicalMatches"> & { phase?: Phase },

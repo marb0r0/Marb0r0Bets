@@ -1142,7 +1142,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
                     </div>
                     <small className="challenge-open-meta mono-num">
                       Stake {formatUnits(e.stakeUnits)} u. · {e.stakeMode ?? "—"} ·{" "}
-                      {new Date(e.decidedAt).toLocaleString("pt-PT")}
+                      {new Date(e.decidedAt).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon" })}
                     </small>
                   </div>
                   <div className="toolbar-actions">
@@ -1204,7 +1204,7 @@ export default function Challenge1to1M({ dateOffset = 0 }: { dateOffset?: number
                   .map((e) => (
                     <tr key={e.id}>
                       <td className="mono-num">
-                        {new Date(e.decidedAt).toLocaleString("pt-PT")}
+                        {new Date(e.decidedAt).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon" })}
                       </td>
                       <td>
                         {e.proposal.kind} ({e.proposal.legs.length})

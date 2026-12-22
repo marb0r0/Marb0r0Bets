@@ -249,7 +249,7 @@ export function formatLisbonDateLabel(dateKey: string): string {
   const parsed = new Date(`${dateKey}T12:00:00Z`);
   const formatted = Number.isNaN(parsed.getTime())
     ? dateKey
-    : parsed.toLocaleDateString("pt-PT", {
+    : parsed.toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon",
         day: "2-digit",
         month: "short",
         year: "numeric",

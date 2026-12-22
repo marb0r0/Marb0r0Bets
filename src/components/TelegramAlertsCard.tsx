@@ -70,7 +70,7 @@ type TelegramStatus = {
   };
 };
 
-const dateFmt = new Intl.DateTimeFormat("pt-PT", {
+const dateFmt = new Intl.DateTimeFormat("pt-PT", { timeZone: "Europe/Lisbon",
   day: "2-digit",
   month: "2-digit",
   hour: "2-digit",

@@ -8,7 +8,8 @@ import { type LiveTelemetrySnapshot, type MatchDetail, type MatchView } from "..
 import { runMarketDebate } from "../../lib/market-debate";
 import { superviseForecast } from "../../lib/supervisor";
 import { type AgentLearningState } from "../../lib/agent-learning";
-import { pct, type ForecastRecord } from "../../types";
+import { pct, type ForecastRecord, type SlipPick } from "../../types";
+import BetTiersPanel from "../BetTiersPanel";
 
 const LIVE_PHASE_LABEL: Record<string, string> = {
   "first-half": "1.ª parte",
@@ -30,7 +31,11 @@ export function AgentDecisionsView({
   externalBatchBusy,
   onEnrichSingle,
   onEnrichBatch,
+  slip,
+  togglePick,
 }: {
+  slip?: SlipPick[];
+  togglePick?: (pick: SlipPick) => void;
   matches: MatchView[];
   records: ForecastRecord[];
   agentLearningState?: AgentLearningState;
@@ -382,26 +387,7 @@ export function AgentDecisionsView({
                       <h4>
                         Oportunidades por mercado · {study.tacticalState}
                       </h4>
-                      <div className="signal-list">
-                        {study.topOpportunities.map((opp, idx) => (
-                          <div className="signal-row" key={opp.id}>
-                            <div className="signal-main">
-                              <strong className={idx === 0 ? "text-positive" : undefined}>
-                                {idx === 0 ? "★ " : ""}{opp.market} ({opp.category})
-                              </strong>
-                              <span>{opp.selection} · {opp.thesis}</span>
-                            </div>
-                            <div className="signal-nums">
-                              <b className={idx === 0 ? "text-positive" : undefined}>
-                                {pct(opp.probability)} {opp.fairOdds ? `@${opp.fairOdds.toFixed(2)}` : ""}
-                              </b>
-                              <span>
-                                {opp.confidenceLabel} {opp.studyScore}/100 · Δ {opp.liveShiftPp >= 0 ? "+" : ""}{opp.liveShiftPp.toFixed(1)} p.p.
-                              </span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                      {briefMatch && <BetTiersPanel match={briefMatch} live={brief.forecast} liveReport={lr} slip={slip} togglePick={togglePick} />}
                     </div>
                   )}
 
@@ -803,28 +789,7 @@ export function AgentDecisionsView({
                             {r.preMatchStudy.adjustedXg.home.toFixed(2)} – {r.preMatchStudy.adjustedXg.away.toFixed(2)}
                           </b>
                         </p>
-                        <div className="signal-list">
-                          {r.preMatchStudy.topOpportunities.slice(0, 4).map((opp, idx) => (
-                            <div className="signal-row" key={`ih-pre-${r.matchId}-${opp.id}`}>
-                              <div className="signal-main">
-                                <strong className={idx === 0 ? "text-positive" : undefined}>
-                                  {idx === 0 ? "★ " : ""}{opp.market} ({opp.category}) — {opp.selection}
-                                </strong>
-                                <span>{opp.thesis}</span>
-                              </div>
-                              <div className="signal-nums">
-                                <b className={idx === 0 ? "text-positive" : undefined}>
-                                  {pct(opp.probability)}
-                                  {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (@${opp.fairOdds.toFixed(2)})` : ""}
-                                </b>
-                                <span>
-                                  {opp.confidenceLabel} {opp.studyScore}/100
-                                  {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
-                                </span>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
+                        {rawMatch && <BetTiersPanel match={rawMatch} report={r} slip={slip} togglePick={togglePick} />}
                       </div>
                     )}
                   </div>

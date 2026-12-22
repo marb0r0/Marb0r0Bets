@@ -3190,7 +3190,7 @@ export function runMatchAgents(
       }
     }
 
-    const topOpportunities: PreMatchMarketOpportunity[] = picked.map(({ eqKey: _e, conflictKey: _c, ...rest }) => {
+    const publish = ({ eqKey: _e, conflictKey: _c, ...rest }: PreCand): PreMatchMarketOpportunity => {
       const corrected = calibrateMarketProbability("study", rest.market, rest.probability, impliedTotalGoals(match.marketTotal) !== null);
       if (corrected === null) return { ...rest, calibrated: false };
       const expectedValue = rest.bookOdds !== null ? Number((corrected * rest.bookOdds - 1).toFixed(4)) : null;
@@ -3203,7 +3203,11 @@ export function runMatchAgents(
         expectedValue,
         kellyPct: expectedValue !== null && expectedValue >= 0.02 ? rest.kellyPct : 0,
       };
-    });
+    };
+    const topOpportunities = picked.map(publish);
+    const propOpportunities = sorted
+      .filter((c, index) => c.eqKey.startsWith("prop-") && sorted.findIndex((other) => other.eqKey === c.eqKey) === index)
+      .map(publish);
     const bestPick = topOpportunities[0] ?? null;
 
     const tacticalProfile =
@@ -3240,6 +3244,7 @@ export function runMatchAgents(
       tacticalProfile,
       bestPick,
       topOpportunities,
+      propOpportunities,
       studySummary: bestPick
         ? `${tacticalProfile}. Principal oportunidade: ${bestPick.market} (${pct(bestPick.probability)}${bestPick.expectedValue !== null ? `, EV ${bestPick.expectedValue >= 0 ? "+" : ""}${(bestPick.expectedValue * 100).toFixed(1)}%` : ""}).`
         : `${tacticalProfile}. Sem mercado pré-jogo com margem suficiente acima dos filtros.`,

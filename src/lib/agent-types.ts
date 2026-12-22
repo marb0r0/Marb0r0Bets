@@ -245,6 +245,8 @@ export type PreMatchMultiMarketStudy = {
   tacticalProfile: string;
   bestPick: PreMatchMarketOpportunity | null;
   topOpportunities: PreMatchMarketOpportunity[];
+  /** Cantos, remates, cartões e marcadores que passaram os filtros, além dos quatro em destaque. */
+  propOpportunities?: PreMatchMarketOpportunity[];
   studySummary: string;
   keyDrivers: string[];
   ouEvaluation: {

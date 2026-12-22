@@ -53,13 +53,13 @@ import {
 } from "../lib/props-markets";
 import LiveValueCalculator from "./LiveValueCalculator";
 import BetclicOddsBox from "./BetclicOddsBox";
+import BetTiersPanel from "./BetTiersPanel";
 import {
   LeagueBoardView,
   QuantTableView,
   TacticalMuralView,
   TimelineBoardView,
 } from "./MatchViews";
-import { bestBets } from "../lib/best-bets";
 import { favouriteOf, hasReliableForecast, safestLine } from "../lib/safest-line";
 import { findBestEligiblePick, pct, type SlipPick } from "../types";
 
@@ -882,7 +882,7 @@ export function MatchCard({
     };
   }, [expanded, detailTab, propEvidence, m.leagueId, m.home, m.away]);
 
-  const kickoffTime = new Date(m.kickoff).toLocaleTimeString("pt-PT", {
+  const kickoffTime = new Date(m.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
     hour: "2-digit",
     minute: "2-digit",
   });
@@ -906,7 +906,6 @@ export function MatchCard({
   const favourite = favouriteOf(forecast);
   const reliable = hasReliableForecast(m);
   const line = useMemo(() => safestLine(m), [m]);
-  const bets = m.phase === "pre" && reliable ? bestBets(agentReport?.preMatchStudy?.topOpportunities ?? [], line?.label) : [];
   const liveBest = liveReport?.liveStudy?.bestPick ?? null;
   const livePaused = Boolean(liveForecast && (liveForecast.varFreezeAlert || !liveForecast.scoreReconciled));
   const shown = m.phase === "in" && liveForecast ? liveForecast.probabilities : forecast;
@@ -1056,53 +1055,8 @@ export function MatchCard({
               </div>
             )}
           </dl>
-          {bets.length > 0 && (
-            <section className="best-bets" aria-label={`Melhores apostas para ${m.home} vs ${m.away}`}>
-              <h4>Melhores apostas</h4>
-              <ul>
-                {bets.map(({ opportunity, title, minOdds, pays }) => {
-                  const pickId = `${m.id}:pre:${opportunity.id}`;
-                  const active = slip.some((item) => item.id === pickId);
-                  const book = opportunity.bookOdds;
-                  return (
-                    <li key={opportunity.id}>
-                      <b className="best-bet-prob">{Math.round(opportunity.probability * 100)}%</b>
-                      <span className="best-bet-text">
-                        <strong>{title}</strong>
-                        <small>
-                          Compensa acima de {minOdds.toFixed(2)}
-                          {book !== null && `. Odd atual ${book.toFixed(2)}: ${pays ? "compensa" : "não compensa"}`}
-                          {/devolve/.test(title) && ". A percentagem não conta os casos em que devolvem"}
-                        </small>
-                      </span>
-                      <button
-                        type="button"
-                        className="secondary-btn"
-                        aria-pressed={active}
-                        aria-label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${title}`}
-                        onClick={() =>
-                          togglePick({
-                            id: pickId,
-                            matchId: m.id,
-                            match: `${m.home} vs ${m.away}`,
-                            league: m.league,
-                            market: opportunity.market,
-                            selection: opportunity.selection,
-                            odds: book ?? minOdds,
-                            oddsSource: book !== null ? "book" : "fair",
-                            probability: opportunity.probability,
-                            sport: "football",
-                          })
-                        }
-                      >
-                        {active ? "No boletim" : "Juntar"}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-              <p>Percentagens do nosso modelo. Vê a odd na tua casa antes de apostar.</p>
-            </section>
+          {m.phase !== "post" && !livePaused && (
+            <BetTiersPanel match={m} report={agentReport} live={liveForecast} liveReport={liveReport} slip={slip} togglePick={togglePick} weak={!reliable} />
           )}
           {onInspectMatch && (
             <button type="button" className="secondary-btn" onClick={() => onInspectMatch(m.id)}>
@@ -1262,58 +1216,7 @@ export function MatchCard({
                     Ritmo do jogo: {liveReport.liveStudy.paceLabel.toLowerCase()}
                   </h4>
                   <p className="muted-inline">{liveReport.liveStudy.tacticalState}</p>
-                  {liveReport.liveStudy.topOpportunities.length > 0 ? (
-                    <div className="signal-list">
-                      {liveReport.liveStudy.topOpportunities.map((opp, idx) => {
-                        const liveSlipId = `${m.id}:live:${opp.id}`;
-                        const liveInSlip = slip.some((s) => s.id === liveSlipId);
-                        return (
-                          <div className="signal-row" key={opp.id}>
-                            <div className="signal-main">
-                              <strong className={idx === 0 ? "text-positive" : undefined}>
-                                {idx === 0 && <span className="lead-pick-tag">Destaque</span>}
-                                {opp.market} — {opp.selection}
-                              </strong>
-                              <span>
-                                {opp.category} · {opp.thesis}
-                              </span>
-                            </div>
-                            <div className="signal-nums">
-                              <b className={idx === 0 ? "text-positive" : undefined}>
-                                {pct(opp.probability)} {opp.fairOdds ? `(justa @${opp.fairOdds.toFixed(2)})` : ""}
-                              </b>
-                              <span>
-                                Score {opp.studyScore}/100 · Δ {opp.liveShiftPp >= 0 ? "+" : ""}{opp.liveShiftPp.toFixed(1)} p.p.
-                              </span>
-                              {opp.fairOdds !== null && (
-                                <button
-                                  type="button"
-                                  className={liveInSlip ? "secondary-btn signal-slip-btn" : "primary-btn signal-slip-btn"}
-                                  onClick={() =>
-                                    togglePick({
-                                      id: liveSlipId,
-                                      matchId: m.id,
-                                      match: `${m.home} vs ${m.away}`,
-                                      league: m.league,
-                                      market: opp.market,
-                                      selection: opp.selection,
-                                      odds: opp.fairOdds!,
-                                      oddsSource: "fair",
-                                      probability: opp.probability,
-                                      sport: "football",
-                                    })
-                                  }
-                                >
-                                  <Ticket size={12} />
-                                  {liveInSlip ? "No Boletim" : `Justa @${opp.fairOdds.toFixed(2)}`}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
+                  {liveReport.liveStudy.topOpportunities.length === 0 && (
                     <p className="text-warning">{liveReport.liveStudy.blockedReason ?? liveReport.liveStudy.studySummary}</p>
                   )}
                 </div>
@@ -1374,62 +1277,6 @@ export function MatchCard({
                       {agentReport.preMatchStudy.adjustedXg.home.toFixed(2)} – {agentReport.preMatchStudy.adjustedXg.away.toFixed(2)}
                     </b>
                   </p>
-                  <div className="signal-list">
-                    {agentReport.preMatchStudy.topOpportunities.map((opp, idx) => {
-                      const slipId = `${m.id}:pre:${opp.id}`;
-                      const inSlip = slip.some((s) => s.id === slipId);
-                      const effectiveOdd = opp.bookOdds ?? opp.fairOdds;
-                      const oddSource: "book" | "fair" = opp.bookOdds !== null ? "book" : "fair";
-                      return (
-                        <div className="signal-row" key={opp.id}>
-                          <div className="signal-main">
-                            <strong className={idx === 0 ? "text-positive" : undefined}>
-                              {idx === 0 && <span className="lead-pick-tag">Destaque</span>}
-                              {opp.market} — {opp.selection}
-                            </strong>
-                            <span>{opp.category} · {opp.thesis}</span>
-                          </div>
-                          <div className="signal-nums">
-                            <b className={idx === 0 ? "text-positive" : undefined}>
-                              {pct(opp.probability)}
-                              {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (justa @${opp.fairOdds.toFixed(2)})` : ""}
-                            </b>
-                            <span>
-                              Score {opp.studyScore}/100 ({opp.confidenceLabel})
-                              {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
-                            </span>
-                            {effectiveOdd !== null && (
-                              <button
-                                type="button"
-                                className={inSlip ? "secondary-btn signal-slip-btn" : "primary-btn signal-slip-btn"}
-                                onClick={() =>
-                                  togglePick({
-                                    id: slipId,
-                                    matchId: m.id,
-                                    match: `${m.home} vs ${m.away}`,
-                                    league: m.league,
-                                    market: opp.market,
-                                    selection: opp.selection,
-                                    odds: effectiveOdd,
-                                    oddsSource: oddSource,
-                                    probability: opp.probability,
-                                    sport: "football",
-                                  })
-                                }
-                              >
-                                <Ticket size={12} />
-                                {inSlip
-                                  ? "No Boletim"
-                                  : oddSource === "book"
-                                    ? `Boletim @${effectiveOdd.toFixed(2)}`
-                                    : `Justa @${effectiveOdd.toFixed(2)}`}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
                 </div>
               )}
 

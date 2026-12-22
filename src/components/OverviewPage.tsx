@@ -408,7 +408,7 @@ export default function OverviewPage({
   }, [matches]);
 
   const lastUpdate = board?.generatedAt
-    ? new Date(board.generatedAt).toLocaleTimeString("pt-PT", {
+    ? new Date(board.generatedAt).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
         hour: "2-digit",
         minute: "2-digit",
       })
@@ -483,7 +483,7 @@ export default function OverviewPage({
         <div className="hero-main">
           <div className="kicker-text">
             Terminal Quantitativo ·{" "}
-            {new Date().toLocaleDateString("pt-PT", {
+            {new Date().toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon",
               weekday: "long",
               day: "2-digit",
               month: "long",
@@ -820,7 +820,7 @@ export default function OverviewPage({
                     <div className="verdict-card-head">
                       <div>
                         <span className="muted-label">
-                          {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}
+                          {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" })}
                           {report.enriched ? " · ESPN Summary" : ""}
                         </span>
                         <h4>{report.match}</h4>
@@ -1141,7 +1141,7 @@ export default function OverviewPage({
                     <div className="verdict-card-head">
                       <div>
                         <span className="muted-label">
-                          {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}
+                          {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" })}
                           {report.enriched ? " · ESPN Summary" : ""}
                         </span>
                         <h4>{report.match}</h4>
@@ -1239,7 +1239,7 @@ export default function OverviewPage({
                         <span className="muted-label">
                           <span className="top-live-rank">#{idx + 1}</span>
                           {item.report.league} ·{" "}
-                          {new Date(item.report.kickoff).toLocaleTimeString("pt-PT", {
+                          {new Date(item.report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
                             hour: "2-digit",
                             minute: "2-digit",
                           })}
@@ -1398,7 +1398,7 @@ export default function OverviewPage({
                             <strong>{pick.match}</strong>
                             <small>
                               {pick.league} ·{" "}
-                              {new Date(pick.kickoff).toLocaleTimeString("pt-PT", {
+                              {new Date(pick.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
                                 hour: "2-digit",
                                 minute: "2-digit",
                               })}
