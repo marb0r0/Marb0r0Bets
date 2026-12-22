@@ -103,9 +103,9 @@ export const COMPETITIONS = [
   {id:"fifa.cwc",name:"FIFA Club World Cup"},{id:"fifa.world.u20",name:"FIFA U-20 World Cup"},{id:"fifa.world.u17",name:"FIFA U-17 World Cup"},{id:"fifa.friendly",name:"Amigáveis Internacionais"},{id:"fifa.friendly.w",name:"Amigáveis Internacionais Femininos"}
 ] as const;
 type Competition = typeof COMPETITIONS[number];
-type AmericanSide = { close?: { odds?: string }; open?: { odds?: string } };
+type AmericanSide = { close?: { odds?: string }; open?: { odds?: string }; current?: { odds?: string } };
 type AmericanOdds = { moneyline?: { home?: AmericanSide; draw?: AmericanSide; away?: AmericanSide } };
-type EspnTotalSide = { close?: { line?: string; odds?: string } };
+type EspnTotalSide = { close?: { line?: string; odds?: string }; current?: { line?: string; odds?: string } };
 type EspnTotal = { over?: EspnTotalSide; under?: EspnTotalSide };
 type EspnStatusType = {name?:string;state?:string;completed?:boolean;shortDetail?:string;detail?:string};
 type EspnEvent = {
@@ -1110,12 +1110,18 @@ export function readTotal(total:EspnTotal|undefined,fallbackLine?:number):Market
 }
 /** Prices seen before kickoff in this session, so a match that starts keeps its starting point. */
 const lastPreMatchPrices=new Map<string,NonNullable<MatchView["preMatch"]>>();
-function openingOdds(odds:AmericanOdds|undefined):MarketOdds{
-  const side=(v:AmericanSide|undefined)=>americanToDecimal(v?.open?.odds);
+function pricesOf(kind:"open"|"current",odds:AmericanOdds|undefined):MarketOdds{
+  const side=(v:AmericanSide|undefined)=>americanToDecimal(v?.[kind]?.odds);
   const ml=odds?.moneyline,home=side(ml?.home),draw=side(ml?.draw),away=side(ml?.away);
   return home&&draw&&away?{home,draw,away}:null;
 }
-function preMatchPrices(id:string,phase:Phase,odds:NonNullable<NonNullable<EspnEvent["competitions"]>[number]["odds"]>[number]|undefined):MatchView["preMatch"]{
+/** Once a match starts ESPN freezes "close" at kickoff and moves the live price to "current". */
+export function liveOdds(odds:AmericanOdds|undefined):MarketOdds{return pricesOf("current",odds);}
+export function liveTotal(total:EspnTotal|undefined):MarketTotal|null{
+  const over=total?.over?.current,under=total?.under?.current;
+  return over&&under?readTotal({over:{close:over},under:{close:under}}):null;
+}
+export function preMatchPrices(id:string,phase:Phase,odds:NonNullable<NonNullable<EspnEvent["competitions"]>[number]["odds"]>[number]|undefined):MatchView["preMatch"]{
   if(phase==="pre"){
     const now=readOdds(odds);
     if(now)lastPreMatchPrices.set(id,{odds:now,total:readTotal(odds?.total,odds?.overUnder)});
@@ -1124,7 +1130,9 @@ function preMatchPrices(id:string,phase:Phase,odds:NonNullable<NonNullable<EspnE
   if(phase!=="in")return null;
   const seen=lastPreMatchPrices.get(id);
   if(seen)return seen;
-  const opening=openingOdds(odds);
+  const closing=liveOdds(odds)?readOdds(odds):null;
+  if(closing)return {odds:closing,total:readTotal(odds?.total)};
+  const opening=pricesOf("open",odds);
   return opening?{odds:opening,total:null}:null;
 }
 function teamIdentity(team:{id?:string;logo?:string}|undefined):TeamIdentity|null{
@@ -1153,8 +1161,8 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
     league:competition.name,leagueId:competition.id,home:home.team?.displayName??"Casa",away:away.team?.displayName??"Fora",
     kickoff:event.date??"",phase:unplayed?"post":phase,detail:unplayed??status?.shortDetail??status?.detail??"",
     homeScore:!unplayed&&Number.isFinite(hs)?hs:null,awayScore:!unplayed&&Number.isFinite(as)?as:null,
-    formHome:home.form??"",formAway:away.form??"",...model,odds:readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null,
-    marketTotal:readTotal(comp?.odds?.[0]?.total,comp?.odds?.[0]?.overUnder),
+    formHome:home.form??"",formAway:away.form??"",...model,odds:phase==="in"?liveOdds(comp?.odds?.[0]):readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null,
+    marketTotal:phase==="in"?liveTotal(comp?.odds?.[0]?.total):readTotal(comp?.odds?.[0]?.total,comp?.odds?.[0]?.overUnder),
     modelSource:"recent-form",historicalMatches:0,
     homeTeam:teamIdentity(home.team),awayTeam:teamIdentity(away.team)};
   mapped.preMatch=preMatchPrices(mapped.id,phase,comp?.odds?.[0]);
