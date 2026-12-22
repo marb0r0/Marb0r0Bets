@@ -1,3 +1,4 @@
+import { isAdmin } from "../lib/role";
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
@@ -732,9 +733,9 @@ export default function OverviewPage({
               <Sparkles size={14} className={agentBatchBusy ? "spin" : ""} />
               {agentBatchBusy ? "A aprofundar ESPN…" : "Contexto ESPN"}
             </button>
-            <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
+            {isAdmin() && <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
               Auditoria completa <ArrowRight size={15} />
-            </button>
+            </button>}
           </div>
         </div>
 
@@ -1060,7 +1061,7 @@ export default function OverviewPage({
                         </div>
                       )}
 
-                      {study && study.topOpportunities.length > 0 && (
+                      {isAdmin() && study && study.topOpportunities.length > 0 && (
                         <details className="clean-details">
                           <summary>Calcular +EV &amp; ¼-Kelly com odd da casa</summary>
                           <LiveValueCalculator
@@ -1638,13 +1639,13 @@ export default function OverviewPage({
                 </span>
               </div>
             </div>
-            <button
+            {isAdmin() && <button
               type="button"
               className="secondary-btn"
               onClick={() => (onOpenDailyReport ? onOpenDailyReport() : setPage("Modelos e auditoria"))}
             >
               Relatório <ArrowRight size={14} />
-            </button>
+            </button>}
           </section>
         </div>
       </div>
@@ -1653,7 +1654,7 @@ export default function OverviewPage({
       <details className="essential-disclosure">
         <summary>
           <span className="essential-disclosure-meta">
-            <span>Briefing IA, melhor slot e arquitetura do modelo</span>
+            <span>{isAdmin() ? "Briefing IA, melhor slot" : "Melhor slot"} e arquitetura do modelo</span>
             <small>
               Síntese executiva, consenso de slots Betclic e transparência estatística
             </small>
@@ -1756,9 +1757,9 @@ export default function OverviewPage({
                   <span className="eyebrow">Transparência Estatística</span>
                   <h3>Arquitetura do Modelo</h3>
                 </div>
-                <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
+                {isAdmin() && <button type="button" className="link-btn" onClick={() => setPage("Modelos e auditoria")}>
                   Ver auditoria <BrainCircuit size={15} />
-                </button>
+                </button>}
               </div>
 
               <ol className="step-list">

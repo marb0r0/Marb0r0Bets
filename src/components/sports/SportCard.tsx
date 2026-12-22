@@ -1,3 +1,4 @@
+import { isAdmin } from "../../lib/role";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { buildMultiSportAiContext } from "../../lib/ai-copilot";
@@ -225,7 +226,7 @@ export default function SportCard({
                   })}
                 </ul>
               </div>
-              {bets.some((bet) => bet.testing) && <p>“Em teste” quer dizer que o modelo ainda não provou acertar mais do que as odds nesse tipo de aposta.</p>}
+              {isAdmin() && bets.some((bet) => bet.testing) && <p>“Em teste” quer dizer que o modelo ainda não provou acertar mais do que as odds nesse tipo de aposta.</p>}
             </section>
           )}
 
@@ -256,7 +257,7 @@ export default function SportCard({
               <ul>{votes.slice(0, 8).map((v) => <li key={v.id}><b>{v.agent}:</b> {event[v.vote as "home" | "away"]}. {v.reason}</li>)}</ul>
             </details>
           )}
-          {phase !== "post" && (
+          {phase !== "post" && isAdmin() && (
             <details className="coupon-why">
               <summary>Pedir opinião à IA</summary>
               <AICopilotCard

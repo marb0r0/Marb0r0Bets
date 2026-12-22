@@ -1,3 +1,4 @@
+import { isAdmin } from "../lib/role";
 import { useEffect, useRef, useState } from "react";
 import { loadMatchPressure, type MatchView, type TeamIdentity, type TeamPastGame } from "../lib/football";
 import { describeProfile, type TeamProfile } from "../lib/team-profile";
@@ -252,7 +253,7 @@ export function PressureView({ match, state }: { match: MatchView; state: Pressu
           </table>
         </details>
       )}
-      <p className="fine-print">Jogadas da ESPN. A hipótese de golo e o perigo são cálculos nossos, afinados com dados abertos da StatsBomb.</p>
+      {isAdmin() && <p className="fine-print">Jogadas da ESPN. A hipótese de golo e o perigo são cálculos nossos, afinados com dados abertos da StatsBomb.</p>}
     </div>
   );
 }

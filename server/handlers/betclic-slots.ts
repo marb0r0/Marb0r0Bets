@@ -10,7 +10,7 @@ import {
   type SlotEnrichmentApiResponse,
   type SlotMatchResult,
 } from "../../src/lib/slot-enrichment.ts";
-import { hasValidSession, isAuthConfigured } from "../auth.ts";
+import { sessionRole, isAuthConfigured } from "../auth.ts";
 import {
   applySecurityHeaders,
   checkRateLimit,
@@ -297,7 +297,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const lookupRequested = Boolean(readQueryString(req, "lookup"));
 
   if ((forceRefresh || coverageRequested || lookupRequested) && (isAuthConfigured() || IS_SERVERLESS_VERCEL)) {
-    if (!hasValidSession(req)) {
+    if (!sessionRole(req)) {
       res.setHeader("Cache-Control", "no-store");
       return res.status(401).json({ error: "unauthorized" });
     }

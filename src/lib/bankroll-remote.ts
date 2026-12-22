@@ -1,3 +1,4 @@
+import { isAdmin } from "./role.ts";
 import {
   BANKROLL_BETS_KEY,
   loadBankroll,
@@ -38,7 +39,14 @@ function placeLocally(storage: SimpleStorage, input: PlaceTipStakeInput, config:
     return { ok: false, message: `Já tens o máximo por jogo (${limit.toFixed(2)}€) neste encontro.` };
   }
   const placed = placeTipStake(storage, input, config);
+  if (!isAdmin()) return placed;
   return placed.ok ? { ...placed, message: `${placed.stake.toFixed(2)}€ registados. ${SYNC_LATER}` } : placed;
+}
+
+function settleLocally(storage: SimpleStorage, betId: string, outcome: "won" | "lost" | "void", closingOdds?: number) {
+  settleBankrollBetByTipId(storage, betId, outcome, closingOdds);
+  const done = loadBankrollBets(storage).some((bet) => bet.id === betId && bet.status === outcome);
+  return done ? { ok: true, hasBet: true } : { ok: false, hasBet: true, message: "Não foi possível guardar o resultado neste dispositivo." };
 }
 
 export async function placeTipStakeOnServer(
@@ -49,6 +57,7 @@ export async function placeTipStakeOnServer(
   if (!Number.isFinite(input.stakePct) || input.stakePct <= 0 || input.stakePct > config.maxStakePct) {
     return { ok: false, message: `Stake excede o teto por aposta de ${(config.maxStakePct * 100).toFixed(2)}% da banca.` };
   }
+  if (!isAdmin()) return placeLocally(storage, input, config);
   try {
     const response = await fetch("/api/bankroll/place", {
       method: "POST",
@@ -123,6 +132,7 @@ export async function settleTipBankrollOnServer(
     bet.status === "open" && (bet.tipId === tipId || bet.id === tipId)
   );
   if (!open) return { ok: true, hasBet: false };
+  if (!isAdmin()) return settleLocally(storage, open.id, outcome, options?.closingOdds);
   try {
     const response = await fetch("/api/bankroll/settle", {
       method: "POST",
@@ -141,9 +151,7 @@ export async function settleTipBankrollOnServer(
     const data = await response.json().catch(() => ({}));
     // Uma aposta registada sem base de dados ainda pode não existir no servidor.
     if (storageDown(response, data) || (response.status === 404 && data?.error === "bet_not_found")) {
-      settleBankrollBetByTipId(storage, open.id, outcome, options?.closingOdds);
-      const done = loadBankrollBets(storage).some((bet) => bet.id === open.id && bet.status === outcome);
-      return done ? { ok: true, hasBet: true } : { ok: false, hasBet: true, message: "Não foi possível guardar o resultado neste dispositivo." };
+      return settleLocally(storage, open.id, outcome, options?.closingOdds);
     }
     if (!response.ok || !data?.ok || !data.bet || !data.snap) {
       return { ok: false, hasBet: true, message: typeof data.message === "string" ? data.message : "O servidor não confirmou a liquidação." };

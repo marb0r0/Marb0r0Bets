@@ -84,3 +84,36 @@ test("authentication helpers enforce configuration, credentials and signed sessi
     restore();
   }
 });
+
+test("utilizador normal entra mas não chega ao que é do admin", async () => {
+  const saved = { ...process.env };
+  Object.assign(process.env, { APP_ACCESS_PASSWORD: "palavra-passe-do-admin", APP_SESSION_SECRET: "s".repeat(40), APP_USER_PASSWORD: "seguidores" });
+  delete process.env.APP_ACCESS_PASSWORD_HASH;
+  try {
+    const auth = await import("./auth.ts");
+    const status = (token: string, minimum?: "user") => {
+      let code = 200;
+      auth.requireSession({ headers: { cookie: `${SESSION_COOKIE}=${token}` } }, { status(value: number) { code = value; return { json: (body: unknown) => body }; } }, minimum);
+      return code;
+    };
+    assert.equal(auth.passwordMatches("seguidores"), false);
+    assert.equal(auth.passwordMatches("palavra-passe-do-admin", "user"), false);
+    assert.equal(auth.passwordMatches("seguidores", "user"), true);
+    const user = auth.createSessionToken("user");
+    const admin = auth.createSessionToken("admin");
+    assert.deepEqual([status(user), status(user, "user"), status(admin), status(admin, "user")], [403, 200, 200, 200]);
+    assert.equal(status(user.replace(".user.", ".admin."), "user"), 401, "não se muda o papel à mão");
+    process.env.APP_USER_PASSWORD = "outra-palavra";
+    assert.equal(status(user, "user"), 401, "mudar a palavra-passe fecha as sessões");
+    process.env.APP_USER_PASSWORD = "palavra-passe-do-admin";
+    assert.equal(auth.isUserLoginConfigured(), false);
+    const { default: telegram } = await import("./handlers/telegram.ts");
+    process.env.APP_USER_PASSWORD = "seguidores";
+    let code = 0;
+    const res = { setHeader() {}, status(value: number) { code = value; return this; }, json() { return this; } };
+    await telegram({ method: "GET", query: { action: "status" }, headers: { cookie: `${SESSION_COOKIE}=${auth.createSessionToken("user")}` } } as never, res as never);
+    assert.equal(code, 401);
+  } finally {
+    process.env = saved;
+  }
+});

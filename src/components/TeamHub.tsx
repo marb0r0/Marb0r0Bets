@@ -1,3 +1,4 @@
+import { isAdmin } from "../lib/role";
 import { useEffect, useMemo, useState } from "react";
 import { Database, MapPin, ShieldCheck, Trophy, Users } from "lucide-react";
 import { COMPETITIONS } from "../lib/football";
@@ -365,9 +366,9 @@ export default function TeamHub() {
       <div className="panel-head">
         <div>
           <span className="eyebrow">Competições · Clubes · Jogadores</span>
-          <p>
+          {isAdmin() && <p>
             Consulta a classificação oficial publicada pela ESPN, compara métricas de clubes e explora plantéis e estatísticas individuais.
-          </p>
+          </p>}
         </div>
         <span className="status-text">{COMPETITIONS.length} competições</span>
       </div>
@@ -1091,12 +1092,12 @@ export default function TeamHub() {
         </div>
       )}
 
-      <div className="notice-box">
+      {isAdmin() && <div className="notice-box">
         <ShieldCheck size={16} />
         <span>
           Integridade dos dados: plantéis e tabelas oficiais dependem da cobertura da ESPN; estatísticas históricas dependem dos resultados sincronizados ou importados localmente.
         </span>
-      </div>
+      </div>}
     </section>
   );
 }

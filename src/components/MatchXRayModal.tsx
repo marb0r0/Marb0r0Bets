@@ -1,3 +1,4 @@
+import { isAdmin } from "../lib/role";
 import { AgentVotes } from "./AgentVotes";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
@@ -688,7 +689,7 @@ export default function MatchXRayModal({
 
               {m.phase === "pre" && <BetclicOddsBox key={m.id} match={m} slip={slip} togglePick={togglePick} />}
 
-              <details className="coupon-why">
+              {isAdmin() && <details className="coupon-why">
                 <summary>Pedir opinião à IA</summary>
               <AICopilotCard
                 task={m.phase === "in" ? "match_live" : "match_pre"}
@@ -733,7 +734,7 @@ export default function MatchXRayModal({
                       })
                 }
               />
-              </details>
+              </details>}
 
               {matrix.length > 0 && (
                 <div className="two-col-grid">
