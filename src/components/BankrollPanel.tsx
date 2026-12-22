@@ -228,7 +228,7 @@ export default function BankrollPanel() {
           <label>
             Banca (€)
             <input
-              type="number"
+              type="number" inputMode="decimal"
               min="10"
               step="1"
               value={input}

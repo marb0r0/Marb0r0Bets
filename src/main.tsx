@@ -5,6 +5,7 @@ import App from "./App";
 import AppErrorBoundary from "./components/AppErrorBoundary";
 import { reloadForNewBuild } from "./lib/stale-build";
 import { installStorageGuard } from "./lib/storage-space";
+import { installSheetGestures } from "./lib/touch-gestures";
 import "@fontsource/schibsted-grotesk/latin-400.css";
 import "@fontsource/schibsted-grotesk/latin-500.css";
 import "@fontsource/schibsted-grotesk/latin-600.css";
@@ -14,8 +15,10 @@ import "./styles.css";
 import "./styles-tipster.css";
 import "./styles-boletim.css";
 import "./styles-jogo.css";
+import "./styles-iphone.css";
 
 installStorageGuard();
+installSheetGestures();
 
 // Uma versão nova apagou os ficheiros desta: recarrega em vez de falhar.
 window.addEventListener("vite:preloadError", (event) => {

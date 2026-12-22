@@ -905,7 +905,7 @@ export function SlotsRolloverAndHistory({
             <label htmlFor="rollover-bonus-eur">Valor do Bónus (€)</label>
             <input
               id="rollover-bonus-eur"
-              type="number"
+              type="number" inputMode="decimal"
               min={5}
               max={1000}
               step={5}
@@ -921,7 +921,7 @@ export function SlotsRolloverAndHistory({
             <label htmlFor="rollover-mult">Requisito de Rollover (x)</label>
             <input
               id="rollover-mult"
-              type="number"
+              type="number" inputMode="decimal"
               min={1}
               max={80}
               step={1}
