@@ -63,6 +63,9 @@ const THREAT = [
   [14.1, 18.4, 20.8, 22.7], [18.0, 23.6, 28.6, 29.4], [22.5, 32.0, 38.2, 44.7], [42.2, 39.1, 55.3, 89.0],
 ] as const;
 
+/** Remates da mesma equipa a menos disto são recargas: juntos valem no máximo um golo. */
+const REBOUND_SECONDS = 5;
+
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
 export function zoneThreat(x: number, y: number): number {
@@ -199,6 +202,7 @@ export function analysePressure(
   const steps = Math.max(1, Math.ceil(Math.max(lastMinute, 0.1) / MOMENTUM_STEP));
   const momentum = Array.from({ length: steps }, (_, i) => ({ minute: i * MOMENTUM_STEP, home: 0, away: 0 }));
 
+  const attack = { home: { period: 0, second: -99, missed: 1 }, away: { period: 0, second: -99, missed: 1 } };
   for (const [period, second, team, kind, x, y, info] of data.plays) {
     const side = isHome(team) ? "home" as const : "away" as const;
     const target = sides[side];
@@ -216,10 +220,15 @@ export function analysePressure(
     }
     if (kind === "s") {
       const xg = shotXg(x, y, info);
-      target.xg += xg;
+      const last = attack[side];
+      const missed = last.period === period && second - last.second <= REBOUND_SECONDS ? last.missed : 1;
+      // O que este remate acrescenta à hipótese de a jogada acabar em golo.
+      const added = missed * xg;
+      attack[side] = { period, second, missed: missed * (1 - xg) };
+      target.xg += added;
       target.shots += 1;
-      if (isRecent) recentXg[side] += xg;
-      slot[side] += xg;
+      if (isRecent) recentXg[side] += added;
+      slot[side] += added;
       shots.push({ side, minute, x, y, xg, goal: Boolean(info?.goal), player: info?.player ?? null });
     } else if (x >= 50) {
       slot[side] += zoneThreat(x, y);

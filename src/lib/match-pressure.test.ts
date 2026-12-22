@@ -103,3 +103,12 @@ test("um jogo adiado não tem resultado, mesmo que a ESPN publique 0-0", async (
   const match = { ...row, phase: "post", homeScore: null, awayScore: null } as unknown as MatchView;
   assert.deepEqual(removeUnplayedResults([{ ...row, homeGoals: 0, awayGoals: 0 }, real], [match]), [real]);
 });
+
+test("as recargas da mesma jogada nunca valem mais de um golo", () => {
+  const shot = (minute: number) => play(1, "shot-saved", minute, 97, 50);
+  const chain = analysePressure(compactPlays([shot(18), shot(18), shot(18)]), "1", "2")!;
+  assert.ok(chain.home.xg > shotXg(97, 50) && chain.home.xg <= 1);
+  assert.equal(chain.home.shots, 3);
+  const apart = analysePressure(compactPlays([shot(18), shot(30), shot(40)]), "1", "2")!;
+  assert.ok(apart.home.xg > 2);
+});
