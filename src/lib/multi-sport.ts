@@ -736,15 +736,24 @@ export async function loadMultiSportStandings(
             const n = Number(s.replace(/[^0-9.\-]/g, ""));
             return Number.isFinite(n) ? n : null;
           };
+          const wins = getNum(["wins"]), losses = getNum(["losses"]);
+          // NHL, NFL e MLB publicam os pontos da época inteira: a análise precisa deles por jogo.
+          const games = getNum(["gamesPlayed"]) ?? (wins ?? 0) + (losses ?? 0) + (getNum(["otLosses", "overtimeLosses"]) ?? 0) + (getNum(["ties"]) ?? 0);
+          const perGame = (average: string, total: string) => {
+            const known = getVal([average]);
+            if (known !== null) return known;
+            const sum = getNum([total]);
+            return sum === null || games < 1 ? null : (sum / games).toFixed(2);
+          };
           return {
             rank: getNum(["playoffSeed", "rank"]) ?? idx + 1,
             team: String(entry.team?.displayName ?? "Equipa"),
             abbreviation: String(entry.team?.abbreviation ?? ""),
-            wins: getNum(["wins"]),
-            losses: getNum(["losses"]),
+            wins,
+            losses,
             winPct: getNum(["winPercent", "leagueWinPercent"]),
-            avgFor: getVal(["avgPointsFor", "pointsFor"]),
-            avgAgainst: getVal(["avgPointsAgainst", "pointsAgainst"]),
+            avgFor: perGame("avgPointsFor", "pointsFor"),
+            avgAgainst: perGame("avgPointsAgainst", "pointsAgainst"),
             differential: getVal(["differential", "pointDifferential"]),
             streak: getVal(["streak"]),
           };

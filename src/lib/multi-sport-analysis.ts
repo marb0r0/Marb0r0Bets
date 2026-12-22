@@ -6,6 +6,9 @@ import { analyzeMultiSportTelemetry, computePythagoreanWinPct, decorrelateMultiS
 import { type MultiSportAgentVote, type MultiSportMarketOpportunity, type MultiSportMatchStudy, type MultiSportLiveOpportunity, type MultiSportLiveStudy, type MultiSportReliabilityBreakdown, type MultiSportExploratoryEdge, type MultiSportSupervisorDecision, type MultiSportAnalysis, type MultiSportEvent, type MultiSportStandings, type MultiSportEventSummary, type MultiSportEnrichment } from "./multi-sport-types.ts";
 import { SPORT_LABELS_PT, normName, parseWinLossRecord, americanOddsToDecimal, powerDeVigBinary, findTeamStanding, parseNum, parseSpreadDetail, logisticProb } from "./multi-sport-odds.ts";
 
+/** Médias muito longe da linha do mercado estão noutra escala (época inteira, outra liga): não servem. */
+const plausibleTotal = (total: number, line: number | null) => line === null || !(line > 0) || (total > line * 0.6 && total < line * 1.6);
+
 export function evaluateMultiSportEvent(
   event: MultiSportEvent,
   enrichment?: MultiSportEnrichment
@@ -72,7 +75,8 @@ export function evaluateMultiSportEvent(
     aFor !== null &&
     aAgainst !== null &&
     hFor > 0 &&
-    aFor > 0;
+    aFor > 0 &&
+    plausibleTotal((hFor + hAgainst + aFor + aAgainst) / 2, event.odds?.overUnder ?? null);
 
   const homeCourtBonusPts =
     event.sport === "basketball"

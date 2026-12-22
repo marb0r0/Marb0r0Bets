@@ -225,3 +225,23 @@ test("detects NHL empty-net late surge, NBA clutch fouling, and live spread/hand
 
 
 
+
+test("pontos da época inteira passam a média por jogo e a odd do favorito não é um handicap",async()=>{
+ const original=globalThis.fetch;
+ const stat=(name:string,value:number)=>({name,value,displayValue:String(value)});
+ const team=(displayName:string,abbreviation:string,f:number,a:number)=>({team:{displayName,abbreviation},stats:[stat("wins",20),stat("losses",12),stat("otLosses",4),stat("pointsFor",f),stat("pointsAgainst",a)]});
+ globalThis.fetch=async()=>new Response(JSON.stringify({children:[{name:"NHL",standings:{entries:[team("Tampa Bay Lightning","TB",120,102),team("St. Louis Blues","STL",119,110)]}}]}),{status:200,headers:{"content-type":"application/json"}});
+ try{
+  const standings=await loadMultiSportStandings("hockey","hockey","nhl");
+  assert.equal(standings.groups[0].entries[0].avgFor,"3.33");
+  const event={id:"x",sport:"hockey",competition:"NHL",espnSport:"hockey",espnSlug:"nhl",home:"Tampa Bay Lightning",away:"St. Louis Blues",start:"2026-12-23T00:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,homeRecord:"20-12-4",awayRecord:"20-14-4",linescores:null,leaders:[],venue:null,broadcast:null,analysis:null,
+   odds:{provider:"DraftKings",details:"TB -238",overUnder:5.5,homeOdds:1.42,awayOdds:2.95,fairHome:0.687,fairAway:0.313,overround:1.04}} as unknown as Parameters<typeof evaluateMultiSportEvent>[0];
+  const study=evaluateMultiSportEvent(event,{standings})!.preMatchStudy!;
+  assert.ok(study.projectedTotal!>4&&study.projectedTotal!<9);
+  assert.equal(study.spreadAnalysis,null);
+  assert.ok(study.topOpportunities.every(o=>o.probability<0.9));
+  const wrong=structuredClone(standings);
+  for(const e of wrong.groups[0].entries){e.avgFor="120";e.avgAgainst="110";}
+  assert.equal(evaluateMultiSportEvent(event,{standings:wrong})!.preMatchStudy?.projectedTotal??null,null);
+ }finally{globalThis.fetch=original;}
+});
