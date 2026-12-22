@@ -46,7 +46,7 @@ import {
 import { setRetiredAgents } from "./lib/agent-evidence";
 import { fetchEvidenceSummary, fetchLeagueHistory } from "./lib/dados-client";
 import { PRIORITY_LEAGUE_IDS } from "./lib/priority-leagues";
-import { loadHistoricalResults, mergeHistoricalResults, saveHistoricalResults } from "./lib/historical-ledger";
+import { COLLECTED_SOURCE, loadHistoricalResults, mergeHistoricalResults, saveHistoricalResults } from "./lib/historical-ledger";
 import { bootstrapActiveLeaguesHistory, syncEspnHistoricalMatchStatistics } from "./lib/historical-sync";
 import type { MatchAgentContext } from "./lib/agent-engine";
 import {
@@ -169,13 +169,11 @@ export default function App() {
   const suppressSlipSyncRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
   const lastPushAtRef = useRef(0);
-  const syncGenRef = useRef(0);
   const [syncStatus, setSyncStatus] = useState<"syncing" | "synced" | "error">("syncing");
   const scheduleServerPush = useCallback(() => {
     if (typeof window === "undefined") return;
     if (isSyncPaused()) return;
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-    const gen = ++syncGenRef.current;
     // Cada gravação lê o estado completo na base de dados: no máximo uma por minuto.
     // Entretanto os dados já estão guardados neste browser.
     const wait = Math.max(1200, lastPushAtRef.current + 60_000 - Date.now());
@@ -184,10 +182,9 @@ export default function App() {
       lastPushAtRef.current = Date.now();
       setSyncStatus("syncing");
       void pushStateToServer(window.localStorage).then((synced) => {
-        if (gen !== syncGenRef.current) return;
         setSyncStatus(synced ? "synced" : "error");
       });
-    }, 1200);
+    }, wait);
   }, []);
 
   useEffect(() => {
@@ -340,12 +337,11 @@ export default function App() {
       if (!pushAfter && syncTimerRef.current !== null) return;
       hydrateInFlight = true;
       lastHydratedAt = Date.now();
-      const gen = ++syncGenRef.current;
 
       void hydrateFromServer(window.localStorage, { pushAfter })
         .then((res) => {
           if (!active) return;
-          if (gen === syncGenRef.current) setSyncStatus(res.synced ? "synced" : "error");
+          setSyncStatus(res.synced ? "synced" : "error");
           if (
             res.forecastRecords.length &&
             JSON.stringify(res.forecastRecords) !== JSON.stringify(forecastRecordsRef.current)
@@ -799,7 +795,7 @@ export default function App() {
       const rows = collected.flatMap((item) => item.rows);
       if (rows.length > 0) {
         for (const item of collected) if (item.rows.length) freeHistoryLeaguesRef.current.add(item.id);
-        const merged = mergeHistoricalResults(window.localStorage, rows.map((row) => ({ ...row, source: "Recolha automática" })));
+        const merged = mergeHistoricalResults(window.localStorage, rows.map((row) => ({ ...row, source: COLLECTED_SOURCE })));
         setHistoryCount(merged.total);
         if (merged.imported > 0) applyLocalHistoryToCurrentBoard();
       }
