@@ -222,7 +222,7 @@ export function PressureView({ match, state }: { match: MatchView; state: Pressu
       {sentence && <p className="pressure-now">{sentence}.</p>}
       <div className="compare">
         {data.tilt !== null && <CompareRow label="Domínio no último terço" home={data.tilt * 100} away={(1 - data.tilt) * 100} format={percent} />}
-        <CompareRow label="Golos esperados até agora" home={data.home.xg} away={data.away.xg} format={(v) => decimal(v, 2)} />
+        <CompareRow label={match.phase === "in" ? "Golos esperados até agora" : "Golos esperados"} home={data.home.xg} away={data.away.xg} format={(v) => decimal(v, 2)} />
         <CompareRow label="Remates" home={data.home.shots} away={data.away.shots} />
         <CompareRow label="Bolas recuperadas no campo adversário" home={data.home.highRegains} away={data.away.highRegains} />
       </div>
