@@ -95,11 +95,14 @@ const SPORT_DISPLAY_NAME: Record<string, string> = {
 
 export default function SportsHub({
   dateOffset,
+  initialSearch = "",
   slip = [],
   togglePick,
   onStateMutated,
 }: {
   dateOffset: number;
+  /** Equipa a mostrar ao chegar da barra de destaques. */
+  initialSearch?: string;
   slip?: SlipPick[];
   togglePick?: (pick: SlipPick) => void;
   onStateMutated?: () => void;
@@ -114,7 +117,7 @@ export default function SportsHub({
   const [sortBy, setSortBy] = useState<"score" | "consensus" | "kickoff" | "live">("score");
   const [onlyAnalyzed, setOnlyAnalyzed] = useState(false);
   const [onlyPrecision, setOnlyPrecision] = useState(false);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const [agentFamilyFilter, setAgentFamilyFilter] = useState<string>("Todas");
   const [ledgerRecords, setLedgerRecords] = useState<MultiSportForecastLedgerRecord[]>(() =>
     typeof window === "undefined" ? [] : loadMultiSportForecastLedger(window.localStorage)
