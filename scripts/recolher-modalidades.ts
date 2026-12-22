@@ -2,7 +2,7 @@
 import { buildEloLeague, isTennis, tennisSurface, type EloFile, type EloGame } from "../src/lib/elo.ts";
 
 const DAY = 86_400_000;
-const REQUESTS_PER_RUN = 90, SEASONS_BACK_DAYS = 3 * 365, WINDOW_DAYS = 10;
+const REQUESTS_PER_RUN = 90, MONTHS_BACK = 38;
 const SPORTS: Record<string, { path: string; months: number[] }> = {
   nba: { path: "basketball/nba", months: [10, 11, 12, 1, 2, 3, 4, 5, 6] },
   nhl: { path: "hockey/nhl", months: [10, 11, 12, 1, 2, 3, 4, 5, 6] },
@@ -53,35 +53,35 @@ type Tools = {
 };
 
 export async function collectSports({ read, write, now, wait, log }: Tools): Promise<void> {
-  const nowMs = now.getTime(), today = Math.floor(nowMs / DAY);
+  const nowMs = now.getTime(), oldest = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - MONTHS_BACK, 1);
   const progress = read<Progress>("modalidades/estado.json", {});
   const elo = read<EloFile>("elo.json", { em: "", ligas: {} });
   const rows = new Map(Object.keys(SPORTS).map((l) => [l, new Map(read<SportRow[]>(`modalidades/${l}.json`, []).map((r) => [r[0], r]))]));
   const changed = new Set<string>();
   let requests = 0, failures = 0;
-  const day = (n: number) => new Date(n * DAY).toISOString().slice(0, 10).replace(/-/g, "");
-  // Janelas fixas de dez dias, das mais recentes para as mais antigas e uma liga de cada vez em cada passo.
-  const last = Math.floor(today / WINDOW_DAYS);
-  for (let back = 0; back <= SEASONS_BACK_DAYS / WINDOW_DAYS; back++) {
-    const from = (last - back) * WINDOW_DAYS, to = Math.min(today, from + WINDOW_DAYS - 1);
+  // Mês a mês, do mais recente para o mais antigo: a ESPN recusa intervalos de datas, mas aceita um mês inteiro.
+  const monthStart = (back: number) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1);
+  const load = async (path: string, month: string): Promise<unknown> => {
+    for (const limit of [1000, 400]) {
+      requests += 1;
+      const response = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard?dates=${month}&limit=${limit}`, {
+        headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000),
+      });
+      if (response.ok) return response.json();
+      if (response.status !== 400 || limit === 400) throw new Error(`HTTP ${response.status}`);
+    }
+    return null;
+  };
+  for (let back = 0; back < MONTHS_BACK; back++) {
+    const start = monthStart(back), closes = monthStart(back - 1) + 2 * DAY;
+    const month = new Date(start).toISOString().slice(0, 7);
     for (const [league, { path, months }] of Object.entries(SPORTS)) {
-      const key = `${league}:${from}`;
-      const active = [from, from + WINDOW_DAYS - 1].some((d) => months.includes(new Date(d * DAY).getUTCMonth() + 1));
+      const key = `${league}:${month}`;
       const readAt = Date.parse(progress[key] ?? "");
-      // A janela fica fechada quando foi lida dois dias depois de acabar; a atual volta a ser lida de seis em seis horas.
-      const closed = readAt > (from + WINDOW_DAYS + 2) * DAY;
-      if (!active || closed || nowMs - readAt < 6 * 3_600_000 || requests >= REQUESTS_PER_RUN || failures >= 8) continue;
+      // Um mês fica fechado quando foi lido dois dias depois de acabar; o atual volta a ser lido de seis em seis horas.
+      if (!months.includes(Number(month.slice(5))) || readAt > closes || nowMs - readAt < 6 * 3_600_000 || requests >= REQUESTS_PER_RUN || failures >= 8) continue;
       try {
-        // Um torneio de ténis vem inteiro em qualquer um dos seus dias: dois dias por janela apanham todos.
-        const dates = isTennis(league) ? [...new Set([Math.min(to, from + 2), Math.min(to, from + 7)])].map(day) : [`${day(from)}-${day(to)}`];
-        for (const date of dates) {
-          requests += 1;
-          const response = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${path}/scoreboard?dates=${date}&limit=1000`, {
-            headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000),
-          });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          for (const row of readSportRows(league, await response.json())) rows.get(league)!.set(row[0], row);
-        }
+        for (const row of readSportRows(league, await load(path, month.replace("-", "")))) rows.get(league)!.set(row[0], row);
         progress[key] = now.toISOString();
         changed.add(league);
       } catch (error) {
@@ -92,7 +92,7 @@ export async function collectSports({ read, write, now, wait, log }: Tools): Pro
     }
   }
   for (const league of changed) {
-    const list = [...rows.get(league)!.values()].filter((r) => nowMs - r[1] < (SEASONS_BACK_DAYS + 60) * DAY).sort((a, b) => a[1] - b[1]);
+    const list = [...rows.get(league)!.values()].filter((r) => r[1] >= oldest).sort((a, b) => a[1] - b[1]);
     if (!list.length) continue;
     write(`modalidades/${league}.json`, list);
     const games = list.map(([, at, home, away, homeScore, awayScore, season, extra]): EloGame => ({
@@ -106,7 +106,7 @@ export async function collectSports({ read, write, now, wait, log }: Tools): Pro
   if (changed.size) {
     elo.em = now.toISOString();
     write("elo.json", elo);
-    write("modalidades/estado.json", Object.fromEntries(Object.entries(progress).filter(([k]) => Number(k.split(":")[1]) * DAY > nowMs - (SEASONS_BACK_DAYS + 60) * DAY)));
+    write("modalidades/estado.json", Object.fromEntries(Object.entries(progress).filter(([k]) => Date.parse(`${k.split(":")[1]}-01`) >= oldest)));
   }
   log(`modalidades: ${requests} pedidos, ${failures} falhas`);
 }

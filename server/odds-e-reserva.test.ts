@@ -123,8 +123,9 @@ test("a recolha das modalidades guarda jogos, cria o Elo e não repete janelas f
   globalThis.fetch = (async (input: string | URL) => {
     const url = String(input);
     urls.push(url);
-    const start = /dates=(\d{4})(\d\d)(\d\d)/.exec(url)!;
-    const date = `${start[1]}-${start[2]}-${start[3]}T20:00Z`;
+    const start = /dates=(\d{4})(\d\d)&/.exec(url)!;
+    if (url.includes("/nhl/") && url.includes("limit=1000")) return new Response("", { status: 400 });
+    const date = `${start[1]}-${start[2]}-03T20:00Z`;
     const side = (homeAway: string, name: string, score: string) => ({ homeAway, score, team: { displayName: name } });
     const one = (id: string, type: number, completed = true) => ({ id: `${date}${id}`, date, season: { year: 2027, type }, status: { type: { completed } }, competitions: [{ competitors: [side("home", "Lakers", "110"), side("away", "Celtics", "100")] }] });
     return Response.json(url.includes("/tennis/") ? tennis : { events: [one("a", 2), one("b", 1), one("c", 2, false)] });
@@ -140,12 +141,13 @@ test("a recolha das modalidades guarda jogos, cria o Elo e não repete janelas f
     const first = urls.length;
     assert.ok(first >= 90 && first <= 92);
     const rows = tools.read<SportRow[]>("modalidades/nba.json", []);
+    assert.ok(tools.read<SportRow[]>("modalidades/nhl.json", []).length > 3);
     assert.ok(rows.length > 3 && rows.every((r) => r[0].endsWith("a")));
     const elo = tools.read<EloFile>("elo.json", { em: "", ligas: {} });
     assert.ok(elo.ligas.nba.participantes.lakers.r > elo.ligas.nba.participantes.celtics.r);
     assert.equal(elo.ligas.nba.teste, null);
     await collectSports({ ...tools, now: new Date(now.getTime() + 60_000) });
-    assert.equal(new Set(urls.filter((u) => !u.includes("tennis"))).size, urls.filter((u) => !u.includes("tennis")).length);
+    assert.equal(new Set(urls).size, urls.length);
   } finally {
     globalThis.fetch = original;
     fs.rmSync(dir, { recursive: true, force: true });
