@@ -6,6 +6,9 @@ export const MAX_HISTORICAL_RESULTS = 50000;
 /** O que fica gravado no navegador: os jogos mais recentes, para sobrar espaço para apostas e banca. */
 export const MAX_STORED_RESULTS = 6000;
 
+/** Origem dos jogos que vêm da recolha gratuita (ramo `dados`). */
+export const COLLECTED_SOURCE = "Recolha automática";
+
 export type StoredHistoricalResult = HistoricalMatchResult & { id: string; source?: string };
 export type HistoricalImportReport = {
   imported: number;

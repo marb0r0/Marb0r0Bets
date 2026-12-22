@@ -35,7 +35,8 @@ export function safestLine(match: MatchView, now = Date.now()): SafestLine | nul
   const line = pick
     ? {
         label: readableSelection(pick.selection),
-        probability: pick.probability,
+        // A dupla hipótese é a soma das percentagens que o cartão mostra.
+        probability: /^(1X|X2)$/.test(pick.market) ? forecast[side] + forecast.draw : pick.probability,
       }
     : side === "draw"
       ? null

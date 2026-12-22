@@ -68,6 +68,7 @@ import {
 } from "./agent-evolution.ts";
 import {
   HISTORICAL_RESULTS_KEY,
+  COLLECTED_SOURCE,
   loadHistoricalResults,
   serializeHistoricalResults,
   type StoredHistoricalResult,
@@ -704,7 +705,8 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
     } catch {
       familyHoldoutMeta = null;
     }
-    const historicalResults = loadHistoricalResults(storage).slice(-5000);
+    // O histórico da recolha é público e volta a descarregar-se: enviá-lo gastava a quota gratuita da base de dados.
+    const historicalResults = loadHistoricalResults(storage).filter((row) => row.source !== COLLECTED_SOURCE).slice(-5000);
     const challengeState = storage.getItem(CHALLENGE_1M_KEY) ? loadChallengeState(storage) : null;
     const challengeHistory = loadChallengeHistory(storage).slice(-500);
     let slip: unknown[] = [];

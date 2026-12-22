@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { hydrateFromServer, pushStateToServer, SLIP_UPDATED_AT_KEY, STAKE_UPDATED_AT_KEY } from "./server-sync.ts";
 import { BANKROLL_KEY } from "./bankroll.ts";
+import { COLLECTED_SOURCE, mergeHistoricalResults } from "./historical-ledger.ts";
 import { CHALLENGE_1M_HISTORY_KEY, CHALLENGE_1M_KEY } from "./challenge-1m.ts";
 import { SLIP_KEY, STAKE_KEY } from "./app-storage.ts";
 import {
@@ -469,3 +470,21 @@ test("workspace sync preserves slot session deletions, syncs calibration/holdout
 
 
 
+
+test("o histórico da recolha gratuita não é enviado para a base de dados", async () => {
+  const originalFetch = globalThis.fetch;
+  let sent: { historicalResults: Array<{ home: string }> } | null = null;
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    sent = JSON.parse(String(init?.body));
+    return new Response(null, { status: 200 });
+  }) as typeof fetch;
+  try {
+    const storage = new MemoryStorage();
+    const row = { leagueId: "por.1", kickoff: "2026-12-01T20:00:00Z", away: "Porto", homeGoals: 1, awayGoals: 0 };
+    mergeHistoricalResults(storage, [{ ...row, home: "Braga", source: COLLECTED_SOURCE }, { ...row, home: "Benfica", source: "ficheiro" }]);
+    await pushStateToServer(storage);
+    assert.deepEqual(sent!.historicalResults.map((r) => r.home), ["Benfica"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
