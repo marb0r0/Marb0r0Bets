@@ -15,7 +15,7 @@ import {
 } from "../lib/multi-sport";
 import { footballDateKey } from "../lib/football";
 import { computeMultiSportAgentWeights } from "../lib/multi-sport-agents";
-import { SPORT_NAME, startLabel, topSportPicks } from "../lib/sport-card";
+import { SPORT_NAME, startLabel, topSportPicks, withClosingOdds } from "../lib/sport-card";
 import type { SlipPick } from "../types";
 import { fetchElo } from "../lib/dados-client";
 import { setElo } from "../lib/elo";
@@ -240,7 +240,8 @@ export default function SportsHub({
   // Re-evaluate events whenever standings, summary, empirical calibration, or agent weights arrive
   const enrichedEvents = useMemo(() => {
     const base = board?.events ?? [];
-    return base.map((ev) => {
+    return base.map((raw) => {
+      const ev = withClosingOdds(raw, summariesMap[raw.id] ?? null);
       const stKey = ev.espnSport && ev.espnSlug ? `${ev.espnSport}:${ev.espnSlug}` : "";
       const st = stKey ? leagueStandingsMap[stKey] ?? null : null;
       const sum = summariesMap[ev.id] ?? null;

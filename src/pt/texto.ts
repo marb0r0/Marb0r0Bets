@@ -30,6 +30,8 @@ const RULES: Rule[] = [
   [/^Q(\d)$/, (_m, n) => `${ordinal(n)} período`],
   [/^Q(\d) (\d{1,2}:\d{2})$/, (_m, n, clock) => `${ordinal(n)} período, ${clock}`],
 
+  [/\bNCAA Football\b/g, "NCAA futebol americano"],
+
   // Mercados
   [/\bBTTS\s*[—-]\s*(Sim|Não)/g, "Ambas marcam: $1"],
   [/\bBTTS\b/g, "Ambas marcam"],
