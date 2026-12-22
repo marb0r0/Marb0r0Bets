@@ -89,8 +89,8 @@ jobs:
             curl -fsS --connect-timeout 10 --max-time 60 -X POST \
               -H "Authorization: Bearer ${CRON_SECRET}" \
               -H "Content-Type: application/json" \
-              --data-binary @pedido.json -o resposta.json "${APP_PUBLIC_URL%/}$1"
-            jq -c 'del(.estado)' resposta.json
+              --data-binary @pedido.json -o resposta.json "${APP_PUBLIC_URL%/}$1" || return 1
+            jq -c 'del(.estado)' resposta.json || return 1
             jq -j '.estado // empty' resposta.json > novo
             if [ -s novo ]; then mv novo estado/telegram; fi
           }
