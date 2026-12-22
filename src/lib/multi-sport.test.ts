@@ -245,3 +245,9 @@ test("pontos da época inteira passam a média por jogo e a odd do favorito não
   assert.equal(evaluateMultiSportEvent(event,{standings:wrong})!.preMatchStudy?.projectedTotal??null,null);
  }finally{globalThis.fetch=original;}
 });
+
+test("grande diferença para o mercado não é apresentada como valor",()=>{
+ const event={id:"y",sport:"basketball",competition:"NCAA",espnSport:"basketball",espnSlug:"mens-college-basketball",home:"Michigan State",away:"Oakland",start:"2026-12-22T23:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,homeRecord:"11-1",awayRecord:"1-12",linescores:null,leaders:[],venue:null,broadcast:null,analysis:null,
+  odds:{provider:"DraftKings",details:"MSU -27.5",overUnder:145.5,homeOdds:1.01,awayOdds:33,fairHome:0.988,fairAway:0.012,overround:1.02}} as unknown as Parameters<typeof evaluateMultiSportEvent>[0];
+ assert.equal(evaluateMultiSportEvent(event)!.exploratoryEdge,null);
+});

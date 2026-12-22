@@ -1673,6 +1673,10 @@ function MultiSportCard({
               {pct(a.exploratoryEdge.expectedValue)} · ¼-Kelly sim.{" "}
               {pct(a.exploratoryEdge.quarterKelly)}
             </p>
+          ) : event.phase === "pre" && a.modelProbHome !== null && event.odds?.fairHome ? (
+            <p className="muted-inline compact-copy-sm">
+              O modelo está demasiado longe do mercado para isto ser valor. Confia nas odds.
+            </p>
           ) : null}
 
           {a.impliedTeamTotals && (
