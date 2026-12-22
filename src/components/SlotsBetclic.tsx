@@ -1568,7 +1568,7 @@ export default function SlotsBetclic({
                 <div className="slot-inline-presets">
                   <input
                     id="slot-bet-input"
-                    type="number"
+                    type="number" inputMode="decimal"
                     min={0.1}
                     max={100}
                     step={0.1}
@@ -1604,7 +1604,7 @@ export default function SlotsBetclic({
                 <div className="slot-inline-presets">
                   <input
                     id="slot-budget-input"
-                    type="number"
+                    type="number" inputMode="decimal"
                     min={1}
                     max={10000}
                     step={5}
@@ -2147,7 +2147,7 @@ export default function SlotsBetclic({
                         {isBonusPromptOpen ? (
                           <div className="slot-bonus-payout-row">
                             <input
-                              type="number"
+                              type="number" inputMode="decimal"
                               min={0}
                               step={0.5}
                               placeholder="Ganho bónus (€)"

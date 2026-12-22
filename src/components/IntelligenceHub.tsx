@@ -486,7 +486,8 @@ function AgentDecisionsView({
   };
 
   const q = search.trim().toLowerCase();
-  const visibleReportIds = useMemo(() => {
+  const [reportLimit, setReportLimit] = useState(5);
+  const matchingReportIds = useMemo(() => {
     const ids = new Set<string>();
     for (const r of reports) {
       if (q && !`${r.match} ${r.league}`.toLowerCase().includes(q)) continue;
@@ -503,6 +504,8 @@ function AgentDecisionsView({
     }
     return ids;
   }, [reports, q, onlyStrongOrValue, onlyConsensus75]);
+  const visibleReportIds = useMemo(() => new Set([...matchingReportIds].slice(0, reportLimit)), [matchingReportIds, reportLimit]);
+  const hiddenReports = matchingReportIds.size - visibleReportIds.size;
 
   const consensus75Count = useMemo(
     () => reports.filter((r) => r.agentConsensus.meetsThreshold75).length,
@@ -1270,6 +1273,12 @@ function AgentDecisionsView({
       </div>
 
         </>
+      )}
+
+      {hiddenReports > 0 && (
+        <button type="button" className="secondary-btn" onClick={() => setReportLimit((n) => n + 10)}>
+          Mostrar mais {Math.min(10, hiddenReports)} {Math.min(10, hiddenReports) === 1 ? "jogo" : "jogos"}
+        </button>
       )}
 
       {scorecards.length > 0 && (

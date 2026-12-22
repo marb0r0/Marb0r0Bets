@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Bell, BellOff, Download, Smartphone, WifiOff, X } from "lucide-react";
 import { useOnlineStatus, usePWAInstall } from "../lib/usePWAInstall";
 import {
@@ -69,10 +70,10 @@ export function PWAInstallButton() {
           onClick={() => setShowIOSGuide(true)}
         >
           <Smartphone size={14} />
-          <span>Instalar iOS</span>
+          <span>Instalar no iPhone</span>
         </button>
 
-        {showIOSGuide && (
+        {showIOSGuide && createPortal(
           <div className="xray-overlay" role="dialog" aria-modal="true" aria-label="Instalar no iPhone ou iPad">
             <button
               type="button"
@@ -83,7 +84,6 @@ export function PWAInstallButton() {
             <div className="xray-modal ios-install-modal">
               <div className="xray-head">
                 <div>
-                  <span className="eyebrow">Aplicação Web Progressiva</span>
                   <h3>Instalar no iPhone / iPad</h3>
                 </div>
                 <button
@@ -97,9 +97,12 @@ export function PWAInstallButton() {
                 </button>
               </div>
               <p className="muted-inline">
-                1. Toca no ícone <strong>Partilhar</strong> na barra do Safari.
+                1. Abre esta página no Safari e toca em <strong>Partilhar</strong>. Se não o vires, está dentro do botão{" "}
+                <strong>•••</strong>.
                 <br />
-                2. Desce e seleciona <strong>Adicionar ao ecrã principal</strong>.
+                2. Desce e escolhe <strong>Adicionar ao ecrã principal</strong>.
+                <br />
+                3. Abre a app pelo novo ícone: fica em ecrã inteiro e pode enviar-te alertas.
               </p>
               <div className="toolbar-actions mt-md">
                 <button
@@ -111,7 +114,8 @@ export function PWAInstallButton() {
                 </button>
               </div>
             </div>
-          </div>
+          </div>,
+          document.body,
         )}
       </>
     );

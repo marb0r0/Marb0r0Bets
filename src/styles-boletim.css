@@ -221,7 +221,7 @@ input, select, textarea { border-color: var(--line-strong); }
   .coupon-boxes { grid-template-columns: repeat(3, 52px); gap: 4px; }
   .coupon-box { min-height: 70px; }
   .coupon-box strong { font-size: 19px; }
-  .coupon-picked { font-size: 10px; }
+  .coupon-picked { font-size: 12px; }
   .coupon-team { font-size: 18px; }
   .coupon-more { padding: 4px 12px 8px; }
   .coupon-detail { padding: 14px 12px; }

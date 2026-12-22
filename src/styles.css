@@ -187,7 +187,7 @@ textarea:focus-visible {
 
 .brand-text small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -209,7 +209,7 @@ textarea:focus-visible {
 }
 
 .nav-group-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text-subtle);
   padding: 0 10px 8px;
@@ -409,7 +409,7 @@ textarea:focus-visible {
 .global-search kbd,
 .global-search-trigger kbd {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -1249,7 +1249,7 @@ textarea {
 }
 
 .eligible-kicker {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--accent);
 }
@@ -1561,7 +1561,7 @@ table {
 
 th {
   padding: 10px 12px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.03em;
   color: var(--text-muted);
@@ -1587,7 +1587,7 @@ td.num-col {
 
 td small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -1794,7 +1794,7 @@ input[type="range"] {
 }
 
 .mini-stat small {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -1889,7 +1889,7 @@ input[type="range"] {
 
 .verdict-label {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--accent);
   white-space: nowrap;
@@ -2055,7 +2055,7 @@ input[type="range"] {
 
 .verdict-action-tag {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.03em;
   white-space: nowrap;
@@ -2099,7 +2099,7 @@ input[type="range"] {
 }
 
 .verdict-metrics span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -2199,7 +2199,7 @@ input[type="range"] {
 
 .phase-status {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
 }
@@ -2246,7 +2246,7 @@ input[type="range"] {
   height: 22px;
   border-radius: 4px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -2499,7 +2499,7 @@ input[type="range"] {
 }
 
 .consensus75-badge {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--positive);
   letter-spacing: 0.02em;
@@ -2549,7 +2549,7 @@ input[type="range"] {
 
 .agent-vote-tag {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   text-align: center;
   padding: 2px 6px;
@@ -2613,7 +2613,7 @@ input[type="range"] {
 
 .live-event-badge {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 4px;
@@ -2731,7 +2731,7 @@ input[type="range"] {
 
 .lineup-pos {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -2749,7 +2749,7 @@ input[type="range"] {
 }
 
 .lineup-bench-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--text-muted);
 }
@@ -2794,7 +2794,7 @@ input[type="range"] {
 
 .innovation-status {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   padding: 2px 6px;
   border-radius: 4px;
@@ -2932,7 +2932,7 @@ input[type="range"] {
     align-items: center;
     justify-content: center;
     gap: 3px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
   }
   .mobile-nav-btn.active {
@@ -3120,14 +3120,14 @@ input[type="range"] {
     gap: 4px;
   }
   .kpi-head {
-    font-size: 11.5px;
+    font-size: 12px;
     gap: 4px;
   }
   .kpi-card strong {
     font-size: 20px;
   }
   .kpi-card small {
-    font-size: 11px;
+    font-size: 12px;
   }
   .bet-entry-form,
   .slip-calc-grid,
@@ -3444,7 +3444,7 @@ input[type="range"] {
     padding: 8px;
   }
   .xray-side-btn span {
-    font-size: 11px;
+    font-size: 12px;
   }
   .xray-side-btn strong {
     font-size: 13px;
@@ -3485,7 +3485,7 @@ input[type="range"] {
 
 .top-live-rank {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--accent);
   margin-right: 6px;
@@ -3590,7 +3590,7 @@ input[type="range"] {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: 12px;
   margin: 2px 0 0;
 }
 
@@ -3688,7 +3688,7 @@ input[type="range"] {
 
 .daily-error-score small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .daily-error-cause {
@@ -3761,7 +3761,7 @@ input[type="range"] {
 }
 
 .compact-copy-xs {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -3773,7 +3773,7 @@ input[type="range"] {
 .agent-family-sub {
   display: block;
   font-weight: 400;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -3962,7 +3962,7 @@ input[type="range"] {
 }
 
 .ms-ls-head {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
   padding-bottom: 3px;
   border-bottom: 1px solid var(--line);
@@ -4161,7 +4161,7 @@ input[type="range"] {
 
 .ai-verdict-text {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.03em;
 }
 
@@ -4392,7 +4392,7 @@ input[type="range"] {
 }
 
 .spotlight-tag {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--accent);
   letter-spacing: 0.02em;
@@ -4444,7 +4444,7 @@ input[type="range"] {
 }
 
 .spotlight-metrics span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -4611,7 +4611,7 @@ input[type="range"] {
 }
 
 .cmdk-tag {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.04em;
   padding: 2px 7px;
@@ -4639,7 +4639,7 @@ input[type="range"] {
   padding: 8px 14px;
   border-top: 1px solid var(--line);
   background: var(--bg);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -4807,7 +4807,7 @@ input[type="range"] {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -4887,7 +4887,7 @@ input[type="range"] {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -4924,7 +4924,7 @@ input[type="range"] {
   padding: 1px 6px;
   border-radius: 4px;
   border: 1px solid var(--line);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1.4;
   white-space: nowrap;
@@ -5006,7 +5006,7 @@ input[type="range"] {
 }
 
 .quant-league-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -5036,7 +5036,7 @@ input[type="range"] {
 }
 
 .quant-signal-cell span {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -5136,7 +5136,7 @@ input[type="range"] {
 }
 
 .timeline-clock-col span {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -5210,7 +5210,7 @@ input[type="range"] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .mural-league {
@@ -5262,7 +5262,7 @@ input[type="range"] {
 .mural-prob-nums {
   display: flex;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -5290,7 +5290,7 @@ input[type="range"] {
 }
 
 .mural-verdict-box > span {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -5385,7 +5385,7 @@ input[type="range"] {
 }
 
 .certainty-gate-cell small {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -5661,7 +5661,7 @@ input[type="range"] {
 }
 
 .props-line-meta small {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -5722,7 +5722,7 @@ textarea:focus-visible {
 .lead-pick-tag {
   display: inline-block;
   margin-right: 6px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -5848,7 +5848,7 @@ textarea:focus-visible {
   background: var(--surface-raised);
   color: var(--text-muted);
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   font-variant-numeric: normal;
 }
 
@@ -5976,7 +5976,7 @@ textarea:focus-visible {
 
 .slot-bonus-label {
   display: block;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
   margin-bottom: 2px;
 }
@@ -6033,7 +6033,7 @@ textarea:focus-visible {
 
 .slot-forecast-col small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -6081,7 +6081,7 @@ textarea:focus-visible {
 
 .slot-window-metrics small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -6100,7 +6100,7 @@ textarea:focus-visible {
 
 .slot-velocity-row small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -6119,7 +6119,7 @@ textarea:focus-visible {
 
 .slot-certainty-row small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -6132,7 +6132,7 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--info);
 }
@@ -6197,7 +6197,7 @@ textarea:focus-visible {
 }
 
 .slot-detail-strip small {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -6233,7 +6233,7 @@ textarea:focus-visible {
 }
 
 .slots-rec-card small {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -6263,7 +6263,7 @@ textarea:focus-visible {
   background: var(--bg);
   color: var(--accent);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   display: grid;
   place-items: center;
@@ -6303,7 +6303,7 @@ textarea:focus-visible {
 .slot-sub-note {
   display: block;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -6359,7 +6359,7 @@ textarea:focus-visible {
 }
 
 .slot-mc-summary small {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -6412,7 +6412,7 @@ textarea:focus-visible {
 }
 
 .slots-map-readout span {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -6461,7 +6461,7 @@ textarea:focus-visible {
 }
 
 .slot-rtp-profile-box label {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
   font-weight: 500;
 }
@@ -6546,7 +6546,7 @@ textarea:focus-visible {
 }
 
 .slots-rng-stats small {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -6673,7 +6673,7 @@ textarea:focus-visible {
 }
 
 .slots-rank-metrics small {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 
@@ -6755,7 +6755,7 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -6837,7 +6837,7 @@ textarea:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -6888,7 +6888,7 @@ textarea:focus-visible {
   border: 1px solid var(--line);
   background: var(--bg);
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -6899,7 +6899,7 @@ textarea:focus-visible {
   border: 1px solid color-mix(in srgb, var(--warning) 42%, transparent);
   background: color-mix(in srgb, var(--warning) 8%, transparent);
   color: var(--warning);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
@@ -6913,7 +6913,7 @@ textarea:focus-visible {
 
 .slot-rtp-confirmed-mark {
   color: var(--accent);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -6988,7 +6988,7 @@ textarea:focus-visible {
   }
   .slot-reel-cell {
     min-height: 46px;
-    font-size: 10.5px;
+    font-size: 12px;
   }
   .slots-map-readout {
     text-align: left;
@@ -7052,7 +7052,7 @@ textarea:focus-visible {
 
 .quant-portfolio-kpis span,
 .slot-risk-advisor-kpis small {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
@@ -7175,7 +7175,7 @@ textarea:focus-visible {
   display: block;
   margin-top: 4px;
   color: var(--text-subtle);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
 }
 
@@ -7426,7 +7426,7 @@ textarea:focus-visible {
 }
 
 .table-wrap th {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -7470,7 +7470,7 @@ textarea:focus-visible {
 .sidebar .nav-group-label {
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-size: 10.5px;
+  font-size: 12px;
   color: var(--text-subtle);
 }
 

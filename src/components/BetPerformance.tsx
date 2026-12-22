@@ -529,9 +529,9 @@ export default function BetPerformance() {
                   <label>Competição<input required maxLength={160} value={league} onChange={(e) => setLeague(e.target.value)} /></label>
                   <label>Mercado<input required maxLength={160} value={market} onChange={(e) => setMarket(e.target.value)} /></label>
                   <label>Seleção<input required maxLength={160} value={selection} onChange={(e) => setSelection(e.target.value)} /></label>
-                  <label>Probabilidade (%)<input required type="number" min="0.1" max="100" step="0.1" value={probability} onChange={(e) => setProbability(e.target.value)} /></label>
-                  <label>Odd decimal<input required type="number" min="1.01" max="1000" step="0.01" value={odds} onChange={(e) => setOdds(e.target.value)} /></label>
-                  <label>Stake (€)<input required type="number" min="0.01" max="100000" step="0.01" value={stake} onChange={(e) => setStake(e.target.value)} /></label>
+                  <label>Probabilidade (%)<input required type="number" inputMode="decimal" min="0.1" max="100" step="0.1" value={probability} onChange={(e) => setProbability(e.target.value)} /></label>
+                  <label>Odd decimal<input required type="number" inputMode="decimal" min="1.01" max="1000" step="0.01" value={odds} onChange={(e) => setOdds(e.target.value)} /></label>
+                  <label>Stake (€)<input required type="number" inputMode="decimal" min="0.01" max="100000" step="0.01" value={stake} onChange={(e) => setStake(e.target.value)} /></label>
                   <label>Data/hora<input required type="datetime-local" value={kickoff} onChange={(e) => setKickoff(e.target.value)} /></label>
                   <button className="primary-btn" type="submit"><Plus size={15} /> Guardar aposta</button>
                 </form>

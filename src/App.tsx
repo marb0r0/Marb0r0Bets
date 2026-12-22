@@ -75,6 +75,7 @@ import { autoSettleTipsFromMatchesOnServer, resolveFinishedMatchesWithHistory } 
 import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects";
 import { BrandName, BrandSymbol } from "./components/Brand";
 import { DayPicker } from "./components/DayPicker";
+import { PullToRefresh } from "./components/PullToRefresh";
 import { HighlightsBar } from "./components/HighlightsBar";
 import { clampOffset, dayText, MAX_DAY_OFFSET } from "./lib/calendar-month";
 import AccessGate from "./components/AccessGate";
@@ -1562,6 +1563,11 @@ export default function App() {
     ? matches.find((m) => m.id === inspectedMatchId) ?? todayMatches.find((m) => m.id === inspectedMatchId) ?? null
     : null;
 
+  // Cada página abre no topo, e não a meio de onde estava a anterior.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [page]);
+
   if (authState !== "authenticated") {
     return <AccessGate status={authState} onAuthenticated={() => setAuthState("authenticated")} />;
   }
@@ -1572,6 +1578,7 @@ export default function App() {
         Saltar para o conteúdo principal
       </a>
       <OfflineIndicator />
+      <PullToRefresh refreshing={refreshing} onRefresh={() => void refresh(true)} />
       <aside className={mobileNavOpen ? "sidebar open" : "sidebar"}>
         <div className="brand-header">
           <BrandSymbol />
@@ -1609,6 +1616,23 @@ export default function App() {
 
         <div className="sidebar-footer">
           <div className="sidebar-tools-footer">
+            <div className="sidebar-quick">
+              <button type="button" className="secondary-btn" onClick={toggleTheme}>
+                {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+                <span>{theme === "dark" ? "Modo claro" : "Modo escuro"}</span>
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  void refresh(true);
+                }}
+              >
+                <RefreshCw size={16} className={refreshing ? "spin" : ""} />
+                <span>Atualizar</span>
+              </button>
+            </div>
             <div className="sidebar-tools-row">
               <NotificationToggle />
               <PWAInstallButton />
@@ -1731,7 +1755,7 @@ export default function App() {
 
             <button
               type="button"
-              className="icon-square-btn"
+              className="icon-square-btn topbar-theme"
               onClick={toggleTheme}
               title={theme === "dark" ? "Mudar para modo claro" : "Mudar para modo escuro"}
               aria-label={theme === "dark" ? "Mudar para modo claro" : "Mudar para modo escuro"}
@@ -2194,9 +2218,9 @@ export default function App() {
               className={active ? "mobile-nav-btn active" : "mobile-nav-btn"}
               aria-current={active ? "page" : undefined}
               onClick={() => {
+                if (page === item.page) window.scrollTo({ top: 0, behavior: "smooth" });
                 setPage(item.page);
                 setMobileNavOpen(false);
-                window.scrollTo({ top: 0, behavior: "smooth" });
               }}
             >
               <Icon size={19} />

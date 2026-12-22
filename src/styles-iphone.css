@@ -1,0 +1,84 @@
+/* iPhone: ilha dinâmica, barra inferior, folhas e alvos de toque */
+:root { --sat: env(safe-area-inset-top, 0px); --sab: env(safe-area-inset-bottom, 0px); }
+.sidebar-quick, .pull-refresh { display: none; }
+
+@media (max-width: 820px) {
+  html { -webkit-tap-highlight-color: transparent; }
+  button, a, summary, label, select { touch-action: manipulation; }
+  button, summary, .mobile-bottom-nav { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  button:active { opacity: 0.72; }
+
+  /* Faixa escura por trás das horas e da bateria, que o iPhone escreve a branco */
+  body::before { content: ""; position: fixed; inset: 0 0 auto 0; height: var(--sat); background: #231a13; z-index: 43; pointer-events: none; }
+  .main-area { padding-top: var(--sat); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+  .topbar { top: var(--sat); min-height: 54px; padding: 0 8px 0 14px; }
+  .mobile-search-bar { top: calc(var(--sat) + 54px); }
+  .topbar-left, .topbar .breadcrumb { flex-shrink: 0; overflow: visible; }
+  .topbar .topbar-theme { display: none; }
+  .topbar .icon-square-btn { width: 44px; height: 44px; }
+  .topbar .slip-trigger { height: 44px; min-width: 44px; padding: 0 10px; justify-content: center; }
+  .slip-trigger .slip-odds-inline { display: none; }
+
+  .ticker { height: 56px; }
+  .ticker .ticker-game, .ticker .ticker-filter { height: 44px; min-height: 44px; }
+
+  .content-container { padding-bottom: calc(76px + var(--sab)); }
+  .mobile-bottom-nav { padding: 3px 6px max(4px, calc(var(--sab) - 8px)); }
+  .mobile-nav-btn { min-height: 48px; }
+
+  /* Folhas que sobem de baixo, com pega para arrastar */
+  html:has(.xray-overlay, .drawer-overlay, .cmdk-overlay, .sidebar.open) { overflow: hidden; }
+  .xray-modal::before, .slip-drawer::before, .sidebar::before { content: ""; display: block; flex: none; width: 38px; height: 5px; margin: 0 auto 10px; border-radius: 3px; background: var(--line-strong); }
+  .slip-drawer::before { margin: 8px auto 0; }
+  .xray-modal, .slip-drawer { transition: transform 0.22s ease; animation: folha 0.24s ease; }
+  .slip-drawer { max-height: calc(100dvh - var(--sat) - 12px); }
+
+  /* "Mais" abre junto ao polegar e só com o que não está na barra */
+  .sidebar { inset: auto 0 0 0; width: 100%; height: auto; max-height: calc(100dvh - var(--sat) - 12px); overflow-y: auto; overscroll-behavior: contain; padding: 8px 16px calc(12px + var(--sab)); background: var(--surface); border-top: 1px solid var(--line-strong); border-radius: 18px 18px 0 0; transform: translateY(105%); visibility: hidden; transition: transform 0.24s ease, visibility 0s 0.24s; }
+  .sidebar.open { transform: translateY(0); visibility: visible; transition: transform 0.24s ease; }
+  .sidebar .brand-header { padding: 0 0 6px; margin: 0; }
+  .sidebar .mobile-close { width: 44px; height: 44px; }
+  .sidebar .nav-item:not(.is-more) { display: none; }
+  .sidebar .nav-item.is-more, .sidebar .nav-item:not(.is-more) + .nav-item.is-more { margin-top: 0; min-height: 52px; font-size: 17px; }
+  .sidebar .nav-item:not(.active) { color: var(--text); }
+  .sidebar-quick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .sidebar .sidebar-footer { margin-top: 12px; padding-top: 14px; }
+  .sidebar .secondary-btn { min-height: 46px; font-size: 15px; justify-content: center; }
+  .sidebar-backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+  /* Alvos de toque de pelo menos 44 px */
+  .seg-tab, .drawer-tab, .toggle-btn, .link-btn, .notice-close, .icon-ghost-btn, .secondary-btn, .primary-btn, .ghost-btn, .btn-sm { min-height: 44px; }
+  .app-shell details > summary { padding-block: 13px; }
+  .app-shell footer a[href] { display: inline-flex; align-items: center; min-height: 44px; }
+  .inline-search input { min-height: 42px; }
+  /* Abaixo de 16 px o Safari amplia a página ao tocar num campo */
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea { font-size: 16px; }
+  :where(small) { font-size: max(12px, 0.83em); }
+  .filter-bar, .more-filters, .more-filters-body { min-width: 0; max-width: 100%; }
+  .more-filters-body > * { max-width: 100%; }
+  .notice-close, .icon-ghost-btn { min-width: 44px; }
+  .view-mode-switcher { min-width: 0; max-width: 100%; overflow-x: auto; flex-wrap: nowrap; }
+  .segmented-tabs, .drawer-tabs, .table-wrap { -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+
+  .pull-refresh { position: fixed; top: calc(var(--sat) + 8px); left: 50%; transform: translateX(-50%); z-index: 44; display: inline-flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 14px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+}
+
+@media (max-width: 600px) {
+  /* Altura fixa: a folha não salta ao trocar de separador, e estes ficam sempre à vista */
+  .xray-modal:not(.ios-install-modal) { height: calc(100dvh - var(--sat) - 12px); max-height: none; padding-top: 8px; }
+  .xray-modal > .segmented-tabs { position: sticky; top: -8px; z-index: 3; background: var(--surface); }
+}
+
+@keyframes folha { from { transform: translateY(40%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .xray-modal, .slip-drawer { animation: none; }
+  .sidebar, .sidebar.open { transition: none; }
+}
+
+/* Telemóvel deitado: o menu lateral fica fora da ilha e rola por inteiro */
+@media (min-width: 821px) and (max-height: 500px) {
+  .sidebar { width: calc(222px + env(safe-area-inset-left, 0px)); padding: 12px 10px 12px calc(10px + env(safe-area-inset-left, 0px)); overflow-y: auto; overscroll-behavior: contain; }
+  .sidebar .sidebar-nav { flex: none; overflow: visible; }
+  .sidebar .nav-item { flex: none; }
+  .main-area { margin-left: calc(222px + env(safe-area-inset-left, 0px)); padding-right: env(safe-area-inset-right, 0px); }
+}
