@@ -1,3 +1,4 @@
+import { isAdmin } from "../lib/role";
 import { quarterKelly as quarterKellyStake } from "../lib/kelly";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Calculator } from "lucide-react";
@@ -17,7 +18,12 @@ type Props = {
   compact?: boolean;
 };
 
-export default function LiveValueCalculator({
+/** Ferramenta do admin. */
+export default function LiveValueCalculator(props: Props) {
+  return isAdmin() ? <ValueCalculator {...props} /> : null;
+}
+
+function ValueCalculator({
   match,
   study,
   reliabilityScore,

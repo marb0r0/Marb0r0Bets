@@ -57,6 +57,7 @@ A aplicação protege a área de trabalho e as APIs de histórico com uma sessã
 2. Em **Vercel → Project → Settings → Environment Variables**, define:
    - `DATABASE_URL` — connection string do Neon.
    - `APP_ACCESS_PASSWORD_HASH` *(recomendado)* — hash `scrypt:<salt>:<hash>` da palavra-passe de acesso (ou, em alternativa legacy, `APP_ACCESS_PASSWORD` com pelo menos 16 caracteres).
+   - `APP_USER_PASSWORD` — palavra-passe dos utilizadores normais (8 caracteres ou mais, diferente da do admin). Sem ela só o admin entra. Também aceita `APP_USER_PASSWORD_HASH`.
    - `APP_SESSION_SECRET` — segredo aleatório com pelo menos 32 bytes, diferente da palavra-passe.
    - `APP_SESSION_VERSION` — opcional (por omissão `1`); alterar este valor invalida imediatamente todas as sessões ativas.
    - `GEMINI_API_KEY` — chave opcional da API Gemini para o Copiloto IA (sempre no servidor).

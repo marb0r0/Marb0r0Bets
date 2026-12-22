@@ -1,3 +1,4 @@
+import { isAdmin } from "../lib/role";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -57,6 +58,7 @@ type PaletteActionItem =
       run: () => void;
     };
 
+const ADMIN_PAGE: Page = "Modelos e auditoria";
 const PAGE_ENTRIES: Array<{ title: Page; subtitle: string; icon: typeof LayoutDashboard }> = [
   { title: "Visão geral", subtitle: "Mais prováveis, jogos em direto e próximos jogos", icon: LayoutDashboard },
   { title: "Jogos e mercados", subtitle: "Todos os jogos do dia", icon: Crosshair },
@@ -168,7 +170,7 @@ export default function CommandPalette({
     }
 
     const matchedPages = PAGE_ENTRIES.filter(
-      (p) => !q || `${PAGE_LABELS[p.title]} ${p.title} ${p.subtitle}`.toLowerCase().includes(q)
+      (p) => (p.title !== ADMIN_PAGE || isAdmin()) && (!q || `${PAGE_LABELS[p.title]} ${p.title} ${p.subtitle}`.toLowerCase().includes(q))
     );
     for (const p of matchedPages) {
       out.push({

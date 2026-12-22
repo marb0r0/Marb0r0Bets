@@ -1,3 +1,4 @@
+import { isAdmin } from "../lib/role";
 import { useEffect, useMemo, useState } from "react";
 import { Eye, EyeOff, PiggyBank, ShieldAlert, Wallet, TrendingDown } from "lucide-react";
 import {
@@ -292,9 +293,9 @@ export default function BankrollPanel() {
         )}
       </div>
 
-      <TelegramAlertsCard />
+      {isAdmin() && <TelegramAlertsCard />}
 
-      <aside className="notice-box" role="note" aria-label="Jogo responsável">
+      {isAdmin() && <aside className="notice-box" role="note" aria-label="Jogo responsável">
         <ShieldAlert size={16} />
         <span>
           Joga apenas por entretenimento: define um limite que possas perder e não persigas
@@ -310,7 +311,7 @@ export default function BankrollPanel() {
           ))}
           .
         </span>
-      </aside>
+      </aside>}
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { isAdmin } from "../lib/role";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowRight, Calculator, Check, Copy, ShieldCheck, Ticket, Trash2, Wallet, X } from "lucide-react";
 import {
@@ -663,7 +664,7 @@ export function BetSlipPanel({
             </div>
           )}
 
-          <details className="coupon-why">
+          {isAdmin() && <details className="coupon-why">
             <summary>Pedir opinião à IA</summary>
           <AICopilotCard
             task="betslip_audit"
@@ -691,7 +692,7 @@ export function BetSlipPanel({
               })
             }
           />
-          </details>
+          </details>}
         </div>
       )}
 
@@ -817,7 +818,7 @@ export function BetSlipDrawer({
                   </span>
                 </div>
               )}
-              <details className="coupon-why">
+              {isAdmin() && <details className="coupon-why">
             <summary>Pedir opinião à IA</summary>
           <AICopilotCard
                 compact
@@ -846,7 +847,7 @@ export function BetSlipDrawer({
                   })
                 }
               />
-          </details>
+          </details>}
             </div>
           )}
         </div>

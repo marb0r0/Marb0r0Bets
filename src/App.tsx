@@ -80,6 +80,7 @@ import { DayPicker } from "./components/DayPicker";
 import { PullToRefresh } from "./components/PullToRefresh";
 import { HighlightsBar } from "./components/HighlightsBar";
 import { clampOffset, dayText, MAX_DAY_OFFSET } from "./lib/calendar-month";
+import { applyRole, isAdmin } from "./lib/role";
 import AccessGate from "./components/AccessGate";
 import AppErrorBoundary, { PanelSkeleton } from "./components/AppErrorBoundary";
 import type { HubTab } from "./components/IntelligenceHub";
@@ -134,7 +135,8 @@ const NAV_ITEMS: Array<{ page: Page; icon: typeof LayoutDashboard; more?: boolea
 ];
 
 export default function App() {
-  const [page, setPage] = useState<Page>("Visão geral");
+  const [chosenPage, setPage] = useState<Page>("Visão geral");
+  const page: Page = chosenPage === "Modelos e auditoria" && !isAdmin() ? "Visão geral" : chosenPage;
   const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
   const [authState, setAuthState] = useState<"checking" | "locked" | "unconfigured" | "authenticated">("checking");
   const authStateRef = useRef(authState);
@@ -330,6 +332,7 @@ export default function App() {
       const data = await response.json().catch(() => ({}));
       if (!active) return;
       setAuthEnabled(data.authEnabled !== false);
+      if (response.ok && data.authenticated && applyRole(data.role === "user" ? "user" : "admin", window.localStorage)) return window.location.reload();
       setAuthState(response.ok && data.authenticated ? "authenticated" : response.status === 503 ? "unconfigured" : "locked");
     }).catch(() => { if (active) setAuthState("unconfigured"); });
     return () => { active = false; };
@@ -1593,7 +1596,7 @@ export default function App() {
   }, [page]);
 
   if (authState !== "authenticated") {
-    return <AccessGate status={authState} onAuthenticated={() => setAuthState("authenticated")} />;
+    return <AccessGate status={authState} onAuthenticated={(role) => { if (applyRole(role, window.localStorage)) window.location.reload(); else setAuthState("authenticated"); }} />;
   }
 
   return (
@@ -1620,7 +1623,7 @@ export default function App() {
         </div>
 
         <nav className="sidebar-nav" aria-label="Navegação principal">
-          {NAV_ITEMS.map(({ page: target, icon: Icon, more }) => (
+          {NAV_ITEMS.filter((item) => item.page !== "Modelos e auditoria" || isAdmin()).map(({ page: target, icon: Icon, more }) => (
             <button
               type="button"
               key={target}
@@ -1677,7 +1680,7 @@ export default function App() {
           </div>
           <small className="sidebar-feed-meta">
             {!loading && board?.feedStatus !== "available" && <span>{feedLabel}. </span>}
-            <span role="status" aria-live="polite" className={`sidebar-sync-text is-${syncStatus}`}>
+            {isAdmin() && <span role="status" aria-live="polite" className={`sidebar-sync-text is-${syncStatus}`}>
               {syncStatus === "synced"
                 ? "Dados guardados"
                 : syncStatus === "syncing"
@@ -1685,7 +1688,7 @@ export default function App() {
                   : syncFailure?.reason === "db_quota_exceeded"
                     ? "Guardado só neste dispositivo"
                     : "Não foi possível guardar"}
-            </span>
+            </span>}
           </small>
         </div>
       </aside>
@@ -1893,7 +1896,7 @@ export default function App() {
             </div>
           )}
 
-          {syncFailure?.reason === "db_quota_exceeded" && quotaNoticeOpen && (
+          {isAdmin() && syncFailure?.reason === "db_quota_exceeded" && quotaNoticeOpen && (
             <div className="notice-box is-slim" role="alert">
               <span>
                 A quota gratuita da base de dados esgotou. Até renovar no Neon, as tuas apostas ficam guardadas só neste

@@ -265,3 +265,9 @@ input, select, textarea { border-color: var(--line-strong); }
 .proof .shot-table .table-scroll + .table-scroll { margin-top: 16px; }
 .proof .table-scroll table.lesson-table { min-width: 0; width: 100%; }
 @media (max-width: 640px) { .proof .lesson-table th, .proof .lesson-table td { padding-left: 4px; padding-right: 4px; font-size: 13px; } .proof .lesson-table td:first-child { min-width: 0; } }
+
+.access-card .access-roles { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 100%; margin: 6px 0 14px; padding: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.access-card .access-roles button { min-height: 44px; border: 0; border-radius: 9px; background: transparent; color: var(--text-muted); font: inherit; font-weight: 600; cursor: pointer; }
+.access-card .access-roles button[aria-selected="true"] { background: var(--accent); color: var(--surface); }
+.access-help { margin-top: 18px; color: var(--text-muted); font-size: 12px; }
+.access-help a { color: inherit; }

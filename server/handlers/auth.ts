@@ -3,11 +3,13 @@ import {
   clearSessionCookie,
   createSessionToken,
   getSessionCookieName,
-  hasValidSession,
   isAuthConfigured,
+  isUserLoginConfigured,
   passwordMatches,
   requireSameOrigin,
   sessionCookieOptions,
+  sessionRole,
+  type SessionRole,
 } from "../auth.ts";
 import { ensureLoginAttemptsTable, getSql } from "../db.ts";
 import {
@@ -122,7 +124,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (!isAuthConfigured() || !process.env.DATABASE_URL) {
       return res.status(503).json({ authenticated: false, error: "auth_not_configured" });
     }
-    return res.status(200).json({ authenticated: hasValidSession(req) });
+    const role = sessionRole(req);
+    return res.status(200).json({ authenticated: Boolean(role), role });
   }
 
   if (action === "login") {
@@ -136,6 +139,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (!body) {
       return res.status(400).json({ error: "invalid_payload" });
     }
+    const role: SessionRole = body.role === "user" ? "user" : "admin";
+    if (role === "user" && !isUserLoginConfigured()) return res.status(503).json({ error: "user_login_not_configured" });
 
     try {
       const rate = await consumeLoginAttempt(req);
@@ -144,11 +149,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return res.status(429).json({ error: "too_many_login_attempts", retryAfter: rate.retryAfter });
       }
       const password = typeof body.password === "string" ? body.password : "";
-      if (!passwordMatches(password)) {
+      if (!passwordMatches(password, role)) {
         return res.status(401).json({ error: "invalid_credentials" });
       }
-      res.setHeader("Set-Cookie", `${getSessionCookieName()}=${createSessionToken()}; ${sessionCookieOptions()}`);
-      return res.status(200).json({ authenticated: true });
+      res.setHeader("Set-Cookie", `${getSessionCookieName()}=${createSessionToken(role)}; ${sessionCookieOptions()}`);
+      return res.status(200).json({ authenticated: true, role });
     } catch (error) {
       console.error("login rate limit error", error);
       return res.status(503).json({ error: "login_temporarily_unavailable" });

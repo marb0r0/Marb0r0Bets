@@ -1,3 +1,4 @@
+import { isAdmin } from "../lib/role";
 import { AgentVotes } from "./AgentVotes";
 import { fetchTeamProfiles } from "../lib/dados-client";
 import { lineupSurprise, type TeamProfile } from "../lib/team-profile";
@@ -608,12 +609,12 @@ export default function MatchCenter({
         </>
       )}
 
-      <div className="notice-box">
+      {isAdmin() && <div className="notice-box">
         <Database size={16} />
         <span>
           A ESPN é usada como fonte de calendário, resultados, 11 iniciais, acontecimentos e estatísticas publicadas. Odds podem não estar disponíveis em todas as competições.
         </span>
-      </div>
+      </div>}
     </section>
   );
 }

@@ -16,7 +16,7 @@ export default async function oddsHandler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
-  if (!requireSession(req, res)) return;
+  if (!requireSession(req, res, "user")) return;
   const league = readQueryString(req, "liga");
   const sport = Object.hasOwn(ODDS_LEAGUES, league) ? ODDS_LEAGUES[league] : null;
   if (!sport) return res.status(400).json({ error: "invalid_league" });

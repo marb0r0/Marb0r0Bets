@@ -1,3 +1,4 @@
+import { isAdmin } from "../lib/role";
 import { useEffect, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
@@ -34,7 +35,12 @@ const VERDICT_LABEL: Record<AiAnalysisResult["verdict"], string> = {
   abster: "Abster",
 };
 
-export default function AICopilotCard({
+/** A IA gasta a quota da conta: só o admin a vê, e o servidor recusa os outros. */
+export default function AICopilotCard(props: Props) {
+  return isAdmin() ? <CopilotCard {...props} /> : null;
+}
+
+function CopilotCard({
   task,
   cacheKey,
   title,

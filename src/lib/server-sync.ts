@@ -1,3 +1,4 @@
+import { isAdmin } from "./role.ts";
 import { BETCLIC_ODDS_KEY, loadAllBetclicOdds, mergeBetclicOdds } from "./betclic-odds.ts";
 import { BET_LEDGER_KEY, loadBetLedger, saveBetLedger } from "./bet-ledger.ts";
 import { TIP_JOURNAL_KEY, loadTipJournal, saveTipJournal } from "./tip-journal.ts";
@@ -322,6 +323,13 @@ export async function hydrateFromServer(
     localMultiSportForecasts = [];
   }
 
+  // O estado guardado no servidor é o do admin.
+  if (!isAdmin()) {
+    return {
+      forecastRecords: localForecasts, liveForecastRecords: localLiveForecasts, multiSportForecastRecords: localMultiSportForecasts,
+      agentAuditRecords: localAgentAudits, agentLearningState: localLearningState, synced: true,
+    };
+  }
   try {
     const headers: Record<string, string> = {};
     if (lastStateEtag) headers["If-None-Match"] = lastStateEtag;
@@ -652,6 +660,7 @@ export async function hydrateFromServer(
 let pushChain: Promise<unknown> = Promise.resolve();
 
 export async function pushStateToServer(storage: Storage): Promise<boolean> {
+  if (!isAdmin()) return true;
   const run = pushChain.then(() => pushStateToServerNow(storage));
   pushChain = run.then(
     () => undefined,
@@ -834,6 +843,7 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
 }
 
 export async function trackBoardClosingLines(matches: MatchView[]): Promise<void> {
+  if (!isAdmin()) return;
   const now = Date.now();
   const candidates = matches
     .filter((m) =>
@@ -867,6 +877,7 @@ let closingLinesSince: string | null = null;
 let inFlightClosingLinesFetch: Promise<Record<string, ClosingLineItem>> | null = null;
 
 export async function fetchClosingLinesMap(): Promise<Record<string, ClosingLineItem>> {
+  if (!isAdmin()) return {};
   if (inFlightClosingLinesFetch) return inFlightClosingLinesFetch;
   inFlightClosingLinesFetch = (async () => {
     try {

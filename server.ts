@@ -9,7 +9,7 @@ import cs2Handler from "./server/handlers/cs2.ts";
 import multiSportHandler from "./server/handlers/multi-sport.ts";
 import multiSportLiveHandler from "./server/handlers/multi-sport-live.ts";
 import { AiServiceError, runAiAnalysis } from "./server/ai.ts";
-import { clearSessionCookie, createSessionToken, getSessionCookieName, hasValidSession, isAuthConfigured, passwordMatches, requireSameOrigin, requireSession, sessionCookieOptions } from "./server/auth.ts";
+import { clearSessionCookie, createSessionToken, getSessionCookieName, isAuthConfigured, isUserLoginConfigured, passwordMatches, requireSameOrigin, requireSession, sessionCookieOptions, sessionRole } from "./server/auth.ts";
 import { applyBankrollPlacement, BankrollPlacementError, preserveCommittedBankroll } from "./server/bankroll-placement.ts";
 import { applyBankrollSettlement, BankrollSettlementError } from "./server/bankroll-settlement.ts";
 import { fetchEspnJsonWithServerCache, isServerEspnRateLimited, isValidDateYyyymmdd, isValidSlug, registerEspnProxyRoutes } from "./server/espn-proxy.ts";
@@ -641,7 +641,8 @@ async function startServer() {
     if (!isAuthConfigured()) {
       return res.status(200).json({ authenticated: true, authEnabled: false });
     }
-    return res.status(200).json({ authenticated: hasValidSession(_req), authEnabled: true });
+    const role = sessionRole(_req);
+    return res.status(200).json({ authenticated: Boolean(role), role, authEnabled: true });
   });
 
   app.post("/api/auth/login", (req: Request, res: Response) => {
@@ -655,9 +656,11 @@ async function startServer() {
       res.setHeader("Retry-After", String(rate.retryAfter));
       return res.status(429).json({ error: "too_many_login_attempts", retryAfter: rate.retryAfter });
     }
-    if (!passwordMatches(req.body?.password)) return res.status(401).json({ error: "invalid_credentials" });
-    res.setHeader("Set-Cookie", getSessionCookieName() + "=" + createSessionToken() + "; " + sessionCookieOptions());
-    return res.status(200).json({ authenticated: true });
+    const role = req.body?.role === "user" ? "user" : "admin";
+    if (role === "user" && !isUserLoginConfigured()) return res.status(503).json({ error: "user_login_not_configured" });
+    if (!passwordMatches(req.body?.password, role)) return res.status(401).json({ error: "invalid_credentials" });
+    res.setHeader("Set-Cookie", getSessionCookieName() + "=" + createSessionToken(role) + "; " + sessionCookieOptions());
+    return res.status(200).json({ authenticated: true, role });
   });
 
   app.post("/api/auth/logout", (req: Request, res: Response) => {
