@@ -44,6 +44,8 @@ export const ELO_START: Record<string, EloParams> = {
   wta: { k: 250, home: 0, carry: 1, rest: 0 },
 };
 export const isTennis = (league: string) => league === "atp" || league === "wta";
+/** Um torneio misto traz as duas provas em ambos os circuitos: cada um fica só com a sua. */
+export const isOwnSingles = (league: string, slug: string | undefined) => slug === (league === "wta" ? "womens-singles" : "mens-singles");
 export const eloKey = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 const expected = (gap: number) => 1 / (1 + 10 ** (-gap / 400));

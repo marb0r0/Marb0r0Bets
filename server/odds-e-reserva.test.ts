@@ -109,9 +109,11 @@ const tennis = { events: [{ id: "13-2026", date: "2026-10-31T04:00Z", name: "Rol
 ] }] };
 
 test("um torneio de ténis dá um jogo por encontro de singulares do dia", () => {
-  const flat = flattenTennis(tennis.events as never, "20261103");
+  const flat = flattenTennis(tennis.events as never, "20261103", "atp");
   assert.deepEqual(flat.map((e) => e.id), ["1"]);
+  assert.deepEqual(flattenTennis(tennis.events as never, "20261103", "wta"), []);
   assert.equal(flat[0].competitions?.[0].competitors?.[0].score, "2");
+  assert.deepEqual(readSportRows("wta", tennis), []);
   assert.deepEqual(readSportRows("atp", tennis), [["1", Date.parse("2026-11-03T10:05Z"), "Adrian Mannarino", "Nuno Borges", 0, 1, "", "Rolex Paris Masters"]]);
 });
 

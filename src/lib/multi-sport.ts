@@ -1,3 +1,4 @@
+import { isOwnSingles } from "./elo.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
 import { fetchCachedEspnJson, resetSharedEspnCacheForTests } from "./espn-cache.ts";
 import { type OtherSport, type MultiSportLeader, type MultiSportEvent, type MultiSportBoard, type MultiSportStandingEntry, type MultiSportStandingsGroup, type MultiSportStandings, type MultiSportEventSummary } from "./multi-sport-types.ts";
@@ -192,11 +193,11 @@ function nameOf(c: RawCompetitor | undefined, fallback: string) {
 const isUnknownPlayer = (c: RawCompetitor) => /^(tbd|bye|qualifier|lucky loser)?$/i.test((c.athlete?.displayName ?? c.displayName ?? "").trim());
 
 /** Passa os torneios de ténis para um evento por jogo de singulares do dia pedido. */
-export function flattenTennis(events: RawEvent[], yyyymmdd: string): RawEvent[] {
+export function flattenTennis(events: RawEvent[], yyyymmdd: string, league: string): RawEvent[] {
   return events.flatMap((event) => {
     if (!event.groupings) return [event];
     return event.groupings
-      .filter((g) => /singles/.test(g.grouping?.slug ?? ""))
+      .filter((g) => isOwnSingles(league, g.grouping?.slug))
       .flatMap((g) => g.competitions ?? [])
       .filter((c) => (c.date ?? "").slice(0, 10).replace(/-/g, "") === yyyymmdd && c.competitors?.length === 2 && !c.competitors.some(isUnknownPlayer))
       .map((c): RawEvent => ({
@@ -458,7 +459,7 @@ async function fetchCompetition(
       },
     });
     return {
-      events: (config.sport === "tennis" ? flattenTennis(payload.events ?? [], yyyymmdd) : payload.events ?? [])
+      events: (config.sport === "tennis" ? flattenTennis(payload.events ?? [], yyyymmdd, config.slug) : payload.events ?? [])
         .map((event) => mapEvent(event, config))
         .filter((event): event is MultiSportEvent => Boolean(event)),
       ok: true,

@@ -1,5 +1,5 @@
 /** Resultados das outras modalidades e o Elo de cada equipa ou tenista. Corre dentro de recolher.ts. */
-import { buildEloLeague, isTennis, tennisSurface, type EloFile, type EloGame } from "../src/lib/elo.ts";
+import { buildEloLeague, isOwnSingles, isTennis, tennisSurface, type EloFile, type EloGame } from "../src/lib/elo.ts";
 
 const DAY = 86_400_000;
 const REQUESTS_PER_RUN = 90, MONTHS_BACK = 38;
@@ -25,7 +25,7 @@ export function readSportRows(league: string, payload: unknown): SportRow[] {
   const unplayed = /postpon|cancel|abandon|suspend|walkover|forfeit/i;
   const pair = (c: Competition) => [c.competitors?.find((x) => x.homeAway === "home"), c.competitors?.find((x) => x.homeAway === "away")] as const;
   if (isTennis(league)) {
-    return events.flatMap((event) => (event.groupings ?? []).filter((g) => /singles/.test(g.grouping?.slug ?? "")).flatMap((g) => g.competitions ?? []).flatMap((c): SportRow[] => {
+    return events.flatMap((event) => (event.groupings ?? []).filter((g) => isOwnSingles(league, g.grouping?.slug)).flatMap((g) => g.competitions ?? []).flatMap((c): SportRow[] => {
       const [h, a] = pair(c), at = Date.parse(c.date ?? "");
       const hn = h?.athlete?.displayName, an = a?.athlete?.displayName;
       // Vence quem a ESPN marca; numa desistência os sets podem enganar.
@@ -55,8 +55,12 @@ type Tools = {
 export async function collectSports({ read, write, now, wait, log }: Tools): Promise<void> {
   const nowMs = now.getTime(), oldest = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - MONTHS_BACK, 1);
   const progress = read<Progress>("modalidades/estado.json", {});
+  // As primeiras recolhas misturaram os dois circuitos de ténis: lê-os de novo.
+  const fresh = progress.versao !== "2";
+  if (fresh) for (const key of Object.keys(progress)) if (/^(atp|wta):/.test(key)) delete progress[key];
+  progress.versao = "2";
   const elo = read<EloFile>("elo.json", { em: "", ligas: {} });
-  const rows = new Map(Object.keys(SPORTS).map((l) => [l, new Map(read<SportRow[]>(`modalidades/${l}.json`, []).map((r) => [r[0], r]))]));
+  const rows = new Map(Object.keys(SPORTS).map((l) => [l, new Map((fresh && isTennis(l) ? [] : read<SportRow[]>(`modalidades/${l}.json`, [])).map((r) => [r[0], r]))]));
   const changed = new Set<string>();
   let requests = 0, failures = 0;
   // Mês a mês, do mais recente para o mais antigo: a ESPN recusa intervalos de datas, mas aceita um mês inteiro.
@@ -106,7 +110,7 @@ export async function collectSports({ read, write, now, wait, log }: Tools): Pro
   if (changed.size) {
     elo.em = now.toISOString();
     write("elo.json", elo);
-    write("modalidades/estado.json", Object.fromEntries(Object.entries(progress).filter(([k]) => Date.parse(`${k.split(":")[1]}-01`) >= oldest)));
+    write("modalidades/estado.json", Object.fromEntries(Object.entries(progress).filter(([k]) => k === "versao" || Date.parse(`${k.split(":")[1]}-01`) >= oldest)));
   }
   log(`modalidades: ${requests} pedidos, ${failures} falhas`);
 }
