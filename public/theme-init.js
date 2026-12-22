@@ -1,1 +1,1 @@
-try{if(localStorage.getItem("marb0ro-theme")==="light")document.documentElement.dataset.theme="light";}catch(e){}
+try{var t=localStorage.getItem("marb0ro-tema");document.documentElement.dataset.theme=t||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");}catch(e){document.documentElement.dataset.theme="light";}

@@ -292,14 +292,14 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
                 <div className="chart-area-wrap-sm">
                   <ResponsiveContainer width="100%" height={200} minWidth={0} debounce={80}>
                     <BarChart data={chartData} margin={SIM_CHART_MARGIN}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
-                      <XAxis dataKey="score" height={30} stroke="#96a899" fontSize={12} />
-                      <YAxis width={42} stroke="#96a899" fontSize={12} unit="%" />
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
+                      <XAxis dataKey="score" height={30} stroke="var(--text-muted)" fontSize={12} />
+                      <YAxis width={42} stroke="var(--text-muted)" fontSize={12} unit="%" />
                       <Tooltip
                         contentStyle={SIM_TOOLTIP_STYLE}
                         formatter={formatSimTooltip}
                       />
-                      <Bar dataKey="pct" fill="#9cd673" radius={SIM_BAR_RADIUS} />
+                      <Bar dataKey="pct" fill="var(--accent)" radius={SIM_BAR_RADIUS} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>

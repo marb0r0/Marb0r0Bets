@@ -1,6 +1,6 @@
 /** Prognósticos que o bot envia: usam a mesma previsão que a app mostra. */
 import { computeMarketConsensus, type LiveForecast, type MatchView } from "./football.ts";
-import { buildHighAccuracyCorePicks } from "./high-accuracy.ts";
+import { safestLine } from "./safest-line.ts";
 import {
   getCalibratedProbabilityBias, getLearningScoreAdjustment, type TelegramLearningState, type TelegramPreLiveReading,
 } from "./telegram-alerts.ts";
@@ -14,17 +14,7 @@ export function buildPreLiveReading(match: MatchView, now = Date.now()): Telegra
   const side = consensus.topOutcome === "1" ? "home" : consensus.topOutcome === "X" ? "draw" : "away";
   const pickLabel = side === "draw" ? "Empate (X)" : `${match[side]} (${consensus.topOutcome})`;
 
-  // A linha mais segura tem de ir no mesmo sentido do prognóstico: nada a favor do adversário.
-  const against = side === "home" ? /^(2|X2|12|Fora .*)$/ : side === "away" ? /^(1|1X|12|Casa .*)$/ : /^(1|2|12|Casa .*|Fora .*)$/;
-  const safest = buildHighAccuracyCorePicks([match], { now, minProbability: 0.74, maxPerMatch: 99 }).picks
-    .find((pick) => pick.market !== consensus.topOutcome && !against.test(pick.market));
-  const doubleChance =
-    side === "home" ? { label: `${match.home} ou Empate (1X)`, probability: consensus.home + consensus.draw }
-    : side === "away" ? { label: `${match.away} ou Empate (X2)`, probability: consensus.away + consensus.draw }
-    : null;
-  const line = safest
-    ? { label: safest.selection.replace(/^Over (.+)$/, "Mais de $1 golos").replace(/^Under (.+)$/, "Menos de $1 golos").replace(/ \+1 \(incl\. empate\)$/, " não perde por 2 ou mais"), probability: safest.probability }
-    : doubleChance;
+  const line = safestLine({ ...match, consensus }, now);
 
   return {
     matchId: match.id,
@@ -32,7 +22,7 @@ export function buildPreLiveReading(match: MatchView, now = Date.now()): Telegra
     match: `${match.home} vs ${match.away}`,
     kickoff: match.kickoff,
     pickLabel,
-    safeLine: line ? `${line.label}: ${whole(line.probability)} (justa ${(1 / line.probability).toFixed(2)})` : null,
+    safeLine: line ? `${line.label}: ${whole(line.probability)} (justa ${line.fairOdds.toFixed(2)})` : null,
     odd: match.odds[side],
     fairProbPct: consensus.topProbability * 100,
     modelProbPct: match.modelRaw[side] * 100,

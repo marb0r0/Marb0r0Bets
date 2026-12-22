@@ -34,11 +34,11 @@ import type {
 } from "../lib/slot-agents";
 
 const VOLATILITY_COLOR: Record<SlotVolatility, string> = {
-  Baixa: "#74df9b",
-  Média: "#78c7e0",
-  "Média-Alta": "#b8e994",
-  Alta: "#eab967",
-  Extrema: "#f08e8e",
+  Baixa: "var(--positive)",
+  Média: "var(--info)",
+  "Média-Alta": "var(--accent)",
+  Alta: "var(--warning)",
+  Extrema: "var(--danger)",
 };
 
 type RngSpinOutcome = {
@@ -364,7 +364,7 @@ export function SlotsVarianceMapAndSimulator({
                     x2={mapWidth - padR}
                     y1={y}
                     y2={y}
-                    stroke="rgba(146,188,154,0.12)"
+                    stroke="var(--line)"
                     strokeDasharray="3 4"
                   />
                   <text
@@ -372,7 +372,7 @@ export function SlotsVarianceMapAndSimulator({
                     y={y + 4}
                     textAnchor="end"
                     fontSize="10"
-                    fill="#9eb2a1"
+                    fill="var(--text-muted)"
                     className="mono-num"
                   >
                     {rtpTick}%
@@ -393,7 +393,7 @@ export function SlotsVarianceMapAndSimulator({
                     x2={x}
                     y1={padT}
                     y2={mapHeight - padB}
-                    stroke="rgba(146,188,154,0.10)"
+                    stroke="var(--line)"
                     strokeDasharray="3 4"
                   />
                   <text
@@ -401,7 +401,7 @@ export function SlotsVarianceMapAndSimulator({
                     y={mapHeight - padB + 16}
                     textAnchor="middle"
                     fontSize="10"
-                    fill="#9eb2a1"
+                    fill="var(--text-muted)"
                     className="mono-num"
                   >
                     {pTick}%
@@ -415,7 +415,7 @@ export function SlotsVarianceMapAndSimulator({
               y={mapHeight - 6}
               textAnchor="middle"
               fontSize="11"
-              fill="#738776"
+              fill="var(--text-subtle)"
             >
               Probabilidade de bónus por spin (escala logarítmica)
             </text>
@@ -438,7 +438,7 @@ export function SlotsVarianceMapAndSimulator({
                       cy={pt.y}
                       r={11}
                       fill="none"
-                      stroke="#eff5ee"
+                      stroke="var(--text)"
                       strokeWidth="1.5"
                       strokeOpacity="0.85"
                     />
@@ -449,7 +449,7 @@ export function SlotsVarianceMapAndSimulator({
                     r={isSelected || isHovered ? 6.5 : 4.8}
                     fill={color}
                     fillOpacity={isSelected || isHovered ? 1 : 0.82}
-                    stroke="#060a08"
+                    stroke="var(--bg)"
                     strokeWidth="1"
                   />
                 </g>

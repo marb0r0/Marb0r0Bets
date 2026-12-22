@@ -12,9 +12,7 @@ import {
   Menu,
   Moon,
   RefreshCw,
-  Rocket,
   Search,
-  Sparkles,
   Sun,
   Target,
   Ticket,
@@ -76,6 +74,7 @@ import type { HubTab } from "./components/IntelligenceHub";
 import { NotificationToggle, OfflineIndicator, PWAInstallButton } from "./components/PWAStatus";
 
 const OverviewPage = lazy(() => import("./components/OverviewPage"));
+const TodayPage = lazy(() => import("./components/TodayPage"));
 const MatchCenter = lazy(() => import("./components/MatchCenter"));
 const BetSlipPanel = lazy(() =>
   import("./components/BetSlipPanel").then((module) => ({ default: module.BetSlipPanel }))
@@ -110,40 +109,16 @@ import {
 } from "./lib/server-sync";
 import { FORECAST_KEY, SLIP_KEY, STAKE_KEY, readForecasts, readSlip, readStake } from "./lib/app-storage";
 import type { ForecastRecord, Page, SlipPick } from "./types";
+import { PAGE_LABELS } from "./types";
 
-const NAV_GROUPS: Array<{
-  group: string;
-  items: Array<{ label: Page; icon: typeof LayoutDashboard }>;
-}> = [
-  {
-    group: "Prognósticos",
-    items: [
-      { label: "Visão geral", icon: LayoutDashboard },
-      { label: "Jogos e mercados", icon: Crosshair },
-      { label: "Scanner e simulador", icon: Target },
-    ],
-  },
-  {
-    group: "Agentes e banca",
-    items: [
-      { label: "Equipas e ligas", icon: Trophy },
-      { label: "Modelos e auditoria", icon: BrainCircuit },
-      { label: "As minhas apostas", icon: Wallet },
-    ],
-  },
+const NAV_ITEMS: Array<{ page: Page; icon: typeof LayoutDashboard; more?: boolean }> = [
+  { page: "Visão geral", icon: CalendarDays },
+  { page: "Jogos e mercados", icon: Crosshair },
+  { page: "Scanner e simulador", icon: Target },
+  { page: "As minhas apostas", icon: Wallet },
+  { page: "Equipas e ligas", icon: Trophy, more: true },
+  { page: "Modelos e auditoria", icon: BrainCircuit, more: true },
 ];
-
-const PAGE_DESCRIPTIONS: Record<Page, string> = {
-  "Visão geral": "Resumo diário dos melhores sinais, cobertura e estado do mercado.",
-  "Jogos e mercados": "Agenda em direto e pré-jogo com odds comparadas e probabilidades.",
-  "Scanner e simulador": "Filtra seleções com valor esperado (+EV) e simula cenários.",
-  "Equipas e ligas": "Forma recente, força relativa e desempenho por competição.",
-  "Outras modalidades": "Cobertura de ténis, basquetebol, hóquei, andebol, futsal e CS2.",
-  "Slots Betclic": "Monitorização de RTP, volatilidade e janelas de bónus.",
-  "Modelos e auditoria": "Calibração, acerto histórico e supervisão dos agentes.",
-  "As minhas apostas": "Banca, evolução acumulada, CLV e registo de apostas reais.",
-  "1 a 1 milhão": "Progressão e gestão de risco do desafio.",
-};
 
 export default function App() {
   const [page, setPage] = useState<Page>("Visão geral");
@@ -160,25 +135,21 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [theme, setTheme] = useState<"dark" | "light">(() => {
-    if (typeof window === "undefined") return "dark";
+  // O script theme-init.js já aplicou a escolha guardada ou a preferência do sistema.
+  const [theme, setTheme] = useState<"dark" | "light">(() =>
+    typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? "dark" : "light"
+  );
+  const toggleTheme = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    setTheme(next);
     try {
-      return window.localStorage.getItem("marb0ro-theme") === "light" ? "light" : "dark";
+      window.localStorage.setItem("marb0ro-tema", next);
     } catch {
-      return "dark";
+      // sem armazenamento, a escolha dura até fechar a página
     }
-  });
-  useEffect(() => {
-    if (typeof document !== "undefined") {
-      if (theme === "light") document.documentElement.dataset.theme = "light";
-      else delete document.documentElement.dataset.theme;
-    }
-    try {
-      window.localStorage.setItem("marb0ro-theme", theme);
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [theme]);
+  };
+  const [quotaNoticeOpen, setQuotaNoticeOpen] = useState(true);
   const [dateOffset, setDateOffset] = useState(0);
   const [slip, setSlip] = useState<SlipPick[]>(() =>
     typeof window === "undefined" ? [] : readSlip()
@@ -1537,9 +1508,9 @@ export default function App() {
   const fullDateLabel = new Date(
     Date.now() + dateOffset * 86400000
   ).toLocaleDateString("pt-PT", {
-    day: "2-digit",
+    weekday: "short",
+    day: "numeric",
     month: "short",
-    year: "numeric",
   });
 
   const combinedSlipOdds = slip.reduce((acc, p) => acc * p.odds, 1);
@@ -1576,7 +1547,6 @@ export default function App() {
             <strong>
               MARB0R0<span>BETS</span>
             </strong>
-            <small>Inteligência Desportiva</small>
           </div>
           <button
             type="button"
@@ -1589,28 +1559,20 @@ export default function App() {
         </div>
 
         <nav className="sidebar-nav" aria-label="Navegação principal">
-          {NAV_GROUPS.map((group) => (
-            <div className="nav-group" key={group.group}>
-              <div className="nav-group-label">{group.group}</div>
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = page === item.label;
-                return (
-                  <button
-                    type="button"
-                    key={item.label}
-                    className={active ? "nav-item active" : "nav-item"}
-                    onClick={() => {
-                      setPage(item.label);
-                      setMobileNavOpen(false);
-                    }}
-                  >
-                    <Icon size={17} />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+          {NAV_ITEMS.map(({ page: target, icon: Icon, more }) => (
+            <button
+              type="button"
+              key={target}
+              className={`nav-item${page === target ? " active" : ""}${more ? " is-more" : ""}`}
+              aria-current={page === target ? "page" : undefined}
+              onClick={() => {
+                setPage(target);
+                setMobileNavOpen(false);
+              }}
+            >
+              <Icon size={18} />
+              <span>{PAGE_LABELS[target]}</span>
+            </button>
           ))}
         </nav>
 
@@ -1634,41 +1596,18 @@ export default function App() {
               </button>
             )}
           </div>
-          <div className="feed-card">
-            <div className="feed-card-row">
-              <span
-                className={
-                  board?.feedStatus === "available"
-                    ? "status-indicator is-online"
-                    : "status-indicator is-warn"
-                }
-              />
-              <strong>{feedLabel}</strong>
-            </div>
-            <small className="sidebar-feed-meta">
-              {loading
-                ? "A obter jogos…"
-                : board?.feedStatus === "unavailable"
-                  ? "Fonte indisponível"
-                  : matches.some((m) => m.phase === "in")
-                    ? "Ao vivo 10s · Board 60s"
-                    : "Atualização 60s"}
-              <span aria-hidden="true"> · </span>
-              <span
-                role="status"
-                aria-live="polite"
-                className={`sidebar-sync-text is-${syncStatus}`}
-              >
-                {syncStatus === "synced"
-                  ? "Guardado"
-                  : syncStatus === "syncing"
-                    ? "A sincronizar…"
-                    : syncFailure?.reason === "db_quota_exceeded"
-                      ? "Só neste browser"
-                      : "Erro de sync"}
-              </span>
-            </small>
-          </div>
+          <small className="sidebar-feed-meta">
+            {!loading && board?.feedStatus !== "available" && <span>{feedLabel}. </span>}
+            <span role="status" aria-live="polite" className={`sidebar-sync-text is-${syncStatus}`}>
+              {syncStatus === "synced"
+                ? "Dados guardados"
+                : syncStatus === "syncing"
+                  ? "A guardar…"
+                  : syncFailure?.reason === "db_quota_exceeded"
+                    ? "Guardado só neste dispositivo"
+                    : "Não foi possível guardar"}
+            </span>
+          </small>
         </div>
       </aside>
 
@@ -1693,9 +1632,7 @@ export default function App() {
               <Menu size={20} />
             </button>
             <div className="breadcrumb">
-              <span className="breadcrumb-brand">Marb0r0Bets</span>
-              <span className="breadcrumb-sep" aria-hidden="true">/</span>
-              <strong>{page}</strong>
+              <strong>Marb0r0Bets</strong>
             </div>
           </div>
 
@@ -1707,7 +1644,7 @@ export default function App() {
               aria-label="Abrir pesquisa rápida e Raio-X (Ctrl+K)"
             >
               <Search size={15} />
-              <span>{query ? `Filtro: ${query}` : "Procurar jogo ou módulo…"}</span>
+              <span>{query ? `Filtro: ${query}` : "Procurar equipa ou liga"}</span>
               <kbd>Ctrl K</kbd>
             </button>
 
@@ -1752,7 +1689,7 @@ export default function App() {
             <button
               type="button"
               className="icon-square-btn"
-              onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+              onClick={toggleTheme}
               title={theme === "dark" ? "Mudar para modo claro" : "Mudar para modo escuro"}
               aria-label={theme === "dark" ? "Mudar para modo claro" : "Mudar para modo escuro"}
             >
@@ -1829,8 +1766,7 @@ export default function App() {
 
           <div className="page-header">
             <div>
-              <h1>{page}</h1>
-              <p>{PAGE_DESCRIPTIONS[page]}</p>
+              <h1>{page === "Visão geral" ? selectedDateLabel : PAGE_LABELS[page]}</h1>
             </div>
 
             {(page === "Visão geral" ||
@@ -1851,7 +1787,7 @@ export default function App() {
                 <div className="date-display">
                   <CalendarDays size={15} />
                   <span>
-                    {selectedDateLabel} · {fullDateLabel}
+                    {fullDateLabel}
                   </span>
                 </div>
                 <button
@@ -1885,28 +1821,37 @@ export default function App() {
             </div>
           )}
 
-          {syncFailure?.reason === "db_quota_exceeded" && (
-            <div className="notice-box" role="alert">
-              <Database size={16} />
+          {syncFailure?.reason === "db_quota_exceeded" && quotaNoticeOpen && (
+            <div className="notice-box is-slim" role="alert">
               <span>
-                A base de dados atingiu o limite do plano
-                {syncFailure.quota === "transfer"
-                  ? " (transferência de dados)"
-                  : syncFailure.quota === "compute"
-                    ? " (tempo de computação)"
-                    : syncFailure.quota === "storage"
-                      ? " (armazenamento)"
-                      : ""}
-                . Os teus dados ficam guardados neste browser, mas não passam para outros dispositivos nem para o
-                Telegram até a quota ser reposta no Neon.
+                A quota gratuita da base de dados esgotou. Até renovar no Neon, as tuas apostas ficam guardadas só neste
+                dispositivo.
               </span>
+              <button type="button" className="notice-close" aria-label="Fechar aviso" onClick={() => setQuotaNoticeOpen(false)}>
+                <X size={16} />
+              </button>
             </div>
           )}
 
           {page === "Visão geral" && (
             <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Visão geral">
               <Suspense fallback={<PanelSkeleton label="A carregar visão geral…" />}>
-                <OverviewPage
+                <TodayPage
+                  matches={matches}
+                  loading={loading}
+                  highlightedTeams={highlightedTeams}
+                  agentContexts={agentContexts}
+                  liveDetails={liveDetails}
+                  livePrevTelemetry={livePrevTelemetry}
+                  degradedLiveCategories={degradedLiveCategories}
+                  agentLearningState={agentLearningState}
+                  slip={slip}
+                  togglePick={togglePick}
+                  onInspectMatch={setInspectedMatchId}
+                  onSeeAll={() => setPage("Jogos e mercados")}
+                  onNextDay={dateOffset < 7 ? () => setDateOffset((v) => Math.min(7, v + 1)) : undefined}
+                  renderFullPanel={() => (
+                    <OverviewPage
                   board={board}
                   matches={matches}
                   opportunities={opportunities}
@@ -1939,6 +1884,8 @@ export default function App() {
                     setPage("Modelos e auditoria");
                   }}
                   onInspectMatch={setInspectedMatchId}
+                />
+                  )}
                 />
               </Suspense>
             </AppErrorBoundary>
@@ -1981,7 +1928,7 @@ export default function App() {
                   className={scannerTab === "scanner" ? "seg-tab active" : "seg-tab"}
                   onClick={() => setScannerTab("scanner")}
                 >
-                  Scanner de valor
+                  Prognósticos
                 </button>
                 <button
                   type="button"
@@ -1990,7 +1937,7 @@ export default function App() {
                   className={scannerTab === "simulator" ? "seg-tab active" : "seg-tab"}
                   onClick={() => setScannerTab("simulator")}
                 >
-                  Simulador Monte Carlo
+                  Simulador
                 </button>
               </div>
               {scannerTab === "scanner" ? (
@@ -2108,7 +2055,7 @@ export default function App() {
                   className={betsTab === "performance" ? "seg-tab active" : "seg-tab"}
                   onClick={() => setBetsTab("performance")}
                 >
-                  Desempenho e registo real
+                  Resultados
                 </button>
                 <button
                   type="button"
@@ -2117,7 +2064,7 @@ export default function App() {
                   className={betsTab === "slip" ? "seg-tab active" : "seg-tab"}
                   onClick={() => setBetsTab("slip")}
                 >
-                  Boletim virtual ({slip.length})
+                  Boletim ({slip.length})
                 </button>
               </div>
               {betsTab === "performance" ? (
@@ -2213,10 +2160,10 @@ export default function App() {
       <nav className="mobile-bottom-nav" aria-label="Navegação rápida">
         {(
           [
-            { label: "Início", page: "Visão geral" as Page, icon: LayoutDashboard },
-            { label: "Jogos", page: "Jogos e mercados" as Page, icon: Crosshair },
-            { label: "Scanner", page: "Scanner e simulador" as Page, icon: Target },
-            { label: "Apostas", page: "As minhas apostas" as Page, icon: Wallet },
+            { page: "Visão geral" as Page, icon: CalendarDays },
+            { page: "Jogos e mercados" as Page, icon: Crosshair },
+            { page: "Scanner e simulador" as Page, icon: Target },
+            { page: "As minhas apostas" as Page, icon: Wallet },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -2234,7 +2181,7 @@ export default function App() {
               }}
             >
               <Icon size={19} />
-              <span>{item.label}</span>
+              <span>{PAGE_LABELS[item.page]}</span>
             </button>
           );
         })}

@@ -13,7 +13,6 @@ import {
   Table2,
   Ticket,
   Trophy,
-  Users,
 } from "lucide-react";
 import {
   loadMatchDetails,
@@ -27,7 +26,6 @@ import {
   forecastProbabilities,
 } from "../lib/football";
 import {
-  rankTopLiveOpportunities,
   runAgentsForBoard,
   runLiveMatchAgents,
   runMatchAgents,
@@ -57,6 +55,7 @@ import {
   TacticalMuralView,
   TimelineBoardView,
 } from "./MatchViews";
+import { favouriteOf, hasReliableForecast, safestLine } from "../lib/safest-line";
 import { findBestEligiblePick, pct, type SlipPick } from "../types";
 
 type MatchCenterProps = {
@@ -292,20 +291,6 @@ export default function MatchCenter({
     [matches]
   );
 
-  const topLiveRanked = useMemo(
-    () =>
-      counts.in > 0
-        ? rankTopLiveOpportunities(matches, liveDetails ?? {}, agentContexts ?? {}, {
-            previousTelemetryByMatch: livePrevTelemetry,
-            degradedLiveCategories,
-            learningState: agentLearningState,
-            minReliability: 52,
-            limit: 3,
-          })
-        : [],
-    [counts.in, matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, agentLearningState]
-  );
-
   const boardTotal = totalBoardMatches ?? matches.length;
   const hasActiveFilters =
     phase !== "all" ||
@@ -326,55 +311,7 @@ export default function MatchCenter({
   };
 
   return (
-    <section className="panel">
-      <div className="panel-head">
-        <div>
-          <span className="eyebrow">Ao vivo · Calendário · Odds</span>
-          <h2>Jogos e mercados</h2>
-          <p>
-            Filtra por estado, liga ou consenso. Abre qualquer encontro para o Raio-X completo.
-          </p>
-        </div>
-        <div className="toolbar-actions">
-          <span className="status-text">
-            {hasActiveFilters && visible.length !== boardTotal
-              ? `${statusLabel} · ${visible.length} de ${boardTotal} jogos (filtrado)`
-              : `${statusLabel} · ${boardTotal} jogos`}
-          </span>
-          {hasActiveFilters && (
-            <button type="button" className="ghost-btn" onClick={resetAllFilters}>
-              Limpar filtros
-            </button>
-          )}
-          <button type="button" className="secondary-btn" onClick={refresh} disabled={refreshing}>
-            <RefreshCw size={14} className={refreshing ? "spin" : ""} />
-            {refreshing ? "A atualizar…" : "Atualizar"}
-          </button>
-        </div>
-      </div>
-
-      {topLiveRanked.length > 0 && (phase === "all" || phase === "in") && (
-        <div className="subpanel-box mb-sm">
-          <div className="clean-card-head">
-            <span className="eyebrow">Destaques Live Agora</span>
-            <span className="muted-inline mono-num">Top {topLiveRanked.length} por Score Estudo &amp; Telemetria</span>
-          </div>
-          <div className="card-meta-line">
-            {topLiveRanked.map((item, idx) => (
-              <button
-                key={`mc-top-${item.match.id}`}
-                type="button"
-                className="ghost-btn mono-num"
-                onClick={() => onInspectMatch?.(item.match.id)}
-              >
-                #{idx + 1} {item.match.home} vs {item.match.away}:{" "}
-                <b>{item.bestPick.market}</b> ({pct(item.bestPick.probability)} · {item.bestPick.studyScore}/100)
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
+    <section className="games">
       <div className="filter-bar">
         <div className="segmented-tabs" role="tablist" aria-label="Estado dos jogos">
           {(
@@ -405,7 +342,7 @@ export default function MatchCenter({
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Filtrar equipa ou liga…"
+              placeholder="Procurar equipa ou liga"
               aria-label="Filtrar equipa ou liga"
             />
           </div>
@@ -415,7 +352,7 @@ export default function MatchCenter({
             onChange={(e) => setLeague(e.target.value)}
             aria-label="Filtrar por competição"
           >
-            <option value="all">Todas as competições ({leagues.length})</option>
+            <option value="all">Todas as competições</option>
             {leagues.map((item) => (
               <option key={item} value={item}>
                 {item}
@@ -423,17 +360,22 @@ export default function MatchCenter({
             ))}
           </select>
 
+        </div>
+
+        <details className="more-filters">
+          <summary>Mais filtros e vistas</summary>
+          <div className="more-filters-body">
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
             aria-label="Ordenar jogos"
           >
-            <option value="kickoff">Ordenar: Hora / Ordem ESPN</option>
-            <option value="conviction">Ordenar: Convicção Conselho (A+ → D)</option>
-            <option value="reliability">Ordenar: Fiabilidade</option>
-            <option value="consensus">Ordenar: Acordo dos agentes</option>
-            <option value="probability">Ordenar: Probabilidade 1X2</option>
-            <option value="ev">Ordenar: Valor (+EV)</option>
+            <option value="kickoff">Por hora</option>
+            <option value="conviction">Mais sinais a favor</option>
+            <option value="reliability">Dados mais completos</option>
+            <option value="consensus">Agentes mais de acordo</option>
+            <option value="probability">Favorito mais provável</option>
+            <option value="ev">Melhor preço</option>
           </select>
 
           <button
@@ -443,7 +385,7 @@ export default function MatchCenter({
             aria-pressed={onlyEliteConviction}
             title="Mostrar apenas jogos com grau A+ ou A e pelo menos 4/6 portões de certeza verificados"
           >
-            Mais sinais a favor A+/A ({eliteConvictionIds.size})
+            Muitos sinais a favor ({eliteConvictionIds.size})
           </button>
 
           <button
@@ -453,7 +395,7 @@ export default function MatchCenter({
             aria-pressed={onlyConsensus75}
             title="Mostrar apenas jogos onde >75% dos agentes especialistas concordam"
           >
-            Acordo &gt;75% ({consensus75Ids.size})
+            Agentes de acordo ({consensus75Ids.size})
           </button>
 
           <button
@@ -472,20 +414,16 @@ export default function MatchCenter({
             aria-pressed={onlyConfluence}
             title="Jogos pré-jogo com histórico >=30j, acordo modelo-mercado >=80% e consenso >=52%"
           >
-            Só Alta Confluência
+            Modelo e mercado de acordo
           </button>
-        </div>
-      </div>
-
       <div className="view-mode-bar" role="tablist" aria-label="Modo de visualização dos jogos">
-        <span className="view-mode-caption">Modo de visualização</span>
         <div className="segmented-tabs view-mode-switcher">
           {(
             [
               { id: "cards", label: "Cartões", Icon: LayoutList },
               { id: "table", label: "Tabela", Icon: Table2 },
               { id: "leagues", label: "Por Liga", Icon: Trophy },
-              { id: "radar", label: "Mural", Icon: LayoutGrid },
+              { id: "radar", label: "Mosaico", Icon: LayoutGrid },
               { id: "timeline", label: "Cronologia", Icon: Clock },
             ] as const
           ).map(({ id, label, Icon }) => (
@@ -502,6 +440,16 @@ export default function MatchCenter({
             </button>
           ))}
         </div>
+      </div>
+          </div>
+        </details>
+
+        {hasActiveFilters && (
+          <div className="filter-result">
+            <span>{visible.length} de {boardTotal} jogos</span>
+            <button type="button" className="link-btn" onClick={resetAllFilters}>Limpar filtros</button>
+          </div>
+        )}
       </div>
 
       {loading && !visible.length ? (
@@ -845,13 +793,6 @@ export function MatchCard({
     });
   }, [expanded, m, agentReport, liveReport, liveForecast, activeDetail, context, propEvidence]);
 
-  const cardPropLinesCount = cardPropsForecast
-    ? cardPropsForecast.corners.lines.length +
-      cardPropsForecast.shotsOnTarget.lines.length +
-      cardPropsForecast.cards.lines.length +
-      cardPropsForecast.goalscorers.players.length
-    : 0;
-
   const inFlightDetailKeyRef = useRef<string | null>(null);
   const attemptedDetailKeysRef = useRef<Set<string>>(new Set());
   const attemptedPropKeysRef = useRef<Set<string>>(new Set());
@@ -923,9 +864,6 @@ export function MatchCard({
     minute: "2-digit",
   });
 
-  const phaseText =
-    m.phase === "in" ? "Em direto" : m.phase === "post" ? "Terminado" : "Por começar";
-
   const hasLineups = Boolean(
     activeDetail?.lineups.home?.starters.length || activeDetail?.lineups.away?.starters.length
   );
@@ -938,161 +876,158 @@ export function MatchCard({
     [activeDetail]
   );
 
+  const favourite = favouriteOf(forecast);
+  const reliable = hasReliableForecast(m);
+  const line = useMemo(() => safestLine(m), [m]);
+  const liveBest = liveReport?.liveStudy?.bestPick ?? null;
+  const livePaused = Boolean(liveForecast && (liveForecast.varFreezeAlert || !liveForecast.scoreReconciled));
+  const shown = m.phase === "in" && liveForecast ? liveForecast.probabilities : forecast;
+  const marked = m.phase === "in" ? favouriteOf(shown).code : reliable ? favourite.code : null;
+  const result =
+    m.phase !== "post" || m.homeScore === null || m.awayScore === null
+      ? null
+      : m.homeScore > m.awayScore ? "1" : m.homeScore === m.awayScore ? "X" : "2";
+  const boxes = [
+    { key: "1", selection: m.home, odds: m.odds?.home, prob: shown.home },
+    { key: "X", selection: "Empate", odds: m.odds?.draw, prob: shown.draw },
+    { key: "2", selection: m.away, odds: m.odds?.away, prob: shown.away },
+  ] as const;
+
+  const summary =
+    m.phase === "post"
+      ? null
+      : m.phase === "in"
+        ? livePaused
+          ? "Lance ou resultado em revisão. Espera pela confirmação."
+          : liveBest
+            ? <>Mais provável agora: <b>{liveBest.selection}</b>, {Math.round(liveBest.probability * 100)}%</>
+            : null
+        : line
+          ? <>Mais seguro: <b>{line.label}</b>, {Math.round(line.probability * 100)}%</>
+          : !reliable
+            ? "Sem odds e com poucos jogos no histórico: estimativa fraca."
+            : null;
+
   return (
-    <article
-      className={
-        m.phase === "in"
-          ? "match-card is-live"
-          : m.phase === "post"
-            ? "match-card is-finished"
-            : "match-card"
-      }
-    >
-      <button
-        type="button"
-        className="match-header-btn"
-        onClick={() => setExpanded((v) => !v)}
-        aria-expanded={expanded}
-      >
-        <div className="match-meta-col">
-          <span className="match-league">{m.league}</span>
-          <span className="match-time">
-            {m.phase === "in" ? m.detail || "Em direto" : kickoffTime}
+    <article className={`match-card coupon is-${m.phase}`}>
+      <div className="coupon-row">
+        <button
+          type="button"
+          className="coupon-game"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+        >
+          <span className="coupon-when">
+            {m.phase === "in" ? <b className="coupon-live">{m.detail || "Em direto"}</b> : m.phase === "post" ? "Terminado" : kickoffTime}
+            <span className="coupon-league">{m.league}</span>
           </span>
-        </div>
-
-        <div className="match-teams-col">
-          <div className="match-team-line">
-            <span className={highlightedTeam === m.home ? "goal-highlight" : ""}>
-              {m.home}
+          {(
+            [
+              { name: m.home, score: m.homeScore },
+              { name: m.away, score: m.awayScore },
+            ] as const
+          ).map((team, index) => (
+            <span className="coupon-team" key={index}>
+              <span className={highlightedTeam === team.name ? "goal-highlight" : undefined}>{team.name}</span>
+              {m.phase !== "pre" && <b className="coupon-score">{team.score ?? 0}</b>}
             </span>
-            <span className="vs-sep">vs</span>
-            <span className={highlightedTeam === m.away ? "goal-highlight" : ""}>
-              {m.away}
-            </span>
-          </div>
-          <div className="match-submeta">
-            <span>
-              xG estimado {m.homeXg.toFixed(2)} – {m.awayXg.toFixed(2)}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>
-              {m.modelSource === "historical-strength"
-                ? `Força histórica (${m.historicalMatches} jogos)`
-                : "Forma recente"}
-            </span>
-            {agentReport?.agentConsensus.meetsThreshold75 && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="consensus75-inline mono-num">
-                  Agentes de acordo no {agentReport.agentConsensus.topOutcome} ({agentReport.agentConsensus.consensusPct.toFixed(0)}% dos votos)
-                </span>
-              </>
-            )}
-            {agentReport?.trustDiagnostics && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="mono-num">
-                  Confiab. {agentReport.trustDiagnostics.overallTrustScore}/100
-                </span>
-              </>
-            )}
-            {precomputedCouncil && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="mono-num">
-                  Conselho {precomputedCouncil.convictionTier} ({precomputedCouncil.certaintyGatesPassed}/{precomputedCouncil.certaintyGatesTotal} portões · Piso ≥{pct(precomputedCouncil.certaintyFloorProb)})
-                </span>
-              </>
-            )}
-            {m.consensus && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className={m.consensus.highConfluence ? "text-positive" : ""}>
-                  {m.consensus.highConfluence ? "Alta confluência" : `Acordo ${pct(m.consensus.marketAgreement)}`}
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="match-score-col">
-          <strong className="score-digits">
-            {m.phase === "pre" ? "— : —" : `${m.homeScore ?? 0} – ${m.awayScore ?? 0}`}
-          </strong>
-          <span className={`state-text state-${m.phase}`}>{phaseText}</span>
-        </div>
-
-        <ChevronDown
-          size={16}
-          className={expanded ? "chevron-icon rotated" : "chevron-icon"}
-        />
-      </button>
-
-      {/* Live Snapshot Strip: Starting XI status + Latest Goals, Cards, Substitutions */}
-      {m.phase === "in" && (hasLineups || recentKeyEvents.length > 0) && (
-        <div className="live-ticker-strip">
-          {hasLineups && (
-            <div className="live-lineup-pill">
-              <Users size={13} />
-              <span>
-                11 Iniciais:{" "}
-                <b>{activeDetail?.lineups.home?.formation ?? `${activeDetail?.lineups.home?.starters.length ?? 0} jog.`}</b>{" "}
-                vs{" "}
-                <b>{activeDetail?.lineups.away?.formation ?? `${activeDetail?.lineups.away?.starters.length ?? 0} jog.`}</b>
-              </span>
-            </div>
-          )}
-          {recentKeyEvents.map((ev: MatchTimelineEvent) => (
-            <div className="live-ticker-item" key={`tick-${ev.id}`}>
-              <span className={`live-event-badge is-${ev.type}`}>
-                {ev.clock || "LIVE"} · {EVENT_TYPE_LABEL[ev.type]}
-              </span>
-              <span className="live-ticker-text">
-                {timelineLinePt(ev.text, ev.team)}
-              </span>
-            </div>
           ))}
-        </div>
-      )}
+        </button>
 
-      {/* Visual 1X2 Probability Strip */}
-      <div className="prob-strip">
-        <div className="prob-bar" aria-label="Distribuição de probabilidade 1X2">
-          <div
-            className="prob-seg prob-home"
-            style={{ width: `${(forecast.home * 100).toFixed(1)}%` }}
-          />
-          <div
-            className="prob-seg prob-draw"
-            style={{ width: `${(forecast.draw * 100).toFixed(1)}%` }}
-          />
-          <div
-            className="prob-seg prob-away"
-            style={{ width: `${(forecast.away * 100).toFixed(1)}%` }}
-          />
+        <div className="coupon-boxes" role="group" aria-label={`Probabilidades de ${m.home} vs ${m.away}`}>
+          {boxes.map((box) => {
+            const isMarked = (result ?? marked) === box.key;
+            const content = (
+              <>
+                <span className="coupon-key">{box.key}</span>
+                {m.phase !== "post" && <strong>{Math.round(box.prob * 100)}%</strong>}
+                {m.phase === "pre" && box.odds && <span className="coupon-odd">{box.odds.toFixed(2)}</span>}
+              </>
+            );
+            if (m.phase !== "pre" || !box.odds) {
+              return (
+                <span key={box.key} className={isMarked ? "coupon-box is-marked" : "coupon-box"}>
+                  {content}
+                </span>
+              );
+            }
+            const pick: SlipPick = {
+              id: `${m.id}:${box.key}`,
+              matchId: m.id,
+              match: `${m.home} vs ${m.away}`,
+              league: m.league,
+              market: `${box.key} · ${box.selection}`,
+              selection: box.selection,
+              odds: box.odds,
+              probability: box.prob,
+            };
+            const active = slip.some((item) => item.id === pick.id);
+            return (
+              <button
+                type="button"
+                key={box.key}
+                className={`coupon-box${isMarked ? " is-marked" : ""}${active ? " is-picked" : ""}`}
+                onClick={() => togglePick(pick)}
+                aria-pressed={active}
+                aria-label={`${box.selection}, ${Math.round(box.prob * 100)}%, odd ${box.odds.toFixed(2)}. ${active ? "Remover do boletim" : "Juntar ao boletim"}`}
+              >
+                {content}
+                {active && <span className="coupon-picked">no boletim</span>}
+              </button>
+            );
+          })}
         </div>
-        <div className="prob-labels">
-          <span>1 ({m.home}): <b>{pct(forecast.home)}</b></span>
-          <span>X (Empate): <b>{pct(forecast.draw)}</b></span>
-          <span>2 ({m.away}): <b>{pct(forecast.away)}</b></span>
-        </div>
-        {m.consensus && m.phase === "pre" && (
-          <div className="consensus-line mono-num">
-            <span>
-              Só o nosso modelo (acordo com o mercado {pct(m.consensus.marketAgreement)}):
-            </span>
-            <span>
-              1 <b>{pct(m.modelRaw.home)}</b> · X <b>{pct(m.modelRaw.draw)}</b> · 2{" "}
-              <b>{pct(m.modelRaw.away)}</b>
-            </span>
-          </div>
-        )}
       </div>
 
-      {/* Odds Strip + Eligible Pick */}
-      <div className="match-footer-bar">
-        <div className="eligible-summary">
+      <button
+        type="button"
+        className="coupon-more"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        aria-label={expanded ? `Fechar detalhes de ${m.home} vs ${m.away}` : `Ver detalhes de ${m.home} vs ${m.away}`}
+      >
+        <span>{summary}</span>
+        <ChevronDown size={18} className={expanded ? "chevron-icon rotated" : "chevron-icon"} />
+      </button>
+
+      {expanded && (
+        <div className="coupon-detail">
+          <dl className="coupon-facts">
+            {m.phase !== "post" && (
+              <div>
+                <dt>Golos esperados</dt>
+                <dd>{m.homeXg.toFixed(1)} – {m.awayXg.toFixed(1)}</dd>
+              </div>
+            )}
+            {m.phase === "pre" && (
+              <div>
+                <dt>Mais de 2,5 golos</dt>
+                <dd>{Math.round(m.model.over25 * 100)}%</dd>
+              </div>
+            )}
+            {m.phase === "pre" && (
+              <div>
+                <dt>Ambas marcam</dt>
+                <dd>{Math.round(m.model.btts * 100)}%</dd>
+              </div>
+            )}
+            {m.consensus && m.phase === "pre" && m.modelSource === "historical-strength" && (
+              <div>
+                <dt>Só o nosso modelo</dt>
+                <dd>{Math.round(m.modelRaw.home * 100)} / {Math.round(m.modelRaw.draw * 100)} / {Math.round(m.modelRaw.away * 100)}%</dd>
+              </div>
+            )}
+          </dl>
+          {onInspectMatch && (
+            <button type="button" className="secondary-btn" onClick={() => onInspectMatch(m.id)}>
+              <Crosshair size={15} />
+              Análise completa
+            </button>
+          )}
+          {m.phase !== "post" && (
+            <details className="coupon-why">
+              <summary>O que dizem os agentes</summary>
+              <div className="eligible-summary">
           {m.phase === "in" && liveForecast && liveReport ? (
             (() => {
               const study = liveReport.liveStudy;
@@ -1177,67 +1112,27 @@ export function MatchCard({
                   : agentReport?.recommendation.headline ?? "Nenhuma seleção com odd superior a 1,40."}
             </span>
           )}
-        </div>
-
-        <div className="match-footer-actions">
-          {m.phase === "pre" && m.odds && (
-            <div className="odds-pick-group" aria-label={`Odds 1X2 ${m.book ?? "ESPN"}`}>
-              {(
-                [
-                  { key: "1", selection: m.home, odds: m.odds.home },
-                  { key: "X", selection: "Empate", odds: m.odds.draw },
-                  { key: "2", selection: m.away, odds: m.odds.away },
-                ] as const
-              ).map((opt) => {
-                const prob =
-                  opt.key === "1"
-                    ? forecast.home
-                    : opt.key === "X"
-                      ? forecast.draw
-                      : forecast.away;
-                const pick: SlipPick = {
-                  id: `${m.id}:${opt.key}`,
-                  matchId: m.id,
-                  match: `${m.home} vs ${m.away}`,
-                  league: m.league,
-                  market: `${opt.key} · ${opt.selection}`,
-                  selection: opt.selection,
-                  odds: opt.odds,
-                  probability: prob,
-                };
-                const active = slip.some((item) => item.id === pick.id);
-                return (
-                  <button
-                    type="button"
-                    key={opt.key}
-                    className={active ? "odd-btn selected" : "odd-btn"}
-                    onClick={() => togglePick(pick)}
-                    aria-pressed={active}
-                    title={active ? "Remover do boletim" : "Adicionar ao boletim"}
-                  >
-                    <span>{opt.key}</span>
-                    <strong>{opt.odds.toFixed(2)}</strong>
-                  </button>
-                );
-              })}
+              </div>
+            </details>
+          )}
+          {m.phase === "in" && recentKeyEvents.length > 0 && (
+            <div className="live-ticker-strip">
+          {recentKeyEvents.map((ev: MatchTimelineEvent) => (
+            <div className="live-ticker-item" key={`tick-${ev.id}`}>
+              <span className={`live-event-badge is-${ev.type}`}>
+                {ev.clock || "LIVE"} · {EVENT_TYPE_LABEL[ev.type]}
+              </span>
+              <span className="live-ticker-text">
+                {timelineLinePt(ev.text, ev.team)}
+              </span>
+            </div>
+          ))}
             </div>
           )}
-
-          {onInspectMatch && (
-            <button
-              type="button"
-              className="secondary-btn xray-trigger-btn"
-              onClick={() => onInspectMatch(m.id)}
-              title="Abrir Raio-X completo do jogo (Matriz, Agentes, CLV, Onzes)"
-            >
-              <Crosshair size={14} />
-              Raio-X
-            </button>
-          )}
         </div>
-      </div>
+      )}
 
-      {m.phase === "pre" && <BetclicOddsBox match={m} slip={slip} togglePick={togglePick} />}
+      {expanded && m.phase === "pre" && <BetclicOddsBox match={m} slip={slip} togglePick={togglePick} />}
 
       {/* Expandable Match Drawer */}
       {expanded && (
@@ -1262,7 +1157,7 @@ export function MatchCard({
                 className={detailTab === "live-agents" ? "drawer-tab active" : "drawer-tab"}
                 onClick={() => setDetailTab("live-agents")}
               >
-                Agentes Live ({liveReport.executedAgents}/{liveReport.totalAgents})
+                Agentes ao vivo
               </button>
             )}
             <button
@@ -1281,7 +1176,7 @@ export function MatchCard({
               className={detailTab === "stats" ? "drawer-tab active" : "drawer-tab"}
               onClick={() => setDetailTab("stats")}
             >
-              Estatísticas ESPN {activeDetail ? `(${activeDetail.statistics.length})` : ""}
+              Estatísticas {activeDetail ? `(${activeDetail.statistics.length})` : ""}
             </button>
             <button
               type="button"
@@ -1290,7 +1185,7 @@ export function MatchCard({
               className={detailTab === "markets" ? "drawer-tab active" : "drawer-tab"}
               onClick={() => setDetailTab("markets")}
             >
-              Mercados calculados ({m.markets.length + cardPropLinesCount})
+              Mercados
             </button>
           </div>
 

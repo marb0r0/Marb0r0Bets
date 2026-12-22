@@ -169,11 +169,16 @@ export default function TelegramAlertsCard() {
         <div>
           <h3>
             <Bell size={16} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 6 }} />
-            Alertas automáticos Telegram (grátis)
+            Telegram
           </h3>
           <p>
-            Analisa hoje + próximos 2 dias (pré-jogo) e jogos ao vivo a cada 5 minutos.
-            Envia tips assim que passam os filtros (EV ≥ 1,5%, edge ≥ 2,5 pp, amostra ≥ 15 jogos) com histórico automático.
+            {loading
+              ? "A verificar o bot…"
+              : !isConfigured
+                ? "O bot ainda não está ligado."
+                : status?.stats.lastError
+                  ? `Ligado, mas o último envio falhou: ${status.stats.lastError}`
+                  : `Ligado. Último envio: ${formatTimestamp(status?.stats.lastDigestAt ?? null)}.`}
           </p>
         </div>
         <div className="toolbar-actions">
@@ -198,6 +203,19 @@ export default function TelegramAlertsCard() {
         </div>
       </div>
 
+      {feedback && (
+        <div
+          className={`notice-box ${feedback.kind === "success" ? "success" : "error"}`}
+          role={feedback.kind === "error" ? "alert" : "status"}
+        >
+          {feedback.kind === "success" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
+      <details className="essential-disclosure">
+        <summary>Estado técnico do bot</summary>
+        <div className="essential-disclosure-body">
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-head">
@@ -336,19 +354,11 @@ export default function TelegramAlertsCard() {
           <small>Ao vivo: {formatTimestamp(status?.stats.lastLiveAt ?? null)}</small>
         </div>
       </div>
-
-      {feedback && (
-        <div
-          className={`notice-box ${feedback.kind === "success" ? "success" : "error"}`}
-          role={feedback.kind === "error" ? "alert" : "status"}
-        >
-          {feedback.kind === "success" ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
-          <span>{feedback.text}</span>
         </div>
-      )}
+      </details>
 
       <details className="essential-disclosure">
-        <summary>Como ativar em 3 passos (sem custos)</summary>
+        <summary>Como ligar o bot</summary>
         <ol className="stack-xs" style={{ margin: "10px 0 0", paddingLeft: 18 }}>
           <li>
             No Telegram, fala com <strong>@BotFather</strong> → <code>/newbot</code> e adiciona o
