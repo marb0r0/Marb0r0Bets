@@ -4,6 +4,8 @@ import { estimateShotStrength, SHOT_STRENGTH_RHO } from "./shot-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
 import { mulberry32 } from "./prng.ts";
+import { remainingGoals, remainingGoalShare } from "./live-model.ts";
+import { analysePressure, type CompactPlays, type MatchPressure } from "./match-pressure.ts";
 import {
   fetchSoccerSummaryRaw,
   isSharedEspnRateLimited,
@@ -39,7 +41,14 @@ export type MatchView = {
   consensus?: MatchConsensus | null;
   /** Over/under goals price, when the source publishes both sides. */
   marketTotal?: MarketTotal | null;
+  /** Last prices seen before kickoff: the starting point of the live forecast. */
+  preMatch?: { odds: MarketOdds; total: MarketTotal | null } | null;
+  /** Where `homeXg`/`awayXg` come from while the match is being played. */
+  priorSource?: "odds" | "model";
+  homeTeam?: TeamIdentity | null;
+  awayTeam?: TeamIdentity | null;
 };
+export type TeamIdentity = { id: string; logo: string | null };
 export type Board = {
   generatedAt: string; matches: MatchView[]; source: string;
   feedStatus: "available" | "partial" | "unavailable" | "empty";
@@ -100,7 +109,7 @@ type EspnTotalSide = { close?: { line?: string; odds?: string } };
 type EspnTotal = { over?: EspnTotalSide; under?: EspnTotalSide };
 type EspnEvent = {
   id?: string; date?: string; status?: {type?:{state?:string;shortDetail?:string;detail?:string}};
-  competitions?: Array<{competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{displayName?:string;abbreviation?:string}}>;
+  competitions?: Array<{competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{id?:string;displayName?:string;abbreviation?:string;logo?:string}}>;
     status?:{type?:{state?:string;shortDetail?:string;detail?:string}};
     odds?:Array<{provider?:{name?:string};overUnder?:number;total?:EspnTotal;moneyline?:{
       home?:{close?:{odds?:string};open?:{odds?:string}};
@@ -442,6 +451,8 @@ export type LiveForecast = {
   secondYellowRisk?:{home:number;away:number};
   isHalfTime?:boolean;
   remainingCurveFraction?:number;
+  /** Chances created so far against what was expected by this minute; `null` without shots or xG. */
+  attackPace?:number|null;
   remainingMarkets?:LiveRemainingMarkets;
   telemetrySummary?:LiveTelemetrySummary;
   liveTrustScore?:number;
@@ -486,7 +497,14 @@ function classifySubRole(position:string):"att"|"def"|"mid"{
   if(/^(?:d|df|cb|lb|rb|wb|gk|gr|def)/i.test(pos))return "def";
   return "mid";
 }
-/** Uses Bayesian live xG/shots pace, 44%/56% half goal curve, recent-window delta, red cards, tactical substitutions, 2nd-yellow risk, game state, stoppage time, VAR freeze & next-goal fair odds. */
+/** "90'+4'" is minute 94; first-half stoppage time stays at 45. */
+function playedMinutes(detail:string,minute:number):number {
+  const added=detail.match(/\b90\s*['\u2032]?\s*\+\s*(\d{1,2})/);
+  if(added)return 90+Number(added[1]);
+  const clock=Number(detail.match(/(\d{1,3})\s*['\u2032]/)?.[1]);
+  return clock>90?Math.max(clock,100):minute;
+}
+/** Goals still to come from the measured live model (live-model.ts), plus match notes, VAR freeze and next-goal odds. */
 export function calculateLiveForecast(
   match:MatchView,
   statistics?:MatchDetail["statistics"],
@@ -498,20 +516,14 @@ export function calculateLiveForecast(
   if(match.phase!=="in"||currentHomeScore===null||currentAwayScore===null||!Number.isInteger(currentHomeScore)||!Number.isInteger(currentAwayScore)||currentHomeScore<0||currentAwayScore<0)return null;
   const minute=parseLiveMinute(match.detail); if(minute===null)return null;
   const isHalfTime=/\b(?:HT|intervalo|half.?time)\b/i.test(match.detail);
-  // Empirical football goal-timing curve: ~44% in 1st half (0-45'), ~56% in 2nd half (45-90')
-  const remaining=minute<=45
-    ?0.56+0.44*((45-minute)/45)
-    :Math.max(0,0.56*((90-minute)/45));
-  const elapsed=Math.max(0,1-remaining);
+  const playedAt=playedMinutes(match.detail,minute);
+  const remaining=remainingGoalShare(playedAt);
 
   const observed=minute>=15?liveStatPair(statistics,/expected goals|golos esperados|\bxg\b/i):null;
   const shotsOnTargetPair=liveStatPair(statistics,/shots on target|shots on goal|remates enquadrados/i);
   const totalShotsPair=liveStatPair(statistics,/total shots|remates totais|\bshots\b/i);
   const corners=liveStatPair(statistics,/corner|canto/i);
   const possession=liveStatPair(statistics,/possession|posse/i);
-
-  const shotsOnTarget=!observed&&minute>=18?shotsOnTargetPair:null;
-  const fallbackShots=!observed&&!shotsOnTarget&&minute>=22?totalShotsPair:null;
 
   const redStats=liveStatPair(statistics,/red card|cart[ãõo]+e?s? vermelho|expuls/i);
   const redHomeEvents=timeline?timeline.filter(e=>e.type==="red-card"&&e.side==="home").length:0;
@@ -523,70 +535,17 @@ export function calculateLiveForecast(
   const homeReds=Math.max(redStats?.home??0,redHomeEvents,redHomeLineup);
   const awayReds=Math.max(redStats?.away??0,redAwayEvents,redAwayLineup);
 
-  // Bayesian shrinkage toward prior (1.0) weighted by elapsed sample maturity
-  const earlyMinuteMargin = minute < 25 ? (25 - minute) * 0.016 : 0;
-  const earlyBound = minute < 25 ? 0.28 + (minute / 25) * 0.40 : 0.68;
-  const bayesianPace=(value:number,base:number,maxWeight:number,smoothingDenominator:number)=>{
-    const expectedSoFar=Math.max(0.12,base*elapsed);
-    const rawRatio=Math.max(0.45,Math.min(1.85,value/expectedSoFar));
-    const sampleWeight=Math.min(maxWeight,elapsed/(elapsed+smoothingDenominator+earlyMinuteMargin));
-    const shrunk=(1-sampleWeight)*1.0+sampleWeight*rawRatio;
-    return Math.max(Math.max(0.58,1-earlyBound*0.62),Math.min(1+earlyBound,shrunk));
-  };
-
-  let homeMultiplier=observed?bayesianPace(observed.home,match.homeXg,0.84,0.24):1;
-  let awayMultiplier=observed?bayesianPace(observed.away,match.awayXg,0.84,0.24):1;
+  // Facts of the match shown to the user. Only red cards, the score and (without odds) the attacking pace move the forecast.
   const liveFactors:string[]=[];
-  if(observed){
-    liveFactors.push("xG live observado (shrinkage)");
-  }else if(shotsOnTarget){
-    // ~0.30 xG proxy per shot on target compared against pre-match expected pace
-    homeMultiplier=bayesianPace(shotsOnTarget.home*0.30,match.homeXg,0.68,0.36);
-    awayMultiplier=bayesianPace(shotsOnTarget.away*0.30,match.awayXg,0.68,0.36);
-    liveFactors.push("Ritmo de remates enquadrados");
-  }else if(fallbackShots){
-    // ~0.105 xG proxy per total shot with stronger prior shrinkage
-    homeMultiplier=bayesianPace(fallbackShots.home*0.105,match.homeXg,0.48,0.52);
-    awayMultiplier=bayesianPace(fallbackShots.away*0.105,match.awayXg,0.48,0.52);
-    liveFactors.push("Ritmo de remates totais");
-  }
-
-  // Mild territorial pressure nudge when corners differential is strong and xG wasn't published
-  if(!observed&&corners&&minute>=25){
-    const cornerGap=corners.home-corners.away;
-    if(cornerGap>=4){homeMultiplier*=1.04;liveFactors.push("Pressão de cantos casa");}
-    else if(cornerGap<=-4){awayMultiplier*=1.04;liveFactors.push("Pressão de cantos fora");}
+  if(match.priorSource!=="odds"){
+    if(observed)liveFactors.push("Golos esperados até agora");
+    else if(shotsOnTargetPair)liveFactors.push("Ritmo de remates enquadrados");
   }
 
   const evMinute = (e: MatchTimelineEvent) => e.minuteNum ?? parseClockMinute(e.clock);
 
-  const redEventMinutes = timeline
-    ? timeline
-        .filter(e => e.type === "red-card")
-        .map(evMinute)
-        .filter((m): m is number => m !== null && Number.isFinite(m))
-    : [];
-  const latestRedMin = redEventMinutes.length ? Math.max(...redEventMinutes) : null;
-  const minSinceRed = latestRedMin !== null ? Math.max(0, minute - latestRedMin) : null;
-  // When observed live xG is already mature and the red card occurred >18' ago, xG pace already absorbed part of the 10v11 gap
-  const redDampening =
-    observed && minSinceRed !== null && minSinceRed > 18
-      ? Math.max(0.45, 1 - (minSinceRed - 18) / 55)
-      : 1;
-  const redDownMult = 1 - (1 - 0.74) * redDampening;
-  const redUpMult = 1 + (1.17 - 1) * redDampening;
-
-  if(homeReds>awayReds){
-    const diff=Math.min(2,homeReds-awayReds);
-    homeMultiplier*=Math.pow(redDownMult,diff);
-    awayMultiplier*=Math.pow(redUpMult,diff);
-    liveFactors.push(`Expulsão casa (${homeReds})`);
-  }else if(awayReds>homeReds){
-    const diff=Math.min(2,awayReds-homeReds);
-    awayMultiplier*=Math.pow(redDownMult,diff);
-    homeMultiplier*=Math.pow(redUpMult,diff);
-    liveFactors.push(`Expulsão fora (${awayReds})`);
-  }
+  if(homeReds>awayReds)liveFactors.push(`Expulsão casa (${homeReds})`);
+  else if(awayReds>homeReds)liveFactors.push(`Expulsão fora (${awayReds})`);
 
   const goalDiff=currentHomeScore-currentAwayScore;
 
@@ -608,16 +567,14 @@ export function calculateLiveForecast(
     if(lateHomeSubs>0){
       const offensivePush=homeSubTactics&&homeSubTactics.attDelta>0&&goalDiff<=0;
       const defensiveLock=homeSubTactics&&homeSubTactics.defDelta>0&&goalDiff>=1&&minute>=70;
-      if(offensivePush){homeMultiplier*=1.05;liveFactors.push("Subs ofensivas casa");}
-      else if(defensiveLock){homeMultiplier*=0.96;awayMultiplier*=0.95;liveFactors.push("Casa fecha com subs defensivas");}
-      else homeMultiplier*=1+Math.min(0.06,lateHomeSubs*0.02);
+      if(offensivePush)liveFactors.push("Subs ofensivas casa");
+      else if(defensiveLock)liveFactors.push("Casa fecha com subs defensivas");
     }
     if(lateAwaySubs>0){
       const offensivePush=awaySubTactics&&awaySubTactics.attDelta>0&&goalDiff>=0;
       const defensiveLock=awaySubTactics&&awaySubTactics.defDelta>0&&goalDiff<=-1&&minute>=70;
-      if(offensivePush){awayMultiplier*=1.05;liveFactors.push("Subs ofensivas fora");}
-      else if(defensiveLock){awayMultiplier*=0.96;homeMultiplier*=0.95;liveFactors.push("Fora fecha com subs defensivas");}
-      else awayMultiplier*=1+Math.min(0.06,lateAwaySubs*0.02);
+      if(offensivePush)liveFactors.push("Subs ofensivas fora");
+      else if(defensiveLock)liveFactors.push("Fora fecha com subs defensivas");
     }
     if((lateHomeSubs>0||lateAwaySubs>0)&&!liveFactors.some(f=>f.startsWith("Subs ")||f.includes("fecha com subs"))){
       liveFactors.push(`Subs frescas (${lateHomeSubs}/${lateAwaySubs})`);
@@ -628,40 +585,15 @@ export function calculateLiveForecast(
   const homeBookedActive=activePlayers(lineups?.home).filter(p=>p.yellowCard&&!p.redCard).length;
   const awayBookedActive=activePlayers(lineups?.away).filter(p=>p.yellowCard&&!p.redCard).length;
   if(homeBookedActive>=3&&homeReds===0){
-    homeMultiplier*=0.965;
-    awayMultiplier*=1.045;
     liveFactors.push(`Risco 2.º amarelo casa (${homeBookedActive})`);
   }
   if(awayBookedActive>=3&&awayReds===0){
-    awayMultiplier*=0.965;
-    homeMultiplier*=1.045;
     liveFactors.push(`Risco 2.º amarelo fora (${awayBookedActive})`);
   }
 
-  // #24 Game-state adjustment after 65' (1-goal chase pushes harder than 2-goal deficit; 3+ goal lead slows tempo)
-  if(minute>=65&&minute<90){
-    if(goalDiff===-1){
-      homeMultiplier*=1.09;
-      awayMultiplier*=0.96;
-      liveFactors.push("Estado jogo: Casa a pressionar");
-    }else if(goalDiff===-2){
-      homeMultiplier*=1.04;
-      awayMultiplier*=0.95;
-      liveFactors.push("Estado jogo: Casa a tentar reduzir");
-    }else if(goalDiff===1){
-      awayMultiplier*=1.09;
-      homeMultiplier*=0.96;
-      liveFactors.push("Estado jogo: Fora a pressionar");
-    }else if(goalDiff===2){
-      awayMultiplier*=1.04;
-      homeMultiplier*=0.95;
-      liveFactors.push("Estado jogo: Fora a tentar reduzir");
-    }else if(Math.abs(goalDiff)>=3&&minute>=72){
-      homeMultiplier*=0.91;
-      awayMultiplier*=0.91;
-      liveFactors.push("Vantagem ampla: gestão de ritmo");
-    }
-  }
+  // #24 The team losing by one scores a little more until the end
+  if(goalDiff===-1)liveFactors.push("Casa à procura do empate");
+  else if(goalDiff===1)liveFactors.push("Fora à procura do empate");
 
   // #25 Stoppage / added minutes estimate from goals, subs, VAR & cards
   const timelineGoals=timeline?.filter(e=>e.type==="goal").length??0;
@@ -671,10 +603,7 @@ export function calculateLiveForecast(
   const redCount=timeline?.filter(e=>e.type==="red-card").length??0;
   const halfRef=minute<=45?0:1;
   const addedMinutesEstimate=Math.min(12,Math.max(1,Math.round(1+goalsCount*0.5+subsCount*0.35+varCount*1.5+redCount*1.0+(halfRef?1:0))));
-  const stoppageUplift=minute>=75&&minute<90?Math.min(0.045,Math.max(0,addedMinutesEstimate-3)*0.0065):0;
-  if(stoppageUplift>=0.015){
-    liveFactors.push(`Descontos estimados (+${addedMinutesEstimate}')`);
-  }
+  if(minute>=75&&minute<90&&addedMinutesEstimate>=6)liveFactors.push(`Descontos estimados (+${addedMinutesEstimate}')`);
 
   // #26 Momentum detector (corners + shots on target/total + recent 10-15 min delta)
   const shotsAll=shotsOnTargetPair??totalShotsPair;
@@ -707,21 +636,6 @@ export function calculateLiveForecast(
       hThreat-aThreat>=0.24?"home":aThreat-hThreat>=0.24?"away":"balanced";
     const paceShift:LiveRecentMomentum["paceShift"]=
       scaled15>=expected15*1.32?"acelerou":scaled15<=expected15*0.58?"travou":"estável";
-
-    if(dominantSide==="home"){
-      homeMultiplier*=1.07;
-      awayMultiplier*=0.97;
-    }else if(dominantSide==="away"){
-      awayMultiplier*=1.07;
-      homeMultiplier*=0.97;
-    }
-    if(paceShift==="acelerou"){
-      homeMultiplier*=1.04;
-      awayMultiplier*=1.04;
-    }else if(paceShift==="travou"){
-      homeMultiplier*=0.94;
-      awayMultiplier*=0.94;
-    }
 
     const dirLabel=dominantSide==="home"
       ?`Domínio recente ${match.home}`
@@ -762,11 +676,17 @@ export function calculateLiveForecast(
   const scoreReconciled=tlGoals===0||tlGoals===(currentHomeScore+currentAwayScore);
   if(!scoreReconciled)liveFactors.push("Marcador vs timeline em sincronização");
 
-  const effectiveRemaining=remaining+stoppageUplift;
-  const baselineRemainingHomeXg=Math.max(0,match.homeXg*effectiveRemaining);
-  const baselineRemainingAwayXg=Math.max(0,match.awayXg*effectiveRemaining);
-  const remainingHomeXg=Math.max(0,baselineRemainingHomeXg*homeMultiplier);
-  const remainingAwayXg=Math.max(0,baselineRemainingAwayXg*awayMultiplier);
+  const baselineRemainingHomeXg=Math.max(0,match.homeXg*remaining);
+  const baselineRemainingAwayXg=Math.max(0,match.awayXg*remaining);
+  const {home:remainingHomeXg,away:remainingAwayXg}=remainingGoals({
+    prior:{home:match.homeXg,away:match.awayXg},
+    priorSource:match.priorSource??"model",
+    minute:playedAt,
+    score:{home:currentHomeScore,away:currentAwayScore},
+    evidence:{reds:{home:homeReds,away:awayReds},xg:observed,shotsOnTarget:shotsOnTargetPair},
+  });
+  const createdSoFar=observed?observed.home+observed.away:shotsOnTargetPair?(shotsOnTargetPair.home+shotsOnTargetPair.away)*0.3:null;
+  const attackPace=createdSoFar===null?null:Number(((createdSoFar+1)/((match.homeXg+match.awayXg)*(1-remaining)+1)).toFixed(2));
   const future=scoreMatrix(remainingHomeXg,remainingAwayXg,-0.1,10);
   const baselineFuture=scoreMatrix(baselineRemainingHomeXg,baselineRemainingAwayXg,-0.1,10);
   const finalMatrix=Array.from({length:currentHomeScore+11},()=>Array.from({length:currentAwayScore+11},()=>0));
@@ -874,6 +794,7 @@ export function calculateLiveForecast(
     secondYellowRisk:{home:homeBookedActive,away:awayBookedActive},
     isHalfTime,
     remainingCurveFraction:Number(remaining.toFixed(4)),
+    attackPace,
     remainingMarkets:{
       over05Remaining:clampProb(over05Remaining),
       over15Remaining:clampProb(over15Remaining),
@@ -1075,6 +996,13 @@ export function impliedTotalGoals(total: MarketTotal | null | undefined): number
  * same distribution. `modelRaw` stays independent for audit.
  */
 export function anchorMatchToMarket(match: MatchView): MatchView {
+  if (match.phase === "in") {
+    if (!match.preMatch?.odds) return { ...match, consensus: null, priorSource: "model" };
+    const before = anchorMatchToMarket({ ...match, phase: "pre", odds: match.preMatch.odds, marketTotal: match.preMatch.total });
+    return before.consensus
+      ? { ...match, consensus: null, homeXg: before.homeXg, awayXg: before.awayXg, model: before.model, markets: before.markets, priorSource: "odds" }
+      : { ...match, consensus: null, priorSource: "model" };
+  }
   const consensus = computeMarketConsensus(match);
   if (!consensus) return { ...match, consensus };
   const total = Math.min(6.5, Math.max(0.8, impliedTotalGoals(match.marketTotal) ?? match.homeXg + match.awayXg));
@@ -1172,6 +1100,29 @@ export function readTotal(total:EspnTotal|undefined,fallbackLine?:number):Market
   const line=Number(String(total?.over?.close?.line??fallbackLine??"").replace(/[^0-9.]/g,""));
   return over&&under&&line>0?{line,over,under}:null;
 }
+/** Prices seen before kickoff in this session, so a match that starts keeps its starting point. */
+const lastPreMatchPrices=new Map<string,NonNullable<MatchView["preMatch"]>>();
+function openingOdds(odds:AmericanOdds|undefined):MarketOdds{
+  const side=(v:AmericanSide|undefined)=>americanToDecimal(v?.open?.odds);
+  const ml=odds?.moneyline,home=side(ml?.home),draw=side(ml?.draw),away=side(ml?.away);
+  return home&&draw&&away?{home,draw,away}:null;
+}
+function preMatchPrices(id:string,phase:Phase,odds:NonNullable<NonNullable<EspnEvent["competitions"]>[number]["odds"]>[number]|undefined):MatchView["preMatch"]{
+  if(phase==="pre"){
+    const now=readOdds(odds);
+    if(now)lastPreMatchPrices.set(id,{odds:now,total:readTotal(odds?.total,odds?.overUnder)});
+    return null;
+  }
+  if(phase!=="in")return null;
+  const seen=lastPreMatchPrices.get(id);
+  if(seen)return seen;
+  const opening=openingOdds(odds);
+  return opening?{odds:opening,total:null}:null;
+}
+function teamIdentity(team:{id?:string;logo?:string}|undefined):TeamIdentity|null{
+  if(!team?.id||!/^\d+$/.test(team.id))return null;
+  return {id:team.id,logo:typeof team.logo==="string"&&/^https:\/\/[a-z0-9.-]*espncdn\.com\//i.test(team.logo)?team.logo:null};
+}
 function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatchResult[]):MatchView|null{
   const comp=event.competitions?.[0],sides=comp?.competitors??[];
   const home=sides.find(x=>x.homeAway==="home")??sides[0],away=sides.find(x=>x.homeAway==="away")??sides[1];
@@ -1186,7 +1137,9 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
     homeScore:Number.isFinite(hs)?hs:null,awayScore:Number.isFinite(as)?as:null,
     formHome:home.form??"",formAway:away.form??"",...model,odds:readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null,
     marketTotal:readTotal(comp?.odds?.[0]?.total,comp?.odds?.[0]?.overUnder),
-    modelSource:"recent-form",historicalMatches:0};
+    modelSource:"recent-form",historicalMatches:0,
+    homeTeam:teamIdentity(home.team),awayTeam:teamIdentity(away.team)};
+  mapped.preMatch=preMatchPrices(mapped.id,phase,comp?.odds?.[0]);
   return applyHistoricalStrengthToMatch(mapped, history);
 }
 export function footballDateKey(offset:number){const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Lisbon",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));const d=new Date(Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day)+offset));return d.getUTCFullYear()+String(d.getUTCMonth()+1).padStart(2,"0")+String(d.getUTCDate()).padStart(2,"0");}
@@ -1592,9 +1545,35 @@ export type MatchDetail = {
   statistics: Array<{ name: string; home: string; away: string; category: string }>;
   timeline: MatchTimelineEvent[];
   lineups: { home: TeamLineup | null; away: TeamLineup | null };
+  /** Last finished matches of each team, most recent first. */
+  lastGames?: { home: TeamPastGame[]; away: TeamPastGame[] };
+  /** Loaded only for the match that is open (`loadMatchPressure`). */
+  pressure?: MatchPressure | null;
   status: "available" | "partial" | "unavailable";
   updatedAt: string;
 };
+export type TeamPastGame = {
+  id: string; date: string; competition: string; opponent: string; opponentLogo: string | null;
+  atHome: boolean; goalsFor: number; goalsAgainst: number; result: "W" | "D" | "L";
+};
+/** ESPN `lastFiveGames` seen from one team. */
+export function parseLastGames(payload:unknown,teamId:string):TeamPastGame[]{
+  const block=array(record(payload)?.lastFiveGames).map(record).find(b=>String(record(b?.team)?.id??"")===teamId);
+  if(!teamId||!block)return [];
+  return array(block.events).flatMap((raw):TeamPastGame[]=>{
+    const ev=record(raw),opponent=record(ev?.opponent);
+    if(!ev||!opponent)return [];
+    const homeGoals=Number(ev.homeTeamScore),awayGoals=Number(ev.awayTeamScore),date=String(ev.gameDate??"");
+    if(ev.homeTeamScore==null||ev.awayTeamScore==null||!Number.isInteger(homeGoals)||!Number.isInteger(awayGoals)||!Number.isFinite(Date.parse(date)))return [];
+    const atHome=String(ev.homeTeamId??"")===teamId;
+    const goalsFor=atHome?homeGoals:awayGoals,goalsAgainst=atHome?awayGoals:homeGoals;
+    const logo=String(ev.opponentLogo??opponent.logo??"");
+    // ESPN keeps the shoot-out winner in gameResult; the goals decide only when it is missing.
+    const result=ev.gameResult==="W"||ev.gameResult==="D"||ev.gameResult==="L"?ev.gameResult:goalsFor>goalsAgainst?"W":goalsFor===goalsAgainst?"D":"L";
+    return [{id:String(ev.id??date),date,competition:String(ev.competitionName??ev.leagueName??""),opponent:String(opponent.displayName??""),
+      opponentLogo:/^https:\/\/[a-z0-9.-]*espncdn\.com\//i.test(logo)?logo:null,atHome,goalsFor,goalsAgainst,result}];
+  }).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date)).slice(0,5);
+}
 const detailCache=new Map<string,{expires:number;value:MatchDetail}>();
 const detailRequests=new Map<string,Promise<MatchDetail>>();
 function record(value:unknown):Record<string,unknown>|null{return value&&typeof value==="object"&&!Array.isArray(value)?value as Record<string,unknown>:null;}
@@ -1695,6 +1674,13 @@ export function statisticCategory(name:string):string{
   if(key.includes("save")||key.includes("tackle")||key.includes("clearance")||key.includes("block")||key.includes("defesa")||key.includes("desarme")||key.includes("alivio"))return "Defesa";
   if(key.includes("offside")||key.includes("foradejogo"))return "Fora de jogo";
   return "Outras estatísticas";
+}
+/** Plays with position for one match, reduced to pressure by zone. `null` when ESPN does not publish them. */
+export async function loadMatchPressure(match:Pick<MatchView,"id"|"leagueId"|"phase"|"homeTeam"|"awayTeam">):Promise<MatchPressure|null>{
+  if(match.phase==="pre"||!match.homeTeam||!/^\d+$/.test(match.id)||!COMPETITIONS.some(c=>c.id===match.leagueId))return null;
+  const response=await fetch(`/api/espn/soccer/plays?leagueId=${encodeURIComponent(match.leagueId)}&eventId=${match.id}&phase=${match.phase}`,{signal:timeoutSignal(20_000)});
+  if(!response.ok)throw new Error(`plays_${response.status}`);
+  return analysePressure(await response.json() as CompactPlays,match.homeTeam.id,match.awayTeam?.id);
 }
 export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phase):Promise<MatchDetail>{
   const empty=(status:MatchDetail["status"]):MatchDetail=>({statistics:[],timeline:[],lineups:{home:null,away:null},status,updatedAt:new Date().toISOString()});
@@ -1801,7 +1787,7 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
       const hasLineups=Boolean(homeLineup?.starters.length||awayLineup?.starters.length);
       const headerState=String(record(record(headerComp?.status)?.type)?.state??"");
       const ttlMs=headerState==="post"||phase==="post"?24*60*60_000:phase==="in"?25_000:hasLineups?10*60_000:180_000;
-      const value:MatchDetail={statistics,timeline,lineups:{home:homeLineup,away:awayLineup},status:statistics.length||timeline.length||hasLineups?"available":"partial",updatedAt:new Date().toISOString()};
+      const value:MatchDetail={statistics,timeline,lineups:{home:homeLineup,away:awayLineup},lastGames:{home:parseLastGames(payload,homeId),away:parseLastGames(payload,awayId)},status:statistics.length||timeline.length||hasLineups?"available":"partial",updatedAt:new Date().toISOString()};
       detailCache.set(key,{expires:Date.now()+ttlMs,value});return value;
     }catch{return hit?.value??empty("unavailable");}
   })().finally(()=>detailRequests.delete(key));

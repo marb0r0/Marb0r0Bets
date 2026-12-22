@@ -22,6 +22,8 @@ export type TelegramTeamSnapshot = {
   shotsOnTargetFor?: number | null;
   shotsOnTargetAgainst?: number | null;
   venueLabel?: "em casa" | "fora" | "época";
+  /** Últimos jogos terminados, o mais recente primeiro. */
+  lastGames?: Array<{ opponent: string; atHome: boolean; goalsFor: number; goalsAgainst: number; result: TelegramFormResult }>;
 };
 
 export type TelegramH2HMatch = {
@@ -60,6 +62,8 @@ export type TelegramRichContext = {
   book?: string | null;
   thesis?: string | null;
   liveStats?: TelegramLiveStatRow[];
+  /** Golos esperados até agora e domínio recente, quando a ESPN publica as jogadas. */
+  pressure?: { xg: { home: number; away: number }; note: string | null } | null;
   minFairOdds?: number | null;
   stakeUnits?: number | null;
 };
@@ -308,6 +312,22 @@ function buildAnalysisLines(context: TelegramRichContext | undefined): string[] 
     ]);
   }
 
+  // Últimos resultados
+  const gameLines = [context.homeTeam, context.awayTeam].flatMap((t) => {
+    const games = t?.lastGames?.slice(0, 5) ?? [];
+    if (!t || !games.length) return [];
+    return [
+      `*${e(t.name)}*`,
+      ...games.map((g) => {
+        const dot = g.result === "W" ? "🟢" : g.result === "D" ? "🟡" : "🔴";
+        return `${dot} *${e(`${g.goalsFor}-${g.goalsAgainst}`)}* ${e(`${g.opponent} (${g.atHome ? "casa" : "fora"})`)}`;
+      }),
+    ];
+  });
+  if (gameLines.length > 0) {
+    sections.push([`🗓 *${e("Últimos 5 jogos")}* _${e("(o mais recente primeiro)")}_`, ...gameLines]);
+  }
+
   // 2. Estatísticas ao vivo (quando em jogo)
   if (Array.isArray(context.liveStats) && context.liveStats.length > 0) {
     sections.push([
@@ -359,8 +379,9 @@ function buildAnalysisLines(context: TelegramRichContext | undefined): string[] 
   // 5. Probabilidades do modelo
   if (context.probs) {
     const p = context.probs;
+    const live = Boolean(context.liveStats?.length);
     const probLines = [
-      `🎯 *${e("Probabilidades do modelo")}*`,
+      `🎯 *${e(live ? "O que se esperava antes do jogo" : "Probabilidades")}*`,
       `1 *${e(`${Math.round(p.homePct)}%`)}* · X *${e(`${Math.round(p.drawPct)}%`)}* · 2 *${e(`${Math.round(p.awayPct)}%`)}*`,
       `${e("Mais de")} 1\\.5 *${e(`${Math.round(p.over15Pct)}%`)}* · 2\\.5 *${e(`${Math.round(p.over25Pct)}%`)}* · 3\\.5 *${e(`${Math.round(p.over35Pct)}%`)}*`,
       `${e("Ambas marcam")} *${e(`${Math.round(p.bttsPct)}%`)}*`,
@@ -919,19 +940,22 @@ export function formatLiveReadingAlert(
     `📊 ${e(reading.trendLabel)} _${e(`(${reading.confidenceLabel}${reading.trustGrade ? ` · confiança ${reading.trustGrade.toLowerCase()}` : ""})`)}_`,
     ...(reading.liveProbPct
       ? [
-          `🧮 ${e("Probabilidades live:")} 1 *${e(`${Math.round(reading.liveProbPct.home)}%`)}* · X *${e(`${Math.round(reading.liveProbPct.draw)}%`)}* · 2 *${e(`${Math.round(reading.liveProbPct.away)}%`)}*`,
+          `🧮 ${e("Resultado final:")} 1 *${e(`${Math.round(reading.liveProbPct.home)}%`)}* · X *${e(`${Math.round(reading.liveProbPct.draw)}%`)}* · 2 *${e(`${Math.round(reading.liveProbPct.away)}%`)}*`,
         ]
       : []),
     ...(reading.remainingXg
       ? [
-          `⚡ ${e(`xG restante: ${(reading.remainingXg.home + reading.remainingXg.away).toFixed(2)} (${reading.remainingXg.home.toFixed(2)} — ${reading.remainingXg.away.toFixed(2)})`)}`,
+          `⚡ ${e(`Golos que ainda se esperam: ${reading.remainingXg.home.toFixed(1)} — ${reading.remainingXg.away.toFixed(1)}`)}`,
         ]
       : []),
-    `📈 ${e("Tendência de golos:")} Over 2\\.5 *${e(`${Math.round(reading.over25Pct)}%`)}* · ${e("Ambas marcam")} *${e(`${Math.round(reading.bttsPct)}%`)}*`,
+    ...(reading.context?.pressure
+      ? [`🥅 ${e(`Golos esperados até agora: ${reading.context.pressure.xg.home.toFixed(1)} — ${reading.context.pressure.xg.away.toFixed(1)}`)}`]
+      : []),
+    `📈 ${e("Golos:")} ${e("mais de")} 2\\.5 *${e(`${Math.round(reading.over25Pct)}%`)}* · ${e("Ambas marcam")} *${e(`${Math.round(reading.bttsPct)}%`)}*`,
     ...(reading.momentumNote ? [`🔥 ${e(reading.momentumNote)}`] : []),
-    reading.liveOdds
-      ? `💰 Odds live: 1 *${e(reading.liveOdds.home.toFixed(2))}* · X *${e(reading.liveOdds.draw.toFixed(2))}* · 2 *${e(reading.liveOdds.away.toFixed(2))}*`
-      : `💰 Odds live: _${e("indisponíveis neste feed")}_`
+    ...(reading.liveOdds
+      ? [`💰 Odds agora: 1 *${e(reading.liveOdds.home.toFixed(2))}* · X *${e(reading.liveOdds.draw.toFixed(2))}* · 2 *${e(reading.liveOdds.away.toFixed(2))}*`]
+      : [])
   );
 
   const analysisLines = buildAnalysisLines(reading.context);

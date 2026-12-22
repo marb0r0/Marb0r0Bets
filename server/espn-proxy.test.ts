@@ -120,3 +120,38 @@ test("espn-proxy classifies fetch timeouts as 504 espn_timeout", async () => {
   assert.deepEqual(r.body, { error: "espn_timeout" });
   assert.equal(getEspnProxyStats().timeouts, 1);
 });
+
+test("soccer/plays junta as páginas, reduz as jogadas e trata a ausência como dado em falta", async () => {
+  resetServerEspnProxyForTests();
+  const play = (team: number, minute: number) => ({
+    type: { type: "pass" }, clock: { value: minute * 60 }, period: { number: 1 }, fieldPositionX: 70, fieldPositionY: 40,
+    team: { $ref: `http://sports.core.api.espn.com/v2/teams/${team}?lang=en` },
+  });
+  const urls: string[] = [];
+  const fetcher = (async (url: string) => {
+    urls.push(String(url));
+    // A segunda página começa pela outra equipa: os índices têm de ser refeitos.
+    const items = String(url).endsWith("page=1") ? [play(1, 1), play(2, 2)] : [play(2, 60), play(1, 61)];
+    return new Response(JSON.stringify({ pageCount: 2, items }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const send = async (query: Record<string, unknown>, f: typeof fetch) => {
+    let status = 0, body: any = null;
+    const headers: Record<string, string> = {};
+    await dispatchEspnProxy("soccer/plays", query, {
+      setHeader: (k: string, v: string) => { headers[k] = v; },
+      status: (code: number) => { status = code; return { json: (b: unknown) => { body = b; } }; },
+    }, f, { edgeCache: true });
+    return { status, body, headers };
+  };
+  const ok = await send({ leagueId: "por.1", eventId: "123", phase: "in" }, fetcher);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.body.teams, ["1", "2"]);
+  assert.deepEqual(ok.body.plays.map((p: unknown[]) => p[2]), [0, 1, 1, 0]);
+  assert.match(ok.headers["Cache-Control"], /s-maxage=25/);
+  await send({ leagueId: "por.1", eventId: "123", phase: "in" }, fetcher);
+  assert.equal(urls.length, 2, "a segunda leitura vem da cache");
+
+  const missing = await send({ leagueId: "por.1", eventId: "404", phase: "in" }, (async () => new Response("{}", { status: 404 })) as unknown as typeof fetch);
+  assert.deepEqual([missing.status, missing.body.available], [200, false]);
+  assert.equal((await send({ leagueId: "../x", eventId: "1" }, fetcher)).status, 400);
+});

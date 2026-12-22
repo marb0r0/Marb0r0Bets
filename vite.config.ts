@@ -14,8 +14,8 @@ export default defineConfig({
         short_name: "Marb0r0Bets",
         description:
           "Plataforma de inteligência desportiva com modelos Dixon-Coles, conselho de agentes e auditoria de banca.",
-        theme_color: "#090e0c",
-        background_color: "#0a100d",
+        theme_color: "#e0d4bf",
+        background_color: "#ece4d6",
         display: "standalone",
         start_url: "/",
         scope: "/",

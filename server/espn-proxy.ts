@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Express, Request, Response } from "express";
 import { feedResilience } from "./feed-resilience.ts";
+import { compactPlays, type CompactPlays } from "../src/lib/match-pressure.ts";
 
 type ServerEspnCacheEntry = {
   body: unknown;
@@ -220,6 +221,8 @@ export async function fetchEspnJsonWithServerCache(options: {
   persistToDisk?: boolean;
   dynamicTtl?: (payload: unknown) => { ttlMs: number; staleTtlMs: number };
   fetcher?: typeof fetch;
+  /** Reduces the payload before it is cached. */
+  transform?: (payload: unknown) => unknown;
 }): Promise<FetchResult> {
   ensureDiskHydrated();
   const now = Date.now();
@@ -353,6 +356,7 @@ export async function fetchEspnJsonWithServerCache(options: {
       const ttlConfig = options.dynamicTtl
         ? options.dynamicTtl(payload)
         : { ttlMs: options.ttlMs, staleTtlMs: options.staleTtlMs };
+      if (options.transform) payload = options.transform(payload);
       const ts = Date.now();
       cacheStore.set(options.cacheKey, {
         body: payload,
@@ -400,6 +404,62 @@ export async function fetchEspnJsonWithServerCache(options: {
 
   inflightStore.set(options.cacheKey, task);
   return task;
+}
+
+const PLAYS_PAGE_SIZE = 1000;
+type PlaysPage = CompactPlays & { pages: number };
+
+/** Jogadas com posição de um jogo. A ESPN publica-as por páginas; durante o jogo só a última muda. */
+export async function fetchMatchPlays(
+  leagueId: string,
+  eventId: string,
+  phase: string,
+  fetcher?: typeof fetch
+): Promise<FetchResult> {
+  const live = phase !== "post";
+  const page = (number: number, complete: boolean) =>
+    fetchEspnJsonWithServerCache({
+      cacheKey: `soccer:plays:${leagueId}:${eventId}:${number}`,
+      targetUrl: `https://sports.core.api.espn.com/v2/sports/soccer/leagues/${encodeURIComponent(leagueId)}/events/${encodeURIComponent(eventId)}/competitions/${encodeURIComponent(eventId)}/plays?limit=${PLAYS_PAGE_SIZE}&page=${number}`,
+      ttlMs: live ? (complete ? 5 * 60_000 : 25_000) : 6 * 60 * 60_000,
+      staleTtlMs: live ? 5 * 60_000 : 24 * 60 * 60_000,
+      dynamicTtl: (payload) => {
+        const pages = Number((payload as { pageCount?: unknown }).pageCount) || 1;
+        const ttlMs = live ? (number < pages ? 5 * 60_000 : 25_000) : 6 * 60 * 60_000;
+        return { ttlMs, staleTtlMs: live ? 5 * 60_000 : 24 * 60 * 60_000 };
+      },
+      transform: (payload): PlaysPage => {
+        const raw = payload as { items?: unknown; pageCount?: unknown };
+        return { ...compactPlays(Array.isArray(raw.items) ? raw.items : []), pages: Number(raw.pageCount) || 0 };
+      },
+      fetcher,
+    });
+
+  const first = await page(1, false);
+  const none: CompactPlays = { available: false, teams: [], plays: [] };
+  // 404: a ESPN não publica jogadas deste jogo. Não é uma avaria.
+  if (first.status === 404) return { ...first, status: 200, body: none };
+  if (first.status !== 200) return first;
+  const pages = Math.min(4, (first.body as PlaysPage).pages);
+  const rest = await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => page(i + 2, i + 2 < pages)));
+  const merged: CompactPlays = { available: false, teams: [...(first.body as PlaysPage).teams], plays: [...(first.body as PlaysPage).plays] };
+  for (const result of rest) {
+    if (result.status !== 200) return result;
+    const body = result.body as PlaysPage;
+    for (const play of body.plays) {
+      const teamId = body.teams[play[2]];
+      let index = merged.teams.indexOf(teamId);
+      if (index < 0) {
+        if (merged.teams.length === 2) continue;
+        index = merged.teams.push(teamId) - 1;
+      }
+      const moved: CompactPlays["plays"][number] = [...play];
+      moved[2] = index as 0 | 1;
+      merged.plays.push(moved);
+    }
+  }
+  merged.available = merged.plays.length > 0;
+  return { ...(rest.at(-1) ?? first), body: merged };
 }
 
 type ProxyResponseLike = {
@@ -467,6 +527,27 @@ export async function dispatchEspnProxy(
             : "public, s-maxage=120, stale-while-revalidate=600"
         : "no-store";
       sendProxyResult(res, result, cc);
+      return true;
+    }
+
+    case "soccer/plays": {
+      const leagueId = q("leagueId");
+      const eventId = q("eventId");
+      const phase = q("phase", "in");
+      if (!isValidSlug(leagueId) || !isValidNumericId(eventId)) {
+        res.status(400).json({ error: "invalid_parameters" });
+        return true;
+      }
+      const result = await fetchMatchPlays(leagueId, eventId, phase, fetcher);
+      sendProxyResult(
+        res,
+        result,
+        !edge
+          ? "no-store"
+          : phase === "post"
+            ? "public, s-maxage=3600, stale-while-revalidate=86400"
+            : "public, s-maxage=25, stale-while-revalidate=60"
+      );
       return true;
     }
 
@@ -701,6 +782,7 @@ export function registerEspnProxyRoutes(
 ): void {
   const routes = [
     "soccer/summary",
+    "soccer/plays",
     "soccer/standings",
     "soccer/teams",
     "soccer/roster",

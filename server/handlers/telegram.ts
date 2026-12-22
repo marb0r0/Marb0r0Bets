@@ -14,6 +14,7 @@ import { TIPSTER_STANDARD } from "../../src/lib/tipster-engine.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evidence.ts";
 import {
   calculateLiveForecast,
+  parseLastGames,
   collectCompletedMatchesForLedger,
   fetchFootballBoardByDateDirect,
   getLeaguePrior,
@@ -26,6 +27,8 @@ import {
 import { shinFairProbabilities } from "../../src/lib/evolution-agents.ts";
 import { buildPreLiveReading, pickLiveCall } from "../../src/lib/telegram-forecast.ts";
 import { fetchSoccerSummaryRaw } from "../../src/lib/espn-cache.ts";
+import { analysePressure, describePressure, type CompactPlays } from "../../src/lib/match-pressure.ts";
+import { fetchMatchPlays } from "../espn-proxy.ts";
 import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
 import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
@@ -889,6 +892,15 @@ async function fetchTelegramRichContext(match: MatchView): Promise<TelegramRichC
     };
     fillLastFive(baseContext.homeTeam!, homeTeamId, homeNorm);
     fillLastFive(baseContext.awayTeam!, awayTeamId, awayNorm);
+    baseContext.homeTeam!.lastGames = parseLastGames(raw, homeTeamId);
+    baseContext.awayTeam!.lastGames = parseLastGames(raw, awayTeamId);
+    if (match.phase === "in") {
+      const plays = await fetchMatchPlays(match.leagueId, match.id, "in");
+      const pressure = plays.status === 200 ? analysePressure(plays.body as CompactPlays, homeTeamId, awayTeamId) : null;
+      baseContext.pressure = pressure
+        ? { xg: { home: pressure.home.xg, away: pressure.away.xg }, note: describePressure(pressure, match.home, match.away) }
+        : null;
+    }
 
     // Head-to-head (latest 4 finished matches)
     const series = Array.isArray(raw.seasonseries)
@@ -1164,6 +1176,7 @@ function buildLiveReading(
     nextCallLabel?: string | null;
     nextCallReason?: string | null;
     liveForecast?: LiveForecast | null;
+    pressureNote?: string | null;
   }
 ): TelegramLiveReading {
   const hs = Number(match.homeScore ?? 0);
@@ -1182,11 +1195,11 @@ function buildLiveReading(
 
   const confidenceLabel =
     fc && liveOdds
-      ? "Dixon-Coles live + odds"
+      ? "modelo e odds ao vivo"
       : fc
-        ? "Dixon-Coles live"
+        ? "modelo ao vivo"
         : match.historicalMatches >= TELEGRAM_MIN_HISTORY && liveOdds
-          ? "modelo + odds live"
+          ? "modelo e odds ao vivo"
           : "estado do jogo";
 
   const remainingFactor = minute > 0 ? Math.max(0.15, (95 - Math.min(90, minute)) / 90) : 0.7;
@@ -1229,7 +1242,7 @@ function buildLiveReading(
         }
       : null,
     remainingXg: fc ? fc.remainingXg : null,
-    momentumNote: fc?.momentumNote ?? null,
+    momentumNote: extras?.pressureNote ?? fc?.momentumNote ?? null,
     varFreezeAlert: Boolean(fc?.varFreezeAlert),
     trustGrade: fc?.liveTrustGrade,
   };
@@ -2614,6 +2627,7 @@ export async function runScheduledLiveScan() {
           nextCallLabel: nextCall.label,
           nextCallReason: nextCall.reason,
           liveForecast,
+          pressureNote: liveCtx.pressure?.note,
         }),
         context: liveCtx,
       };
@@ -3110,6 +3124,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
                 nextCallLabel: nextCall.label,
                 nextCallReason: nextCall.reason,
                 liveForecast,
+                pressureNote: ctx.pressure?.note,
               }),
               context: ctx,
             },

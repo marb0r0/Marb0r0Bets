@@ -1821,9 +1821,10 @@ export function buildAutonomousLiveAgents(
   } else {
     const remFrac = fc.remainingCurveFraction ?? Math.max(0.05, (90 - fc.minute) / 90);
     const priorW = clamp(remFrac, 0.1, 0.9);
-    const hBlend = match.modelRaw.home * priorW + fc.probabilities.home * (1 - priorW);
-    const dBlend = match.modelRaw.draw * priorW + fc.probabilities.draw * (1 - priorW);
-    const aBlend = match.modelRaw.away * priorW + fc.probabilities.away * (1 - priorW);
+    const prior = match.priorSource === "odds" ? match.model : match.modelRaw;
+    const hBlend = prior.home * priorW + fc.probabilities.home * (1 - priorW);
+    const dBlend = prior.draw * priorW + fc.probabilities.draw * (1 - priorW);
+    const aBlend = prior.away * priorW + fc.probabilities.away * (1 - priorW);
     const vote = gateLiveVote(pick1X2(hBlend, dBlend, aBlend));
     votes.push(executedVote("auto-live-bayesian-shrinkage", "Ponderação Bayesiana Prior vs Live", "Modelo de golos", vote, Math.max(hBlend, dBlend, aBlend), `Fusão Prior (${(priorW * 100).toFixed(0)}%) × Live (${((1 - priorW) * 100).toFixed(0)}%) aponta ${vote}.`));
   }
@@ -2752,82 +2753,6 @@ export function refinePreMatchProbabilitiesWithAutonomousAgents(params: {
   return {
     probabilities: finalProbs,
     adjustmentNote: `Refinamento bayesiano autónomo (${decorrelatedConsensus.decisiveFamiliesCount} famílias): Casa ${deltaHomePp >= 0 ? "+" : ""}${deltaHomePp.toFixed(1)} · X ${deltaDrawPp >= 0 ? "+" : ""}${deltaDrawPp.toFixed(1)} · Fora ${deltaAwayPp >= 0 ? "+" : ""}${deltaAwayPp.toFixed(1)} p.p.`,
-  };
-}
-
-/**
- * Applies a bounded (±2.2 p.p.) live Bayesian smoothing pass when live telemetry
- * agents execute cleanly without VAR freeze, desync, or stoppage vetoes.
- */
-export function refineLiveProbabilitiesWithAutonomousAgents(params: {
-  fc: LiveForecast | null;
-  liveConsensus: {
-    topOutcome: "1" | "X" | "2" | null;
-    weightedConsensusPct: number;
-    decisiveFamiliesCount: number;
-    fractured: boolean;
-  };
-}): {
-  probabilities: { home: number; draw: number; away: number } | null;
-  appliedNote: string | null;
-} {
-  const { fc, liveConsensus } = params;
-  if (!fc) return { probabilities: null, appliedNote: null };
-  if (fc.varFreezeAlert || fc.scoreReconciled === false || fc.minute >= 90) {
-    return { probabilities: fc.probabilities, appliedNote: null };
-  }
-  const tel = fc.telemetrySummary;
-  const hasRichTelemetry = Boolean(tel && (tel.hasLiveXg || tel.hasShotsOnTarget || tel.hasTotalShots));
-  if (
-    !hasRichTelemetry ||
-    liveConsensus.fractured ||
-    liveConsensus.decisiveFamiliesCount < 3 ||
-    !liveConsensus.topOutcome ||
-    liveConsensus.weightedConsensusPct < 68
-  ) {
-    return { probabilities: fc.probabilities, appliedNote: null };
-  }
-
-  const eps = 1e-6;
-  let logH = Math.log(clamp(fc.probabilities.home, eps, 1));
-  let logD = Math.log(clamp(fc.probabilities.draw, eps, 1));
-  let logA = Math.log(clamp(fc.probabilities.away, eps, 1));
-
-  // Bounded log-odds tilt proportional to multi-family live consensus strength
-  const tilt = clamp(((liveConsensus.weightedConsensusPct - 65) / 100) * 0.16, 0, 0.055);
-  if (liveConsensus.topOutcome === "1") {
-    logH += tilt;
-  } else if (liveConsensus.topOutcome === "2") {
-    logA += tilt;
-  } else {
-    logD += tilt;
-  }
-
-  // Additional luck-regression nudge if live xG residual disagrees cleanly with scoreboard while consensus aligns
-  if (tel?.hasLiveXg && tel.liveXg) {
-    const netResidual = (tel.liveXg.home - fc.score.home) - (tel.liveXg.away - fc.score.away);
-    if (Math.abs(netResidual) >= 0.65) {
-      const xgTilt = clamp(netResidual * 0.025, -0.04, 0.04);
-      logH += xgTilt;
-      logA -= xgTilt;
-    }
-  }
-
-  const maxL = Math.max(logH, logD, logA);
-  const eH = Math.exp(logH - maxL);
-  const eD = Math.exp(logD - maxL);
-  const eA = Math.exp(logA - maxL);
-  const denom = eH + eD + eA || 1;
-
-  const h = clamp(eH / denom, 0.01, 0.985);
-  const d = clamp(eD / denom, 0.01, 0.985);
-  const a = clamp(eA / denom, 0.01, 0.985);
-  const norm = h + d + a;
-  const finalProbs = { home: h / norm, draw: d / norm, away: a / norm };
-
-  return {
-    probabilities: finalProbs,
-    appliedNote: `Calibração live autónoma (${liveConsensus.decisiveFamiliesCount} famílias, consenso ${liveConsensus.weightedConsensusPct.toFixed(0)}% em ${liveConsensus.topOutcome}).`,
   };
 }
 

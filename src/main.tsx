@@ -3,15 +3,15 @@ import ReactDOM from "react-dom/client";
 import { registerSW } from "virtual:pwa-register";
 import App from "./App";
 import AppErrorBoundary from "./components/AppErrorBoundary";
-import "@fontsource/barlow/latin-400.css";
-import "@fontsource/barlow/latin-500.css";
-import "@fontsource/barlow/latin-600.css";
-import "@fontsource/barlow/latin-700.css";
-import "@fontsource/barlow-semi-condensed/latin-600.css";
-import "@fontsource/barlow-semi-condensed/latin-700.css";
+import "@fontsource/schibsted-grotesk/latin-400.css";
+import "@fontsource/schibsted-grotesk/latin-500.css";
+import "@fontsource/schibsted-grotesk/latin-600.css";
+import "@fontsource/schibsted-grotesk/latin-700.css";
+import "@fontsource/schibsted-grotesk/latin-800.css";
 import "./styles.css";
 import "./styles-tipster.css";
 import "./styles-boletim.css";
+import "./styles-jogo.css";
 
 // Polyfill AbortSignal.timeout for iOS Safari < 16.4
 if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout !== "function") {

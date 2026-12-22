@@ -55,8 +55,36 @@ Alta Precisão (`npm run backtest:core`, 15 ligas): 20 986 picks, 84,6% previsto
 
 `telegram-forecast.ts` monta as mensagens a partir da mesma previsão. A jogada ao vivo é a linha mais provável no modelo ao vivo entre 55% e 85%; sem modelo ao vivo fiável não há jogada. Medido ao intervalo em 5900 jogos: mais um golo, 77,4% previsto e 79,9% real; mais dois golos, 47,0% e 46,0%.
 
+## Durante o jogo
+
+`live-model.ts` calcula os golos que faltam a cada equipa: golos previstos antes do jogo × parte do jogo que falta × ajustes. Os ajustes foram medidos, não escolhidos: um vermelho a mais corta cerca de 38% dos golos da equipa; quem perde por um marca cerca de 13% mais.
+
+Ajustado em 760 jogos (Premier League e La Liga 2015/16) e testado em 380 da Serie A, em oito momentos de cada jogo:
+
+| | Perda de Poisson | Golos que faltavam (previsto / real) |
+|---|---|---|
+| Ajustes anteriores, escolhidos à mão | 0,8257 | 1,24 / 1,30 |
+| Modelo atual | 0,8018 | 1,32 / 1,30 |
+
+Diferença: −0,024, intervalo de 95% de −0,033 a −0,013. Com odds como ponto de partida, remates, golos esperados e domínio territorial não melhoraram a previsão: só contam quando não há odds. Os votos dos agentes ao vivo também deixaram de mexer na probabilidade.
+
+## Pressão
+
+`/api/espn/soccer/plays` lê as jogadas com posição da ESPN e reduz cada uma a sete valores. `match-pressure.ts` calcula:
+
+- Domínio: fatia dos passes feitos no último terço, no jogo e nos últimos 15 minutos.
+- Hipótese de golo de cada remate, por distância, ângulo, cabeça e livre. No teste (Serie A): perda 0,248, contra 0,230 do modelo da StatsBomb, que conhece a posição dos defesas; 874 golos previstos, 858 reais.
+- Perigo por zona, para o gráfico de momentos.
+
+A pressão explica o jogo e aparece no cartão, nos agentes e no Telegram. Não altera a probabilidade. Só é lida para o jogo aberto.
+
+## Dados e projetos usados
+
+- [StatsBomb Open Data](https://github.com/statsbomb/open-data): dados dos ajustes acima. A app só leva os coeficientes.
+- Ideias de método: [socceraction](https://github.com/ML-KULeuven/socceraction) (valor por zona), [penaltyblog](https://github.com/martineastwood/penaltyblog) (modelos de golos), [mplsoccer](https://github.com/andrewRowlinson/mplsoccer) (desenho do campo). Nenhum código foi copiado.
+
 ## Limites
 
 - Não há vantagem comprovada contra as casas. Com a previsão ancorada no mercado, a odd dessa casa nunca aparece como valor; só outra casa que pague acima do preço justo.
 - As odds do teste são da Bet365 antes do jogo; as da app vêm da ESPN.
-- O modelo ao vivo só foi medido ao intervalo e partindo da previsão ancorada. Na app, um jogo que já começou usa o modelo das equipas como ponto de partida.
+- O modelo ao vivo foi medido em ligas de 2015/16. Se a app só vir o jogo depois de começar, parte das odds de abertura.

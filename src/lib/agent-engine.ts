@@ -1,3 +1,4 @@
+import { describePressure } from "./match-pressure.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_AGENT_NOTE } from "./model-evidence.ts";
 import { calibrateMarketProbability } from "./market-calibration.ts";
 import {
@@ -38,7 +39,6 @@ import {
   buildAutonomousLiveAgents,
   buildAutonomousPreMatchAgents,
   evaluatePrecisionMetaConsensus,
-  refineLiveProbabilitiesWithAutonomousAgents,
   refinePreMatchProbabilitiesWithAutonomousAgents,
   type PrecisionMetaConsensus,
 } from "./autonomous-agents.ts";
@@ -4444,7 +4444,7 @@ export function runLiveMatchAgents(
 
   const votes: AgentConsensusVote[] = [
     (() => {
-      if (!hasHist && !hasForm) {
+      if (!hasHist && !hasForm && match.priorSource !== "odds") {
         return {
           id: "live-prior",
           agent: "Prior Pré-Jogo (Dixon–Coles)",
@@ -4455,11 +4455,12 @@ export function runLiveMatchAgents(
           reason: "Sem histórico nem forma mínima para sustentar o prior pré-jogo.",
         };
       }
-      const pCode = pick1X2(match.modelRaw.home, match.modelRaw.draw, match.modelRaw.away);
+      const prior = match.priorSource === "odds" ? match.model : match.modelRaw;
+      const pCode = pick1X2(prior.home, prior.draw, prior.away);
       const xgDiff = match.homeXg - match.awayXg;
       const st = _context?.standings;
       const priorRaw: "1" | "X" | "2" | "neutro" =
-        Math.abs(xgDiff) < 0.2 ? (match.modelRaw.draw >= 0.27 ? "X" : "neutro") : pCode;
+        Math.abs(xgDiff) < 0.2 ? (prior.draw >= 0.27 ? "X" : "neutro") : pCode;
       const stalePre =
         Boolean(fc && fc.minute >= 60 && ((scoreDiff >= 2 && priorRaw !== "1") || (scoreDiff <= -2 && priorRaw !== "2")));
       const priorVote = stalePre ? ("neutro" as const) : fc ? gateLiveVote(priorRaw) : priorRaw;
@@ -4477,7 +4478,9 @@ export function runLiveMatchAgents(
         status: "executed" as const,
         vote: priorVote,
         confidence: priorVote === "neutro" ? 0.45 : Math.min(0.84, (hasHist ? 0.72 : 0.52) + (alignedWithTable ? 0.04 : 0)),
-        reason: hasHist
+        reason: match.priorSource === "odds"
+          ? `Odds antes do jogo: golos esperados ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}${tableStr}.`
+          : hasHist
           ? `Base histórica (${match.historicalMatches}j): xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}${tableStr}.`
           : `Base de forma recente: xG ${match.homeXg.toFixed(2)}–${match.awayXg.toFixed(2)}${tableStr}.`,
       };
@@ -4522,6 +4525,21 @@ export function runLiveMatchAgents(
       };
     })(),
     (() => {
+      const pressure = detail?.pressure ?? null;
+      if (fc && pressure?.recentTilt != null && pressure.lastMinute >= 10) {
+        const recent = pressure.recentTilt;
+        const xgGap = pressure.recentXg.home - pressure.recentXg.away;
+        const vote = gateLiveVote(recent >= 0.62 && xgGap > -0.1 ? "1" : recent <= 0.38 && xgGap < 0.1 ? "2" : "neutro");
+        return {
+          id: "live-pressure",
+          agent: "Pressão Territorial & Cantos",
+          family: "Ritmo live",
+          status: "executed" as const,
+          vote,
+          confidence: vote === "neutro" ? 0.5 : Math.min(0.84, 0.5 + Math.abs(recent - 0.5) * 0.7),
+          reason: `${describePressure(pressure, match.home, match.away)}. Golos esperados nesse período: ${pressure.recentXg.home.toFixed(2)}–${pressure.recentXg.away.toFixed(2)}. Bolas recuperadas no campo adversário: ${pressure.home.highRegains}–${pressure.away.highRegains}.`,
+        };
+      }
       if (!fc || !tel || (!tel.hasCorners && !tel.hasPossession)) {
         return {
           id: "live-pressure",
@@ -4899,14 +4917,8 @@ export function runLiveMatchAgents(
   const liveAgentWeights = resolvedLearning?.agentWeightsLive;
   const consensus = decorrelateAgentVotes(votes, liveFamilyWeights, liveAgentWeights);
   const executedAgents = votes.filter((v) => v.status === "executed").length;
-  const refinedLive = refineLiveProbabilitiesWithAutonomousAgents({
-    fc,
-    liveConsensus: consensus,
-  });
-  const effectiveFc =
-    fc && refinedLive.probabilities
-      ? { ...fc, probabilities: refinedLive.probabilities }
-      : fc;
+  // Os votos explicam o jogo; a probabilidade é a do modelo medido (docs/AGENT_ARCHITECTURE.md).
+  const effectiveFc = fc;
 
   const telemetryScore = !fc || !tel
     ? 0
@@ -4995,8 +5007,10 @@ export function runLiveMatchAgents(
   } else {
     supervisor = {
       decision: "acompanhar",
-      headline: `Acompanhar ao vivo · Consenso ${consensus.topOutcome ?? "—"} (${consensus.weightedConsensusPct.toFixed(0)}%)`,
-      reason: `Fiabilidade ${reliabilityTotal}/100 com telemetria validada (${tel?.hasLiveXg ? "xG live" : "remates enquadrados"}) e sem alertas de integridade.`,
+      headline: consensus.topOutcome
+        ? `Os agentes apontam para ${consensus.topOutcome === "1" ? match.home : consensus.topOutcome === "2" ? match.away : "o empate"} (${consensus.weightedConsensusPct.toFixed(0)}% de acordo)`
+        : "Os agentes não estão de acordo",
+      reason: `Fiabilidade dos dados: ${reliabilityTotal} em 100. Marcador e acontecimentos confirmados.`,
       blockers,
       cautions,
       recommendedAction: "Referência justa do modelo ativa (sem odds live de bookmaker verificadas no feed).",
@@ -5062,7 +5076,7 @@ export function runLiveMatchAgents(
     const baseMap = new Map(baseMarkets.map((m) => [m.name, m.probability]));
     const baseTotalRem = Math.max(0.05, baseHomeRem + baseAwayRem);
     const liveTotalRem = fc.remainingXg.home + fc.remainingXg.away;
-    const paceRatio = Number((liveTotalRem / baseTotalRem).toFixed(2));
+    const paceRatio = fc.attackPace ?? 1;
     const paceLabel: LiveMatchStudy["paceLabel"] =
       paceRatio >= 1.24 ? "Frenético" : paceRatio >= 1.07 ? "Aberto" : paceRatio <= 0.84 ? "Fechado" : "Equilibrado";
 
@@ -5110,7 +5124,7 @@ export function runLiveMatchAgents(
     const recentMom = fc.recentMomentum ?? null;
 
     const keyDrivers: string[] = [
-      `Ritmo ${paceLabel.toLowerCase()} (×${paceRatio.toFixed(2)} vs prior pré-jogo)`,
+      `Ritmo ${paceLabel.toLowerCase()} (×${paceRatio.toFixed(2)} vs o esperado antes do jogo)`,
       ...(recentMom ? [recentMom.summary] : []),
       ...(tel?.liveXg ? [`xG ao vivo: ${tel.liveXg.home.toFixed(2)} – ${tel.liveXg.away.toFixed(2)}`] : []),
       ...(tel?.shotsOnTarget ? [`Remates enquadrados: ${tel.shotsOnTarget.home} – ${tel.shotsOnTarget.away}`] : []),
@@ -5353,8 +5367,8 @@ export function runLiveMatchAgents(
         (sideVotesLeader === "2" || voteAway >= 3 ? 5 : 0),
       thesis:
         goalDiff < 0
-          ? `${match.away} vence ${h}–${a} aos ${min}' com controlo live (${xgRatioText}) e projeção sólida para fechar o triunfo.`
-          : `${match.away} apresenta ritmo atacante superior nesta fase (${xgRatioText}) para virar ou resolver fora.`,
+          ? `${match.away} vence ${h}–${a} aos ${min}' e tem ${pct(fc.probabilities.away)} de hipótese de segurar o resultado (${xgRatioText}).`
+          : `${match.away} tem ${pct(fc.probabilities.away)} de hipótese de vencer (${xgRatioText}).`,
       backingFactors: [
         xgRatioText,
         ...(recentMom?.dominantSide === "away" ? [recentMom.summary] : []),

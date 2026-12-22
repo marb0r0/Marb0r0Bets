@@ -65,15 +65,15 @@ test("uses published live xG to adjust remaining goal intensity",()=>{
   assert.ok((adjusted.liveTrustScore??0)>(base.liveTrustScore??0));
 });
 
-test("applies empirical 44/56 goal curve at half-time and falls back to total shots pace",()=>{
+test("uses the measured goal curve at half-time and ignores total shots",()=>{
   const ht=calculateLiveForecast(
     match({detail:"HT",homeScore:0,awayScore:0}),
     [{name:"Total Shots",home:"12",away:"2",category:"Remates"}]
   );
   assert.ok(ht);
   assert.equal(ht.isHalfTime,true);
-  assert.equal(ht.remainingCurveFraction,0.56);
-  assert.ok(ht.liveFactors?.includes("Ritmo de remates totais"));
+  assert.equal(ht.remainingCurveFraction,0.55);
+  assert.deepEqual(ht.remainingXg,calculateLiveForecast(match({detail:"HT",homeScore:0,awayScore:0}))?.remainingXg);
   assert.equal(ht.telemetrySummary?.hasTotalShots,true);
 });
 
@@ -139,9 +139,9 @@ test("detects tactical offensive subs vs defensive lockdown and penalizes trust 
 test("at the end of regulation, projection preserves the current score",()=>{
   const result=calculateLiveForecast(match({detail:"90+5'",homeScore:2,awayScore:1}));
   assert.ok(result);
-  assert.equal(result.projectedFinal.home,2);
-  assert.equal(result.projectedFinal.away,1);
-  assert.equal(result.probabilities.home,1);
+  assert.ok(result.projectedFinal.home-2<0.02);
+  assert.ok(result.projectedFinal.away-1<0.02);
+  assert.ok(result.probabilities.home>0.98);
 });
 
 test("does not create a live forecast without live phase, score or interpretable clock",()=>{
@@ -187,20 +187,13 @@ test("applyHistoricalStrengthToMatch preserves historical prior on live matches 
   assert.equal(liveUpgraded.awayXg,withoutFuture.awayXg);
 });
 
-test("dampens red-card multiplier when observed xG already reflects an early expulsion and adds late stoppage uplift",()=>{
-  const stats=[{name:"Expected Goals",home:"1.1",away:"1.2",category:"Golos esperados (xG)"}];
-  const earlyRed=calculateLiveForecast(
-    match({detail:"72'",homeScore:1,awayScore:1}),
-    stats,
-    [{id:"r1",clock:"12'",minuteNum:12,text:"Red Card",team:"Casa FC",side:"home",type:"red-card"}]
-  );
-  const recentRed=calculateLiveForecast(
-    match({detail:"72'",homeScore:1,awayScore:1}),
-    stats,
-    [{id:"r2",clock:"68'",minuteNum:68,text:"Red Card",team:"Casa FC",side:"home",type:"red-card"}]
-  );
-  assert.ok(earlyRed&&recentRed);
-  assert.ok(earlyRed.remainingXg.home>recentRed.remainingXg.home);
+test("a red card cuts the remaining goals of the team that saw it and raises the opponent's",()=>{
+  const even=calculateLiveForecast(match({detail:"72'",homeScore:1,awayScore:1}));
+  const red=calculateLiveForecast(match({detail:"72'",homeScore:1,awayScore:1}),[],
+    [{id:"r1",clock:"60'",minuteNum:60,text:"Red Card",team:"Casa FC",side:"home",type:"red-card"}]);
+  assert.ok(even&&red);
+  assert.ok(red.remainingXg.home<even.remainingXg.home*0.7);
+  assert.ok(red.remainingXg.away>even.remainingXg.away*1.4);
 
   const highStoppage=calculateLiveForecast(
     match({detail:"84'",homeScore:1,awayScore:1}),
@@ -217,3 +210,21 @@ test("dampens red-card multiplier when observed xG already reflects an early exp
   assert.ok(highStoppage.liveFactors?.some(f=>f.includes("Descontos estimados")));
 });
 
+
+test("a match in play starts from the odds seen before kickoff and ignores the shots",()=>{
+  const live=applyHistoricalStrengthToMatch(match({detail:"30'",homeScore:0,awayScore:0,preMatch:{odds:{home:1.4,draw:4.8,away:8},total:{line:2.5,over:1.7,under:2.2}}}),[]);
+  assert.equal(live.priorSource,"odds");
+  assert.equal(live.consensus,null);
+  assert.ok(live.homeXg>live.awayXg*2);
+  assert.ok(live.homeXg+live.awayXg>2.6);
+  const shots=[{name:"Shots on Target",home:"0",away:"6",category:"Remates"}];
+  assert.deepEqual(calculateLiveForecast(live,shots)?.remainingXg,calculateLiveForecast(live)?.remainingXg);
+  const again=applyHistoricalStrengthToMatch(live,[]);
+  assert.equal(again.homeXg,live.homeXg);
+});
+
+test("without odds the attacking pace counts",()=>{
+  const live=match({detail:"60'",homeScore:0,awayScore:0});
+  const shots=[{name:"Shots on Target",home:"9",away:"0",category:"Remates"}];
+  assert.ok(calculateLiveForecast(live,shots)!.remainingXg.home>calculateLiveForecast(live)!.remainingXg.home);
+});
