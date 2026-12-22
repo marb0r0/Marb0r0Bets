@@ -33,6 +33,8 @@ export type TierBet = {
   bookOdds: number | null;
   /** A mesma aposta foi escolhida pelo estudo dos agentes. */
   fromAgents: boolean;
+  /** Ordem de preferência: dados, preço e proximidade ao centro da faixa. */
+  score: number;
 };
 export type BetTiers = Record<TierId, TierBet[]>;
 
@@ -41,7 +43,6 @@ type Candidate = TierBet & {
   /** Vai contra o favorito do cartão: só entra se faltarem apostas. */
   against: boolean;
   tier: TierId;
-  score: number;
   /** Resultados em que a aposta ganha; ausente em cantos, cartões e remates. */
   wins: boolean[] | null;
 };
@@ -270,6 +271,6 @@ export function buildBetTiers({ match, report, live, liveReport, betclic }: Tier
   }
 
   const result: BetTiers = { cautelosas: [], normais: [], arriscadas: [] };
-  for (const { tier, group: _group, against: _against, score: _score, wins: _wins, ...bet } of picked.sort((a, b) => b.probability - a.probability)) result[tier].push(bet);
+  for (const { tier, group: _group, against: _against, wins: _wins, ...bet } of picked.sort((a, b) => b.probability - a.probability)) result[tier].push(bet);
   return result;
 }
