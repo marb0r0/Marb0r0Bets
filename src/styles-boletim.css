@@ -251,3 +251,17 @@ input, select, textarea { border-color: var(--line-strong); }
 .xray-side-btn { background: transparent; border: 1.5px solid var(--line-strong); border-radius: 4px; }
 .xray-side-btn.active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .xray-side-btn.active span, .xray-side-btn.active strong { color: inherit; }
+
+/* Marca: os zeros são anéis de percentagem */
+.brand-symbol { flex-shrink: 0; display: block; }
+.brand-text strong.brand-name, strong.brand-name { display: inline-flex; align-items: baseline; font-family: var(--font-display); font-weight: 800; letter-spacing: -0.02em; color: var(--text); white-space: nowrap; }
+.brand-text strong.brand-name { font-size: 20px; }
+.brand-name .brand-zero { width: 0.8em; height: 0.8em; margin: 0 0.03em; align-self: center; flex-shrink: 0; transform: translateY(0.05em); }
+.brand-name .brand-zero-track { stroke: var(--line-strong); }
+.brand-name .brand-zero-fill { stroke: var(--accent); }
+.brand-text strong.brand-name span, .brand-name span { font-weight: 500; color: var(--accent); }
+.access-brand .brand-name { font-size: 26px; }
+.proof .lesson-table td:first-child { white-space: normal; min-width: 120px; }
+.proof .shot-table .table-scroll + .table-scroll { margin-top: 16px; }
+.proof .table-scroll table.lesson-table { min-width: 0; width: 100%; }
+@media (max-width: 640px) { .proof .lesson-table th, .proof .lesson-table td { padding-left: 4px; padding-right: 4px; font-size: 13px; } .proof .lesson-table td:first-child { min-width: 0; } }

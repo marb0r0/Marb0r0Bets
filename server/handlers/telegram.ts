@@ -30,10 +30,11 @@ import { buildPreLiveReading, pickLiveCall, pickOvertaking, probabilitiesByMarke
 import { fetchSoccerSummaryRaw } from "../../src/lib/espn-cache.ts";
 import { analysePressure, describePressure, type CompactPlays } from "../../src/lib/match-pressure.ts";
 import { fetchMatchPlays } from "../espn-proxy.ts";
+import { setLearned } from "../../src/lib/learned.ts";
 import { setRetiredAgents } from "../../src/lib/agent-evidence.ts";
 import { describeProfile, lineupSurprise } from "../../src/lib/team-profile.ts";
 import { openState, sealState } from "../carried-state.ts";
-import { loadAllHistory, loadProfiles, loadSummary } from "../dados.ts";
+import { loadAllHistory, loadProfiles, loadLearning, loadSummary } from "../dados.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
 import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
@@ -349,7 +350,8 @@ let hydratedThisRun = false;
 async function hydrateStoreAsync(): Promise<TelegramStore> {
   const store = await readStoreAsync();
   try {
-    const summary = await loadSummary();
+    const [summary, learning] = await Promise.all([loadSummary(), loadLearning()]);
+    setLearned(learning);
     if (summary) setRetiredAgents(summary.agentes.filter((a) => a.veredito === "retirado").map((a) => a.id));
   } catch {
     // A medição é opcional para o bot.

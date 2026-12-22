@@ -830,6 +830,26 @@ function resolveCornerOrCardSpecialistOutcome(
   return null;
 }
 
+/** Resultado de um mercado do estudo com os números finais do jogo; `null` se não se sabe ou se devolve o dinheiro. */
+export function resolveStudyMarket(
+  market: string,
+  goals: [home: number, away: number],
+  stats?: { cantos?: [number, number]; enquadrados?: [number, number]; amarelos?: [number, number] },
+): boolean | null {
+  const byGoals = /cantos|remates|cart/i.test(market) ? null : resolvePreMatchOutcome(market, goals[0], goals[1]);
+  if (byGoals !== null || !stats) return byGoals;
+  const row = (name: string, pair?: [number, number]) => (pair ? [{ name, home: String(pair[0]), away: String(pair[1]), category: "" }] : []);
+  const [group, wanted] = /cantos/i.test(market) ? ["Cantos", stats.cantos] as const
+    : /remates/i.test(market) ? ["Remates enquadrados", stats.enquadrados] as const
+      : /cart/i.test(market) ? ["Cartões", stats.amarelos] as const : ["", undefined] as const;
+  if (!wanted) return null;
+  const detail = {
+    status: "available", timeline: [],
+    statistics: [...row("Cantos", stats.cantos), ...row("Remates enquadrados", stats.enquadrados), ...row("Cartões amarelos", stats.amarelos)],
+  } as unknown as MatchDetail;
+  return resolveCornerOrCardSpecialistOutcome(group, market, detail);
+}
+
 function resolvePreMatchOutcome(market: string, fh: number, fa: number): boolean | null {
   const m = market.trim().toUpperCase();
   if (m === "1") return fh > fa;

@@ -5,7 +5,7 @@
  * 2. Grava os prognósticos e os votos dos agentes antes de cada jogo.
  * 3. Fecha os jogos terminados com o resultado e a odd de fecho.
  * 4. Lê a pressão e os onzes dos jogos recentes e cria o perfil de cada equipa.
- * 5. Mede a previsão e cada agente.
+ * 5. Mede a previsão e cada agente, e aprende com os jogos terminados.
  *
  * Só guarda dados públicos de jogos: nenhuma aposta, conta ou conversa.
  * Uso: node --experimental-strip-types scripts/recolher.ts --dir=dados
@@ -15,10 +15,11 @@ import path from "node:path";
 import { loadMatchAgentContext, runMatchAgents } from "../src/lib/agent-engine.ts";
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
-import { buildSnapshot, recordForecast, summariseEvidence, triple, type EvidenceFile } from "../src/lib/evidence.ts";
-import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, readOdds } from "../src/lib/football.ts";
+import { buildSnapshot, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
+import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
 import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
+import { learn } from "../src/lib/learning.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
@@ -32,6 +33,18 @@ type State = { meses: Record<string, string>; ultima: string | null; semDados?: 
 type SheetFile = Record<string, GameSheet>;
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Cantos e remates vêm do marcador; os amarelos só do resumo do jogo. */
+function finalStats(result: MonthGame, raw: Record<string, unknown>): NonNullable<EvidenceResult["est"]> {
+  type Team = { team?: { id?: string }; statistics?: Array<{ name?: string; displayValue?: string }> };
+  const teams = (raw.boxscore as { teams?: Team[] } | undefined)?.teams ?? [];
+  const yellow = (id: string) => Number(teams.find((t) => t.team?.id === id)?.statistics?.find((s) => s.name === "yellowCards")?.displayValue ?? NaN);
+  const pair = (h: number | null | undefined, a: number | null | undefined): [number, number] | undefined =>
+    Number.isInteger(h) && Number.isInteger(a) ? [h as number, a as number] : undefined;
+  const cantos = pair(result.homeCorners, result.awayCorners), enquadrados = pair(result.homeShotsOnTarget, result.awayShotsOnTarget);
+  const amarelos = pair(yellow(result.homeId), yellow(result.awayId));
+  return { ...(cantos ? { cantos } : {}), ...(enquadrados ? { enquadrados } : {}), ...(amarelos ? { amarelos } : {}) };
+}
 
 export async function collect(options: { dir: string; now?: Date; version?: string; leagues?: string[]; pauseMs?: number; log?: (line: string) => void }) {
   const { dir } = options;
@@ -134,6 +147,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
         now: new Date().toISOString(), version: options.version ?? "local",
         forecast: forecastProbabilities(match), modelRaw: match.modelRaw, odds: match.odds, homeXg: match.homeXg, awayXg: match.awayXg,
         markets: match.markets, votes: report.agentConsensus.votes,
+        bets: report.preMatchStudy?.topOpportunities, goalsOdds: impliedTotalGoals(match.marketTotal) !== null,
       }, target.agentes);
       if (recordForecast(target, match.id, { liga: match.leagueId, casa: match.home, fora: match.away, inicio: match.kickoff }, snapshot)) recordedIds.add(match.id);
     }
@@ -156,9 +170,10 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
       const result = recent.get(id);
       if (!result || settled >= SETTLEMENTS) continue;
       try {
-        const pick = (await summary(game.liga, id)).pickcenter as Array<Parameters<typeof readOdds>[0]> | undefined;
+        const raw = await summary(game.liga, id);
+        const pick = raw.pickcenter as Array<Parameters<typeof readOdds>[0]> | undefined;
         const close = (Array.isArray(pick) ? pick : []).map((o) => readOdds(o)).find(Boolean) ?? null;
-        game.resultado = { g: [result.homeGoals, result.awayGoals], fecho: close ? triple(close) : null, golos: result.golos, vermelhos: result.vermelhos };
+        game.resultado = { g: [result.homeGoals, result.awayGoals], fecho: close ? triple(close) : null, golos: result.golos, vermelhos: result.vermelhos, est: finalStats(result, raw) };
         settled += 1;
       } catch { /* fica para a próxima recolha */ }
     }
@@ -215,6 +230,9 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const summaryFile = summariseEvidence(books, nowIso);
   for (const agent of summaryFile.agentes) agent.nome = state.nomes?.[agent.id];
   write("resumo.json", summaryFile);
+  const lessons = learn(books, nowIso);
+  write("aprendizagem.json", lessons);
+  log(`aprendizagem: ${lessons.jogos} jogos, ${Object.values(lessons.mercados).filter((m) => m.ativa).length} correções em uso`);
   state.ultima = nowIso;
   write("estado.json", state);
   return { history: history.length, recorded, settled, sheets: read2, failures, summary: summaryFile };

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, estimateExpectedGoals, readOdds, applyHistoricalStrengthToMatch, computeMarketConsensus, collectCompletedMatchesForLedger, calculateLiveForecast } from "./football.ts";
+import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, translateFootballStatName, estimateExpectedGoals, readOdds, applyHistoricalStrengthToMatch, computeMarketConsensus, collectCompletedMatchesForLedger, calculateLiveForecast } from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 import { runMatchAgents } from "./agent-engine.ts";
 
@@ -156,6 +156,10 @@ test("ESPN statistics are classified without inventing unavailable values", () =
   assert.equal(statisticCategory("Possession"), "Posse de bola");
   assert.equal(statisticCategory("Saves"), "Defesa");
   assert.equal(statisticCategory("Unknown field"), "Outras estatísticas");
+  assert.equal(statisticCategory("goalDifference"), "Época até agora");
+  for (const [raw, pt] of [["goalDifference", "Diferença de golos"], ["totalGoals", "Golos marcados"], ["goalAssists", "Assistências"], ["goalsConceded", "Golos sofridos"]]) {
+    assert.equal(translateFootballStatName(raw), pt);
+  }
 });
 
 test("market specialists run only with sufficient data and audit probability coherence", () => {

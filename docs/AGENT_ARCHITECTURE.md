@@ -108,3 +108,11 @@ A app lê tudo por `/api/dados/*`. A memória do bot tem um recurso próprio (`s
 - Não há vantagem comprovada contra as casas. Com a previsão ancorada no mercado, a odd dessa casa nunca aparece como valor; só outra casa que pague acima do preço justo.
 - As odds do teste são da Bet365 antes do jogo; as da app vêm da ESPN.
 - O modelo ao vivo foi medido em ligas de 2015/16. Se a app só vir o jogo depois de começar, parte das odds de abertura.
+
+## Aprendizagem contínua
+
+`src/lib/learning.ts`, corrido pela recolha gratuita, lê os prognósticos gravados e os resultados e escreve `aprendizagem.json` no ramo `dados`.
+
+- **Mercados:** desvio em logit por cima da calibração de origem, com peso inicial de cerca de 150 casos e meia-vida de 600. Só entra em uso com 60 casos e se tiver reduzido o erro em jogos que ainda não conhecia. Os mercados presos ao 1X2 ficam de fora, para o cartão bater certo.
+- **Agentes:** o peso no voto (0,4 a 1,6) sobe com os acertos acima do que a odd de fecho previa. Quem repete o favorito nunca passa de 1. Os pesos não alteram as percentagens 1X2.
+- **Registo:** guarda a probabilidade antes da correção aprendida, para não aprender com os próprios ajustes.

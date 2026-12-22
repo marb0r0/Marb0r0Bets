@@ -1,4 +1,4 @@
-import { loadLeagueHistory, loadProfiles, loadSummary } from "../dados.ts";
+import { loadLeagueHistory, loadLearning, loadProfiles, loadSummary } from "../dados.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
 const MAX_HISTORY = 420;
@@ -14,6 +14,10 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
   if (action === "resumo") {
     const summary = await loadSummary();
     return send({ resumo: summary }, Boolean(summary));
+  }
+  if (action === "aprendizagem") {
+    const learning = await loadLearning();
+    return send({ aprendizagem: learning }, Boolean(learning));
   }
   if (action === "equipas") {
     const ids = readQueryString(req, "ids").split(",").filter((id) => /^\d{1,12}$/.test(id)).slice(0, 4);

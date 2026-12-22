@@ -1,3 +1,5 @@
+import { learnedShift } from "./learned.ts";
+
 /**
  * Correção de probabilidade por mercado.
  *
@@ -111,7 +113,9 @@ export function calibrateMarketProbability(
   source: "core" | "study",
   market: string,
   probability: number,
-  hasGoalsOdds: boolean
+  hasGoalsOdds: boolean,
+  /** Desvio aprendido com jogos recentes; `null` devolve só a calibração de origem. */
+  learned: number | null = learnedShift(source, market)
 ): number | null {
   const correction =
     (hasGoalsOdds ? undefined : lookup(source === "core" ? CORE_WITHOUT_GOALS_ODDS : STUDY_WITHOUT_GOALS_ODDS, market)) ??
@@ -119,5 +123,5 @@ export function calibrateMarketProbability(
   if (!correction || !Number.isFinite(probability)) return null;
   const [a, b] = correction;
   const p = Math.min(0.985, Math.max(0.015, probability));
-  return 1 / (1 + Math.exp(-(a + b * Math.log(p / (1 - p)))));
+  return 1 / (1 + Math.exp(-(a + (learned ?? 0) + b * Math.log(p / (1 - p)))));
 }

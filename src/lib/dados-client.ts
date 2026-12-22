@@ -1,4 +1,5 @@
 import type { EvidenceSummary } from "./evidence";
+import type { Learning } from "./learning";
 import type { TeamProfile } from "./team-profile";
 import type { HistoricalMatchResult } from "./team-strength";
 import { timeoutSignal } from "./timeout-signal";
@@ -19,6 +20,15 @@ export function fetchEvidenceSummary(): Promise<EvidenceSummary | null> {
     return r?.resumo ?? null;
   });
   return summary;
+}
+
+let learning: Promise<Learning | null> | null = null;
+export function fetchLearning(): Promise<Learning | null> {
+  learning ??= get<{ aprendizagem: Learning | null }>("aprendizagem").then((r) => {
+    if (!r?.aprendizagem) learning = null;
+    return r?.aprendizagem ?? null;
+  });
+  return learning;
 }
 
 const profiles = new Map<string, Promise<Record<string, TeamProfile>>>();
