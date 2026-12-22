@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle, RefreshCw } from "lucide-react";
+import { isStaleBuildError, reloadForNewBuild } from "../lib/stale-build";
 
 type Props = {
   children: ReactNode;
@@ -28,6 +29,7 @@ export default class AppErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, _info: ErrorInfo) {
+    if (isStaleBuildError(error?.message ?? "") && reloadForNewBuild()) return;
     console.error("Marb0r0Bets error boundary:", error);
   }
 
@@ -38,6 +40,11 @@ export default class AppErrorBoundary extends Component<Props, State> {
   }
 
   private handleReset = () => {
+    // O browser guarda a falha do ficheiro: só uma recarga o volta a pedir.
+    if (isStaleBuildError(this.state.message)) {
+      window.location.reload();
+      return;
+    }
     if (this.props.onResetApp) {
       this.props.onResetApp();
       return;
@@ -64,19 +71,22 @@ export default class AppErrorBoundary extends Component<Props, State> {
           </main>
         );
       }
+      const stale = isStaleBuildError(this.state.message);
       return (
         <section className="panel error-boundary-panel" role="alert" aria-live="assertive">
           <div className="empty-box">
             <AlertTriangle size={26} className="text-warning" />
             <h4>
-              Não foi possível carregar {this.props.sectionLabel ?? "esta secção"}
+              {stale ? "Há uma versão nova da aplicação" : `Não foi possível carregar ${this.props.sectionLabel ?? "esta secção"}`}
             </h4>
             <p className="muted-inline">
-              {this.state.message} Podes tentar novamente sem perder os dados guardados.
+              {stale
+                ? "Recarrega a página para continuar. Os dados guardados mantêm-se."
+                : `${this.state.message} Podes tentar novamente sem perder os dados guardados.`}
             </p>
             <button type="button" className="primary-btn" onClick={this.handleReset}>
               <RefreshCw size={14} />
-              Tentar novamente
+              {stale ? "Recarregar" : "Tentar novamente"}
             </button>
           </div>
         </section>
