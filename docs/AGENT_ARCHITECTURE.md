@@ -78,6 +78,26 @@ Diferença: −0,024, intervalo de 95% de −0,033 a −0,013. Com odds como pon
 
 A pressão explica o jogo e aparece no cartão, nos agentes e no Telegram. Não altera a probabilidade. Só é lida para o jogo aberto.
 
+## Prova e recolha gratuita
+
+`scripts/recolher.ts` corre no GitHub Actions (`recolher-dados.yml`) e escreve no ramo `dados`, sem usar a base de dados:
+
+- `previsoes/`: prognóstico e votos de cada agente, gravados antes do jogo. Depois do início não mudam (`evidence.ts`).
+- `historico/`: resultados e remates de 18 meses. Serve o modelo das equipas quando a base de dados não responde.
+- `fichas/` e `equipas.json`: golos esperados, domínio e onzes dos jogos recentes (`team-profile.ts`).
+- `resumo.json`: erro da previsão contra a odd de fecho, calibração, modelo ao vivo e valor de cada agente.
+
+Situação de cada agente:
+
+| Situação | Regra |
+|---|---|
+| Ensaio | Menos de 200 votos em jogos terminados |
+| Ajuda | Acerta mais do que a odd de fecho previa, ou a odd mexe-se a favor do voto, com 3,3 erros-padrão. O limite alto desconta a sorte de haver mais de 100 agentes |
+| Repete o favorito | 80% ou mais dos votos no favorito |
+| Retirado | 500 votos sem provar que ajuda. Deixa de votar na app e no Telegram, mas continua a ser medido |
+
+A app lê tudo por `/api/dados/*`. A memória do bot tem um recurso próprio (`server/carried-state.ts`): com a base de dados parada, o agendador guarda-a cifrada e devolve-a na chamada seguinte.
+
 ## Dados e projetos usados
 
 - [StatsBomb Open Data](https://github.com/statsbomb/open-data): dados dos ajustes acima. A app só leva os coeficientes.

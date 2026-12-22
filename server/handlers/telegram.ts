@@ -30,6 +30,11 @@ import { buildPreLiveReading, pickLiveCall } from "../../src/lib/telegram-foreca
 import { fetchSoccerSummaryRaw } from "../../src/lib/espn-cache.ts";
 import { analysePressure, describePressure, type CompactPlays } from "../../src/lib/match-pressure.ts";
 import { fetchMatchPlays } from "../espn-proxy.ts";
+import { setRetiredAgents } from "../../src/lib/agent-evidence.ts";
+import { describeProfile, lineupSurprise } from "../../src/lib/team-profile.ts";
+import { openState, sealState } from "../carried-state.ts";
+import { loadAllHistory, loadProfiles, loadSummary } from "../dados.ts";
+import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
 import type { HistoricalMatchResult } from "../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureTelegramStoreTable, ensureWorkspaceTable, getSql } from "../db.ts";
 import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
@@ -187,17 +192,6 @@ const BACKFILL_MATURE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const BACKFILL_BOOTSTRAP_DAYS_PER_RUN = 1;
 
 /** Ligas prioritárias para reduzir carga na ESPN (evita HTTP 403/429 em serverless). */
-const PRIORITY_LEAGUE_IDS = [
-  "por.1", "por.2", "por.taca.portugal",
-  "eng.1", "eng.2", "eng.3", "eng.fa",
-  "esp.1", "esp.2", "esp.copa_del_rey",
-  "ita.1", "ita.2", "ita.coppa_italia",
-  "ger.1", "ger.2",
-  "fra.1", "fra.2",
-  "ned.1", "bel.1", "sco.1", "tur.1", "gre.1",
-  "uefa.champions", "uefa.europa", "uefa.europa.conf",
-  "bra.1", "arg.1", "usa.1", "aus.1", "sau.1",
-];
 
 const DAILY_SLATE_BATCH_SIZE = 8;
 const LIVE_CARDS_BATCH_SIZE = 8;
@@ -335,8 +329,47 @@ function hydrateStore(): TelegramStore {
 /** Última versão lida ou gravada na base de dados, para não a voltar a descarregar sem alterações. */
 let storeSnapshot: { json: string; updatedAt: string } | null = null;
 
+/** Memória trazida pelo agendador quando a base de dados não a consegue guardar (carried-state.ts). */
+let carried: { savedAt: number; state: TelegramStore } | null = null;
+/** A base de dados respondeu à última leitura. Sem isso não se escreve: apagava os dados bons com uma memória vazia. */
+let databaseReadable = false;
+let storeInDatabase = false;
+let databaseWriteFailed = false;
+let hydratedThisRun = false;
+
 async function hydrateStoreAsync(): Promise<TelegramStore> {
+  const store = await readStoreAsync();
+  try {
+    const summary = await loadSummary();
+    if (summary) setRetiredAgents(summary.agentes.filter((a) => a.veredito === "retirado").map((a) => a.id));
+  } catch {
+    // A medição é opcional para o bot.
+  }
+  return store;
+}
+
+/** Tudo o que evita repetir mensagens vem dos dois lados; subscrições e aprendizagem são as da base de dados. */
+export function mergeCarriedStore(base: TelegramStore, extra: TelegramStore): TelegramStore {
+  const latest = (a: string | null, b: string | null) => (!a || (b && b > a) ? b : a);
+  const union = <T>(a: T[], b: T[], key: (item: T) => string): T[] => [...new Map([...a, ...b].map((item) => [key(item), item])).values()];
+  return {
+    ...base,
+    sentKeys: { ...base.sentKeys, ...extra.sentKeys },
+    liveSnapshots: extra.liveSnapshots,
+    trackedPicks: union(base.trackedPicks, extra.trackedPicks, (p) => p.id),
+    predictionAudit: union(base.predictionAudit, extra.predictionAudit, (r) => r.pickId),
+    lastDailySlateDate: latest(base.lastDailySlateDate, extra.lastDailySlateDate),
+    lastDailySummaryDate: latest(base.lastDailySummaryDate, extra.lastDailySummaryDate),
+    lastNoPickReportAt: latest(base.lastNoPickReportAt, extra.lastNoPickReportAt),
+    apiFootball: extra.apiFootball,
+    rateLimits: extra.rateLimits,
+  };
+}
+
+async function readStoreAsync(): Promise<TelegramStore> {
+  hydratedThisRun = true;
   if (process.env.DATABASE_URL?.trim()) {
+    databaseReadable = false;
     try {
       const sql = getSql();
       await ensureTelegramStoreTable(sql);
@@ -345,6 +378,7 @@ async function hydrateStoreAsync(): Promise<TelegramStore> {
           SELECT updated_at::text AS updated_at FROM marborobets_telegram_store WHERE store_key = 'default' LIMIT 1
         `) as Array<{ updated_at?: string }>;
         if (versions[0]?.updated_at === storeSnapshot.updatedAt) {
+          databaseReadable = true;
           memoryStore = normalizeStore(JSON.parse(storeSnapshot.json) as Partial<TelegramStore>);
           hydrated = true;
           return memoryStore;
@@ -355,6 +389,7 @@ async function hydrateStoreAsync(): Promise<TelegramStore> {
         FROM marborobets_telegram_store WHERE store_key = 'default' LIMIT 1
       `) as Array<{ payload?: Partial<TelegramStore>; updated_at?: string }>;
       storeSnapshot = null;
+      databaseReadable = true;
       if (rows[0]?.payload) {
         if (rows[0].updated_at) {
           storeSnapshot = { json: JSON.stringify(rows[0].payload), updatedAt: rows[0].updated_at };
@@ -362,6 +397,10 @@ async function hydrateStoreAsync(): Promise<TelegramStore> {
         memoryStore = normalizeStore(rows[0].payload);
       } else {
         memoryStore = createEmptyStore();
+      }
+      // A base de dados voltou: junta-lhe o que o bot fez enquanto ela esteve parada.
+      if (carried && carried.savedAt > (Date.parse(rows[0]?.updated_at ?? "") || 0)) {
+        memoryStore = mergeCarriedStore(memoryStore, normalizeStore(carried.state));
       }
       hydrated = true;
       return memoryStore;
@@ -373,6 +412,11 @@ async function hydrateStoreAsync(): Promise<TelegramStore> {
         })
       );
     }
+  }
+  if (carried) {
+    memoryStore = normalizeStore(carried.state);
+    hydrated = true;
+    return memoryStore;
   }
   return hydrateStore();
 }
@@ -395,12 +439,16 @@ function persistStore(store: TelegramStore): void {
 async function persistStoreAsync(store: TelegramStore): Promise<void> {
   pruneStore(store);
   memoryStore = store;
-  if (process.env.DATABASE_URL?.trim()) {
+  storeInDatabase = false;
+  if (process.env.DATABASE_URL?.trim() && databaseReadable) {
     try {
       const sql = getSql();
       await ensureTelegramStoreTable(sql);
       const payloadJson = JSON.stringify(store);
-      if (storeSnapshot?.json === payloadJson) return;
+      if (storeSnapshot?.json === payloadJson) {
+        storeInDatabase = true;
+        return;
+      }
       const saved = (await sql`
         INSERT INTO marborobets_telegram_store (store_key, payload, updated_at)
         VALUES ('default', ${payloadJson}::jsonb, NOW())
@@ -409,8 +457,10 @@ async function persistStoreAsync(store: TelegramStore): Promise<void> {
         RETURNING updated_at::text AS updated_at
       `) as Array<{ updated_at?: string }>;
       storeSnapshot = saved[0]?.updated_at ? { json: payloadJson, updatedAt: saved[0].updated_at } : null;
+      storeInDatabase = true;
       return;
     } catch (err) {
+      databaseWriteFailed = true;
       console.error(
         JSON.stringify({
           event: "telegram_store_pg_write_error",
@@ -426,6 +476,21 @@ function readHeader(req: ApiRequest, name: string): string {
   const val = req.headers?.[name.toLowerCase()];
   if (Array.isArray(val)) return String(val[0] ?? "").trim();
   return typeof val === "string" ? val.trim() : "";
+}
+
+/** Corre uma tarefa do agendador com a memória que ele traz e devolve-a cifrada se a base de dados não a guardou. */
+async function withCarriedState<T extends object>(req: ApiRequest, run: () => Promise<T>): Promise<T & { estado?: string }> {
+  const secret = (process.env.CRON_SECRET ?? "").trim();
+  if (!secret || !isAuthorizedCron(req)) return run();
+  carried = openState<TelegramStore>(parseJsonBody(req)?.estado, secret);
+  storeInDatabase = databaseWriteFailed = hydratedThisRun = false;
+  try {
+    const result = await run();
+    const needed = hydratedThisRun && !storeInDatabase && (databaseWriteFailed || !databaseReadable);
+    return needed ? { ...result, estado: sealState(memoryStore, secret) } : result;
+  } finally {
+    carried = null;
+  }
 }
 
 function isAuthorizedCron(req: ApiRequest): boolean {
@@ -737,6 +802,15 @@ function pickLiveStatDisplay(stats: Array<Record<string, unknown>>, patterns: Re
   return null;
 }
 
+/** Onze oficial de uma equipa no resumo da ESPN; vazio enquanto não sai. */
+function officialStarters(raw: Record<string, unknown>, teamId: string): Array<{ id: string; name: string }> {
+  const block = (Array.isArray(raw.rosters) ? raw.rosters : []).map(asRecord).find((r) => String(asRecord(r?.team)?.id ?? "") === teamId);
+  return (Array.isArray(block?.roster) ? block.roster as unknown[] : []).map(asRecord).flatMap((p) => {
+    const athlete = asRecord(p?.athlete);
+    return p?.starter === true && athlete?.id ? [{ id: String(athlete.id), name: String(athlete.displayName ?? "") }] : [];
+  });
+}
+
 /**
  * Busca contexto rico real (classificação, forma, golos da época, H2H e estatísticas live)
  * a partir do endpoint summary da ESPN com cache integrado. Nunca lança exceção.
@@ -895,6 +969,18 @@ async function fetchTelegramRichContext(match: MatchView): Promise<TelegramRichC
     fillLastFive(baseContext.awayTeam!, awayTeamId, awayNorm);
     baseContext.homeTeam!.lastGames = parseLastGames(raw, homeTeamId);
     baseContext.awayTeam!.lastGames = parseLastGames(raw, awayTeamId);
+    const profiles = await loadProfiles([homeTeamId, awayTeamId]);
+    const teams = [[match.home, homeTeamId], [match.away, awayTeamId]] as const;
+    baseContext.perfis = teams.flatMap(([name, id]) => {
+      const line = describeProfile(profiles[id]);
+      return line ? [`${name}: ${line}`] : [];
+    });
+    if (match.phase === "pre") {
+      baseContext.novidades = teams.flatMap(([name, id]) => {
+        const surprise = lineupSurprise(profiles[id], officialStarters(raw, id));
+        return surprise ? [`${name}: ${surprise.texto}`] : [];
+      });
+    }
     if (match.phase === "in") {
       const plays = await fetchMatchPlays(match.leagueId, match.id, "in");
       const pressure = plays.status === 200 ? analysePressure(plays.body as CompactPlays, homeTeamId, awayTeamId) : null;
@@ -1641,7 +1727,7 @@ async function loadWorkspaceHistoricalResults(): Promise<HistoricalMatchResult[]
       const list = rows[0]?.results;
       const results = Array.isArray(list) ? (list as HistoricalMatchResult[]) : [];
       if (results.length) historyCache = { at: Date.now(), results };
-      return results;
+      if (results.length) return results;
     } catch (err) {
       console.error(
         JSON.stringify({
@@ -1649,10 +1735,13 @@ async function loadWorkspaceHistoricalResults(): Promise<HistoricalMatchResult[]
           message: err instanceof Error ? err.message : String(err),
         })
       );
-      return [];
     }
+    // Sem base de dados, ou com ela vazia, serve o histórico gratuito do ramo de dados.
+    const results = await loadAllHistory();
+    if (results.length) historyCache = { at: Date.now(), results };
+    return results;
   }
-  if (IS_SERVERLESS_VERCEL) return [];
+  if (IS_SERVERLESS_VERCEL) return loadAllHistory();
   try {
     const statePath = path.join(DEFAULT_DATA_DIR, "state-store.json");
     if (!fs.existsSync(statePath)) return [];
@@ -2537,7 +2626,7 @@ async function handleDispatch(req: ApiRequest, res: ApiResponse) {
     ? (body.candidates as TelegramAlertCandidate[])
     : undefined;
 
-  const result = await runScheduledPreMatchDigest({ mode, candidates });
+  const result = await withCarriedState(req, () => runScheduledPreMatchDigest({ mode, candidates }));
   res.setHeader("Cache-Control", "no-store");
   return res.status(result.reason === "telegram_not_configured" ? 503 : 200).json(result);
 }
@@ -2931,7 +3020,7 @@ async function handleLiveScan(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
   res.setHeader("Cache-Control", "no-store");
   if (!isAuthorizedCron(req)) return res.status(401).json({ error: "unauthorized" });
-  const result = await runScheduledLiveScan();
+  const result = await withCarriedState(req, () => runScheduledLiveScan());
   return res.status(result.reason === "telegram_not_configured" ? 503 : 200).json(result);
 }
 

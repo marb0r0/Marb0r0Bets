@@ -1,0 +1,55 @@
+/** Leitura do ramo público `dados`, criado pela recolha gratuita. Não usa a base de dados. */
+import { unpackHistory, type HistoryRow } from "../src/lib/espn-month.ts";
+import type { EvidenceSummary } from "../src/lib/evidence.ts";
+import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
+import type { TeamProfile } from "../src/lib/team-profile.ts";
+import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
+
+const BASE = "https://raw.githubusercontent.com/marb0r0/Marb0r0Bets/dados";
+const TTL_MS = 10 * 60_000, RETRY_MS = 60_000;
+type Entry = { at: number; ok: boolean; value: unknown };
+const cache = new Map<string, Entry>();
+const inflight = new Map<string, Promise<unknown>>();
+
+export function resetDadosForTests(): void { cache.clear(); inflight.clear(); }
+
+/** `null` quando o ficheiro ainda não existe ou o GitHub não responde; usa a última cópia boa se houver. */
+async function readData<T>(name: string, fetcher: typeof fetch = fetch): Promise<T | null> {
+  const entry = cache.get(name);
+  if (entry && Date.now() - entry.at < (entry.ok ? TTL_MS : RETRY_MS)) return entry.value as T | null;
+  const running = inflight.get(name);
+  if (running) return running as Promise<T | null>;
+  const task = (async () => {
+    try {
+      const response = await fetcher(`${BASE}/${name}`, { signal: AbortSignal.timeout(8000) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const value = await response.json() as T;
+      cache.set(name, { at: Date.now(), ok: true, value });
+      return value;
+    } catch {
+      const value = (entry?.value ?? null) as T | null;
+      cache.set(name, { at: Date.now(), ok: false, value });
+      return value;
+    } finally {
+      inflight.delete(name);
+    }
+  })();
+  inflight.set(name, task);
+  return task;
+}
+
+export const loadSummary = (fetcher?: typeof fetch) => readData<EvidenceSummary>("resumo.json", fetcher);
+
+export async function loadProfiles(ids: string[], fetcher?: typeof fetch): Promise<Record<string, TeamProfile>> {
+  const all = await readData<Record<string, TeamProfile>>("equipas.json", fetcher);
+  return Object.fromEntries(ids.flatMap((id) => (all && Object.hasOwn(all, id) ? [[id, all[id]]] : [])));
+}
+
+export async function loadLeagueHistory(league: string, fetcher?: typeof fetch): Promise<HistoricalMatchResult[]> {
+  if (!PRIORITY_LEAGUE_IDS.includes(league)) return [];
+  const rows = await readData<HistoryRow[]>(`historico/${league}.json`, fetcher);
+  return Array.isArray(rows) ? unpackHistory(league, rows) : [];
+}
+
+export const loadAllHistory = async (fetcher?: typeof fetch): Promise<HistoricalMatchResult[]> =>
+  (await Promise.all(PRIORITY_LEAGUE_IDS.map((league) => loadLeagueHistory(league, fetcher)))).flat();

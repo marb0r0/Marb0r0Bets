@@ -1,3 +1,4 @@
+import { ProofPanel } from "./ProofPanel";
 import { useEffect, useMemo, useState, type ChangeEvent } from "react";
 import { BrainCircuit, ChartNoAxesCombined, CheckCircle2, Database, Download, RefreshCw, Search, ShieldCheck, Sparkles, Upload, XCircle } from "lucide-react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -212,7 +213,7 @@ export default function IntelligenceHub({
           className={tab === "evidence" ? "seg-tab active" : "seg-tab"}
           onClick={() => setTab("evidence")}
         >
-          Evidência
+          Prova
         </button>
         <button
           type="button"
@@ -275,10 +276,13 @@ export default function IntelligenceHub({
         />
       )}
       {tab === "evidence" && (
-        <EvidenceAndGlossaryPanel
-          auditRecords={agentAuditRecords}
-          closingLines={closingLines}
-        />
+        <>
+          <ProofPanel />
+          <EvidenceAndGlossaryPanel
+            auditRecords={agentAuditRecords}
+            closingLines={closingLines}
+          />
+        </>
       )}
       {tab === "calibration" && (
         <CalibrationView

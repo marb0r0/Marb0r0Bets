@@ -110,3 +110,19 @@ h1, h2, h3, .page-header h1 { letter-spacing: -0.02em; }
 }
 .notice-box a { color: inherit; font-weight: 600; }
 .subpanel-box label { margin-right: 8px; }
+
+/* Prova dos prognósticos */
+.proof { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-bottom: 32px; }
+.proof > * { margin: 0; min-width: 0; }
+.proof h3 { font-size: 20px; }
+.proof .shot-table h4 { margin: 12px 0 6px; font-size: 16px; }
+.table-scroll { overflow-x: auto; }
+.proof table, .pressure table { min-width: 0; }
+.proof .table-scroll table { min-width: 620px; }
+.verdict { white-space: nowrap; font-weight: 600; color: var(--text-muted); }
+.verdict.is-ajuda { color: var(--positive); }
+.verdict.is-retirado { color: var(--danger); }
+.lineup-surprise { margin: 0; padding: 10px 14px; border-radius: var(--radius-md); background: var(--gold-soft); max-width: 75ch; }
+@media (max-width: 600px) {
+  .proof th, .proof td { padding-right: 6px; font-size: 13px; overflow-wrap: break-word; }
+}

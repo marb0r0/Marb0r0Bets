@@ -35,3 +35,8 @@ export const votingFamily = (vote: { id?: string; family?: string }): string =>
  * vezes contra 58,4% previstos pelo mercado: o acordo não acrescenta probabilidade.
  */
 export const AGREEMENT_NOTE = "O acordo entre agentes não é a probabilidade de acertar: essa é a percentagem indicada no jogo.";
+
+let retired: ReadonlySet<string> = new Set();
+/** Agentes que a medição mandou retirar: deixam de contar votos em toda a aplicação. */
+export function setRetiredAgents(ids: Iterable<string>): void { retired = new Set(ids); }
+export const isRetiredAgent = (id: string): boolean => retired.has(id);

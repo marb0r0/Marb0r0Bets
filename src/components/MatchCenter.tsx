@@ -1,3 +1,6 @@
+import { AgentVotes } from "./AgentVotes";
+import { fetchTeamProfiles } from "../lib/dados-client";
+import { lineupSurprise, type TeamProfile } from "../lib/team-profile";
 import { LastGames, PressureView, TeamCrest, useMatchPressure } from "./MatchInsights";
 import { timelineLinePt } from "../lib/timeline-text";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -745,6 +748,14 @@ export function MatchCard({
   const [loadingPropsEvidence, setLoadingPropsEvidence] = useState(false);
 
   const pressureState = useMatchPressure(m, expanded);
+  const [profiles, setProfiles] = useState<Record<string, TeamProfile>>({});
+  const homeId = m.homeTeam?.id, awayId = m.awayTeam?.id;
+  useEffect(() => {
+    if (!expanded || !homeId || !awayId) return;
+    let active = true;
+    void fetchTeamProfiles(homeId, awayId).then((value) => { if (active) setProfiles(value); });
+    return () => { active = false; };
+  }, [expanded, homeId, awayId]);
   const activeDetail = useMemo(() => {
     const latest = !detail
       ? externalDetail
@@ -887,6 +898,10 @@ export function MatchCard({
     [activeDetail]
   );
 
+  const surprises = ([["home", homeId, m.home], ["away", awayId, m.away]] as const).flatMap(([side, id, name]) => {
+    const surprise = m.phase !== "post" && id ? lineupSurprise(profiles[id], activeDetail?.lineups[side]?.starters ?? []) : null;
+    return surprise ? [{ name, text: surprise.texto }] : [];
+  });
   const favourite = favouriteOf(forecast);
   const reliable = hasReliableForecast(m);
   const line = useMemo(() => safestLine(m), [m]);
@@ -918,14 +933,6 @@ export function MatchCard({
           : !reliable
             ? "Sem odds e com poucos jogos no histórico: estimativa fraca."
             : null;
-
-  const voteRow = (v: LiveMatchAgentReport["votes"][number]) => (
-    <div className="agent-vote-row" key={v.id}>
-      <span className="agent-vote-name">{v.agent}</span>
-      <span className={`agent-vote-tag vote-${v.vote}`}>{v.status === "waiting" ? "Espera" : v.vote}</span>
-      <span className="agent-vote-reason">{v.reason}</span>
-    </div>
-  );
 
   return (
     <article className={`match-card coupon is-${m.phase}`}>
@@ -1012,6 +1019,9 @@ export function MatchCard({
 
       {expanded && (
         <div className="coupon-detail">
+          {surprises.map((item) => (
+            <p className="lineup-surprise" key={item.name}><b>{item.name}:</b> {item.text}.</p>
+          ))}
           <dl className="coupon-facts">
             {m.phase === "in" && liveForecast && (
               <div>
@@ -1267,23 +1277,7 @@ export function MatchCard({
                   />
                 </div>
               )}
-              <div className="agent-vote-list">
-                {liveReport.votes.filter((v) => v.status === "executed" && v.vote !== "neutro").map(voteRow)}
-              </div>
-              <details className="coupon-why">
-                <summary>Agentes sem opinião neste jogo e fiabilidade dos dados</summary>
-                <div className="reliability-pillars mono-num mb-sm">
-                  <span>Total {liveReport.reliabilityScore}/100</span>
-                  <span>Dados ao vivo {liveReport.reliabilityBreakdown.telemetryScore}/30</span>
-                  <span>Histórico {liveReport.reliabilityBreakdown.priorScore}/20</span>
-                  <span>Tempo de jogo {liveReport.reliabilityBreakdown.maturityScore}/20</span>
-                  <span>Onzes e acontecimentos {liveReport.reliabilityBreakdown.syncScore}/15</span>
-                  <span>Marcador confirmado {liveReport.reliabilityBreakdown.integrityScore}/15</span>
-                </div>
-                <div className="agent-vote-list">
-                  {liveReport.votes.filter((v) => v.status !== "executed" || v.vote === "neutro").map(voteRow)}
-                </div>
-              </details>
+              <AgentVotes votes={liveReport.votes} />
             </div>
           )}
 
@@ -1306,7 +1300,7 @@ export function MatchCard({
 
           {detailTab === "form" && (
             <div className="drawer-body">
-              <LastGames match={m} games={activeDetail?.lastGames} loading={loadingDetail} />
+              <LastGames match={m} profiles={profiles} games={activeDetail?.lastGames} loading={loadingDetail} />
             </div>
           )}
 

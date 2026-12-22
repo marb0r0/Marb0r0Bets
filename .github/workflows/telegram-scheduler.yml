@@ -68,25 +68,40 @@ jobs:
             "${APP_PUBLIC_URL%/}/api/telegram/dispatch"
           echo ""
 
-      - name: Run pre-match specialist
-        env:
-          APP_PUBLIC_URL: ${{ secrets.APP_PUBLIC_URL }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
-        run: |
-          curl -fsS --retry 2 --retry-delay 3 --max-time 30 -X POST \
-            -H "Authorization: Bearer ${CRON_SECRET}" \
-            -H "Content-Type: application/json" \
-            -d '{"mode":"digest"}' \
-            "${APP_PUBLIC_URL%/}/api/telegram/dispatch"
-          echo ""
+      # Memória cifrada do bot, usada só quando a base de dados não responde (server/carried-state.ts).
+      - name: Recuperar a memória do bot
+        uses: actions/cache/restore@v4
+        with:
+          path: estado
+          key: telegram-estado-${{ github.run_id }}
+          restore-keys: telegram-estado-
 
-      - name: Run live score specialist
+      - name: Run pre-match and live specialists
         env:
           APP_PUBLIC_URL: ${{ secrets.APP_PUBLIC_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          curl -fsS --retry 2 --retry-delay 3 --max-time 30 -X POST \
-            -H "Authorization: Bearer ${CRON_SECRET}" \
-            -H "Content-Type: application/json" \
-            "${APP_PUBLIC_URL%/}/api/telegram/live-scan"
-          echo ""
+          mkdir -p estado; touch estado/telegram
+          chamar() {
+            jq -n --rawfile estado estado/telegram --arg mode "$2" \
+              '(if $mode == "" then {} else {mode: $mode} end) + (if $estado == "" then {} else {estado: $estado} end)' > pedido.json
+            # Sem repetição automática: repetir uma chamada que já enviou mensagens duplicava-as.
+            curl -fsS --connect-timeout 10 --max-time 60 -X POST \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              -H "Content-Type: application/json" \
+              --data-binary @pedido.json -o resposta.json "${APP_PUBLIC_URL%/}$1"
+            jq -c 'del(.estado)' resposta.json
+            jq -j '.estado // empty' resposta.json > novo
+            if [ -s novo ]; then mv novo estado/telegram; fi
+          }
+          falhou=0
+          chamar /api/telegram/dispatch digest || falhou=1
+          chamar /api/telegram/live-scan "" || falhou=1
+          exit $falhou
+
+      - name: Guardar a memória do bot
+        if: always() && hashFiles('estado/telegram') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: estado
+          key: telegram-estado-${{ github.run_id }}-${{ github.run_attempt }}

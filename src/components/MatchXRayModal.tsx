@@ -1,3 +1,4 @@
+import { AgentVotes } from "./AgentVotes";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import {
@@ -103,8 +104,6 @@ export default function MatchXRayModal({
   const [submittingStake, setSubmittingStake] = useState(false);
   const [stateTick, setStateTick] = useState(0);
   const [selectedSide, setSelectedSide] = useState<"1" | "X" | "2">("1");
-  const [agentVoteFilter, setAgentVoteFilter] = useState<"all" | "1" | "X" | "2" | "neutro">("all");
-  const [agentFamilyFilter, setAgentFamilyFilter] = useState<string>("all");
   const lastSideMatchIdRef = useRef<string | null>(null);
   const dialogRef = useFocusTrap<HTMLDivElement>(Boolean(m));
 
@@ -114,8 +113,6 @@ export default function MatchXRayModal({
     setTab("matrix");
     setDetailState(null);
     setPropEvidence(null);
-    setAgentVoteFilter("all");
-    setAgentFamilyFilter("all");
   }, [m?.id]);
 
   useEffect(() => {
@@ -1057,73 +1054,10 @@ export default function MatchXRayModal({
                 </div>
               )}
 
-              {(() => {
-                const liveFamilies = Array.from(new Set(liveReport.votes.map((v) => v.family)));
-                const liveTotal = Math.max(1, liveReport.votes.length);
-                const c1 = liveReport.votes.filter((v) => v.vote === "1").length;
-                const cx = liveReport.votes.filter((v) => v.vote === "X").length;
-                const c2 = liveReport.votes.filter((v) => v.vote === "2").length;
-                const cn = liveTotal - c1 - cx - c2;
-                const filteredLiveVotes = liveReport.votes.filter(
-                  (v) =>
-                    (agentVoteFilter === "all" || v.vote === agentVoteFilter) &&
-                    (agentFamilyFilter === "all" || v.family === agentFamilyFilter)
-                );
-                return (
-                  <div className="subpanel-box">
-                    <div className="clean-card-head">
-                      <h4>Distribuição dos {liveReport.totalAgents} Agentes Live</h4>
-                      <span className="muted-inline mono-num">
-                        1: {c1} · X: {cx} · 2: {c2} · Neutro/Espera: {cn}
-                      </span>
-                    </div>
-                    <div className="xray-vote-bar" aria-label="Distribuição de votos live">
-                      {c1 > 0 && <div className="xray-vote-seg v-1" style={{ width: `${(c1 / liveTotal) * 100}%` }} />}
-                      {cx > 0 && <div className="xray-vote-seg v-x" style={{ width: `${(cx / liveTotal) * 100}%` }} />}
-                      {c2 > 0 && <div className="xray-vote-seg v-2" style={{ width: `${(c2 / liveTotal) * 100}%` }} />}
-                      {cn > 0 && <div className="xray-vote-seg v-n" style={{ width: `${(cn / liveTotal) * 100}%` }} />}
-                    </div>
-                    <div className="agent-filter-row">
-                      {(["all", "1", "X", "2", "neutro"] as const).map((vf) => (
-                        <button
-                          key={vf}
-                          type="button"
-                          className={agentVoteFilter === vf ? "toggle-btn active" : "toggle-btn"}
-                          onClick={() => setAgentVoteFilter(vf)}
-                        >
-                          {vf === "all" ? "Todos" : vf === "neutro" ? "Neutro" : `Voto ${vf}`}
-                        </button>
-                      ))}
-                      <select
-                        value={agentFamilyFilter}
-                        onChange={(e) => setAgentFamilyFilter(e.target.value)}
-                        aria-label="Filtrar família de agentes live"
-                      >
-                        <option value="all">Todas as famílias ({liveFamilies.length})</option>
-                        {liveFamilies.map((fam) => (
-                          <option key={fam} value={fam}>
-                            {fam}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="agent-vote-list">
-                      {filteredLiveVotes.map((v) => (
-                        <div className="agent-vote-row" key={v.id}>
-                          <span className="agent-vote-name">
-                            {v.agent}
-                            <small className="agent-family-sub">{v.family}</small>
-                          </span>
-                          <span className={`agent-vote-tag vote-${v.vote}`}>
-                            {v.status === "waiting" ? "Espera" : v.vote}
-                          </span>
-                          <span className="agent-vote-reason">{v.reason}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
+              <div className="subpanel-box">
+                <h4>O que dizem os agentes</h4>
+                <AgentVotes votes={liveReport.votes} />
+              </div>
             </div>
           )}
 
@@ -1342,72 +1276,10 @@ export default function MatchXRayModal({
                 </div>
               )}
 
-              {(() => {
-                const preVotes = agentReport.agentConsensus.votes;
-                const preFamilies = Array.from(new Set(preVotes.map((v) => v.family)));
-                const preTotal = Math.max(1, preVotes.length);
-                const c1 = agentReport.agentConsensus.breakdown["1"];
-                const cx = agentReport.agentConsensus.breakdown.X;
-                const c2 = agentReport.agentConsensus.breakdown["2"];
-                const cn = agentReport.agentConsensus.breakdown.neutro;
-                const filteredPreVotes = preVotes.filter(
-                  (v) =>
-                    (agentVoteFilter === "all" || v.vote === agentVoteFilter) &&
-                    (agentFamilyFilter === "all" || v.family === agentFamilyFilter)
-                );
-                return (
-                  <div className="subpanel-box">
-                    <div className="clean-card-head">
-                      <h4>Votação dos {agentReport.agentConsensus.totalAgents} Agentes</h4>
-                      <span className="muted-inline mono-num">
-                        1: {c1} · X: {cx} · 2: {c2} · Neutro: {cn}
-                      </span>
-                    </div>
-                    <div className="xray-vote-bar" aria-label="Distribuição de votos pré-jogo">
-                      {c1 > 0 && <div className="xray-vote-seg v-1" style={{ width: `${(c1 / preTotal) * 100}%` }} />}
-                      {cx > 0 && <div className="xray-vote-seg v-x" style={{ width: `${(cx / preTotal) * 100}%` }} />}
-                      {c2 > 0 && <div className="xray-vote-seg v-2" style={{ width: `${(c2 / preTotal) * 100}%` }} />}
-                      {cn > 0 && <div className="xray-vote-seg v-n" style={{ width: `${(cn / preTotal) * 100}%` }} />}
-                    </div>
-                    <div className="agent-filter-row">
-                      {(["all", "1", "X", "2", "neutro"] as const).map((vf) => (
-                        <button
-                          key={vf}
-                          type="button"
-                          className={agentVoteFilter === vf ? "toggle-btn active" : "toggle-btn"}
-                          onClick={() => setAgentVoteFilter(vf)}
-                        >
-                          {vf === "all" ? "Todos" : vf === "neutro" ? "Neutro" : `Voto ${vf}`}
-                        </button>
-                      ))}
-                      <select
-                        value={agentFamilyFilter}
-                        onChange={(e) => setAgentFamilyFilter(e.target.value)}
-                        aria-label="Filtrar família de agentes"
-                      >
-                        <option value="all">Todas as famílias ({preFamilies.length})</option>
-                        {preFamilies.map((fam) => (
-                          <option key={fam} value={fam}>
-                            {fam}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="agent-vote-list">
-                      {filteredPreVotes.map((v) => (
-                        <div className="agent-vote-row" key={v.id}>
-                          <span className="agent-vote-name">
-                            {v.agent}
-                            <small className="agent-family-sub">{v.family}</small>
-                          </span>
-                          <span className={`agent-vote-tag vote-${v.vote}`}>{v.vote}</span>
-                          <span className="agent-vote-reason">{v.reason}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
+              <div className="subpanel-box">
+                <h4>O que dizem os agentes</h4>
+                <AgentVotes votes={agentReport.agentConsensus.votes} />
+              </div>
             </div>
           )}
 

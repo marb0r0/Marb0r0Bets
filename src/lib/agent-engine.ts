@@ -1,3 +1,4 @@
+import { isRetiredAgent } from "./agent-evidence.ts";
 import { describePressure } from "./match-pressure.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_AGENT_NOTE } from "./model-evidence.ts";
 import { calibrateMarketProbability } from "./market-calibration.ts";
@@ -2543,11 +2544,12 @@ export function runMatchAgents(
     propsForecast,
   });
 
-  const allVotes: AgentConsensusVote[] = [
+  const everyVote: AgentConsensusVote[] = [
     ...agentVotes,
     ...evoResult.evolutionAgents,
     ...autonomousPreVotes,
   ];
+  const allVotes = everyVote.filter((v) => !isRetiredAgent(v.id));
 
   let resolvedFamilyWeights = options?.familyWeights;
   if (!resolvedFamilyWeights && resolvedLearning?.familyWeightsPre && Object.keys(resolvedLearning.familyWeightsPre).length > 0) {
@@ -4442,7 +4444,7 @@ export function runLiveMatchAgents(
       : null,
   });
 
-  const votes: AgentConsensusVote[] = [
+  const everyVote: AgentConsensusVote[] = [
     (() => {
       if (!hasHist && !hasForm && match.priorSource !== "odds") {
         return {
@@ -4908,6 +4910,7 @@ export function runLiveMatchAgents(
       livePropsForecast,
     }),
   ];
+  const votes = everyVote.filter((v) => !isRetiredAgent(v.id));
 
   const liveFamilyWeights =
     familyWeights ??
