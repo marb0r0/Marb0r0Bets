@@ -1,0 +1,54 @@
+name: Recolher dados
+
+# Gratuito: grava prognósticos, resultados e perfis das equipas no ramo "dados", sem usar a base de dados.
+on:
+  schedule:
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/recolher-dados.yml"
+      - "scripts/recolher.ts"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: recolher-dados
+  cancel-in-progress: false
+
+jobs:
+  recolher:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Abrir o ramo de dados
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          URL="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if [ -n "$(git ls-remote --heads "$URL" dados)" ]; then
+            git clone --quiet --depth 1 --branch dados "$URL" dados
+          else
+            git init --quiet --initial-branch dados dados
+            git -C dados remote add origin "$URL"
+          fi
+      - name: Recolher e medir
+        run: node --experimental-strip-types scripts/recolher.ts --dir=dados
+      - name: Guardar
+        run: |
+          cp scripts/dados/vercel.json scripts/dados/README.md dados/
+          cd dados
+          git config user.name "recolha-de-dados"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "Sem novidades."; exit 0; fi
+          git commit --quiet -m "Dados de $(date -u +'%Y-%m-%d %H:%M') UTC"
+          git push --quiet origin dados

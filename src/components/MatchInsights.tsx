@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { loadMatchPressure, type MatchView, type TeamIdentity, type TeamPastGame } from "../lib/football";
+import { describeProfile, type TeamProfile } from "../lib/team-profile";
 import { describePressure, HEAT_COLUMNS, HEAT_ROWS, type MatchPressure, type PressureSide } from "../lib/match-pressure";
 
 const REFRESH_MS = 30_000;
@@ -54,7 +55,7 @@ export function useMatchPressure(match: MatchView, enabled: boolean): PressureSt
 
 const RESULT = { W: { letter: "V", word: "Vitória" }, D: { letter: "E", word: "Empate" }, L: { letter: "D", word: "Derrota" } } as const;
 
-function FormColumn({ name, team, games, loading }: { name: string; team?: TeamIdentity | null; games: TeamPastGame[]; loading: boolean }) {
+function FormColumn({ name, team, games, loading, profile }: { name: string; team?: TeamIdentity | null; games: TeamPastGame[]; loading: boolean; profile?: TeamProfile }) {
   const scored = games.reduce((sum, g) => sum + g.goalsFor, 0);
   const wins = games.filter((g) => g.result === "W").length;
   const conceded = games.reduce((sum, g) => sum + g.goalsAgainst, 0);
@@ -85,6 +86,7 @@ function FormColumn({ name, team, games, loading }: { name: string; team?: TeamI
           </ol>
           <p className="form-total">
             {wins} {wins === 1 ? "vitória" : "vitórias"} em {games.length}. Marcou {scored}, sofreu {conceded}.
+            {describeProfile(profile) && <><br />{describeProfile(profile)}</>}
           </p>
         </>
       )}
@@ -92,11 +94,11 @@ function FormColumn({ name, team, games, loading }: { name: string; team?: TeamI
   );
 }
 
-export function LastGames({ match, games, loading }: { match: MatchView; games?: { home: TeamPastGame[]; away: TeamPastGame[] }; loading: boolean }) {
+export function LastGames({ match, games, loading, profiles }: { match: MatchView; profiles: Record<string, TeamProfile>; games?: { home: TeamPastGame[]; away: TeamPastGame[] }; loading: boolean }) {
   return (
     <div className="form-columns">
-      <FormColumn name={match.home} team={match.homeTeam} games={games?.home ?? []} loading={loading} />
-      <FormColumn name={match.away} team={match.awayTeam} games={games?.away ?? []} loading={loading} />
+      <FormColumn name={match.home} team={match.homeTeam} games={games?.home ?? []} loading={loading} profile={profiles[match.homeTeam?.id ?? ""]} />
+      <FormColumn name={match.away} team={match.awayTeam} games={games?.away ?? []} loading={loading} profile={profiles[match.awayTeam?.id ?? ""]} />
     </div>
   );
 }

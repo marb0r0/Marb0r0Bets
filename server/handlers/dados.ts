@@ -1,0 +1,29 @@
+import { loadLeagueHistory, loadProfiles, loadSummary } from "../dados.ts";
+import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
+
+const MAX_HISTORY = 420;
+
+export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
+  applySecurityHeaders(res);
+  if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
+  const action = readQueryString(req, "action");
+  const send = (body: unknown, found: boolean) => {
+    res.setHeader("Cache-Control", found ? "public, s-maxage=600, stale-while-revalidate=3600" : "public, s-maxage=60");
+    return res.status(200).json(body);
+  };
+  if (action === "resumo") {
+    const summary = await loadSummary();
+    return send({ resumo: summary }, Boolean(summary));
+  }
+  if (action === "equipas") {
+    const ids = readQueryString(req, "ids").split(",").filter((id) => /^\d{1,12}$/.test(id)).slice(0, 4);
+    if (!ids.length) return res.status(400).json({ error: "invalid_parameters" });
+    const profiles = await loadProfiles(ids);
+    return send({ equipas: profiles }, Object.keys(profiles).length > 0);
+  }
+  if (action === "historico") {
+    const rows = await loadLeagueHistory(readQueryString(req, "liga"));
+    return send({ jogos: rows.slice(-MAX_HISTORY) }, rows.length > 0);
+  }
+  return res.status(404).json({ error: "not_found" });
+}

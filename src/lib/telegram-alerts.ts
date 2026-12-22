@@ -63,6 +63,10 @@ export type TelegramRichContext = {
   thesis?: string | null;
   liveStats?: TelegramLiveStatRow[];
   /** Golos esperados até agora e domínio recente, quando a ESPN publica as jogadas. */
+  /** Surpresas no onze oficial, uma frase por equipa. */
+  novidades?: string[];
+  /** O que cada equipa tem criado e permitido. */
+  perfis?: string[];
   pressure?: { xg: { home: number; away: number }; note: string | null } | null;
   minFairOdds?: number | null;
   stakeUnits?: number | null;
@@ -326,6 +330,10 @@ function buildAnalysisLines(context: TelegramRichContext | undefined): string[] 
   });
   if (gameLines.length > 0) {
     sections.push([`🗓 *${e("Últimos 5 jogos")}* _${e("(o mais recente primeiro)")}_`, ...gameLines]);
+  }
+
+  if (context.perfis?.length) {
+    sections.push([`🧭 *${e("O que têm feito em campo")}*`, ...context.perfis.map((line) => e(line))]);
   }
 
   // 2. Estatísticas ao vivo (quando em jogo)
@@ -697,6 +705,8 @@ export function formatPreLiveReadingCard(
   if (reading.historicalMatches > 0) {
     lines.push(`🤖 ${e(`Só o nosso modelo dava ${Math.round(reading.modelProbPct)}%${Math.abs(reading.modelProbPct - reading.fairProbPct) >= 12 ? ": discorda do mercado, joga com cautela" : ""}`)}`);
   }
+
+  for (const line of reading.context?.novidades ?? []) lines.push(`🔁 ${e(line)}`);
 
   const analysisLines = buildAnalysisLines(reading.context);
   if (analysisLines.length > 0) {

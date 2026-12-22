@@ -1,0 +1,217 @@
+/**
+ * Recolha gratuita de dados, corrida pelo GitHub Actions (.github/workflows/recolher-dados.yml).
+ *
+ * 1. Atualiza o histórico de resultados das ligas seguidas.
+ * 2. Grava os prognósticos e os votos dos agentes antes de cada jogo.
+ * 3. Fecha os jogos terminados com o resultado e a odd de fecho.
+ * 4. Lê a pressão e os onzes dos jogos recentes e cria o perfil de cada equipa.
+ * 5. Mede a previsão e cada agente.
+ *
+ * Só guarda dados públicos de jogos: nenhuma aposta, conta ou conversa.
+ * Uso: node --experimental-strip-types scripts/recolher.ts --dir=dados
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { loadMatchAgentContext, runMatchAgents } from "../src/lib/agent-engine.ts";
+import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
+import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
+import { buildSnapshot, recordForecast, summariseEvidence, triple, type EvidenceFile } from "../src/lib/evidence.ts";
+import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, readOdds } from "../src/lib/football.ts";
+import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
+import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
+import { hasReliableForecast } from "../src/lib/safest-line.ts";
+import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
+import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
+import { fetchMatchPlays } from "../server/espn-proxy.ts";
+
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+const HISTORY_MONTHS = 18, MONTH_REQUESTS = 300, CONTEXTS = 60, SETTLEMENTS = 120, SHEETS = 70;
+const PAUSE_MS = 120;
+
+type State = { meses: Record<string, string>; ultima: string | null; nomes?: Record<string, string> };
+type SheetFile = Record<string, GameSheet>;
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function collect(options: { dir: string; now?: Date; version?: string; leagues?: string[]; pauseMs?: number; log?: (line: string) => void }) {
+  const { dir } = options;
+  const now = options.now ?? new Date();
+  const nowMs = now.getTime(), nowIso = now.toISOString();
+  const leagues = options.leagues ?? PRIORITY_LEAGUE_IDS;
+  const wait = options.pauseMs ?? PAUSE_MS;
+  const log = options.log ?? ((line: string) => console.log(line));
+  const read = <T>(name: string, fallback: T): T => {
+    try { return JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")) as T; }
+    catch (error) {
+      // Um ficheiro estragado não pode ser trocado por um vazio: isso apagava o registo.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return fallback;
+      throw new Error(`Ficheiro de dados ilegível: ${name}`);
+    }
+  };
+  const write = (name: string, value: unknown) => {
+    const file = path.join(dir, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(`${file}.tmp`, JSON.stringify(value));
+    fs.renameSync(`${file}.tmp`, file);
+  };
+  const monthKey = (ms: number) => new Date(ms).toISOString().slice(0, 7);
+  const monthBack = (n: number) => {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - n, 1));
+    return d.toISOString().slice(0, 7);
+  };
+
+  // 1. Histórico
+  const state = read<State>("estado.json", { meses: {}, ultima: null });
+  const recent = new Map<string, MonthGame>();
+  const voided = new Set<string>();
+  const history: HistoricalMatchResult[] = [];
+  let requests = 0, failures = 0;
+  // Os meses mais recentes de todas as ligas primeiro.
+  const rows = new Map(leagues.map((l) => [l, new Map(read<HistoryRow[]>(`historico/${l}.json`, []).map((r) => [`${r[0]}|${r[1]}|${r[2]}`, r]))]));
+  for (let back = 0; back < HISTORY_MONTHS; back++) {
+    const month = monthBack(back);
+    for (const league of leagues) {
+      const key = `${league}:${month}`;
+      // Um mês fica fechado quando foi lido já depois de acabar, com folga para correções.
+      const closedAt = Date.parse(`${monthBack(back - 1)}-01T00:00:00Z`) + 4 * DAY;
+      const done = state.meses[key] && Date.parse(state.meses[key]) > closedAt;
+      if ((done && back > 1) || requests >= MONTH_REQUESTS) continue;
+      requests += 1;
+      try {
+        const response = await fetch(
+          `https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/scoreboard?dates=${month.replace("-", "")}&limit=400`,
+          { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const parsed = parseMonth(await response.json(), league);
+        const target = rows.get(league)!;
+        for (const game of parsed.jogos) {
+          target.set(`${game.kickoff}|${game.home}|${game.away}`, packHistory(game));
+          if (back <= 1) recent.set(game.id, game);
+        }
+        parsed.anulados.forEach((id) => voided.add(id));
+        state.meses[key] = nowIso;
+      } catch (error) {
+        failures += 1;
+        if (failures <= 5) log(`histórico ${key}: ${error instanceof Error ? error.message : error}`);
+      }
+      await pause(wait);
+    }
+  }
+  if (requests > 0 && failures === requests) throw new Error("A ESPN não respondeu a nenhum pedido.");
+  for (const [league, map] of rows) {
+    const list = [...map.values()].filter((r) => nowMs - Date.parse(r[0]) < (HISTORY_MONTHS + 1) * 31 * DAY).sort((a, b) => a[0].localeCompare(b[0]));
+    if (list.length) write(`historico/${league}.json`, list);
+    history.push(...unpackHistory(league, list));
+  }
+  log(`histórico: ${history.length} jogos, ${requests} pedidos, ${failures} falhas`);
+
+  // 2. Prognósticos antes do jogo
+  const evidence = new Map<string, EvidenceFile>();
+  const file = (month: string) => {
+    if (!evidence.has(month)) evidence.set(month, read<EvidenceFile>(`previsoes/${month}.json`, { agentes: [], jogos: {} }));
+    return evidence.get(month)!;
+  };
+  let contexts = 0;
+  const recordedIds = new Set<string>();
+  for (const offset of [0, 1]) {
+    const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
+    for (const match of board.matches) {
+      const left = Date.parse(match.kickoff) - Date.now();
+      if (match.phase !== "pre" || !(left > 0) || left > 36 * HOUR || !hasReliableForecast(match) || recordedIds.has(match.id)) continue;
+      // Onzes, lesões e tabela só interessam perto do jogo.
+      const context = left < 8 * HOUR && contexts < CONTEXTS ? (contexts += 1, await loadMatchAgentContext(match.leagueId, match.id).catch(() => null)) : null;
+      const report = runMatchAgents(match, context, null);
+      for (const vote of report.agentConsensus.votes) (state.nomes ??= {})[vote.id] = vote.agent;
+      const target = file(monthKey(Date.parse(match.kickoff)));
+      const snapshot = buildSnapshot({
+        now: new Date().toISOString(), version: options.version ?? "local",
+        forecast: forecastProbabilities(match), modelRaw: match.modelRaw, odds: match.odds, homeXg: match.homeXg, awayXg: match.awayXg,
+        markets: match.markets, votes: report.agentConsensus.votes,
+      }, target.agentes);
+      if (recordForecast(target, match.id, { liga: match.leagueId, casa: match.home, fora: match.away, inicio: match.kickoff }, snapshot)) recordedIds.add(match.id);
+    }
+  }
+  const recorded = recordedIds.size;
+  log(`prognósticos gravados: ${recorded}`);
+
+  // 3. Resultados
+  file(monthKey(nowMs)); file(monthBack(1));
+  const summaries = new Map<string, Record<string, unknown>>();
+  const summary = async (league: string, id: string) => {
+    if (!summaries.has(id)) { summaries.set(id, await fetchSoccerSummaryRaw(league, id, "post")); await pause(wait); }
+    return summaries.get(id)!;
+  };
+  let settled = 0;
+  for (const book of evidence.values()) {
+    for (const [id, game] of Object.entries(book.jogos)) {
+      if (game.resultado || game.anulado || Date.parse(game.inicio) > nowMs - 2 * HOUR) continue;
+      if (voided.has(id)) { game.anulado = true; continue; }
+      const result = recent.get(id);
+      if (!result || settled >= SETTLEMENTS) continue;
+      try {
+        const pick = (await summary(game.liga, id)).pickcenter as Array<Parameters<typeof readOdds>[0]> | undefined;
+        const close = (Array.isArray(pick) ? pick : []).map((o) => readOdds(o)).find(Boolean) ?? null;
+        game.resultado = { g: [result.homeGoals, result.awayGoals], fecho: close ? triple(close) : null, golos: result.golos, vermelhos: result.vermelhos };
+        settled += 1;
+      } catch { /* fica para a próxima recolha */ }
+    }
+  }
+  for (const [month, book] of evidence) if (Object.keys(book.jogos).length) write(`previsoes/${month}.json`, book);
+  log(`jogos fechados: ${settled}`);
+
+  // 4. Pressão, onzes e perfis
+  const sheets = new Map([0, 1, 2].map((n) => [monthBack(n), read<SheetFile>(`fichas/${monthBack(n)}.json`, {})]));
+  const missing = [...recent.values()]
+    .filter((g) => Date.parse(g.kickoff) < nowMs - 2.5 * HOUR && !sheets.get(monthKey(Date.parse(g.kickoff)))?.[g.id])
+    .sort((a, b) => b.kickoff.localeCompare(a.kickoff)).slice(0, SHEETS);
+  let read2 = 0;
+  for (const game of missing) {
+    try {
+      const raw = await summary(game.leagueId, game.id);
+      const lineup = (teamId: string): PlayerRef[] => {
+        type Roster = { team?: { id?: string }; roster?: Array<{ starter?: boolean; athlete?: { id?: string; displayName?: string }; position?: { abbreviation?: string } }> };
+        const block = (Array.isArray(raw.rosters) ? raw.rosters as Roster[] : []).find((r) => r.team?.id === teamId);
+        return (block?.roster ?? []).flatMap((p): PlayerRef[] =>
+          p.starter && p.athlete?.id ? [[p.athlete.id, p.athlete.displayName ?? "", p.position?.abbreviation ?? ""]] : []);
+      };
+      const plays = game.jogadas ? await fetchMatchPlays(game.leagueId, game.id, "post") : null;
+      if (plays) await pause(wait);
+      const pressure = plays?.status === 200 ? analysePressure(plays.body as CompactPlays, game.homeId, game.awayId) : null;
+      const side = (own: "home" | "away"): SideGame => {
+        const other = own === "home" ? "away" : "home";
+        const tilt = pressure?.tilt ?? null;
+        return {
+          xgf: pressure?.[own].xg ?? null, xga: pressure?.[other].xg ?? null,
+          dom: tilt === null ? null : Number((own === "home" ? tilt : 1 - tilt).toFixed(3)),
+          onze: lineup(own === "home" ? game.homeId : game.awayId),
+        };
+      };
+      const month = monthKey(Date.parse(game.kickoff));
+      const target = sheets.get(month);
+      if (!target) continue;
+      target[game.id] = { inicio: game.kickoff, liga: game.leagueId, casa: game.homeId, fora: game.awayId, lados: [side("home"), side("away")] };
+      read2 += 1;
+    } catch { /* fica para a próxima recolha */ }
+  }
+  for (const [month, value] of sheets) if (Object.keys(value).length) write(`fichas/${month}.json`, value);
+  const profiles = buildProfiles([...sheets.values()].flatMap((s) => Object.values(s)));
+  write("equipas.json", profiles);
+  log(`fichas novas: ${read2}; equipas com perfil: ${Object.keys(profiles).length}`);
+
+  // 5. Medição
+  const books = fs.existsSync(path.join(dir, "previsoes"))
+    ? fs.readdirSync(path.join(dir, "previsoes")).filter((f) => f.endsWith(".json")).map((f) => read<EvidenceFile>(`previsoes/${f}`, { agentes: [], jogos: {} }))
+    : [];
+  const summaryFile = summariseEvidence(books, nowIso);
+  for (const agent of summaryFile.agentes) agent.nome = state.nomes?.[agent.id];
+  write("resumo.json", summaryFile);
+  state.ultima = nowIso;
+  write("estado.json", state);
+  return { history: history.length, recorded, settled, sheets: read2, failures, summary: summaryFile };
+}
+
+if (process.argv[1] && import.meta.url === new URL(`file://${path.resolve(process.argv[1])}`).href) {
+  const dir = process.argv.find((a) => a.startsWith("--dir="))?.slice(6) ?? "dados";
+  await collect({ dir, version: process.env.GITHUB_SHA?.slice(0, 7) });
+  process.exit(0);
+}

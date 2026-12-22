@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import betclicSourceHandler from "./server/handlers/betclic-source.ts";
+import dadosHandler from "./server/handlers/dados.ts";
 import cs2Handler from "./server/handlers/cs2.ts";
 import multiSportHandler from "./server/handlers/multi-sport.ts";
 import multiSportLiveHandler from "./server/handlers/multi-sport-live.ts";
@@ -459,6 +460,11 @@ async function startServer() {
       mode: useViteDev ? "development" : "production",
       trackedClosingLines: closingStore.size,
     });
+  });
+
+  app.all("/api/dados/:action", (req: Request, res: Response) => {
+    const request = toApiRequest(req);
+    void dadosHandler({ ...request, method: req.method, query: { ...request.query, action: String(req.params.action) } } as typeof request, res as unknown as ApiResponse);
   });
 
   app.all("/api/betclic-source", (req: Request, res: Response) => {

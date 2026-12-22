@@ -43,6 +43,9 @@ import {
   resolveForecastOutcome,
   resolveMarketOutcomes,
 } from "./lib/calibration";
+import { setRetiredAgents } from "./lib/agent-evidence";
+import { fetchEvidenceSummary, fetchLeagueHistory } from "./lib/dados-client";
+import { PRIORITY_LEAGUE_IDS } from "./lib/priority-leagues";
 import { loadHistoricalResults, mergeHistoricalResults, saveHistoricalResults } from "./lib/historical-ledger";
 import { bootstrapActiveLeaguesHistory, syncEspnHistoricalMatchStatistics } from "./lib/historical-sync";
 import type { MatchAgentContext } from "./lib/agent-engine";
@@ -295,6 +298,14 @@ export default function App() {
   const closingLinesRef = useRef(closingLines);
   closingLinesRef.current = closingLines;
   const lastClosingTrackSigRef = useRef("");
+  const freeHistoryLeaguesRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    // Os agentes que a medição mandou retirar deixam de votar.
+    void fetchEvidenceSummary().then((summary) => {
+      if (summary) setRetiredAgents(summary.agentes.filter((a) => a.veredito === "retirado").map((a) => a.id));
+    });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -778,6 +789,20 @@ export default function App() {
     bootstrapInFlightRef.current = true;
     setHistoryBootstrapping(true);
     try {
+      // Primeiro o histórico gratuito já recolhido: um pedido por liga em vez de um por dia.
+      const have = new Map<string, number>();
+      for (const row of loadHistoricalResults(window.localStorage)) have.set(row.leagueId, (have.get(row.leagueId) ?? 0) + 1);
+      const wanted = [...new Set(matches.filter((m) => m.phase !== "post").map((m) => m.leagueId))]
+        .filter((id) => PRIORITY_LEAGUE_IDS.includes(id) && (force || (have.get(id) ?? 0) < 150) && !freeHistoryLeaguesRef.current.has(id))
+        .slice(0, 10);
+      const collected = await Promise.all(wanted.map(async (id) => ({ id, rows: await fetchLeagueHistory(id) })));
+      const rows = collected.flatMap((item) => item.rows);
+      if (rows.length > 0) {
+        for (const item of collected) if (item.rows.length) freeHistoryLeaguesRef.current.add(item.id);
+        const merged = mergeHistoricalResults(window.localStorage, rows.map((row) => ({ ...row, source: "Recolha automática" })));
+        setHistoryCount(merged.total);
+        if (merged.imported > 0) applyLocalHistoryToCurrentBoard();
+      }
       const report = await bootstrapActiveLeaguesHistory(window.localStorage, matches, {
         daysBack: force ? 28 : 21,
         targetMinMatches: 25,
