@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { runMatchAgents } from "./agent-engine.ts";
 import { anchorMatchToMarket, calculateLiveForecast, forecastProbabilities, type MatchView } from "./football.ts";
 import { formatFullDailySlateMessages, formatLiveReadingAlert, formatPreLiveReadingCard } from "./telegram-alerts.ts";
-import { buildPreLiveReading, pickLiveCall } from "./telegram-forecast.ts";
+import { buildPreLiveReading, pickLiveCall, pickOvertaking, probabilitiesByMarket } from "./telegram-forecast.ts";
 
 const pre: MatchView = anchorMatchToMarket({
   id: "m", league: "Liga Portugal", leagueId: "por.1", home: "Benfica", away: "Arouca", kickoff: "2099-06-01T18:00:00Z",
@@ -41,7 +41,7 @@ test("live calls follow the live model and never invent a percentage", () => {
     matchId: "m", league: live.league, match: "Benfica vs Arouca", minute: 60, score: "1-0", detail: "60'", trendLabel: "x",
     confidenceLabel: "y", over25Pct: 50, bttsPct: 40, liveOdds: null, historicalMatches: 64,
     nextCallLabel: call.label, nextCallReason: call.reason,
-  }).includes("A seguir"));
+  }).includes("Prognóstico:"));
 });
 
 test("a favourite priced by the market is not flagged because the form model disagrees", () => {
@@ -53,4 +53,21 @@ test("a favourite priced by the market is not flagged because the form model dis
   assert.doesNotMatch(report.recommendation.headline, /Evitar|divergência/);
   assert.equal(report.recommendation.stakePct, 0);
   assert.ok(!formatPreLiveReadingCard(buildPreLiveReading(sporting)!).includes("nosso modelo"));
+});
+
+test("ao vivo só há novo prognóstico quando outro passa à frente do que foi enviado", () => {
+  const at = (minute: number, homeScore: number, awayScore: number) => {
+    const live = { ...pre, phase: "in" as const, detail: `${minute}'`, homeScore, awayScore };
+    return { match: live, minute, homeScore, awayScore, forecast: calculateLiveForecast(live) };
+  };
+  const favourite = pre.model.home >= pre.model.away ? "1" : "2";
+  const sent = { market: favourite, label: "Vitória do favorito", probabilities: probabilitiesByMarket(pre.markets), count: 0 };
+  assert.equal(pickOvertaking({ ...at(3, 0, 0), sent }), null, "nada mudou aos 3 minutos");
+  const losing = favourite === "1" ? at(70, 0, 2) : at(70, 2, 0);
+  const call = pickOvertaking({ ...losing, sent });
+  assert.ok(call?.market && call.market !== favourite);
+  assert.match(call.reason, /^Passou à frente de/);
+  const next = { market: call.market, label: call.label, probabilities: probabilitiesByMarket(losing.forecast!.markets), count: 1 };
+  assert.equal(pickOvertaking({ ...losing, sent: next }), null, "o mesmo prognóstico não se repete");
+  assert.equal(pickOvertaking({ ...losing, minute: 88, sent }), null);
 });

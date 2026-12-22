@@ -59,6 +59,7 @@ import {
   TacticalMuralView,
   TimelineBoardView,
 } from "./MatchViews";
+import { bestBets } from "../lib/best-bets";
 import { favouriteOf, hasReliableForecast, safestLine } from "../lib/safest-line";
 import { findBestEligiblePick, pct, type SlipPick } from "../types";
 
@@ -905,6 +906,7 @@ export function MatchCard({
   const favourite = favouriteOf(forecast);
   const reliable = hasReliableForecast(m);
   const line = useMemo(() => safestLine(m), [m]);
+  const bets = m.phase === "pre" && reliable ? bestBets(agentReport?.preMatchStudy?.topOpportunities ?? [], line?.label) : [];
   const liveBest = liveReport?.liveStudy?.bestPick ?? null;
   const livePaused = Boolean(liveForecast && (liveForecast.varFreezeAlert || !liveForecast.scoreReconciled));
   const shown = m.phase === "in" && liveForecast ? liveForecast.probabilities : forecast;
@@ -1054,6 +1056,54 @@ export function MatchCard({
               </div>
             )}
           </dl>
+          {bets.length > 0 && (
+            <section className="best-bets" aria-label={`Melhores apostas para ${m.home} vs ${m.away}`}>
+              <h4>Melhores apostas</h4>
+              <ul>
+                {bets.map(({ opportunity, title, minOdds, pays }) => {
+                  const pickId = `${m.id}:pre:${opportunity.id}`;
+                  const active = slip.some((item) => item.id === pickId);
+                  const book = opportunity.bookOdds;
+                  return (
+                    <li key={opportunity.id}>
+                      <b className="best-bet-prob">{Math.round(opportunity.probability * 100)}%</b>
+                      <span className="best-bet-text">
+                        <strong>{title}</strong>
+                        <small>
+                          Compensa acima de {minOdds.toFixed(2)}
+                          {book !== null && `. Odd atual ${book.toFixed(2)}: ${pays ? "compensa" : "não compensa"}`}
+                          {/devolve/.test(title) && ". A percentagem não conta os casos em que devolvem"}
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        className="secondary-btn"
+                        aria-pressed={active}
+                        aria-label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${title}`}
+                        onClick={() =>
+                          togglePick({
+                            id: pickId,
+                            matchId: m.id,
+                            match: `${m.home} vs ${m.away}`,
+                            league: m.league,
+                            market: opportunity.market,
+                            selection: opportunity.selection,
+                            odds: book ?? minOdds,
+                            oddsSource: book !== null ? "book" : "fair",
+                            probability: opportunity.probability,
+                            sport: "football",
+                          })
+                        }
+                      >
+                        {active ? "No boletim" : "Juntar"}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p>Percentagens do nosso modelo. Vê a odd na tua casa antes de apostar.</p>
+            </section>
+          )}
           {onInspectMatch && (
             <button type="button" className="secondary-btn" onClick={() => onInspectMatch(m.id)}>
               <Crosshair size={15} />
