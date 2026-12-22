@@ -107,10 +107,11 @@ type AmericanSide = { close?: { odds?: string }; open?: { odds?: string } };
 type AmericanOdds = { moneyline?: { home?: AmericanSide; draw?: AmericanSide; away?: AmericanSide } };
 type EspnTotalSide = { close?: { line?: string; odds?: string } };
 type EspnTotal = { over?: EspnTotalSide; under?: EspnTotalSide };
+type EspnStatusType = {name?:string;state?:string;completed?:boolean;shortDetail?:string;detail?:string};
 type EspnEvent = {
-  id?: string; date?: string; status?: {type?:{state?:string;shortDetail?:string;detail?:string}};
+  id?: string; date?: string; status?: {type?:EspnStatusType};
   competitions?: Array<{competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{id?:string;displayName?:string;abbreviation?:string;logo?:string}}>;
-    status?:{type?:{state?:string;shortDetail?:string;detail?:string}};
+    status?:{type?:EspnStatusType};
     odds?:Array<{provider?:{name?:string};overUnder?:number;total?:EspnTotal;moneyline?:{
       home?:{close?:{odds?:string};open?:{odds?:string}};
       draw?:{close?:{odds?:string};open?:{odds?:string}};
@@ -1076,6 +1077,13 @@ export function collectCompletedMatchesForLedger(matches: MatchView[]): Array<Hi
   return rows;
 }
 
+/** Matches ESPN closed without a result: a 0-0 stored for them must leave the history. */
+export function removeUnplayedResults<T extends HistoricalMatchResult>(results: T[], matches: MatchView[]): T[] {
+  const key = (r: { leagueId: string; kickoff: string; home: string; away: string }) => `${r.leagueId}|${Date.parse(r.kickoff)}|${r.home.toLowerCase()}|${r.away.toLowerCase()}`;
+  const unplayed = new Set(matches.filter((m) => m.phase === "post" && m.homeScore === null).map(key));
+  return unplayed.size ? results.filter((r) => !(r.homeGoals === 0 && r.awayGoals === 0 && unplayed.has(key(r)))) : results;
+}
+
 function readHistoricalForecastResults(): ReturnType<typeof loadHistoricalResults> {
   try {
     return typeof window === "undefined" ? [] : loadHistoricalResults(window.localStorage);
@@ -1123,18 +1131,28 @@ function teamIdentity(team:{id?:string;logo?:string}|undefined):TeamIdentity|nul
   if(!team?.id||!/^\d+$/.test(team.id))return null;
   return {id:team.id,logo:typeof team.logo==="string"&&/^https:\/\/[a-z0-9.-]*espncdn\.com\//i.test(team.logo)?team.logo:null};
 }
+/** ESPN files postponed, cancelled and abandoned matches under "post" with 0-0. They have no result. */
+export function unplayedLabel(status:EspnStatusType|undefined):string|null{
+  if(!status)return null;
+  const text=`${status.name??""} ${status.detail??""}`;
+  if(/postpon/i.test(text))return "Adiado";
+  if(/cancel/i.test(text))return "Cancelado";
+  if(status.state==="post"&&/abandon|suspend/i.test(text))return "Interrompido";
+  return status.state==="post"&&status.completed===false?"Sem resultado":null;
+}
 function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatchResult[]):MatchView|null{
   const comp=event.competitions?.[0],sides=comp?.competitors??[];
   const home=sides.find(x=>x.homeAway==="home")??sides[0],away=sides.find(x=>x.homeAway==="away")??sides[1];
   if(!home||!away)return null;
   const status=event.status?.type??comp?.status?.type,state=status?.state;
   const phase:Phase=state==="in"?"in":state==="post"?"post":"pre";
+  const unplayed=unplayedLabel(status);
   const model=modelFor(home.form??"",away.form??"",competition.id);
   const hs=home.score==null||home.score===""?null:Number(home.score),as=away.score==null||away.score===""?null:Number(away.score);
   const mapped: MatchView = {id:String(event.id??competition.id+"-"+home.team?.abbreviation+"-"+away.team?.abbreviation),
     league:competition.name,leagueId:competition.id,home:home.team?.displayName??"Casa",away:away.team?.displayName??"Fora",
-    kickoff:event.date??"",phase,detail:status?.shortDetail??status?.detail??"",
-    homeScore:Number.isFinite(hs)?hs:null,awayScore:Number.isFinite(as)?as:null,
+    kickoff:event.date??"",phase:unplayed?"post":phase,detail:unplayed??status?.shortDetail??status?.detail??"",
+    homeScore:!unplayed&&Number.isFinite(hs)?hs:null,awayScore:!unplayed&&Number.isFinite(as)?as:null,
     formHome:home.form??"",formAway:away.form??"",...model,odds:readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null,
     marketTotal:readTotal(comp?.odds?.[0]?.total,comp?.odds?.[0]?.overUnder),
     modelSource:"recent-form",historicalMatches:0,
@@ -1556,6 +1574,12 @@ export type TeamPastGame = {
   id: string; date: string; competition: string; opponent: string; opponentLogo: string | null;
   atHome: boolean; goalsFor: number; goalsAgainst: number; result: "W" | "D" | "L";
 };
+/** "2026-27 Portuguese Primeira Liga" → "Liga Portugal". */
+function competitionLabel(raw:string):string{
+  const name=raw.replace(/^\d{4}(?:[-/]\d{2,4})?\s+/,"").trim();
+  const known:Record<string,string>={"Portuguese Primeira Liga":"Liga Portugal","Taca de Portugal":"Taça de Portugal","Portuguese Taca da Liga":"Taça da Liga","English Premier League":"Premier League","Spanish LALIGA":"La Liga","Spanish La Liga":"La Liga","Italian Serie A":"Serie A","German Bundesliga":"Bundesliga","French Ligue 1":"Ligue 1","Club Friendly":"Jogo particular"};
+  return known[name]??name.replace(/^UEFA (?=(?:Champions|Europa|Conference) League)/,"");
+}
 /** ESPN `lastFiveGames` seen from one team. */
 export function parseLastGames(payload:unknown,teamId:string):TeamPastGame[]{
   const block=array(record(payload)?.lastFiveGames).map(record).find(b=>String(record(b?.team)?.id??"")===teamId);
@@ -1570,7 +1594,7 @@ export function parseLastGames(payload:unknown,teamId:string):TeamPastGame[]{
     const logo=String(ev.opponentLogo??opponent.logo??"");
     // ESPN keeps the shoot-out winner in gameResult; the goals decide only when it is missing.
     const result=ev.gameResult==="W"||ev.gameResult==="D"||ev.gameResult==="L"?ev.gameResult:goalsFor>goalsAgainst?"W":goalsFor===goalsAgainst?"D":"L";
-    return [{id:String(ev.id??date),date,competition:String(ev.competitionName??ev.leagueName??""),opponent:String(opponent.displayName??""),
+    return [{id:String(ev.id??date),date,competition:competitionLabel(String(ev.competitionName??ev.leagueName??"")),opponent:String(opponent.displayName??""),
       opponentLogo:/^https:\/\/[a-z0-9.-]*espncdn\.com\//i.test(logo)?logo:null,atHome,goalsFor,goalsAgainst,result}];
   }).sort((a,b)=>Date.parse(b.date)-Date.parse(a.date)).slice(0,5);
 }

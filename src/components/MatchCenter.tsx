@@ -937,7 +937,7 @@ export function MatchCard({
           aria-expanded={expanded}
         >
           <span className="coupon-when">
-            {m.phase === "in" ? <b className="coupon-live">{m.detail || "Em direto"}</b> : m.phase === "post" ? "Terminado" : kickoffTime}
+            {m.phase === "in" ? <b className="coupon-live">{m.detail || "Em direto"}</b> : m.phase === "post" ? (m.homeScore === null ? m.detail || "Sem resultado" : "Terminado") : kickoffTime}
             <span className="coupon-league">{m.league}</span>
           </span>
           {(
@@ -949,7 +949,7 @@ export function MatchCard({
             <span className="coupon-team" key={index}>
               <TeamCrest name={team.name} team={team.team} />
               <span className={highlightedTeam === team.name ? "goal-highlight" : undefined}>{team.name}</span>
-              {m.phase !== "pre" && <b className="coupon-score">{team.score ?? 0}</b>}
+              {m.phase !== "pre" && <b className="coupon-score">{team.score ?? "–"}</b>}
             </span>
           ))}
         </button>
