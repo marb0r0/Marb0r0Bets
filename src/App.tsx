@@ -96,6 +96,7 @@ const BetSlipDrawer = lazy(() =>
   import("./components/BetSlipPanel").then((module) => ({ default: module.BetSlipDrawer }))
 );
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
+const DayPicksPage = lazy(() => import("./components/DayPicksPage"));
 const DecisionScannerConnected = lazy(() => import("./components/DecisionScannerConnected"));
 const MatchXRayModal = lazy(() => import("./components/MatchXRayModal"));
 const BetPerformance = lazy(() => import("./components/BetPerformance"));
@@ -2016,8 +2017,22 @@ export default function App() {
               </div>
               {scannerTab === "scanner" ? (
                 <AppErrorBoundary resetKey={`${page}:scanner`} sectionLabel="Scanner de valor">
+                  <Suspense fallback={<PanelSkeleton label="A carregar prognósticos…" />}>
+                    <DayPicksPage
+                      matches={dayMatches}
+                      day={footballDateKey(dateOffset).replace(/^(\d{4})-?(\d{2})-?(\d{2})$/, "$1-$2-$3")}
+                      loading={loading || !boardIsCurrent}
+                      agentContexts={agentContexts}
+                      agentLearningState={agentLearningState}
+                      slip={slip}
+                      togglePick={togglePick}
+                      onInspectMatch={setInspectedMatchId}
+                      onNextDay={dateOffset < MAX_DAY_OFFSET ? () => setDateOffset((v) => clampOffset(v + 1)) : undefined}
+                    />
+                  </Suspense>
+                  {isAdmin() && <div className="stack-lg admin-tools">
                   <SharpValueList key={dateOffset} matches={matches} slip={slip} togglePick={togglePick} />
-                  <Suspense fallback={<PanelSkeleton label="A carregar scanner de valor…" />}>
+                  <Suspense fallback={<PanelSkeleton label="A carregar ferramentas…" />}>
                     <DecisionScannerConnected
                       matches={matches}
                       records={forecastRecords}
@@ -2030,6 +2045,7 @@ export default function App() {
                       onInspectMatch={setInspectedMatchId}
                     />
                   </Suspense>
+                  </div>}
                 </AppErrorBoundary>
               ) : (
                 <AppErrorBoundary resetKey={`${page}:simulator`} sectionLabel="Simulador Monte Carlo">

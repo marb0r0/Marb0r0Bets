@@ -232,3 +232,51 @@ button.date-display:hover, button.date-display[aria-expanded="true"] { border-co
 .sharp-value .pick-list > li { grid-template-columns: 76px minmax(0, 1fr) auto; }
 .sharp-value .top-pick-pct { font-size: 22px; }
 @media (max-width: 600px) { .sharp-value .pick-list > li .secondary-btn { grid-column: auto; } }
+
+/* Prognósticos: três colunas no computador, uma de cada vez no telemóvel */
+.day-picks { display: grid; gap: 32px; container-type: inline-size; }
+.day-picks > * { min-width: 0; }
+.day-picks-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 16px; }
+.day-picks-filters { display: flex; flex-wrap: wrap; gap: 8px; }
+.day-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.day-tier, .day-tier-tabs button { --tier: var(--accent); }
+.day-tier.is-normais, .day-tier-tabs .is-normais { --tier: var(--gold); }
+.day-tier.is-arriscadas, .day-tier-tabs .is-arriscadas { --tier: var(--danger); }
+.day-tier { background: var(--surface); border-radius: var(--radius-lg); border-top: 4px solid var(--tier); padding: 14px 16px 16px; min-width: 0; }
+.day-tier header { margin-bottom: 4px; }
+.day-tier h2 { margin: 0; font-size: 20px; }
+.day-tier header p { margin: 2px 0 0; font-size: 14px; color: var(--text-muted); }
+.day-tier > ul { list-style: none; margin: 0; padding: 0; }
+.day-tier > .secondary-btn { width: 100%; min-height: 44px; justify-content: center; }
+.day-pick { padding: 14px 0 4px; border-top: 1px solid var(--line); }
+.day-tier > ul > .day-pick:first-child { border-top: 0; }
+.day-pick-game { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 13px; color: var(--text-muted); }
+.day-pick-game span:not(.crest) { min-width: 0; flex: 1; line-height: 1.3; }
+.day-pick-game time { font-weight: 700; color: var(--text); }
+.day-pick-bet { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.day-pick-bet strong { display: block; font-size: 17px; font-weight: 650; line-height: 1.25; }
+.day-pick-chance { font-size: 14px; color: var(--text-muted); }
+.day-pick-chance b { color: var(--tier); font-size: 16px; }
+.day-pick-bet button { flex-direction: column; gap: 0; min-width: 80px; min-height: 52px; padding: 4px 10px; line-height: 1.25; }
+.day-pick-bet button b { font-size: 18px; }
+.day-pick-bet button small { font-size: 12px; font-weight: 400; }
+.day-pick-bet button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.day-pick .coupon-why { padding: 0; }
+.day-pick .link-btn { min-height: 40px; }
+.day-tier-tabs { display: none; }
+.day-results { list-style: none; margin: 12px 0 0; padding: 4px 16px; background: var(--surface); border-radius: var(--radius-lg); }
+.day-results li { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; }
+.day-results li + li { border-top: 1px solid var(--line); }
+.day-results small { display: block; font-size: 13px; color: var(--text-muted); }
+.day-results .is-won { color: var(--accent); }
+.day-results .is-lost { color: var(--danger); }
+@container (max-width: 860px) {
+  .day-tiers { grid-template-columns: minmax(0, 1fr); }
+  .day-tier:not(.is-chosen) { display: none; }
+  .day-tier-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 12px; padding: 4px; border-radius: 12px; background: var(--surface); }
+  .day-tier-tabs button { min-height: 44px; border: 0; border-radius: 9px; background: none; color: var(--text-muted); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+  .day-tier-tabs button[aria-pressed="true"] { background: var(--tier); color: var(--accent-text); }
+  .day-picks-filters { width: 100%; }
+  .day-picks-filters select { flex: 1; min-width: 0; min-height: 44px; }
+}
+.admin-tools { margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }

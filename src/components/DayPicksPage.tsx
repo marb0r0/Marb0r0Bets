@@ -1,0 +1,199 @@
+import { useEffect, useMemo, useState } from "react";
+import { Check, ChevronRight, X } from "lucide-react";
+import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
+import type { AgentLearningState } from "../lib/agent-learning";
+import { TIERS, type TierId } from "../lib/bet-tiers";
+import { BETCLIC_CHANGED_EVENT, loadBetclicOdds } from "../lib/betclic-odds";
+import {
+  buildDayPicks, DAY_PICKS_KEY, loadSavedPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks, type DayPick, type SavedPick,
+} from "../lib/day-picks";
+import type { MatchView } from "../lib/football";
+import type { SlipPick } from "../types";
+import { TeamCrest } from "./MatchInsights";
+
+const HINT: Record<TierId, string> = {
+  cautelosas: "Acertam mais vezes, pagam pouco.",
+  normais: "Equilíbrio entre risco e retorno.",
+  arriscadas: "Pagam melhor, falham mais vezes.",
+};
+const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
+const two = (value: number) => value.toFixed(2).replace(".", ",");
+
+function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onInspectMatch: (id: string) => void }) {
+  const { match, bet } = pick;
+  // O mesmo identificador do cartão do jogo: a aposta aparece marcada nos dois sítios.
+  const id = `${match.id}:pre:${bet.id}`;
+  const active = slip.some((item) => item.id === id);
+  const odds = bet.bookOdds ?? bet.fairOdds;
+  return (
+    <li className="day-pick">
+      <p className="day-pick-game">
+        <TeamCrest name={match.home} team={match.homeTeam} size={20} />
+        <TeamCrest name={match.away} team={match.awayTeam} size={20} />
+        <span>{match.home} – {match.away}</span>
+        <time dateTime={match.kickoff}>{timeOf(match.kickoff)}</time>
+      </p>
+      <div className="day-pick-bet">
+        <div>
+          <strong>{bet.title}</strong>
+          <span className="day-pick-chance"><b>{Math.round(bet.probability * 100)}%</b> de hipóteses{bet.bookOdds !== null && `. Compensa acima de ${two(bet.fairOdds)}`}</span>
+        </div>
+        <button
+          type="button" className="secondary-btn" aria-pressed={active}
+          aria-label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${bet.title}, ${match.home} vs ${match.away}, odd ${bet.bookOdds === null ? "justa " : ""}${two(odds)}`}
+          onClick={() => togglePick({
+            id, matchId: match.id, match: `${match.home} vs ${match.away}`, league: match.league, market: bet.market, selection: bet.selection,
+            odds: Number(odds.toFixed(2)), oddsSource: bet.bookOdds !== null ? "book" : "fair", probability: bet.probability, sport: "football", kickoff: match.kickoff,
+          })}
+        >
+          <b>{two(odds)}</b>
+          <small>{active ? "no boletim" : bet.bookOdds !== null ? "na casa" : "odd justa"}</small>
+        </button>
+      </div>
+      <details className="coupon-why">
+        <summary>Porquê</summary>
+        <ul>{pickReasons(pick).map((reason) => <li key={reason}>{reason}</li>)}</ul>
+        <button type="button" className="link-btn" onClick={() => onInspectMatch(match.id)}>Ver o jogo <ChevronRight size={15} /></button>
+      </details>
+    </li>
+  );
+}
+
+function Results({ picks, day }: { picks: SavedPick[]; day: string }) {
+  const today = picks.filter((p) => p.day === day && p.won !== undefined).sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff));
+  const all = tally(picks);
+  if (!all.done) return null;
+  const now = tally(today);
+  return (
+    <section aria-labelledby="day-results">
+      <h2 id="day-results">Como correram</h2>
+      <p className="muted-inline">
+        {now.done > 0 && `Neste dia: ${now.won} certas em ${now.done}. `}
+        Últimos 30 dias: {all.won} certas em {all.done}; pelas percentagens esperávamos {Math.round(all.expected)}.
+        {all.done < 50 && " Ainda são poucas para tirar conclusões."}
+      </p>
+      {today.length > 0 && (
+        <ul className="day-results">
+          {today.map((p) => (
+            <li key={`${p.tier}:${p.matchId}`}>
+              <span className={p.won ? "is-won" : "is-lost"}>{p.won ? <Check size={16} aria-label="Certa" /> : <X size={16} aria-label="Errada" />}</span>
+              <span><strong>{p.title}</strong><small>{p.match}, {p.score}</small></span>
+              <b>{two(p.odds)}</b>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** As melhores apostas do dia em três níveis de risco. */
+export default function DayPicksPage({ matches, day, loading, agentContexts, agentLearningState, slip, togglePick, onInspectMatch, onNextDay }: {
+  matches: MatchView[];
+  /** Dia aberto, em AAAA-MM-DD. */
+  day: string;
+  loading: boolean;
+  agentContexts: Record<string, MatchAgentContext | null>;
+  agentLearningState?: AgentLearningState | null;
+  slip: SlipPick[];
+  togglePick: (pick: SlipPick) => void;
+  onInspectMatch: (matchId: string) => void;
+  onNextDay?: () => void;
+}) {
+  const [tier, setTier] = useState<TierId>("cautelosas");
+  const [league, setLeague] = useState("all");
+  const [order, setOrder] = useState<"best" | "time" | "chance">("best");
+  const [open, setOpen] = useState<Partial<Record<TierId, boolean>>>({});
+  const [betclicTick, setBetclicTick] = useState(0);
+  useEffect(() => {
+    const changed = () => setBetclicTick((v) => v + 1);
+    window.addEventListener(BETCLIC_CHANGED_EVENT, changed);
+    return () => window.removeEventListener(BETCLIC_CHANGED_EVENT, changed);
+  }, []);
+
+  const upcoming = useMemo(() => matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > Date.now()), [matches]);
+  const picks = useMemo(() => {
+    const reports = new Map(runAgentsForBoard(upcoming, agentContexts, null, { learningState: agentLearningState }).map((r) => [r.matchId, r]));
+    return buildDayPicks({ matches: upcoming, reports, betclic: (id) => loadBetclicOdds(window.localStorage, id) });
+  }, [upcoming, agentContexts, agentLearningState, betclicTick]);
+
+  const [saved, setSaved] = useState<SavedPick[]>(() => loadSavedPicks(window.localStorage));
+  useEffect(() => {
+    if (loading) return;
+    const before = loadSavedPicks(window.localStorage);
+    const next = updateSavedPicks(before, TIERS.flatMap(({ id }) => picks[id].slice(0, PICKS_SHOWN)), matches);
+    if (JSON.stringify(next) !== JSON.stringify(before)) {
+      try { window.localStorage.setItem(DAY_PICKS_KEY, JSON.stringify(next)); } catch { /* sem espaço: o registo é opcional */ }
+    }
+    setSaved(next);
+  }, [picks, matches, loading]);
+
+  const leagues = useMemo(() => [...new Set(TIERS.flatMap(({ id }) => picks[id].map((p) => p.match.league)))].sort((a, b) => a.localeCompare(b, "pt-PT")), [picks]);
+  const activeLeague = leagues.includes(league) ? league : "all";
+  const listOf = (id: TierId) => {
+    const list = picks[id].filter((p) => activeLeague === "all" || p.match.league === activeLeague);
+    if (order === "time") return [...list].sort((a, b) => Date.parse(a.match.kickoff) - Date.parse(b.match.kickoff));
+    if (order === "chance") return [...list].sort((a, b) => b.bet.probability - a.bet.probability);
+    return list;
+  };
+  const any = TIERS.some(({ id }) => picks[id].length > 0);
+
+  if (loading && !matches.length) {
+    return <div className="skeleton-grid" aria-label="A carregar prognósticos">{[0, 1, 2].map((i) => <div className="skeleton-card" key={i}><div className="skeleton-line w-40" /><div className="skeleton-line w-85" /></div>)}</div>;
+  }
+
+  return (
+    <div className="day-picks">
+      {!any ? (
+        <div className="empty-box">
+          <div className="stack-sm">
+            <span>{upcoming.length ? "Os jogos que faltam neste dia ainda não têm dados suficientes para um prognóstico." : matches.length ? "Já não há jogos por começar neste dia." : "Não há jogos neste dia nas competições seguidas."}</span>
+            {onNextDay && <button type="button" className="primary-btn" onClick={onNextDay}>Ver o dia seguinte</button>}
+          </div>
+        </div>
+      ) : (
+        <section aria-label="Melhores apostas do dia">
+          <div className="day-picks-bar">
+            <p className="muted-inline">{upcoming.length} {upcoming.length === 1 ? "jogo" : "jogos"} por começar. Uma aposta por jogo em cada categoria.</p>
+            <div className="day-picks-filters">
+              {leagues.length > 1 && (
+                <select value={activeLeague} onChange={(e) => setLeague(e.target.value)} aria-label="Liga">
+                  <option value="all">Todas as ligas</option>
+                  {leagues.map((name) => <option key={name} value={name}>{name}</option>)}
+                </select>
+              )}
+              <select value={order} onChange={(e) => setOrder(e.target.value as typeof order)} aria-label="Ordem">
+                <option value="best">Melhores</option>
+                <option value="chance">Mais prováveis</option>
+                <option value="time">Mais cedo</option>
+              </select>
+            </div>
+          </div>
+          <div className="day-tier-tabs" role="group" aria-label="Categoria">
+            {TIERS.map(({ id, name }) => <button key={id} type="button" className={`is-${id}`} aria-pressed={tier === id} onClick={() => setTier(id)}>{name}</button>)}
+          </div>
+          <div className="day-tiers">
+            {TIERS.map(({ id, name, range }) => {
+              const list = listOf(id), shown = open[id] ? list : list.slice(0, PICKS_SHOWN);
+              return (
+                <section key={id} className={`day-tier is-${id}${tier === id ? " is-chosen" : ""}`} aria-labelledby={`day-tier-${id}`}>
+                  <header>
+                    <h2 id={`day-tier-${id}`}>{name}</h2>
+                    <p>{range[0].toUpperCase() + range.slice(1)}. {HINT[id]}</p>
+                  </header>
+                  {list.length === 0 && <p className="muted-inline">Sem apostas desta categoria {activeLeague === "all" ? "neste dia" : "nesta liga"}.</p>}
+                  <ul>{shown.map((pick) => <PickCard key={`${pick.match.id}:${pick.bet.id}`} pick={pick} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />)}</ul>
+                  {list.length > PICKS_SHOWN && (
+                    <button type="button" className="secondary-btn" onClick={() => setOpen((v) => ({ ...v, [id]: !v[id] }))}>{open[id] ? "Mostrar menos" : `Mostrar mais ${list.length - PICKS_SHOWN}`}</button>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+          <p className="fine-print">“Odd justa” é a mínima para compensar, pelas nossas contas. Se a tua casa pagar menos do que isso, não apostes.</p>
+        </section>
+      )}
+      <Results picks={saved} day={day} />
+    </div>
+  );
+}

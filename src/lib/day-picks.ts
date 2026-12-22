@@ -1,0 +1,125 @@
+/** As melhores apostas do dia, por nível de risco, e o registo de como correram. */
+import { buildBetTiers, TIERS, type BetTiers, type TierBet, type TierId } from "./bet-tiers.ts";
+import type { MatchAgentReport } from "./agent-types.ts";
+import type { BetclicOdds } from "./betclic-odds.ts";
+import { resolveBinaryMarketOutcome } from "./calibration.ts";
+import { forecastProbabilities, type MatchView } from "./football.ts";
+
+export type DayPick = { match: MatchView; bet: TierBet; tier: TierId };
+export type DayPicks = Record<TierId, DayPick[]>;
+
+export const PICKS_SHOWN = 5;
+/** Sem isto a coluna enchia-se com a mesma aposta em jogos diferentes. */
+const SAME_MARKET = 2;
+
+/** Jogos sem odds nem histórico ficam de fora: as percentagens deles valem pouco. */
+export const hasSolidData = (match: MatchView) => Boolean(match.odds) || match.modelSource === "historical-strength";
+
+type Input = { matches: MatchView[]; reports?: Map<string, MatchAgentReport>; betclic?: (matchId: string) => BetclicOdds | null; now?: number };
+
+/** Uma aposta por jogo em cada nível, da que assenta em melhores dados para a pior. */
+export function buildDayPicks({ matches, reports, betclic, now = Date.now() }: Input): DayPicks {
+  const tiers = matches.flatMap((match) => {
+    if (match.phase !== "pre" || !hasSolidData(match) || !(Date.parse(match.kickoff) > now)) return [];
+    const built = buildBetTiers({ match, report: reports?.get(match.id) ?? null, betclic: betclic?.(match.id) ?? null });
+    return built ? [{ match, built }] : [];
+  });
+  const pick = (id: TierId) => {
+    const ranked = tiers.flatMap(({ match, built }: { match: MatchView; built: BetTiers }) =>
+      built[id].flatMap((bet) => {
+        // Só apostas que o resultado final decide, para se poder dizer depois se acertaram.
+        if (resolveBinaryMarketOutcome(bet.market, 0, 0) === null) return [];
+        const data = (match.odds ? 0.4 : 0) + (match.modelSource === "historical-strength" ? 0.2 : 0);
+        return [{ match, bet, tier: id, rank: bet.score + data }];
+      })).sort((a, b) => b.rank - a.rank || b.bet.probability - a.bet.probability);
+    const first: DayPick[] = [], later: DayPick[] = [];
+    const used = new Set<string>(), markets = new Map<string, number>();
+    for (const strict of [true, false]) {
+      for (const { rank: _rank, ...item } of ranked) {
+        const same = markets.get(item.bet.market) ?? 0;
+        if (used.has(item.match.id) || (strict && (first.length >= PICKS_SHOWN || same >= SAME_MARKET))) continue;
+        used.add(item.match.id);
+        markets.set(item.bet.market, same + 1);
+        (strict || first.length < PICKS_SHOWN ? first : later).push(item);
+      }
+    }
+    return [...first, ...later];
+  };
+  return { cautelosas: pick("cautelosas"), normais: pick("normais"), arriscadas: pick("arriscadas") };
+}
+
+const form = (letters: string) => {
+  const count = (letter: string) => [...letters.toUpperCase()].filter((l) => l === letter).length;
+  const wins = count("W"), draws = count("D"), losses = count("L"), total = wins + draws + losses;
+  const part = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
+  if (total < 3) return null;
+  return `${[...part(wins, "vitória", "vitórias"), ...part(draws, "empate", "empates"), ...part(losses, "derrota", "derrotas")].join(", ")} nos últimos ${total} jogos`;
+};
+const comma = (value: number, digits = 2) => value.toFixed(digits).replace(".", ",");
+
+/** Porque é que esta aposta aparece, só com factos do jogo. */
+export function pickReasons({ match, bet }: Pick<DayPick, "match" | "bet">): string[] {
+  const p = forecastProbabilities(match);
+  const percent = (value: number) => `${Math.round(value * 100)}%`;
+  const reasons = [
+    `${match.home} vence em ${percent(p.home)}, empate ${percent(p.draw)}, ${match.away} vence em ${percent(p.away)}.`,
+    `Esperamos ${comma(match.homeXg, 1)} golos de ${match.home} e ${comma(match.awayXg, 1)} de ${match.away}.`,
+  ];
+  const home = form(match.formHome), away = form(match.formAway);
+  if (home) reasons.push(`${match.home}: ${home}.`);
+  if (away) reasons.push(`${match.away}: ${away}.`);
+  if (bet.fromAgents) reasons.push("Os agentes também escolheram esta aposta.");
+  if (bet.bookOdds !== null) {
+    reasons.push(bet.bookOdds > bet.fairOdds
+      ? `A casa paga ${comma(bet.bookOdds)}, acima da odd justa (${comma(bet.fairOdds)}).`
+      : `A casa paga ${comma(bet.bookOdds)}, menos do que a odd justa (${comma(bet.fairOdds)}): a este preço não compensa.`);
+  }
+  if (!match.odds) reasons.push("Ainda não há odds publicadas: a percentagem é só do nosso modelo.");
+  return reasons;
+}
+
+export const DAY_PICKS_KEY = "marb0ro-bets:day-picks:v1";
+const KEEP_DAYS = 30;
+export type SavedPick = {
+  day: string; tier: TierId; matchId: string; match: string; kickoff: string; market: string; title: string;
+  probability: number; odds: number; score?: string; won?: boolean;
+};
+type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void };
+
+export function loadSavedPicks(storage: Store): SavedPick[] {
+  try {
+    const list = JSON.parse(storage.getItem(DAY_PICKS_KEY) ?? "[]");
+    return Array.isArray(list) ? list.filter((p) => p && typeof p.matchId === "string" && typeof p.market === "string" && TIERS.some((t) => t.id === p.tier)) : [];
+  } catch {
+    return [];
+  }
+}
+
+const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+
+/**
+ * Guarda o que a página mostrou antes de cada jogo e fecha os que acabaram. Depois do apito inicial a aposta já não
+ * muda, por isso o registo não se escolhe com o resultado à vista.
+ */
+export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: MatchView[], now = Date.now()): SavedPick[] {
+  const byId = new Map(matches.map((m) => [m.id, m]));
+  const open = new Set(matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > now).map((m) => m.id));
+  const kept = saved.filter((p) => !open.has(p.matchId) && Date.parse(p.kickoff) > now - KEEP_DAYS * 86_400_000).map((p): SavedPick => {
+    const match = byId.get(p.matchId);
+    if (p.won !== undefined || match?.phase !== "post" || match.homeScore === null || match.awayScore === null) return p;
+    // As apostas valem para os 90 minutos e a ESPN só dá o resultado depois do prolongamento.
+    if (/aet|pen|prolong|postp|canc|aband|adiad/i.test(match.detail)) return p;
+    const won = resolveBinaryMarketOutcome(p.market, match.homeScore, match.awayScore);
+    return won === null ? p : { ...p, won, score: `${match.homeScore}–${match.awayScore}` };
+  });
+  const fresh = shown.filter(({ match }) => open.has(match.id)).map(({ match, bet, tier }): SavedPick => ({
+    day: dayOf(match.kickoff), tier, matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market: bet.market, title: bet.title,
+    probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)),
+  }));
+  return [...kept, ...fresh];
+}
+
+export function tally(picks: SavedPick[]) {
+  const done = picks.filter((p) => p.won !== undefined);
+  return { done: done.length, won: done.filter((p) => p.won).length, expected: done.reduce((sum, p) => sum + p.probability, 0) };
+}
