@@ -11,6 +11,19 @@ export type Page =
   | "As minhas apostas"
   | "1 a 1 milhão";
 
+/** Nome curto de cada página, tal como aparece no menu e no título. */
+export const PAGE_LABELS: Record<Page, string> = {
+  "Visão geral": "Hoje",
+  "Jogos e mercados": "Jogos",
+  "Scanner e simulador": "Prognósticos",
+  "As minhas apostas": "Apostas",
+  "Equipas e ligas": "Equipas",
+  "Modelos e auditoria": "Análise avançada",
+  "Outras modalidades": "Outras modalidades",
+  "Slots Betclic": "Slots",
+  "1 a 1 milhão": "1 a 1 milhão",
+};
+
 export type SlipPick = {
   id: string;
   matchId: string;

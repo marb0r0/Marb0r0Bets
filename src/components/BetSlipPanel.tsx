@@ -466,7 +466,7 @@ export function BetSlipPanel({
 
           <div className="slip-calc-grid">
             <div className="field-col">
-              <label htmlFor="slip-stake">Stake (€)</label>
+              <label htmlFor="slip-stake">Valor a apostar (€)</label>
               <SlipStakeInput
                 id="slip-stake"
                 value={stake}
@@ -663,6 +663,8 @@ export function BetSlipPanel({
             </div>
           )}
 
+          <details className="coupon-why">
+            <summary>Pedir opinião à IA</summary>
           <AICopilotCard
             task="betslip_audit"
             cacheKey={`slip:${picks.map((p) => p.id).join("|")}:${stake.toFixed(2)}:${stats.totalOdds.toFixed(2)}`}
@@ -689,6 +691,7 @@ export function BetSlipPanel({
               })
             }
           />
+          </details>
         </div>
       )}
 
@@ -745,7 +748,7 @@ export function BetSlipDrawer({
             <span className="muted-inline mono-num">
               {picks.length} {picks.length === 1 ? "seleção ativa" : "seleções ativas"}
               {parlay.parlayEv !== null
-                ? ` · EV ${parlay.parlayEv >= 0 ? "+" : ""}${(parlay.parlayEv * 100).toFixed(1)}%`
+                ? parlay.parlayEv >= 0 ? ". Paga acima do justo." : ". Paga abaixo do justo."
                 : ""}
             </span>
           </div>
@@ -814,7 +817,9 @@ export function BetSlipDrawer({
                   </span>
                 </div>
               )}
-              <AICopilotCard
+              <details className="coupon-why">
+            <summary>Pedir opinião à IA</summary>
+          <AICopilotCard
                 compact
                 task="betslip_audit"
                 cacheKey={`slip:${picks.map((p) => p.id).join("|")}:${stake.toFixed(2)}:${stats.totalOdds.toFixed(2)}`}
@@ -841,6 +846,7 @@ export function BetSlipDrawer({
                   })
                 }
               />
+          </details>
             </div>
           )}
         </div>
@@ -849,7 +855,7 @@ export function BetSlipDrawer({
           <div className="slip-drawer-foot">
             <div className="field-col">
               <div className="clean-card-head">
-                <label htmlFor="drawer-stake">Stake (€)</label>
+                <label htmlFor="drawer-stake">Valor a apostar (€)</label>
                 {stats.suggestedEuro > 0 && (
                   <button
                     type="button"

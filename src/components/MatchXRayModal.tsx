@@ -25,7 +25,7 @@ import {
 import { evaluateQuarterAsianHandicap } from "../lib/forecast-ensemble";
 import { runLiveMatchAgents, runMatchAgents, type MatchAgentContext } from "../lib/agent-engine";
 import { synthesizeLiveCouncil, synthesizePreMatchCouncil } from "../lib/agent-intelligence";
-import { RUNTIME_LIVE_COUNT, RUNTIME_PREGAME_COUNT } from "../lib/agents";
+import { RUNTIME_PREGAME_COUNT } from "../lib/agents";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { calibrateProbability, lineMovementAgent } from "../lib/agent-evolution";
 import { runMarketDebate } from "../lib/market-debate";
@@ -339,12 +339,6 @@ export default function MatchXRayModal({
     });
   }, [m, propEvidence, agentReport, liveForecast, activeDetail, context, stateTick]);
 
-  const propLinesCount = xrayPropsForecast
-    ? xrayPropsForecast.corners.lines.length +
-      xrayPropsForecast.shotsOnTarget.lines.length +
-      xrayPropsForecast.cards.lines.length +
-      xrayPropsForecast.goalscorers.players.length
-    : 0;
 
   useEffect(() => {
     if (!m) {
@@ -368,10 +362,11 @@ export default function MatchXRayModal({
 
   if (!m) return null;
 
+  const published = forecastProbabilities(m);
   const sideInfo = {
     "1": {
       label: m.home,
-      rawProb: m.modelRaw.home,
+      rawProb: published.home,
       fairProb: m.consensus?.fairMarket.home ?? null,
       odds: m.odds?.home ?? null,
       openOdds: context?.lineMovement?.openHomeOdds ?? closingLine?.openOdds?.home ?? null,
@@ -379,7 +374,7 @@ export default function MatchXRayModal({
     },
     X: {
       label: "Empate",
-      rawProb: m.modelRaw.draw,
+      rawProb: published.draw,
       fairProb: m.consensus?.fairMarket.draw ?? null,
       odds: m.odds?.draw ?? null,
       openOdds: context?.lineMovement?.openDrawOdds ?? closingLine?.openOdds?.draw ?? null,
@@ -387,7 +382,7 @@ export default function MatchXRayModal({
     },
     "2": {
       label: m.away,
-      rawProb: m.modelRaw.away,
+      rawProb: published.away,
       fairProb: m.consensus?.fairMarket.away ?? null,
       odds: m.odds?.away ?? null,
       openOdds: context?.lineMovement?.openAwayOdds ?? closingLine?.openOdds?.away ?? null,
@@ -396,7 +391,7 @@ export default function MatchXRayModal({
   }[selectedSide];
 
   const calibrated =
-    typeof window !== "undefined"
+    typeof window !== "undefined" && !m.consensus
       ? calibrateProbability(window.localStorage, m.league, selectedSide, sideInfo.rawProb)
       : { probability: sideInfo.rawProb, note: "Sem calibração local." };
 
@@ -521,12 +516,7 @@ export default function MatchXRayModal({
             <h2>
               {m.home} vs {m.away}
             </h2>
-            <p className="muted-inline">
-              xG estimado {m.homeXg.toFixed(2)} – {m.awayXg.toFixed(2)} ·{" "}
-              {m.modelSource === "historical-strength"
-                ? `Força histórica (${m.historicalMatches} jogos)`
-                : "Forma recente"}
-            </p>
+            <p className="muted-inline">Golos esperados: {m.homeXg.toFixed(1)} – {m.awayXg.toFixed(1)}</p>
           </div>
           <button type="button" className="icon-ghost-btn" onClick={onClose} aria-label="Fechar">
             <X size={20} />
@@ -541,7 +531,7 @@ export default function MatchXRayModal({
             className={tab === "matrix" ? "seg-tab active" : "seg-tab"}
             onClick={() => setTab("matrix")}
           >
-            Matriz & Valor
+            Resumo
           </button>
           <button
             type="button"
@@ -550,10 +540,7 @@ export default function MatchXRayModal({
             className={tab === "agents" ? "seg-tab active" : "seg-tab"}
             onClick={() => setTab("agents")}
           >
-            {m.phase === "in"
-              ? liveReport?.totalAgents ?? RUNTIME_LIVE_COUNT
-              : agentReport?.agentConsensus.totalAgents ?? RUNTIME_PREGAME_COUNT}{" "}
-            Agentes & Debate
+            Agentes
           </button>
           <button
             type="button"
@@ -562,7 +549,7 @@ export default function MatchXRayModal({
             className={tab === "context" ? "seg-tab active" : "seg-tab"}
             onClick={() => setTab("context")}
           >
-            Contexto & Linha
+            Contexto
           </button>
           <button
             type="button"
@@ -571,7 +558,7 @@ export default function MatchXRayModal({
             className={tab === "markets" ? "seg-tab active" : "seg-tab"}
             onClick={() => setTab("markets")}
           >
-            Mercados ({m.markets.length + propLinesCount})
+            Mercados
           </button>
         </div>
 
@@ -643,6 +630,68 @@ export default function MatchXRayModal({
                 </div>
               )}
 
+              {m.phase === "pre" && (
+                <dl className="coupon-facts">
+                  <div>
+                    <dt>Probabilidade</dt>
+                    <dd>{Math.round(calibrated.probability * 100)}%</dd>
+                  </div>
+                  <div>
+                    <dt>Odd mínima</dt>
+                    <dd>{(1 / Math.max(0.01, calibrated.probability)).toFixed(2)}</dd>
+                  </div>
+                  {oddVal !== null && (
+                    <div>
+                      <dt>Odd atual{m.book ? ` (${m.book})` : ""}</dt>
+                      <dd>{oddVal.toFixed(2)}</dd>
+                    </div>
+                  )}
+                  {ev !== null && (
+                    <div>
+                      <dt>Compensa?</dt>
+                      <dd className={ev > 0 ? "text-positive" : undefined}>{ev > 0 ? "Sim, paga acima do justo" : "Não, paga abaixo do justo"}</dd>
+                    </div>
+                  )}
+                </dl>
+              )}
+
+              {m.phase === "pre" && oddVal && (
+                <div className="xray-actions-bar">
+                  {kellyPct > 0 && (
+                  <button
+                    type="button"
+                    className="primary-btn"
+                    disabled={submittingStake || kellyPct <= 0 || (exposure ? !exposure.canBet : false)}
+                    onClick={() => void registerKellyBet()}
+                  >
+                    <Wallet size={15} />
+                    {submittingStake
+                      ? "A registar..."
+                      : `Registar na Banca (${euro.format(kellyEuro)})`}
+                  </button>
+                  )}
+                  {slipPick && (
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      onClick={() => togglePick(slipPick)}
+                    >
+                      <Ticket size={15} />
+                      {inSlip ? "Remover do boletim" : "Juntar ao boletim"}
+                    </button>
+                  )}
+                  {feedback && (
+                    <span className={feedback.ok ? "text-positive" : "text-danger"}>
+                      {feedback.text}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {m.phase === "pre" && <BetclicOddsBox key={m.id} match={m} slip={slip} togglePick={togglePick} />}
+
+              <details className="coupon-why">
+                <summary>Pedir opinião à IA</summary>
               <AICopilotCard
                 task={m.phase === "in" ? "match_live" : "match_pre"}
                 cacheKey={`xray:${m.id}:${m.phase}:${m.homeScore ?? ""}-${m.awayScore ?? ""}:${selectedSide}:${activeDetail ? "det" : "nodet"}:${context ? "ctx" : "noctx"}`}
@@ -686,92 +735,15 @@ export default function MatchXRayModal({
                       })
                 }
               />
-
-              <div className="kpi-grid">
-                <div className="kpi-card">
-                  <div className="kpi-head">
-                    <span>Prob. Calibrada</span>
-                    <Activity size={16} />
-                  </div>
-                  <strong>{pct(calibrated.probability)}</strong>
-                  <small>Bruta {pct(sideInfo.rawProb)} · {calibrated.note}</small>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-head">
-                    <span>Edge vs Mercado</span>
-                    <TrendingUp size={16} />
-                  </div>
-                  <strong className={edge !== null && edge > 0 ? "text-positive" : "text-warning"}>
-                    {edge === null ? "—" : `${edge >= 0 ? "+" : ""}${pct(edge)}`}
-                  </strong>
-                  <small>
-                    Mercado justo {sideInfo.fairProb !== null ? pct(sideInfo.fairProb) : "sem odds"}
-                  </small>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-head">
-                    <span>¼-Kelly Sugerido</span>
-                    <Wallet size={16} />
-                  </div>
-                  <strong>{kellyPct > 0 ? `${(kellyPct * 100).toFixed(2)}%` : "0%"}</strong>
-                  <small>
-                    {exposure
-                      ? `${euro.format(kellyEuro)} de ${euro.format(exposure.bankroll)}`
-                      : "Sem banca"}
-                  </small>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-head">
-                    <span>EV / Grau</span>
-                    <ShieldCheck size={16} />
-                  </div>
-                  <strong>
-                    {ev === null ? "—" : `${ev >= 0 ? "+" : ""}${pct(ev)}`}
-                  </strong>
-                  <small>{!MODEL_EVIDENCE.validated ? "Modelo não validado: stake 0" : graded ? `Grau ${graded.grade}` : "Sem odds verificadas"}</small>
-                </div>
-              </div>
-
-              {m.phase === "pre" && oddVal && (
-                <div className="xray-actions-bar">
-                  <button
-                    type="button"
-                    className="primary-btn"
-                    disabled={submittingStake || kellyPct <= 0 || (exposure ? !exposure.canBet : false)}
-                    onClick={() => void registerKellyBet()}
-                  >
-                    <Wallet size={15} />
-                    {submittingStake
-                      ? "A registar..."
-                      : `Registar na Banca (${euro.format(kellyEuro)})`}
-                  </button>
-                  {slipPick && (
-                    <button
-                      type="button"
-                      className="secondary-btn"
-                      onClick={() => togglePick(slipPick)}
-                    >
-                      <Ticket size={15} />
-                      {inSlip ? "Remover do Boletim" : "Adicionar ao Boletim"}
-                    </button>
-                  )}
-                  {feedback && (
-                    <span className={feedback.ok ? "text-positive" : "text-danger"}>
-                      {feedback.text}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {m.phase === "pre" && <BetclicOddsBox key={m.id} match={m} slip={slip} togglePick={togglePick} />}
+              </details>
 
               {matrix.length > 0 && (
                 <div className="two-col-grid">
                   <div>
                     <div className="subpanel-head">
                       <div>
-                        <h3>Matriz de Marcador Exato (Dixon–Coles)</h3>
-                        <p>Casa (linhas) × Fora (colunas) · 0 a 4 golos.</p>
+                        <h3>Probabilidade de cada resultado</h3>
+                        <p>Golos da casa na vertical, de fora na horizontal.</p>
                       </div>
                     </div>
                     <div className="score-matrix-grid">
@@ -794,7 +766,7 @@ export default function MatchXRayModal({
                               <div
                                 className={isPeak ? "matrix-cell is-max mono-num" : "matrix-cell mono-num"}
                                 key={`${h}-${a}`}
-                                style={{ backgroundColor: `rgba(184, 233, 148, ${alpha.toFixed(3)})` }}
+                                style={{ backgroundColor: `color-mix(in srgb, var(--accent) ${(alpha * 100).toFixed(1)}%, transparent)` }}
                                 title={`${h}–${a}: ${(p * 100).toFixed(2)}%`}
                               >
                                 {(p * 100).toFixed(1)}%
@@ -812,7 +784,7 @@ export default function MatchXRayModal({
                         <h3>Marcadores mais prováveis</h3>
                         <p>
                           {scoreDistSummary
-                            ? `xG total ${scoreDistSummary.expectedTotalGoals.toFixed(2)} · Modal ${scoreDistSummary.modalScore} · Entropia ${scoreDistSummary.entropyBits.toFixed(2)} bits`
+                            ? `Esperam-se ${scoreDistSummary.expectedTotalGoals.toFixed(1).replace(".", ",")} golos no total.`
                             : "Derivados da matriz conjunta."}
                         </p>
                       </div>

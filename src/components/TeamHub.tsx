@@ -365,7 +365,6 @@ export default function TeamHub() {
       <div className="panel-head">
         <div>
           <span className="eyebrow">Competições · Clubes · Jogadores</span>
-          <h2>Equipas e ligas</h2>
           <p>
             Consulta a classificação oficial publicada pela ESPN, compara métricas de clubes e explora plantéis e estatísticas individuais.
           </p>

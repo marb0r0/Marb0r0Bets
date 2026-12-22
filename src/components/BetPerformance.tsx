@@ -504,11 +504,11 @@ export default function BetPerformance() {
               <div className="chart-area-wrap-sm">
                 <ResponsiveContainer width="100%" height={220} minWidth={0} debounce={80}>
                   <AreaChart data={equityCurve} margin={EQUITY_CHART_MARGIN}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
-                    <XAxis dataKey="index" height={30} stroke="#96a899" fontSize={12} />
-                    <YAxis width={54} stroke="#96a899" fontSize={12} unit=" €" />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
+                    <XAxis dataKey="index" height={30} stroke="var(--text-muted)" fontSize={12} />
+                    <YAxis width={54} stroke="var(--text-muted)" fontSize={12} unit=" €" />
                     <Tooltip contentStyle={EQUITY_TOOLTIP_STYLE} formatter={formatEquityTooltip} />
-                    <Area type="monotone" dataKey="acumulado" stroke="#9cd673" fill="rgba(156, 214, 115, 0.16)" strokeWidth={2} />
+                    <Area type="monotone" dataKey="acumulado" stroke="var(--accent)" fill="color-mix(in srgb, var(--accent) 16%, transparent)" strokeWidth={2} />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>

@@ -129,10 +129,9 @@ export default function BankrollPanel() {
       <div className="panel-head">
         <div>
           <span className="eyebrow">Disciplina · Teto diário {(TIPSTER_STRICT.maxDailyExposurePct * 100).toFixed(0)}%</span>
-          <h2>Gestão de banca</h2>
+          <h2>Banca</h2>
           <p>
-            Stake máx {(TIPSTER_STRICT.maxStakePct * 100).toFixed(1)}% · ¼-Kelly (sujeito a perda e erro de modelo). Pausa automática se
-            drawdown ≥ 8%.
+            No máximo {(TIPSTER_STRICT.maxStakePct * 100).toFixed(1).replace(".", ",")}% da banca por aposta. Pausa automática se perderes 8% desde o ponto mais alto.
           </p>
         </div>
         <button
@@ -150,33 +149,30 @@ export default function BankrollPanel() {
       <div className="kpi-grid">
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Banca</span>
+            <span>Total</span>
             <Wallet size={17} />
           </div>
           <strong>{fmt(status.bankroll)}</strong>
-          <small>
-            Pico {fmt(status.peakBankroll)}
-            {reconciliation ? ` · Disponível ${fmt(reconciliation.availableBalance)}` : ""}
-          </small>
+          {reconciliation && <small>Disponível: {fmt(reconciliation.availableBalance)}</small>}
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Drawdown</span>
+            <span>Abaixo do máximo</span>
             <TrendingDown size={17} />
           </div>
           <strong className={ddHigh ? "text-danger" : undefined}>
             {(status.drawdownPct * 100).toFixed(1)}%
             {reconciliation ? ` (${fmt(reconciliation.drawdownEur)})` : ""}
           </strong>
-          <small>{ddHigh ? "≥8% — modo defensivo" : "desde o pico"}</small>
+          <small>{ddHigh ? "Pausa: já desceste 8% ou mais" : `Máximo: ${fmt(status.peakBankroll)}`}</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Stake hoje / Semana</span>
+            <span>Apostado hoje</span>
             <PiggyBank size={17} />
           </div>
           <strong className="mono-num">
-            {fmt(status.dailyStaked)} / {fmt(status.weeklyStaked)}
+            {fmt(status.dailyStaked)}
           </strong>
           <div className="exposure-meter-row">
             <progress
@@ -193,21 +189,23 @@ export default function BankrollPanel() {
             />
           </div>
           <small>
-            Hoje {(status.dailyUsedPct * 100).toFixed(0)}% · Semana {(status.weeklyUsedPct * 100).toFixed(0)}% (teto {fmt(status.weeklyLimit)})
+            Esta semana: {fmt(status.weeklyStaked)} de {fmt(status.weeklyLimit)}
           </small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>Disponível hoje / Unidade</span>
+            <span>Ainda podes apostar hoje</span>
             <Wallet size={17} />
           </div>
           <strong className={status.canBet ? "text-positive" : "text-danger"}>
             {fmt(status.dailyRemaining)}
           </strong>
           <small>
-            {settledUnit ? `1u fechada: ${fmt(settledUnit.unitEuro)} · ` : ""}
-            {reconciliation ? `P&L fechado: ${fmt(reconciliation.realizedPnl)} · ` : ""}
-            {status.message}
+            {!status.canBet
+              ? status.message
+              : settledUnit
+                ? `1 unidade: ${fmt(settledUnit.unitEuro)}`
+                : ""}
           </small>
         </div>
       </div>
@@ -223,7 +221,7 @@ export default function BankrollPanel() {
         <div className="subpanel-head">
           <div>
             <h3>Definir banca</h3>
-            <p>Capital base para stakes percentuais (valores simulados/de acompanhamento, nunca apostas automáticas).</p>
+            <p>O valor que separaste para apostar. A app nunca aposta por ti.</p>
           </div>
         </div>
         <div className="toolbar-actions">
@@ -244,7 +242,7 @@ export default function BankrollPanel() {
             Guardar banca
           </button>
           <button type="button" className="secondary-btn" onClick={handleRebalance}>
-            Reequilibrar unidade (saldo fechado)
+            Recalcular unidade
           </button>
         </div>
         {pendingIncrease !== null && snap && (
@@ -288,7 +286,7 @@ export default function BankrollPanel() {
             <span>
               {!status.canBet
                 ? status.message || "Exposição diária/semanal esgotada. Não abras novas posições."
-                : "Drawdown elevado (≥8%). O tipster pode estar em pausa disciplinar."}
+                : "Desceste 8% ou mais desde o máximo. Faz uma pausa."}
             </span>
           </div>
         )}
@@ -300,7 +298,7 @@ export default function BankrollPanel() {
         <ShieldAlert size={16} />
         <span>
           Joga apenas por entretenimento: define um limite que possas perder e não persigas
-          perdas. As probabilidades, ¼-Kelly e simulações são estimativas, não garantias de
+          perdas. As probabilidades e simulações são estimativas, não garantias de
           resultado. Apoio em Portugal:{" "}
           {RESPONSIBLE_GAMING_RESOURCES.map((res, idx) => (
             <span key={res.url}>

@@ -22,7 +22,7 @@ import {
   formatSlotProbabilityPct,
 } from "../lib/betclic-slots";
 import type { MatchView } from "../lib/football";
-import type { Page } from "../types";
+import { PAGE_LABELS, type Page } from "../types";
 
 type PaletteActionItem =
   | {
@@ -58,14 +58,14 @@ type PaletteActionItem =
     };
 
 const PAGE_ENTRIES: Array<{ title: Page; subtitle: string; icon: typeof LayoutDashboard }> = [
-  { title: "Visão geral", subtitle: "Mesa executiva, spotlight +EV, ao vivo e consenso", icon: LayoutDashboard },
-  { title: "Jogos e mercados", subtitle: "Calendário completo ESPN, 11 iniciais e matrizes", icon: Crosshair },
-  { title: "Scanner e simulador", subtitle: "Scanner Core ≥74%, +EV e simulador Monte Carlo", icon: Target },
-  { title: "Equipas e ligas", subtitle: "Força histórica, Elo e rankings por competição", icon: Trophy },
+  { title: "Visão geral", subtitle: "Mais prováveis, jogos em direto e próximos jogos", icon: LayoutDashboard },
+  { title: "Jogos e mercados", subtitle: "Todos os jogos do dia", icon: Crosshair },
+  { title: "Scanner e simulador", subtitle: "Os mais prováveis e simulador", icon: Target },
+  { title: "Equipas e ligas", subtitle: "Classificações, plantéis e estatísticas", icon: Trophy },
   { title: "Outras modalidades", subtitle: "NBA, Ténis, NHL, MLB, NFL, MMA, Andebol, Futsal e CS2", icon: Activity },
   { title: "Slots Betclic", subtitle: "Catálogo Betclic Portugal, probabilidade de bónus e monitor ao segundo", icon: Sparkles },
-  { title: "Modelos e auditoria", subtitle: "Agentes, relatório diário, calibração e backtesting", icon: BrainCircuit },
-  { title: "As minhas apostas", subtitle: "Banca, diário de tips, CLV e boletim virtual", icon: Wallet },
+  { title: "Modelos e auditoria", subtitle: "Agentes, calibração e histórico de acerto", icon: BrainCircuit },
+  { title: "As minhas apostas", subtitle: "Banca, resultados e boletim", icon: Wallet },
   { title: "1 a 1 milhão", subtitle: "Desafio progressivo de juros compostos com disciplina", icon: Rocket },
 ];
 
@@ -168,7 +168,7 @@ export default function CommandPalette({
     }
 
     const matchedPages = PAGE_ENTRIES.filter(
-      (p) => !q || `${p.title} ${p.subtitle}`.toLowerCase().includes(q)
+      (p) => !q || `${PAGE_LABELS[p.title]} ${p.title} ${p.subtitle}`.toLowerCase().includes(q)
     );
     for (const p of matchedPages) {
       out.push({
@@ -379,7 +379,7 @@ export default function CommandPalette({
                 >
                   <Icon size={16} />
                   <div className="cmdk-row-main">
-                    <strong>{item.title}</strong>
+                    <strong>{item.kind === "page" ? PAGE_LABELS[item.title] : item.title}</strong>
                     <span>{item.subtitle}</span>
                   </div>
                   <ArrowRight size={14} className="cmdk-arrow" />

@@ -179,7 +179,6 @@ export default function IntelligenceHub({
       <div className="panel-head">
         <div>
           <span className="eyebrow">Supervisão · Calibração · Histórico</span>
-          <h2>Modelos e auditoria</h2>
           <p>
             Acompanha decisões dos agentes, resultados diários e calibração do modelo.
           </p>
@@ -1496,15 +1495,15 @@ function CalibrationView({
                         data={calibrationChartData}
                         margin={CALIBRATION_CHART_MARGIN}
                       >
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(128,158,130,0.14)" />
-                        <XAxis dataKey="label" height={30} stroke="#96a899" fontSize={12} />
-                        <YAxis width={46} stroke="#96a899" fontSize={12} unit="%" domain={CALIBRATION_Y_DOMAIN} />
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
+                        <XAxis dataKey="label" height={30} stroke="var(--text-muted)" fontSize={12} />
+                        <YAxis width={46} stroke="var(--text-muted)" fontSize={12} unit="%" domain={CALIBRATION_Y_DOMAIN} />
                         <Tooltip contentStyle={CALIBRATION_TOOLTIP_STYLE} />
                         <Line
                           type="monotone"
                           dataKey="previsto"
                           name="Confiança prevista (%)"
-                          stroke="#80c5dd"
+                          stroke="var(--info)"
                           strokeWidth={2}
                           dot={CALIBRATION_DOT}
                         />
@@ -1512,7 +1511,7 @@ function CalibrationView({
                           type="monotone"
                           dataKey="observado"
                           name="Acerto observado (%)"
-                          stroke="#9cd673"
+                          stroke="var(--accent)"
                           strokeWidth={2.5}
                           dot={CALIBRATION_DOT}
                         />
@@ -3191,13 +3190,13 @@ function DailyAgentReportView({
               <div className="chart-area-wrap-sm">
                 <ResponsiveContainer width="100%" height={200} minWidth={0} debounce={80}>
                   <LineChart data={evolutionSeries} margin={EVOLUTION_CHART_MARGIN}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.07)" />
-                    <XAxis dataKey="label" height={30} stroke="#9eb0a0" fontSize={11} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
+                    <XAxis dataKey="label" height={30} stroke="var(--text-muted)" fontSize={11} />
                     <YAxis
                       yAxisId="hit"
                       width={44}
                       domain={EVOLUTION_HIT_DOMAIN}
-                      stroke="#7ed99b"
+                      stroke="var(--accent)"
                       fontSize={11}
                       tickFormatter={formatEvolutionHitTick}
                     />
@@ -3206,7 +3205,7 @@ function DailyAgentReportView({
                       orientation="right"
                       width={46}
                       domain={EVOLUTION_BRIER_DOMAIN}
-                      stroke="#7dc5dd"
+                      stroke="var(--info)"
                       fontSize={11}
                       tickFormatter={formatEvolutionBrierTick}
                     />
@@ -3219,7 +3218,7 @@ function DailyAgentReportView({
                       type="monotone"
                       dataKey="hitRatePct"
                       name="Acerto"
-                      stroke="#7ed99b"
+                      stroke="var(--accent)"
                       strokeWidth={2}
                       dot={EVOLUTION_DOT}
                       activeDot={EVOLUTION_ACTIVE_DOT}
@@ -3229,7 +3228,7 @@ function DailyAgentReportView({
                       type="monotone"
                       dataKey="brier"
                       name="Brier"
-                      stroke="#7dc5dd"
+                      stroke="var(--info)"
                       strokeWidth={2}
                       dot={EVOLUTION_DOT}
                       activeDot={EVOLUTION_ACTIVE_DOT}

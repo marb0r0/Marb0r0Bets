@@ -1,10 +1,8 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
   AlertTriangle,
   Award,
   BookPlus,
-  Crosshair,
   Download,
   Search,
   ShieldCheck,
@@ -56,6 +54,7 @@ import {
   buildHighAccuracyCorePicks,
   enhanceDecisionCandidates,
 } from "../lib/high-accuracy";
+import { readableSelection } from "../lib/safest-line";
 import { HIT_RATE_NOTE } from "../lib/market-calibration";
 import { evaluatePortfolioRisk } from "../lib/portfolio-risk";
 import { runScannerClosingTick } from "../lib/scanner-side-effects";
@@ -115,11 +114,11 @@ export default function DecisionScanner({
   const [tipsterMode, setTipsterMode] = useState(true);
   const [onlyAPlus, setOnlyAPlus] = useState(false);
   const [antiCorrelation, setAntiCorrelation] = useState(false);
-  const [activeDesk, setActiveDesk] = useState<"all" | "core" | "value">("all");
+  const [activeDesk, setActiveDesk] = useState<"core" | "value">("core");
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
   const [leagueFilter, setLeagueFilter] = useState("all");
-  const [sortBy, setSortBy] = useState<"score" | "probability" | "ev">("score");
+  const [sortBy, setSortBy] = useState<"score" | "probability" | "ev">("probability");
   const [journalMsg, setJournalMsg] = useState("");
   const [bankMsg, setBankMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [placingKey, setPlacingKey] = useState<string | null>(null);
@@ -708,119 +707,7 @@ export default function DecisionScanner({
   const countB = ruled.filter((c) => c.grade === "B").length;
 
   return (
-    <section className="panel stack-lg">
-      <div className="panel-head">
-        <div>
-          <span className="eyebrow">
-            {tipsterMode
-              ? onlyAPlus
-                ? "Tipster · Só A+"
-                : "Modo Tipster"
-              : "Modo Standard"}
-          </span>
-          <h2>Scanner de valor e precisão</h2>
-          <p>
-            {sessionLine || "Apenas seleções filtradas por valor, consenso e calibração."}
-            {exposure
-              ? ` · Banca ${exposure.bankroll.toFixed(0)}€ · DD ${(exposure.drawdownPct * 100).toFixed(1)}%`
-              : ""}
-          </p>
-        </div>
-        <div className="panel-actions">
-          <div className="segmented-tabs" role="group" aria-label="Modo de filtro">
-            <button
-              type="button"
-              className={tipsterMode ? "seg-tab active" : "seg-tab"}
-              onClick={() => setTipsterMode(true)}
-            >
-              Tipster
-            </button>
-            <button
-              type="button"
-              className={!tipsterMode ? "seg-tab active" : "seg-tab"}
-              onClick={() => setTipsterMode(false)}
-            >
-              Standard
-            </button>
-          </div>
-          {tipsterMode && (
-            <button
-              type="button"
-              className={onlyAPlus ? "toggle-btn active" : "toggle-btn"}
-              onClick={() => setOnlyAPlus((v) => !v)}
-              aria-pressed={onlyAPlus}
-            >
-              {onlyAPlus ? "Só A+" : "A+ / A / B"}
-            </button>
-          )}
-          <button
-            type="button"
-            className={antiCorrelation ? "toggle-btn active" : "toggle-btn"}
-            onClick={() => setAntiCorrelation((v) => !v)}
-            aria-pressed={antiCorrelation}
-            title="Limitar a 1 seleção por liga e 2 por janela horária para evitar exposição correlacionada"
-          >
-            Máx. 1/liga
-          </button>
-          {ruled.length > 0 && (
-            <a className="secondary-btn" href={downloadUrl} download="marb0ro-decisao.csv">
-              <Download size={14} /> CSV
-            </a>
-          )}
-        </div>
-      </div>
-
-      <div className="kpi-grid">
-        <div className="kpi-card">
-          <div className="kpi-head">
-            <span>Limiar +EV</span>
-            <Target size={16} />
-          </div>
-          <strong className="mono-num">
-            {scan.threshold === null ? "—" : `${scan.threshold}%`}
-          </strong>
-          <small>
-            {ruled.length} seleções · {actionable.length} acionáveis
-          </small>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-head">
-            <span>Alta Precisão (≥74%)</span>
-            <ShieldCheck size={16} />
-          </div>
-          <strong className="mono-num text-positive">{highAccuracyScan.picks.length}</strong>
-          <small>
-            {highAccuracyScan.averageProbability !== null
-              ? `Média ${percent(highAccuracyScan.averageProbability)} · ${highAccuracyScan.eliteCount} Elite`
-              : `${highAccuracyScan.eligibleFixtures} jogos elegíveis`}
-          </small>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-head">
-            <span>EV médio ajustado</span>
-            <TrendingUp size={16} />
-          </div>
-          <strong className="mono-num">
-            {averageExpectedValue === null ? "—" : percent(averageExpectedValue)}
-          </strong>
-          <small>Consenso ativo em {consensusCount} jogos</small>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-head">
-            <span>Distribuição A+ / A / B</span>
-            <Award size={16} />
-          </div>
-          <strong className="mono-num">
-            {countAPlus} / {countA} / {countB}
-          </strong>
-          <small>
-            {highAccuracyScan.degradedExcludedCount > 0
-              ? `${highAccuracyScan.degradedExcludedCount} mercado(s) degradado(s) excluído(s)`
-              : "Calibração + steam + regras ativas"}
-          </small>
-        </div>
-      </div>
-
+    <section className="stack-md">
       {paused && discipline?.pauseReason && (
         <div className="notice-box error" role="alert">
           <ShieldCheck size={16} />
@@ -844,12 +731,6 @@ export default function DecisionScanner({
           <span>{bankMsg.text}</span>
         </div>
       )}
-      {!MODEL_EVIDENCE.validated && (
-        <div className="notice-box" role="status">
-          <ShieldCheck size={16} />
-          <span>{UNVALIDATED_MODEL_NOTE}</span>
-        </div>
-      )}
       {scan.blockedReason && (
         <div className="notice-box error" role="alert">
           <ShieldCheck size={16} />
@@ -857,160 +738,24 @@ export default function DecisionScanner({
         </div>
       )}
 
-      <details className="essential-disclosure">
-        <summary>
-          <span className="essential-disclosure-meta">
-            <span>Portefólio, alertas de linha e auditoria IA</span>
-            <small>
-              {lineAlerts.length > 0 ? `${lineAlerts.length} alerta(s) de linha · ` : ""}
-              Otimizador Kelly com covariância e revisão automática IA
-            </small>
-          </span>
-        </summary>
-        <div className="essential-disclosure-body">
-          {lineAlerts.length > 0 && (
-            <div className="stack-sm">
-              {lineAlerts.slice(0, 4).map((a, i) => (
-                <div
-                  key={`${a.matchId}-${i}`}
-                  className={`notice-box ${a.kind === "against" ? "error" : a.kind === "support" ? "success" : ""}`}
-                >
-                  <AlertTriangle size={15} />
-                  <span>
-                    <strong>{a.match}</strong> · {a.message}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {portfolioOptimization.allocations.some((a) => a.recommendedWeightPct > 0) && (
-            <div className="quant-portfolio-card">
-              <div className="quant-portfolio-head">
-                <strong>Otimizador Simultâneo de Portefólio (Kelly com Covariância)</strong>
-                <span className="muted-inline mono-num">
-                  {portfolioOptimization.effectiveIndependentBets.toFixed(1)} apostas independentes efetivas · Ruína (−25%): {(portfolioOptimization.analyticalRiskOfRuin25Pct * 100).toFixed(1)}%
-                </span>
-              </div>
-              <div className="quant-portfolio-kpis">
-                <div>
-                  <span>Exposição sugerida</span>
-                  <strong className="mono-num">
-                    {(portfolioOptimization.totalStakePct * 100).toFixed(2)}%
-                    {exposure && portfolioOptimization.totalStakePct > 0
-                      ? ` (${(portfolioOptimization.totalStakePct * exposure.bankroll).toFixed(2)} €)`
-                      : ""}
-                  </strong>
-                </div>
-                <div>
-                  <span>Retorno esp. / Cresc. geom.</span>
-                  <strong className="mono-num text-positive">
-                    +{(portfolioOptimization.expectedReturnPct * 100).toFixed(2)}% · +{(portfolioOptimization.expectedGrowthPct * 100).toFixed(2)}%
-                  </strong>
-                </div>
-                <div>
-                  <span>Rácio Sharpe / σ</span>
-                  <strong className="mono-num">
-                    {portfolioOptimization.sharpeRatio.toFixed(2)} · σ {(portfolioOptimization.portfolioStdDevPct * 100).toFixed(2)}%
-                  </strong>
-                </div>
-                <div>
-                  <span>Top alocação ajustada</span>
-                  <strong className="mono-num">
-                    {(() => {
-                      const top = portfolioOptimization.allocations
-                        .slice()
-                        .sort((a, b) => b.recommendedWeightPct - a.recommendedWeightPct)[0];
-                      return top ? `${top.label.split("·")[0].trim()} (${(top.recommendedWeightPct * 100).toFixed(2)}%)` : "—";
-                    })()}
-                  </strong>
-                </div>
-              </div>
-              {portfolioOptimization.concentrationWarning && (
-                <small className="muted-inline">{portfolioOptimization.concentrationWarning}</small>
-              )}
-            </div>
-          )}
-
-          <AICopilotCard
-            task="scanner_portfolio"
-            cacheKey={`scan:${tipsterMode ? "t" : "s"}:${onlyAPlus ? "ap" : "all"}:${antiCorrelation ? "ac" : "raw"}:${ruled.length}:${highAccuracyScan.picks.length}:${lineAlerts.length}`}
-            title="Auditoria IA do Portefólio & Correlação"
-            subtitle="Cruza seleções Core ≥74%, candidatos +EV, alertas de steam e exposição de banca."
-            ctaLabel="Auditar Scanner com IA"
-            buildContext={() =>
-              buildScannerAiContext({
-                tipsterMode,
-                onlyAPlus,
-                antiCorrelation,
-                threshold: scan.threshold,
-                pausedReason: paused ? discipline?.pauseReason ?? null : null,
-                exposure,
-                corePicks: highAccuracyScan.picks,
-                valueCandidates: ruled.map((item) => ({
-                  match: item.match,
-                  league: item.league,
-                  market: item.market,
-                  selection: item.selection,
-                  grade: item.grade,
-                  probability: item.adjustedProbability,
-                  odds: item.odds,
-                  edge: item.adjustedEdge,
-                  ev: item.adjustedExpectedValue,
-                  stakePct: item.adjustedStakePct,
-                  qualityScore: item.qualityScore,
-                  steamSignal: item.steamSignal,
-                })),
-                steamAlerts: lineAlerts.map((a) => ({
-                  match: a.match,
-                  kind: a.kind,
-                  message: a.message,
-                })),
-              })
-            }
-          />
-        </div>
-      </details>
 
       <div className="filter-bar">
-        <div className="segmented-tabs" role="tablist" aria-label="Vistas do scanner">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeDesk === "all"}
-            className={activeDesk === "all" ? "seg-tab active" : "seg-tab"}
-            onClick={() => setActiveDesk("all")}
-          >
-            Tudo ({visibleRuled.length + visibleCorePicks.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeDesk === "core"}
-            className={activeDesk === "core" ? "seg-tab active" : "seg-tab"}
-            onClick={() => setActiveDesk("core")}
-          >
-            Alta Precisão ≥74% ({visibleCorePicks.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeDesk === "value"}
-            className={activeDesk === "value" ? "seg-tab active" : "seg-tab"}
-            onClick={() => setActiveDesk("value")}
-          >
-            Valor +EV ({visibleRuled.length})
-          </button>
-        </div>
-
         <div className="filter-controls">
+          <select
+            value={activeDesk}
+            onChange={(e) => setActiveDesk(e.target.value as "core" | "value")}
+            aria-label="Tipo de prognóstico"
+          >
+            <option value="core">Mais prováveis ({visibleCorePicks.length})</option>
+            <option value="value">Odd acima do justo ({visibleRuled.length})</option>
+          </select>
           <div className="inline-search">
             <Search size={15} />
             <input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filtrar jogo ou mercado…"
+              placeholder="Procurar jogo ou mercado"
               aria-label="Filtrar seleções do scanner"
             />
           </div>
@@ -1033,203 +778,94 @@ export default function DecisionScanner({
             onChange={(e) => setSortBy(e.target.value as "score" | "probability" | "ev")}
             aria-label="Ordenar seleções"
           >
-            <option value="score">Ordenar: Score</option>
-            <option value="probability">Ordenar: Probabilidade</option>
-            <option value="ev">Ordenar: EV / Edge</option>
+            <option value="score">Dados mais sólidos</option>
+            <option value="probability">Maior probabilidade</option>
+            <option value="ev">Melhor preço</option>
           </select>
         </div>
       </div>
 
-      {(activeDesk === "all" || activeDesk === "core") && (
+      {activeDesk === "core" && (
         <div className="stack-md">
-          <div className="subpanel-head">
-            <div>
-              <h3>Seleções de Alta Precisão (Core ≥ 74%)</h3>
-              <p>
-                Mercados de elevada probabilidade de acerto (1X, X2, Handicap +1, Over 1,5 / 2,5, Under 3,5, Ambas Marcam, golos por equipa e baliza inviolada) apenas em jogos com histórico Dixon–Coles ≥20j, acordo com o mercado e exclusão automática de mercados degradados.
-              </p>
-            </div>
-            <span className="status-text mono-num">
-              {visibleCorePicks.length} sinais
-            </span>
-          </div>
-
-          <div className="notice-box" role="note">
-            <ShieldCheck size={16} />
-            <span>{HIT_RATE_NOTE}</span>
-          </div>
-
           {!visibleCorePicks.length ? (
             <div className="empty-box">
               {highAccuracyScan.picks.length > 0
-                ? "Nenhuma seleção de alta precisão corresponde aos filtros aplicados."
-                : "Nenhum jogo pré-jogo com ≥20 jogos históricos confirmados atingiu ≥74% sem alerta de divergência ou degradação nesta data."}
+                ? "Nenhum prognóstico corresponde à pesquisa."
+                : "Nenhuma aposta deste dia chega a 74% de probabilidade. Experimenta outro dia."}
             </div>
           ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Patamar</th>
-                    <th>Jogo</th>
-                    <th>Mercado</th>
-                    <th className="num-col">Prob.</th>
-                    <th className="num-col">Odd justa / Book</th>
-                    <th className="num-col">Acordo</th>
-                    <th className="num-col">Histórico (Wilson)</th>
-                    <th className="num-col">Score</th>
-                    <th>Ações</th>
-                    <th>Fundamento</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleCorePicks.slice(0, 18).map((pick) => {
-                    const m = matchById.get(pick.matchId);
-                    const realOdd =
-                      pick.bookOdds ??
-                      (m?.odds && (pick.market === "1" || pick.market === "2")
-                        ? pick.market === "1"
-                          ? m.odds.home
-                          : m.odds.away
-                        : null);
-                    const slipId = `${pick.matchId}:${pick.market}`;
-                    const inSlip = slip.some((s) => s.id === slipId);
-                    return (
-                      <tr key={pick.id}>
-                        <td>
-                          <strong className={pick.tier.startsWith("Elite") ? "text-positive" : ""}>
-                            {pick.tier}
-                          </strong>
-                          <small>
-                            {pick.steamStatus === "favor"
-                              ? "Steam a favor"
-                              : pick.steamStatus === "contra"
-                                ? "Steam contra"
-                                : `${pick.historicalMatches}j liga`}
-                            {pick.precisionTier === "Máxima Precisão"
-                              ? " · Máx. Precisão"
-                              : pick.precisionTier === "Alta Precisão"
-                                ? " · Alta Precisão"
-                                : ""}
-                          </small>
-                        </td>
-                        <td>
-                          <strong>{pick.match}</strong>
-                          <small>
-                            {pick.league} ·{" "}
-                            {new Date(pick.kickoff).toLocaleTimeString("pt-PT", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </small>
-                        </td>
-                        <td>
-                          <strong>{pick.market}</strong>
-                          <small>
-                            {pick.selection}
-                            {pick.category ? ` · ${pick.category}` : ""}
-                          </small>
-                        </td>
-                        <td className="mono-num num-col">
-                          <strong className="text-positive">{percent(pick.probability)}</strong>
-                        </td>
-                        <td className="mono-num num-col">
-                          ≥ {pick.fairOdds.toFixed(2)}
-                          {realOdd !== null && (
-                            <small className={pick.bookEdge !== null && pick.bookEdge >= 0 ? "text-positive" : undefined}>
-                              Book @{realOdd.toFixed(2)}
-                              {pick.bookEdge !== null ? ` (${pick.bookEdge >= 0 ? "+" : ""}${(pick.bookEdge * 100).toFixed(1)} p.p.)` : ""}
-                            </small>
-                          )}
-                        </td>
-                        <td className="mono-num num-col">
-                          {pick.modelAgreement !== null ? percent(pick.modelAgreement) : "—"}
-                        </td>
-                        <td className="mono-num num-col">
-                          {pick.leagueMarketHitRate !== null
-                            ? `${percent(pick.leagueMarketHitRate)} (${pick.leagueMarketSample})`
-                            : "—"}
-                          {pick.leagueMarketWilson !== null && (
-                            <small>W95 ≥ {percent(pick.leagueMarketWilson)}</small>
-                          )}
-                        </td>
-                        <td className="mono-num num-col">
-                          <strong>{pick.confidenceScore}</strong>
-                          {pick.supportingAgentsCount !== undefined && pick.supportingAgentsCount > 0 && (
-                            <small>
-                              {pick.supportingAgentsCount} ag.
-                              {pick.supportingAgentHitRate !== null && pick.supportingAgentHitRate !== undefined
-                                ? ` · ${Math.round(pick.supportingAgentHitRate * 100)}%`
-                                : ""}
-                            </small>
-                          )}
-                        </td>
-                        <td>
-                          <div className="toolbar-actions">
-                            {togglePick && realOdd !== null && m && (
-                              <button
-                                type="button"
-                                className={inSlip ? "secondary-btn" : "primary-btn"}
-                                onClick={() =>
-                                  togglePick({
-                                    id: slipId,
-                                    matchId: m.id,
-                                    match: pick.match,
-                                    league: pick.league,
-                                    market: `${pick.market} · ${pick.selection}`,
-                                    selection: pick.selection,
-                                    odds: realOdd,
-                                    probability: pick.probability,
-                                  })
-                                }
-                              >
-                                <Ticket size={12} /> {inSlip ? "Boletim" : realOdd.toFixed(2)}
-                              </button>
+            <>
+              <ul className="pick-list">
+                {visibleCorePicks.slice(0, 18).map((pick) => {
+                  const m = matchById.get(pick.matchId);
+                  const realOdd =
+                    pick.bookOdds ??
+                    (m?.odds && pick.market === "1" ? m.odds.home : m?.odds && pick.market === "2" ? m.odds.away : null);
+                  const slipId = `${pick.matchId}:${pick.market}`;
+                  const inSlip = slip.some((x) => x.id === slipId);
+                  return (
+                    <li key={pick.id}>
+                      <span className="top-pick-pct">{Math.round(pick.probability * 100)}%</span>
+                      <div className="top-pick-main">
+                        <strong>{readableSelection(pick.selection)}</strong>
+                        <span>
+                          {pick.match},{" "}
+                          {new Date(pick.kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                        <details className="coupon-why">
+                          <summary>Porquê</summary>
+                          <ul>
+                            {pick.rationale.slice(0, 3).map((text) => <li key={text}>{text}</li>)}
+                            {pick.cautions.slice(0, 2).map((text) => <li key={text} className="text-warning">{text}</li>)}
+                            {pick.leagueMarketHitRate !== null && (
+                              <li>Acertou {percent(pick.leagueMarketHitRate)} em {pick.leagueMarketSample} previsões iguais nesta liga.</li>
                             )}
-                            {onInspectMatch && (
-                              <button
-                                type="button"
-                                className="secondary-btn"
-                                onClick={() => onInspectMatch(pick.matchId)}
-                              >
-                                <Crosshair size={12} /> Raio-X
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                        <td className="reasons-cell">
-                          {pick.rationale.slice(0, 2).map((r) => (
-                            <small key={r} className="reason-tag">
-                              {r}
-                            </small>
-                          ))}
-                          {pick.cautions.slice(0, 1).map((c) => (
-                            <small key={c} className="caution-tag">
-                              <AlertTriangle size={11} /> {c}
-                            </small>
-                          ))}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          </ul>
+                        </details>
+                      </div>
+                      <span className="top-pick-odd">
+                        odd mínima <b>{pick.fairOdds.toFixed(2)}</b>
+                      </span>
+                      <div className="pick-list-actions">
+                        {togglePick && realOdd !== null && m && (
+                          <button
+                            type="button"
+                            className={inSlip ? "secondary-btn" : "primary-btn"}
+                            onClick={() =>
+                              togglePick({
+                                id: slipId, matchId: m.id, match: pick.match, league: pick.league,
+                                market: `${pick.market} · ${pick.selection}`, selection: pick.selection,
+                                odds: realOdd, probability: pick.probability,
+                              })
+                            }
+                          >
+                            {inSlip ? "No boletim" : `Juntar a ${realOdd.toFixed(2)}`}
+                          </button>
+                        )}
+                        {onInspectMatch && (
+                          <button type="button" className="secondary-btn" onClick={() => onInspectMatch(pick.matchId)}>
+                            Análise
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="fine-print">{HIT_RATE_NOTE}</p>
+            </>
           )}
         </div>
       )}
 
-      {(activeDesk === "all" || activeDesk === "value") && (
+      {activeDesk === "value" && (
         <div className="stack-md">
-          <div className="subpanel-head">
-            <div>
-              <h3>Seleções de Valor (+EV · Calibração &amp; Steam)</h3>
-              <p>
-                Stake ¼-Kelly ajustado por calibração liga×mercado, lesões/lineup, steam de abertura→fecho e auto-settle.
-              </p>
-            </div>
-            <span className="status-text mono-num">{visibleRuled.length} oportunidades</span>
-          </div>
+      {!MODEL_EVIDENCE.validated && (
+        <div className="notice-box" role="status">
+          <ShieldCheck size={16} />
+          <span>{UNVALIDATED_MODEL_NOTE}</span>
+        </div>
+      )}
           {!visibleRuled.length ? (
             <div className="empty-box">
               {ruled.length > 0
@@ -1238,8 +874,8 @@ export default function DecisionScanner({
                   (paused
                     ? "Pausa disciplinar ativa."
                     : tipsterMode
-                      ? "Nenhuma seleção ultrapassou qualidade v2 + regras do modo Tipster."
-                      : "Sem oportunidades +EV válidas nesta data.")}
+                      ? "Nenhuma odd deste dia paga acima do preço justo."
+                      : "Nenhuma odd deste dia paga acima do preço justo.")}
             </div>
           ) : (
             <div className="table-wrap">
@@ -1393,6 +1029,215 @@ export default function DecisionScanner({
           )}
         </div>
       )}
+
+      <details className="essential-disclosure">
+        <summary>
+          <span className="essential-disclosure-meta">
+            <span>Opções avançadas</span>
+            <small>Regras do scanner, portefólio e alertas de odds</small>
+          </span>
+        </summary>
+        <div className="essential-disclosure-body">
+        <p className="muted-inline">
+          {sessionLine}
+          {exposure ? ` Banca ${exposure.bankroll.toFixed(0)}€.` : ""}
+        </p>
+        <div className="panel-actions">
+          <div className="segmented-tabs" role="group" aria-label="Modo de filtro">
+            <button
+              type="button"
+              className={tipsterMode ? "seg-tab active" : "seg-tab"}
+              onClick={() => setTipsterMode(true)}
+            >
+              Tipster
+            </button>
+            <button
+              type="button"
+              className={!tipsterMode ? "seg-tab active" : "seg-tab"}
+              onClick={() => setTipsterMode(false)}
+            >
+              Standard
+            </button>
+          </div>
+          {tipsterMode && (
+            <button
+              type="button"
+              className={onlyAPlus ? "toggle-btn active" : "toggle-btn"}
+              onClick={() => setOnlyAPlus((v) => !v)}
+              aria-pressed={onlyAPlus}
+            >
+              {onlyAPlus ? "Só A+" : "A+ / A / B"}
+            </button>
+          )}
+          <button
+            type="button"
+            className={antiCorrelation ? "toggle-btn active" : "toggle-btn"}
+            onClick={() => setAntiCorrelation((v) => !v)}
+            aria-pressed={antiCorrelation}
+            title="Limitar a 1 seleção por liga e 2 por janela horária para evitar exposição correlacionada"
+          >
+            Máx. 1/liga
+          </button>
+          {ruled.length > 0 && (
+            <a className="secondary-btn" href={downloadUrl} download="marb0ro-decisao.csv">
+              <Download size={14} /> CSV
+            </a>
+          )}
+        </div>
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Limiar +EV</span>
+            <Target size={16} />
+          </div>
+          <strong className="mono-num">
+            {scan.threshold === null ? "—" : `${scan.threshold}%`}
+          </strong>
+          <small>
+            {ruled.length} seleções · {actionable.length} acionáveis
+          </small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Alta Precisão (≥74%)</span>
+            <ShieldCheck size={16} />
+          </div>
+          <strong className="mono-num text-positive">{highAccuracyScan.picks.length}</strong>
+          <small>
+            {highAccuracyScan.averageProbability !== null
+              ? `Média ${percent(highAccuracyScan.averageProbability)} · ${highAccuracyScan.eliteCount} Elite`
+              : `${highAccuracyScan.eligibleFixtures} jogos elegíveis`}
+          </small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>EV médio ajustado</span>
+            <TrendingUp size={16} />
+          </div>
+          <strong className="mono-num">
+            {averageExpectedValue === null ? "—" : percent(averageExpectedValue)}
+          </strong>
+          <small>Consenso ativo em {consensusCount} jogos</small>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-head">
+            <span>Distribuição A+ / A / B</span>
+            <Award size={16} />
+          </div>
+          <strong className="mono-num">
+            {countAPlus} / {countA} / {countB}
+          </strong>
+          <small>
+            {highAccuracyScan.degradedExcludedCount > 0
+              ? `${highAccuracyScan.degradedExcludedCount} mercado(s) degradado(s) excluído(s)`
+              : "Calibração + steam + regras ativas"}
+          </small>
+        </div>
+      </div>
+
+          {lineAlerts.length > 0 && (
+            <div className="stack-sm">
+              {lineAlerts.slice(0, 4).map((a, i) => (
+                <div
+                  key={`${a.matchId}-${i}`}
+                  className={`notice-box ${a.kind === "against" ? "error" : a.kind === "support" ? "success" : ""}`}
+                >
+                  <AlertTriangle size={15} />
+                  <span>
+                    <strong>{a.match}</strong> · {a.message}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {portfolioOptimization.allocations.some((a) => a.recommendedWeightPct > 0) && (
+            <div className="quant-portfolio-card">
+              <div className="quant-portfolio-head">
+                <strong>Otimizador Simultâneo de Portefólio (Kelly com Covariância)</strong>
+                <span className="muted-inline mono-num">
+                  {portfolioOptimization.effectiveIndependentBets.toFixed(1)} apostas independentes efetivas · Ruína (−25%): {(portfolioOptimization.analyticalRiskOfRuin25Pct * 100).toFixed(1)}%
+                </span>
+              </div>
+              <div className="quant-portfolio-kpis">
+                <div>
+                  <span>Exposição sugerida</span>
+                  <strong className="mono-num">
+                    {(portfolioOptimization.totalStakePct * 100).toFixed(2)}%
+                    {exposure && portfolioOptimization.totalStakePct > 0
+                      ? ` (${(portfolioOptimization.totalStakePct * exposure.bankroll).toFixed(2)} €)`
+                      : ""}
+                  </strong>
+                </div>
+                <div>
+                  <span>Retorno esp. / Cresc. geom.</span>
+                  <strong className="mono-num text-positive">
+                    +{(portfolioOptimization.expectedReturnPct * 100).toFixed(2)}% · +{(portfolioOptimization.expectedGrowthPct * 100).toFixed(2)}%
+                  </strong>
+                </div>
+                <div>
+                  <span>Rácio Sharpe / σ</span>
+                  <strong className="mono-num">
+                    {portfolioOptimization.sharpeRatio.toFixed(2)} · σ {(portfolioOptimization.portfolioStdDevPct * 100).toFixed(2)}%
+                  </strong>
+                </div>
+                <div>
+                  <span>Top alocação ajustada</span>
+                  <strong className="mono-num">
+                    {(() => {
+                      const top = portfolioOptimization.allocations
+                        .slice()
+                        .sort((a, b) => b.recommendedWeightPct - a.recommendedWeightPct)[0];
+                      return top ? `${top.label.split("·")[0].trim()} (${(top.recommendedWeightPct * 100).toFixed(2)}%)` : "—";
+                    })()}
+                  </strong>
+                </div>
+              </div>
+              {portfolioOptimization.concentrationWarning && (
+                <small className="muted-inline">{portfolioOptimization.concentrationWarning}</small>
+              )}
+            </div>
+          )}
+
+          <AICopilotCard
+            task="scanner_portfolio"
+            cacheKey={`scan:${tipsterMode ? "t" : "s"}:${onlyAPlus ? "ap" : "all"}:${antiCorrelation ? "ac" : "raw"}:${ruled.length}:${highAccuracyScan.picks.length}:${lineAlerts.length}`}
+            title="Auditoria IA do Portefólio & Correlação"
+            subtitle="Cruza seleções Core ≥74%, candidatos +EV, alertas de steam e exposição de banca."
+            ctaLabel="Auditar Scanner com IA"
+            buildContext={() =>
+              buildScannerAiContext({
+                tipsterMode,
+                onlyAPlus,
+                antiCorrelation,
+                threshold: scan.threshold,
+                pausedReason: paused ? discipline?.pauseReason ?? null : null,
+                exposure,
+                corePicks: highAccuracyScan.picks,
+                valueCandidates: ruled.map((item) => ({
+                  match: item.match,
+                  league: item.league,
+                  market: item.market,
+                  selection: item.selection,
+                  grade: item.grade,
+                  probability: item.adjustedProbability,
+                  odds: item.odds,
+                  edge: item.adjustedEdge,
+                  ev: item.adjustedExpectedValue,
+                  stakePct: item.adjustedStakePct,
+                  qualityScore: item.qualityScore,
+                  steamSignal: item.steamSignal,
+                })),
+                steamAlerts: lineAlerts.map((a) => ({
+                  match: a.match,
+                  kind: a.kind,
+                  message: a.message,
+                })),
+              })
+            }
+          />
+        </div>
+      </details>
 
       <details className="essential-disclosure">
         <summary>
