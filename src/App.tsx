@@ -46,6 +46,8 @@ import {
 } from "./lib/calibration";
 import { setRetiredAgents } from "./lib/agent-evidence";
 import { setLearned } from "./lib/learned";
+import { BETCLIC_CHANGED_EVENT } from "./lib/betclic-odds";
+import SharpValueList from "./components/SharpValueList";
 import { fetchEvidenceSummary, fetchLearning, fetchLeagueHistory } from "./lib/dados-client";
 import { PRIORITY_LEAGUE_IDS } from "./lib/priority-leagues";
 import { COLLECTED_SOURCE, loadHistoricalResults, mergeHistoricalResults, saveHistoricalResults } from "./lib/historical-ledger";
@@ -127,6 +129,7 @@ const NAV_ITEMS: Array<{ page: Page; icon: typeof LayoutDashboard; more?: boolea
   { page: "Scanner e simulador", icon: Target },
   { page: "As minhas apostas", icon: Wallet },
   { page: "Equipas e ligas", icon: Trophy, more: true },
+  { page: "Outras modalidades", icon: Activity, more: true },
   { page: "Modelos e auditoria", icon: BrainCircuit, more: true },
 ];
 
@@ -193,6 +196,12 @@ export default function App() {
       });
     }, wait);
   }, []);
+
+  useEffect(() => {
+    const changed = () => { if (authStateRef.current === "authenticated") scheduleServerPush(); };
+    window.addEventListener(BETCLIC_CHANGED_EVENT, changed);
+    return () => window.removeEventListener(BETCLIC_CHANGED_EVENT, changed);
+  }, [scheduleServerPush]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1863,6 +1872,12 @@ export default function App() {
             </div>
           )}
 
+          {board?.source.includes("reserva") && (
+            <div className="notice-box is-slim" role="status">
+              <span>A ESPN não está a responder. Vês os jogos das ligas principais pela fonte de reserva: sem odds e com resultados atrasados alguns minutos.</span>
+            </div>
+          )}
+
           {syncFailure?.reason === "db_quota_exceeded" && quotaNoticeOpen && (
             <div className="notice-box is-slim" role="alert">
               <span>
@@ -1983,6 +1998,7 @@ export default function App() {
               </div>
               {scannerTab === "scanner" ? (
                 <AppErrorBoundary resetKey={`${page}:scanner`} sectionLabel="Scanner de valor">
+                  <SharpValueList key={dateOffset} matches={matches} slip={slip} togglePick={togglePick} />
                   <Suspense fallback={<PanelSkeleton label="A carregar scanner de valor…" />}>
                     <DecisionScannerConnected
                       matches={matches}

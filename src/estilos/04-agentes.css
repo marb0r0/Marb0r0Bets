@@ -1,0 +1,466 @@
+/* Team Hub & Intelligence Cards */
+.team-toolbar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.entity-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.entity-logo {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.entity-logo-fallback {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+
+.inline-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-control label {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.catalog-grid,
+.multisport-grid,
+.coverage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.clean-card {
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.clean-card.is-live {
+  border-color: color-mix(in srgb, var(--positive) 45%, transparent);
+}
+
+.clean-card.is-finished {
+  border-color: color-mix(in srgb, var(--info) 28%, transparent);
+}
+
+.clean-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.clean-card-head strong {
+  display: block;
+  font-size: 15px;
+}
+
+.verdict-label {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.verdict-abster {
+  color: var(--warning);
+}
+
+.card-body-text {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.card-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.clean-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  padding-top: 6px;
+}
+
+.details-stack {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.details-block {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.multisport-scores {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.multisport-scores > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.multisport-scores strong {
+  font-size: 16px;
+}
+
+.multisport-team-line {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.rank-prefix {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.linescore-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.multisport-analysis-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.reliability-pillars {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.checklist-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.checklist-line svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.ghost-btn svg.rotated {
+  transform: rotate(180deg);
+}
+
+/* Actionable Agent Verdict Cards ("Em quem apostar hoje e porquê") */
+.verdict-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.verdict-card {
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.verdict-card.is-value {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, transparent), var(--surface-raised) 40%);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.verdict-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.verdict-card-head h4 {
+  margin-top: 2px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.verdict-action-tag {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.verdict-action-tag.is-bet {
+  color: var(--positive);
+}
+
+.verdict-action-tag.is-support {
+  color: var(--info);
+}
+
+.verdict-headline {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.verdict-inline-headline {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.verdict-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.verdict-metrics > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.verdict-metrics span {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.verdict-metrics strong {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.verdict-reasons {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.verdict-reasons li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.verdict-reasons li svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+}
+
+.verdict-reasons.compact {
+  gap: 4px;
+  padding-left: 14px;
+  list-style: disc;
+}
+
+.verdict-reasons.compact li {
+  display: list-item;
+  font-size: 12px;
+}
+
+.verdict-caution {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--warning) 28%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
+  font-size: 12px;
+  color: var(--warning);
+}
+
+.verdict-caution svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.verdict-card-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* 8-Phase Agent Operational Matrix */
+.phase-ops-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.phase-ops-card {
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.phase-ops-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.phase-ops-head strong {
+  font-size: 13px;
+}
+
+.phase-status {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.phase-status.is-active {
+  color: var(--positive);
+}
+
+.phase-status.is-waiting {
+  color: var(--warning);
+}
+
+.phase-status.is-idle {
+  color: var(--text-subtle);
+}
+
+.phase-ops-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.coverage-section {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.coverage-section h3 {
+  font-size: 16px;
+}
+
+.form-chips {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.form-chip {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.form-chip.win {
+  background: color-mix(in srgb, var(--positive) 16%, transparent);
+  color: var(--positive);
+}
+
+.form-chip.draw {
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--warning);
+}
+
+.form-chip.loss {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}

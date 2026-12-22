@@ -7,6 +7,8 @@
  * 4. Lê a pressão e os onzes dos jogos recentes e cria o perfil de cada equipa.
  * 5. Mede a previsão e cada agente, e aprende com os jogos terminados.
  *
+ * 6. Atualiza o Elo das outras modalidades (scripts/recolher-modalidades.ts).
+ *
  * Só guarda dados públicos de jogos: nenhuma aposta, conta ou conversa.
  * Uso: node --experimental-strip-types scripts/recolher.ts --dir=dados
  */
@@ -23,6 +25,7 @@ import { learn } from "../src/lib/learning.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
+import { collectSports } from "./recolher-modalidades.ts";
 import { fetchMatchPlays } from "../server/espn-proxy.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -46,7 +49,7 @@ function finalStats(result: MonthGame, raw: Record<string, unknown>): NonNullabl
   return { ...(cantos ? { cantos } : {}), ...(enquadrados ? { enquadrados } : {}), ...(amarelos ? { amarelos } : {}) };
 }
 
-export async function collect(options: { dir: string; now?: Date; version?: string; leagues?: string[]; pauseMs?: number; log?: (line: string) => void }) {
+export async function collect(options: { dir: string; now?: Date; version?: string; leagues?: string[]; sports?: boolean; pauseMs?: number; log?: (line: string) => void }) {
   const { dir } = options;
   const now = options.now ?? new Date();
   const nowMs = now.getTime(), nowIso = now.toISOString();
@@ -235,6 +238,11 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const lessons = learn(books, nowIso);
   write("aprendizagem.json", lessons);
   log(`aprendizagem: ${lessons.jogos} jogos, ${Object.values(lessons.mercados).filter((m) => m.ativa).length} correções em uso`);
+  // 6. Outras modalidades: uma falha aqui não estraga a recolha do futebol.
+  if (options.sports !== false) {
+    try { await collectSports({ read, write, now, wait, log }); }
+    catch (error) { log(`modalidades: ${error instanceof Error ? error.message : error}`); }
+  }
   state.ultima = nowIso;
   write("estado.json", state);
   return { history: history.length, recorded, settled, sheets: read2, failures, summary: summaryFile };

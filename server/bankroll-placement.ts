@@ -2,6 +2,12 @@ import { randomUUID } from "node:crypto";
 import { TIPSTER_STRICT } from "../src/lib/tipster-engine.ts";
 import { mergeById } from "./workspace.ts";
 
+type Dict = Record<string, unknown>;
+/** Objetos guardados ou recebidos: só se lê o que se confirma. */
+export const asDict = (value: unknown): Dict | null =>
+  value !== null && typeof value === "object" && !Array.isArray(value) ? value as Dict : null;
+export const dictList = (value: unknown): Dict[] => (Array.isArray(value) ? value.filter((item): item is Dict => asDict(item) !== null) : []);
+
 export class BankrollPlacementError extends Error {
   code: string;
   status: number;
@@ -41,9 +47,9 @@ function text(value: unknown, max = 180): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.trim().length <= max;
 }
 
-export function applyBankrollPlacement(current: Record<string, any>, body: Record<string, any>) {
-  const input = body.input;
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
+export function applyBankrollPlacement(current: Dict, body: Dict) {
+  const input = asDict(body.input);
+  if (!input) {
     throw new BankrollPlacementError("invalid_input", "Dados da aposta inválidos.");
   }
   if (!text(input.matchId, 240) || !text(input.match, 180) || !text(input.market, 120)
@@ -53,10 +59,7 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
   }
   const timeZone = text(body.timeZone, 80) ? body.timeZone : "UTC";
   const { date: today, week } = localDateAndWeek(timeZone);
-  const initial = body.initialBankroll && typeof body.initialBankroll === "object"
-    ? body.initialBankroll : {};
-  const source = current.bankroll && typeof current.bankroll === "object"
-    ? current.bankroll : initial;
+  const source = asDict(current.bankroll) ?? asDict(body.initialBankroll) ?? {};
   const amount = Number(source.bankroll);
   const bankroll = finite(amount) && amount > 0 ? amount : 1000;
   const dailyDate = today;
@@ -78,13 +81,13 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
       : "Exposição diária esgotada — proteger banca.", 409);
   }
 
-  const bets = Array.isArray(current.bankrollBets) ? current.bankrollBets : [];
+  const bets = dictList(current.bankrollBets);
   const normalizedMatchId = input.matchId.trim();
   const normalizedMarket = input.market.trim().toLowerCase();
   const normalizedSelection = input.selection.trim().toLowerCase();
   const eventOpenExposure = bets
-    .filter((bet: any) => bet?.status === "open" && String(bet?.matchId ?? "").trim() === normalizedMatchId)
-    .reduce((sum: number, bet: any) => sum + (finite(bet?.stake) && bet.stake > 0 ? bet.stake : 0), 0);
+    .filter((bet) => bet?.status === "open" && String(bet?.matchId ?? "").trim() === normalizedMatchId)
+    .reduce((sum: number, bet) => sum + (finite(bet?.stake) && bet.stake > 0 ? bet.stake : 0), 0);
 
   let stake = Number((bankroll * input.stakePct).toFixed(2));
   if (stake < 0.5) stake = Math.min(dailyRemaining, Math.max(0.5, bankroll * 0.002));
@@ -101,7 +104,7 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
 
   const id = text(input.tipId, 240) ? input.tipId : `bet:${randomUUID()}`;
   const isDuplicate = bets.some(
-    (bet: any) =>
+    (bet) =>
       bet?.id === id ||
       (bet?.tipId && input.tipId && bet.tipId === input.tipId && bet.status === "open") ||
       (bet?.status === "open" &&
@@ -118,7 +121,7 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
   const bet = {
     id, tipId: input.tipId, matchId: input.matchId.trim(), match: input.match.trim(),
     market: input.market.trim(), selection: input.selection.trim(), odds: input.odds,
-    stake, stakePct: input.stakePct, grade: ["A+", "A", "B", "C"].includes(input.grade) ? input.grade : undefined,
+    stake, stakePct: input.stakePct, grade: ["A+", "A", "B", "C"].includes(String(input.grade)) ? input.grade : undefined,
     placedAt, status: "open", league: text(input.league, 120) ? input.league.trim() : "—",
     probability: finite(input.probability) ? Math.max(0, Math.min(1, input.probability)) : 0.55,
     kickoff: text(input.kickoff, 80) && Number.isFinite(Date.parse(input.kickoff)) ? input.kickoff : placedAt,
@@ -129,7 +132,7 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
     updatedAt: placedAt, lastSettlementId: source.lastSettlementId,
     lastPlacementId: id, serverAtomicPlacementId: id,
   };
-  const ledger = Array.isArray(current.betLedger) ? current.betLedger : [];
+  const ledger = dictList(current.betLedger);
   const betRecord = {
     id, matchId: bet.matchId, match: bet.match, league: bet.league, market: bet.market,
     selection: bet.selection, capturedAt: placedAt, kickoff: bet.kickoff,
@@ -139,7 +142,7 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
     ...current,
     bankroll: snap,
     bankrollBets: [...bets, bet].slice(-5000),
-    betLedger: ledger.some((row: any) => row?.id === id) ? ledger : [...ledger, betRecord].slice(-20000),
+    betLedger: ledger.some((row) => row?.id === id) ? ledger : [...ledger, betRecord].slice(-20000),
     updatedAt: placedAt,
   };
   return { payload: next, bet, snap, stake };
@@ -147,18 +150,16 @@ export function applyBankrollPlacement(current: Record<string, any>, body: Recor
 
 /** Prevent generic browser workspace sync from reverting server-committed bankroll mutations. */
 export function preserveCommittedBankroll(
-  current: Record<string, any>,
-  next: Record<string, any>,
-): Record<string, any> {
-  const snapshot = current.bankroll;
+  current: Dict,
+  next: Dict,
+): Dict {
+  const snapshot = asDict(current.bankroll);
   if (
     snapshot &&
-    typeof snapshot === "object" &&
     (typeof snapshot.serverAtomicPlacementId === "string" ||
       typeof snapshot.serverAtomicSettlementId === "string")
   ) {
-    const incoming = next.bankroll;
-    const incomingObj = incoming && typeof incoming === "object" ? incoming : null;
+    const incomingObj = asDict(next.bankroll);
     const placementMatch =
       typeof snapshot.serverAtomicPlacementId !== "string" ||
       incomingObj?.serverAtomicPlacementId === snapshot.serverAtomicPlacementId ||

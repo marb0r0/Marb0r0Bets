@@ -106,8 +106,14 @@ export function ProofPanel() {
             {p.perdaFecho !== null && <div><dt>Erro da odd de fecho</dt><dd>{p.perdaFecho.toFixed(3).replace(".", ",")}</dd></div>}
             <div><dt>Erro do nosso modelo sozinho</dt><dd>{p.perdaModelo.toFixed(3).replace(".", ",")}</dd></div>
           </dl>
+          {p.rps !== undefined && (
+            <p className="muted-inline">
+              RPS {decimal(p.rps, 4)}{p.rpsFecho != null && `, contra ${decimal(p.rpsFecho, 4)} da odd de fecho`}.
+              {p.contraFecho && ` Diferença de erro para a odd de fecho: ${signed(p.contraFecho.diferenca, 4)}, entre ${signed(p.contraFecho.de, 4)} e ${signed(p.contraFecho.a, 4)} com 95% de confiança. ${p.contraFecho.a < 0 ? "A nossa previsão foi melhor." : p.contraFecho.de > 0 ? "A odd de fecho foi melhor." : "Ainda não se distingue da sorte."}`}
+            </p>
+          )}
           <p className="fine-print">
-            No erro, menos é melhor. {p.n < 300 && `Com ${p.n} jogos a sorte ainda pesa muito: espera por 300 ou mais antes de tirar conclusões.`}
+            No erro e no RPS, menos é melhor. {p.n < 300 && `Com ${p.n} jogos a sorte ainda pesa muito: espera por 300 ou mais antes de tirar conclusões.`}
           </p>
           {data.calibracao.length > 0 && (
             <div className="shot-table">

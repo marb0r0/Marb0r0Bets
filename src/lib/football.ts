@@ -108,7 +108,7 @@ type AmericanOdds = { moneyline?: { home?: AmericanSide; draw?: AmericanSide; aw
 type EspnTotalSide = { close?: { line?: string; odds?: string }; current?: { line?: string; odds?: string } };
 type EspnTotal = { over?: EspnTotalSide; under?: EspnTotalSide };
 type EspnStatusType = {name?:string;state?:string;completed?:boolean;shortDetail?:string;detail?:string};
-type EspnEvent = {
+export type EspnEvent = {
   id?: string; date?: string; status?: {type?:EspnStatusType};
   competitions?: Array<{competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{id?:string;displayName?:string;abbreviation?:string;logo?:string}}>;
     status?:{type?:EspnStatusType};
@@ -864,7 +864,7 @@ function modelFor(formHome:string,formAway:string,leagueId?:string){
   const matrix=scoreMatrix(homeXg,awayXg,prior.rho),result=summarize(matrix);
   return {homeXg,awayXg,markets:calculateMarketProbabilities(matrix),modelRaw:{home:result.home,draw:result.draw,away:result.away},model:{...result}};
 }
-function shinDeVigTriple(iH:number,iD:number,iA:number):[number,number,number] {
+export function shinDeVigTriple(iH:number,iD:number,iA:number):[number,number,number] {
   const S=iH+iD+iA;
   const invs=[iH,iD,iA];
   if(S<=1.0001)return [iH/S,iD/S,iA/S];
@@ -887,6 +887,9 @@ function shinDeVigTriple(iH:number,iD:number,iA:number):[number,number,number] {
  * using a logarithmic opinion pool. The default weight is the one with the lowest out-of-sample log loss.
  * Strictly read-only: never alters `modelRaw`, `model`, or `markets` so `+EV` edge detection remains pure.
  */
+/** Correção de resultados baixos quando os golos vêm das odds; a calibração dos mercados foi medida com este valor. */
+const MARKET_RHO = -0.06;
+
 export function computeMarketConsensus(
   match: Pick<MatchView, "home" | "away" | "modelRaw" | "odds" | "modelSource" | "historicalMatches"> & { phase?: Phase },
   modelWeight: number = MARKET_FORECAST_MODEL_WEIGHT
@@ -1008,7 +1011,7 @@ export function anchorMatchToMarket(match: MatchView): MatchView {
   if (!consensus) return { ...match, consensus };
   const total = Math.min(6.5, Math.max(0.8, impliedTotalGoals(match.marketTotal) ?? match.homeXg + match.awayXg));
   const target = consensus.home - consensus.away;
-  const split = (gap: number) => scoreMatrix((total + gap) / 2, (total - gap) / 2, SHOT_STRENGTH_RHO);
+  const split = (gap: number) => scoreMatrix((total + gap) / 2, (total - gap) / 2, MARKET_RHO);
   const limit = total - 0.2;
   const gap = bisect(-limit, limit, (value) => {
     const fit = summarize(split(value));
@@ -1257,6 +1260,14 @@ function persistBoardSnapshot(date:string,board:Board){
   }catch{
     // Ignore quota errors on restricted WebViews
   }
+}
+/** Quadro feito com jogos de outra fonte, no mesmo formato da ESPN. Fica "parcial": faltam ligas e odds. */
+export function boardFromEvents(items:Array<{league:string;event:EspnEvent}>,source:string):Board{
+  const matches=items.flatMap(({league,event})=>{
+    const competition=COMPETITIONS.find(c=>c.id===league),match=competition?mapEvent(event,competition,[]):null;
+    return match?[match]:[];
+  });
+  return {generatedAt:new Date().toISOString(),matches,source,feedStatus:"partial",failedLeagues:["ESPN"],fromCache:false};
 }
 function rehydrateBoardWithHistory(board:Board,history:HistoricalMatchResult[],fromCacheOverride?:boolean):Board{
   const matches=history.length>0?board.matches.map(m=>applyHistoricalStrengthToMatch(m,history)):board.matches;

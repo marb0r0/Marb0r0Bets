@@ -2,6 +2,7 @@
 import type { MatchView } from "./football.ts";
 
 export const BETCLIC_ODDS_KEY = "marb0ro-bets:betclic-odds:v1";
+export const BETCLIC_CHANGED_EVENT = "marb0ro:betclic-odds";
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
 export type BetclicSide = "home" | "draw" | "away";
@@ -27,7 +28,7 @@ function loadAll(storage: Pick<Storage, "getItem">): Store {
 
 export function loadBetclicOdds(storage: Pick<Storage, "getItem">, matchId: string): BetclicOdds | null {
   const entry = loadAll(storage)[matchId];
-  return entry && typeof entry === "object" ? entry : null;
+  return entry && typeof entry === "object" && (entry.home || entry.draw || entry.away) ? entry : null;
 }
 
 export function saveBetclicOdd(
@@ -44,8 +45,8 @@ export function saveBetclicOdd(
   if (odd === null) delete next[side];
   else next[side] = odd;
   const empty = next.home === undefined && next.draw === undefined && next.away === undefined;
-  if (empty) delete all[matchId];
-  else all[matchId] = next;
+  // Um jogo apagado fica marcado sem odds, para não voltar a aparecer vindo de outro aparelho.
+  all[matchId] = next;
   try {
     storage.setItem(BETCLIC_ODDS_KEY, JSON.stringify(all));
   } catch {
@@ -53,6 +54,29 @@ export function saveBetclicOdd(
   }
   return empty ? null : next;
 }
+
+const MAX_SYNCED = 300;
+/** Junta as odds de dois aparelhos: em cada jogo fica a escrita mais recente. */
+export function mergeBetclicOdds(local: unknown, remote: unknown, now = Date.now()): Store {
+  const merged: Store = {};
+  for (const source of [local, remote]) {
+    if (!source || typeof source !== "object" || Array.isArray(source)) continue;
+    for (const [id, raw] of Object.entries(source as Record<string, unknown>)) {
+      if (!raw || typeof raw !== "object" || id.length > 80 || id === "__proto__") continue;
+      const entry = raw as Record<string, unknown>;
+      const at = Date.parse(String(entry.updatedAt ?? ""));
+      if (!(now - at < MAX_AGE_MS)) continue;
+      const clean: BetclicOdds = { updatedAt: new Date(at).toISOString() };
+      for (const side of ["home", "draw", "away"] as const) {
+        const odd = Number(entry[side]);
+        if (odd > 1 && odd <= 1000) clean[side] = odd;
+      }
+      if (!merged[id] || at > Date.parse(merged[id].updatedAt)) merged[id] = clean;
+    }
+  }
+  return Object.fromEntries(Object.entries(merged).sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt)).slice(0, MAX_SYNCED));
+}
+export const loadAllBetclicOdds = loadAll;
 
 export type BetclicVerdict = {
   /** Retorno esperado se a probabilidade de referência estiver certa. */

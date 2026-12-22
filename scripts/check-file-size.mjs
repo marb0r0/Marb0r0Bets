@@ -3,7 +3,7 @@ import path from "node:path";
 
 const TARGET_DIRS = ["src", "server", "api"];
 const WARN_LINES = 2500;
-const HARD_LIMIT_LINES = 8000;
+const HARD_LIMIT_LINES = 3600;
 
 function walk(dir, results = []) {
   if (!fs.existsSync(dir)) return results;

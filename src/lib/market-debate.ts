@@ -1,3 +1,4 @@
+import { quarterKelly, teamSample } from "./kelly.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_AGENT_NOTE } from "./model-evidence.ts";
 import type { MatchView, MarketProbability } from "./football.ts";
 import type { MatchAgentContext } from "./agent-engine.ts";
@@ -83,16 +84,6 @@ const STANCES: { stance: AgentStance; name: string; offset: number }[] = [
 ];
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
-
-function quarterKelly(probability: number, odds: number): number {
-  if (!Number.isFinite(probability) || !Number.isFinite(odds) || odds <= 1) {
-    return 0;
-  }
-  const b = odds - 1;
-  const fullKelly = (probability * b - (1 - probability)) / b;
-  if (!Number.isFinite(fullKelly) || fullKelly <= 0) return 0;
-  return Math.min(0.05, Math.max(0, fullKelly * 0.25));
-}
 
 function summarizeFormContrast(match: MatchView): string {
   const score = (form: string) => {
@@ -197,7 +188,7 @@ function debateMarket(
     edge >= MINIMUM_EDGE &&
     ev !== null &&
     ev >= MINIMUM_EXPECTED_VALUE;
-  const kelly = validValue ? quarterKelly(market.probability, odds!) : 0;
+  const kelly = validValue ? quarterKelly(market.probability, odds!, { matches: teamSample(match) }) : 0;
 
   const lm = context?.lineMovement;
   const opposingSteam = (() => {

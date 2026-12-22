@@ -1,3 +1,5 @@
+import { asDict, dictList } from "./bankroll-placement.ts";
+
 export class BankrollSettlementError extends Error {
   code: string;
   status: number;
@@ -15,21 +17,27 @@ function text(value: unknown, max = 240): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.trim().length <= max;
 }
 
-export function applyBankrollSettlement(current: Record<string, any>, body: Record<string, any>) {
-  const input = body.input;
-  if (!input || typeof input !== "object" || Array.isArray(input)
-    || !text(input.betId) || !["won", "lost", "void"].includes(input.outcome)
+type Dict = Record<string, unknown>;
+export type SettledSnapshot = Dict & { bankroll: number; peakBankroll: number; openExposure: number; lastSettlementId?: unknown; serverAtomicSettlementId?: unknown };
+export type SettledState = Dict & { betLedger: Dict[]; tipJournal: Dict[]; bankrollBets: Dict[] };
+
+export function applyBankrollSettlement(current: Dict, body: Dict): {
+  payload: SettledState; bet: Dict; snap: SettledSnapshot; pnl: number; alreadySettled: boolean;
+} {
+  const input = asDict(body.input);
+  if (!input
+    || !text(input.betId) || !["won", "lost", "void"].includes(String(input.outcome))
     || (input.closingOdds !== undefined && (!finite(input.closingOdds) || input.closingOdds <= 1 || input.closingOdds > 1000))) {
     throw new BankrollSettlementError("invalid_input", "Dados da liquidação inválidos.");
   }
 
-  const bets = Array.isArray(current.bankrollBets) ? current.bankrollBets : [];
-  const index = bets.findIndex((bet: any) => bet?.id === input.betId);
+  const bets = dictList(current.bankrollBets);
+  const index = bets.findIndex((bet) => bet?.id === input.betId);
   if (index < 0) throw new BankrollSettlementError("bet_not_found", "Aposta não encontrada.", 404);
   const bet = bets[index];
   if (bet.status !== "open") {
     if (bet.status === input.outcome) {
-      return { payload: current, bet, snap: current.bankroll, pnl: Number(bet.pnl) || 0, alreadySettled: true };
+      return { payload: current as SettledState, bet, snap: current.bankroll as SettledSnapshot, pnl: Number(bet.pnl) || 0, alreadySettled: true };
     }
     throw new BankrollSettlementError("already_settled", "A aposta já foi liquidada com outro resultado.", 409);
   }
@@ -46,7 +54,7 @@ export function applyBankrollSettlement(current: Record<string, any>, body: Reco
   const nextBets = bets.slice();
   nextBets[index] = settledBet;
 
-  const source = current.bankroll && typeof current.bankroll === "object" ? current.bankroll : {};
+  const source = asDict(current.bankroll) ?? {};
   const amount = Number(source.bankroll);
   if (!finite(amount) || amount <= 0) throw new BankrollSettlementError("invalid_bankroll", "Banca guardada inválida.", 409);
   const exposure = Math.max(0, Number(source.openExposure) || 0);
@@ -61,17 +69,17 @@ export function applyBankrollSettlement(current: Record<string, any>, body: Reco
     serverAtomicSettlementId: bet.id,
   };
 
-  const ledger = Array.isArray(current.betLedger) ? current.betLedger : [];
-  const nextLedger = ledger.map((row: any) => row?.id !== bet.id ? row : {
+  const ledger = dictList(current.betLedger);
+  const nextLedger = ledger.map((row) => row?.id !== bet.id ? row : {
     ...row, status: outcome, settledAt: now,
-    ...(finite(input.closingOdds) ? { closingOdds: input.closingOdds, clv: row.odds / input.closingOdds - 1 } : {}),
+    ...(finite(input.closingOdds) ? { closingOdds: input.closingOdds, clv: Number(row.odds) / input.closingOdds - 1 } : {}),
   });
-  const journal = Array.isArray(current.tipJournal) ? current.tipJournal : [];
-  const nextJournal = journal.map((entry: any) => {
+  const journal = dictList(current.tipJournal);
+  const nextJournal = journal.map((entry) => {
     if (entry?.id !== (bet.tipId || bet.id) || (entry.outcome && entry.outcome !== "pending")) return entry;
     return {
       ...entry, outcome,
-      ...(finite(input.closingOdds) ? { closingOdds: input.closingOdds, clv: entry.odds / input.closingOdds - 1 } : {}),
+      ...(finite(input.closingOdds) ? { closingOdds: input.closingOdds, clv: Number(entry.odds) / input.closingOdds - 1 } : {}),
       ...(text(input.errorTag, 80) ? { errorTag: input.errorTag } : {}),
       ...(text(input.postMortem, 500) ? { postMortem: input.postMortem } : {}),
     };

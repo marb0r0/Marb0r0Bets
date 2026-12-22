@@ -1,3 +1,4 @@
+import { quarterKelly as quarterKellyStake } from "../lib/kelly";
 import { useMemo, useState } from "react";
 import { Calculator, FlaskConical, ShieldCheck, Zap } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -6,6 +7,9 @@ import { shinFairProbabilities } from "../lib/evolution-agents";
 import { scoreMatrix, simulateMatch, summarize, type MatchView, type SimulationStats } from "../lib/football";
 import AICopilotCard from "./AICopilotCard";
 import { pct } from "../types";
+
+/** Erro típico de uma probabilidade escrita à mão no simulador. */
+const SIMULATED_ERROR = 0.04;
 
 function parseOddInput(raw: string): number | null {
   const n = Number(raw.replace(",", "."));
@@ -99,9 +103,7 @@ export default function SimulatorPanel({ matches }: { matches: MatchView[] }) {
       const edgePp = impliedBookProb !== null ? row.modelProb - impliedBookProb : null;
       const ev = row.bookOdd ? row.modelProb * row.bookOdd - 1 : null;
       const quarterKelly =
-        row.bookOdd && ev !== null && ev > 0
-          ? Math.min(0.025, 0.25 * (ev / (row.bookOdd - 1)))
-          : 0;
+        row.bookOdd ? quarterKellyStake(row.modelProb, row.bookOdd, { error: SIMULATED_ERROR, cap: 0.025 }) : 0;
       return {
         ...row,
         fairOddModel,

@@ -49,7 +49,7 @@ test("a recolha grava antes do jogo, fecha depois e nunca reescreve o passado", 
       .filter((e) => Date.parse(e.date) < now - 24 * HOUR);
     return json({ events: [...past, game] });
   }) as typeof fetch;
-  const run = (at: number) => collect({ dir, now: new Date(at), version: "teste", leagues: ["por.1"], pauseMs: 0, log: () => {} });
+  const run = (at: number) => collect({ dir, now: new Date(at), version: "teste", leagues: ["por.1"], sports: false, pauseMs: 0, log: () => {} });
   const month = kickoff.slice(0, 7);
   const book = () => JSON.parse(fs.readFileSync(path.join(dir, `previsoes/${month}.json`), "utf8")) as EvidenceFile;
   try {

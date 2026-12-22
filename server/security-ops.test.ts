@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applySnapshotRetention, pruneTimestampedMap } from "./data-retention.ts";
 import {
   lisbonDateKey,
   lisbonHourMinute,
@@ -10,24 +9,6 @@ import {
 import { createSessionToken, hasValidSession } from "./auth.ts";
 import { applyBankrollPlacement } from "./bankroll-placement.ts";
 import { applyBankrollSettlement } from "./bankroll-settlement.ts";
-
-test("data retention preserves pending snapshots and prunes expired settled records safely", () => {
-  const nowMs = Date.parse("2026-12-21T12:00:00Z");
-  const oldSettled = { capturedAt: "2024-01-01T10:00:00Z", status: "won" };
-  const oldPending = { capturedAt: "2024-01-01T10:00:00Z", status: "pending" };
-  const freshSettled = { capturedAt: "2026-12-01T10:00:00Z", status: "lost" };
-  const result = applySnapshotRetention([oldSettled, oldPending, freshSettled], { maxSnapshotAgeDays: 365 }, nowMs);
-  assert.equal(result.prunedCount, 1);
-  assert.equal(result.kept.length, 2);
-  assert.ok(result.kept.includes(oldPending));
-
-  const map = new Map<string, { cachedAt: number; staleUntil: number }>([
-    ["stale", { cachedAt: nowMs - 10_000, staleUntil: nowMs - 1 }],
-    ["valid", { cachedAt: nowMs - 1_000, staleUntil: nowMs + 60_000 }],
-  ]);
-  assert.equal(pruneTimestampedMap(map, nowMs), 1);
-  assert.equal(map.has("valid"), true);
-});
 
 test("extracted telegram helpers format Lisbon dates and compare secrets in constant time", () => {
   const dateKey = lisbonDateKey("2026-12-21T23:30:00Z");

@@ -6,6 +6,7 @@
  */
 import { computeMarketConsensus, type MarketOdds } from "./football.ts";
 import { resolveMarketOutcomes } from "./calibration.ts";
+import { pairedBootstrapMeanDiff, rpsTriple } from "./forecast-metrics.ts";
 import { remainingGoals } from "./live-model.ts";
 
 export type Triple = [home: number, draw: number, away: number];
@@ -68,7 +69,11 @@ export type Bin = { de: number; n: number; previsto: number; real: number };
 export type EvidenceSummary = {
   em: string;
   registados: number; terminados: number; ligas: number;
-  previsao: { n: number; perda: number; perdaFecho: number | null; favorito: number; favoritoPrevisto: number; perdaModelo: number } | null;
+  previsao: { n: number; perda: number; perdaFecho: number | null; favorito: number; favoritoPrevisto: number; perdaModelo: number;
+    /** RPS: conta a distância ao resultado (prever empate falha menos do que prever a derrota). */
+    rps?: number; rpsFecho?: number | null;
+    /** Diferença de erro para a odd de fecho, com o intervalo de 95% por bootstrap. Negativo é melhor. */
+    contraFecho?: { diferenca: number; de: number; a: number; n: number } | null } | null;
   /** Mercados de golos, por faixa de probabilidade. */
   calibracao: Bin[];
   aoVivo: Array<{ minuto: number; n: number; previsto: number; real: number }>;
@@ -148,6 +153,18 @@ const top = (p: Triple): 0 | 1 | 2 => (p[0] >= p[1] && p[0] >= p[2] ? 0 : p[2] >
  */
 const PROOF = 3.3;
 
+/** Medidas que não se deixam enganar pela sorte: RPS e intervalo da diferença para a odd de fecho. */
+function proper(rows: Array<{ p: Triple; close: Triple | null; won: 0 | 1 | 2 }>) {
+  const rps = (t: Triple, won: 0 | 1 | 2) => rpsTriple({ home: t[0], draw: t[1], away: t[2] }, won);
+  const closed = rows.flatMap((r) => (r.close ? [{ ...r, close: r.close }] : []));
+  const diff = closed.length >= 30 ? pairedBootstrapMeanDiff(closed.map((r) => loss(r.p[r.won]) - loss(r.close[r.won])), { iterations: 1000 }) : null;
+  return {
+    rps: round(mean(rows.map((r) => rps(r.p, r.won)))),
+    rpsFecho: closed.length ? round(mean(closed.map((r) => rps(r.close, r.won)))) : null,
+    contraFecho: diff ? { diferenca: round(diff.mean), de: round(diff.low), a: round(diff.high), n: diff.n } : null,
+  };
+}
+
 function verdict(s: Omit<AgentScore, "veredito">): AgentVerdict {
   if (s.votos < TRIAL_VOTES) return "ensaio";
   const proven = (value: number, margin: number | null) => margin !== null && margin > 0 && value > (margin / 1.96) * PROOF;
@@ -219,7 +236,7 @@ export function summariseEvidence(files: EvidenceFile[], now: string): EvidenceS
     return { ...base, veredito: verdict(base) };
   }).sort((a, b) => b.votos - a.votos || a.id.localeCompare(b.id));
 
-  const live = [15, 30, 45, 60, 75].map((minuto) => {
+  const live = [15, 30, 45, 60, 75, 85].map((minuto) => {
     const at = done.filter((d) => d.result.golos.length === d.result.g[0] + d.result.g[1]);
     const values = at.map(({ game, result }) => {
       const count = (events: EvidenceResult["golos"], side: 0 | 1) => events.filter(([m, s]) => m <= minuto && s === side).length;
@@ -238,6 +255,7 @@ export function summariseEvidence(files: EvidenceFile[], now: string): EvidenceS
     em: now, registados: rows.length, terminados: done.length, ligas: new Set(rows.map((r) => r.game.liga)).size,
     previsao: done.length ? {
       ...hitRate(done),
+      ...proper(priced.length ? priced.map((d) => ({ p: d.game.ultima.p, close: d.close, won: d.won })) : done.map((d) => ({ p: d.game.ultima.p, close: null, won: d.won }))),
       perda: round(mean((priced.length ? priced : done).map((d) => loss(d.game.ultima.p[d.won])))),
       perdaFecho: priced.length ? round(mean(priced.map((d) => loss(d.close[d.won])))) : null,
       perdaModelo: round(mean((priced.length ? priced : done).map((d) => loss(d.game.ultima.m[d.won])))),

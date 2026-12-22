@@ -1,3 +1,4 @@
+import type { EloFile } from "./elo";
 import type { EvidenceSummary } from "./evidence";
 import type { Learning } from "./learning";
 import type { TeamProfile } from "./team-profile";
@@ -29,6 +30,15 @@ export function fetchLearning(): Promise<Learning | null> {
     return r?.aprendizagem ?? null;
   });
   return learning;
+}
+
+let elo: Promise<EloFile | null> | null = null;
+export function fetchElo(): Promise<EloFile | null> {
+  elo ??= get<{ elo: EloFile | null }>("elo").then((r) => {
+    if (!r?.elo) elo = null;
+    return r?.elo ?? null;
+  });
+  return elo;
 }
 
 const profiles = new Map<string, Promise<Record<string, TeamProfile>>>();
