@@ -1,3 +1,4 @@
+import { mergeBetclicOdds } from "../../src/lib/betclic-odds.ts";
 import { requireSameOrigin, requireSession } from "../auth.ts";
 import { classifyDbError, ensureWorkspaceTable, getSql, mergeById, runWithSchemaEnsure } from "../db.ts";
 import { persistWorkspace, revisionEtag, sameWorkspace } from "../workspace-persistence.ts";
@@ -101,6 +102,8 @@ function mergeWorkspace(current: Dict, body: Dict): Dict {
   for (const key of ["agentLearningState", "bankroll", "challengeState", "tipsterDiscipline"]) {
     next[key] = mergeTimestampedObject(current, body, key);
   }
+
+  next.betclicOdds = mergeBetclicOdds(current.betclicOdds, body.betclicOdds);
 
   const incomingFamilyStats = asDict(body.agentFamilyStats);
   if (body.agentFamilyStats && typeof body.agentFamilyStats === "object" && !Array.isArray(body.agentFamilyStats)) {

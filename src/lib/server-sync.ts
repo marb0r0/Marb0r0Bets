@@ -1,3 +1,4 @@
+import { BETCLIC_ODDS_KEY, loadAllBetclicOdds, mergeBetclicOdds } from "./betclic-odds.ts";
 import { BET_LEDGER_KEY, loadBetLedger, saveBetLedger } from "./bet-ledger.ts";
 import { TIP_JOURNAL_KEY, loadTipJournal, saveTipJournal } from "./tip-journal.ts";
 import {
@@ -188,6 +189,7 @@ type ServerWorkspaceState = {
   bankrollBets?: unknown[];
   challengeState?: ChallengeState | null;
   challengeHistory?: ChallengeEntry[];
+  betclicOdds?: Record<string, unknown>;
   slotSessions?: Record<string, SlotSessionStats>;
   slotSessionsResetAt?: string | null;
   slotSessionsDeletedAt?: Record<string, string>;
@@ -501,6 +503,10 @@ export async function hydrateFromServer(
       safeStorageSetArray(storage, HISTORICAL_RESULTS_KEY, serializeHistoricalResults(mergedHistory).kept);
     }
 
+    if (remote.betclicOdds) {
+      storage.setItem(BETCLIC_ODDS_KEY, JSON.stringify(mergeBetclicOdds(loadAllBetclicOdds(storage), remote.betclicOdds)));
+    }
+
     // Sync Challenge 1 -> 1 milhão state & history
     const localChallengeState = loadChallengeState(storage);
     if (remote.challengeState && typeof remote.challengeState === "object") {
@@ -742,6 +748,7 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
       closingOdds: Array.isArray(closingOdds) ? closingOdds.slice(-2000) : [],
       challengeState,
       challengeHistory,
+      betclicOdds: mergeBetclicOdds(loadAllBetclicOdds(storage), null),
       slotSessions: loadSlotSessions(storage),
       slotSessionsResetAt: loadSlotSessionsResetAt(storage),
       slotSessionsDeletedAt: loadSlotSessionsDeletedAt(storage),

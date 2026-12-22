@@ -188,3 +188,11 @@ button.date-display:hover, button.date-display[aria-expanded="true"] { border-co
   .day-calendar { left: 0; right: 0; width: auto; }
   .day-calendar td button { height: 44px; }
 }
+
+/* Betclic contra a Pinnacle */
+.sharp-value { display: grid; gap: 10px; justify-items: start; margin-bottom: 28px; }
+.sharp-value h2, .sharp-value p { margin: 0; }
+.sharp-value .pick-list, .sharp-value .empty-box { width: 100%; }
+.sharp-value .pick-list > li { grid-template-columns: 76px minmax(0, 1fr) auto; }
+.sharp-value .top-pick-pct { font-size: 22px; }
+@media (max-width: 600px) { .sharp-value .pick-list > li .secondary-btn { grid-column: auto; } }

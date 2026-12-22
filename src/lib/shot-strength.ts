@@ -2,23 +2,28 @@
  * Força das equipas atualizada jogo a jogo, com remates e golos.
  *
  * Cada resultado corrige o ataque e a defesa das duas equipas em proporção ao que surpreendeu.
- * O desempenho de um jogo é metade golos e metade golos esperados pelos remates, porque os remates
+ * O desempenho de um jogo é 40% golos e 60% golos esperados pelos remates, porque os remates
  * são menos sujeitos ao acaso. Sem remates publicados usa só os golos.
- * Parâmetros escolhidos com jogos até junho de 2024: ver docs/AGENT_ARCHITECTURE.md.
+ * Parâmetros escolhidos com jogos de 2018 a junho de 2024 e verificados depois: descanso entre jogos,
+ * recuo na mudança de época e desconto a equipas promovidas não melhoraram e ficaram de fora. Ver docs/AGENT_ARCHITECTURE.md.
  */
 import type { HistoricalMatchResult, HistoricalStrengthEstimate, TeamStrengthFixture } from "./team-strength.ts";
 
-const SHOT_WEIGHT = 0.5;
-const GOALS_PER_SHOT_ON_TARGET = 0.29;
-const GOALS_PER_SHOT_OFF_TARGET = 0.035;
-const LEARNING_RATE = 0.035;
-const NEW_TEAM_BOOST = 3;
+const SHOT_WEIGHT = 0.6;
+const GOALS_PER_SHOT_ON_TARGET = 0.27;
+const GOALS_PER_SHOT_OFF_TARGET = 0.045;
+const LEARNING_RATE = 0.03;
+const NEW_TEAM_BOOST = 1.5;
 const NEW_TEAM_FADE_MATCHES = 6;
-const LEAGUE_LEARNING_RATE = 0.003;
+/** Depois do defeso as equipas mudaram: os primeiros jogos ensinam mais. */
+const SEASON_BREAK_MS = 45 * 86_400_000;
+const SEASON_START_BOOST = 1;
+const SEASON_START_FADE_MATCHES = 6;
+const LEAGUE_LEARNING_RATE = 0.0015;
 const LEAGUE_PRIOR_MATCHES = 40;
 const PRIOR_HOME_GOALS = 1.52;
 const PRIOR_AWAY_GOALS = 1.22;
-export const SHOT_STRENGTH_RHO = -0.06;
+export const SHOT_STRENGTH_RHO = -0.09;
 
 const MIN_LEAGUE_MATCHES = 8;
 const MIN_TEAM_MATCHES = 3;
@@ -87,19 +92,22 @@ export function estimateShotStrength(
   let homeBase = leagueMean(sum((row) => row.homeGoals), PRIOR_HOME_GOALS);
   let awayBase = leagueMean(sum((row) => row.awayGoals), PRIOR_AWAY_GOALS);
 
-  type Rating = { attack: number; defence: number; matches: number };
+  type Rating = { attack: number; defence: number; matches: number; last: number; sinceBreak: number };
   const ratings = new Map<string, Rating>();
   const rating = (team: string): Rating => {
     let value = ratings.get(team);
-    if (!value) ratings.set(team, (value = { attack: 0, defence: 0, matches: 0 }));
+    if (!value) ratings.set(team, (value = { attack: 0, defence: 0, matches: 0, last: NaN, sinceBreak: Infinity }));
     return value;
   };
-  const rate = (team: Rating) => LEARNING_RATE * (1 + NEW_TEAM_BOOST * Math.exp(-team.matches / NEW_TEAM_FADE_MATCHES));
+  const rate = (team: Rating) =>
+    LEARNING_RATE * (1 + NEW_TEAM_BOOST * Math.exp(-team.matches / NEW_TEAM_FADE_MATCHES)
+      + SEASON_START_BOOST * Math.exp(-team.sinceBreak / SEASON_START_FADE_MATCHES));
 
   for (const item of past) {
     const h = rating(item.home);
     const a = rating(item.away);
     const { row } = item;
+    for (const team of [h, a]) if (item.at - team.last > SEASON_BREAK_MS) team.sinceBreak = 0;
     const homeError =
       performanceGoals(row.homeGoals, row.homeShotsOnTarget, row.homeTotalShots) - Math.exp(homeBase + h.attack + a.defence);
     const awayError =
@@ -112,8 +120,11 @@ export function estimateShotStrength(
     h.defence += homeRate * awayError;
     homeBase += LEAGUE_LEARNING_RATE * 2 * homeError;
     awayBase += LEAGUE_LEARNING_RATE * 2 * awayError;
-    h.matches += 1;
-    a.matches += 1;
+    for (const team of [h, a]) {
+      team.matches += 1;
+      team.sinceBreak += 1;
+      team.last = item.at;
+    }
   }
 
   const h = rating(home);

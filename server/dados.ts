@@ -1,5 +1,6 @@
 /** Leitura do ramo público `dados`, criado pela recolha gratuita. Não usa a base de dados. */
 import { unpackHistory, type HistoryRow } from "../src/lib/espn-month.ts";
+import type { EloFile } from "../src/lib/elo.ts";
 import type { EvidenceSummary } from "../src/lib/evidence.ts";
 import type { Learning } from "../src/lib/learning.ts";
 import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
@@ -40,6 +41,7 @@ async function readData<T>(name: string, fetcher: typeof fetch = fetch): Promise
 }
 
 export const loadLearning = (fetcher?: typeof fetch) => readData<Learning>("aprendizagem.json", fetcher);
+export const loadElo = (fetcher?: typeof fetch) => readData<EloFile>("elo.json", fetcher);
 export const loadSummary = (fetcher?: typeof fetch) => readData<EvidenceSummary>("resumo.json", fetcher);
 
 export async function loadProfiles(ids: string[], fetcher?: typeof fetch): Promise<Record<string, TeamProfile>> {

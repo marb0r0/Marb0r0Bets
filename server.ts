@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Server } from "node:http";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
-import betclicSourceHandler from "./server/handlers/betclic-source.ts";
+import oddsHandler from "./server/handlers/odds.ts";
 import dadosHandler from "./server/handlers/dados.ts";
 import cs2Handler from "./server/handlers/cs2.ts";
 import multiSportHandler from "./server/handlers/multi-sport.ts";
@@ -467,8 +467,8 @@ async function startServer() {
     void dadosHandler({ ...request, method: req.method, query: { ...request.query, action: String(req.params.action) } } as typeof request, res as unknown as ApiResponse);
   });
 
-  app.all("/api/betclic-source", (req: Request, res: Response) => {
-    void betclicSourceHandler(toApiRequest(req), res as unknown as ApiResponse);
+  app.all("/api/odds", (req: Request, res: Response) => {
+    void oddsHandler(toApiRequest(req), res as unknown as ApiResponse);
   });
 
   app.all("/api/cs2", (req: Request, res: Response) => {

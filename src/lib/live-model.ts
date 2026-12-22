@@ -4,7 +4,9 @@
  * golos = golos previstos antes do jogo × parte do jogo que falta × exp(ajustes)
  *
  * Coeficientes ajustados em 760 jogos (Premier League e La Liga 2015/16, dados abertos da StatsBomb) e
- * testados em 380 jogos da Serie A. Com odds como ponto de partida, remates, golos esperados e domínio não
+ * testados em 380 jogos da Serie A. Revalidados ao intervalo em 12 908 jogos de julho de 2024 a setembro de
+ * 2026: o resultado mantém-se e corrigiu-se um excesso de 2% nos golos previstos. Os descontos mais longos
+ * desde 2023 deixam mais golos para depois dos 85 minutos. Com odds como ponto de partida, remates, golos esperados e domínio não
  * melhoraram a previsão, por isso só contam quando não há odds. Ver docs/AGENT_ARCHITECTURE.md.
  */
 export type LiveEvidence = {
@@ -16,7 +18,7 @@ export type LiveEvidence = {
 };
 
 const REMAINING: ReadonlyArray<readonly [minute: number, share: number]> = [
-  [0, 1], [15, 0.869], [30, 0.717], [45, 0.55], [60, 0.388], [75, 0.228], [85, 0.104], [90, 0.045], [93, 0.012], [96, 0.004], [100, 0],
+  [0, 1], [15, 0.869], [30, 0.717], [45, 0.55], [60, 0.388], [75, 0.228], [85, 0.112], [90, 0.055], [93, 0.021], [96, 0.007], [100, 0],
 ];
 
 /** Parte dos golos de um jogo que ainda falta marcar ao minuto dado, descontos incluídos. */
@@ -42,18 +44,18 @@ export function remainingGoals(input: {
     const other = own === "home" ? "away" : "home";
     const prior = Math.max(0, input.prior[own]);
     const redGap = Math.max(-2, Math.min(2, reds[own] - reds[other]));
-    const losingByOne = input.score[own] - input.score[other] === -1 ? 1 : 0;
+    const losing = input.score[own] < input.score[other] ? 1 : 0;
     // Quanto a equipa fez até agora, comparado com o que se esperava dela.
     const pace = (value: number) => Math.log((value + 1) / (prior * played + 1));
     let adjust: number;
     if (input.priorSource === "odds") {
-      adjust = -0.016 - 0.477 * redGap + 0.124 * losingByOne;
+      adjust = -0.04 - 0.477 * redGap + 0.12 * losing;
     } else if (xg) {
-      adjust = -0.059 - 0.472 * redGap + 0.106 * losingByOne + 0.293 * pace(xg[own]);
+      adjust = -0.059 - 0.472 * redGap + 0.106 * losing + 0.293 * pace(xg[own]);
     } else if (shotsOnTarget) {
-      adjust = -0.058 - 0.506 * redGap + 0.098 * losingByOne + 0.144 * pace(0.3 * shotsOnTarget[own]);
+      adjust = -0.058 - 0.506 * redGap + 0.098 * losing + 0.144 * pace(0.3 * shotsOnTarget[own]);
     } else {
-      adjust = -0.066 - 0.515 * redGap + 0.087 * losingByOne;
+      adjust = -0.066 - 0.515 * redGap + 0.087 * losing;
     }
     return prior * share * Math.exp(adjust);
   };

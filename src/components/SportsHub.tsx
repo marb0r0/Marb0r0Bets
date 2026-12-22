@@ -32,6 +32,8 @@ import {
 } from "../lib/multi-sport-agents";
 import { buildMultiSportAiContext } from "../lib/ai-copilot";
 import { pct, type SlipPick } from "../types";
+import { fetchElo } from "../lib/dados-client";
+import { setElo } from "../lib/elo";
 import { pushStateToServer } from "../lib/server-sync";
 import AICopilotCard from "./AICopilotCard";
 import {
@@ -157,6 +159,7 @@ export default function SportsHub({
     const requestedOffset = dateOffset;
     force ? setRefreshing(true) : setLoading(true);
     try {
+      setElo(await fetchElo());
       const next = await loadMultiSportBoard(requestedOffset, force, {
         includeExpandedSports: true,
       });
@@ -359,7 +362,8 @@ export default function SportsHub({
         event.analysis.modelProbHome !== null &&
         event.analysis.modelProbAway !== null &&
         (event.analysis.basis.startsWith("Baseline exploratório Log5") ||
-          event.analysis.basis.startsWith("Modelo exploratório Log5"))
+          event.analysis.basis.startsWith("Modelo exploratório Log5") ||
+          event.analysis.basis.startsWith("Elo com"))
       ) {
         const snapId = `${event.sport}:${event.competition}:${event.id}:${event.start}:log5-wl-exploratory-v1`;
         if (!seenForecastIdsRef.current.has(snapId)) {

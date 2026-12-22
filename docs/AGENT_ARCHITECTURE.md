@@ -4,7 +4,7 @@ Medido em dezembro de 2026 com `Matches.csv` (github.com/xgabora/Club-Football-M
 
 ## Uma só previsão
 
-1. **Modelo das equipas** (`shot-strength.ts`): ataque e defesa atualizados jogo a jogo, metade golos e metade remates. Fica em `modelRaw`.
+1. **Modelo das equipas** (`shot-strength.ts`): ataque e defesa atualizados jogo a jogo, 40% golos e 60% remates. Fica em `modelRaw`.
 2. **Preço do mercado** (`computeMarketConsensus`): odds 1X2 sem margem. Com odds, é esta a previsão publicada; sem odds, é o modelo das equipas.
 3. **Distribuição de golos** (`anchorMatchToMarket`): o total vem das odds de mais/menos golos, ou do modelo quando faltam, e reparte-se pelas equipas até bater certo com o 1X2. Todos os mercados de golos saem daqui.
 4. **Correção por mercado** (`market-calibration.ts`): aplicada na Alta Precisão e no estudo dos agentes.
@@ -26,10 +26,12 @@ A diferença para o mercado da previsão anterior era de +0,0077 ±0,0022. O pes
 
 ## Modelo das equipas
 
-| Modelo sem odds (8 ligas) | Histórico de 550 dias | Histórico de 120 dias |
-|---|---|---|
-| Anterior, só golos | 1,0069 | 1,0378 |
-| Novo, golos e remates | 0,9920 | 1,0060 |
+| Modelo sem odds, 8256 jogos até setembro de 2026 | Log Loss | RPS | Pior do que o mercado (IC 95%) |
+|---|---|---|---|
+| Golos e remates, versão anterior | 1,0171 | 0,2085 | +0,0175 (0,0142 a 0,0209) |
+| Versão atual | 1,0158 | 0,2082 | +0,0162 (0,0131 a 0,0194) |
+
+Parâmetros escolhidos em jogos de 2018 a junho de 2024 e medidos em 15 257 jogos seguintes: −0,0019 de Log Loss (−0,0027 a −0,0012). No arranque de época o ganho é o dobro (−0,0037), por os primeiros jogos ensinarem mais. Testado e deixado de fora por não melhorar: descanso entre jogos, recuo para a média na mudança de época, desconto a equipas promovidas, vantagem de casa por equipa. Um ritmo de aprendizagem por liga ganhou só 0,0001. Onzes e baixas não entram na percentagem: não há histórico gratuito para medir quanto valem.
 
 É o que conta nos jogos sem odds e nos jogos ao vivo.
 
@@ -68,6 +70,8 @@ Ajustado em 760 jogos (Premier League e La Liga 2015/16) e testado em 380 da Ser
 
 Diferença: −0,024, intervalo de 95% de −0,033 a −0,013. Com odds como ponto de partida, remates, golos esperados e domínio territorial não melhoraram a previsão: só contam quando não há odds. Os votos dos agentes ao vivo também deixaram de mexer na probabilidade.
 
+Revalidação com épocas recentes: ao intervalo, 12 908 jogos de 22 ligas de julho de 2024 a setembro de 2026, com odds e sem vermelhos (o ficheiro não diz o minuto deles). O modelo de 2015/16 previa 2% de golos a mais; com a correção a razão entre real e previsto é 0,996. A diferença de perda é −0,0003 (−0,0007 a +0,0001), ou seja, o modelo antigo aguentou bem. A fatia de golos depois dos 85 minutos subiu com os descontos mais longos (4816 golos de seleções desde 2023), e a curva foi ajustada. O efeito dos vermelhos continua a ser o de 2015/16.
+
 ## Pressão
 
 `/api/espn/soccer/plays` lê as jogadas com posição da ESPN e reduz cada uma a sete valores. `match-pressure.ts` calcula:
@@ -103,11 +107,34 @@ A app lê tudo por `/api/dados/*`. A memória do bot tem um recurso próprio (`s
 - [StatsBomb Open Data](https://github.com/statsbomb/open-data): dados dos ajustes acima. A app só leva os coeficientes.
 - Ideias de método: [socceraction](https://github.com/ML-KULeuven/socceraction) (valor por zona), [penaltyblog](https://github.com/martineastwood/penaltyblog) (modelos de golos), [mplsoccer](https://github.com/andrewRowlinson/mplsoccer) (desenho do campo). Nenhum código foi copiado.
 
+## Odds de referência
+
+`/api/odds` (The Odds API, plano gratuito, `THE_ODDS_API_KEY`) traz Pinnacle, Betfair Exchange, Matchbook e Betclic. `sharp-odds.ts` tira a margem à Pinnacle, ou às bolsas quando ela falta, e compara com a Betclic. Há valor a partir de 2%; acima de 15% assume-se erro de dados. As odds são da Betclic francesa: a escrita à mão tem prioridade. A percentagem publicada continua ancorada na ESPN.
+
+## Stakes
+
+`kelly.ts`: um quarto de Kelly vezes v² / (v² + odd²·s²), com v o valor esperado e s o erro da probabilidade (Baker e McHale, 2013). O erro vem dos jogos da equipa com menos histórico. Sem amostra não há stake.
+
+## Outras modalidades
+
+`elo.ts`: Elo com margem de vitória, casa e descanso; no ténis, geral e por piso.
+
+| Teste | Jogos | Elo | Percentagem de vitórias | Diferença (IC 95%) |
+|---|---|---|---|---|
+| NBA 2009–2015 | 8956 | 0,593 | 0,616 | −0,024 (−0,029 a −0,019) |
+| NFL desde 2020 | 994 | | | −0,014 (−0,028 a 0,000) |
+
+Contra o mercado da NFL o Elo perde (0,634 contra 0,608 em 1917 jogos): serve para prever, não para encontrar valor. NHL, MLB, WNBA e ténis não tinham histórico para medir aqui. A recolha mede cada liga com os jogos dela: escolhe parâmetros nos 60% mais antigos, testa nos 40% mais recentes e só ativa o Elo se o intervalo de 95% for todo melhor.
+
+## Quando a ESPN falha
+
+O quadro do dia passa para a football-data.org (`FOOTBALL_DATA_KEY`, gratuita): 12 competições, resultados com atraso, sem odds nem estatísticas. O aviso aparece no topo da app.
+
 ## Limites
 
 - Não há vantagem comprovada contra as casas. Com a previsão ancorada no mercado, a odd dessa casa nunca aparece como valor; só outra casa que pague acima do preço justo.
 - As odds do teste são da Bet365 antes do jogo; as da app vêm da ESPN.
-- O modelo ao vivo foi medido em ligas de 2015/16. Se a app só vir o jogo depois de começar, parte das odds de abertura.
+- Com o jogo a decorrer, o ponto de partida são as odds de fecho; sem elas, as de abertura.
 
 ## Aprendizagem contínua
 

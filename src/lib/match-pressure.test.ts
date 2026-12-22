@@ -71,7 +71,8 @@ test("os golos que faltam descem com o relógio e nunca são negativos", () => {
   const goals = (score: { home: number; away: number }) =>
     remainingGoals({ prior: { home: 1.5, away: 1.1 }, priorSource: "odds", minute: 70, score, evidence: { reds: { home: 0, away: 0 } } });
   assert.ok(goals({ home: 0, away: 1 }).home > goals({ home: 0, away: 0 }).home);
-  assert.equal(goals({ home: 0, away: 2 }).home, goals({ home: 0, away: 0 }).home);
+  assert.equal(goals({ home: 0, away: 2 }).home, goals({ home: 0, away: 1 }).home);
+  assert.equal(goals({ home: 1, away: 0 }).home, goals({ home: 0, away: 0 }).home);
 });
 
 test("os últimos jogos são lidos do ponto de vista da equipa", () => {

@@ -1,3 +1,4 @@
+import { quarterKelly as quarterKellyStake } from "../lib/kelly";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Calculator } from "lucide-react";
 import type { LiveMatchStudy } from "../lib/agent-engine";
@@ -62,11 +63,8 @@ export default function LiveValueCalculator({
     const impliedProb = 1 / parsedOdd;
     const edgePp = (modelProb - impliedProb) * 100;
     const ev = modelProb * parsedOdd - 1;
-    const b = parsedOdd - 1;
-    const fullKelly = b > 0 ? Math.max(0, (modelProb * b - (1 - modelProb)) / b) : 0;
-    // Penalizes ¼-Kelly proportionally when live telemetry reliability is below 85/100
-    const reliabilityScale = Math.min(1, Math.max(0.25, reliabilityScore / 85));
-    const quarterKelly = Math.min(0.05, fullKelly * 0.25 * reliabilityScale);
+    // Quanto pior a leitura do jogo, maior o erro possível da probabilidade e menor a stake.
+    const quarterKelly = quarterKellyStake(modelProb, parsedOdd, { error: 0.02 + 0.06 * (1 - Math.min(100, Math.max(0, reliabilityScore)) / 100) });
     const suggestedStake = Number((bankrollAmount * quarterKelly).toFixed(2));
     const blocked = study.status === "bloqueado" || reliabilityScore < 50;
     const hasValue = !blocked && ev > 0.015 && edgePp >= 1.5;

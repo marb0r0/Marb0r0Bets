@@ -1,4 +1,5 @@
 import { isValidDateYyyymmdd } from "../espn-proxy.ts";
+import { loadBackupBoard } from "../football-data-org.ts";
 import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "../../src/lib/football.ts";
 import {
   applySecurityHeaders,
@@ -86,6 +87,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           },
         };
       }
+      // Sem ESPN, um resultado com pouco atraso vale mais do que uma cópia parada.
+      const backup = await loadBackupBoard(date);
+      if (backup) return { status: 200, payload: { ...backup, stale: false } };
       const staleHit = footballBoardCache.get(date);
       if (staleHit && staleHit.board.matches.length > 0 && ts - staleHit.fetchedAt <= 12 * 60 * 60_000) {
         return {
