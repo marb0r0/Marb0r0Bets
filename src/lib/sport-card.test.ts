@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
-import { elapsedShare, handicapTitle, leaderLines, liveWinProbability, sportBets, sportForecast, startLabel, topSportPicks, winnerPick } from "./sport-card.ts";
+import { elapsedShare, handicapTitle, leaderLines, liveWinProbability, sportBets, sportForecast, startLabel, topSportPicks, winnerPick, withClosingOdds } from "./sport-card.ts";
 
 const game = (extra: Record<string, unknown> = {}): MultiSportEvent => ({
   id: "1", sport: "basketball", competition: "NBA", espnSport: "basketball", espnSlug: "nba", home: "Knicks", away: "Celtics", start: "2026-12-23T00:30Z",
@@ -59,4 +59,23 @@ test("a hora é a de Portugal e a madrugada diz o dia", () => {
 
 test("só mostra estatísticas de jogadores que sabe dizer em português", () => {
   assert.deepEqual(leaderLines(game({ leaders: [{ side: "home", category: "Points", player: "Brunson", value: "28.4" }, { side: "home", category: "WAR", player: "X", value: "2" }] })), ["Brunson, 28.4 pontos"]);
+});
+
+test("com odd só de um lado ou só handicap, o mercado continua a mandar", () => {
+  const only = (odds: Record<string, unknown>) => sportForecast(game({ espnSlug: "mens-college-basketball", analysis: { modelProbHome: 0.69, basis: "Modelo" }, odds: { fairHome: null, fairAway: null, homeOdds: null, awayOdds: null, overUnder: null, details: null, provider: null, overround: null, ...odds } }))!;
+  const oneSided = only({ awayOdds: 64 });
+  assert.equal(oneSided.source, "mercado");
+  assert.ok(oneSided.away < 1 / 64);
+  assert.ok(only({ details: "KU -32.5" }).home > 0.98);
+  assert.equal(only({ details: "KU -2.5" }).source, "modelo");
+  assert.equal(only({ details: "TB -238" }).source, "modelo");
+});
+
+test("ao vivo parte das odds de fecho guardadas no resumo", () => {
+  const live = game({ phase: "in", detail: "14:40 - 1st Half", espnSlug: "mens-college-basketball", homeScore: "10", awayScore: "6", odds: null, analysis: { modelProbHome: 0.69, basis: "Modelo" } });
+  const summary = { lineMovement: { provider: "DK", mlHomeClose: "-10000", mlAwayClose: "+3000", spreadClose: null } } as unknown as Parameters<typeof withClosingOdds>[1];
+  assert.ok(sportForecast(withClosingOdds(live, summary))!.home > 0.95);
+  const spread = { lineMovement: { provider: "DK", mlHomeClose: null, mlAwayClose: null, spreadClose: "-28.5" } } as unknown as Parameters<typeof withClosingOdds>[1];
+  assert.ok(sportForecast(withClosingOdds(live, spread))!.home > 0.95);
+  assert.ok(sportForecast(withClosingOdds(live, null))!.home < 0.9);
 });

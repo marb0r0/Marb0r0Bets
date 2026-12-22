@@ -1,5 +1,6 @@
 /** O que o cartão das outras modalidades mostra: percentagens, estado do jogo e apostas, em frases simples. */
-import type { MultiSportEvent, OtherSport } from "./multi-sport-types.ts";
+import { americanOddsToDecimal, powerDeVigBinary } from "./multi-sport-odds.ts";
+import type { MultiSportEvent, MultiSportEventSummary, OtherSport } from "./multi-sport-types.ts";
 
 export type SportSide = "home" | "away";
 
@@ -60,14 +61,55 @@ export function liveWinProbability(event: MultiSportEvent, before: number | null
   if (!sd || elapsed === null || event.homeScore === null || event.awayScore === null || !Number.isFinite(margin)) return null;
   const left = Math.max(0.004, 1 - elapsed);
   const expected = sd * normalQuantile(Math.min(0.99, Math.max(0.01, before ?? 0.5)));
-  return Math.min(0.995, Math.max(0.005, normalCdf((margin + expected * left) / (sd * Math.sqrt(left)))));
+  return Math.min(0.99, Math.max(0.01, normalCdf((margin + expected * left) / (sd * Math.sqrt(left)))));
+}
+
+/** Margem que as casas põem num só preço. */
+const ONE_SIDE_MARGIN = 1.04;
+/**
+ * Probabilidade da casa segundo o mercado. Quando o favorito é tão claro que só há odd do outro lado, ou só handicap,
+ * esse preço chega: ignorá-lo deixava o modelo dar 31% a uma equipa que paga 64.
+ */
+export function marketHome(event: MultiSportEvent): number | null {
+  const { odds } = event;
+  if (!odds) return null;
+  if (odds.fairHome !== null) return odds.fairHome;
+  const single = odds.homeOdds ?? odds.awayOdds;
+  if (single !== null && single > 1) {
+    const p = 1 / (single * ONE_SIDE_MARGIN);
+    return odds.homeOdds !== null ? p : 1 - p;
+  }
+  const line = Math.abs(Number(/([+-]\d{1,2}(?:\.\d)?)$/.exec(odds.details ?? "")?.[1] ?? NaN));
+  const sd = MARGIN_SD[event.sport];
+  const model = event.analysis?.modelProbHome ?? null;
+  // A sigla da equipa não chega para saber de que lado é um handicap curto.
+  if (!sd || model === null || !(line >= sd / 2)) return null;
+  const favourite = normalCdf(line / sd);
+  return model >= 0.5 ? favourite : 1 - favourite;
+}
+
+/** Durante o jogo o quadro da ESPN perde as odds; o resumo do jogo ainda guarda as de fecho. */
+export function withClosingOdds(event: MultiSportEvent, summary: MultiSportEventSummary | null): MultiSportEvent {
+  const close = summary?.lineMovement;
+  if (!close || event.odds?.homeOdds || event.odds?.awayOdds) return event;
+  const homeOdds = americanOddsToDecimal(close.mlHomeClose ?? undefined), awayOdds = americanOddsToDecimal(close.mlAwayClose ?? undefined);
+  // Aqui o handicap vem com sinal da equipa da casa, por isso serve quando não há odd de vencedor.
+  const spread = close.spreadClose === null ? NaN : Number(close.spreadClose), sd = MARGIN_SD[event.sport];
+  const bySpread = sd && Number.isFinite(spread) && Math.abs(spread) < 80 ? normalCdf(-spread / sd) : null;
+  if (homeOdds === null && awayOdds === null && bySpread === null) return event;
+  const fair = homeOdds !== null && awayOdds !== null ? powerDeVigBinary(homeOdds, awayOdds)
+    : homeOdds === null && awayOdds === null && bySpread !== null ? { pA: bySpread, pB: 1 - bySpread, overround: null } : null;
+  return { ...event, odds: {
+    provider: close.provider, details: event.odds?.details ?? null, overUnder: event.odds?.overUnder ?? null,
+    homeOdds, awayOdds, fairHome: fair?.pA ?? null, fairAway: fair?.pB ?? null, overround: fair?.overround ?? null,
+  } };
 }
 
 export type SportForecast = { home: number; away: number; source: "mercado" | "elo" | "modelo" | "ao vivo" };
 
 /** Antes do jogo manda o mercado sem margem, que acerta mais do que os nossos modelos; sem odds fica o modelo. */
 export function sportForecast(event: MultiSportEvent): SportForecast | null {
-  const fair = event.odds?.fairHome ?? null;
+  const fair = marketHome(event);
   const model = event.analysis?.modelProbHome ?? null;
   const before = fair ?? model;
   if (event.phase === "in") {
