@@ -204,9 +204,7 @@
     min-height: 44px;
   }
   .catalog-grid,
-  .multisport-grid,
-  .coverage-grid,
-  .phase-ops-grid {
+.phase-ops-grid {
     grid-template-columns: 1fr;
   }
   .agent-vote-row {

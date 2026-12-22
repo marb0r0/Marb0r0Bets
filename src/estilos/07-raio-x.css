@@ -356,14 +356,6 @@
 }
 
 /* Multi-sport live study */
-.multisport-live-study {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
 
 /* Daily Historical Agent Report & Closed-Loop Learning */
 .text-negative {
@@ -471,9 +463,6 @@
     text-align: left;
   }
 }
-
-
-
 
 .access-gate {
   min-height: 100vh;

@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { MultiSportEvent } from "./multi-sport-types.ts";
+import { elapsedShare, handicapTitle, leaderLines, liveWinProbability, sportBets, sportForecast, startLabel, topSportPicks, winnerPick } from "./sport-card.ts";
+
+const game = (extra: Record<string, unknown> = {}): MultiSportEvent => ({
+  id: "1", sport: "basketball", competition: "NBA", espnSport: "basketball", espnSlug: "nba", home: "Knicks", away: "Celtics", start: "2026-12-23T00:30Z",
+  phase: "pre", detail: "", homeScore: null, awayScore: null, odds: { fairHome: 0.7, fairAway: 0.3, homeOdds: 1.36, awayOdds: 3.1, overUnder: 221.5, details: "NY -6.5", provider: null, overround: 1.05 },
+  analysis: { modelProbHome: 0.55, modelProbAway: 0.45, basis: "Elo com margem", preMatchStudy: { topOpportunities: [
+    { id: "ms-ml", market: "Vencedor Casa", selection: "Vitória Knicks", probability: 0.55 },
+    { id: "ms-spread", market: "Handicap Celtics", selection: "Celtics cobre +6.5", probability: 0.58 },
+    { id: "ms-ou", market: "Mais de 221.5", selection: "Mais de 221.5 pontos/golos", probability: 0.99 },
+  ] } }, ...extra,
+}) as unknown as MultiSportEvent;
+
+test("antes do jogo a percentagem vem do mercado; sem odds vem do modelo", () => {
+  assert.deepEqual(sportForecast(game()), { home: 0.7, away: 1 - 0.7, source: "mercado" });
+  assert.equal(sportForecast(game({ odds: null }))?.source, "elo");
+  assert.equal(sportForecast(game({ phase: "post" })), null);
+});
+
+test("as apostas leem-se sem jargão e deixam de fora as certezas do modelo", () => {
+  const bets = sportBets(game());
+  assert.deepEqual(bets.map((b) => b.title), ["Knicks vence", "Celtics não perde por 7 ou mais pontos"]);
+  assert.deepEqual(bets.map((b) => b.testing), [false, true]);
+  assert.equal(winnerPick(game(), "away")?.bookOdds, 3.1);
+  assert.equal(handicapTitle("Knicks", -4.5, "pontos"), "Knicks vence por 5 ou mais pontos");
+  assert.equal(handicapTitle("Knicks", -4, "pontos"), "Knicks vence por 5 ou mais pontos (por 4, devolvem)");
+  assert.equal(handicapTitle("Knicks", 0.5, "pontos"), "Knicks não perde");
+});
+
+test("lê o relógio da ESPN", () => {
+  assert.equal(elapsedShare(game({ detail: "6:00 - 2nd" })), 0.375);
+  assert.equal(elapsedShare(game({ detail: "Halftime" })), 0.5);
+  assert.equal(elapsedShare(game({ detail: "End of 3rd" })), 0.75);
+  assert.equal(elapsedShare(game({ espnSlug: "mens-college-basketball", detail: "10:00 - 1st Half" })), 0.25);
+  assert.equal(elapsedShare(game({ sport: "hockey", espnSlug: "nhl", detail: "10:00 - 3rd" }))?.toFixed(3), "0.833");
+  assert.equal(elapsedShare(game({ sport: "tennis", detail: "2nd Set" })), null);
+});
+
+test("ao vivo a vantagem pesa mais quanto menos tempo falta", () => {
+  const at = (detail: string, homeScore: string, awayScore: string) => liveWinProbability(game({ phase: "in", detail, homeScore, awayScore }), 0.5)!;
+  assert.ok(Math.abs(at("12:00 - 1st", "0", "0") - 0.5) < 0.01);
+  assert.ok(at("6:00 - 2nd", "50", "40") < at("2:00 - 4th", "100", "90"));
+  assert.ok(at("2:00 - 4th", "100", "90") > 0.95);
+  assert.ok(Math.abs(at("6:00 - 2nd", "50", "40") + at("6:00 - 2nd", "40", "50") - 1) < 1e-6);
+});
+
+test("os destaques deixam de fora favoritos que não pagam e modelos por provar", () => {
+  const sure = game({ id: "2", odds: { fairHome: 0.98, fairAway: 0.02, homeOdds: 1.01, awayOdds: 30, details: null } });
+  const untested = game({ id: "3", odds: null, analysis: { modelProbHome: 0.8, basis: "Modelo exploratório Log5" } });
+  assert.deepEqual(topSportPicks([sure, untested, game()]).map(({ event }) => event.id), ["1"]);
+});
+
+test("a hora é a de Portugal e a madrugada diz o dia", () => {
+  assert.equal(startLabel("2026-12-22T20:45Z", "20261222"), "20:45");
+  assert.match(startLabel("2026-12-23T00:30Z", "20261222"), /^quarta?, 00:30$|^qua, 00:30$/);
+});
+
+test("só mostra estatísticas de jogadores que sabe dizer em português", () => {
+  assert.deepEqual(leaderLines(game({ leaders: [{ side: "home", category: "Points", player: "Brunson", value: "28.4" }, { side: "home", category: "WAR", player: "X", value: "2" }] })), ["Brunson, 28.4 pontos"]);
+});

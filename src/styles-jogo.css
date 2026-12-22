@@ -148,6 +148,20 @@ h1, h2, h3, .page-header h1 { letter-spacing: -0.02em; }
 .bet-tier li button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .bet-tiers p { margin: 8px 0 0; font-size: 14px; color: var(--text-muted); max-width: 75ch; }
 
+/* Outras modalidades: os cartões do futebol, sem a caixa do empate */
+.sports { gap: 28px; }
+.sports .filter-controls { margin-top: 12px; }
+.sports section > .secondary-btn { margin-top: 12px; }
+.sports-extra { display: flex; flex-wrap: wrap; gap: 8px; }
+.sports .full-panel { margin-top: 16px; }
+.coupon-boxes.is-two { grid-template-columns: repeat(2, 76px); }
+.table-scroll .sport-periods { border-collapse: collapse; width: auto; min-width: 0; font-size: 14px; }
+.sport-periods th, .sport-periods td { position: static; padding: 6px 10px; background: none; text-align: right; border-bottom: 1px solid var(--line); }
+.sport-periods th:first-child { max-width: 150px; padding-left: 0; white-space: normal; text-align: left; font-weight: 600; }
+.sport-periods thead th { color: var(--text-muted); font-weight: 500; }
+.coupon-detail > details { width: 100%; }
+@media (max-width: 600px) { .coupon-boxes.is-two { grid-template-columns: repeat(2, 60px); } }
+
 /* Jogo a decorrer: sombra vermelha que pulsa à volta do cartão */
 .match-card.is-in, .clean-card.is-live, .mural-tile.is-live, .league-match-row.is-live, .timeline-match-row.is-live {
   --glow: var(--live);
