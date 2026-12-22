@@ -1,3 +1,4 @@
+import { ptTelegram } from "../../src/pt/texto.ts";
 import { matchApiFootballOdds } from "../api-football.ts";
 import { lisbonDateKey, lisbonDateOffsetKey, lisbonHourMinute, lisbonShortDateLabel, safeEqualSecret } from "./telegram/helpers.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evidence.ts";
@@ -103,7 +104,7 @@ export async function sendTelegramMessage(
   try {
     const payload: Record<string, unknown> = {
       chat_id: chatId,
-      text: markdownV2Text,
+      text: ptTelegram(markdownV2Text),
       parse_mode: "MarkdownV2",
       disable_web_page_preview: true,
     };

@@ -1,3 +1,4 @@
+import { pt } from "../pt/texto.ts";
 /** Notificações locais do browser (sem push server). */
 
 export const NOTIFY_PREF_KEY = "marb0ro-bets:notify-enabled:v1";
@@ -167,8 +168,8 @@ export function sendLocalNotification(opts: LocalNotifyOptions): boolean {
   if (!claimNotifyKey(dedupKey, opts.storage)) return false;
 
   try {
-    const n = new Notification(opts.title, {
-      body: opts.body,
+    const n = new Notification(pt(opts.title), {
+      body: pt(opts.body),
       tag: opts.tag || dedupKey.slice(0, 64),
       icon: "/pwa-192x192.png",
       badge: "/pwa-192x192.png",

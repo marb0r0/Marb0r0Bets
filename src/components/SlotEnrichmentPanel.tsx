@@ -192,7 +192,7 @@ export default function SlotEnrichmentPanel({
         : "text-danger";
 
   const fetchedLabel = result
-    ? new Date(result.fetchedAt).toLocaleString("pt-PT", {
+    ? new Date(result.fetchedAt).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon",
         day: "2-digit",
         month: "2-digit",
         hour: "2-digit",

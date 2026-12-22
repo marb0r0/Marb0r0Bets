@@ -503,7 +503,7 @@ export function placeTipStake(
   const id = input.tipId || `bet:${input.matchId}:${input.market}:${Date.now()}`;
   const existing = loadBankrollBets(storage);
   if (existing.some((b) => b.id === id || (b.tipId && b.tipId === input.tipId && b.status === "open"))) {
-    return { ok: false, message: "Já existe stake aberta para esta tip." };
+    return { ok: false, message: "Esta aposta já está registada." };
   }
   const bet: BankrollBet = {
     id,

@@ -416,7 +416,7 @@ export function CalibrationView({
                             <td>
                               <strong>{x.match}</strong>
                               <small>
-                                {x.league} · {new Date(x.kickoff).toLocaleDateString("pt-PT")}
+                                {x.league} · {new Date(x.kickoff).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })}
                               </small>
                             </td>
                             <td className="mono-num">{pct(x.home)}</td>

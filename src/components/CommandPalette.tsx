@@ -131,7 +131,7 @@ export default function CommandPalette({
           ? `${m.detail || "Direto"} · ${m.homeScore ?? 0}–${m.awayScore ?? 0}`
           : m.phase === "post"
             ? `Terminado · ${m.homeScore ?? 0}–${m.awayScore ?? 0}`
-            : new Date(m.kickoff).toLocaleTimeString("pt-PT", {
+            : new Date(m.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
                 hour: "2-digit",
                 minute: "2-digit",
               });

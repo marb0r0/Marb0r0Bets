@@ -2070,6 +2070,8 @@ export default function App() {
             <AppErrorBoundary resetKey={`${page}:${intelligenceTab}`} sectionLabel="Modelos e auditoria">
               <Suspense fallback={<PanelSkeleton label="A carregar auditoria dos agentes…" />}>
                 <IntelligenceHub
+                  slip={slip}
+                  togglePick={togglePick}
                   matches={matches}
                   opportunities={opportunities}
                   statusLabel={feedLabel}

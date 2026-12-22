@@ -243,7 +243,7 @@ export function buildWeeklyReview(entries: TipJournalEntry[], now = Date.now()):
   if (missingPm > 0) notes.push(`${missingPm} tip(s) perdida(s) sem post-mortem — preenche para aprender.`);
   const start = new Date(now - weekMs);
   return {
-    weekLabel: `${start.toLocaleDateString("pt-PT")} – ${new Date(now).toLocaleDateString("pt-PT")}`,
+    weekLabel: `${start.toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })} – ${new Date(now).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })}`,
     total: recent.length,
     byGrade,
     settled: settled.length,

@@ -10,7 +10,7 @@ const TOP_PICKS = 5;
 const GAMES_SHOWN = 10;
 
 const timeOf = (kickoff: string) =>
-  new Date(kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" });
+  new Date(kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
 
 export default function TodayPage({
   matches, loading, highlightedTeams, agentContexts, liveDetails, livePrevTelemetry, degradedLiveCategories,

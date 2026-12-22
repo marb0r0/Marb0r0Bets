@@ -65,7 +65,7 @@ export function selectOverviewSpotlight(params: {
       matchId: m.id,
       matchLabel: bestBetVerdict.report.match,
       league: bestBetVerdict.report.league,
-      kickoffOrClock: new Date(bestBetVerdict.report.kickoff).toLocaleTimeString("pt-PT", {
+      kickoffOrClock: new Date(bestBetVerdict.report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
         hour: "2-digit",
         minute: "2-digit",
       }),
@@ -121,7 +121,7 @@ export function selectOverviewSpotlight(params: {
       matchId: bestPre.match.id,
       matchLabel: bestPre.report.match,
       league: bestPre.report.league,
-      kickoffOrClock: new Date(bestPre.report.kickoff).toLocaleTimeString("pt-PT", {
+      kickoffOrClock: new Date(bestPre.report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
         hour: "2-digit",
         minute: "2-digit",
       }),
@@ -161,7 +161,7 @@ export function selectOverviewSpotlight(params: {
       matchId: bestCons.report.matchId,
       matchLabel: bestCons.report.match,
       league: bestCons.report.league,
-      kickoffOrClock: new Date(bestCons.report.kickoff).toLocaleTimeString("pt-PT", {
+      kickoffOrClock: new Date(bestCons.report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
         hour: "2-digit",
         minute: "2-digit",
       }),

@@ -1,19 +1,24 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { VitePWA } from "vite-plugin-pwa";
 
 export default defineConfig({
+  // O texto do ecrã passa por src/pt antes de ser escrito: ver src/pt/texto.ts.
+  resolve: { alias: { "@pt": fileURLToPath(new URL("./src/pt", import.meta.url)) } },
+  // Em desenvolvimento, para as traduções novas aparecerem sem limpar a cache.
+  optimizeDeps: { exclude: ["@pt/jsx-runtime", "@pt/jsx-dev-runtime"] },
   plugins: [
-    react(),
+    react({ jsxImportSource: "@pt" }),
     VitePWA({
       registerType: "prompt",
       includeAssets: ["icon.svg", "apple-touch-icon.png", "pwa-192x192.png", "pwa-512x512.png"],
       manifest: {
         id: "/",
-        name: "Marb0r0Bets — Sports Intelligence",
+        name: "Marb0r0Bets — Inteligência Desportiva",
         short_name: "Marb0r0Bets",
         description:
-          "Plataforma de inteligência desportiva com modelos Dixon-Coles, conselho de agentes e auditoria de banca.",
+          "Plataforma de inteligência desportiva com modelos Dixon-Coles, conselho de agentes e controlo da banca.",
         theme_color: "#e0d4bf",
         background_color: "#ece4d6",
         display: "standalone",
@@ -21,8 +26,8 @@ export default defineConfig({
         scope: "/",
         shortcuts: [
           {
-            name: "Scanner de Decisão",
-            short_name: "Scanner",
+            name: "Prognósticos",
+            short_name: "Prognósticos",
             url: "/?tab=intelligence",
             icons: [{ src: "/pwa-192x192.png", sizes: "192x192", type: "image/png" }],
           },

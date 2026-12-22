@@ -1,3 +1,4 @@
+import { pt } from "../pt/texto";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -662,7 +663,7 @@ export default function SportsHub({
   const labelDate = (value: string) => {
     const date = new Date(value);
     return Number.isFinite(date.getTime())
-      ? date.toLocaleString("pt-PT", {
+      ? date.toLocaleString("pt-PT", { timeZone: "Europe/Lisbon",
           day: "2-digit",
           month: "short",
           hour: "2-digit",
@@ -702,7 +703,7 @@ export default function SportsHub({
           <span className="status-text">
             {loading ? "A carregar…" : statusText}
             {board
-              ? ` · ${new Date(board.generatedAt).toLocaleTimeString("pt-PT", {
+              ? ` · ${new Date(board.generatedAt).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
                   hour: "2-digit",
                   minute: "2-digit",
                 })}`
@@ -1504,7 +1505,7 @@ function MultiSportCard({
           {event.broadcast ? ` · ${event.broadcast}` : ""}
         </span>
         <span className={`state-text state-${event.phase}`}>
-          {live ? `Em direto (${event.detail})` : finished ? "Terminado" : event.detail || "Agendado"}
+          {live ? `Em direto (${pt(event.detail)})` : finished ? "Terminado" : pt(event.detail) || "Agendado"}
         </span>
       </div>
 

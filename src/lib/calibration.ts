@@ -157,6 +157,13 @@ export function resolveBinaryMarketOutcome(name:string,home:number,away:number):
     case "0–1 golos":return total<=1;
     case "2–3 golos":return total>=2&&total<=3;
     case "4+ golos":return total>=4;
+    case "1–3 golos":return total>=1&&total<=3; case "1–4 golos":return total>=1&&total<=4;
+    case "2–4 golos":return total>=2&&total<=4; case "2–5 golos":return total>=2&&total<=5;
+    case "1X & Over 1,5":return home>=away&&total>=2; case "X2 & Over 1,5":return away>=home&&total>=2;
+    case "1X & Under 3,5":return home>=away&&total<=3; case "X2 & Under 3,5":return away>=home&&total<=3;
+    case "1X & Under 4,5":return home>=away&&total<=4; case "X2 & Under 4,5":return away>=home&&total<=4;
+    case "Casa & Over 1,5":return home>away&&total>=2; case "Fora & Over 1,5":return away>home&&total>=2;
+    case "Casa & Under 4,5":return home>away&&total<=4; case "Fora & Under 4,5":return away>home&&total<=4;
     default:return null;
   }
 }

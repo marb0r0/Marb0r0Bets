@@ -8,7 +8,7 @@ import { PROGNOSTIC_INNOVATIONS } from "../lib/innovations";
 import { type AgentLearningState, type DailyAgentPredictionRecord } from "../lib/agent-learning";
 import EvidenceAndGlossaryPanel from "./EvidenceAndGlossaryPanel";
 import type { ClosingLineLookupItem } from "../lib/evidence-summary";
-import { type ForecastRecord } from "../types";
+import { type ForecastRecord, type SlipPick } from "../types";
 import { AgentDecisionsView } from "./intelligence/AgentDecisionsView";
 import { CalibrationView } from "./intelligence/CalibrationView";
 import { HistoricalDatabaseView } from "./intelligence/HistoricalDatabaseView";
@@ -19,6 +19,8 @@ export type HubTab = "decisions" | "daily" | "evidence" | "calibration" | "histo
 
 export default function IntelligenceHub({
   matches,
+  slip,
+  togglePick,
   opportunities,
   statusLabel,
   records,
@@ -38,6 +40,8 @@ export default function IntelligenceHub({
   onEnrichBatch,
   closingLines = {},
 }: {
+  slip?: SlipPick[];
+  togglePick?: (pick: SlipPick) => void;
   matches: MatchView[];
   opportunities: ValueRow[];
   statusLabel: string;
@@ -160,6 +164,8 @@ export default function IntelligenceHub({
           externalBatchBusy={externalBatchBusy}
           onEnrichSingle={onEnrichSingle}
           onEnrichBatch={onEnrichBatch}
+          slip={slip}
+          togglePick={togglePick}
         />
       )}
       {tab === "daily" && (

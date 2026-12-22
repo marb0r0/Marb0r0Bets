@@ -34,6 +34,7 @@ import { superviseForecast } from "../lib/supervisor";
 import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
 import { MODEL_EVIDENCE } from "../lib/model-evidence";
 import BetclicOddsBox from "./BetclicOddsBox";
+import BetTiersPanel from "./BetTiersPanel";
 import { getExposureStatus } from "../lib/bankroll";
 import { placeTipStakeOnServer } from "../lib/bankroll-remote";
 import { addTipEntry } from "../lib/tip-journal";
@@ -489,7 +490,7 @@ export default function MatchXRayModal({
     : null;
   const inSlip = slipPick ? slip.some((s) => s.id === slipPick.id) : false;
 
-  const kickoffLabel = new Date(m.kickoff).toLocaleString("pt-PT", {
+  const kickoffLabel = new Date(m.kickoff).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon",
     day: "2-digit",
     month: "short",
     hour: "2-digit",
@@ -912,6 +913,9 @@ export default function MatchXRayModal({
 
           {tab === "agents" && m.phase === "in" && liveReport && (
             <div className="stack-lg">
+              {liveForecast && !liveForecast.varFreezeAlert && liveForecast.scoreReconciled !== false && (
+                <BetTiersPanel match={m} live={liveForecast} liveReport={liveReport} slip={slip} togglePick={togglePick} />
+              )}
               {liveCouncil && <AgentCouncilPanel synthesis={liveCouncil} />}
 
               <div className="notice-box tipster-notice">
@@ -973,60 +977,7 @@ export default function MatchXRayModal({
                     Estudo Individual do Jogo — Melhor Prognóstico ({liveReport.liveStudy.paceLabel} ×{liveReport.liveStudy.paceRatio.toFixed(2)})
                   </h4>
                   <p className="muted-inline">{liveReport.liveStudy.tacticalState}</p>
-                  {liveReport.liveStudy.topOpportunities.length > 0 ? (
-                    <div className="signal-list">
-                      {liveReport.liveStudy.topOpportunities.map((opp, idx) => {
-                        const liveSlipId = `${m.id}:live:${opp.id}`;
-                        const liveInSlip = slip.some((s) => s.id === liveSlipId);
-                        return (
-                          <div className="signal-row" key={opp.id}>
-                            <div className="signal-main">
-                              <strong className={idx === 0 ? "text-positive" : undefined}>
-                                {idx === 0 ? "★ Melhor prognóstico: " : ""}{opp.market} — {opp.selection}
-                              </strong>
-                              <span>
-                                {opp.category} · {opp.thesis}
-                              </span>
-                            </div>
-                            <div className="signal-nums">
-                              <b className={idx === 0 ? "text-positive" : undefined}>
-                                {pct(opp.probability)} {opp.fairOdds ? `(@${opp.fairOdds.toFixed(2)})` : ""}
-                              </b>
-                              <span>
-                                {opp.confidenceLabel} ({opp.studyScore}/100) · Δ {opp.liveShiftPp >= 0 ? "+" : ""}{opp.liveShiftPp.toFixed(1)} p.p.
-                                {opp.supportingAgentsCount ? ` · ${opp.supportingAgentsCount} ag.` : ""}
-                                {opp.supportingAgentHitRate !== null && opp.supportingAgentHitRate !== undefined
-                                  ? ` (${Math.round(opp.supportingAgentHitRate * 100)}% acerto)`
-                                  : ""}
-                              </span>
-                              {opp.fairOdds !== null && (
-                                <button
-                                  type="button"
-                                  className={liveInSlip ? "secondary-btn xray-trigger-btn mt-xs" : "primary-btn xray-trigger-btn mt-xs"}
-                                  onClick={() =>
-                                    togglePick({
-                                      id: liveSlipId,
-                                      matchId: m.id,
-                                      match: `${m.home} vs ${m.away}`,
-                                      league: m.league,
-                                      market: opp.market,
-                                      selection: opp.selection,
-                                      odds: opp.fairOdds!,
-                                      oddsSource: "fair",
-                                      probability: opp.probability,
-                                    })
-                                  }
-                                >
-                                  <Ticket size={12} />
-                                  {liveInSlip ? "No Boletim" : `Justa @${opp.fairOdds.toFixed(2)}`}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
+                  {liveReport.liveStudy.topOpportunities.length === 0 && (
                     <p className="text-warning">{liveReport.liveStudy.blockedReason ?? liveReport.liveStudy.studySummary}</p>
                   )}
                 </div>
@@ -1063,6 +1014,7 @@ export default function MatchXRayModal({
 
           {tab === "agents" && m.phase !== "in" && agentReport && (
             <div className="stack-lg">
+              <BetTiersPanel match={m} report={agentReport} slip={slip} togglePick={togglePick} />
               {preCouncil && <AgentCouncilPanel synthesis={preCouncil} />}
 
               <div className="notice-box tipster-notice">
@@ -1146,7 +1098,7 @@ export default function MatchXRayModal({
                 </div>
               )}
 
-              {agentReport.preMatchStudy && agentReport.preMatchStudy.topOpportunities.length > 0 && (
+              {m.phase === "pre" && agentReport.preMatchStudy && (
                 <div className="subpanel-box">
                   <h4>
                     Estudo Multi-Mercado Pré-Jogo · {agentReport.preMatchStudy.tacticalProfile}
@@ -1157,66 +1109,6 @@ export default function MatchXRayModal({
                       {agentReport.preMatchStudy.adjustedXg.home.toFixed(2)} – {agentReport.preMatchStudy.adjustedXg.away.toFixed(2)}
                     </b>
                   </p>
-                  <div className="signal-list">
-                    {agentReport.preMatchStudy.topOpportunities.map((opp, idx) => {
-                      const oppSlipId = `${m.id}:pre:${opp.id}`;
-                      const oppInSlip = slip.some((s) => s.id === oppSlipId);
-                      const effectiveOdd = opp.bookOdds ?? opp.fairOdds;
-                      const oddSource: "book" | "fair" = opp.bookOdds !== null ? "book" : "fair";
-                      return (
-                        <div className="signal-row" key={`xray-pre-${opp.id}`}>
-                          <div className="signal-main">
-                            <strong className={idx === 0 ? "text-positive" : undefined}>
-                              {idx === 0 ? "★ Melhor prognóstico: " : ""}{opp.market} — {opp.selection}
-                            </strong>
-                            <span>
-                              {opp.category} · {opp.thesis}
-                            </span>
-                          </div>
-                          <div className="signal-nums">
-                            <b className={idx === 0 ? "text-positive" : undefined}>
-                              {pct(opp.probability)}
-                              {opp.bookOdds ? ` @${opp.bookOdds.toFixed(2)}` : opp.fairOdds ? ` (justa @${opp.fairOdds.toFixed(2)})` : ""}
-                            </b>
-                            <span>
-                              {opp.confidenceLabel} ({opp.studyScore}/100)
-                              {opp.expectedValue !== null ? ` · EV ${opp.expectedValue >= 0 ? "+" : ""}${(opp.expectedValue * 100).toFixed(1)}%` : ""}
-                              {opp.supportingAgentsCount ? ` · ${opp.supportingAgentsCount} ag.` : ""}
-                              {opp.supportingAgentHitRate !== null && opp.supportingAgentHitRate !== undefined
-                                ? ` (${Math.round(opp.supportingAgentHitRate * 100)}% acerto)`
-                                : ""}
-                            </span>
-                            {effectiveOdd !== null && (
-                              <button
-                                type="button"
-                                className={oppInSlip ? "secondary-btn xray-trigger-btn mt-xs" : "primary-btn xray-trigger-btn mt-xs"}
-                                onClick={() =>
-                                  togglePick({
-                                    id: oppSlipId,
-                                    matchId: m.id,
-                                    match: `${m.home} vs ${m.away}`,
-                                    league: m.league,
-                                    market: opp.market,
-                                    selection: opp.selection,
-                                    odds: effectiveOdd,
-                                    oddsSource: oddSource,
-                                    probability: opp.probability,
-                                  })
-                                }
-                              >
-                                <Ticket size={12} />
-                                {oppInSlip
-                                  ? "No Boletim"
-                                  : oddSource === "book"
-                                    ? `@ ${effectiveOdd.toFixed(2)}`
-                                    : `Justa @${effectiveOdd.toFixed(2)}`}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
                 </div>
               )}
 
@@ -1308,7 +1200,7 @@ export default function MatchXRayModal({
                   </strong>
                   <small>
                     {closingLine?.lockedAt
-                      ? `Fecho capturado ${new Date(closingLine.lockedAt).toLocaleTimeString("pt-PT")}`
+                      ? `Fecho capturado ${new Date(closingLine.lockedAt).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon" })}`
                       : "Captura automática no servidor ao kickoff"}
                   </small>
                 </div>

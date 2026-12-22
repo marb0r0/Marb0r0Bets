@@ -16,7 +16,7 @@ export type MatchBoardViewProps = {
 };
 
 function formatKickoffTime(kickoff: string): string {
-  return new Date(kickoff).toLocaleTimeString("pt-PT", {
+  return new Date(kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
     hour: "2-digit",
     minute: "2-digit",
   });

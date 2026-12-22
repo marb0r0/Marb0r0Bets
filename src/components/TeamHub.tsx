@@ -827,7 +827,7 @@ export default function TeamHub() {
                   <div className="subpanel-head">
                     <div>
                       <h3>Histórico local confirmado</h3>
-                      <p>Último jogo: {new Date(teamStats.lastMatch).toLocaleDateString("pt-PT")}</p>
+                      <p>Último jogo: {new Date(teamStats.lastMatch).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })}</p>
                     </div>
                     <div className="form-chips">
                       {teamStats.recentForm.map((item, i) => (
@@ -898,7 +898,7 @@ export default function TeamHub() {
                           {teamEvolution.slice(-15).reverse().map((row, idx) => (
                             <tr key={`${row.kickoff}-${idx}`}>
                               <td className="mono-num">
-                                {new Date(row.kickoff).toLocaleDateString("pt-PT")}
+                                {new Date(row.kickoff).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })}
                               </td>
                               <td>{row.opponent}</td>
                               <td>{row.venue}</td>

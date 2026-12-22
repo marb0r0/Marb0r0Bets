@@ -810,7 +810,7 @@ export default function DecisionScanner({
                         <strong>{readableSelection(pick.selection)}</strong>
                         <span>
                           {pick.match},{" "}
-                          {new Date(pick.kickoff).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit" })}
+                          {new Date(pick.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" })}
                         </span>
                         <details className="coupon-why">
                           <summary>Porquê</summary>
