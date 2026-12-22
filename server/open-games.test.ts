@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { buildOpenLeague, collectOpen, readCsv } from "../scripts/recolher-abertos.ts";
-import { COMPETITIONS, type Board } from "../src/lib/football.ts";
-import { OPEN_COMPETITIONS, type OpenFile } from "../src/lib/open-leagues.ts";
+import { EMBLEMAS } from "../src/lib/emblemas-lista.ts";
+import { crestPath } from "../src/lib/emblemas.ts";
+import { boardFromEvents, COMPETITIONS, type Board } from "../src/lib/football.ts";
+import { OPEN_COMPETITIONS, type OpenFile, type OpenGame } from "../src/lib/open-leagues.ts";
 import { unpackHistory } from "../src/lib/espn-month.ts";
 import { lastGamesFromHistory } from "../src/lib/open-form.ts";
-import { addOpenGames } from "./open-games.ts";
+import { addCrests, addOpenGames, openEvent } from "./open-games.ts";
 
 const NOW = Date.parse("2026-12-22T12:00:00Z");
 const RESULTS = "gw,date,time,home,away,ft_home,ft_away,home_shots,away_shots,home_target,away_target,home_corners,away_corners,goal_minutes\r\n1,2026-12-14,19:00,Tondela,Leixoes,2,1,,,,,,,\"12,45,90\"\r\n1,2026-12-20,19:00,Leixoes,Vizela,0,0,9,8,3,2,4,5,\r\n";
@@ -75,4 +78,34 @@ test("os campeonatos abertos não repetem os da ESPN", () => {
 test("os últimos jogos saem do histórico recolhido", () => {
   const rows = unpackHistory("por.2", buildOpenLeague("por.2", tables(), NOW).history);
   assert.deepEqual(lastGamesFromHistory(rows, "por.2", "Leixões", "2026-12-23T00:00:00Z").map((g) => [g.opponent, g.atHome, g.result, g.goalsFor]), [["Vizela", true, "D", 0], ["Tondela", false, "L", 1]]);
+});
+
+test("cada equipa recebe o emblema do seu país e nunca o de outro clube parecido", () => {
+  assert.equal(crestPath("por.2", "Académica"), "/emblemas/por/academica.webp");
+  assert.equal(crestPath("por.2", "Benfica B"), crestPath("por.1", "Benfica"));
+  assert.notEqual(crestPath("esp.3a", "UD Logrones"), crestPath("esp.4b", "SD Logrones"));
+  assert.notEqual(crestPath("esp.3a", "UD Ourense"), crestPath("esp.4a", "Ourense CF"));
+  assert.notEqual(crestPath("cyp.1", "Omonia"), crestPath("cyp.1", "Omonia 29th May"));
+  assert.equal(crestPath("por.2", "Clube Inventado"), null);
+  assert.equal(crestPath("uefa.champions", "Benfica"), null);
+  assert.equal(crestPath("constructor", "Benfica"), null);
+});
+
+test("todos os emblemas da lista existem e são imagens", () => {
+  for (const [country, list] of Object.entries(EMBLEMAS)) for (const entry of list.split(" ")) {
+    const head = readFileSync(new URL(`../public/emblemas/${country}/${entry.split("=").at(-1)}.webp`, import.meta.url)).subarray(0, 12).toString("latin1");
+    assert.ok(head.startsWith("RIFF") && head.endsWith("WEBP"), `${country}/${entry}`);
+  }
+});
+
+test("o emblema da ESPN fica quando existe e o número da equipa não se perde", () => {
+  const game: OpenGame = { id: "om-1", liga: "por.2", inicio: "2026-12-23T18:00:00Z", casa: "Tondela", fora: "Clube Inventado", formaCasa: "", formaFora: "" };
+  const { league, event } = openEvent(game, NOW);
+  const board = boardFromEvents([{ league, event }], "");
+  const [open] = addCrests(board).matches;
+  assert.deepEqual(open.homeTeam, { id: "", logo: "/emblemas/por/tondela.webp" });
+  assert.equal(open.awayTeam, null);
+  const espn = { id: "9", logo: "https://a.espncdn.com/x.png" };
+  const [kept] = addCrests({ ...board, matches: [{ ...board.matches[0], homeTeam: espn, awayTeam: { id: "7", logo: null }, away: "Penafiel" }] }).matches;
+  assert.deepEqual([kept.homeTeam, kept.awayTeam], [espn, { id: "7", logo: "/emblemas/por/penafiel.webp" }]);
 });
