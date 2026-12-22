@@ -10,6 +10,7 @@ on:
     paths:
       - ".github/workflows/recolher-dados.yml"
       - "scripts/recolher.ts"
+      - "scripts/recolher-modalidades.ts"
 
 permissions:
   contents: write

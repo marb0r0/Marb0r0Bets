@@ -124,7 +124,7 @@ A app lê tudo por `/api/dados/*`. A memória do bot tem um recurso próprio (`s
 | NBA 2009–2015 | 8956 | 0,593 | 0,616 | −0,024 (−0,029 a −0,019) |
 | NFL desde 2020 | 994 | | | −0,014 (−0,028 a 0,000) |
 
-Contra o mercado da NFL o Elo perde (0,634 contra 0,608 em 1917 jogos): serve para prever, não para encontrar valor. NHL, MLB, WNBA e ténis não tinham histórico para medir aqui. A recolha mede cada liga com os jogos dela: escolhe parâmetros nos 60% mais antigos, testa nos 40% mais recentes e só ativa o Elo se o intervalo de 95% for todo melhor.
+Contra o mercado da NFL o Elo perde (0,634 contra 0,608 em 1917 jogos): serve para prever, não para encontrar valor. O teste de cada liga com jogos recentes está em `elo.json`, no ramo `dados`, e muda com cada recolha. A recolha mede cada liga com os jogos dela: escolhe parâmetros nos 60% mais antigos, testa nos 40% mais recentes e só ativa o Elo se o intervalo de 95% for todo melhor.
 
 ## Quando a ESPN falha
 
