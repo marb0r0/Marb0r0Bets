@@ -1,3 +1,4 @@
+import { LastGames, PressureView, TeamCrest, useMatchPressure } from "./MatchInsights";
 import { timelineLinePt } from "../lib/timeline-text";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -729,21 +730,31 @@ export function MatchCard({
   onInspectMatch?: (matchId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const [detailTab, setDetailTab] = useState<"live-agents" | "markets" | "stats" | "timeline" | "lineups">(
-    m.phase === "in" ? "lineups" : "markets"
+  const [detailTab, setDetailTab] = useState<"form" | "pressure" | "live-agents" | "markets" | "stats" | "timeline" | "lineups">(
+    m.phase === "pre" ? "form" : "pressure"
   );
+  const lastPhaseRef = useRef(m.phase);
+  useEffect(() => {
+    // O jogo começou com o cartão montado: o separador inicial passa a ser o do jogo.
+    if (lastPhaseRef.current === "pre" && m.phase === "in") setDetailTab("pressure");
+    lastPhaseRef.current = m.phase;
+  }, [m.phase]);
   const [detail, setDetail] = useState<MatchDetail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [propEvidence, setPropEvidence] = useState<MatchScorerAndTeamEvidence | null>(null);
   const [loadingPropsEvidence, setLoadingPropsEvidence] = useState(false);
 
+  const pressureState = useMatchPressure(m, expanded);
   const activeDetail = useMemo(() => {
-    if (!detail) return externalDetail;
-    if (!externalDetail) return detail;
-    return Date.parse(externalDetail.updatedAt) >= Date.parse(detail.updatedAt)
+    const latest = !detail
       ? externalDetail
-      : detail;
-  }, [detail, externalDetail]);
+      : !externalDetail
+        ? detail
+        : Date.parse(externalDetail.updatedAt) >= Date.parse(detail.updatedAt)
+          ? externalDetail
+          : detail;
+    return latest && pressureState.data ? { ...latest, pressure: pressureState.data } : latest;
+  }, [detail, externalDetail, pressureState.data]);
 
   const topMarket = findBestEligiblePick(m);
   const liveReport = useMemo(
@@ -908,6 +919,14 @@ export function MatchCard({
             ? "Sem odds e com poucos jogos no histórico: estimativa fraca."
             : null;
 
+  const voteRow = (v: LiveMatchAgentReport["votes"][number]) => (
+    <div className="agent-vote-row" key={v.id}>
+      <span className="agent-vote-name">{v.agent}</span>
+      <span className={`agent-vote-tag vote-${v.vote}`}>{v.status === "waiting" ? "Espera" : v.vote}</span>
+      <span className="agent-vote-reason">{v.reason}</span>
+    </div>
+  );
+
   return (
     <article className={`match-card coupon is-${m.phase}`}>
       <div className="coupon-row">
@@ -923,11 +942,12 @@ export function MatchCard({
           </span>
           {(
             [
-              { name: m.home, score: m.homeScore },
-              { name: m.away, score: m.awayScore },
+              { name: m.home, score: m.homeScore, team: m.homeTeam },
+              { name: m.away, score: m.awayScore, team: m.awayTeam },
             ] as const
           ).map((team, index) => (
             <span className="coupon-team" key={index}>
+              <TeamCrest name={team.name} team={team.team} />
               <span className={highlightedTeam === team.name ? "goal-highlight" : undefined}>{team.name}</span>
               {m.phase !== "pre" && <b className="coupon-score">{team.score ?? 0}</b>}
             </span>
@@ -993,9 +1013,15 @@ export function MatchCard({
       {expanded && (
         <div className="coupon-detail">
           <dl className="coupon-facts">
+            {m.phase === "in" && liveForecast && (
+              <div>
+                <dt>Golos que ainda se esperam</dt>
+                <dd>{liveForecast.remainingXg.home.toFixed(1)} – {liveForecast.remainingXg.away.toFixed(1)}</dd>
+              </div>
+            )}
             {m.phase !== "post" && (
               <div>
-                <dt>Golos esperados</dt>
+                <dt>{m.phase === "in" ? "Esperados antes do jogo" : "Golos esperados"}</dt>
                 <dd>{m.homeXg.toFixed(1)} – {m.awayXg.toFixed(1)}</dd>
               </div>
             )}
@@ -1132,61 +1158,34 @@ export function MatchCard({
         </div>
       )}
 
-      {expanded && m.phase === "pre" && <BetclicOddsBox match={m} slip={slip} togglePick={togglePick} />}
-
       {/* Expandable Match Drawer */}
       {expanded && (
         <div className="match-drawer">
-          <div className="drawer-tabs" role="tablist">
-            {(m.phase === "in" || hasLineups) && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={detailTab === "lineups"}
-                className={detailTab === "lineups" ? "drawer-tab active" : "drawer-tab"}
-                onClick={() => setDetailTab("lineups")}
-              >
-                11 Iniciais {hasLineups ? `(${(activeDetail?.lineups.home?.starters.length ?? 0) + (activeDetail?.lineups.away?.starters.length ?? 0)})` : ""}
-              </button>
+          <div className="drawer-tabs" role="tablist" aria-label="Detalhes do jogo">
+            {(
+              [
+                m.phase !== "pre" && { id: "pressure", label: "Pressão" },
+                m.phase !== "pre" && { id: "timeline", label: "Acontecimentos" },
+                { id: "form", label: "Últimos jogos" },
+                { id: "stats", label: "Estatísticas" },
+                (m.phase !== "pre" || hasLineups) && { id: "lineups", label: "Onzes" },
+                { id: "markets", label: "Mercados" },
+                m.phase === "in" && liveReport && { id: "live-agents", label: "Agentes" },
+              ] as Array<false | null | { id: typeof detailTab; label: string }>
+            ).map((tab) =>
+              tab ? (
+                <button
+                  type="button"
+                  role="tab"
+                  key={tab.id}
+                  aria-selected={detailTab === tab.id}
+                  className={detailTab === tab.id ? "drawer-tab active" : "drawer-tab"}
+                  onClick={() => setDetailTab(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              ) : null
             )}
-            {m.phase === "in" && liveReport && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={detailTab === "live-agents"}
-                className={detailTab === "live-agents" ? "drawer-tab active" : "drawer-tab"}
-                onClick={() => setDetailTab("live-agents")}
-              >
-                Agentes ao vivo
-              </button>
-            )}
-            <button
-              type="button"
-              role="tab"
-              aria-selected={detailTab === "timeline"}
-              className={detailTab === "timeline" ? "drawer-tab active" : "drawer-tab"}
-              onClick={() => setDetailTab("timeline")}
-            >
-              Acontecimentos {activeDetail ? `(${activeDetail.timeline.length})` : ""}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={detailTab === "stats"}
-              className={detailTab === "stats" ? "drawer-tab active" : "drawer-tab"}
-              onClick={() => setDetailTab("stats")}
-            >
-              Estatísticas {activeDetail ? `(${activeDetail.statistics.length})` : ""}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={detailTab === "markets"}
-              className={detailTab === "markets" ? "drawer-tab active" : "drawer-tab"}
-              onClick={() => setDetailTab("markets")}
-            >
-              Mercados
-            </button>
           </div>
 
           {detailTab === "live-agents" && liveReport && (
@@ -1194,14 +1193,13 @@ export function MatchCard({
               <div className="notice-box mb-sm">
                 <ShieldCheck size={15} />
                 <span>
-                  <strong>Supervisor Live ({liveReport.supervisor.decision}):</strong>{" "}
-                  {liveReport.supervisor.headline} — {liveReport.supervisor.reason}
+                  <strong>{liveReport.supervisor.headline}.</strong> {liveReport.supervisor.reason}
                 </span>
               </div>
               {liveReport.liveStudy && (
                 <div className="subpanel-box">
                   <h4>
-                    Estudo Multi-Mercado ao Vivo · Ritmo {liveReport.liveStudy.paceLabel} (×{liveReport.liveStudy.paceRatio.toFixed(2)})
+                    Ritmo do jogo: {liveReport.liveStudy.paceLabel.toLowerCase()}
                   </h4>
                   <p className="muted-inline">{liveReport.liveStudy.tacticalState}</p>
                   {liveReport.liveStudy.topOpportunities.length > 0 ? (
@@ -1269,25 +1267,23 @@ export function MatchCard({
                   />
                 </div>
               )}
-              <div className="reliability-pillars mono-num mb-sm">
-                <span>Total {liveReport.reliabilityScore}/100 ({liveReport.reliabilityBreakdown.grade})</span>
-                <span>Telemetria {liveReport.reliabilityBreakdown.telemetryScore}/30</span>
-                <span>Prior {liveReport.reliabilityBreakdown.priorScore}/20</span>
-                <span>Maturação {liveReport.reliabilityBreakdown.maturityScore}/20</span>
-                <span>Sync {liveReport.reliabilityBreakdown.syncScore}/15</span>
-                <span>Integridade {liveReport.reliabilityBreakdown.integrityScore}/15</span>
-              </div>
               <div className="agent-vote-list">
-                {liveReport.votes.map((v) => (
-                  <div className="agent-vote-row" key={v.id}>
-                    <span className="agent-vote-name">{v.agent}</span>
-                    <span className={`agent-vote-tag vote-${v.vote}`}>
-                      {v.status === "waiting" ? "Espera" : v.vote}
-                    </span>
-                    <span className="agent-vote-reason">{v.reason}</span>
-                  </div>
-                ))}
+                {liveReport.votes.filter((v) => v.status === "executed" && v.vote !== "neutro").map(voteRow)}
               </div>
+              <details className="coupon-why">
+                <summary>Agentes sem opinião neste jogo e fiabilidade dos dados</summary>
+                <div className="reliability-pillars mono-num mb-sm">
+                  <span>Total {liveReport.reliabilityScore}/100</span>
+                  <span>Dados ao vivo {liveReport.reliabilityBreakdown.telemetryScore}/30</span>
+                  <span>Histórico {liveReport.reliabilityBreakdown.priorScore}/20</span>
+                  <span>Tempo de jogo {liveReport.reliabilityBreakdown.maturityScore}/20</span>
+                  <span>Onzes e acontecimentos {liveReport.reliabilityBreakdown.syncScore}/15</span>
+                  <span>Marcador confirmado {liveReport.reliabilityBreakdown.integrityScore}/15</span>
+                </div>
+                <div className="agent-vote-list">
+                  {liveReport.votes.filter((v) => v.status !== "executed" || v.vote === "neutro").map(voteRow)}
+                </div>
+              </details>
             </div>
           )}
 
@@ -1308,8 +1304,21 @@ export function MatchCard({
             </div>
           )}
 
+          {detailTab === "form" && (
+            <div className="drawer-body">
+              <LastGames match={m} games={activeDetail?.lastGames} loading={loadingDetail} />
+            </div>
+          )}
+
+          {detailTab === "pressure" && (
+            <div className="drawer-body">
+              <PressureView match={m} state={pressureState} />
+            </div>
+          )}
+
           {detailTab === "markets" && (
             <div className="drawer-body">
+              {m.phase === "pre" && <BetclicOddsBox match={m} slip={slip} togglePick={togglePick} />}
               {m.phase === "pre" && agentReport?.preMatchStudy && agentReport.preMatchStudy.topOpportunities.length > 0 && (
                 <div className="subpanel-box">
                   <h4>

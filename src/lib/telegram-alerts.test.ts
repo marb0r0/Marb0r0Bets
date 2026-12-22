@@ -606,8 +606,8 @@ test("continuous learning computes Brier score, calibration bias, league throttl
     trustGrade: "B",
   });
   assert.ok(liveCard.includes("44%"));
-  assert.ok(liveCard.includes("1\\.42"));
-  assert.ok(liveCard.includes("0\\.85"));
+  assert.ok(liveCard.includes("Golos que ainda se esperam"));
+  assert.ok(liveCard.includes("0\\.6"));
   assert.ok(liveCard.includes("VAR"));
   assert.ok(liveCard.includes("Arsenal dominou"));
 });

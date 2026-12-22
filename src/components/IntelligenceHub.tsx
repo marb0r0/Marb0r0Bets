@@ -702,7 +702,7 @@ function AgentDecisionsView({
                   {(brief.forecast.liveFactors?.length || hStarters > 0 || aStarters > 0 || sup.cautions.length > 0) && (
                     <div className="card-meta-line">
                       {brief.forecast.liveFactors && brief.forecast.liveFactors.length > 0 && (
-                        <span>Ajustes live: {brief.forecast.liveFactors.join(" · ")}</span>
+                        <span>Notas do jogo: {brief.forecast.liveFactors.join(" · ")}</span>
                       )}
                       {(hStarters > 0 || aStarters > 0) && (
                         <span>
