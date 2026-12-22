@@ -1,3 +1,4 @@
+import { BrandName, BrandSymbol } from "./Brand";
 import { useState, type FormEvent } from "react";
 import { Activity, LockKeyhole } from "lucide-react";
 
@@ -54,7 +55,7 @@ export default function AccessGate({ status, onAuthenticated }: Props) {
   return (
     <main className="access-gate">
       <section className="access-card">
-        <div className="access-brand"><Activity size={22} /><span>MARB0R0<strong>BETS</strong></span></div>
+        <div className="access-brand"><BrandSymbol size={44} /><BrandName /></div>
         {status === "checking" ? (
           <p className="access-muted">A verificar sessão segura…</p>
         ) : status === "unconfigured" ? (

@@ -44,7 +44,8 @@ import {
   resolveMarketOutcomes,
 } from "./lib/calibration";
 import { setRetiredAgents } from "./lib/agent-evidence";
-import { fetchEvidenceSummary, fetchLeagueHistory } from "./lib/dados-client";
+import { setLearned } from "./lib/learned";
+import { fetchEvidenceSummary, fetchLearning, fetchLeagueHistory } from "./lib/dados-client";
 import { PRIORITY_LEAGUE_IDS } from "./lib/priority-leagues";
 import { COLLECTED_SOURCE, loadHistoricalResults, mergeHistoricalResults, saveHistoricalResults } from "./lib/historical-ledger";
 import { bootstrapActiveLeaguesHistory, syncEspnHistoricalMatchStatistics } from "./lib/historical-sync";
@@ -71,7 +72,7 @@ import {
 } from "./lib/live-ledger";
 import { autoSettleTipsFromMatchesOnServer, resolveFinishedMatchesWithHistory } from "./lib/auto-settle";
 import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects";
-import appLogo from "./assets/images/marborobets_logo_opt.webp";
+import { BrandName, BrandSymbol } from "./components/Brand";
 import AccessGate from "./components/AccessGate";
 import AppErrorBoundary, { PanelSkeleton } from "./components/AppErrorBoundary";
 import type { HubTab } from "./components/IntelligenceHub";
@@ -264,7 +265,6 @@ export default function App() {
   const autoEnrichedKeysRef = useRef<Set<string>>(new Set());
   const imminentLineupRefreshRef = useRef<Record<string, number>>({});
   const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
-  const [logoError, setLogoError] = useState(false);
   const [goalAlerts, setGoalAlerts] = useState<
     Array<{ id: string; match: string; team: string; score: string }>
   >([]);
@@ -299,8 +299,13 @@ export default function App() {
 
   useEffect(() => {
     // Os agentes que a medição mandou retirar deixam de votar.
-    void fetchEvidenceSummary().then((summary) => {
-      if (summary) setRetiredAgents(summary.agentes.filter((a) => a.veredito === "retirado").map((a) => a.id));
+    void Promise.all([fetchEvidenceSummary(), fetchLearning()]).then(([summary, learning]) => {
+      const retired = summary?.agentes.filter((a) => a.veredito === "retirado").map((a) => a.id) ?? [];
+      if (!retired.length && !learning?.jogos) return;
+      setRetiredAgents(retired);
+      setLearned(learning);
+      // Jogos já analisados voltam a ser avaliados com o que se aprendeu.
+      setBoard((current) => current && { ...current, matches: current.matches.map((m) => ({ ...m })) });
     });
   }, []);
 
@@ -1558,23 +1563,9 @@ export default function App() {
       <OfflineIndicator />
       <aside className={mobileNavOpen ? "sidebar open" : "sidebar"}>
         <div className="brand-header">
-          <div className="brand-mark">
-            {logoError ? (
-              <Activity size={20} />
-            ) : (
-              <img
-                src={appLogo}
-                alt="Logótipo Marb0r0Bets"
-                className="brand-logo-img"
-                referrerPolicy="no-referrer"
-                onError={() => setLogoError(true)}
-              />
-            )}
-          </div>
+          <BrandSymbol />
           <div className="brand-text">
-            <strong>
-              MARB0R0<span>BETS</span>
-            </strong>
+            <BrandName />
           </div>
           <button
             type="button"
@@ -1660,7 +1651,7 @@ export default function App() {
               <Menu size={20} />
             </button>
             <div className="breadcrumb">
-              <strong>Marb0r0Bets</strong>
+              <BrandName />
             </div>
           </div>
 

@@ -1,4 +1,5 @@
 import { isRetiredAgent } from "./agent-evidence.ts";
+import { learnedVersion, withLearnedWeights } from "./learned.ts";
 import { describePressure } from "./match-pressure.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_AGENT_NOTE } from "./model-evidence.ts";
 import { calibrateMarketProbability } from "./market-calibration.ts";
@@ -2564,7 +2565,7 @@ export function runMatchAgents(
       resolvedFamilyWeights = undefined;
     }
   }
-  const resolvedAgentWeights = resolvedLearning?.agentWeightsPre;
+  const resolvedAgentWeights = withLearnedWeights(resolvedLearning?.agentWeightsPre);
   const decorrelatedConsensus = decorrelateAgentVotes(
     allVotes,
     resolvedFamilyWeights,
@@ -3325,7 +3326,7 @@ export function runMatchAgents(
         .map((v) => ({
           vote: v,
           stat: resolvedLearning?.agentStats?.[`pre:${v.id}`],
-          weight: resolvedLearning?.agentWeightsPre?.[v.id] ?? 1,
+          weight: resolvedAgentWeights[v.id] ?? 1,
           famWeight: resolvedLearning?.familyWeightsPre?.[(v.family || "geral").toLowerCase()] ?? 1,
         }));
       const empirical = statEntries.filter((e) => e.stat && e.stat.resolved >= 3);
@@ -4215,9 +4216,9 @@ export function runAgentsForBoard(
   const calSig = calibration
     ? `${calibration.observations}|${calibration.brier ?? ""}|${calibration.logLoss ?? ""}|${calibration.degradedMarkets?.join(",") ?? ""}`
     : "";
-  const learnSig = learningState
+  const learnSig = `${learnedVersion()}|${learningState
     ? `${learningState.updatedAt}|${learningState.settledCount}|${learningState.temperature}`
-    : "";
+    : ""}`;
   const histSig = fingerprintHistoricalResults(hist);
   const famSig = familyWeights
     ? Object.entries(familyWeights).map(([k, v]) => `${k}:${v}`).join(",")

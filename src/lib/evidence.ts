@@ -21,6 +21,10 @@ export type ForecastSnapshot = {
   x: [home: number, away: number];
   /** Mercados de golos: probabilidade prevista. */
   mk: Record<string, number>;
+  /** Melhores apostas do estudo: mercado e probabilidade antes de qualquer correção aprendida. */
+  ap?: Record<string, number>;
+  /** Havia odds de mais/menos golos. */
+  tg?: 1;
   /** Um carácter por agente, pela ordem de `EvidenceFile.agentes`: 1, X, 2 ou ponto (sem voto). */
   votos: string;
 };
@@ -30,6 +34,8 @@ export type EvidenceResult = {
   /** Minuto e equipa (0 casa, 1 fora) de cada golo e de cada vermelho. */
   golos: Array<[minute: number, side: 0 | 1]>;
   vermelhos: Array<[minute: number, side: 0 | 1]>;
+  /** Números finais para fechar cantos, remates e cartões. */
+  est?: { cantos?: [number, number]; enquadrados?: [number, number]; amarelos?: [number, number] };
 };
 export type EvidenceRecord = {
   liga: string; casa: string; fora: string; inicio: string;
@@ -86,6 +92,8 @@ export function buildSnapshot(input: {
   odds: MarketOdds; homeXg: number; awayXg: number;
   markets: Array<{ name: string; probability: number }>;
   votes: Array<{ id: string; vote: string; status?: string }>;
+  bets?: Array<{ market: string; probability: number; calibrated?: boolean }>;
+  goalsOdds?: boolean;
 }, agents: string[]): ForecastSnapshot {
   const codes = new Map<string, string>();
   for (const vote of input.votes) {
@@ -99,6 +107,8 @@ export function buildSnapshot(input: {
     odds: input.odds ? triple(input.odds) : null,
     x: [round(input.homeXg, 3), round(input.awayXg, 3)],
     mk: Object.fromEntries(input.markets.filter((m) => MARKETS.includes(m.name)).map((m) => [m.name, round(m.probability)])),
+    ...(input.bets?.length ? { ap: Object.fromEntries(input.bets.filter((b) => b.calibrated).map((b) => [b.market, round(b.probability)])) } : {}),
+    ...(input.goalsOdds ? { tg: 1 as const } : {}),
     votos: agents.map((id) => codes.get(id) ?? ".").join(""),
   };
 }

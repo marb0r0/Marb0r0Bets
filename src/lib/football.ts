@@ -1654,8 +1654,28 @@ function parseRosterBlock(block:Record<string,unknown>):TeamLineup|null{
   const substitutes=players.filter(p=>!p.starter);
   return {team:team||"Equipa",formation,starters,substitutes};
 }
+/** Estatísticas de época e percentagens da ESPN. As de época aparecem antes do jogo. */
+const SEASON_STATS_PT:Record<string,string>={
+  goaldifference:"Diferença de golos",totalgoals:"Golos marcados",goals:"Golos marcados",goalassists:"Assistências",assists:"Assistências",
+  goalsconceded:"Golos sofridos",goalsagainst:"Golos sofridos",goalsfor:"Golos marcados",appearances:"Jogos",gamesplayed:"Jogos",
+  wins:"Vitórias",losses:"Derrotas",draws:"Empates",ties:"Empates",points:"Pontos",cleansheets:"Jogos sem sofrer golos",cleansheet:"Jogos sem sofrer golos",
+  streak:"Série atual",rank:"Posição",
+};
+const STAT_NAMES_PT:Record<string,string>={
+  ...SEASON_STATS_PT,owngoals:"Autogolos",
+  shotpct:"Eficácia de remate",ongoalpct:"Remates à baliza (%)",shotaccuracy:"Eficácia de remate",
+  penaltykickgoals:"Penáltis marcados",penaltygoals:"Penáltis marcados",penaltykickshots:"Penáltis batidos",penaltykicks:"Penáltis batidos",penaltykicksaves:"Penáltis defendidos",
+  passpct:"Eficácia de passe",passcompletionpct:"Eficácia de passe",crosspct:"Eficácia de cruzamento",longballpct:"Eficácia de bola longa",
+  totalcrosses:"Cruzamentos",totallongballs:"Bolas longas",shotsfaced:"Remates sofridos",
+};
+/** Nomes que a ESPN invente e que ainda não têm tradução ficam de fora, em vez de aparecerem em inglês. */
+const looksUntranslated=(raw:string,translated:string):boolean=>translated===raw&&/^[\x00-\x7f]+$/.test(raw)&&!/^(Faltas|Cantos|Defesas|Remates|Cruzamentos|Golos|Posse|Passes|Desarmes)/.test(raw);
+/** A ESPN dá algumas percentagens como fração: 0.8 é 80%. */
+const statValue=(name:string,value:string):string=>/pct$/i.test(name)&&!/possession/i.test(name)&&/^(0(\.\d+)?|1(\.0+)?)$/.test(value)?`${Math.round(Number(value)*100)}%`:value;
 export function translateFootballStatName(raw:string):string{
   const key=raw.trim().toLowerCase().replace(/[^a-z0-9]/g,"");
+  const known=STAT_NAMES_PT[key];
+  if(known)return known;
   if(key.includes("expectedgoals")||key==="xg")return "Golos esperados (xG)";
   if(key.includes("possession"))return "Posse de bola";
   if(key==="shotsontarget"||key==="shotsongoal")return "Remates enquadrados";
@@ -1690,6 +1710,7 @@ export function translateFootballStatName(raw:string):string{
 }
 export function statisticCategory(name:string):string{
   const key=name.toLowerCase().replace(/[^a-z0-9]/g,"");
+  if(SEASON_STATS_PT[key])return "Época até agora";
   if(/expectedgoals|golos esperados|(^|\b)xg(\b|$)/i.test(name)||key.includes("expectedgoals"))return "Golos esperados (xG)";
   if(key.includes("possession")||key.includes("posse"))return "Posse de bola";
   if(key.includes("shot")||key.includes("attempt")||key.includes("remate"))return "Remates";
@@ -1697,6 +1718,7 @@ export function statisticCategory(name:string):string{
   if(key.includes("yellowcard")||key.includes("redcard")||key.includes("foul")||key.includes("discipline")||key.includes("cartao")||key.includes("falta"))return "Disciplina";
   if(key.includes("save")||key.includes("tackle")||key.includes("clearance")||key.includes("block")||key.includes("defesa")||key.includes("desarme")||key.includes("alivio"))return "Defesa";
   if(key.includes("offside")||key.includes("foradejogo"))return "Fora de jogo";
+  if(key.includes("pass")||key.includes("longball")||key.includes("cross"))return "Passe";
   return "Outras estatísticas";
 }
 /** Plays with position for one match, reduced to pressure by zone. `null` when ESPN does not publish them. */
@@ -1742,7 +1764,7 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
         const stats=(team:Record<string,unknown>)=>{const result=new Map<string,Record<string,unknown>>();for(const raw of array(team.statistics)){const item=record(raw);if(item)result.set(String(item.name??item.abbreviation??""),item);}return result;};
         const hs=stats(home),as=stats(away);
         const seenStatKeys=new Set<string>();
-        for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null){const rawLabel=String(value.displayName??name);const translated=translateFootballStatName(rawLabel);const category=statisticCategory(String(value.name??rawLabel));const dedupeKey=`${category}::${translated.toLowerCase()}`;if(seenStatKeys.has(dedupeKey))continue;seenStatKeys.add(dedupeKey);statistics.push({name:translated,home:h,away:a,category});}}
+        for(const [name,value] of hs){const other=as.get(name),h=display(value),a=display(other);if(name&&h!==null&&a!==null){const rawLabel=String(value.displayName??name);const translated=translateFootballStatName(rawLabel);if(looksUntranslated(rawLabel,translated))continue;const category=statisticCategory(String(value.name??rawLabel));const dedupeKey=`${category}::${translated.toLowerCase()}`;if(seenStatKeys.has(dedupeKey))continue;seenStatKeys.add(dedupeKey);statistics.push({name:translated,home:statValue(name,h),away:statValue(name,a),category});}}
       }
 
       const rosters=array(payload?.rosters).map(record).filter((x):x is Record<string,unknown>=>Boolean(x));

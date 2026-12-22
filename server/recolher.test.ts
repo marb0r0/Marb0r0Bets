@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { collect } from "../scripts/recolher.ts";
 import type { EvidenceFile } from "../src/lib/evidence.ts";
+import type { Learning } from "../src/lib/learning.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
 import { resetServerEspnProxyForTests } from "./espn-proxy.ts";
 
@@ -72,6 +73,11 @@ test("a recolha grava antes do jogo, fecha depois e nunca reescreve o passado", 
     assert.ok(after.resultado?.fecho && after.resultado.fecho[0] < 2);
     assert.equal(second.summary.terminados, 1);
     assert.ok(second.summary.agentes.every((a) => a.veredito === "ensaio"));
+    assert.deepEqual(after.resultado?.est, { cantos: [4, 4], enquadrados: [5, 5] });
+    const lessons = JSON.parse(fs.readFileSync(path.join(dir, "aprendizagem.json"), "utf8")) as Learning;
+    assert.equal(lessons.jogos, 1);
+    assert.ok(Object.values(lessons.mercados).some((m) => m.casos === 1) && Object.values(lessons.mercados).every((m) => !m.ativa));
+    assert.ok(Object.values(lessons.agentes).every((a) => a.votos === 1 && Math.abs(a.peso - 1) < 0.05));
     const profiles = JSON.parse(fs.readFileSync(path.join(dir, "equipas.json"), "utf8")) as Record<string, TeamProfile>;
     assert.ok(profiles["1"].xgf !== null && profiles["1"].dom! > 0.5);
     assert.equal(profiles["1"].titulares.filter((p) => p[3] === profiles["1"].onzes).length, 11);
