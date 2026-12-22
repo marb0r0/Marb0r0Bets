@@ -542,7 +542,7 @@ async function fetchProvider(
       if (response.status === 503) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
         if (body?.error === "missing_free_key") {
-          missingKeyNegativeCache.set(cacheKey, Date.now() + 5 * 60_000);
+          missingKeyNegativeCache.set(cacheKey, Date.now() + 6 * 3_600_000);
         }
       }
       return { events: [], ok: false, name };
@@ -648,14 +648,17 @@ export async function loadMultiSportBoard(
   return task;
 }
 
+export const COMPETITION_NAMES: ReadonlySet<string> = new Set([...CORE_COMPETITIONS, ...EXPANDED_COMPETITIONS].map((config) => config.name));
+
 export async function loadMultiSportEventsForDateStr(
   dateYyyyMmDd: string,
-  includeExpandedSports = true
+  includeExpandedSports = true,
+  onlyCompetitions?: ReadonlySet<string>
 ): Promise<MultiSportEvent[]> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateYyyyMmDd)) return [];
-  const espnList = includeExpandedSports
+  const espnList = (includeExpandedSports
     ? [...CORE_COMPETITIONS, ...EXPANDED_COMPETITIONS]
-    : CORE_COMPETITIONS;
+    : CORE_COMPETITIONS).filter((config) => !onlyCompetitions || onlyCompetitions.has(config.name));
   const results = await Promise.all(
     espnList.map((config) => fetchCompetition(config, dateYyyyMmDd))
   );

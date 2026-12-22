@@ -159,6 +159,9 @@ export function saveMultiSportForecastLedger(
   }
 }
 
+/** Dia em que a ESPN arruma o jogo: o da costa leste americana, por isso os da madrugada pertencem à véspera. */
+export const espnDateOf = (kickoff: string): string => new Date(Date.parse(kickoff) - 5 * 3_600_000).toISOString().slice(0, 10);
+
 export function findPendingMultiSportDates(
   records: MultiSportForecastLedgerRecord[],
   excludeDateKey?: string,
@@ -171,7 +174,7 @@ export function findPendingMultiSportDates(
     if (r.status !== "pending") continue;
     const kickMs = Date.parse(r.kickoff);
     if (!Number.isFinite(kickMs) || kickMs > cutoffMs) continue;
-    const d = r.kickoff.slice(0, 10);
+    const d = espnDateOf(r.kickoff);
     if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d !== excludeDateKey) {
       dates.add(d);
     }

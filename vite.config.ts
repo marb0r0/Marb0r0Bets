@@ -15,6 +15,7 @@ export default defineConfig({
       includeAssets: ["icon.svg", "apple-touch-icon.png", "pwa-192x192.png", "pwa-512x512.png"],
       manifest: {
         id: "/",
+        lang: "pt-PT",
         name: "Marb0r0Bets — Inteligência Desportiva",
         short_name: "Marb0r0Bets",
         description:

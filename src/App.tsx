@@ -1109,6 +1109,21 @@ export default function App() {
     }
   }, [matches, authState]);
 
+  // As apostas de outras modalidades não estão na lista de futebol: procuram-se à parte.
+  useEffect(() => {
+    if (authState !== "authenticated") return;
+    const run = async () => {
+      if (!loadTipJournal(window.localStorage).some((t) => !t.outcome || t.outcome === "pending")) return;
+      const [{ settlePendingSportTips }, { COMPETITION_NAMES, loadMultiSportEventsForDateStr }] = await Promise.all([import("./lib/sport-settle"), import("./lib/multi-sport")]);
+      const settled = await settlePendingSportTips(window.localStorage, COMPETITION_NAMES, (date, only) => loadMultiSportEventsForDateStr(date, true, only));
+      if (settled > 0) window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+    };
+    const attempt = () => void run().catch(() => undefined);
+    const first = window.setTimeout(attempt, 8_000);
+    const timer = window.setInterval(attempt, 10 * 60_000);
+    return () => { window.clearTimeout(first); window.clearInterval(timer); };
+  }, [authState]);
+
   useEffect(() => {
     if (!matches.length) return;
     const next = [...forecastRecordsRef.current];

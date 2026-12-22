@@ -947,7 +947,7 @@ export function formatLiveReadingAlert(
   }
 
   lines.push(
-    `📊 ${e(reading.trendLabel)} _${e(`(${reading.confidenceLabel}${reading.trustGrade ? ` · confiança ${reading.trustGrade.toLowerCase()}` : ""})`)}_`,
+    `📊 ${e(reading.trendLabel)} _${e(`(${reading.confidenceLabel}${reading.trustGrade ? ` · confiança ${reading.trustGrade}` : ""})`)}_`,
     ...(reading.liveProbPct
       ? [
           `🧮 ${e("Resultado final:")} 1 *${e(`${Math.round(reading.liveProbPct.home)}%`)}* · X *${e(`${Math.round(reading.liveProbPct.draw)}%`)}* · 2 *${e(`${Math.round(reading.liveProbPct.away)}%`)}*`,
@@ -1056,7 +1056,8 @@ export function parseBotCommand(text: string): {
   }
   if (cmd === "/ev") {
     const parsed = Number(String(rawArg ?? "").replace(",", "."));
-    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 30) {
+    // Sem número, Number("") dava 0 e o bot passava a enviar tudo.
+    if (rawArg && Number.isFinite(parsed) && parsed >= 0 && parsed <= 30) {
       return { command: "ev", value: parsed / 100 };
     }
     return { command: "ev" };
@@ -1887,6 +1888,13 @@ export function formatGroupWelcomeCard(appUrl?: string | null): string {
 }
 
 /** Relatório compacto da matriz de 1.024 regras e pesos Online Hedge dos 7 agentes (`/auditoria`). */
+const CODE_NAMES: Record<string, string> = {
+  forca_xg: "força (golos esperados)", ao_vivo: "ao vivo", dixon_coles: "modelo de golos", meta_aprendizagem: "aprendizagem",
+  quarentena_curta: "ligas com poucos jogos", tier_A_domestica: "ligas principais", tier_B_domestica: "ligas secundárias", tier_C_emergente: "ligas emergentes",
+};
+/** Nomes internos em português corrente. */
+const readable = (text: string) => Object.entries(CODE_NAMES).reduce((out, [code, name]) => out.split(code).join(name), text).replace(/_/g, " ");
+
 export function formatAudit1024Report(params: {
   totalChecks: number;
   passCount: number;
@@ -1924,7 +1932,7 @@ export function formatAudit1024Report(params: {
     `🧪 *${e(`AUDITORIA · ${params.totalChecks} REGRAS`)}*`,
     e(DIVIDER),
     `🏅 Saúde global: *${e(`${params.healthScore}/100`)}*`,
-    `✅ ${e(`PASS: ${params.passCount}`)} · ⚙️ ${e(`AJUSTAR: ${params.tuneCount}`)} · ➕ ${e(`ADD: ${params.addCount}`)} · ⛔ ${e(`RETIRAR: ${params.removeCount}`)}`,
+    `✅ ${e(`EM ORDEM: ${params.passCount}`)} · ⚙️ ${e(`AJUSTAR: ${params.tuneCount}`)} · ➕ ${e(`REFORÇAR: ${params.addCount}`)} · ⛔ ${e(`RETIRAR: ${params.removeCount}`)}`,
   ];
 
   if (params.auditIntegrity) {
@@ -1945,7 +1953,7 @@ export function formatAudit1024Report(params: {
     lines.push("", `🤖 *${e("Pesos vivos dos 7 agentes (Hedge):")}*`);
     for (const a of params.agentWeights) {
       const errTag = (a.errorStreak ?? 0) >= 2 ? ` · ⚠️${a.errorStreak}R` : "";
-      lines.push(`   ${e(a.family)}: *${e(`${Math.round(a.weight * 100)}%`)}* \\(Brier ${e(a.emaBrier.toFixed(3))}${e(errTag)}\\)`);
+      lines.push(`   ${e(readable(a.family))}: *${e(`${Math.round(a.weight * 100)}%`)}* \\(Brier ${e(a.emaBrier.toFixed(3))}${e(errTag)}\\)`);
     }
   }
 
@@ -1956,21 +1964,21 @@ export function formatAudit1024Report(params: {
       `🧠 *${e(`Aprendizagem por erro: ${el.totalErrorsAnalyzed} pós-mortes`)}* · Abstinência: *${e(`${Math.round(el.abstentionThreshold * 100)}%`)}*`
     );
     for (const l of el.latestLessons.slice(-2).reverse()) {
-      lines.push(`   • ${e(`${l.match}: ${l.rootCause} → [${l.worstFamilies.join(", ")}]`)}`);
+      lines.push(`   • ${e(`${l.match}: ${l.rootCause} (${l.worstFamilies.map(readable).join(", ")})`)}`);
     }
   }
 
   if (params.topRemovals.length > 0) {
     lines.push("", `⛔ *${e("A retirar / pausar:")}*`);
-    for (const r of params.topRemovals.slice(0, 3)) lines.push(`   • ${e(r)}`);
+    for (const r of params.topRemovals.slice(0, 3)) lines.push(`   • ${e(readable(r))}`);
   }
   if (params.topTunes.length > 0) {
     lines.push("", `⚙️ *${e("A ajustar:")}*`);
-    for (const t of params.topTunes.slice(0, 3)) lines.push(`   • ${e(t)}`);
+    for (const t of params.topTunes.slice(0, 3)) lines.push(`   • ${e(readable(t))}`);
   }
   if (params.topAdditions.length > 0) {
     lines.push("", `➕ *${e("A reforçar:")}*`);
-    for (const a of params.topAdditions.slice(0, 3)) lines.push(`   • ${e(a)}`);
+    for (const a of params.topAdditions.slice(0, 3)) lines.push(`   • ${e(readable(a))}`);
   }
 
   const safeUrl = isValidPublicHttpUrl(params.appUrl);

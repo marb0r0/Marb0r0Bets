@@ -119,7 +119,7 @@ export const AUTO_CHAT_MAX_PER_HOUR = 60;
 export type PersistenceMode = "postgres" | "file" | "memory";
 
 export function getPersistenceMode(): PersistenceMode {
-  if (process.env.DATABASE_URL?.trim()) return "postgres";
+  if (process.env.DATABASE_URL?.trim()) return databaseReadable || !databaseTried ? "postgres" : "memory";
   return IS_SERVERLESS_VERCEL ? "memory" : "file";
 }
 
@@ -267,6 +267,8 @@ let carried: { savedAt: number; state: TelegramStore } | null = null;
 
 /** A base de dados respondeu à última leitura. Sem isso não se escreve: apagava os dados bons com uma memória vazia. */
 let databaseReadable = false;
+/** Já houve uma tentativa de leitura: sem isto não se sabe se a base de dados responde. */
+let databaseTried = false;
 
 let storeInDatabase = false;
 
@@ -308,6 +310,7 @@ async function readStoreAsync(): Promise<TelegramStore> {
   hydratedThisRun = true;
   if (process.env.DATABASE_URL?.trim()) {
     databaseReadable = false;
+    databaseTried = true;
     try {
       const sql = getSql();
       await ensureTelegramStoreTable(sql);

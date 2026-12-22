@@ -35,6 +35,8 @@ export type SlipPick = {
   probability?: number;
   oddsSource?: "book" | "fair";
   sport?: string;
+  /** Início do jogo, quando ele não está na lista de futebol. */
+  kickoff?: string;
 };
 
 export type ForecastRecord = {

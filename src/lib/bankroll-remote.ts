@@ -1,8 +1,11 @@
 import {
   BANKROLL_BETS_KEY,
   loadBankroll,
+  loadBankrollBets,
+  placeTipStake,
   saveBankroll,
   saveBankrollBets,
+  settleBankrollBetByTipId,
   type BankrollBet,
   type BankrollSnapshot,
   type PlaceTipStakeInput,
@@ -14,6 +17,29 @@ import { TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
 export type ServerPlacementResult =
   | { ok: true; stake: number; snap: BankrollSnapshot; bet: BankrollBet; message: string }
   | { ok: false; message: string };
+
+/** O servidor respondeu que não gravou nada por a base de dados estar indisponível (por exemplo, quota gratuita esgotada). */
+const storageDown = (response: Response, data: { error?: unknown }) =>
+  response.status === 503 && data?.error === "bankroll_storage_unavailable";
+
+const SYNC_LATER = "Guardada neste dispositivo; junta-se à conta quando a base de dados voltar.";
+/** Limite por jogo, igual ao do servidor: metade do que se pode apostar num dia. */
+const EVENT_SHARE = 0.5;
+
+function placeLocally(storage: SimpleStorage, input: PlaceTipStakeInput, config: TipsterConfig): ServerPlacementResult {
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const open = loadBankrollBets(storage).filter((bet) => bet.status === "open" && bet.matchId === input.matchId);
+  if (open.some((bet) => same(bet.market, input.market) && same(bet.selection, input.selection))) {
+    return { ok: false, message: "Esta aposta já está registada." };
+  }
+  const bankroll = loadBankroll(storage).bankroll;
+  const limit = bankroll * config.maxDailyExposurePct * EVENT_SHARE;
+  if (open.reduce((sum, bet) => sum + bet.stake, 0) + bankroll * input.stakePct > limit + 0.01) {
+    return { ok: false, message: `Já tens o máximo por jogo (${limit.toFixed(2)}€) neste encontro.` };
+  }
+  const placed = placeTipStake(storage, input, config);
+  return placed.ok ? { ...placed, message: `${placed.stake.toFixed(2)}€ registados. ${SYNC_LATER}` } : placed;
+}
 
 export async function placeTipStakeOnServer(
   storage: SimpleStorage,
@@ -35,6 +61,7 @@ export async function placeTipStakeOnServer(
       }),
     });
     const data = await response.json().catch(() => ({}));
+    if (storageDown(response, data)) return placeLocally(storage, input, config);
     if (!response.ok || !data?.ok || !data.bet || !data.snap) {
       return { ok: false, message: typeof data.message === "string" ? data.message : "O servidor não confirmou o registo da stake." };
     }
@@ -112,6 +139,12 @@ export async function settleTipBankrollOnServer(
       }),
     });
     const data = await response.json().catch(() => ({}));
+    // Uma aposta registada sem base de dados ainda pode não existir no servidor.
+    if (storageDown(response, data) || (response.status === 404 && data?.error === "bet_not_found")) {
+      settleBankrollBetByTipId(storage, open.id, outcome, options?.closingOdds);
+      const done = loadBankrollBets(storage).some((bet) => bet.id === open.id && bet.status === outcome);
+      return done ? { ok: true, hasBet: true } : { ok: false, hasBet: true, message: "Não foi possível guardar o resultado neste dispositivo." };
+    }
     if (!response.ok || !data?.ok || !data.bet || !data.snap) {
       return { ok: false, hasBet: true, message: typeof data.message === "string" ? data.message : "O servidor não confirmou a liquidação." };
     }

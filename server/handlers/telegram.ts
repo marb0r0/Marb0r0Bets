@@ -1534,6 +1534,9 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     reply = e("Comandos: /hoje · /picks · /live · /resumo · /stats · /estudo · /auditoria · /grupo · /ev <n> · /start · /stop");
   }
 
+  if (memoryUnknown() && (parsed.command === "start" || parsed.command === "stop" || (parsed.command === "ev" && typeof parsed.value === "number"))) {
+    reply = e("A base de dados está em pausa e não consigo guardar a tua escolha. Repete o comando quando ela voltar.");
+  }
   await persistStoreAsync(store);
   if (canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) {
     const r = await sendTelegramMessage(chatIdRaw, reply);

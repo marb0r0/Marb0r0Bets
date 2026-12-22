@@ -110,7 +110,7 @@ export default function SportCard({
     id: `ms:${event.id}:${bet.id}`, matchId: event.id, match: `${event.home} vs ${event.away}`, league: event.competition,
     market: bet.market, selection: /^[12]$/.test(bet.id) ? event[bet.id === "1" ? "home" : "away"] : bet.title,
     odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)), oddsSource: bet.bookOdds === null ? "fair" : "book",
-    probability: bet.probability, sport: event.sport,
+    probability: bet.probability, sport: event.sport, kickoff: event.start,
   });
   const inSlip = (bet: SportBet) => slip.some((item) => item.id === `ms:${event.id}:${bet.id}`);
 
