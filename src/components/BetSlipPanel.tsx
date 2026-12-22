@@ -191,7 +191,7 @@ function useSlipKellyStats(picks: SlipPick[], matches: MatchView[] = []) {
           id: leg.pick.id,
           matchId: leg.pick.matchId,
           league: leg.pick.league,
-          kickoff: matchObj?.kickoff,
+          kickoff: matchObj?.kickoff ?? leg.pick.kickoff,
           label: `${leg.pick.match} · ${leg.pick.selection}`,
           probability: leg.probability ?? Math.min(0.92, Math.max(0.08, leg.impliedProb)),
           odds: leg.pick.odds,
@@ -274,7 +274,7 @@ async function registerSlipSelection(
       reasons: graded.reasons.length ? graded.reasons : ["Registada via Boletim virtual"],
       cautions: graded.cautions,
       capturedAt: new Date().toISOString(),
-      kickoff: m?.kickoff ?? new Date().toISOString(),
+      kickoff: m?.kickoff ?? pick.kickoff ?? new Date().toISOString(),
     };
     const res = await placeTipStakeOnServer(window.localStorage, {
       tipId,
@@ -287,7 +287,7 @@ async function registerSlipSelection(
       grade: graded.grade,
       league: pick.league,
       probability: prob,
-      kickoff: m?.kickoff ?? new Date().toISOString(),
+      kickoff: m?.kickoff ?? pick.kickoff ?? new Date().toISOString(),
     });
     if (res.ok) {
       addTipEntry(window.localStorage, journalEntry);
@@ -313,7 +313,7 @@ async function registerSlipSelection(
   if (!Number.isFinite(comboOdds) || comboOdds <= 1) {
     return { ok: false, message: "Odd combinada inválida para registo." };
   }
-  const kickoffIso = stats.firstMatch?.kickoff ?? new Date().toISOString();
+  const kickoffIso = stats.firstMatch?.kickoff ?? picks[0].kickoff ?? new Date().toISOString();
   const comboLeague = picks.every((p) => p.league === firstLeague) ? firstLeague : "Múltipla";
 
   if (stake < 0.5) {

@@ -359,7 +359,7 @@ export default function TelegramAlertsCard() {
 
       <details className="essential-disclosure">
         <summary>Como ligar o bot</summary>
-        <ol className="stack-xs" style={{ margin: "10px 0 0", paddingLeft: 18 }}>
+        <ol className="stack-xs" style={{ margin: 0, padding: "4px 20px 16px 40px" }}>
           <li>
             No Telegram, fala com <strong>@BotFather</strong> → <code>/newbot</code> e adiciona o
             bot como administrador do teu canal/grupo privado (ou envia <code>/start</code> por DM).

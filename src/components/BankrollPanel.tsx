@@ -23,7 +23,7 @@ export default function BankrollPanel() {
   const [snap, setSnap] = useState(() =>
     typeof window === "undefined" ? null : loadBankroll(window.localStorage)
   );
-  const [input, setInput] = useState(() => (snap ? String(snap.bankroll) : "1000"));
+  const [input, setInput] = useState(() => (snap ? String(Number(snap.bankroll.toFixed(2))) : "1000"));
   const [hideAmounts, setHideAmounts] = useState(() => {
     if (typeof window === "undefined") return false;
     try {
@@ -40,7 +40,7 @@ export default function BankrollPanel() {
     const sync = () => {
       const latest = loadBankroll(window.localStorage);
       setSnap(latest);
-      setInput(String(latest.bankroll));
+      setInput(String(Number(latest.bankroll.toFixed(2))));
     };
     window.addEventListener("marb0ro:state-updated", sync);
     window.addEventListener("marb0ro:hydrated", sync);
@@ -225,12 +225,12 @@ export default function BankrollPanel() {
           </div>
         </div>
         <div className="toolbar-actions">
-          <label>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
             Banca (€)
             <input
               type="number" inputMode="decimal"
               min="10"
-              step="1"
+              step="0.01"
               value={input}
               onChange={(e) => {
                 setInput(e.target.value);

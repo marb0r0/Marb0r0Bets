@@ -525,10 +525,10 @@ export default function BetPerformance() {
               </summary>
               <div className="essential-disclosure-body">
                 <form className="bet-entry-form" onSubmit={submit}>
-                  <label>Encontro<input required maxLength={160} value={match} onChange={(e) => setMatch(e.target.value)} placeholder="Ex.: Benfica vs Porto" /></label>
-                  <label>Competição<input required maxLength={160} value={league} onChange={(e) => setLeague(e.target.value)} /></label>
-                  <label>Mercado<input required maxLength={160} value={market} onChange={(e) => setMarket(e.target.value)} /></label>
-                  <label>Seleção<input required maxLength={160} value={selection} onChange={(e) => setSelection(e.target.value)} /></label>
+                  <label>Encontro<input required type="text" maxLength={160} value={match} onChange={(e) => setMatch(e.target.value)} placeholder="Ex.: Benfica vs Porto" /></label>
+                  <label>Competição<input required type="text" maxLength={160} value={league} onChange={(e) => setLeague(e.target.value)} /></label>
+                  <label>Mercado<input required type="text" maxLength={160} value={market} onChange={(e) => setMarket(e.target.value)} /></label>
+                  <label>Seleção<input required type="text" maxLength={160} value={selection} onChange={(e) => setSelection(e.target.value)} /></label>
                   <label>Probabilidade (%)<input required type="number" inputMode="decimal" min="0.1" max="100" step="0.1" value={probability} onChange={(e) => setProbability(e.target.value)} /></label>
                   <label>Odd decimal<input required type="number" inputMode="decimal" min="1.01" max="1000" step="0.01" value={odds} onChange={(e) => setOdds(e.target.value)} /></label>
                   <label>Stake (€)<input required type="number" inputMode="decimal" min="0.01" max="100000" step="0.01" value={stake} onChange={(e) => setStake(e.target.value)} /></label>
