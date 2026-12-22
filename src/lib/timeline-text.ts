@@ -17,6 +17,13 @@ export function timelineTextPt(text: string): string {
     }
   }
 
+  const short = /^(.+?\)) (Own Goal|Penalty|Goal)(?: - (Header|Volley|Free-?kick|Scored))? at \d/i.exec(raw);
+  if (short) {
+    const kind = short[2].toLowerCase();
+    const how = short[3]?.toLowerCase() ?? "";
+    return `${kind === "own goal" ? "Autogolo" : "Golo"} de ${kind === "penalty" ? "penálti de " : how.startsWith("free") ? "livre de " : how === "header" ? "cabeça de " : ""}${short[1]}.`;
+  }
+
   const substitution = /^Substitution,\s*(.+?)\.\s*(.+?) replaces (.+?)(?: because of an injury)?\.?$/i.exec(raw);
   if (substitution) {
     return `Substituição (${substitution[1]}): entra ${substitution[2]}, sai ${substitution[3]}.`;

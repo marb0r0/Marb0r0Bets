@@ -10,6 +10,9 @@ test("translates the events ESPN publishes in English", () => {
   assert.equal(timelineTextPt("Substitution, FC Porto. Francisco Moura replaces Zaidu Sanusi."), "Substituição (FC Porto): entra Francisco Moura, sai Zaidu Sanusi.");
   assert.equal(timelineTextPt("Alberto Costa (FC Porto) is shown the yellow card for a bad foul."), "Cartão amarelo para Alberto Costa (FC Porto).");
   assert.equal(timelineTextPt("Pedro Santos (FC Famalicao) Yellow Card at 64'"), "Cartão amarelo para Pedro Santos (FC Famalicao).");
+  assert.equal(timelineTextPt("George Abbott (Mansfield Town) Goal at 30'"), "Golo de George Abbott (Mansfield Town).");
+  assert.equal(timelineTextPt("X (Braga) Goal - Header at 45'+2'"), "Golo de cabeça de X (Braga).");
+  assert.equal(timelineTextPt("X (Braga) Own Goal at 12'"), "Autogolo de X (Braga).");
   assert.equal(timelineTextPt("First Half ends, Benfica 1, Porto 0."), "Fim da 1.ª parte.");
 });
 
