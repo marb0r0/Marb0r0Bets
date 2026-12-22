@@ -49,7 +49,7 @@ import { setLearned } from "./lib/learned";
 import { BETCLIC_CHANGED_EVENT } from "./lib/betclic-odds";
 import SharpValueList from "./components/SharpValueList";
 import { fetchEvidenceSummary, fetchLearning, fetchLeagueHistory } from "./lib/dados-client";
-import { PRIORITY_LEAGUE_IDS } from "./lib/priority-leagues";
+import { COLLECTED_LEAGUE_IDS } from "./lib/priority-leagues";
 import { COLLECTED_SOURCE, loadHistoricalResults, mergeHistoricalResults, saveHistoricalResults } from "./lib/historical-ledger";
 import { bootstrapActiveLeaguesHistory, syncEspnHistoricalMatchStatistics } from "./lib/historical-sync";
 import type { MatchAgentContext } from "./lib/agent-engine";
@@ -838,7 +838,7 @@ export default function App() {
       const have = new Map<string, number>();
       for (const row of loadHistoricalResults(window.localStorage)) have.set(row.leagueId, (have.get(row.leagueId) ?? 0) + 1);
       const wanted = [...new Set(matches.filter((m) => m.phase !== "post").map((m) => m.leagueId))]
-        .filter((id) => PRIORITY_LEAGUE_IDS.includes(id) && (force || (have.get(id) ?? 0) < 150) && !freeHistoryLeaguesRef.current.has(id))
+        .filter((id) => COLLECTED_LEAGUE_IDS.includes(id) && (force || (have.get(id) ?? 0) < 150) && !freeHistoryLeaguesRef.current.has(id))
         .slice(0, 10);
       const collected = await Promise.all(wanted.map(async (id) => ({ id, rows: await fetchLeagueHistory(id) })));
       const rows = collected.flatMap((item) => item.rows);

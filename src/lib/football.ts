@@ -1,3 +1,4 @@
+import { MORE_COMPETITIONS } from "./more-leagues.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import { MARKET_FORECAST_MODEL_WEIGHT } from "./model-evidence.ts";
 import { estimateShotStrength, SHOT_STRENGTH_RHO } from "./shot-strength.ts";
@@ -59,8 +60,9 @@ export type SimulationStats = {
   avgHomeGoals: number; avgAwayGoals: number; over25Pct: number; bttsPct: number;
   mostFrequentScores: Array<{score:string;count:number;pct:number}>;
 };
-export const COMPETITIONS = [
-  {id:"por.1",name:"Liga Portugal"},{id:"por.2",name:"Liga Portugal 2"},{id:"eng.1",name:"Premier League"},
+/** Um pedido à ESPN por campeonato. */
+const MAIN_COMPETITIONS = [
+  {id:"por.1",name:"Liga Portugal"},{id:"eng.1",name:"Premier League"},
   {id:"esp.1",name:"La Liga"},{id:"esp.2",name:"LaLiga 2"},{id:"ita.1",name:"Serie A"},{id:"ger.1",name:"Bundesliga"},
   {id:"fra.1",name:"Ligue 1"},{id:"ned.1",name:"Eredivisie"},{id:"eng.2",name:"Championship"},
   {id:"uefa.champions",name:"Champions League"},{id:"uefa.europa",name:"Europa League"},{id:"uefa.nations",name:"UEFA Nations League"},
@@ -70,38 +72,36 @@ export const COMPETITIONS = [
   {id:"por.taca.portugal",name:"Taça de Portugal"},{id:"fifa.world",name:"FIFA World Cup"},
   {id:"eng.w.1",name:"Women’s Super League"},{id:"esp.w.1",name:"Liga F"},{id:"usa.1",name:"MLS"},{id:"usa.nwsl",name:"NWSL"},{id:"uefa.wchampions",name:"Women’s Champions League"},
   {id:"sco.1",name:"Scottish Premiership"},{id:"bel.1",name:"Belgian Pro League"},{id:"tur.1",name:"Super Lig"},{id:"gre.1",name:"Super League Greece"},
-  {id:"aut.1",name:"Austrian Bundesliga"},{id:"sui.1",name:"Swiss Super League"},{id:"den.1",name:"Danish Superliga"},{id:"nor.1",name:"Eliteserien"},
-  {id:"swe.1",name:"Allsvenskan"},{id:"pol.1",name:"Ekstraklasa"},{id:"mex.1",name:"Liga MX"},{id:"jpn.1",name:"J1 League"},
-  {id:"kor.1",name:"K League 1"},{id:"aus.1",name:"A-League Men"},{id:"sau.1",name:"Saudi Pro League"},
-  {id:"eng.5",name:"National League"},{id:"esp.4",name:"Segunda Federación"},{id:"ita.3",name:"Serie C"},{id:"ger.3",name:"3. Liga"},
-  {id:"fra.3",name:"National"},{id:"bra.3",name:"Brasileirão Série C"},{id:"arg.2",name:"Primera Nacional Argentina"},
+  {id:"aut.1",name:"Austrian Bundesliga"},{id:"den.1",name:"Danish Superliga"},{id:"nor.1",name:"Eliteserien"},
+  {id:"swe.1",name:"Allsvenskan"},{id:"mex.1",name:"Liga MX"},{id:"jpn.1",name:"J1 League"},
+  {id:"aus.1",name:"A-League Men"},{id:"ksa.1",name:"Liga da Arábia Saudita"},
+  {id:"eng.5",name:"National League"},
+  {id:"arg.2",name:"Primera Nacional Argentina"},
   {id:"chi.1",name:"Primera División Chile"},{id:"col.1",name:"Primera A Colômbia"},{id:"ecu.1",name:"LigaPro Equador"},
   {id:"uru.1",name:"Primera División Uruguai"},{id:"par.1",name:"Primera División Paraguai"},{id:"crc.1",name:"Primera División Costa Rica"},
-  {id:"rsa.1",name:"Premier Soccer League África do Sul"},{id:"egy.1",name:"Premier League Egito"},{id:"mar.1",name:"Botola Pro Marrocos"},
-  {id:"ind.1",name:"Indian Super League"},{id:"irn.1",name:"Persian Gulf Pro League"},{id:"uae.1",name:"UAE Pro League"},
-  {id:"mex.2",name:"Liga de Expansión MX"},{id:"jpn.2",name:"J2 League"},{id:"kor.2",name:"K League 2"},
-  {id:"aus.2",name:"Australian Championship"},{id:"usa.usl.2",name:"USL League One"},
-  {id:"eng.w.2",name:"Women’s Championship"},{id:"esp.w.2",name:"Primera Federación Femenina"},
-  {id:"ger.w.1",name:"Frauen-Bundesliga"},{id:"fra.w.1",name:"Première Ligue Feminina"},
-  {id:"ita.w.1",name:"Serie A Femminile"},{id:"ned.w.1",name:"Eredivisie Feminina"},
-  {id:"uefa.wuro",name:"UEFA Women’s Euro"},{id:"fifa.wwc",name:"FIFA Women’s World Cup"},
+  {id:"rsa.1",name:"Premier Soccer League África do Sul"},
+  {id:"ind.1",name:"Indian Super League"},
+  {id:"mex.2",name:"Liga de Expansión MX"},
+  {id:"usa.usl.l1",name:"USL League One"},
+  {id:"fra.w.1",name:"Première Ligue Feminina"},
+  {id:"ned.w.1",name:"Eredivisie Feminina"},
+  {id:"fifa.wwc",name:"FIFA Women’s World Cup"},
   {id:"eng.3",name:"League One"},{id:"eng.4",name:"League Two"},{id:"ned.2",name:"Eerste Divisie"},
   {id:"ger.2",name:"2. Bundesliga"},{id:"ita.2",name:"Serie B"},{id:"fra.2",name:"Ligue 2"},{id:"bra.2",name:"Brasileirão Série B"},
-  {id:"esp.3",name:"Primera Federación"},{id:"usa.usl.1",name:"USL Championship"},
+  {id:"usa.usl.1",name:"USL Championship"},
   {id:"uefa.euro",name:"Campeonato Europeu"},{id:"fifa.worldq.conmebol",name:"Qualificação Mundial CONMEBOL"},
   {id:"concacaf.champions",name:"CONCACAF Champions Cup"},{id:"afc.champions",name:"AFC Champions League Elite"},{id:"caf.champions",name:"CAF Champions League"},
   {id:"conmebol.libertadores",name:"Copa Libertadores"},{id:"conmebol.sudamericana",name:"Copa Sudamericana"},{id:"conmebol.recopa",name:"Recopa Sul-Americana"},
   {id:"caf.nations",name:"Taça das Nações Africanas"},{id:"caf.confed",name:"CAF Confederation Cup"},{id:"afc.cup",name:"AFC Champions League Two"},{id:"afc.asian.cup",name:"Taça Asiática"},
   {id:"usa.open",name:"US Open Cup"},{id:"usa.nwsl.cup",name:"NWSL Challenge Cup"},{id:"usa.ncaa.m.1",name:"NCAA Soccer Masculino"},{id:"usa.ncaa.w.1",name:"NCAA Soccer Feminino"},
-  {id:"nga.1",name:"Nigeria Premier League"},{id:"gha.1",name:"Ghana Premier League"},{id:"per.1",name:"Liga 1 Peru"},{id:"bol.1",name:"Liga Profissional Bolívia"},{id:"ven.1",name:"Primera División Venezuela"},
-  {id:"chn.1",name:"Chinese Super League"},{id:"tha.1",name:"Thai League 1"},{id:"mys.1",name:"Malaysia Super League"},{id:"idn.1",name:"Indonesia Super League"},{id:"sgp.1",name:"Singapore Premier League"},{id:"aus.w.1",name:"A-League Women"},
-  {id:"por.taca.liga",name:"Taça da Liga"},{id:"eng.league_cup",name:"Carabao Cup"},{id:"ger.dfb_pokal",name:"DFB-Pokal"},{id:"fra.coupe_de_france",name:"Coupe de France"},
-  {id:"sco.2",name:"Scottish Championship"},{id:"bel.2",name:"Challenger Pro League"},{id:"cze.1",name:"Czech First League"},{id:"cro.1",name:"HNL Croácia"},
-  {id:"srb.1",name:"SuperLiga Sérvia"},{id:"ukr.1",name:"Ukrainian Premier League"},{id:"rom.1",name:"SuperLiga Roménia"},{id:"hun.1",name:"NB I Hungria"},
-  {id:"svk.1",name:"Niké Liga Eslováquia"},{id:"svn.1",name:"PrvaLiga Eslovénia"},{id:"bul.1",name:"First League Bulgária"},{id:"cyp.1",name:"First Division Chipre"},
-  {id:"fin.1",name:"Veikkausliiga"},{id:"irl.1",name:"League of Ireland Premier"},{id:"isl.1",name:"Besta deild"},{id:"qat.1",name:"Qatar Stars League"},{id:"isr.1",name:"Ligat Ha'Al"},
+  {id:"per.1",name:"Liga 1 Peru"},{id:"bol.1",name:"Liga Profissional Bolívia"},{id:"ven.1",name:"Primera División Venezuela"},
+  {id:"chn.1",name:"Chinese Super League"},{id:"aus.w.1",name:"A-League Women"},
+  {id:"eng.league_cup",name:"Carabao Cup"},{id:"ger.dfb_pokal",name:"DFB-Pokal"},{id:"fra.coupe_de_france",name:"Coupe de France"},
+  {id:"sco.2",name:"Scottish Championship"},
   {id:"fifa.cwc",name:"FIFA Club World Cup"},{id:"fifa.world.u20",name:"FIFA U-20 World Cup"},{id:"fifa.world.u17",name:"FIFA U-17 World Cup"},{id:"fifa.friendly",name:"Amigáveis Internacionais"},{id:"fifa.friendly.w",name:"Amigáveis Internacionais Femininos"}
 ] as const;
+/** Todos os campeonatos da app. */
+export const COMPETITIONS = [...MAIN_COMPETITIONS, ...MORE_COMPETITIONS];
 type Competition = typeof COMPETITIONS[number];
 type AmericanSide = { close?: { odds?: string }; open?: { odds?: string }; current?: { odds?: string } };
 type AmericanOdds = { moneyline?: { home?: AmericanSide; draw?: AmericanSide; away?: AmericanSide } };
@@ -109,7 +109,7 @@ type EspnTotalSide = { close?: { line?: string; odds?: string }; current?: { lin
 type EspnTotal = { over?: EspnTotalSide; under?: EspnTotalSide };
 type EspnStatusType = {name?:string;state?:string;completed?:boolean;shortDetail?:string;detail?:string};
 export type EspnEvent = {
-  id?: string; date?: string; status?: {type?:EspnStatusType};
+  id?: string; uid?: string; date?: string; status?: {type?:EspnStatusType};
   competitions?: Array<{competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{id?:string;displayName?:string;abbreviation?:string;logo?:string}}>;
     status?:{type?:EspnStatusType};
     odds?:Array<{provider?:{name?:string};overUnder?:number;total?:EspnTotal;moneyline?:{
@@ -135,7 +135,7 @@ export function resetFootballBoardCacheForTests(){
   cache.clear();
   inflight.clear();
   lastGoodByDate.clear();
-  unsupportedLeagueUntil.clear();
+  unsupportedLeagueUntil.clear();leagueSlugs=null;
   detailCache.clear();
   detailRequests.clear();
   espnBlockedUntil=0;
@@ -234,11 +234,9 @@ export const LEAGUE_PRIORS: Record<string, LeaguePrior> = {
   "fra.1": { totalXg: 2.66, homeAdvantage: 1.14, rho: -0.11 },
   "fra.2": { totalXg: 2.32, homeAdvantage: 1.13, rho: -0.13 },
   "por.1": { totalXg: 2.52, homeAdvantage: 1.15, rho: -0.12 },
-  "por.2": { totalXg: 2.36, homeAdvantage: 1.13, rho: -0.13 },
   "bel.1": { totalXg: 2.85, homeAdvantage: 1.13, rho: -0.09 },
   "sco.1": { totalXg: 2.74, homeAdvantage: 1.14, rho: -0.1 },
   "tur.1": { totalXg: 2.78, homeAdvantage: 1.17, rho: -0.09 },
-  "sui.1": { totalXg: 2.95, homeAdvantage: 1.13, rho: -0.08 },
   "aut.1": { totalXg: 2.92, homeAdvantage: 1.14, rho: -0.08 },
   "nor.1": { totalXg: 2.94, homeAdvantage: 1.15, rho: -0.08 },
   "swe.1": { totalXg: 2.72, homeAdvantage: 1.14, rho: -0.1 },
@@ -248,14 +246,13 @@ export const LEAGUE_PRIORS: Record<string, LeaguePrior> = {
   "usa.1": { totalXg: 2.86, homeAdvantage: 1.17, rho: -0.09 },
   "mex.1": { totalXg: 2.72, homeAdvantage: 1.17, rho: -0.1 },
   "jpn.1": { totalXg: 2.64, homeAdvantage: 1.11, rho: -0.1 },
-  "sau.1": { totalXg: 2.9, homeAdvantage: 1.12, rho: -0.08 },
+  "ksa.1": { totalXg: 2.9, homeAdvantage: 1.12, rho: -0.08 },
   "uefa.champions": { totalXg: 2.92, homeAdvantage: 1.14, rho: -0.08 },
   "uefa.europa": { totalXg: 2.76, homeAdvantage: 1.13, rho: -0.09 },
   "uefa.europa.conf": { totalXg: 2.72, homeAdvantage: 1.13, rho: -0.1 },
   "fifa.world": { totalXg: 2.52, homeAdvantage: 1.0, rho: -0.12 },
   "uefa.euro": { totalXg: 2.44, homeAdvantage: 1.0, rho: -0.13 },
   "fifa.cwc": { totalXg: 2.75, homeAdvantage: 1.0, rho: -0.1 },
-  "por.taca.liga": { totalXg: 2.48, homeAdvantage: 1.08, rho: -0.11 },
   "eng.league_cup": { totalXg: 2.76, homeAdvantage: 1.09, rho: -0.09 },
   "ger.dfb_pokal": { totalXg: 3.18, homeAdvantage: 1.08, rho: -0.07 },
   "fra.coupe_de_france": { totalXg: 2.72, homeAdvantage: 1.08, rho: -0.1 },
@@ -1330,6 +1327,32 @@ async function fetchOne(
   }
   return {matches:[],ok:false};
 }
+let leagueSlugs:{at:number;byId:Map<string,string>}|null=null;
+/** O pedido "all" só traz o número do campeonato: a lista da ESPN diz a que código corresponde. */
+async function espnLeagueSlugs():Promise<Map<string,string>>{
+  if(leagueSlugs&&Date.now()-leagueSlugs.at<24*60*60_000)return leagueSlugs.byId;
+  const response=await fetch("https://site.api.espn.com/apis/site/v2/leagues/dropdown?lang=en&region=us&calendartype=whitelist&limit=500&sport=soccer",{headers:{accept:"application/json"},signal:timeoutSignal(8500)});
+  const leagues=response.ok?(await response.json() as {leagues?:Array<{id?:string;slug?:string}>}).leagues??[]:[];
+  const byId=new Map(leagues.flatMap(l=>l.id&&l.slug?[[String(l.id),l.slug] as const]:[]));
+  if(byId.size)leagueSlugs={at:Date.now(),byId};
+  return byId;
+}
+/** Os campeonatos de MORE_COMPETITIONS. Se falhar, o resto do dia aparece na mesma. */
+async function fetchMore(date:string,history:HistoricalMatchResult[]):Promise<MatchView[]>{
+  try{
+    const [slugs,response]=await Promise.all([espnLeagueSlugs(),
+      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${date}&limit=900`,{headers:{accept:"application/json"},signal:timeoutSignal(12_000)})]);
+    if(!response.ok)return [];
+    const wanted=new Map(MORE_COMPETITIONS.map(c=>[c.id,c]));
+    return ((await response.json() as EspnScoreboard).events??[]).flatMap(event=>{
+      const competition=wanted.get(slugs.get(/~l:(\d+)/.exec(event.uid??"")?.[1]??"")??"");
+      const match=competition?mapEvent(event,competition,history):null;
+      return match?[match]:[];
+    });
+  }catch{
+    return [];
+  }
+}
 /** Fetch raw ESPN football board directly for a YYYYMMDD date string (safe for both Node server proxy and unit tests). */
 export async function fetchFootballBoardByDateDirect(
   date:string,
@@ -1338,7 +1361,7 @@ export async function fetchFootballBoardByDateDirect(
 ):Promise<Board>{
   const targetCompetitions = options?.leagueIds?.length
     ? COMPETITIONS.filter((c) => options.leagueIds!.includes(c.id))
-    : COMPETITIONS;
+    : MAIN_COMPETITIONS;
   if(isEspnRateLimited()){
     const cached=lastGoodByDate.get(date);
     if(cached&&cached.board.matches.length>0){
@@ -1372,8 +1395,9 @@ export async function fetchFootballBoardByDateDirect(
       }
     }
   };
-  await Promise.all(Array.from({length:workerCount},worker));
-  const matches=results.flatMap(x=>x.matches).sort((a,b)=>{
+  const [more]=await Promise.all([options?.leagueIds?.length?[]:fetchMore(date,history),...Array.from({length:workerCount},worker)]);
+  const seen=new Set(results.flatMap(x=>x.matches.map(m=>m.id)));
+  const matches=[...results.flatMap(x=>x.matches),...more.filter(m=>!seen.has(m.id))].sort((a,b)=>{
     const rank=(p:Phase)=>p==="in"?0:p==="pre"?1:2;return rank(a.phase)-rank(b.phase)||a.kickoff.localeCompare(b.kickoff);
   });
   const failedLeagues=results.flatMap((x,i)=>x.ok?[]:[targetCompetitions[i].name]);

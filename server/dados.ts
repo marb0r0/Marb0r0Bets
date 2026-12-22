@@ -3,7 +3,7 @@ import { unpackHistory, type HistoryRow } from "../src/lib/espn-month.ts";
 import type { EloFile } from "../src/lib/elo.ts";
 import type { EvidenceSummary } from "../src/lib/evidence.ts";
 import type { Learning } from "../src/lib/learning.ts";
-import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
+import { COLLECTED_LEAGUE_IDS, PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 
@@ -50,7 +50,7 @@ export async function loadProfiles(ids: string[], fetcher?: typeof fetch): Promi
 }
 
 export async function loadLeagueHistory(league: string, fetcher?: typeof fetch): Promise<HistoricalMatchResult[]> {
-  if (!PRIORITY_LEAGUE_IDS.includes(league)) return [];
+  if (!COLLECTED_LEAGUE_IDS.includes(league)) return [];
   const rows = await readData<HistoryRow[]>(`historico/${league}.json`, fetcher);
   return Array.isArray(rows) ? unpackHistory(league, rows) : [];
 }

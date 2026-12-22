@@ -1,0 +1,58 @@
+/**
+ * Campeonatos que chegam todos num só pedido à ESPN ("all"), em vez de um pedido cada um: com mais de setenta,
+ * a ESPN bloqueava-nos por excesso. Os códigos vêm da lista oficial dela.
+ */
+export const MORE_COMPETITIONS = [
+  // Taças e supertaças europeias
+  { id: "por.1.promotion.relegation", name: "Liga Portugal, play-off de subida" },
+  { id: "eng.trophy", name: "EFL Trophy" }, { id: "eng.charity", name: "Community Shield" }, { id: "eng.fa_qual", name: "FA Cup, qualificação" },
+  { id: "esp.super_cup", name: "Supertaça de Espanha" }, { id: "ita.super_cup", name: "Supertaça de Itália" },
+  { id: "fra.super_cup", name: "Supertaça de França" }, { id: "ger.super_cup", name: "Supertaça da Alemanha" },
+  { id: "ger.playoff.relegation", name: "Bundesliga, play-off de manutenção" }, { id: "ger.2.promotion.relegation", name: "2. Bundesliga, play-off de manutenção" },
+  { id: "fra.1.promotion.relegation", name: "Ligue 1, play-off de manutenção" },
+  { id: "ned.cup", name: "Taça dos Países Baixos" }, { id: "ned.supercup", name: "Supertaça dos Países Baixos" },
+  { id: "ned.playoff.relegation", name: "Eredivisie, play-off" },
+  { id: "bel.promotion.relegation", name: "Liga da Bélgica, play-off de manutenção" },
+  { id: "sco.tennents", name: "Taça da Escócia" }, { id: "sco.cis", name: "Taça da Liga da Escócia" }, { id: "sco.challenge", name: "Challenge Cup da Escócia" },
+  { id: "sco.1.promotion.relegation", name: "Liga da Escócia, play-off de manutenção" },
+  { id: "rus.1", name: "Liga da Rússia" }, { id: "rus.1.promotion.relegation", name: "Liga da Rússia, play-off de manutenção" },
+  { id: "swe.1.promotion.relegation", name: "Allsvenskan, play-off de manutenção" }, { id: "nor.1.promotion.relegation", name: "Eliteserien, play-off de manutenção" },
+  // UEFA
+  { id: "uefa.champions_qual", name: "Champions League, qualificação" }, { id: "uefa.europa_qual", name: "Europa League, qualificação" },
+  { id: "uefa.europa.conf_qual", name: "Conference League, qualificação" }, { id: "uefa.super_cup", name: "Supertaça Europeia" },
+  { id: "uefa.euroq", name: "Qualificação para o Europeu" }, { id: "uefa.euro_u21", name: "Europeu Sub-21" },
+  { id: "uefa.euro_u21_qual", name: "Qualificação para o Europeu Sub-21" }, { id: "uefa.euro.u19", name: "Europeu Sub-19" },
+  // Mundial e seleções
+  { id: "fifa.worldq.uefa", name: "Qualificação Mundial, Europa" }, { id: "fifa.worldq.caf", name: "Qualificação Mundial, África" },
+  { id: "fifa.worldq.afc", name: "Qualificação Mundial, Ásia" }, { id: "fifa.worldq.concacaf", name: "Qualificação Mundial, CONCACAF" },
+  { id: "fifa.worldq.ofc", name: "Qualificação Mundial, Oceânia" }, { id: "fifa.wcq.ply", name: "Qualificação Mundial, play-off" },
+  { id: "fifa.intercontinental_cup", name: "Taça Intercontinental" }, { id: "fifa.olympics", name: "Jogos Olímpicos, masculino" },
+  { id: "fifa.friendly_u21", name: "Amigáveis Sub-21" }, { id: "global.finalissima", name: "Finalíssima" },
+  { id: "conmebol.america", name: "Copa América" }, { id: "concacaf.gold", name: "Gold Cup" }, { id: "concacaf.gold_qual", name: "Gold Cup, qualificação" },
+  { id: "concacaf.nations.league", name: "Liga das Nações CONCACAF" }, { id: "caf.nations_qual", name: "Qualificação para a CAN" },
+  { id: "caf.cosafa", name: "Taça COSAFA" }, { id: "afc.cupq", name: "Qualificação para a Taça Asiática" },
+  { id: "aff.championship", name: "Campeonato do Sudeste Asiático" }, { id: "afc.saff.championship", name: "Campeonato do Sul da Ásia" },
+  { id: "global.gulf_cup", name: "Taça do Golfo" },
+  // Clubes de outros continentes
+  { id: "ksa.kings.cup", name: "Taça do Rei da Arábia Saudita" }, { id: "afc.champions_qual", name: "Champions Asiática, qualificação" },
+  { id: "ind.2", name: "I-League Índia" }, { id: "club.friendly", name: "Particulares de clubes" },
+  { id: "concacaf.leagues.cup", name: "Leagues Cup" }, { id: "campeones.cup", name: "Campeones Cup" },
+  { id: "concacaf.central.american.cup", name: "Taça Centro-Americana" }, { id: "mex.campeon", name: "Campeón de Campeones México" },
+  { id: "usa.usl.l1.cup", name: "USL Cup" }, { id: "hon.1", name: "Liga das Honduras" }, { id: "gua.1", name: "Liga da Guatemala" }, { id: "slv.1", name: "Liga de El Salvador" },
+  { id: "bra.copa_do_brazil", name: "Copa do Brasil" }, { id: "bra.supercopa_do_brazil", name: "Supercopa do Brasil" },
+  { id: "bra.camp.paulista", name: "Campeonato Paulista" }, { id: "bra.camp.carioca", name: "Campeonato Carioca" },
+  { id: "bra.camp.mineiro", name: "Campeonato Mineiro" }, { id: "bra.camp.gaucho", name: "Campeonato Gaúcho" },
+  { id: "arg.copa", name: "Copa Argentina" }, { id: "arg.supercopa", name: "Supercopa Argentina" },
+  { id: "arg.trofeo_de_la_campeones", name: "Trofeo de Campeones Argentina" }, { id: "arg.3", name: "Primera B Argentina" },
+  { id: "chi.copa_chi", name: "Copa Chile" }, { id: "chi.super_cup", name: "Supercopa do Chile" }, { id: "col.copa", name: "Copa Colômbia" }, { id: "col.superliga", name: "Superliga Colômbia" },
+  { id: "uru.2", name: "Segunda División Uruguai" }, { id: "bol.copa", name: "Copa Bolívia" }, { id: "par.1.supercopa", name: "Supercopa do Paraguai" },
+  // Feminino
+  { id: "eng.w.fa", name: "FA Cup Feminina" }, { id: "eng.w.league_cup", name: "Taça da Liga Inglesa Feminina" },
+  { id: "esp.copa_de_la_reina", name: "Copa de la Reina" }, { id: "ned.w.knvb_cup", name: "Taça dos Países Baixos Feminina" },
+  { id: "uefa.weuro", name: "Europeu Feminino" }, { id: "uefa.w.nations", name: "Liga das Nações Feminina" }, { id: "uefa.w.europa", name: "Europa Cup Feminina" },
+  { id: "uefa.wchampions_qual", name: "Champions Feminina, qualificação" }, { id: "fifa.wworldq.uefa", name: "Qualificação Mundial Feminina, Europa" },
+  { id: "fifa.w.olympics", name: "Jogos Olímpicos, feminino" }, { id: "fifa.w.champions_cup", name: "Champions Cup Feminina FIFA" }, { id: "fifa.shebelieves", name: "SheBelieves Cup" },
+  { id: "conmebol.america.femenina", name: "Copa América Feminina" }, { id: "concacaf.w.gold", name: "Gold Cup Feminina" },
+  { id: "concacaf.w.champions_cup", name: "Champions Cup Feminina CONCACAF" }, { id: "caf.w.nations", name: "CAN Feminina" }, { id: "afc.w.asian.cup", name: "Taça Asiática Feminina" },
+  { id: "mex.w.1", name: "Liga MX Feminina" }, { id: "usa.w.usl.1", name: "USL Super League Feminina" }, { id: "can.w.nsl", name: "Northern Super League Canadá" },
+];

@@ -155,7 +155,7 @@ test("loadBoard marks feedStatus unavailable when all supported leagues fail (ev
   try {
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes("/soccer/por.2/")) {
+      if (url.includes("/soccer/ind.1/")) {
         return new Response("Bad Request", { status: 400 });
       }
       return new Response("Access Denied", { status: 403 });
@@ -259,7 +259,9 @@ test("COMPETITIONS has unique IDs and names with expanded European & cup coverag
     names.add(c.name);
   }
   assert.ok(COMPETITIONS.length >= 130);
-  assert.ok(ids.has("por.taca.liga"));
+  // A ESPN não publica estes: ocupavam a lista e nunca traziam jogos.
+  for (const id of ["por.2", "por.taca.liga", "sau.1", "sui.1", "pol.1"]) assert.ok(!ids.has(id), id);
+  assert.ok(ids.has("ksa.1"));
   assert.ok(ids.has("ger.dfb_pokal"));
   assert.ok(ids.has("eng.league_cup"));
 });
@@ -289,3 +291,34 @@ test("league priors, 56+ exact markets, topExactScores, and distribution summary
   assert.ok(dist.entropyBits > 2.0);
 });
 
+
+test("os outros campeonatos chegam num só pedido e com o nome certo", async () => {
+  const originalFetch = globalThis.fetch;
+  resetFootballBoardCacheForTests();
+  const game = (id: string, league: string) => ({
+    id, uid: `s:600~l:${league}~e:${id}`, date: "2099-01-01T18:00Z", status: { type: { state: "pre", shortDetail: "18:00" } },
+    competitions: [{ competitors: [{ homeAway: "home", form: "WWWWW", team: { displayName: `Casa ${id}` } }, { homeAway: "away", form: "LLLLL", team: { displayName: `Fora ${id}` } }] }],
+  });
+  let failMore = false;
+  const single: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("/leagues/dropdown")) return Response.json({ leagues: [{ id: "1", slug: "por.1" }, { id: "2", slug: "bra.copa_do_brazil" }, { id: "3", slug: "nonfifa" }] });
+    if (url.includes("/soccer/all/")) return failMore ? new Response("", { status: 500 }) : Response.json({ events: [game("10", "1"), game("20", "2"), game("30", "3"), game("40", "99")] });
+    single.push(url);
+    return Response.json({ events: url.includes("/soccer/por.1/") ? [game("10", "1")] : [] });
+  }) as typeof fetch;
+  try {
+    const board = await loadBoard(0, true);
+    assert.deepEqual(board.matches.map((m) => [m.id, m.league]).sort(), [["10", "Liga Portugal"], ["20", "Copa do Brasil"]]);
+    assert.ok(!single.some((url) => url.includes("bra.copa_do_brazil")));
+    failMore = true;
+    resetFootballBoardCacheForTests();
+    const without = await loadBoard(0, true);
+    assert.deepEqual(without.matches.map((m) => m.id), ["10"]);
+    assert.equal(without.feedStatus, "available");
+  } finally {
+    globalThis.fetch = originalFetch;
+    resetFootballBoardCacheForTests();
+  }
+});
