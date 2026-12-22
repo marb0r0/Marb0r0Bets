@@ -21,13 +21,13 @@ export const ODDS_LEAGUES: Record<string, string> = {
   "eng.4": "soccer_england_league2", "eng.fa": "soccer_fa_cup", "esp.1": "soccer_spain_la_liga", "esp.2": "soccer_spain_segunda_division",
   "esp.copa_del_rey": "soccer_spain_copa_del_rey", "ita.1": "soccer_italy_serie_a", "ita.2": "soccer_italy_serie_b",
   "ita.coppa_italia": "soccer_italy_coppa_italia", "ger.1": "soccer_germany_bundesliga", "ger.2": "soccer_germany_bundesliga2",
-  "ger.3": "soccer_germany_liga3", "fra.1": "soccer_france_ligue_one", "fra.2": "soccer_france_ligue_two", "ned.1": "soccer_netherlands_eredivisie",
+  "fra.1": "soccer_france_ligue_one", "fra.2": "soccer_france_ligue_two", "ned.1": "soccer_netherlands_eredivisie",
   "bel.1": "soccer_belgium_first_div", "tur.1": "soccer_turkey_super_league", "gre.1": "soccer_greece_super_league", "sco.1": "soccer_spl",
-  "aut.1": "soccer_austria_bundesliga", "sui.1": "soccer_switzerland_superleague", "den.1": "soccer_denmark_superliga",
-  "nor.1": "soccer_norway_eliteserien", "swe.1": "soccer_sweden_allsvenskan", "pol.1": "soccer_poland_ekstraklasa",
+  "aut.1": "soccer_austria_bundesliga", "den.1": "soccer_denmark_superliga",
+  "nor.1": "soccer_norway_eliteserien", "swe.1": "soccer_sweden_allsvenskan",
   "bra.1": "soccer_brazil_campeonato", "bra.2": "soccer_brazil_serie_b", "arg.1": "soccer_argentina_primera_division",
-  "usa.1": "soccer_usa_mls", "mex.1": "soccer_mexico_ligamx", "jpn.1": "soccer_japan_j_league", "aus.1": "soccer_australia_aleague",
-  "sau.1": "soccer_saudi_arabia_pro_league", "uefa.champions": "soccer_uefa_champs_league", "uefa.europa": "soccer_uefa_europa_league",
+  "usa.1": "soccer_usa_mls", "mex.1": "soccer_mexico_ligamx", "jpn.1": "soccer_japan_j_league", "aus.1": "soccer_australia_aleague", "eng.league_cup": "soccer_england_efl_cup",
+  "ksa.1": "soccer_saudi_arabia_pro_league", "uefa.champions": "soccer_uefa_champs_league", "uefa.europa": "soccer_uefa_europa_league",
   "uefa.europa.conf": "soccer_uefa_europa_conference_league",
 };
 

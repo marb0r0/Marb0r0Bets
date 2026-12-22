@@ -20,7 +20,7 @@ import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
 import { buildSnapshot, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
 import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
-import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
+import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
 import { learn } from "../src/lib/learning.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
@@ -53,7 +53,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const { dir } = options;
   const now = options.now ?? new Date();
   const nowMs = now.getTime(), nowIso = now.toISOString();
-  const leagues = options.leagues ?? PRIORITY_LEAGUE_IDS;
+  const leagues = options.leagues ?? COLLECTED_LEAGUE_IDS;
   const wait = options.pauseMs ?? PAUSE_MS;
   const log = options.log ?? ((line: string) => console.log(line));
   const read = <T>(name: string, fallback: T): T => {
