@@ -3,6 +3,8 @@ import type { HistoricalMatchResult } from "./team-strength.ts";
 export const HISTORICAL_RESULTS_KEY = "marb0ro-bets:historical-results:v1";
 export const HISTORICAL_RESULTS_SCHEMA = "marb0ro-historical-results/v1";
 export const MAX_HISTORICAL_RESULTS = 50000;
+/** O que fica gravado no navegador: os jogos mais recentes, para sobrar espaço para apostas e banca. */
+export const MAX_STORED_RESULTS = 6000;
 
 export type StoredHistoricalResult = HistoricalMatchResult & { id: string; source?: string };
 export type HistoricalImportReport = {
@@ -113,15 +115,27 @@ export function loadHistoricalResults(storage: KeyValueStorage): StoredHistorica
   }
 }
 
+/** Fica com os jogos mais recentes, pela ordem original, e sem o `id`, que se volta a calcular ao ler. */
+export function serializeHistoricalResults(rows: StoredHistoricalResult[], max = MAX_STORED_RESULTS): { json: string; kept: StoredHistoricalResult[] } {
+  let kept = rows;
+  if (rows.length > max) {
+    const recent = new Set([...rows].sort((a, b) => b.kickoff.localeCompare(a.kickoff)).slice(0, max));
+    kept = rows.filter((row) => recent.has(row));
+  }
+  return { json: JSON.stringify(kept, (key, value) => (key === "id" ? undefined : value)), kept };
+}
+
 export function saveHistoricalResults(storage: KeyValueStorage, values: unknown): StoredHistoricalResult[] {
   const normalized = normalizeHistoricalResults(values);
   try {
-    storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(normalized.results));
+    const { json, kept } = serializeHistoricalResults(normalized.results);
+    storage.setItem(HISTORICAL_RESULTS_KEY, json);
+    return kept;
   } catch {
     try {
-      const trimmed = normalized.results.slice(-Math.min(normalized.results.length, 3000));
-      storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(trimmed));
-      return trimmed;
+      const { json, kept } = serializeHistoricalResults(normalized.results, 3000);
+      storage.setItem(HISTORICAL_RESULTS_KEY, json);
+      return kept;
     } catch {
       // Ignore storage quota / private mode restrictions
     }
@@ -174,12 +188,14 @@ export function mergeHistoricalResults(
   let persisted = true;
   let finalTotal = merged.length;
   try {
-    storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(merged));
+    const { json, kept } = serializeHistoricalResults(merged);
+    storage.setItem(HISTORICAL_RESULTS_KEY, json);
+    finalTotal = kept.length;
   } catch {
     try {
-      const trimmed = merged.slice(-Math.min(merged.length, 3000));
-      storage.setItem(HISTORICAL_RESULTS_KEY, JSON.stringify(trimmed));
-      finalTotal = trimmed.length;
+      const { json, kept } = serializeHistoricalResults(merged, 3000);
+      storage.setItem(HISTORICAL_RESULTS_KEY, json);
+      finalTotal = kept.length;
     } catch {
       persisted = false;
       finalTotal = existing.length;

@@ -69,6 +69,7 @@ import {
 import {
   HISTORICAL_RESULTS_KEY,
   loadHistoricalResults,
+  serializeHistoricalResults,
   type StoredHistoricalResult,
 } from "./historical-ledger.ts";
 import {
@@ -496,7 +497,7 @@ export async function hydrateFromServer(
         remote.historicalResults,
         "id"
       ).slice(-5000) as StoredHistoricalResult[];
-      safeStorageSetArray(storage, HISTORICAL_RESULTS_KEY, mergedHistory);
+      safeStorageSetArray(storage, HISTORICAL_RESULTS_KEY, serializeHistoricalResults(mergedHistory).kept);
     }
 
     // Sync Challenge 1 -> 1 milhão state & history
