@@ -1572,7 +1572,7 @@ function MultiSportCard({
                 : ""}
             </span>
           ) : null}
-          {event.odds.details && <span>Handicap: {event.odds.details}</span>}
+          {event.odds.details && !/[+-]\d{3,}$/.test(event.odds.details) && <span>Handicap: {event.odds.details}</span>}
           {event.odds.overUnder !== null && (
             <span className="mono-num">Total Mais/Menos {event.odds.overUnder}</span>
           )}
@@ -1643,7 +1643,7 @@ function MultiSportCard({
 
           {a.modelProbHome !== null && a.modelProbAway !== null && (
             <p className="card-body-text mono-num">
-              Modelo ({a.validationStatus === "validated" ? "validado" : "em calibração"}): Casa{" "}
+              {a.basis.startsWith("Elo com") ? "Elo testado" : `Modelo (${a.validationStatus === "validated" ? "validado" : "em calibração"})`}: Casa{" "}
               <b>{pct(a.modelProbHome)}</b> · Fora <b>{pct(a.modelProbAway)}</b>
               {a.pythagoreanProbHome !== null && a.pythagoreanProbHome !== undefined
                 ? ` · Pitagórico ${pct(a.pythagoreanProbHome)}`

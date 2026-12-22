@@ -166,7 +166,8 @@ export function parseSpreadDetail(
   if (!m) return null;
   const label = normName(m[1]);
   const line = Number(m[2]);
-  if (!Number.isFinite(line)) return null;
+  // "TB -238" é a odd americana do favorito, e não um handicap de 238 golos.
+  if (!Number.isFinite(line) || Math.abs(line) >= 100) return null;
   const hNorm = normName(event.home);
   const aNorm = normName(event.away);
   const hEntry = findTeamStanding(standings, event.home);
