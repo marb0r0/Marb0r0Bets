@@ -25,6 +25,7 @@ import { learn } from "../src/lib/learning.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
+import { collectOpen } from "./recolher-abertos.ts";
 import { collectSports } from "./recolher-modalidades.ts";
 import { fetchMatchPlays } from "../server/espn-proxy.ts";
 
@@ -238,6 +239,12 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const lessons = learn(books, nowIso);
   write("aprendizagem.json", lessons);
   log(`aprendizagem: ${lessons.jogos} jogos, ${Object.values(lessons.mercados).filter((m) => m.ativa).length} correções em uso`);
+  // Campeonatos que a ESPN não tem. Uma falha aqui também não estraga o resto.
+  if (options.sports !== false) {
+    try { await collectOpen({ read, write, now, log }); }
+    catch (error) { log(`campeonatos abertos: ${error instanceof Error ? error.message : error}`); }
+  }
+
   // 6. Outras modalidades: uma falha aqui não estraga a recolha do futebol.
   if (options.sports !== false) {
     try { await collectSports({ read, write, now, wait, log }); }
