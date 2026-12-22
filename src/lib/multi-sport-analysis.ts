@@ -6,6 +6,9 @@ import { analyzeMultiSportTelemetry, computePythagoreanWinPct, decorrelateMultiS
 import { type MultiSportAgentVote, type MultiSportMarketOpportunity, type MultiSportMatchStudy, type MultiSportLiveOpportunity, type MultiSportLiveStudy, type MultiSportReliabilityBreakdown, type MultiSportExploratoryEdge, type MultiSportSupervisorDecision, type MultiSportAnalysis, type MultiSportEvent, type MultiSportStandings, type MultiSportEventSummary, type MultiSportEnrichment } from "./multi-sport-types.ts";
 import { SPORT_LABELS_PT, normName, parseWinLossRecord, americanOddsToDecimal, powerDeVigBinary, findTeamStanding, parseNum, parseSpreadDetail, logisticProb } from "./multi-sport-odds.ts";
 
+/** Diferença máxima para o mercado que ainda pode ser valor e não um erro do modelo. */
+export const MAX_CREDIBLE_EDGE = 0.12;
+
 /** Médias muito longe da linha do mercado estão noutra escala (época inteira, outra liga): não servem. */
 const plausibleTotal = (total: number, line: number | null) => line === null || !(line > 0) || (total > line * 0.6 && total < line * 1.6);
 
@@ -249,6 +252,8 @@ export function evaluateMultiSportEvent(
     const eH = modelProbHome - fairHomeVal;
     const eA = modelProbAway - fairAwayVal;
     const useHome = eH >= eA;
+    // Sem validação e tão longe do mercado, o erro está no modelo: 11-1 contra 1-12 não é valor no azarão a 33.
+    if (!enrichment?.validationReport?.eligible && Math.max(eH, eA) > MAX_CREDIBLE_EDGE) return null;
     const side: "home" | "away" = useHome ? "home" : "away";
     const selection = useHome ? event.home : event.away;
     const odds = useHome ? homeOddsRaw : awayOddsRaw;
