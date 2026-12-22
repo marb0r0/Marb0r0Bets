@@ -1,5 +1,8 @@
+import { OPEN_LEAGUE_IDS } from "../lib/open-leagues";
+import { lastGamesFromHistory } from "../lib/open-form";
+import { loadHistoricalResults } from "../lib/historical-ledger";
 import { isAdmin } from "../lib/role";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { loadMatchPressure, type MatchView, type TeamIdentity, type TeamPastGame } from "../lib/football";
 import { describeProfile, type TeamProfile } from "../lib/team-profile";
 import { describePressure, HEAT_COLUMNS, HEAT_ROWS, type MatchPressure, type PressureSide } from "../lib/match-pressure";
@@ -67,7 +70,7 @@ function FormColumn({ name, team, games, loading, profile }: { name: string; tea
         <h4>{name}</h4>
       </header>
       {games.length === 0 ? (
-        <p className="muted-inline">{loading ? "A carregar…" : "A ESPN não publica os últimos jogos desta equipa."}</p>
+        <p className="muted-inline">{loading ? "A carregar…" : "Sem últimos jogos publicados para esta equipa."}</p>
       ) : (
         <>
           <ol className="form-list">
@@ -96,6 +99,13 @@ function FormColumn({ name, team, games, loading, profile }: { name: string; tea
 }
 
 export function LastGames({ match, games, loading, profiles }: { match: MatchView; profiles: Record<string, TeamProfile>; games?: { home: TeamPastGame[]; away: TeamPastGame[] }; loading: boolean }) {
+  const open = OPEN_LEAGUE_IDS.has(match.leagueId);
+  const own = useMemo(() => {
+    if (!open) return null;
+    const rows = loadHistoricalResults(window.localStorage);
+    return { home: lastGamesFromHistory(rows, match.leagueId, match.home, match.kickoff), away: lastGamesFromHistory(rows, match.leagueId, match.away, match.kickoff) };
+  }, [open, match]);
+  if (own) { games = own; loading = false; }
   return (
     <div className="form-columns">
       <FormColumn name={match.home} team={match.homeTeam} games={games?.home ?? []} loading={loading} profile={profiles[match.homeTeam?.id ?? ""]} />

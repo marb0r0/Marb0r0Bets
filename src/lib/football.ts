@@ -1,3 +1,4 @@
+import { OPEN_COMPETITIONS } from "./open-leagues.ts";
 import { MORE_COMPETITIONS } from "./more-leagues.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import { MARKET_FORECAST_MODEL_WEIGHT } from "./model-evidence.ts";
@@ -102,7 +103,7 @@ const MAIN_COMPETITIONS = [
 ] as const;
 /** Todos os campeonatos da app. */
 export const COMPETITIONS = [...MAIN_COMPETITIONS, ...MORE_COMPETITIONS];
-type Competition = typeof COMPETITIONS[number];
+type Competition = {id:string;name:string};
 type AmericanSide = { close?: { odds?: string }; open?: { odds?: string }; current?: { odds?: string } };
 type AmericanOdds = { moneyline?: { home?: AmericanSide; draw?: AmericanSide; away?: AmericanSide } };
 type EspnTotalSide = { close?: { line?: string; odds?: string }; current?: { line?: string; odds?: string } };
@@ -1261,7 +1262,7 @@ function persistBoardSnapshot(date:string,board:Board){
 /** Quadro feito com jogos de outra fonte, no mesmo formato da ESPN. Fica "parcial": faltam ligas e odds. */
 export function boardFromEvents(items:Array<{league:string;event:EspnEvent}>,source:string):Board{
   const matches=items.flatMap(({league,event})=>{
-    const competition=COMPETITIONS.find(c=>c.id===league),match=competition?mapEvent(event,competition,[]):null;
+    const competition=COMPETITIONS.find(c=>c.id===league)??OPEN_COMPETITIONS.find(c=>c.id===league),match=competition?mapEvent(event,competition,[]):null;
     return match?[match]:[];
   });
   return {generatedAt:new Date().toISOString(),matches,source,feedStatus:"partial",failedLeagues:["ESPN"],fromCache:false};

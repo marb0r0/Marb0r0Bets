@@ -1,6 +1,7 @@
 import { isValidDateYyyymmdd } from "../espn-proxy.ts";
 import { loadBackupBoard } from "../football-data-org.ts";
-import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "../../src/lib/football.ts";
+import { loadServerBoard } from "../open-games.ts";
+import { mergeBoardWithFallback, type Board } from "../../src/lib/football.ts";
 import {
   applySecurityHeaders,
   readQueryString,
@@ -56,7 +57,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   let pending = footballBoardInflight.get(date);
   if (!pending) {
     pending = (async () => {
-      const fresh = await fetchFootballBoardByDateDirect(date, []);
+      const fresh = await loadServerBoard(date);
       const ts = Date.now();
       const prior = footballBoardCache.get(date);
       const merged = mergeBoardWithFallback(fresh, prior?.board ?? null);

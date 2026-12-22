@@ -30,7 +30,7 @@ function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; s
       <p className="day-pick-game">
         <TeamCrest name={match.home} team={match.homeTeam} size={20} />
         <TeamCrest name={match.away} team={match.awayTeam} size={20} />
-        <span>{match.home} – {match.away}</span>
+        <span>{match.home} – {match.away}<small>{match.league}</small></span>
         <time dateTime={match.kickoff}>{timeOf(match.kickoff)}</time>
       </p>
       <div className="day-pick-bet">

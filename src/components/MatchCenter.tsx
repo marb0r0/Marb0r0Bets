@@ -1,3 +1,4 @@
+import { OPEN_LEAGUE_IDS, OPEN_SOURCE } from "../lib/open-leagues";
 import { isAdmin } from "../lib/role";
 import { AgentVotes } from "./AgentVotes";
 import { fetchTeamProfiles } from "../lib/dados-client";
@@ -1058,6 +1059,11 @@ export function MatchCard({
           </dl>
           {m.phase !== "post" && !livePaused && (
             <BetTiersPanel match={m} report={agentReport} live={liveForecast} liveReport={liveReport} slip={slip} togglePick={togglePick} weak={!reliable} />
+          )}
+          {OPEN_LEAGUE_IDS.has(m.leagueId) && (
+            <p className="fine-print">
+              Jogos, resultados e odds de <a href={OPEN_SOURCE.url} target="_blank" rel="noopener noreferrer">{OPEN_SOURCE.name}</a>, atualizados uma vez por dia. Este campeonato não tem acompanhamento em direto.
+            </p>
           )}
           {onInspectMatch && (
             <button type="button" className="secondary-btn" onClick={() => onInspectMatch(m.id)}>

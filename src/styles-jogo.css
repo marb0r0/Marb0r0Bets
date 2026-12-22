@@ -280,3 +280,4 @@ button.date-display:hover, button.date-display[aria-expanded="true"] { border-co
   .day-picks-filters select { flex: 1; min-width: 0; min-height: 44px; }
 }
 .admin-tools { margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }
+.day-pick-game small { display: block; font-size: 12px; opacity: 0.85; }

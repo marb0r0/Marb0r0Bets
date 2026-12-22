@@ -15,6 +15,7 @@ on:
       - ".github/workflows/recolher-dados.yml"
       - "scripts/recolher.ts"
       - "scripts/recolher-modalidades.ts"
+      - "scripts/recolher-abertos.ts"
 
 permissions:
   contents: write

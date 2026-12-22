@@ -24,7 +24,8 @@ import {
 } from "./server/http-utils.ts";
 import { mergeById } from "./server/workspace.ts";
 import { AGENT_AUDIT_LEDGER_MAX_RECORDS, mergeImmutableAgentSnapshots, type DailyAgentPredictionRecord } from "./src/lib/agent-learning.ts";
-import { fetchFootballBoardByDateDirect, mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
+import { loadServerBoard } from "./server/open-games.ts";
+import { mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
 import betclicSlotsHandler from "./server/handlers/betclic-slots.ts";
 import telegramHandler, { runScheduledPreMatchDigest } from "./server/handlers/telegram.ts";
 import {
@@ -547,7 +548,7 @@ async function startServer() {
     let pending = footballBoardInflight.get(date);
     if (!pending) {
       pending = (async () => {
-        const fresh = await fetchFootballBoardByDateDirect(date, []);
+        const fresh = await loadServerBoard(date);
         const ts = Date.now();
         const prior = footballBoardCache.get(date);
         const merged = mergeBoardWithFallback(fresh, prior?.board ?? null);

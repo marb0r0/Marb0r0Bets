@@ -3,6 +3,7 @@ import { buildBetTiers, TIERS, type BetTiers, type TierBet, type TierId } from "
 import type { MatchAgentReport } from "./agent-types.ts";
 import type { BetclicOdds } from "./betclic-odds.ts";
 import { resolveBinaryMarketOutcome } from "./calibration.ts";
+import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
 import { forecastProbabilities, type MatchView } from "./football.ts";
 
 export type DayPick = { match: MatchView; bet: TierBet; tier: TierId };
@@ -29,7 +30,8 @@ export function buildDayPicks({ matches, reports, betclic, now = Date.now() }: I
       built[id].flatMap((bet) => {
         // Só apostas que o resultado final decide, para se poder dizer depois se acertaram.
         if (resolveBinaryMarketOutcome(bet.market, 0, 0) === null) return [];
-        const data = (match.odds ? 0.4 : 0) + (match.modelSource === "historical-strength" ? 0.2 : 0);
+        // O modelo foi medido nas grandes ligas: com dados iguais, são elas que aparecem primeiro.
+        const data = (PRIORITY_LEAGUE_IDS.includes(match.leagueId) ? 0.5 : match.leagueId.startsWith("por.") ? 0.4 : 0) + (match.odds ? 0.4 : 0) + (match.modelSource === "historical-strength" ? 0.2 : 0);
         return [{ match, bet, tier: id, rank: bet.score + data }];
       })).sort((a, b) => b.rank - a.rank || b.bet.probability - a.bet.probability);
     const first: DayPick[] = [], later: DayPick[] = [];

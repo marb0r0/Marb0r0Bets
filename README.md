@@ -76,3 +76,7 @@ A aplicação destina-se a análise e entretenimento, não a aconselhamento fina
 ## Validação dos prognósticos multi-desporto
 
 A aplicação distingue estimativas exploratórias de modelos historicamente validados. As recomendações para modalidades fora do futebol ficam bloqueadas até existirem previsões pré-evento auditáveis e evidência fora da amostra de desempenho superior ao mercado sem margem. Consulta [`docs/MULTISPORT_VALIDATION.md`](docs/MULTISPORT_VALIDATION.md) para a metodologia e os critérios de ativação.
+
+## Créditos
+
+Os campeonatos que a ESPN não publica (Liga Portugal 2, Liga 3, Suíça, Polónia e outros) vêm de [open-matchday](https://github.com/oladeeayo/open-matchday), para uso não comercial: não se pode cobrar acesso a esses dados.
