@@ -69,8 +69,8 @@ type RawCompetitor = {
   curatedRank?: { current?: number };
   records?: Array<{ type?: string; name?: string; summary?: string }>;
   linescores?: Array<{ displayValue?: string; value?: number }>;
-  team?: { id?: string; displayName?: string; shortDisplayName?: string };
-  athlete?: { displayName?: string };
+  team?: { id?: string; displayName?: string; shortDisplayName?: string; logo?: string };
+  athlete?: { displayName?: string; flag?: { href?: string } };
   displayName?: string;
 };
 
@@ -178,6 +178,12 @@ function dateKey(offset: number) {
     "-" +
     String(d.getUTCDate()).padStart(2, "0")
   );
+}
+
+/** Emblema da equipa ou bandeira do atleta, só dos servidores da ESPN. */
+function logoOf(c: RawCompetitor | undefined): string | null {
+  const url = c?.team?.logo ?? c?.athlete?.flag?.href ?? "";
+  return /^https:\/\/[a-z0-9.-]*espncdn\.com\//i.test(url) ? url : null;
 }
 
 function nameOf(c: RawCompetitor | undefined, fallback: string) {
@@ -305,6 +311,8 @@ function mapEvent(
     awayWinPct: aRec.winPct,
     homeGamesPlayed: hRec.games,
     awayGamesPlayed: aRec.games,
+    homeLogo: logoOf(home),
+    awayLogo: logoOf(away),
     homeRank,
     awayRank,
     linescores,
@@ -934,47 +942,3 @@ export async function loadMultiSportEventSummary(
   summaryInflight.set(key, task);
   return task;
 }
-
-export const MULTI_SPORT_FEED_COVERAGE = [
-  {
-    sport: "Basquetebol",
-    competitions: ["NBA", "WNBA", "NCAA Masculino", "NCAA Feminino"],
-    status: "Ligado",
-  },
-  { sport: "Ténis", competitions: ["ATP", "WTA"], status: "Ligado" },
-  {
-    sport: "Hóquei no Gelo",
-    competitions: ["NHL · Classificações, estatísticas e odds"],
-    status: "Ligado",
-  },
-  {
-    sport: "Basebol",
-    competitions: ["MLB · Classificações, parciais e líderes"],
-    status: "Ligado",
-  },
-  {
-    sport: "Futebol Americano",
-    competitions: ["NFL", "NCAA Football · Previsão de confronto e odds"],
-    status: "Ligado",
-  },
-  {
-    sport: "MMA / Combate",
-    competitions: ["UFC · Cartaz e resultados oficiais"],
-    status: "Ligado",
-  },
-  {
-    sport: "Andebol",
-    competitions: ["EHF Champions League", "Campeonatos nacionais", "Resultados e calendário"],
-    status: "Grátis · chave necessária",
-  },
-  {
-    sport: "Futsal",
-    competitions: ["UEFA Futsal Champions League", "Liga Placard", "Ligas nacionais"],
-    status: "Grátis · chave necessária",
-  },
-  {
-    sport: "CS2",
-    competitions: ["Majors", "ESL Pro League", "BLAST Premier", "IEM"],
-    status: "Grátis · chave necessária",
-  },
-] as const;

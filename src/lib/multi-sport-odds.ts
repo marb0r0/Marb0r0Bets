@@ -215,7 +215,7 @@ export function translateInjuryStatus(raw: string): string {
   if (s === "out") return "De fora";
   if (s === "questionable") return "Questionável";
   if (s === "doubtful") return "Em dúvida";
-  if (s === "day-to-day" || s === "day to day") return "Dia a dia";
+  if (s === "day-to-day" || s === "day to day") return "Em dúvida";
   if (s === "probable") return "Provável";
   if (s === "suspended") return "Suspenso";
   if (s === "injured reserve" || s === "ir") return "Lista de lesionados";

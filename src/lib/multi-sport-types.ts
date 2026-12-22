@@ -182,6 +182,8 @@ export type MultiSportEvent = {
   awayWinPct?: number | null;
   homeGamesPlayed?: number;
   awayGamesPlayed?: number;
+  homeLogo?: string | null;
+  awayLogo?: string | null;
   homeRank?: number | null;
   awayRank?: number | null;
   linescores?: { home: string[]; away: string[] } | null;
