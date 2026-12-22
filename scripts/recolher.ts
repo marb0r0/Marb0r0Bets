@@ -132,6 +132,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     return evidence.get(month)!;
   };
   let contexts = 0;
+  const leagueHistory = (league: string) => history.filter((row) => row.leagueId === league);
   const recordedIds = new Set<string>();
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
@@ -140,7 +141,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
       if (match.phase !== "pre" || !(left > 0) || left > 36 * HOUR || !hasReliableForecast(match) || recordedIds.has(match.id)) continue;
       // Onzes, lesões e tabela só interessam perto do jogo.
       const context = left < 8 * HOUR && contexts < CONTEXTS ? (contexts += 1, await loadMatchAgentContext(match.leagueId, match.id).catch(() => null)) : null;
-      const report = runMatchAgents(match, context, null);
+      // Com o histórico o estudo inclui remates e cantos, como na aplicação.
+      const report = runMatchAgents(match, context, null, { historicalResults: leagueHistory(match.leagueId) });
       for (const vote of report.agentConsensus.votes) (state.nomes ??= {})[vote.id] = vote.agent;
       const target = file(monthKey(Date.parse(match.kickoff)));
       const snapshot = buildSnapshot({
