@@ -446,7 +446,7 @@ test("formatDailySlateHeader and reactive live goal/red-card cards format cleanl
     nextCallReason: "Após o golo de Benfica (0-1), ainda há tempo e ritmo ofensivo para surgir pelo menos mais 1 golo.",
   });
   assert.ok(goalCard.includes("GOLO · BENFICA MARCOU · 38'"));
-  assert.ok(goalCard.includes("A seguir: MAIS DE 1\\.5 GOLOS"));
+  assert.ok(goalCard.includes("Prognóstico: MAIS DE 1\\.5 GOLOS"));
 
   const redCard = formatLiveReadingAlert({
     matchId: "m-red",

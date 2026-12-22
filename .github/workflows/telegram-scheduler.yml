@@ -84,9 +84,9 @@ jobs:
           mkdir -p estado; touch estado/telegram
           chamar() {
             jq -n --rawfile estado estado/telegram --arg mode "$2" \
-              '(if $mode == "" then {} else {mode: $mode} end) + (if $estado == "" then {} else {estado: $estado} end)' > pedido.json
+              '(if $mode == "" then {} else {mode: $mode} end) + {estado: $estado}' > pedido.json
             # Sem repetição automática: repetir uma chamada que já enviou mensagens duplicava-as.
-            curl -fsS --connect-timeout 10 --max-time 60 -X POST \
+            curl -fsS --connect-timeout 10 --max-time 90 -X POST \
               -H "Authorization: Bearer ${CRON_SECRET}" \
               -H "Content-Type: application/json" \
               --data-binary @pedido.json -o resposta.json "${APP_PUBLIC_URL%/}$1" || return 1
