@@ -1,5 +1,6 @@
 /** Junta ao quadro da ESPN os campeonatos que ela não publica. */
-import { boardFromEvents, fetchFootballBoardByDateDirect, type Board, type EspnEvent } from "../src/lib/football.ts";
+import { crestPath } from "../src/lib/emblemas.ts";
+import { boardFromEvents, fetchFootballBoardByDateDirect, type Board, type EspnEvent, type TeamIdentity } from "../src/lib/football.ts";
 import type { OpenGame } from "../src/lib/open-leagues.ts";
 import { loadOpenGames } from "./dados.ts";
 
@@ -34,7 +35,16 @@ export function addOpenGames(board: Board, games: OpenGame[], date: string, now 
   };
 }
 
+/** Dá emblema a quem vem sem ele. Sem número da ESPN o id fica vazio. */
+export function addCrests(board: Board): Board {
+  const crest = (league: string, name: string, team: TeamIdentity | null | undefined) => {
+    const logo = team?.logo ? null : crestPath(league, name);
+    return logo ? { id: team?.id ?? "", logo } : team;
+  };
+  return { ...board, matches: board.matches.map((m) => ({ ...m, homeTeam: crest(m.leagueId, m.home, m.homeTeam), awayTeam: crest(m.leagueId, m.away, m.awayTeam) })) };
+}
+
 export async function loadServerBoard(date: string): Promise<Board> {
   const [board, open] = await Promise.all([fetchFootballBoardByDateDirect(date, []), loadOpenGames().catch(() => null)]);
-  return addOpenGames(board, Array.isArray(open?.jogos) ? open.jogos : [], date);
+  return addCrests(addOpenGames(board, Array.isArray(open?.jogos) ? open.jogos : [], date));
 }

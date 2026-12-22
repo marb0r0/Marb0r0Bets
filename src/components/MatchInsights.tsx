@@ -106,6 +106,18 @@ export function LastGames({ match, games, loading, profiles }: { match: MatchVie
     return { home: lastGamesFromHistory(rows, match.leagueId, match.home, match.kickoff), away: lastGamesFromHistory(rows, match.leagueId, match.away, match.kickoff) };
   }, [open, match]);
   if (own) { games = own; loading = false; }
+  const [findCrest, setFindCrest] = useState<typeof import("../lib/emblemas").crestPath | null>(null);
+  const missing = !findCrest && !!games && [...games.home, ...games.away].some((g) => !g.opponentLogo);
+  useEffect(() => {
+    if (!missing) return;
+    let active = true;
+    void import("../lib/emblemas").then((m) => { if (active) setFindCrest(() => m.crestPath); }, () => undefined);
+    return () => { active = false; };
+  }, [missing]);
+  if (games && findCrest) {
+    const withCrest = (list: TeamPastGame[]) => list.map((g) => (g.opponentLogo ? g : { ...g, opponentLogo: findCrest(match.leagueId, g.opponent) }));
+    games = { home: withCrest(games.home), away: withCrest(games.away) };
+  }
   return (
     <div className="form-columns">
       <FormColumn name={match.home} team={match.homeTeam} games={games?.home ?? []} loading={loading} profile={profiles[match.homeTeam?.id ?? ""]} />
