@@ -1,0 +1,104 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Flame } from "lucide-react";
+import type { MatchView } from "../lib/football";
+import { footballTicker, loadOtherSportsTicker, orderTicker, type TickerItem, type TickerSide, type TickerSport } from "../lib/ticker";
+
+const ICONS: Record<TickerSport, string[]> = {
+  football: ["M12 7.5l4.3 3.1-1.6 5h-5.4l-1.6-5z", "M12 7.5V3.2M16.3 10.6l4.2-1.3M14.7 15.6l2.6 3.6M9.3 15.6l-2.6 3.6M7.7 10.6L3.5 9.3"],
+  basketball: ["M3 12h18M12 3v18", "M5.6 5.6c3.6 3.6 3.6 9.2 0 12.8M18.4 5.6c-3.6 3.6-3.6 9.2 0 12.8"],
+  hockey: ["M6 9.5c0 3 12 3 12 0M6 9.5v5c0 3 12 3 12 0v-5c0-3-12-3-12 0z"],
+  "american-football": ["M4.5 19.5c-2-7 5-16 15-15 1 10-8 17-15 15z", "M9 15l6-6M10.5 11.5l2 2M12.5 9.5l2 2"],
+};
+const SPORT_NAMES: Record<TickerSport, string> = { football: "Futebol", basketball: "Basquetebol", hockey: "Hóquei no gelo", "american-football": "Futebol americano" };
+
+function SportIcon({ sport }: { sport: TickerSport }) {
+  const round = sport === "football" || sport === "basketball";
+  return (
+    <svg className="ticker-sport" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {round && <circle cx="12" cy="12" r="9" />}
+      {ICONS[sport].map((d) => <path key={d} d={d} />)}
+    </svg>
+  );
+}
+
+function Crest({ side }: { side: TickerSide }) {
+  const [failed, setFailed] = useState(false);
+  return side.logo && !failed
+    ? <img className="ticker-crest" src={side.logo} alt="" width="24" height="24" loading="lazy" onError={() => setFailed(true)} />
+    : <span className="ticker-crest is-text" aria-hidden="true">{side.name.replace(/^(FC|SC|CD|C\.D\.) /, "").slice(0, 3).toUpperCase()}</span>;
+}
+
+/** Barra no topo da aplicação com os jogos de hoje: em direto, a seguir e terminados. */
+export function HighlightsBar({ matches, onOpen }: { matches: MatchView[]; onOpen: (item: TickerItem) => void }) {
+  const [others, setOthers] = useState<TickerItem[]>([]);
+  const [everything, setEverything] = useState(false);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const track = useRef<HTMLUListElement>(null);
+  const live = others.some((item) => item.phase === "in");
+
+  useEffect(() => {
+    let active = true;
+    const load = () => { if (!document.hidden) void loadOtherSportsTicker().then((items) => { if (active) setOthers(items); }); };
+    load();
+    const timer = window.setInterval(load, live ? 60_000 : 300_000);
+    document.addEventListener("visibilitychange", load);
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", load); };
+  }, [live]);
+
+  const all = useMemo(() => orderTicker([...footballTicker(matches), ...others]), [matches, others]);
+  const featured = useMemo(() => all.filter((item) => item.featured), [all]);
+  const items = everything || featured.length === 0 ? all : featured;
+
+  const measure = () => {
+    const el = track.current;
+    if (!el) return;
+    const next = { left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 };
+    setEdges((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
+  };
+  useEffect(() => {
+    measure();
+    const el = track.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [items.length]);
+  const scroll = (direction: 1 | -1) => {
+    const el = track.current;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el?.scrollBy({ left: direction * el.clientWidth * 0.8, behavior: calm ? "auto" : "smooth" });
+  };
+
+  if (all.length === 0) return null;
+  return (
+    <section className="ticker" aria-label="Jogos de hoje em destaque">
+      <button
+        type="button" className="ticker-filter" aria-pressed={!everything} aria-label={everything ? "Todos os jogos de hoje. Mostrar só os destaques" : "Em destaque. Mostrar todos os jogos de hoje"}
+        title={everything ? "Mostrar só os destaques" : "Mostrar todos os jogos de hoje"}
+        onClick={() => { setEverything((v) => !v); track.current?.scrollTo({ left: 0 }); }}
+      >
+        <Flame size={16} aria-hidden="true" />
+        <span>{everything ? "Todos" : "Em destaque"}</span>
+      </button>
+      <button type="button" className="ticker-arrow" aria-label="Jogos anteriores" disabled={!edges.left} onClick={() => scroll(-1)}><ChevronLeft size={18} /></button>
+      <ul ref={track} onScroll={measure}>
+        {items.map((item) => (
+          <li key={`${item.sport}:${item.id}`}>
+            <button
+              type="button" className={`ticker-game is-${item.phase}`} onClick={() => onOpen(item)}
+              title={`${item.home.name} – ${item.away.name}, ${item.league}`}
+              aria-label={`${SPORT_NAMES[item.sport]}, ${item.league}: ${item.home.name} ${item.home.score ?? ""} – ${item.away.score ?? ""} ${item.away.name}. ${item.phase === "in" ? "Em direto, " : ""}${item.label}`}
+            >
+              <SportIcon sport={item.sport} />
+              <span className="ticker-label">{item.label}</span>
+              <Crest side={item.home} />
+              <b>{item.home.score !== null && item.away.score !== null ? `${item.home.score} - ${item.away.score}` : "-"}</b>
+              <Crest side={item.away} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button type="button" className="ticker-arrow" aria-label="Mais jogos" disabled={!edges.right} onClick={() => scroll(1)}><ChevronRight size={18} /></button>
+    </section>
+  );
+}

@@ -14,7 +14,7 @@ const timeOf = (kickoff: string) =>
 
 export default function TodayPage({
   matches, loading, highlightedTeams, agentContexts, liveDetails, livePrevTelemetry, degradedLiveCategories,
-  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, onNextDay, renderFullPanel,
+  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, renderFullPanel,
 }: {
   matches: MatchView[];
   loading: boolean;
@@ -28,13 +28,17 @@ export default function TodayPage({
   togglePick: (pick: SlipPick) => void;
   onInspectMatch: (matchId: string) => void;
   onSeeAll: () => void;
-  onNextDay?: () => void;
   renderFullPanel: () => ReactNode;
 }) {
+  const [showAll, setShowAll] = useState(false);
   const [showPanel, setShowPanel] = useState(false);
   const live = useMemo(() => matches.filter((m) => m.phase === "in"), [matches]);
   const upcoming = useMemo(
     () => matches.filter((m) => m.phase === "pre").sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)),
+    [matches]
+  );
+  const finished = useMemo(
+    () => matches.filter((m) => m.phase === "post").sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff)),
     [matches]
   );
   const top = useMemo(
@@ -110,30 +114,36 @@ export default function TodayPage({
         </section>
       )}
 
-      <section aria-labelledby="today-next">
-        <div className="section-line">
+      {upcoming.length > 0 && (
+        <section aria-labelledby="today-next">
           <h2 id="today-next">Próximos jogos</h2>
-          {matches.length > 0 && (
-            <button type="button" className="link-btn" onClick={onSeeAll}>
-              Ver todos ({matches.length})
+          <div className="match-list">{(showAll ? upcoming : upcoming.slice(0, GAMES_SHOWN)).map(card)}</div>
+          {upcoming.length > GAMES_SHOWN && !showAll && (
+            <button type="button" className="secondary-btn" onClick={() => setShowAll(true)}>
+              Mostrar mais {upcoming.length - GAMES_SHOWN} jogos
             </button>
           )}
-        </div>
-        {upcoming.length > 0 ? (
-          <div className="match-list">{upcoming.slice(0, GAMES_SHOWN).map(card)}</div>
-        ) : (
-          <div className="empty-box">
-            <div className="stack-sm">
-              <span>Não há mais jogos por começar neste dia.</span>
-              {onNextDay && (
-                <button type="button" className="primary-btn" onClick={onNextDay}>
-                  Ver o dia seguinte
-                </button>
-              )}
-            </div>
+        </section>
+      )}
+
+      {finished.length > 0 && (
+        <section aria-labelledby="today-done">
+          <h2 id="today-done">Terminados</h2>
+          <div className="match-list">{finished.slice(0, GAMES_SHOWN).map(card)}</div>
+          {finished.length > GAMES_SHOWN && (
+            <button type="button" className="secondary-btn" onClick={onSeeAll}>Ver todos em Jogos</button>
+          )}
+        </section>
+      )}
+
+      {matches.length === 0 && (
+        <div className="empty-box">
+          <div className="stack-sm">
+            <span>Hoje não há jogos nas competições seguidas.</span>
+            <button type="button" className="primary-btn" onClick={onSeeAll}>Ver outros dias</button>
           </div>
-        )}
-      </section>
+        </div>
+      )}
 
       <section>
         <button type="button" className="secondary-btn" aria-expanded={showPanel} onClick={() => setShowPanel((v) => !v)}>

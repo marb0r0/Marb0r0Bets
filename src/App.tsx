@@ -26,6 +26,7 @@ import {
   collectCompletedMatchesForLedger,
   removeUnplayedResults,
   extractLiveTelemetrySnapshot,
+  footballDateKey,
   loadBoard,
   loadMatchDetails,
   mergeBoardWithFallback,
@@ -73,6 +74,9 @@ import {
 import { autoSettleTipsFromMatchesOnServer, resolveFinishedMatchesWithHistory } from "./lib/auto-settle";
 import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects";
 import { BrandName, BrandSymbol } from "./components/Brand";
+import { DayPicker } from "./components/DayPicker";
+import { HighlightsBar } from "./components/HighlightsBar";
+import { clampOffset, dayText, MAX_DAY_OFFSET } from "./lib/calendar-month";
 import AccessGate from "./components/AccessGate";
 import AppErrorBoundary, { PanelSkeleton } from "./components/AppErrorBoundary";
 import type { HubTab } from "./components/IntelligenceHub";
@@ -138,6 +142,7 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [sportsSearch, setSportsSearch] = useState("");
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
   // O script theme-init.js já aplicou a escolha guardada ou a preferência do sistema.
@@ -596,6 +601,31 @@ export default function App() {
   }, [board?.feedStatus, board?.failedLeagues.length, dateOffset, loading, refreshing]);
 
   const matches = useMemo(() => board?.matches ?? [], [board?.matches]);
+  // Ao mudar de dia, os jogos do dia anterior não ficam à vista por baixo da data nova.
+  const boardIsCurrent = boardDateOffsetRef.current === dateOffset;
+  const dayMatches = useMemo(() => (boardIsCurrent ? matches : []), [boardIsCurrent, matches]);
+
+  // A página Hoje mostra sempre o dia de hoje; os outros dias veem-se em Jogos.
+  useEffect(() => {
+    if (page === "Visão geral" && dateOffset !== 0) setDateOffset(0);
+  }, [page, dateOffset]);
+
+  // Jogos de hoje para a barra do topo, também enquanto se consulta outro dia.
+  const [todayMatches, setTodayMatches] = useState<MatchView[]>([]);
+  useEffect(() => {
+    if (boardDateOffsetRef.current === 0 && matches.length) setTodayMatches(matches);
+  }, [matches]);
+  useEffect(() => {
+    if (dateOffset === 0) return;
+    let active = true;
+    const load = () => {
+      if (document.hidden) return;
+      void loadBoard(0).then((data) => { if (active && data.matches.length) setTodayMatches(data.matches); }).catch(() => undefined);
+    };
+    load();
+    const timer = window.setInterval(load, 120_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [dateOffset]);
   useEffect(() => {
     liveMatchesRef.current = matches;
   }, [matches]);
@@ -1527,28 +1557,9 @@ export default function App() {
           ? "Sem jogos"
           : "Sem ligação";
 
-  const selectedDateLabel =
-    dateOffset === 0
-      ? "Hoje"
-      : dateOffset === 1
-        ? "Amanhã"
-        : dateOffset === -1
-          ? "Ontem"
-          : new Date(Date.now() + dateOffset * 86400000).toLocaleDateString(
-              "pt-PT",
-              { day: "2-digit", month: "short" }
-            );
-  const fullDateLabel = new Date(
-    Date.now() + dateOffset * 86400000
-  ).toLocaleDateString("pt-PT", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-  });
-
   const combinedSlipOdds = slip.reduce((acc, p) => acc * p.odds, 1);
   const inspectedMatch = inspectedMatchId
-    ? matches.find((m) => m.id === inspectedMatchId) ?? null
+    ? matches.find((m) => m.id === inspectedMatchId) ?? todayMatches.find((m) => m.id === inspectedMatchId) ?? null
     : null;
 
   if (authState !== "authenticated") {
@@ -1585,6 +1596,7 @@ export default function App() {
               className={`nav-item${page === target ? " active" : ""}${more ? " is-more" : ""}`}
               aria-current={page === target ? "page" : undefined}
               onClick={() => {
+                setSportsSearch("");
                 setPage(target);
                 setMobileNavOpen(false);
               }}
@@ -1640,6 +1652,18 @@ export default function App() {
       )}
 
       <main id="main-content" className="main-area" tabIndex={-1}>
+        <HighlightsBar
+          matches={todayMatches}
+          onOpen={(item) => {
+            if (item.sport === "football") {
+              setInspectedMatchId(item.id);
+              return;
+            }
+            setDateOffset(item.day);
+            setSportsSearch(item.home.name);
+            setPage("Outras modalidades");
+          }}
+        />
         <header className="topbar">
           <div className="topbar-left">
             <button
@@ -1785,40 +1809,15 @@ export default function App() {
 
           <div className="page-header">
             <div>
-              <h1>{page === "Visão geral" ? selectedDateLabel : PAGE_LABELS[page]}</h1>
+              <h1>{PAGE_LABELS[page]}</h1>
+              {page === "Visão geral" && <p className="page-day">{dayText(footballDateKey(0), { weekday: "long", day: "numeric", month: "long" })}</p>}
             </div>
 
-            {(page === "Visão geral" ||
-              page === "Jogos e mercados" ||
+            {(page === "Jogos e mercados" ||
               page === "Scanner e simulador" ||
               page === "Outras modalidades" ||
               page === "1 a 1 milhão") && (
-              <div className="date-switcher">
-                <button
-                  type="button"
-                  className="date-step-btn"
-                  onClick={() => setDateOffset((v) => Math.max(-7, v - 1))}
-                  disabled={dateOffset <= -7}
-                  aria-label="Dia anterior"
-                >
-                  <ChevronLeft size={16} />
-                </button>
-                <div className="date-display">
-                  <CalendarDays size={15} />
-                  <span>
-                    {fullDateLabel}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="date-step-btn"
-                  onClick={() => setDateOffset((v) => Math.min(7, v + 1))}
-                  disabled={dateOffset >= 7}
-                  aria-label="Dia seguinte"
-                >
-                  <ChevronRight size={16} />
-                </button>
-              </div>
+              <DayPicker today={footballDateKey(0)} offset={dateOffset} onChange={setDateOffset} />
             )}
           </div>
 
@@ -1856,8 +1855,8 @@ export default function App() {
             <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Visão geral">
               <Suspense fallback={<PanelSkeleton label="A carregar visão geral…" />}>
                 <TodayPage
-                  matches={matches}
-                  loading={loading}
+                  matches={dayMatches}
+                  loading={loading || !boardIsCurrent}
                   highlightedTeams={highlightedTeams}
                   agentContexts={agentContexts}
                   liveDetails={liveDetails}
@@ -1868,7 +1867,6 @@ export default function App() {
                   togglePick={togglePick}
                   onInspectMatch={setInspectedMatchId}
                   onSeeAll={() => setPage("Jogos e mercados")}
-                  onNextDay={dateOffset < 7 ? () => setDateOffset((v) => Math.min(7, v + 1)) : undefined}
                   renderFullPanel={() => (
                     <OverviewPage
                   board={board}
@@ -1914,14 +1912,14 @@ export default function App() {
             <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Jogos e mercados">
               <Suspense fallback={<PanelSkeleton label="A carregar jogos e mercados…" />}>
                 <MatchCenter
-                  matches={matches}
-                  totalBoardMatches={matches.length}
+                  matches={dayMatches}
+                  totalBoardMatches={dayMatches.length}
                   highlightedTeams={highlightedTeams}
                   loading={loading}
                   statusLabel={feedLabel}
                   refreshing={refreshing}
                   refresh={() => void refresh(true)}
-                  onNextDay={dateOffset < 7 ? () => setDateOffset((v) => Math.min(7, v + 1)) : undefined}
+                  onNextDay={dateOffset < MAX_DAY_OFFSET ? () => setDateOffset((v) => clampOffset(v + 1)) : undefined}
                   agentContexts={agentContexts}
                   liveDetails={liveDetails}
                   livePrevTelemetry={livePrevTelemetry}
@@ -1997,6 +1995,8 @@ export default function App() {
             <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Outras modalidades">
               <Suspense fallback={<PanelSkeleton label="A carregar modalidades e mercados…" />}>
                 <SportsHub
+                  key={sportsSearch}
+                  initialSearch={sportsSearch}
                   dateOffset={dateOffset}
                   slip={slip}
                   togglePick={togglePick}
