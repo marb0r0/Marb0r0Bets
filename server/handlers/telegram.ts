@@ -15,6 +15,7 @@ import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evid
 import {
   calculateLiveForecast,
   parseLastGames,
+  removeUnplayedResults,
   collectCompletedMatchesForLedger,
   fetchFootballBoardByDateDirect,
   getLeaguePrior,
@@ -1012,6 +1013,8 @@ async function settleTrackedPicks(
   for (const pick of pending) {
     const match = byId.get(pick.matchId);
     if (!match || (match.phase !== "in" && match.phase !== "post")) continue;
+    // Jogo adiado ou cancelado: sem marcador não há resultado a fechar.
+    if (match.homeScore === null || match.awayScore === null) continue;
     const hs = Number(match.homeScore);
     const as = Number(match.awayScore);
     if (!Number.isFinite(hs) || !Number.isFinite(as)) continue;
@@ -1478,6 +1481,7 @@ async function backfillHistoricalResults(
   if (!datesToFetch.includes(deepDate)) datesToFetch.push(deepDate);
 
   const completed: HistoricalMatchResult[] = [];
+  const seenMatches: MatchView[] = [];
   const fetchedDates: string[] = [];
   try {
     for (const date of datesToFetch) {
@@ -1491,6 +1495,7 @@ async function backfillHistoricalResults(
         continue;
       }
       completed.push(...collectCompletedMatchesForLedger(board.matches));
+      seenMatches.push(...board.matches);
       fetchedDates.push(date);
     }
     offset = (offset + 1) % 180;
@@ -1509,7 +1514,7 @@ async function backfillHistoricalResults(
         FROM marborobets_workspace WHERE workspace_key = 'primary' LIMIT 1
       `) as Array<{ results?: unknown }>;
       existing = Array.isArray(rows[0]?.results) ? (rows[0].results as HistoricalMatchResult[]) : [];
-      const sanitized = sanitizeHistoricalLedger([...existing, ...completed], 15_000);
+      const sanitized = sanitizeHistoricalLedger(removeUnplayedResults([...existing, ...completed], seenMatches), 15_000);
       historicalResults = sanitized.results;
       duplicatesRemoved = sanitized.duplicatesRemoved;
       invalidDropped = sanitized.invalidDropped;

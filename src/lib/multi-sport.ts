@@ -2112,6 +2112,8 @@ function mapEvent(
     competitors.find((x) => x.homeAway === "away") ?? competitors[1];
   const status = event.status?.type ?? comp?.status?.type;
   const state = status?.state;
+  // Adiado, cancelado ou interrompido: a ESPN publica 0-0 em "post", mas não há resultado.
+  const unplayed = state === "post" && /postpon|cancel|abandon|suspend/i.test(JSON.stringify(status ?? ""));
   const phase = state === "in" ? "in" : state === "post" ? "post" : "pre";
 
   const overallRecord = (c: RawCompetitor | undefined) =>
@@ -2185,8 +2187,8 @@ function mapEvent(
         : phase === "post"
           ? "Terminado"
           : "Em direto"),
-    homeScore: home?.score ?? null,
-    awayScore: away?.score ?? null,
+    homeScore: unplayed ? null : home?.score ?? null,
+    awayScore: unplayed ? null : away?.score ?? null,
     homeRecord: hRecSummary,
     awayRecord: aRecSummary,
     homeWinPct: hRec.winPct,

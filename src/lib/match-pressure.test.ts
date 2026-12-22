@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { analysePressure, compactPlays, describePressure, HEAT_COLUMNS, HEAT_ROWS, shotXg, zoneThreat } from "./match-pressure.ts";
 import { remainingGoalShare, remainingGoals } from "./live-model.ts";
-import { parseLastGames } from "./football.ts";
+import { parseLastGames, removeUnplayedResults, unplayedLabel, type MatchView } from "./football.ts";
 
 const play = (team: number, type: string, minute: number, x: number, y: number, extra: Record<string, unknown> = {}) => ({
   type: { type }, clock: { value: minute * 60 }, period: { number: minute < 45 ? 1 : 2 },
@@ -90,4 +90,16 @@ test("os últimos jogos são lidos do ponto de vista da equipa", () => {
   assert.deepEqual([games[0].goalsFor, games[0].goalsAgainst, games[0].result, games[0].atHome], [1, 3, "L", false]);
   assert.equal(games[1].result, "W", "o vencedor nos penáltis mantém-se");
   assert.deepEqual(parseLastGames(payload, "99"), []);
+});
+
+test("um jogo adiado não tem resultado, mesmo que a ESPN publique 0-0", async () => {
+  assert.equal(unplayedLabel({ name: "STATUS_POSTPONED", state: "post", completed: false, detail: "Postponed" }), "Adiado");
+  assert.equal(unplayedLabel({ name: "STATUS_CANCELED", state: "post", completed: false }), "Cancelado");
+  assert.equal(unplayedLabel({ name: "STATUS_FULL_TIME", state: "post", completed: true, detail: "FT" }), null);
+  assert.equal(unplayedLabel({ name: "STATUS_SUSPENDED", state: "in", completed: false }), null);
+  assert.equal(unplayedLabel({ name: "STATUS_SCHEDULED", state: "pre", completed: false }), null);
+  const row = { leagueId: "rsa.1", kickoff: "2026-12-22T17:30Z", home: "Orlando Pirates", away: "Polokwane City FC" };
+  const real = { ...row, kickoff: "2026-12-01T17:30Z", homeGoals: 0, awayGoals: 0 };
+  const match = { ...row, phase: "post", homeScore: null, awayScore: null } as unknown as MatchView;
+  assert.deepEqual(removeUnplayedResults([{ ...row, homeGoals: 0, awayGoals: 0 }, real], [match]), [real]);
 });

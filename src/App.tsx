@@ -24,6 +24,7 @@ import {
   applyHistoricalStrengthToMatch,
   buildValueRows,
   collectCompletedMatchesForLedger,
+  removeUnplayedResults,
   extractLiveTelemetrySnapshot,
   loadBoard,
   loadMatchDetails,
@@ -42,7 +43,7 @@ import {
   resolveForecastOutcome,
   resolveMarketOutcomes,
 } from "./lib/calibration";
-import { loadHistoricalResults, mergeHistoricalResults } from "./lib/historical-ledger";
+import { loadHistoricalResults, mergeHistoricalResults, saveHistoricalResults } from "./lib/historical-ledger";
 import { bootstrapActiveLeaguesHistory, syncEspnHistoricalMatchStatistics } from "./lib/historical-sync";
 import type { MatchAgentContext } from "./lib/agent-engine";
 import {
@@ -893,6 +894,12 @@ export default function App() {
   // and enrich top pre-match games with ESPN Summary context once per board date.
   useEffect(() => {
     if (typeof window === "undefined" || !matches.length) return;
+    const stored = loadHistoricalResults(window.localStorage);
+    const valid = removeUnplayedResults(stored, matches);
+    if (valid.length < stored.length) {
+      saveHistoricalResults(window.localStorage, valid);
+      setHistoryCount(valid.length);
+    }
     const completed = collectCompletedMatchesForLedger(matches);
     if (completed.length > 0) {
       const completedSig = completed
