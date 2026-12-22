@@ -25,10 +25,10 @@ import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { fetchMatchPlays } from "../server/espn-proxy.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
-const HISTORY_MONTHS = 18, MONTH_REQUESTS = 300, CONTEXTS = 60, SETTLEMENTS = 120, SHEETS = 70;
+const HISTORY_MONTHS = 18, MONTH_REQUESTS = 300, CONTEXTS = 60, SETTLEMENTS = 120, SHEETS = 120;
 const PAUSE_MS = 120;
 
-type State = { meses: Record<string, string>; ultima: string | null; nomes?: Record<string, string> };
+type State = { meses: Record<string, string>; ultima: string | null; semDados?: Record<string, string>; nomes?: Record<string, string> };
 type SheetFile = Record<string, GameSheet>;
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -75,12 +75,19 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
       // Um mês fica fechado quando foi lido já depois de acabar, com folga para correções.
       const closedAt = Date.parse(`${monthBack(back - 1)}-01T00:00:00Z`) + 4 * DAY;
       const done = state.meses[key] && Date.parse(state.meses[key]) > closedAt;
-      if ((done && back > 1) || requests >= MONTH_REQUESTS) continue;
+      // A ESPN não publica algumas ligas: volta a tentar passada uma semana.
+      const unsupported = nowMs - Date.parse(state.semDados?.[key] ?? "") < 7 * DAY;
+      if ((done && back > 1) || unsupported || requests >= MONTH_REQUESTS) continue;
       requests += 1;
       try {
         const response = await fetch(
           `https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/scoreboard?dates=${month.replace("-", "")}&limit=400`,
           { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+        if (response.status === 400 || response.status === 404) {
+          (state.semDados ??= {})[key] = nowIso;
+          await pause(wait);
+          continue;
+        }
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const parsed = parseMonth(await response.json(), league);
         const target = rows.get(league)!;
@@ -161,9 +168,12 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
 
   // 4. Pressão, onzes e perfis
   const sheets = new Map([0, 1, 2].map((n) => [monthBack(n), read<SheetFile>(`fichas/${monthBack(n)}.json`, {})]));
+  // Primeiro as equipas que jogam a seguir: é o perfil delas que faz falta agora.
+  const next = new Set([...evidence.values()].flatMap((b) => Object.values(b.jogos)).filter((g) => Date.parse(g.inicio) > nowMs - 2 * HOUR).flatMap((g) => [g.casa, g.fora]));
+  const urgent = (g: MonthGame) => Number(next.has(g.home) || next.has(g.away));
   const missing = [...recent.values()]
     .filter((g) => Date.parse(g.kickoff) < nowMs - 2.5 * HOUR && !sheets.get(monthKey(Date.parse(g.kickoff)))?.[g.id])
-    .sort((a, b) => b.kickoff.localeCompare(a.kickoff)).slice(0, SHEETS);
+    .sort((a, b) => urgent(b) - urgent(a) || b.kickoff.localeCompare(a.kickoff)).slice(0, SHEETS);
   let read2 = 0;
   for (const game of missing) {
     try {
