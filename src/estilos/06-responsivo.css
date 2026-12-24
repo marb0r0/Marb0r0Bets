@@ -67,11 +67,6 @@
   .desktop-topbar-tools {
     display: none;
   }
-  .mobile-search-bar {
-    position: sticky;
-    top: calc(56px + env(safe-area-inset-top));
-    z-index: 14;
-  }
   .content-container {
     padding: 18px 14px calc(88px + env(safe-area-inset-bottom));
   }

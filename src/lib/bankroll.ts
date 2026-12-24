@@ -2,6 +2,7 @@
 
 import { TIPSTER_STRICT, type TipsterConfig } from "./tipster-engine.ts";
 import { pauseForDrawdown } from "./tipster-rules.ts";
+import { limitBlock } from "./limites.ts";
 import { recordBet, settleBet, attachClosingOdds } from "./bet-ledger.ts";
 
 const euroPt = (value: number) => `${value.toFixed(2).replace(".", ",")} €`;
@@ -618,7 +619,9 @@ export function getExposureStatus(
   const weeklyRemaining = Math.max(0, weeklyLimit - weeklyStaked);
   const exposureRemaining = Math.max(0, maxDaily - snap.openExposure);
   const minUnit = snap.bankroll * 0.002;
+  const ownLimit = limitBlock(storage);
   const canBet =
+    !ownLimit &&
     dailyRemaining >= minUnit &&
     weeklyRemaining >= minUnit &&
     exposureRemaining >= minUnit;
@@ -637,11 +640,11 @@ export function getExposureStatus(
     exposureRemaining,
     dailyUsedPct: maxDaily > 0 ? dailyStaked / maxDaily : 0,
     canBet,
-    message: canBet
+    message: ownLimit ?? (canBet
       ? `Disponível hoje: ${euroPt(dailyRemaining)} · Semana: ${euroPt(weeklyRemaining)} · DD ${(drawdownPct * 100).toFixed(1)}%`
       : weeklyRemaining < minUnit
         ? "Stop-Loss semanal atingido — proteger banca até próxima semana."
-        : "Exposição diária esgotada — proteger banca.",
+        : "Exposição diária esgotada — proteger banca."),
   };
 }
 

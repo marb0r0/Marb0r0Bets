@@ -1,7 +1,7 @@
 /** Side-effects leves para o ciclo live / board refresh. */
 
 import { captureClosingFromMatches } from "./closing-line.ts";
-import { sendLocalNotification } from "./app-notifications.ts";
+import { getNotifyCategoryPrefs, sendLocalNotification } from "./app-notifications.ts";
 
 export type LiveMatchLike = {
   id: string;
@@ -36,7 +36,7 @@ export function notifyGoalEvent(
   storage: Storage | null | undefined,
   event: { matchId: string; match: string; team: string; score: string }
 ): boolean {
-  if (!storage) return false;
+  if (!storage || !getNotifyCategoryPrefs(storage as Storage).live) return false;
   try {
     return sendLocalNotification({
       title: `Golo · ${event.team}`,

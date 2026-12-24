@@ -19,6 +19,7 @@ import {
   Trophy,
   Wallet,
   X,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   applyHistoricalStrengthToMatch,
@@ -106,7 +107,14 @@ const SimulatorPanel = lazy(() => import("./components/SimulatorPanel"));
 const SportsHub = lazy(() => import("./components/SportsHub"));
 const SlotsBetclic = lazy(() => import("./components/SlotsBetclic"));
 const Challenge1to1M = lazy(() => import("./components/Challenge1to1M"));
+const Preferencias = lazy(() => import("./components/Preferencias"));
 const TeamHub = lazy(() => import("./components/TeamHub"));
+import { PauseScreen, TimeReminder, usePause } from "./components/JogoResponsavel";
+import { notifyKickoffs } from "./lib/app-notifications";
+import { getFavorites, isFavoriteMatch } from "./lib/favoritos";
+import { rememberOdds } from "./lib/odds-vistas";
+import { gameFromUrl } from "./lib/partilha";
+import { applyTheme, followSystemTheme, type Theme } from "./lib/preferencias";
 import { safeStorageSetItem } from "./lib/timeout-signal";
 import { loadTipJournal } from "./lib/tip-journal";
 import {
@@ -148,25 +156,20 @@ export default function App() {
   const [scannerTab, setScannerTab] = useState<"scanner" | "simulator">("scanner");
   const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [sportsSearch, setSportsSearch] = useState("");
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
   // O script theme-init.js já aplicou a escolha guardada ou a preferência do sistema.
-  const [theme, setTheme] = useState<"dark" | "light">(() =>
+  const [theme, setTheme] = useState<Theme>(() =>
     typeof document !== "undefined" && document.documentElement.dataset.theme === "dark" ? "dark" : "light"
   );
-  const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    setTheme(next);
-    try {
-      window.localStorage.setItem("marb0ro-tema", next);
-    } catch {
-      // sem armazenamento, a escolha dura até fechar a página
-    }
-  };
+  const toggleTheme = () => setTheme(applyTheme(theme === "dark" ? "light" : "dark"));
+  useEffect(() => followSystemTheme(setTheme), []);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [pausedUntil, checkPause] = usePause();
+  const openPreferences = useCallback(() => { setMobileNavOpen(false); setPrefsOpen(true); }, []);
+  const handleClosePreferences = useCallback(() => setPrefsOpen(false), []);
   const [quotaNoticeOpen, setQuotaNoticeOpen] = useState(true);
   const [dateOffset, setDateOffset] = useState(0);
   const [slip, setSlip] = useState<SlipPick[]>(() =>
@@ -283,7 +286,6 @@ export default function App() {
   const partialRetryAtRef = useRef<Record<number, number>>({});
   const autoEnrichedKeysRef = useRef<Set<string>>(new Set());
   const imminentLineupRefreshRef = useRef<Record<string, number>>({});
-  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [goalAlerts, setGoalAlerts] = useState<
     Array<{ id: string; match: string; team: string; score: string }>
   >([]);
@@ -508,6 +510,10 @@ export default function App() {
           setCommandPaletteOpen(false);
           return;
         }
+        if (prefsOpen) {
+          setPrefsOpen(false);
+          return;
+        }
         if (inspectedMatchId) {
           setInspectedMatchId(null);
           return;
@@ -530,7 +536,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [query, mobileNavOpen, slipDrawerOpen, inspectedMatchId, commandPaletteOpen]);
+  }, [query, mobileNavOpen, slipDrawerOpen, inspectedMatchId, commandPaletteOpen, prefsOpen]);
 
   const refresh = async (force = false, silent = false) => {
     const sequence = ++requestSequence.current;
@@ -631,6 +637,26 @@ export default function App() {
     if (boardDateOffsetRef.current === 0 && matches.length) setTodayMatches(matches);
   }, [matches]);
   useEffect(() => {
+    rememberOdds(window.localStorage, matches);
+  }, [matches]);
+  useEffect(() => {
+    const check = () => {
+      const favorites = getFavorites();
+      if (favorites.length) notifyKickoffs(todayMatches.filter((m) => isFavoriteMatch(favorites, m)), window.localStorage);
+    };
+    check();
+    const timer = window.setInterval(check, 60_000);
+    return () => window.clearInterval(timer);
+  }, [todayMatches]);
+  // Endereço partilhado: abre o jogo no seu dia, já com a sessão iniciada.
+  useEffect(() => {
+    if (authState !== "authenticated") return;
+    const wanted = gameFromUrl(window.location.search, footballDateKey(0));
+    if (!wanted) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    openGameOnDay(wanted.offset, wanted.id);
+  }, [authState]);
+  useEffect(() => {
     if (dateOffset === 0) return;
     let active = true;
     const load = () => {
@@ -676,6 +702,9 @@ export default function App() {
           const homeDelta = fresh.homeScore - old.homeScore;
           const awayDelta = fresh.awayScore - old.awayScore;
           if (homeDelta <= 0 && awayDelta <= 0) continue;
+          // Com equipas escolhidas, só interessam os golos delas e dos jogos no boletim.
+          const favorites = getFavorites();
+          if (favorites.length && !isFavoriteMatch(favorites, fresh) && !slipRef.current.some((p) => p.matchId === fresh.id)) continue;
           const team = homeDelta > 0 ? fresh.home : fresh.away;
           const id = `${fresh.id}:${fresh.homeScore}:${fresh.awayScore}:${Date.now()}`;
           setGoalAlerts((items) => [
@@ -1571,6 +1600,12 @@ export default function App() {
     };
   }, [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, forecastRecords]);
 
+  const openGameOnDay = (offset: number, matchId: string) => {
+    setDateOffset(offset);
+    setPage("Jogos e mercados");
+    setInspectedMatchId(matchId);
+  };
+
   const togglePick = (pick: SlipPick) =>
     setSlip((current) =>
       current.some((x) => x.id === pick.id)
@@ -1600,6 +1635,8 @@ export default function App() {
   if (authState !== "authenticated") {
     return <AccessGate status={authState} onAuthenticated={(role) => { if (applyRole(role, window.localStorage)) window.location.reload(); else setAuthState("authenticated"); }} />;
   }
+
+  if (pausedUntil) return <PauseScreen until={pausedUntil} />;
 
   return (
     <div className="app-shell">
@@ -1662,6 +1699,10 @@ export default function App() {
                 <span>Atualizar</span>
               </button>
             </div>
+            <button type="button" className="secondary-btn sidebar-prefs" onClick={openPreferences}>
+              <SlidersHorizontal size={16} />
+              <span>Preferências</span>
+            </button>
             <div className="sidebar-tools-row">
               <NotificationToggle />
               <PWAInstallButton />
@@ -1744,26 +1785,8 @@ export default function App() {
               <kbd>Ctrl K</kbd>
             </button>
 
-            <button
-              type="button"
-              className={
-                mobileSearchOpen || query.trim()
-                  ? "icon-square-btn mobile-search-trigger is-active"
-                  : "icon-square-btn mobile-search-trigger"
-              }
-              onClick={() => {
-                setMobileSearchOpen((v) => {
-                  const next = !v;
-                  if (next) {
-                    window.setTimeout(() => mobileSearchInputRef.current?.focus(), 30);
-                  }
-                  return next;
-                });
-              }}
-              aria-label={mobileSearchOpen ? "Fechar pesquisa" : "Pesquisar jogos"}
-              aria-expanded={mobileSearchOpen}
-            >
-              {mobileSearchOpen ? <X size={17} /> : <Search size={17} />}
+            <button type="button" className="icon-square-btn mobile-search-trigger" onClick={() => setCommandPaletteOpen(true)} aria-label="Pesquisar jogos">
+              <Search size={17} />
             </button>
 
             <button
@@ -1803,48 +1826,6 @@ export default function App() {
             </button>
           </div>
         </header>
-
-        {mobileSearchOpen && (
-          <div className="mobile-search-bar" role="search">
-            <Search size={16} />
-            <input
-              ref={mobileSearchInputRef}
-              type="search"
-              aria-label="Pesquisar jogos e competições"
-              placeholder="Pesquisar equipa, jogo ou liga…"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                if (e.target.value.trim() && page !== "Jogos e mercados") {
-                  setPage("Jogos e mercados");
-                }
-              }}
-            />
-            {query && (
-              <button
-                type="button"
-                className="search-clear"
-                aria-label="Limpar pesquisa"
-                onClick={() => {
-                  setQuery("");
-                  mobileSearchInputRef.current?.focus();
-                }}
-              >
-                <X size={16} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="ghost-btn"
-              onClick={() => {
-                setPage("Jogos e mercados");
-                setMobileSearchOpen(false);
-              }}
-            >
-              Ver
-            </button>
-          </div>
-        )}
 
         <div className="content-container">
           {goalAlerts.length > 0 && (
@@ -1926,6 +1907,7 @@ export default function App() {
                   togglePick={togglePick}
                   onInspectMatch={setInspectedMatchId}
                   onSeeAll={() => setPage("Jogos e mercados")}
+                  onPreferences={openPreferences}
                   renderFullPanel={() => (
                     <OverviewPage
                   board={board}
@@ -2208,6 +2190,13 @@ export default function App() {
         </Suspense>
       )}
 
+      <TimeReminder onPreferences={openPreferences} />
+      {prefsOpen && (
+        <Suspense fallback={null}>
+          <Preferencias matches={matches} onClose={handleClosePreferences} onTheme={(choice) => setTheme(applyTheme(choice))} onPaused={checkPause} />
+        </Suspense>
+      )}
+
       {inspectedMatch && (
         <AppErrorBoundary resetKey={inspectedMatch.id} sectionLabel="Raio-X do jogo">
           <Suspense fallback={<PanelSkeleton label="A carregar raio-X do jogo…" />}>
@@ -2237,7 +2226,14 @@ export default function App() {
             matches={matches}
             slipCount={slip.length}
             onSelectPage={(nextPage) => setPage(nextPage)}
-            onInspectMatch={(matchId) => setInspectedMatchId(matchId)}
+            today={footballDateKey(0)}
+            dayOffset={dateOffset}
+            onOpenGame={(offset, matchId) => (offset === dateOffset ? setInspectedMatchId(matchId) : openGameOnDay(offset, matchId))}
+            onOpenDay={(offset, nextQuery) => {
+              setDateOffset(offset);
+              setQuery(nextQuery);
+              setPage("Jogos e mercados");
+            }}
             onOpenSlot={(slotId) => {
               setSelectedSlotId(slotId);
               setPage("Slots Betclic");

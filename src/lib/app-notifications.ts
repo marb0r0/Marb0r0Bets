@@ -167,14 +167,20 @@ export function sendLocalNotification(opts: LocalNotifyOptions): boolean {
   const dedupKey = opts.dedupKey || opts.tag || `${opts.title}|${opts.body}`;
   if (!claimNotifyKey(dedupKey, opts.storage)) return false;
 
+  const content = {
+    body: pt(opts.body),
+    tag: opts.tag || dedupKey.slice(0, 64),
+    icon: "/pwa-192x192.png",
+    badge: "/pwa-192x192.png",
+    silent: false,
+  };
+  // No iPhone e no Android só o service worker pode mostrar avisos.
+  if (typeof navigator !== "undefined" && navigator.serviceWorker?.controller) {
+    void navigator.serviceWorker.ready.then((worker) => worker.showNotification(pt(opts.title), content)).catch(() => undefined);
+    return true;
+  }
   try {
-    const n = new Notification(pt(opts.title), {
-      body: pt(opts.body),
-      tag: opts.tag || dedupKey.slice(0, 64),
-      icon: "/pwa-192x192.png",
-      badge: "/pwa-192x192.png",
-      silent: false,
-    });
+    const n = new Notification(pt(opts.title), content);
     n.onclick = () => {
       try {
         window.focus();
@@ -187,6 +193,22 @@ export function sendLocalNotification(opts: LocalNotifyOptions): boolean {
   } catch {
     return false;
   }
+}
+
+/** Avisa 15 minutos antes dos jogos das equipas seguidas. */
+export function notifyKickoffs(
+  matches: Array<{ id: string; home: string; away: string; league: string; kickoff: string; phase: string }>,
+  storage?: Storage | null,
+  now = Date.now(),
+): number {
+  if (!getNotifyCategoryPrefs(storage).live) return 0;
+  let sent = 0;
+  for (const m of matches) {
+    const minutes = Math.ceil((Date.parse(m.kickoff) - now) / 60_000);
+    if (m.phase !== "pre" || !(minutes > 0 && minutes <= 15)) continue;
+    if (sendLocalNotification({ title: `${m.home} – ${m.away}`, body: `Começa daqui a ${minutes} ${minutes === 1 ? "minuto" : "minutos"}. ${m.league}`, tag: `inicio-${m.id}`, dedupKey: `inicio:${m.id}`, storage })) sent++;
+  }
+  return sent;
 }
 
 export function notifyActionableTips(

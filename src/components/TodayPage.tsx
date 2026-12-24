@@ -1,7 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react";
+import { Star } from "lucide-react";
 import type { LiveTelemetrySnapshot, MatchDetail, MatchView } from "../lib/football";
 import type { MatchAgentContext } from "../lib/agent-engine";
 import type { AgentLearningState } from "../lib/agent-learning";
+import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
+import { loadPrefs, savePrefs } from "../lib/preferencias";
+import { isAdmin } from "../lib/role";
 import { safestLine } from "../lib/safest-line";
 import type { SlipPick } from "../types";
 import { MatchCard } from "./MatchCenter";
@@ -14,7 +18,7 @@ const timeOf = (kickoff: string) =>
 
 export default function TodayPage({
   matches, loading, highlightedTeams, agentContexts, liveDetails, livePrevTelemetry, degradedLiveCategories,
-  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, renderFullPanel,
+  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, onPreferences, renderFullPanel,
 }: {
   matches: MatchView[];
   loading: boolean;
@@ -28,29 +32,38 @@ export default function TodayPage({
   togglePick: (pick: SlipPick) => void;
   onInspectMatch: (matchId: string) => void;
   onSeeAll: () => void;
+  onPreferences: () => void;
   renderFullPanel: () => ReactNode;
 }) {
   const [showAll, setShowAll] = useState(false);
   const [showPanel, setShowPanel] = useState(false);
-  const live = useMemo(() => matches.filter((m) => m.phase === "in"), [matches]);
+  const favorites = useFavorites();
+  const mine = useMemo(() => {
+    const order = { in: 0, pre: 1, post: 2 };
+    return matches.filter((m) => isFavoriteMatch(favorites, m)).sort((a, b) => order[a.phase] - order[b.phase] || Date.parse(a.kickoff) - Date.parse(b.kickoff));
+  }, [matches, favorites]);
+  const others = useMemo(() => (mine.length ? matches.filter((m) => !mine.includes(m)) : matches), [matches, mine]);
+  const [guide, setGuide] = useState(() => !isAdmin() && !loadPrefs().guideSeen);
+  const live = useMemo(() => others.filter((m) => m.phase === "in"), [others]);
   const upcoming = useMemo(
-    () => matches.filter((m) => m.phase === "pre").sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)),
-    [matches]
+    () => others.filter((m) => m.phase === "pre").sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)),
+    [others]
   );
   const finished = useMemo(
-    () => matches.filter((m) => m.phase === "post").sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff)),
-    [matches]
+    () => others.filter((m) => m.phase === "post").sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff)),
+    [others]
   );
   const top = useMemo(
     () =>
-      upcoming
+      matches
+        .filter((m) => m.phase === "pre")
         .flatMap((match) => {
           const line = safestLine(match);
           return line ? [{ match, line }] : [];
         })
         .sort((a, b) => b.line.probability - a.line.probability)
         .slice(0, TOP_PICKS),
-    [upcoming]
+    [matches]
   );
 
   const card = (m: MatchView) => (
@@ -84,6 +97,25 @@ export default function TodayPage({
 
   return (
     <div className="today">
+      {guide && (
+        <section className="guide" aria-labelledby="today-guide">
+          <h2 id="today-guide">Como ler a app</h2>
+          <ul>
+            <li><b>A percentagem</b> é a nossa estimativa de acertar. Com 80%, falha cerca de 1 em cada 5.</li>
+            <li><b>A odd mínima</b> é o preço a partir do qual compensa. Se a tua casa pagar menos, não apostes.</li>
+            <li><b>As tuas equipas</b> aparecem primeiro: abre um jogo e toca em “Seguir”.</li>
+          </ul>
+          <button type="button" className="primary-btn" onClick={() => { savePrefs({ guideSeen: true }); setGuide(false); }}>Percebi</button>
+        </section>
+      )}
+
+      {mine.length > 0 && (
+        <section aria-labelledby="today-mine">
+          <h2 id="today-mine">As tuas equipas</h2>
+          <div className="match-list">{mine.map(card)}</div>
+        </section>
+      )}
+
       {top.length > 0 && (
         <section aria-labelledby="today-top">
           <h2 id="today-top">Mais prováveis</h2>
@@ -105,6 +137,10 @@ export default function TodayPage({
           </ol>
           <p className="fine-print">Só compensa apostar se a tua casa pagar mais do que a odd mínima.</p>
         </section>
+      )}
+
+      {favorites.length === 0 && matches.length > 0 && (
+        <p className="follow-hint"><Star size={16} aria-hidden="true" /> Queres ver primeiro as tuas equipas? <button type="button" className="link-btn" onClick={onPreferences}>Escolher equipas</button></p>
       )}
 
       {live.length > 0 && (

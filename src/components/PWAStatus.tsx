@@ -157,7 +157,7 @@ export function NotificationToggle() {
       : enabled
         ? "Alertas ativos"
         : permission === "granted"
-          ? "Alertas off"
+          ? "Ligar alertas"
           : "Ativar alertas";
 
   return (
@@ -165,7 +165,7 @@ export function NotificationToggle() {
       type="button"
       className={enabled ? "secondary-btn pwa-install-btn active" : "secondary-btn pwa-install-btn"}
       onClick={toggle}
-      title="Notificações locais para tips A+/A e consensos fortes (sem push server)"
+      title="Avisos das equipas que segues, enquanto a app está aberta"
       disabled={permission === "denied"}
     >
       {enabled ? <Bell size={14} /> : <BellOff size={14} />}
