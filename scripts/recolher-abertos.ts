@@ -1,6 +1,7 @@
 /** Campeonatos que a ESPN não tem, lidos do repositório aberto open-matchday. Corre dentro de recolher.ts. */
 import type { HistoryRow } from "../src/lib/espn-month.ts";
-import { OPEN_COMPETITIONS, OPEN_SOURCE, type OpenFile, type OpenGame } from "../src/lib/open-leagues.ts";
+import { seasonXg } from "../src/lib/season-strength.ts";
+import { OPEN_COMPETITIONS, OPEN_SOURCE, OPEN_VERSION, type OpenFile, type OpenGame } from "../src/lib/open-leagues.ts";
 
 const RAW = "https://raw.githubusercontent.com/oladeeayo/open-matchday/HEAD";
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -65,12 +66,16 @@ export function buildOpenLeague(league: string, tables: OpenTables, nowMs: numbe
   }));
 
   const games = new Map<string, OpenGame>();
+  const strength = (at: number, home: string, away: string): Pick<OpenGame, "xg" | "base"> => {
+    const past = played.filter((g) => g.at < at), of = (name: string) => past.reduce((n, g) => n + Number(g.home === name || g.away === name), 0);
+    return past.length ? { xg: seasonXg(past, home, away), base: [past.length, of(home), of(away)] } : {};
+  };
   const add = (at: number, home: string, away: string, resultado?: [number, number]) => {
     if (!Number.isFinite(at) || at < nowMs - BEFORE || at > nowMs + AHEAD || !home || !away || home === away) return;
     const id = key(at, home, away);
     games.set(id, {
       id: `om-${slug(league)}-${id.slice(0, 10)}-${slug(home)}-${slug(away)}`, liga: league, inicio: new Date(at).toISOString(), casa: home, fora: away,
-      formaCasa: form(home, at), formaFora: form(away, at), ...(prices.get(id) ?? {}), ...(resultado ? { resultado } : {}),
+      formaCasa: form(home, at), formaFora: form(away, at), ...(prices.get(id) ?? {}), ...(resultado ? { resultado } : strength(at, home, away)),
     });
   };
   for (const row of tables.fixtures) add(kickoff(row), team(league, row.home ?? ""), team(league, row.away ?? ""));
@@ -95,7 +100,7 @@ export async function collectOpen(options: { read: <T>(name: string, fallback: T
   const { season = "", generated_utc: generated = "" } = summary;
   if (!/^\d{4}$/.test(season) || !Number.isFinite(Date.parse(generated))) throw new Error("resumo da fonte ilegível");
   // A fonte publica uma vez por dia; mesmo parada, a janela de jogos tem de avançar.
-  if (before?.gerado === generated && now.getTime() - Date.parse(before.em) < 3 * DAY) return log("campeonatos abertos: sem novidades");
+  if (before?.v === OPEN_VERSION && before.gerado === generated && now.getTime() - Date.parse(before.em) < 3 * DAY) return log("campeonatos abertos: sem novidades");
   const games: OpenGame[] = [];
   let failed = 0;
   const queue = [...OPEN_COMPETITIONS];
@@ -118,6 +123,6 @@ export async function collectOpen(options: { read: <T>(name: string, fallback: T
   }));
   if (failed > OPEN_COMPETITIONS.length / 2) throw new Error(`${failed} campeonatos falharam`);
   games.sort((a, b) => a.inicio.localeCompare(b.inicio) || a.id.localeCompare(b.id));
-  write("abertos/jogos.json", { em: now.toISOString(), gerado: failed ? "" : generated, credito: OPEN_SOURCE.url, jogos: games } satisfies OpenFile);
+  write("abertos/jogos.json", { v: OPEN_VERSION, em: now.toISOString(), gerado: failed ? "" : generated, credito: OPEN_SOURCE.url, jogos: games } satisfies OpenFile);
   log(`campeonatos abertos: ${games.length} jogos, ${games.filter((g) => g.odds).length} com odds, ${failed} falhas`);
 }

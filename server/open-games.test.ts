@@ -6,6 +6,9 @@ import { EMBLEMAS } from "../src/lib/emblemas-lista.ts";
 import { crestPath } from "../src/lib/emblemas.ts";
 import { boardFromEvents, COMPETITIONS, type Board } from "../src/lib/football.ts";
 import { OPEN_COMPETITIONS, type OpenFile, type OpenGame } from "../src/lib/open-leagues.ts";
+import { applyHistoricalStrengthToMatch } from "../src/lib/football.ts";
+import { hitRange } from "../src/lib/day-picks.ts";
+import { seasonXg } from "../src/lib/season-strength.ts";
 import { unpackHistory } from "../src/lib/espn-month.ts";
 import { lastGamesFromHistory } from "../src/lib/open-form.ts";
 import { addCrests, addOpenGames, openEvent } from "./open-games.ts";
@@ -108,4 +111,30 @@ test("o emblema da ESPN fica quando existe e o número da equipa não se perde",
   const espn = { id: "9", logo: "https://a.espncdn.com/x.png" };
   const [kept] = addCrests({ ...board, matches: [{ ...board.matches[0], homeTeam: espn, awayTeam: { id: "7", logo: null }, away: "Penafiel" }] }).matches;
   assert.deepEqual([kept.homeTeam, kept.awayTeam], [espn, { id: "7", logo: "/emblemas/por/penafiel.webp" }]);
+});
+
+test("a força da época distingue as equipas e recua para a média com poucos jogos", () => {
+  const past = Array.from({ length: 12 }, (_, i) => (i % 2 ? { home: "Forte", away: "Fraca", hg: 3, ag: 0 } : { home: "Fraca", away: "Forte", hg: 0, ag: 2 }));
+  const [strong, weak] = seasonXg(past, "Forte", "Fraca");
+  assert.ok(strong > 1.8 && weak < 0.8, `${strong} ${weak}`);
+  const [home, away] = seasonXg(past.slice(0, 1), "Nova", "Outra");
+  assert.ok(Math.abs(home - 1.52) < 0.1 && Math.abs(away - 1.22) < 0.1, `${home} ${away}`);
+});
+
+test("os golos esperados da época chegam ao jogo e o histórico do dispositivo não os troca", () => {
+  const game: OpenGame = { id: "om-1", liga: "por.2", inicio: "2026-12-23T18:00:00Z", casa: "A", fora: "B", formaCasa: "WWW", formaFora: "LLL", xg: [2, 0.7], base: [90, 11, 12] };
+  const empty = boardFromEvents([], "");
+  const [m] = addOpenGames(empty, [game], "20261223", NOW).matches;
+  assert.deepEqual([m.homeXg, m.awayXg, m.modelSource, m.historicalMatches], [2, 0.7, "historical-strength", 90]);
+  assert.ok(m.model.home > 0.6 && Math.abs(m.model.home + m.model.draw + m.model.away - 1) < 1e-6);
+  const rows = Array.from({ length: 20 }, (_, i) => ({ leagueId: "por.2", kickoff: `2026-11-${String(i + 1).padStart(2, "0")}T18:00:00Z`, home: i % 2 ? "A" : "B", away: i % 2 ? "B" : "A", homeGoals: 1, awayGoals: 1 }));
+  assert.equal(applyHistoricalStrengthToMatch(m, rows).homeXg, 2);
+  const [few] = addOpenGames(empty, [{ ...game, base: [5, 1, 1] }], "20261223", NOW).matches;
+  assert.equal(few.modelSource, "recent-form");
+});
+
+test("a margem da taxa de acerto encolhe com mais apostas", () => {
+  assert.deepEqual(hitRange(0, 0), [0, 1]);
+  const [a, b] = hitRange(70, 100), [c, d] = hitRange(700, 1000);
+  assert.ok(a > 0.59 && b < 0.79 && d - c < b - a);
 });

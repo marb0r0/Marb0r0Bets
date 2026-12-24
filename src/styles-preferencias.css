@@ -40,6 +40,9 @@
 .cmdk-day { padding: 4px 16px 8px; color: var(--text-muted); font-size: 14px; }
 .cmdk-day .link-btn { min-height: 44px; text-align: left; }
 
+.data-age { margin: 4px 0 0; color: var(--text-muted); font-size: 13px; }
+.data-age.is-old { color: var(--gold); font-weight: 600; }
+
 .time-modal { max-width: 420px; display: grid; gap: 14px; }
 .pause-screen { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; }
 .pause-screen p { max-width: 44ch; }

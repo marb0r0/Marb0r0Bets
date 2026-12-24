@@ -5,7 +5,7 @@ import type { AgentLearningState } from "../lib/agent-learning";
 import { TIERS, type TierId } from "../lib/bet-tiers";
 import { BETCLIC_CHANGED_EVENT, loadBetclicOdds } from "../lib/betclic-odds";
 import {
-  buildDayPicks, DAY_PICKS_KEY, loadSavedPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks, type DayPick, type SavedPick,
+  buildDayPicks, DAY_PICKS_KEY, hitRange, loadSavedPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks, type DayPick, type SavedPick,
 } from "../lib/day-picks";
 import type { MatchView } from "../lib/football";
 import { loadPrefs } from "../lib/preferencias";
@@ -70,13 +70,14 @@ function Results({ picks, day }: { picks: SavedPick[]; day: string }) {
   const all = tally(picks);
   if (!all.done) return null;
   const now = tally(today);
+  const range = hitRange(all.won, all.done).map((v) => Math.round(v * 100));
   return (
     <section aria-labelledby="day-results">
       <h2 id="day-results">Como correram</h2>
       <p className="muted-inline">
         {now.done > 0 && `Neste dia: ${now.won} certas em ${now.done}. `}
         Últimos 30 dias: {all.won} certas em {all.done}; pelas percentagens esperávamos {Math.round(all.expected)}.
-        {all.done < 50 && " Ainda são poucas para tirar conclusões."}
+        {all.done < 50 ? " Ainda são poucas para tirar conclusões." : ` A taxa de acerto real anda entre ${range.join("% e ")}%.`}
       </p>
       {today.length > 0 && (
         <ul className="day-results">

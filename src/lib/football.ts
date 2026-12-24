@@ -47,6 +47,8 @@ export type MatchView = {
   preMatch?: { odds: MarketOdds; total: MarketTotal | null } | null;
   /** Where `homeXg`/`awayXg` come from while the match is being played. */
   priorSource?: "odds" | "model";
+  /** Golos esperados calculados no servidor com a época toda: valem mais do que o histórico deste dispositivo. */
+  season?: { xg: [number, number]; base: [number, number, number] };
   homeTeam?: TeamIdentity | null;
   awayTeam?: TeamIdentity | null;
 };
@@ -1030,6 +1032,15 @@ export function anchorMatchToMarket(match: MatchView): MatchView {
 }
 
 export function applyHistoricalStrengthToMatch(match: MatchView, records: HistoricalMatchResult[]): MatchView {
+  if (match.season && match.phase === "pre") {
+    const { xg: [homeXg, awayXg], base: [league, home, away] } = match.season;
+    const matrix = scoreMatrix(homeXg, awayXg, SHOT_STRENGTH_RHO), result = summarize(matrix);
+    return anchorMatchToMarket({
+      ...match, homeXg, awayXg, model: { ...result }, modelRaw: { home: result.home, draw: result.draw, away: result.away }, markets: calculateMarketProbabilities(matrix),
+      modelSource: league >= 8 && home >= 3 && away >= 3 ? "historical-strength" : "recent-form",
+      historicalMatches: league, historicalHomeMatches: home, historicalAwayMatches: away,
+    });
+  }
   if ((match.phase !== "pre" && match.phase !== "in") || !Array.isArray(records) || records.length === 0) {
     return anchorMatchToMarket({ ...match, modelSource: "recent-form", historicalMatches: 0, historicalHomeMatches: 0, historicalAwayMatches: 0 });
   }

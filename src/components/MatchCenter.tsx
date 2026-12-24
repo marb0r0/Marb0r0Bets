@@ -48,6 +48,7 @@ import {
 import { isFollowed, useFavorites } from "../lib/favoritos";
 import { oddsMove } from "../lib/odds-vistas";
 import { matchesTerms } from "../lib/pesquisa";
+import { useKept } from "../hooks/useKept";
 import { MatchActions } from "./MatchActions";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { loadHistoricalResults } from "../lib/historical-ledger";
@@ -132,18 +133,18 @@ export default function MatchCenter({
   onSearchChange,
   onInspectMatch,
 }: MatchCenterProps) {
-  const [phase, setPhase] = useState<"all" | "in" | "pre" | "post">("all");
-  const [league, setLeague] = useState("all");
-  const [onlyWithOdds, setOnlyWithOdds] = useState(false);
+  const [phase, setPhase] = useKept<"all" | "in" | "pre" | "post">("fase", "all");
+  const [league, setLeague] = useKept("liga", "all");
+  const [onlyWithOdds, setOnlyWithOdds] = useKept("odds", false);
   const [onlyConfluence, setOnlyConfluence] = useState(false);
   const [onlyConsensus75, setOnlyConsensus75] = useState(false);
   const [onlyEliteConviction, setOnlyEliteConviction] = useState(false);
-  const [sortBy, setSortBy] = useState<
+  const [sortBy, setSortBy] = useKept<
     "kickoff" | "conviction" | "reliability" | "consensus" | "probability" | "ev"
-  >("kickoff");
-  const [viewMode, setViewMode] = useState<
+  >("ordem", "kickoff");
+  const [viewMode, setViewMode] = useKept<
     "cards" | "table" | "leagues" | "radar" | "timeline"
-  >("cards");
+  >("vista", "cards");
   const [visibleLimit, setVisibleLimit] = useState(80);
 
   useEffect(() => {
@@ -404,7 +405,7 @@ export default function MatchCenter({
           <button
             type="button"
             className={onlyWithOdds ? "toggle-btn active" : "toggle-btn"}
-            onClick={() => setOnlyWithOdds((v) => !v)}
+            onClick={() => setOnlyWithOdds(!onlyWithOdds)}
             aria-pressed={onlyWithOdds}
           >
             Só com odds

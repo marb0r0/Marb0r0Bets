@@ -61,5 +61,9 @@ export const OPEN_LEAGUE_IDS: ReadonlySet<string> = new Set(OPEN_COMPETITIONS.ma
 export type OpenGame = {
   id: string; liga: string; inicio: string; casa: string; fora: string; formaCasa: string; formaFora: string;
   odds?: [number, number, number]; casas?: number; resultado?: [number, number];
+  /** Golos esperados pela época e jogos que os sustentam: liga, equipa da casa, equipa de fora. */
+  xg?: [number, number]; base?: [number, number, number];
 };
-export type OpenFile = { em: string; gerado: string; credito: string; jogos: OpenGame[] };
+/** Subir quando o conteúdo de cada jogo mudar, para o ficheiro ser refeito sem esperar pela fonte. */
+export const OPEN_VERSION = 2;
+export type OpenFile = { v?: number; em: string; gerado: string; credito: string; jogos: OpenGame[] };

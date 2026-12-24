@@ -20,7 +20,7 @@ const REMINDERS: Array<{ id: Prefs["reminder"]; name: string }> = [{ id: 0, name
 const PERIOD_NAME: Record<Period, string> = { dia: "Por dia", semana: "Por semana", mes: "Por mês" };
 const PAUSES = [{ days: 1, name: "24 horas" }, { days: 7, name: "7 dias" }, { days: 30, name: "30 dias" }];
 const NEWS: Array<{ date: string; items: string[] }> = [
-  { date: "24 de dezembro", items: ["Seguir equipas, com aviso antes do jogo e nos golos.", "Pesquisa por frases, como “jogo do Benfica amanhã”.", "Partilhar um jogo e guardá-lo no calendário.", "Limites de perda, pausas e aviso de tempo.", "Setas que mostram se a odd subiu ou desceu."] },
+  { date: "24 de dezembro", items: ["Seguir equipas, com aviso antes do jogo e nos golos.", "Pesquisa por frases, como “jogo do Benfica amanhã”.", "Partilhar um jogo e guardá-lo no calendário.", "Limites de perda, pausas e aviso de tempo.", "Setas que mostram se a odd subiu ou desceu.", "Contas melhores nos campeonatos novos, equipa a equipa."] },
   { date: "22 de dezembro", items: ["Mais de 120 campeonatos novos, incluindo a Liga Portugal 2.", "Emblemas das equipas.", "Nova página de Prognósticos."] },
 ];
 const euro = (value: number) => `${value.toFixed(2).replace(".", ",")} €`;
