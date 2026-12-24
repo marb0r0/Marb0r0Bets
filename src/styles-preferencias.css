@@ -43,6 +43,15 @@
 .data-age { margin: 4px 0 0; color: var(--text-muted); font-size: 13px; }
 .data-age.is-old { color: var(--gold); font-weight: 600; }
 
+.pref-check { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.pref-check input { width: 20px; height: 20px; accent-color: var(--accent); }
+.pref-streak { grid-column: 1 / -1; display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
+.cautions h4 { margin: 0 0 6px; font-size: 15px; }
+.cautions ul { display: grid; gap: 6px; margin: 0; padding-left: 18px; max-width: 68ch; }
+.tier-record { display: grid; gap: 4px; margin: 8px 0; padding: 0; list-style: none; }
+:root[data-contraste] { --text: #000; --text-muted: #2b2219; --text-subtle: #2b2219; --line: #6d5f4b; --line-strong: #3a2f22; }
+:root[data-theme="dark"][data-contraste] { --text: #fff; --text-muted: #ece3d6; --text-subtle: #ece3d6; --line: #9c8c76; --line-strong: #d8c9b2; }
+
 .time-modal { max-width: 420px; display: grid; gap: 14px; }
 .pause-screen { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 24px; text-align: center; }
 .pause-screen p { max-width: 44ch; }

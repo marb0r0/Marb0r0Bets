@@ -37,6 +37,8 @@ Parâmetros escolhidos em jogos de 2018 a junho de 2024 e medidos em 15 257 jogo
 
 ## Mercados de golos
 
+Sem odds de golos, o total do modelo recua para a média de golos da liga (`TOTAL_KEEP` 0,45) e a diferença entre equipas mantém-se. Escolhido em 9485 jogos de 41 ligas da ESPN e medido nos 9486 seguintes: mais de 1,5 golos −0,0055 de Log Loss (−0,0075 a −0,0032), 2,5 −0,0047 (−0,0072 a −0,0022), 3,5 −0,0076, ambas marcam −0,0034, 1X2 igual. Testado e deixado de fora: dispersão dos golos além de Poisson, rho por fase da época, dias de descanso e três jogos em sete dias (ganho de 0,0003 no 1X2 das ligas principais, mas pior nas outras).
+
 | Log Loss | Anterior | Atual, com odds de golos |
 |---|---|---|
 | Over 2,5 | 0,6913 | 0,6750 |

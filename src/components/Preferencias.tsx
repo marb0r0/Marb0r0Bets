@@ -6,7 +6,9 @@ import { loadBetLedger } from "../lib/bet-ledger";
 import { removeFavorite, toggleFavorite, useFavorites } from "../lib/favoritos";
 import type { MatchView } from "../lib/football";
 import { limitBlock, loadLimits, lossesOf, PERIODS, requestLimits, startPause, type LossLimits, type Period } from "../lib/limites";
-import { loadPrefs, loadThemeChoice, savePrefs, type Prefs, type ThemeChoice } from "../lib/preferencias";
+import { getNotifyCategoryPrefs, setNotifyCategoryEnabled } from "../lib/app-notifications";
+import { durationText, usage } from "../lib/tempo-uso";
+import { applyContrast, loadPrefs, loadThemeChoice, savePrefs, type Prefs, type ThemeChoice } from "../lib/preferencias";
 import { RESPONSIBLE_GAMING_RESOURCES } from "../lib/trust-audit";
 
 const BIG_CLUBS = [
@@ -20,7 +22,7 @@ const REMINDERS: Array<{ id: Prefs["reminder"]; name: string }> = [{ id: 0, name
 const PERIOD_NAME: Record<Period, string> = { dia: "Por dia", semana: "Por semana", mes: "Por mês" };
 const PAUSES = [{ days: 1, name: "24 horas" }, { days: 7, name: "7 dias" }, { days: 30, name: "30 dias" }];
 const NEWS: Array<{ date: string; items: string[] }> = [
-  { date: "24 de dezembro", items: ["Seguir equipas, com aviso antes do jogo e nos golos.", "Pesquisa por frases, como “jogo do Benfica amanhã”.", "Partilhar um jogo e guardá-lo no calendário.", "Limites de perda, pausas e aviso de tempo.", "Setas que mostram se a odd subiu ou desceu.", "Contas melhores nos campeonatos novos, equipa a equipa."] },
+  { date: "24 de dezembro", items: ["Seguir equipas, com aviso antes do jogo e nos golos.", "Pesquisa por frases, como “jogo do Benfica amanhã”.", "Partilhar um jogo e guardá-lo no calendário.", "Limites de perda, pausas e aviso de tempo.", "Setas que mostram se a odd subiu ou desceu.", "Contas melhores nos campeonatos novos, equipa a equipa.", "Previsões de golos corrigidas nas ligas principais: contavam golos a mais.", "Cuidados a ter antes de apostar em cada jogo.", "Guardar jogos, contraste alto e pausa depois de perdas seguidas."] },
   { date: "22 de dezembro", items: ["Mais de 120 campeonatos novos, incluindo a Liga Portugal 2.", "Emblemas das equipas.", "Nova página de Prognósticos."] },
 ];
 const euro = (value: number) => `${value.toFixed(2).replace(".", ",")} €`;
@@ -70,10 +72,23 @@ function Teams({ matches }: { matches: MatchView[] }) {
   );
 }
 
+function Alerts() {
+  const [on, setOn] = useState(() => getNotifyCategoryPrefs());
+  return (
+    <Block title="Que alertas queres" hint="Só dos teus jogos e equipas. Liga os alertas no menu.">
+      {([["kickoff", "15 minutos antes do jogo"], ["live", "Golos"]] as const).map(([id, name]) => (
+        <label key={id} className="pref-check"><input type="checkbox" checked={on[id]} onChange={(e) => setOn(setNotifyCategoryEnabled(id, e.target.checked))} /> {name}</label>
+      ))}
+    </Block>
+  );
+}
+
+const STREAKS = [{ id: 0, name: "Nunca" }, { id: 3, name: "3 perdas" }, { id: 5, name: "5 perdas" }];
 function Limits({ onPaused }: { onPaused: () => void }) {
   const [saved, setSaved] = useState(() => loadLimits(window.localStorage));
   const goal = saved.pending?.limits ?? saved.limits;
   const [draft, setDraft] = useState<Record<Period, string>>(() => ({ dia: goal.dia?.toString() ?? "", semana: goal.semana?.toString() ?? "", mes: goal.mes?.toString() ?? "" }));
+  const [streak, setStreak] = useState(goal.seguidas ?? 0);
   const [note, setNote] = useState("");
   const [asking, setAsking] = useState<(typeof PAUSES)[number] | null>(null);
   const losses = lossesOf(loadBetLedger(window.localStorage));
@@ -88,6 +103,7 @@ function Limits({ onPaused }: { onPaused: () => void }) {
       if (!Number.isFinite(value) || value <= 0) return setNote(`Escreve um valor acima de zero em “${PERIOD_NAME[p]}”, ou deixa vazio.`);
       wanted[p] = value;
     }
+    if (streak) wanted.seguidas = streak;
     try {
       const next = requestLimits(window.localStorage, wanted);
       setSaved(next);
@@ -105,6 +121,10 @@ function Limits({ onPaused }: { onPaused: () => void }) {
               <small>Perdido: {euro(losses[p])}</small>
             </label>
           ))}
+          <div className="pref-streak">
+            <span>Parar 24 horas depois de perdas seguidas</span>
+            <Choice label="Parar depois de perdas seguidas" options={STREAKS} value={streak} onChange={setStreak} />
+          </div>
           <button type="submit" className="secondary-btn">Guardar limites</button>
         </form>
         {(note || block) && <p className="fine-print" role="status">{note || block}</p>}
@@ -127,6 +147,7 @@ export default function Preferencias({ matches, onClose, onTheme, onPaused }: { 
   const box = useFocusTrap<HTMLDivElement>(true);
   const [prefs, setPrefs] = useState(loadPrefs);
   const [theme, setTheme] = useState(loadThemeChoice);
+  const [time] = useState(() => usage(window.localStorage));
   const change = (part: Partial<Prefs>) => setPrefs(savePrefs(part));
   return (
     <div className="xray-overlay" role="dialog" aria-modal="true" aria-label="Preferências">
@@ -137,13 +158,15 @@ export default function Preferencias({ matches, onClose, onTheme, onPaused }: { 
           <button type="button" className="icon-ghost-btn" onClick={onClose} aria-label="Fechar"><X size={18} /></button>
         </div>
         <Teams matches={matches} />
+        <Alerts />
         <Block title="O teu estilo" hint="A categoria que os Prognósticos mostram primeiro no telemóvel.">
           <Choice label="Estilo de aposta" options={TIERS} value={prefs.tier} onChange={(tier) => change({ tier })} />
         </Block>
         <Block title="Aspeto" hint="Automático segue o teu telemóvel, que pode mudar sozinho ao anoitecer.">
           <Choice label="Aspeto" options={THEMES} value={theme} onChange={(id) => { setTheme(id); onTheme(id); }} />
+          <label className="pref-check"><input type="checkbox" checked={prefs.contrast} onChange={(e) => { change({ contrast: e.target.checked }); applyContrast(e.target.checked); }} /> Contraste alto, para ler melhor</label>
         </Block>
-        <Block title="Aviso de tempo" hint="Lembra-te de há quanto tempo estás na app.">
+        <Block title="Aviso de tempo" hint={`Lembra-te de há quanto tempo estás na app. Hoje: ${durationText(time.today)}. Últimos 7 dias: ${durationText(time.week)}.`}>
           <Choice label="Aviso de tempo" options={REMINDERS} value={prefs.reminder} onChange={(reminder) => change({ reminder })} />
         </Block>
         <Limits onPaused={onPaused} />

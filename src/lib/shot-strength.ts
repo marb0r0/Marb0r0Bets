@@ -4,6 +4,8 @@
  * Cada resultado corrige o ataque e a defesa das duas equipas em proporção ao que surpreendeu.
  * O desempenho de um jogo é 40% golos e 60% golos esperados pelos remates, porque os remates
  * são menos sujeitos ao acaso. Sem remates publicados usa só os golos.
+ * O total de golos recua para a média da liga: os remates da ESPN contam mais golos do que os que entram (2,95
+ * esperados contra 2,77 reais). A diferença entre as equipas não muda. Ver "Mercados de golos" em docs/AGENT_ARCHITECTURE.md.
  * Parâmetros escolhidos com jogos de 2018 a junho de 2024 e verificados depois: descanso entre jogos,
  * recuo na mudança de época e desconto a equipas promovidas não melhoraram e ficaram de fora. Ver docs/AGENT_ARCHITECTURE.md.
  */
@@ -23,6 +25,8 @@ const LEAGUE_LEARNING_RATE = 0.0015;
 const LEAGUE_PRIOR_MATCHES = 40;
 const PRIOR_HOME_GOALS = 1.52;
 const PRIOR_AWAY_GOALS = 1.22;
+/** Quanto do desvio do jogo face à média de golos da liga se mantém. */
+const TOTAL_KEEP = 0.45;
 export const SHOT_STRENGTH_RHO = -0.09;
 
 const MIN_LEAGUE_MATCHES = 8;
@@ -89,8 +93,10 @@ export function estimateShotStrength(
   const sum = (pick: (row: HistoricalMatchResult) => number) => past.reduce((s, item) => s + pick(item.row), 0);
   const leagueMean = (total: number, prior: number) =>
     Math.log((total + prior * LEAGUE_PRIOR_MATCHES) / (past.length + LEAGUE_PRIOR_MATCHES));
-  let homeBase = leagueMean(sum((row) => row.homeGoals), PRIOR_HOME_GOALS);
-  let awayBase = leagueMean(sum((row) => row.awayGoals), PRIOR_AWAY_GOALS);
+  const homeMean = leagueMean(sum((row) => row.homeGoals), PRIOR_HOME_GOALS);
+  const awayMean = leagueMean(sum((row) => row.awayGoals), PRIOR_AWAY_GOALS);
+  let homeBase = homeMean;
+  let awayBase = awayMean;
 
   type Rating = { attack: number; defence: number; matches: number; last: number; sinceBreak: number };
   const ratings = new Map<string, Rating>();
@@ -129,13 +135,17 @@ export function estimateShotStrength(
 
   const h = rating(home);
   const a = rating(away);
+  const rawHome = Math.exp(homeBase + h.attack + a.defence), rawAway = Math.exp(awayBase + a.attack + h.defence);
+  const leagueTotal = Math.exp(homeMean) + Math.exp(awayMean);
+  const total = leagueTotal ** (1 - TOTAL_KEEP) * (rawHome + rawAway) ** TOTAL_KEEP;
+  const gap = Math.min(total - 0.3, Math.max(0.3 - total, rawHome - rawAway));
   const clampXg = (value: number) => Number(Math.min(6, Math.max(0.15, value)).toFixed(3));
   return {
     eligible: true, reason: null, leagueMatches: past.length, homeMatches, awayMatches,
     homeAttack: Math.exp(h.attack), homeDefence: Math.exp(h.defence),
     awayAttack: Math.exp(a.attack), awayDefence: Math.exp(a.defence),
-    homeXg: clampXg(Math.exp(homeBase + h.attack + a.defence)),
-    awayXg: clampXg(Math.exp(awayBase + a.attack + h.defence)),
+    homeXg: clampXg((total + gap) / 2),
+    awayXg: clampXg((total - gap) / 2),
     leagueHomeAvg: Number(Math.exp(homeBase).toFixed(3)),
     leagueAwayAvg: Number(Math.exp(awayBase).toFixed(3)),
     empiricalRho: SHOT_STRENGTH_RHO,

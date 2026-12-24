@@ -71,6 +71,7 @@ function Results({ picks, day }: { picks: SavedPick[]; day: string }) {
   if (!all.done) return null;
   const now = tally(today);
   const range = hitRange(all.won, all.done).map((v) => Math.round(v * 100));
+  const misses = picks.filter((p) => p.won === false && p.probability >= 0.6).sort((a, b) => b.probability - a.probability).slice(0, 3);
   return (
     <section aria-labelledby="day-results">
       <h2 id="day-results">Como correram</h2>
@@ -79,6 +80,18 @@ function Results({ picks, day }: { picks: SavedPick[]; day: string }) {
         Últimos 30 dias: {all.won} certas em {all.done}; pelas percentagens esperávamos {Math.round(all.expected)}.
         {all.done < 50 ? " Ainda são poucas para tirar conclusões." : ` A taxa de acerto real anda entre ${range.join("% e ")}%.`}
       </p>
+      <ul className="tier-record">
+        {TIERS.map(({ id, name }) => {
+          const t = tally(picks.filter((p) => p.tier === id));
+          return t.done ? <li key={id}><b>{name}</b> {t.won} certas em {t.done}, esperávamos {Math.round(t.expected)}{t.done >= 30 && t.expected - t.won > 2 * Math.sqrt(t.expected * (1 - t.expected / t.done)) ? ". Estamos confiantes demais aqui" : ""}</li> : null;
+        })}
+      </ul>
+      {misses.length > 0 && (
+        <details className="coupon-why">
+          <summary>Onde falhámos com mais confiança</summary>
+          <ul>{misses.map((p) => <li key={`${p.tier}:${p.matchId}`}>{p.title}, a {Math.round(p.probability * 100)}%: {p.match} acabou {p.score}.</li>)}</ul>
+        </details>
+      )}
       {today.length > 0 && (
         <ul className="day-results">
           {today.map((p) => (

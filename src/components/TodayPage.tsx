@@ -111,7 +111,7 @@ export default function TodayPage({
 
       {mine.length > 0 && (
         <section aria-labelledby="today-mine">
-          <h2 id="today-mine">As tuas equipas</h2>
+          <h2 id="today-mine">Os teus jogos</h2>
           <div className="match-list">{mine.map(card)}</div>
         </section>
       )}

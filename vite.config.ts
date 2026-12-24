@@ -88,12 +88,12 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /\/assets\/.*\.(?:png|jpg|jpeg|webp)$/i,
+            urlPattern: /\/(?:assets|emblemas)\/.*\.(?:png|jpg|jpeg|webp)$/i,
             handler: "CacheFirst",
             options: {
               cacheName: "app-images-cache",
               expiration: {
-                maxEntries: 30,
+                maxEntries: 400,
                 maxAgeSeconds: 60 * 60 * 24 * 30,
               },
               cacheableResponse: { statuses: [0, 200] },

@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { recordBet, settleBet } from "./bet-ledger.ts";
 import { getExposureStatus } from "./bankroll.ts";
-import { favoriteFrom, isFavoriteMatch, isSameTeam, parseFavorites } from "./favoritos.ts";
-import { limitBlock, lossesOf, loadLimits, requestLimits, startPause, LIMITS_KEY } from "./limites.ts";
+import { favoriteFrom, isFavoriteMatch, isSameTeam, isSavedMatch, parseFavorites } from "./favoritos.ts";
+import { limitBlock, lossesOf, streakStop, loadLimits, requestLimits, startPause, LIMITS_KEY } from "./limites.ts";
+import { matchCautions } from "./cuidados.ts";
+import { isLiveStale } from "./feed-idade.ts";
+import { addUsage, durationText, usage } from "./tempo-uso.ts";
 import { forgetSeenOdds, oddsMove, rememberOdds } from "./odds-vistas.ts";
 import { calendarFile, gameFromUrl, gameUrl, shareText } from "./partilha.ts";
 import { matchesTerms, parseSearch } from "./pesquisa.ts";
@@ -50,7 +53,7 @@ test("reconhece a equipa seguida entre fontes e não a confunde com homónimas",
   const nacional = favoriteFrom("Nacional", "por.1");
   assert.ok(!isSameTeam(nacional, "Nacional", "uru.1"));
   assert.ok(isSameTeam(favoriteFrom("Porto", "por.1"), "FC Porto", "por.taca.portugal"));
-  assert.ok(isFavoriteMatch([nacional], { home: "Tondela", away: "CD Nacional", leagueId: "por.1", homeTeam: null, awayTeam: null }));
+  assert.ok(isFavoriteMatch([nacional], { home: "Tondela", away: "CD Nacional", id: "1", leagueId: "por.1", homeTeam: null, awayTeam: null }));
   assert.deepEqual(parseFavorites("{mau"), []);
   assert.deepEqual(parseFavorites('[null,{"name":"A"}]'), []);
 });
@@ -126,7 +129,43 @@ test("mostra a subida ou descida da odd só com a mesma fonte", () => {
 });
 
 test("preferências estragadas voltam aos valores de origem e o deslize exige gesto lateral", () => {
-  assert.deepEqual(parsePrefs("{x"), { tier: "cautelosas", reminder: 60, guideSeen: false });
-  assert.deepEqual(parsePrefs('{"tier":"arriscadas","reminder":7,"guideSeen":true}'), { tier: "arriscadas", reminder: 60, guideSeen: true });
+  assert.deepEqual(parsePrefs("{x"), { tier: "cautelosas", reminder: 60, guideSeen: false, contrast: false });
+  assert.deepEqual(parsePrefs('{"tier":"arriscadas","reminder":7,"guideSeen":true}'), { tier: "arriscadas", reminder: 60, guideSeen: true, contrast: false });
   assert.deepEqual([swipeStep(-90, 10, 200), swipeStep(90, 10, 200), swipeStep(-90, 80, 200), swipeStep(-30, 0, 100)], [1, -1, 0, 0]);
+});
+
+test("três perdas seguidas param 24 horas e uma vitória limpa a conta", () => {
+  const now = Date.parse("2026-12-24T12:00:00Z");
+  const bet = (hoursAgo: number, status: "won" | "lost" | "void") => ({ settledAt: new Date(now - hoursAgo * H).toISOString(), status, stake: 1, odds: 2, kickoff: "" }) as never;
+  assert.equal(streakStop([bet(5, "lost"), bet(1, "lost"), bet(3, "lost")], 3, now), now + 23 * H);
+  assert.equal(streakStop([bet(1, "lost"), bet(2, "won"), bet(3, "lost"), bet(4, "lost")], 3, now), null);
+  assert.equal(streakStop([bet(1, "lost"), bet(2, "void"), bet(3, "lost"), bet(4, "lost")], 3, now), now + 23 * H);
+  assert.equal(streakStop([bet(25, "lost"), bet(26, "lost"), bet(27, "lost")], 3, now), null);
+  const s = store();
+  requestLimits(s, { seguidas: 3 }, now);
+  assert.equal(requestLimits(s, {}, now).limits.seguidas, 3);
+});
+
+test("os cuidados dizem só o que se aplica ao jogo", () => {
+  const m = { phase: "pre", home: "A", away: "B", leagueId: "por.1", modelSource: "historical-strength", odds: { home: 1.9, draw: 3.6, away: 4.6 }, model: { home: 0.5, draw: 0.27, away: 0.23 }, modelRaw: { home: 0.5, draw: 0.27, away: 0.23 } } as never as Parameters<typeof matchCautions>[0];
+  assert.deepEqual(matchCautions(m), []);
+  assert.equal(matchCautions({ ...m, phase: "in" }).length, 0);
+  assert.match(matchCautions({ ...m, odds: null })[0], /não há odds/);
+  assert.match(matchCautions({ ...m, modelRaw: { home: 0.75, draw: 0.15, away: 0.1 } })[0], /dá 75% a A e o mercado 5\d%/);
+  assert.match(matchCautions({ ...m, odds: { home: 1.8, draw: 3.2, away: 4 } })[0], /margem/);
+  assert.match(matchCautions({ ...m, leagueId: "por.taca.portugal" })[0], /taça/);
+});
+
+test("um jogo guardado conta como teu e não vira equipa", () => {
+  const saved = parseFavorites('[{"name":"A – B","slug":"jogo:7","country":"","match":{"id":"7","kickoff":"2026-12-24T18:00:00Z"}}]');
+  const game = { id: "7", home: "A", away: "B", leagueId: "por.1", homeTeam: null, awayTeam: null };
+  assert.ok(isSavedMatch(saved, "7") && isFavoriteMatch(saved, game) && !isFavoriteMatch(saved, { ...game, id: "8" }));
+});
+
+test("o tempo de uso soma sete dias e os dados parados contam a partir de três minutos", () => {
+  const s = store(), now = Date.parse("2026-12-24T12:00:00Z");
+  addUsage(s, 600, now - 7 * 24 * H); addUsage(s, 600, now - 6 * 24 * H); addUsage(s, 3000, now); addUsage(s, 900, now);
+  assert.deepEqual(usage(s, now), { today: 3900, week: 4500 });
+  assert.deepEqual([durationText(3900), durationText(7200), durationText(90)], ["1 h 5 min", "2 h", "2 min"]);
+  assert.deepEqual([isLiveStale(0, now), isLiveStale(now - 100_000, now), isLiveStale(now - 200_000, now)], [false, false, true]);
 });

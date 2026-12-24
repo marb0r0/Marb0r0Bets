@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { loadLimits } from "../lib/limites";
 import { loadPrefs, PREFS_EVENT } from "../lib/preferencias";
+import { addUsage } from "../lib/tempo-uso";
 import { BrandSymbol } from "./Brand";
 
 /** Fim da pausa em curso, ou `null`. Volta a ver as horas a cada 30 segundos. */
@@ -53,6 +54,10 @@ export function TimeReminder({ onPreferences }: { onPreferences: () => void }) {
     const changed = () => setEvery(loadPrefs().reminder);
     window.addEventListener(PREFS_EVENT, changed);
     return () => window.removeEventListener(PREFS_EVENT, changed);
+  }, []);
+  useEffect(() => {
+    const timer = window.setInterval(() => { if (!document.hidden) addUsage(window.localStorage, 30); }, 30_000);
+    return () => window.clearInterval(timer);
   }, []);
   useEffect(() => {
     if (!every) return;
