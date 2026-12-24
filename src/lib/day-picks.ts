@@ -1,5 +1,6 @@
 /** As melhores apostas do dia, por nível de risco, e o registo de como correram. */
 import { buildBetTiers, TIERS, type BetTiers, type TierBet, type TierId } from "./bet-tiers.ts";
+import { isClubCup } from "./club-elo.ts";
 import type { MatchAgentReport } from "./agent-types.ts";
 import type { BetclicOdds } from "./betclic-odds.ts";
 import { resolveBinaryMarketOutcome } from "./calibration.ts";
@@ -70,6 +71,10 @@ export function pickReasons({ match, bet }: Pick<DayPick, "match" | "bet">): str
   const home = form(match.formHome), away = form(match.formAway);
   if (home) reasons.push(`${match.home}: ${home}.`);
   if (away) reasons.push(`${match.away}: ${away}.`);
+  if (match.clubElo && isClubCup(match.leagueId)) {
+    const { gap } = match.clubElo;
+    reasons.push(Math.abs(gap) < 0.35 ? "Contando todas as provas, as duas equipas estão ao mesmo nível." : `Contando todas as provas, ${gap > 0 ? match.home : match.away} é a equipa mais forte, já com o fator casa.`);
+  }
   if (bet.fromAgents) reasons.push("Os agentes também escolheram esta aposta.");
   if (bet.bookOdds !== null) {
     reasons.push(bet.bookOdds > bet.fairOdds
@@ -103,10 +108,10 @@ const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZ
  * Guarda o que a página mostrou antes de cada jogo e fecha os que acabaram. Depois do apito inicial a aposta já não
  * muda, por isso o registo não se escolhe com o resultado à vista.
  */
-export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: MatchView[], now = Date.now()): SavedPick[] {
+export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: MatchView[], now = Date.now(), keepDays = KEEP_DAYS): SavedPick[] {
   const byId = new Map(matches.map((m) => [m.id, m]));
   const open = new Set(matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > now).map((m) => m.id));
-  const kept = saved.filter((p) => !open.has(p.matchId) && Date.parse(p.kickoff) > now - KEEP_DAYS * 86_400_000).map((p): SavedPick => {
+  const kept = saved.filter((p) => !open.has(p.matchId) && Date.parse(p.kickoff) > now - keepDays * 86_400_000).map((p): SavedPick => {
     const match = byId.get(p.matchId);
     if (p.won !== undefined || match?.phase !== "post" || match.homeScore === null || match.awayScore === null) return p;
     // As apostas valem para os 90 minutos e a ESPN só dá o resultado depois do prolongamento.
@@ -127,6 +132,24 @@ export function hitRange(won: number, done: number): [number, number] {
   const z = 1.96, p = won / done, base = 1 + z ** 2 / done, middle = p + z ** 2 / (2 * done), margin = z * Math.sqrt((p * (1 - p) + z ** 2 / (4 * done)) / done);
   return [Math.max(0, (middle - margin) / base), Math.min(1, (middle + margin) / base)];
 }
+
+/** Registo público, igual para todos: a recolha grava antes dos jogos o que a página mostra. */
+export const PUBLIC_DAYS = 60;
+export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[] };
+
+/** O registo público manda; o deste aparelho só completa o que lá não está. */
+export function mergePicks(shared: SavedPick[], own: SavedPick[]): SavedPick[] {
+  const key = (p: SavedPick) => `${p.tier}:${p.matchId}`;
+  const known = new Set(shared.map(key));
+  return [...shared, ...own.filter((p) => !known.has(key(p)))];
+}
+
+/**
+ * Acertos por cada 100 nas cinco escolhas do dia, em jogos que o modelo ainda não tinha visto (437 dias, 1962 apostas por
+ * categoria, outubro de 2025 a dezembro de 2026).
+ * Ver "Elo de clubes" em docs/AGENT_ARCHITECTURE.md.
+ */
+export const MEASURED_HITS: Record<TierId, number> = { cautelosas: 85, normais: 69, arriscadas: 49 };
 
 export function tally(picks: SavedPick[]) {
   const done = picks.filter((p) => p.won !== undefined);

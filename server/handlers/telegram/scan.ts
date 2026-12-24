@@ -4,7 +4,7 @@ import path from "node:path";
 import { buildDecisionScan } from "../../../src/lib/decision-engine.ts";
 import { TIPSTER_STANDARD } from "../../../src/lib/tipster-engine.ts";
 import { removeUnplayedResults, collectCompletedMatchesForLedger, fetchFootballBoardByDateDirect, type MatchView } from "../../../src/lib/football.ts";
-import { loadAllHistory } from "../../dados.ts";
+import { loadAllHistory, primeClubElo } from "../../dados.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../../src/lib/priority-leagues.ts";
 import type { HistoricalMatchResult } from "../../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureWorkspaceTable, getSql } from "../../db.ts";
@@ -280,6 +280,7 @@ export async function backfillHistoricalResults(
   const fetchedDates: string[] = [];
   try {
     for (const date of datesToFetch) {
+      await primeClubElo();
       const board = await fetchFootballBoardByDateDirect(date, [], {
         leagueIds: PRIORITY_LEAGUE_IDS,
         workers: 2,
@@ -524,6 +525,7 @@ export async function loadFootballCandidatesAsync(store: TelegramStore): Promise
     let latestGeneratedAt = new Date().toISOString();
     for (let idx = 0; idx < dates.length; idx++) {
       if (idx > 0) await sleep(150);
+      await primeClubElo();
       const b = await fetchFootballBoardByDateDirect(dates[idx], history, {
         leagueIds: PRIORITY_LEAGUE_IDS,
         workers: 2,

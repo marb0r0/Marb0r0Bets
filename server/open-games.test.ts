@@ -138,3 +138,13 @@ test("a margem da taxa de acerto encolhe com mais apostas", () => {
   const [a, b] = hitRange(70, 100), [c, d] = hitRange(700, 1000);
   assert.ok(a > 0.59 && b < 0.79 && d - c < b - a);
 });
+
+test("odds de golos: mediana dos dois lados de pelo menos três casas, e chegam ao cartão", () => {
+  const line = (book: string, side: string, odds: string, n = "2.5", market = "over_under") => ({ match_id: readCsv(ODDS)[0].match_id, bookmaker: book, market, scope: "full_time", line: n, selection: side, odds });
+  const goals = ["A", "B", "C"].flatMap((book, i) => [line(book, "over", String(1.9 + i / 10)), line(book, "under", String(1.8 + i / 100)), line(book, "over", "9", "4.5")]);
+  const withGoals = buildOpenLeague("por.2", { ...tables(), goals: [...goals, line("D", "over", "50")] }, NOW).games.find((g) => g.golos)!;
+  assert.deepEqual(withGoals.golos, [2, 1.81]);
+  assert.equal(buildOpenLeague("por.2", { ...tables(), goals: goals.slice(3) }, NOW).games.some((g) => g.golos), false, "duas casas não chegam");
+  const total = boardFromEvents([openEvent(withGoals, NOW)], "").matches[0].marketTotal!;
+  assert.ok(total.line === 2.5 && Math.abs(total.over - 2) < 0.02 && Math.abs(total.under - 1.81) < 0.02);
+});

@@ -3,6 +3,7 @@ import { matchApiFootballOdds } from "../api-football.ts";
 import { lisbonDateKey, lisbonDateOffsetKey, lisbonHourMinute, lisbonShortDateLabel, safeEqualSecret } from "./telegram/helpers.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evidence.ts";
 import { fetchFootballBoardByDateDirect, type MatchView } from "../../src/lib/football.ts";
+import { primeClubElo } from "../dados.ts";
 import { pickLiveCall, pickOvertaking, probabilitiesByMarket, type SentForecast } from "../../src/lib/telegram-forecast.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
 import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
@@ -1006,6 +1007,7 @@ export async function runScheduledLiveScan() {
   const targets = getTargetSubscribers(store, "live");
   if (memoryUnknown()) return { ok:true, scanned:0, scoreChanges:0, sent:0, failed:0, persistenceMode, reason:"memory_unavailable" };
   if (!targets.length) return { ok:true, scanned:0, scoreChanges:0, sent:0, failed:0, persistenceMode, reason:"no_live_subscribers" };
+  await primeClubElo();
   const board = await fetchFootballBoardByDateDirect(todayUtcYyyymmdd(), await loadWorkspaceHistoricalResults(), {
     leagueIds: PRIORITY_LEAGUE_IDS,
     workers: 2,
@@ -1350,6 +1352,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     return res.status(200).json({ ok: true, command: parsed.command, sent: outMessages.length });
   } else if (parsed.command === "live") {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+    await primeClubElo();
     const board = await fetchFootballBoardByDateDirect(todayUtcYyyymmdd(), await loadWorkspaceHistoricalResults(), {
       leagueIds: PRIORITY_LEAGUE_IDS,
       workers: 2,

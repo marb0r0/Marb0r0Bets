@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { collect } from "../scripts/recolher.ts";
 import type { EvidenceFile } from "../src/lib/evidence.ts";
+import type { PublicPicks } from "../src/lib/day-picks.ts";
 import type { Learning } from "../src/lib/learning.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
 import { resetServerEspnProxyForTests } from "./espn-proxy.ts";
@@ -62,9 +63,16 @@ test("a recolha grava antes do jogo, fecha depois e nunca reescreve o passado", 
     assert.ok(/[1X2]/.test(before.ultima.votos), "os agentes votaram");
     assert.equal(before.ultima.votos.length, book().agentes.length);
 
+    const picks = () => JSON.parse(fs.readFileSync(path.join(dir, "escolhas.json"), "utf8")) as PublicPicks;
+    const chosen = picks();
+    assert.ok(chosen.escolhas.length > 0 && chosen.escolhas.every((p) => p.matchId === "900" && p.won === undefined));
+    assert.ok(Object.keys((JSON.parse(fs.readFileSync(path.join(dir, "clubes.json"), "utf8")) as { clubes: object }).clubes).includes("por|Equipa 1"));
+
     phase = "depois";
     const second = await run(now + 6 * HOUR);
     assert.equal(second.settled, 1);
+    assert.deepEqual(picks().escolhas.map(({ won, score, ...rest }) => (assert.equal(typeof won, "boolean"), assert.equal(score, "2–1"), rest)), chosen.escolhas, "as escolhas não mudam depois do jogo");
+    assert.equal(picks().desde, chosen.desde);
     const after = book().jogos["900"];
     assert.deepEqual(after.primeira, before.primeira);
     assert.deepEqual(after.ultima, before.ultima);

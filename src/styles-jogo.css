@@ -246,6 +246,7 @@ button.date-display:hover, button.date-display[aria-expanded="true"] { border-co
 .day-tier header { margin-bottom: 4px; }
 .day-tier h2 { margin: 0; font-size: 20px; }
 .day-tier header p { margin: 2px 0 0; font-size: 14px; color: var(--text-muted); }
+.day-tier header .day-tier-hits b { color: var(--text); }
 .day-tier > ul { list-style: none; margin: 0; padding: 0; }
 .day-tier > .secondary-btn { width: 100%; min-height: 44px; justify-content: center; }
 .day-pick { padding: 14px 0 4px; border-top: 1px solid var(--line); }

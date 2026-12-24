@@ -63,7 +63,9 @@ export type OpenGame = {
   odds?: [number, number, number]; casas?: number; resultado?: [number, number];
   /** Golos esperados pela época e jogos que os sustentam: liga, equipa da casa, equipa de fora. */
   xg?: [number, number]; base?: [number, number, number];
+  /** Mediana de mais e menos de 2,5 golos. */
+  golos?: [over: number, under: number];
 };
 /** Subir quando o conteúdo de cada jogo mudar, para o ficheiro ser refeito sem esperar pela fonte. */
-export const OPEN_VERSION = 2;
+export const OPEN_VERSION = 3;
 export type OpenFile = { v?: number; em: string; gerado: string; credito: string; jogos: OpenGame[] };

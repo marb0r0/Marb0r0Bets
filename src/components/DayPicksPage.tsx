@@ -5,8 +5,9 @@ import type { AgentLearningState } from "../lib/agent-learning";
 import { TIERS, type TierId } from "../lib/bet-tiers";
 import { BETCLIC_CHANGED_EVENT, loadBetclicOdds } from "../lib/betclic-odds";
 import {
-  buildDayPicks, DAY_PICKS_KEY, hitRange, loadSavedPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks, type DayPick, type SavedPick,
+  buildDayPicks, DAY_PICKS_KEY, hitRange, loadSavedPicks, MEASURED_HITS, mergePicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
 } from "../lib/day-picks";
+import { fetchPublicPicks } from "../lib/dados-client";
 import type { MatchView } from "../lib/football";
 import { loadPrefs } from "../lib/preferencias";
 import { swipeStep } from "../lib/touch-gestures";
@@ -65,7 +66,7 @@ function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; s
   );
 }
 
-function Results({ picks, day }: { picks: SavedPick[]; day: string }) {
+function Results({ picks, day, shared }: { picks: SavedPick[]; day: string; shared: boolean }) {
   const today = picks.filter((p) => p.day === day && p.won !== undefined).sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff));
   const all = tally(picks);
   if (!all.done) return null;
@@ -78,6 +79,7 @@ function Results({ picks, day }: { picks: SavedPick[]; day: string }) {
       <p className="muted-inline">
         {now.done > 0 && `Neste dia: ${now.won} certas em ${now.done}. `}
         Últimos 30 dias: {all.won} certas em {all.done}; pelas percentagens esperávamos {Math.round(all.expected)}.
+        {shared && " São as mesmas para todos e ficam gravadas antes de cada jogo."}
         {all.done < 50 ? " Ainda são poucas para tirar conclusões." : ` A taxa de acerto real anda entre ${range.join("% e ")}%.`}
       </p>
       <ul className="tier-record">
@@ -138,6 +140,12 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
     return buildDayPicks({ matches: upcoming, reports, betclic: (id) => loadBetclicOdds(window.localStorage, id) });
   }, [upcoming, agentContexts, agentLearningState, betclicTick]);
 
+  const [shared, setShared] = useState<PublicPicks | null>(null);
+  useEffect(() => {
+    let active = true;
+    void fetchPublicPicks().then((value) => { if (active) setShared(value); });
+    return () => { active = false; };
+  }, []);
   const [saved, setSaved] = useState<SavedPick[]>(() => loadSavedPicks(window.localStorage));
   useEffect(() => {
     if (loading) return;
@@ -157,6 +165,7 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
     if (order === "chance") return [...list].sort((a, b) => b.bet.probability - a.bet.probability);
     return list;
   };
+  const results = useMemo(() => mergePicks(shared?.escolhas ?? [], saved).filter((p) => Date.parse(p.kickoff) > Date.now() - 30 * 86_400_000), [shared, saved]);
   const any = TIERS.some(({ id }) => picks[id].length > 0);
 
   if (loading && !matches.length) {
@@ -211,6 +220,7 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
                   <header>
                     <h2 id={`day-tier-${id}`}>{name}</h2>
                     <p>{range[0].toUpperCase() + range.slice(1)}. {HINT[id]}</p>
+                    <p className="day-tier-hits">Nos testes com jogos passados, acertaram <b>{MEASURED_HITS[id]} em cada 100</b>.</p>
                   </header>
                   {list.length === 0 && <p className="muted-inline">Sem apostas desta categoria {activeLeague === "all" ? "neste dia" : "nesta liga"}.</p>}
                   <ul>{shown.map((pick) => <PickCard key={`${pick.match.id}:${pick.bet.id}`} pick={pick} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />)}</ul>
@@ -224,7 +234,7 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
           <p className="fine-print">“Odd justa” é a mínima para compensar, pelas nossas contas. Se a tua casa pagar menos do que isso, não apostes.</p>
         </section>
       )}
-      <Results picks={saved} day={day} />
+      <Results picks={results} day={day} shared={shared !== null} />
     </div>
   );
 }
