@@ -3,6 +3,8 @@
 Ramo criado pela recolha automática (`scripts/recolher.ts`). Só tem dados públicos de jogos.
 
 - `previsoes/`: prognósticos gravados antes de cada jogo e o resultado.
+- `escolhas.json`: as apostas mostradas em Prognósticos, gravadas antes de cada jogo, e se acertaram.
+- `clubes.json`: Elo dos clubes, com todas as provas.
 - `historico/`: resultados e remates por liga.
 - `fichas/` e `equipas.json`: pressão e onzes recentes.
 - `resumo.json`: acerto da previsão e de cada agente.
