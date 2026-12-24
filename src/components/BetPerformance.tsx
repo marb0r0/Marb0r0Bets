@@ -68,6 +68,8 @@ export default function BetPerformance() {
   const [settlingBetId, setSettlingBetId] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<"all" | "pending" | "won" | "lost">("all");
   const [historySearch, setHistorySearch] = useState("");
+  const [historyDays, setHistoryDays] = useState(0);
+  const [historyLeague, setHistoryLeague] = useState("all");
   const [sectionTab, setSectionTab] = useState<"summary" | "clv" | "journal">("summary");
 
   useEffect(() => {
@@ -103,14 +105,22 @@ export default function BetPerformance() {
     [enrichedRecords]
   );
 
+  const historyLeagues = useMemo(() => [...new Set(ordered.map((b) => b.league))].sort((a, b) => a.localeCompare(b, "pt")), [ordered]);
+  // O período e a liga valem para as contagens; o estado escolhe-se depois.
+  const inPeriod = useMemo(() => {
+    const from = historyDays ? Date.now() - historyDays * 86_400_000 : 0;
+    return ordered.filter((bet) => Date.parse(bet.kickoff) >= from && (historyLeague === "all" || bet.league === historyLeague));
+  }, [ordered, historyDays, historyLeague]);
   const filteredOrdered = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
-    return ordered.filter((bet) => {
+    return inPeriod.filter((bet) => {
       if (historyFilter !== "all" && bet.status !== historyFilter) return false;
       if (!q) return true;
       return `${bet.match} ${bet.league} ${bet.market} ${bet.selection}`.toLowerCase().includes(q);
     });
-  }, [ordered, historyFilter, historySearch]);
+  }, [inPeriod, historyFilter, historySearch]);
+  const filteredMetrics = useMemo(() => calculateBetMetrics(filteredOrdered), [filteredOrdered]);
+  const isFiltered = filteredOrdered.length !== ordered.length;
 
   const equityCurve = useMemo(() => {
     const settled = enrichedRecords
@@ -229,7 +239,7 @@ export default function BetPerformance() {
       "Registada em",
       "Liquidada em",
     ],
-    ...buildPerformanceExportRows(ordered).map((row) => [
+    ...buildPerformanceExportRows(filteredOrdered).map((row) => [
       row.match,
       row.league,
       row.market,
@@ -568,7 +578,7 @@ export default function BetPerformance() {
                   className={historyFilter === "all" ? "seg-tab active" : "seg-tab"}
                   onClick={() => setHistoryFilter("all")}
                 >
-                  Todas ({ordered.length})
+                  Todas ({inPeriod.length})
                 </button>
                 <button
                   type="button"
@@ -577,7 +587,7 @@ export default function BetPerformance() {
                   className={historyFilter === "pending" ? "seg-tab active" : "seg-tab"}
                   onClick={() => setHistoryFilter("pending")}
                 >
-                  Pendentes ({ordered.filter((b) => b.status === "pending").length})
+                  Pendentes ({inPeriod.filter((b) => b.status === "pending").length})
                 </button>
                 <button
                   type="button"
@@ -586,7 +596,7 @@ export default function BetPerformance() {
                   className={historyFilter === "won" ? "seg-tab active" : "seg-tab"}
                   onClick={() => setHistoryFilter("won")}
                 >
-                  Ganhas ({ordered.filter((b) => b.status === "won").length})
+                  Ganhas ({inPeriod.filter((b) => b.status === "won").length})
                 </button>
                 <button
                   type="button"
@@ -595,10 +605,23 @@ export default function BetPerformance() {
                   className={historyFilter === "lost" ? "seg-tab active" : "seg-tab"}
                   onClick={() => setHistoryFilter("lost")}
                 >
-                  Perdidas ({ordered.filter((b) => b.status === "lost").length})
+                  Perdidas ({inPeriod.filter((b) => b.status === "lost").length})
                 </button>
               </div>
               <div className="filter-controls">
+                <select value={historyDays} onChange={(e) => setHistoryDays(Number(e.target.value))} aria-label="Período">
+                  <option value={0}>Desde sempre</option>
+                  <option value={7}>Últimos 7 dias</option>
+                  <option value={30}>Últimos 30 dias</option>
+                  <option value={90}>Últimos 3 meses</option>
+                  <option value={365}>Último ano</option>
+                </select>
+                {historyLeagues.length > 1 && (
+                  <select value={historyLeague} onChange={(e) => setHistoryLeague(e.target.value)} aria-label="Competição">
+                    <option value="all">Todas as competições</option>
+                    {historyLeagues.map((name) => <option key={name} value={name}>{name}</option>)}
+                  </select>
+                )}
                 <div className="inline-search">
                   <Search size={15} />
                   <input
@@ -611,6 +634,11 @@ export default function BetPerformance() {
                 </div>
               </div>
             </div>
+          )}
+          {isFiltered && filteredOrdered.length > 0 && (
+            <p className="muted-inline">
+              {filteredOrdered.length} {filteredOrdered.length === 1 ? "aposta" : "apostas"}: {filteredMetrics.won} ganhas, {filteredMetrics.lost} perdidas, {filteredMetrics.profit >= 0 ? "lucro" : "prejuízo"} de {money(Math.abs(filteredMetrics.profit))}. O ficheiro CSV leva só estas.
+            </p>
           )}
           {!ordered.length ? (
             <div className="empty-box"><Activity size={26} /><h4>Sem apostas registadas</h4></div>

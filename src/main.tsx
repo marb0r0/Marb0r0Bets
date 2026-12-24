@@ -28,6 +28,7 @@ import "./estilos/13-acabamentos.css";
 import "./styles-tipster.css";
 import "./styles-boletim.css";
 import "./styles-jogo.css";
+import "./styles-preferencias.css";
 import "./styles-iphone.css";
 
 installStorageGuard();

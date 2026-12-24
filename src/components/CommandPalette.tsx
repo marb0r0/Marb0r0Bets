@@ -22,7 +22,9 @@ import {
   computeSlotBonusMetrics,
   formatSlotProbabilityPct,
 } from "../lib/betclic-slots";
-import type { MatchView } from "../lib/football";
+import { addDays, clampOffset, dayText } from "../lib/calendar-month";
+import { loadBoard, type MatchView } from "../lib/football";
+import { matchesTerms, parseSearch } from "../lib/pesquisa";
 import { PAGE_LABELS, type Page } from "../types";
 
 type PaletteActionItem =
@@ -77,7 +79,10 @@ export default function CommandPalette({
   matches,
   slipCount,
   onSelectPage,
-  onInspectMatch,
+  today,
+  dayOffset,
+  onOpenGame,
+  onOpenDay,
   onOpenSlot,
   onFilterMatches,
   onRefreshFeed,
@@ -89,7 +94,12 @@ export default function CommandPalette({
   matches: MatchView[];
   slipCount: number;
   onSelectPage: (page: Page) => void;
-  onInspectMatch: (matchId: string) => void;
+  /** Hoje, em AAAAMMDD. */
+  today: string;
+  /** Dia dos jogos em `matches`, contado a partir de hoje. */
+  dayOffset: number;
+  onOpenGame: (offset: number, matchId: string) => void;
+  onOpenDay: (offset: number, query: string) => void;
   onOpenSlot?: (slotId: string) => void;
   onFilterMatches: (query: string) => void;
   onRefreshFeed: () => void;
@@ -108,14 +118,49 @@ export default function CommandPalette({
     return () => window.clearTimeout(t);
   }, [open]);
 
+  const search = useMemo(() => parseSearch(input, today), [input, today]);
+  const searchDay = clampOffset(search.day ?? dayOffset);
+  const [other, setOther] = useState<{ day: number; matches: MatchView[] } | null>(null);
+  const [ahead, setAhead] = useState<{ terms: string; busy: boolean; day: number | null } | null>(null);
+  const canSearchAhead = open && search.day === null && search.terms.length >= 3;
+  useEffect(() => {
+    if (!open || searchDay === dayOffset) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void loadBoard(searchDay).then((b) => { if (active) setOther({ day: searchDay, matches: b.matches }); }, () => { if (active) setOther({ day: searchDay, matches: [] }); });
+    }, 350);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [open, searchDay, dayOffset]);
+  const aheadRun = useRef(0);
+  useEffect(() => { aheadRun.current++; setAhead(null); }, [input, open]);
+  /** Procura o próximo jogo dia a dia, até uma semana. */
+  const findAhead = async () => {
+    const run = ++aheadRun.current, terms = search.terms;
+    setAhead({ terms, busy: true, day: null });
+    for (let day = 0; day <= 7; day++) {
+      const found = await loadBoard(day).then((b) => b.matches, () => [] as MatchView[]);
+      if (run !== aheadRun.current) return;
+      if (found.some((m) => m.phase !== "post" && matchesTerms(m, terms))) {
+        setOther({ day, matches: found.filter((m) => m.phase !== "post") });
+        setAhead({ terms, busy: false, day });
+        return;
+      }
+    }
+    setAhead({ terms, busy: false, day: null });
+  };
+  const shownDay = ahead?.day ?? searchDay;
+  const waiting = shownDay !== dayOffset && other?.day !== shownDay;
+  const pool = shownDay === dayOffset && ahead?.day == null ? matches : other?.day === shownDay ? other.matches : [];
+  const dayName = shownDay === 0 ? "hoje" : shownDay === 1 ? "amanhã" : shownDay === -1 ? "ontem" : dayText(addDays(today, shownDay), { weekday: "long", day: "numeric", month: "long" });
+
   const items = useMemo<PaletteActionItem[]>(() => {
     const q = input.trim().toLowerCase();
     const out: PaletteActionItem[] = [];
 
-    const sortedMatches = [...matches]
+    const sortedMatches = [...pool]
       .filter((m) => {
         if (!q) return m.phase === "in" || Boolean(m.odds) || m.consensus?.highConfluence;
-        return `${m.home} ${m.away} ${m.league} ${m.leagueId}`.toLowerCase().includes(q);
+        return (!search.phase || m.phase === search.phase) && matchesTerms(m, search.terms);
       })
       .sort((a, b) => {
         const phaseRank = (p: MatchView["phase"]) => (p === "in" ? 0 : p === "pre" ? 1 : 2);
@@ -230,7 +275,7 @@ export default function CommandPalette({
     }
 
     return out;
-  }, [input, matches, slipCount, onOpenSlip, onRefreshFeed, onBootstrapHistory]);
+  }, [input, pool, search, slipCount, onOpenSlip, onRefreshFeed, onBootstrapHistory]);
 
   useEffect(() => {
     setSelectedIndex((prev) => (items.length === 0 ? 0 : Math.min(prev, items.length - 1)));
@@ -240,7 +285,7 @@ export default function CommandPalette({
 
   const activateItem = (item: PaletteActionItem) => {
     if (item.kind === "match") {
-      onInspectMatch(item.match.id);
+      onOpenGame(shownDay, item.match.id);
     } else if (item.kind === "slot") {
       onOpenSlot?.(item.slotId);
     } else if (item.kind === "page") {
@@ -292,7 +337,8 @@ export default function CommandPalette({
                 onClose();
               }
             }}
-            placeholder="Procurar equipa, jogo, slot Betclic, módulo ou ação…"
+            autoFocus
+            placeholder="Ex.: jogo do Benfica amanhã"
             aria-label="Pesquisa rápida"
           />
           {input && (
@@ -300,7 +346,8 @@ export default function CommandPalette({
               type="button"
               className="secondary-btn cmdk-filter-btn"
               onClick={() => {
-                onFilterMatches(input.trim());
+                if (search.day !== null) onOpenDay(shownDay, search.terms);
+                else onFilterMatches(search.terms || input.trim());
                 onClose();
               }}
               title="Filtrar na lista completa de Jogos e mercados"
@@ -318,10 +365,18 @@ export default function CommandPalette({
           </button>
         </div>
 
+        {(search.day !== null || ahead || canSearchAhead) && (
+          <div className="cmdk-day" role="status">
+            {ahead?.busy ? "A procurar nos próximos 7 dias…"
+              : ahead ? (ahead.day === null ? `Sem jogos de “${ahead.terms}” nos próximos 7 dias.` : `Próximo jogo: ${dayName}.`)
+                : search.day !== null ? (waiting ? `A abrir os jogos de ${dayName}…` : `Jogos de ${dayName}.`)
+                  : <button type="button" className="link-btn" onClick={() => void findAhead()}>Procurar o próximo jogo de “{search.terms}”</button>}
+          </div>
+        )}
         <div className="cmdk-list" role="listbox">
           {items.length === 0 ? (
             <div className="cmdk-empty">
-              Nenhum jogo, página ou ação corresponde a &ldquo;{input}&rdquo;.
+              {waiting ? "A carregar…" : <>Nenhum jogo, página ou ação corresponde a &ldquo;{input}&rdquo;.</>}
             </div>
           ) : (
             items.map((item, idx) => {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Flame } from "lucide-react";
+import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
 import type { MatchView } from "../lib/football";
 import { footballTicker, loadOtherSportsTicker, orderTicker, type TickerItem, type TickerSide, type TickerSport } from "../lib/ticker";
 
@@ -45,7 +46,12 @@ export function HighlightsBar({ matches, onOpen }: { matches: MatchView[]; onOpe
     return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", load); };
   }, [live]);
 
-  const all = useMemo(() => orderTicker([...footballTicker(matches), ...others]), [matches, others]);
+  const favorites = useFavorites();
+  const all = useMemo(() => {
+    const mine = new Set(matches.filter((m) => isFavoriteMatch(favorites, m)).map((m) => m.id));
+    const items = orderTicker([...footballTicker(matches), ...others]).map((item) => (item.sport === "football" && mine.has(item.id) ? { ...item, featured: true, mine: true } : { ...item, mine: false }));
+    return [...items.filter((item) => item.mine && item.phase !== "post"), ...items.filter((item) => !item.mine || item.phase === "post")];
+  }, [matches, others, favorites]);
   const featured = useMemo(() => all.filter((item) => item.featured), [all]);
   const items = everything || featured.length === 0 ? all : featured;
 

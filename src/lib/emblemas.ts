@@ -3,14 +3,9 @@
  * Só se carrega onde é preciso: no servidor e nos últimos jogos (import dinâmico).
  */
 import { EMBLEMAS } from "./emblemas-lista.ts";
+import { nameSlug } from "./slug.ts";
 
-const LETTERS: Record<string, string> = { ł: "l", ø: "o", ß: "ss", ı: "i", đ: "d", ð: "d", þ: "th", æ: "ae", œ: "oe" };
 const GENERIC = new Set(["fc", "cf", "sc", "afc", "ac", "club", "clube", "de", "da", "do", "dos", "das", "the", "futebol"]);
-
-export function crestSlug(name: string): string {
-  return name.toLowerCase().replace(/[łøßıđðþæœ]/g, (c) => LETTERS[c]).normalize("NFKD").replace(/[\u0300-\u036f'’`]/g, "")
-    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-}
 
 const countries = new Map<string, Map<string, string>>();
 function countryOf(leagueId: string): Map<string, string> | null {
@@ -28,7 +23,7 @@ function countryOf(leagueId: string): Map<string, string> | null {
 export function crestPath(leagueId: string, name: string): string | null {
   const files = countryOf(leagueId);
   if (!files) return null;
-  const slug = crestSlug(name);
+  const slug = nameSlug(name);
   const file = files.get(slug) ?? files.get(slug.split("-").filter((word) => !GENERIC.has(word)).join("-"));
   return file ? `/emblemas/${leagueId.split(".")[0]}/${file}.webp` : null;
 }

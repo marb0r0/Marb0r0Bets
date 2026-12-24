@@ -1,0 +1,157 @@
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Star, X } from "lucide-react";
+import { useFocusTrap } from "../hooks/useFocusTrap";
+import { TIERS } from "../lib/bet-tiers";
+import { loadBetLedger } from "../lib/bet-ledger";
+import { removeFavorite, toggleFavorite, useFavorites } from "../lib/favoritos";
+import type { MatchView } from "../lib/football";
+import { limitBlock, loadLimits, lossesOf, PERIODS, requestLimits, startPause, type LossLimits, type Period } from "../lib/limites";
+import { loadPrefs, loadThemeChoice, savePrefs, type Prefs, type ThemeChoice } from "../lib/preferencias";
+import { RESPONSIBLE_GAMING_RESOURCES } from "../lib/trust-audit";
+
+const BIG_CLUBS = [
+  { name: "Benfica", team: { id: "1929", logo: null } },
+  { name: "FC Porto", team: null },
+  { name: "Sporting CP", team: null },
+  { name: "Braga", team: { id: "2994", logo: null } },
+];
+const THEMES: Array<{ id: ThemeChoice; name: string }> = [{ id: "auto", name: "Automático" }, { id: "light", name: "Claro" }, { id: "dark", name: "Escuro" }];
+const REMINDERS: Array<{ id: Prefs["reminder"]; name: string }> = [{ id: 0, name: "Nunca" }, { id: 30, name: "30 min" }, { id: 60, name: "1 hora" }, { id: 120, name: "2 horas" }];
+const PERIOD_NAME: Record<Period, string> = { dia: "Por dia", semana: "Por semana", mes: "Por mês" };
+const PAUSES = [{ days: 1, name: "24 horas" }, { days: 7, name: "7 dias" }, { days: 30, name: "30 dias" }];
+const NEWS: Array<{ date: string; items: string[] }> = [
+  { date: "24 de dezembro", items: ["Seguir equipas, com aviso antes do jogo e nos golos.", "Pesquisa por frases, como “jogo do Benfica amanhã”.", "Partilhar um jogo e guardá-lo no calendário.", "Limites de perda, pausas e aviso de tempo.", "Setas que mostram se a odd subiu ou desceu."] },
+  { date: "22 de dezembro", items: ["Mais de 120 campeonatos novos, incluindo a Liga Portugal 2.", "Emblemas das equipas.", "Nova página de Prognósticos."] },
+];
+const euro = (value: number) => `${value.toFixed(2).replace(".", ",")} €`;
+const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+
+function Choice<T extends string | number>({ label, options, value, onChange }: { label: string; options: ReadonlyArray<{ id: T; name: string }>; value: T; onChange: (id: T) => void }) {
+  return (
+    <div className="pref-choice" role="group" aria-label={label}>
+      {options.map((o) => <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}>{o.name}</button>)}
+    </div>
+  );
+}
+const Block = ({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) => (
+  <section className="pref-block"><h3>{title}</h3>{hint && <p className="muted-inline">{hint}</p>}{children}</section>
+);
+
+function Teams({ matches }: { matches: MatchView[] }) {
+  const favorites = useFavorites();
+  const [text, setText] = useState("");
+  const [note, setNote] = useState("");
+  const teams = matches.flatMap((m) => [{ name: m.home, league: m.leagueId, team: m.homeTeam }, { name: m.away, league: m.leagueId, team: m.awayTeam }]);
+  const missing = BIG_CLUBS.filter((c) => !favorites.some((f) => f.name === c.name || (c.team && f.id === c.team.id)));
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    const wanted = text.trim().toLowerCase();
+    const found = teams.find((t) => t.name.toLowerCase() === wanted);
+    if (!found) return setNote("Essa equipa não joga no dia que tens aberto. Também a podes seguir ao abrir um jogo dela.");
+    if (!favorites.some((f) => f.name === found.name)) toggleFavorite(found.name, found.league, found.team);
+    setText("");
+    setNote("");
+  };
+  return (
+    <Block title="As tuas equipas" hint="Aparecem primeiro. Com os alertas ligados e a app aberta, recebes aviso antes do jogo e nos golos delas.">
+      {favorites.length > 0 && (
+        <ul className="pref-teams">
+          {favorites.map((f) => <li key={`${f.country}:${f.slug}`}><Star size={15} fill="currentColor" aria-hidden="true" /> {f.name}<button type="button" aria-label={`Deixar de seguir ${f.name}`} onClick={() => removeFavorite(f)}><X size={15} /></button></li>)}
+        </ul>
+      )}
+      {missing.length > 0 && <div className="pref-chips">{missing.map((c) => <button key={c.name} type="button" className="secondary-btn" onClick={() => toggleFavorite(c.name, "por.1", c.team)}><Star size={14} /> {c.name}</button>)}</div>}
+      <form className="pref-add" onSubmit={add}>
+        <input type="text" list="pref-equipas" value={text} onChange={(e) => setText(e.target.value)} placeholder="Outra equipa" aria-label="Nome da equipa" autoComplete="off" />
+        <datalist id="pref-equipas">{[...new Set(teams.map((t) => t.name))].sort((a, b) => a.localeCompare(b, "pt")).map((name) => <option key={name} value={name} />)}</datalist>
+        <button type="submit" className="secondary-btn" disabled={!text.trim()}>Seguir</button>
+      </form>
+      {note && <p className="fine-print" role="status">{note}</p>}
+    </Block>
+  );
+}
+
+function Limits({ onPaused }: { onPaused: () => void }) {
+  const [saved, setSaved] = useState(() => loadLimits(window.localStorage));
+  const goal = saved.pending?.limits ?? saved.limits;
+  const [draft, setDraft] = useState<Record<Period, string>>(() => ({ dia: goal.dia?.toString() ?? "", semana: goal.semana?.toString() ?? "", mes: goal.mes?.toString() ?? "" }));
+  const [note, setNote] = useState("");
+  const [asking, setAsking] = useState<(typeof PAUSES)[number] | null>(null);
+  const losses = lossesOf(loadBetLedger(window.localStorage));
+  const block = limitBlock(window.localStorage);
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    const wanted: LossLimits = {};
+    for (const p of PERIODS) {
+      const raw = draft[p].trim().replace(",", ".");
+      if (!raw) continue;
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value <= 0) return setNote(`Escreve um valor acima de zero em “${PERIOD_NAME[p]}”, ou deixa vazio.`);
+      wanted[p] = value;
+    }
+    try {
+      const next = requestLimits(window.localStorage, wanted);
+      setSaved(next);
+      setNote(next.pending ? `Subir ou tirar um limite só vale a partir de ${when(next.pending.from)}. Até lá fica o anterior.` : "Limites guardados.");
+      window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+    } catch { setNote("Não foi possível guardar neste dispositivo."); }
+  };
+  return (
+    <>
+      <Block title="Limite de perda" hint="Quando lá chegares, a app deixa de registar apostas novas. Conta só as apostas que registas aqui.">
+        <form className="pref-limits" onSubmit={save}>
+          {PERIODS.map((p) => (
+            <label key={p}>{PERIOD_NAME[p]} (€)
+              <input type="text" inputMode="decimal" value={draft[p]} placeholder="Sem limite" onChange={(e) => setDraft((d) => ({ ...d, [p]: e.target.value }))} />
+              <small>Perdido: {euro(losses[p])}</small>
+            </label>
+          ))}
+          <button type="submit" className="secondary-btn">Guardar limites</button>
+        </form>
+        {(note || block) && <p className="fine-print" role="status">{note || block}</p>}
+      </Block>
+      <Block title="Fazer uma pausa" hint="A app fica fechada para ti neste dispositivo durante esse tempo. Não dá para voltar atrás.">
+        {asking ? (
+          <div className="pref-chips">
+            <span>Fechar a app durante {asking.name}?</span>
+            <button type="button" className="primary-btn" onClick={() => { try { startPause(window.localStorage, asking.days); onPaused(); } catch { setNote("Não foi possível guardar neste dispositivo."); setAsking(null); } }}>Sim, fazer pausa</button>
+            <button type="button" className="secondary-btn" onClick={() => setAsking(null)}>Cancelar</button>
+          </div>
+        ) : <div className="pref-chips">{PAUSES.map((p) => <button key={p.days} type="button" className="secondary-btn" onClick={() => setAsking(p)}>{p.name}</button>)}</div>}
+        <p className="fine-print">Para te autoexcluíres de todas as casas legais em Portugal, usa o <a href={RESPONSIBLE_GAMING_RESOURCES[1].url} target="_blank" rel="noopener noreferrer">SRIJ</a>. Apoio gratuito: <a href="tel:1414">Linha Vida 1414</a>.</p>
+      </Block>
+    </>
+  );
+}
+
+export default function Preferencias({ matches, onClose, onTheme, onPaused }: { matches: MatchView[]; onClose: () => void; onTheme: (choice: ThemeChoice) => void; onPaused: () => void }) {
+  const box = useFocusTrap<HTMLDivElement>(true);
+  const [prefs, setPrefs] = useState(loadPrefs);
+  const [theme, setTheme] = useState(loadThemeChoice);
+  const change = (part: Partial<Prefs>) => setPrefs(savePrefs(part));
+  return (
+    <div className="xray-overlay" role="dialog" aria-modal="true" aria-label="Preferências">
+      <button type="button" className="xray-backdrop" aria-label="Fechar" onClick={onClose} />
+      <div className="xray-modal pref-modal" ref={box}>
+        <div className="xray-head">
+          <h2>Preferências</h2>
+          <button type="button" className="icon-ghost-btn" onClick={onClose} aria-label="Fechar"><X size={18} /></button>
+        </div>
+        <Teams matches={matches} />
+        <Block title="O teu estilo" hint="A categoria que os Prognósticos mostram primeiro no telemóvel.">
+          <Choice label="Estilo de aposta" options={TIERS} value={prefs.tier} onChange={(tier) => change({ tier })} />
+        </Block>
+        <Block title="Aspeto" hint="Automático segue o teu telemóvel, que pode mudar sozinho ao anoitecer.">
+          <Choice label="Aspeto" options={THEMES} value={theme} onChange={(id) => { setTheme(id); onTheme(id); }} />
+        </Block>
+        <Block title="Aviso de tempo" hint="Lembra-te de há quanto tempo estás na app.">
+          <Choice label="Aviso de tempo" options={REMINDERS} value={prefs.reminder} onChange={(reminder) => change({ reminder })} />
+        </Block>
+        <Limits onPaused={onPaused} />
+        <details className="pref-news">
+          <summary>Novidades da app</summary>
+          {NEWS.map((n) => <div key={n.date}><h4>{n.date}</h4><ul>{n.items.map((i) => <li key={i}>{i}</li>)}</ul></div>)}
+        </details>
+      </div>
+    </div>
+  );
+}

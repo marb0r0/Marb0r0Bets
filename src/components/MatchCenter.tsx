@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Star,
   Table2,
   Ticket,
   Trophy,
@@ -44,6 +45,10 @@ import {
   synthesizePreMatchCouncil,
   type SuperiorAgentSynthesis,
 } from "../lib/agent-intelligence";
+import { isFollowed, useFavorites } from "../lib/favoritos";
+import { oddsMove } from "../lib/odds-vistas";
+import { matchesTerms } from "../lib/pesquisa";
+import { MatchActions } from "./MatchActions";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { loadHistoricalResults } from "../lib/historical-ledger";
 import {
@@ -149,28 +154,19 @@ export default function MatchCenter({
     () => Array.from(new Set(matches.map((m) => m.league))).sort((a, b) => a.localeCompare(b)),
     [matches]
   );
-  const searchIndex = useMemo(
-    () =>
-      matches.map((match) => ({
-        match,
-        searchableText: `${match.home} ${match.away} ${match.league}`.toLowerCase(),
-      })),
-    [matches]
-  );
-  const searchTerm = searchQuery.trim().toLowerCase();
+  const searchTerm = searchQuery.trim();
   const filteredMatches = useMemo(
     () =>
-      searchIndex
+      matches
         .filter(
-          ({ match, searchableText }) =>
+          (match) =>
             (phase === "all" || match.phase === phase) &&
             (league === "all" || match.league === league) &&
             (!onlyWithOdds || Boolean(match.odds)) &&
             (!onlyConfluence || Boolean(match.consensus?.highConfluence)) &&
-            (!searchTerm || searchableText.includes(searchTerm))
-        )
-        .map(({ match }) => match),
-    [searchIndex, phase, league, onlyWithOdds, onlyConfluence, searchTerm]
+            matchesTerms(match, searchTerm)
+        ),
+    [matches, phase, league, onlyWithOdds, onlyConfluence, searchTerm]
   );
   const needsFullAnalysis =
     sortBy !== "kickoff" || onlyConsensus75 || onlyEliteConviction;
@@ -905,6 +901,7 @@ export function MatchCard({
     const surprise = m.phase !== "post" && id ? lineupSurprise(profiles[id], activeDetail?.lineups[side]?.starters ?? []) : null;
     return surprise ? [{ name, text: surprise.texto }] : [];
   });
+  const favorites = useFavorites();
   const favourite = favouriteOf(forecast);
   const reliable = hasReliableForecast(m);
   const line = useMemo(() => safestLine(m), [m]);
@@ -959,19 +956,25 @@ export function MatchCard({
             <span className="coupon-team" key={index}>
               <TeamCrest name={team.name} team={team.team} />
               <span className={highlightedTeam === team.name ? "goal-highlight" : undefined}>{team.name}</span>
+              {isFollowed(favorites, team.name, m.leagueId, team.team) && <Star className="followed-star" size={13} fill="currentColor" aria-label="A seguir" />}
               {m.phase !== "pre" && <b className="coupon-score">{team.score ?? "–"}</b>}
             </span>
           ))}
         </button>
 
         <div className="coupon-boxes" role="group" aria-label={`Probabilidades de ${m.home} vs ${m.away}`}>
-          {boxes.map((box) => {
+          {boxes.map((box, side) => {
+            const move = oddsMove(window.localStorage, m, side as 0 | 1 | 2);
             const isMarked = (result ?? marked) === box.key;
             const content = (
               <>
                 <span className="coupon-key">{box.key}</span>
                 {m.phase !== "post" && <strong>{Math.round(box.prob * 100)}%</strong>}
-                {m.phase === "pre" && box.odds && <span className="coupon-odd">{box.odds.toFixed(2)}</span>}
+                {m.phase === "pre" && box.odds && 
+                  <span key={box.odds} className={`coupon-odd${move ? (move.up ? " is-up" : " is-down") : ""}`} title={move ? `Antes estava a ${move.from.toFixed(2).replace(".", ",")}` : undefined}>
+                    {box.odds.toFixed(2)}{move && <span aria-hidden="true">{move.up ? " ▲" : " ▼"}</span>}
+                  </span>
+                }
               </>
             );
             if (m.phase !== "pre" || !box.odds) {
@@ -999,7 +1002,7 @@ export function MatchCard({
                 className={`coupon-box${isMarked ? " is-marked" : ""}${active ? " is-picked" : ""}`}
                 onClick={() => togglePick(pick)}
                 aria-pressed={active}
-                aria-label={`${box.selection}, ${Math.round(box.prob * 100)}%, odd ${box.odds.toFixed(2)}. ${active ? "Remover do boletim" : "Juntar ao boletim"}`}
+                aria-label={`${box.selection}, ${Math.round(box.prob * 100)}%, odd ${box.odds.toFixed(2)}${move ? `, ${move.up ? "subiu" : "desceu"} de ${move.from.toFixed(2)}` : ""}. ${active ? "Remover do boletim" : "Juntar ao boletim"}`}
               >
                 {content}
                 {active && <span className="coupon-picked">no boletim</span>}
@@ -1065,6 +1068,7 @@ export function MatchCard({
               Jogos, resultados e odds de <a href={OPEN_SOURCE.url} target="_blank" rel="noopener noreferrer">{OPEN_SOURCE.name}</a>, atualizados uma vez por dia. Este campeonato não tem acompanhamento em direto.
             </p>
           )}
+          <MatchActions match={m} />
           {onInspectMatch && (
             <button type="button" className="secondary-btn" onClick={() => onInspectMatch(m.id)}>
               <Crosshair size={15} />

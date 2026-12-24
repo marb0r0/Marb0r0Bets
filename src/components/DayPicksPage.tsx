@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, X } from "lucide-react";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
 import type { AgentLearningState } from "../lib/agent-learning";
@@ -8,7 +8,10 @@ import {
   buildDayPicks, DAY_PICKS_KEY, loadSavedPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks, type DayPick, type SavedPick,
 } from "../lib/day-picks";
 import type { MatchView } from "../lib/football";
+import { loadPrefs } from "../lib/preferencias";
+import { swipeStep } from "../lib/touch-gestures";
 import type { SlipPick } from "../types";
+import { ShareButton } from "./MatchActions";
 import { TeamCrest } from "./MatchInsights";
 
 const HINT: Record<TierId, string> = {
@@ -53,7 +56,10 @@ function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; s
       <details className="coupon-why">
         <summary>Porquê</summary>
         <ul>{pickReasons(pick).map((reason) => <li key={reason}>{reason}</li>)}</ul>
-        <button type="button" className="link-btn" onClick={() => onInspectMatch(match.id)}>Ver o jogo <ChevronRight size={15} /></button>
+        <div className="day-pick-more">
+          <button type="button" className="link-btn" onClick={() => onInspectMatch(match.id)}>Ver o jogo <ChevronRight size={15} /></button>
+          <ShareButton match={match} bet={bet} />
+        </div>
       </details>
     </li>
   );
@@ -100,7 +106,8 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
   onInspectMatch: (matchId: string) => void;
   onNextDay?: () => void;
 }) {
-  const [tier, setTier] = useState<TierId>("cautelosas");
+  const [tier, setTier] = useState<TierId>(() => loadPrefs().tier);
+  const touch = useRef<{ x: number; y: number; at: number } | null>(null);
   const [league, setLeague] = useState("all");
   const [order, setOrder] = useState<"best" | "time" | "chance">("best");
   const [open, setOpen] = useState<Partial<Record<TierId, boolean>>>({});
@@ -172,7 +179,17 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
           <div className="day-tier-tabs" role="group" aria-label="Categoria">
             {TIERS.map(({ id, name }) => <button key={id} type="button" className={`is-${id}`} aria-pressed={tier === id} onClick={() => setTier(id)}>{name}</button>)}
           </div>
-          <div className="day-tiers">
+          <div
+            className="day-tiers"
+            onTouchStart={(e) => { touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, at: Date.now() } : null; }}
+            onTouchEnd={(e) => {
+              const start = touch.current, end = e.changedTouches[0];
+              touch.current = null;
+              if (!start || !end) return;
+              const step = swipeStep(end.clientX - start.x, end.clientY - start.y, Date.now() - start.at);
+              if (step) setTier((now) => TIERS[Math.max(0, Math.min(TIERS.length - 1, TIERS.findIndex((t) => t.id === now) + step))].id);
+            }}
+          >
             {TIERS.map(({ id, name, range }) => {
               const list = listOf(id), shown = open[id] ? list : list.slice(0, PICKS_SHOWN);
               return (

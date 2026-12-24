@@ -71,6 +71,7 @@ export default defineConfig({
         // Precache only core shell assets; lazy feature chunks and heavy charts cache on demand.
         globPatterns: ["**/*.{css,ico,svg,woff,woff2}"],
         globIgnores: ["**/CartesianChart*", "**/IntelligenceHub*", "**/SlotsBetclic*"],
+        importScripts: ["/sw-avisos.js"],
         navigateFallback: null,
         cleanupOutdatedCaches: true,
         runtimeCaching: [
