@@ -41,7 +41,7 @@ const slug = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g,
 const median = (list: number[]) => { const s = [...list].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const count = (value: string | undefined) => (/^\d{1,3}$/.test(value ?? "") ? Number(value) : null);
 
-export type OpenTables = { results: Row[]; fixtures: Row[]; oddsFixtures: Row[]; odds: Row[] };
+export type OpenTables = { results: Row[]; fixtures: Row[]; oddsFixtures: Row[]; odds: Row[]; goals?: Row[] };
 
 export function buildOpenLeague(league: string, tables: OpenTables, nowMs: number): { games: OpenGame[]; history: HistoryRow[] } {
   const key = (at: number, home: string, away: string) => `${new Date(at).toISOString().slice(0, 10)}|${home}|${away}`;
@@ -57,12 +57,28 @@ export function buildOpenLeague(league: string, tables: OpenTables, nowMs: numbe
     const prices = [row.home, row.draw, row.away].map(Number);
     if (prices.every((p) => p > 1 && p < 1000)) books.set(row.match_id, [...(books.get(row.match_id) ?? []), prices]);
   }
+  // Mais/menos 2,5 golos de cada casa, só com os dois lados.
+  const goalBooks = new Map<string, Map<string, number[]>>();
+  for (const row of tables.goals ?? []) {
+    const price = Number(row.odds), side = row.selection === "over" ? 0 : row.selection === "under" ? 1 : -1;
+    if (row.market !== "over_under" || row.scope !== "full_time" || Number(row.line) !== 2.5 || side < 0 || !(price > 1 && price < 100)) continue;
+    const match = goalBooks.get(row.match_id) ?? new Map<string, number[]>(), pair = match.get(row.bookmaker) ?? [];
+    pair[side] = price;
+    goalBooks.set(row.match_id, match.set(row.bookmaker, pair));
+  }
+  const goalsOf = (id: string): Pick<OpenGame, "golos"> => {
+    const pairs = [...(goalBooks.get(id)?.values() ?? [])].filter((p) => p[0] && p[1]);
+    if (pairs.length < MIN_BOOKS) return {};
+    const [over, under] = [0, 1].map((i) => Number(median(pairs.map((p) => p[i])).toFixed(2)));
+    const margin = 1 / over + 1 / under;
+    return margin > 1 && margin < 1.18 ? { golos: [over, under] } : {};
+  };
   const prices = new Map(tables.oddsFixtures.flatMap((row) => {
     const list = books.get(row.match_id) ?? [], at = kickoff(row);
     if (list.length < MIN_BOOKS || !Number.isFinite(at)) return [];
     const odds = [0, 1, 2].map((i) => Number(median(list.map((p) => p[i])).toFixed(2))) as [number, number, number];
     const margin = odds.reduce((sum, o) => sum + 1 / o, 0);
-    return margin > 0.98 && margin < 1.25 ? [[key(at, team(league, row.home), team(league, row.away)), { odds, casas: list.length }] as const] : [];
+    return margin > 0.98 && margin < 1.25 ? [[key(at, team(league, row.home), team(league, row.away)), { odds, casas: list.length, ...goalsOf(row.match_id) }] as const] : [];
   }));
 
   const games = new Map<string, OpenGame>();
@@ -108,8 +124,8 @@ export async function collectOpen(options: { read: <T>(name: string, fallback: T
     for (let league = queue.shift(); league; league = queue.shift()) {
       const { id, folder } = league;
       try {
-        const [results, fixtures, oddsFixtures, odds] = await Promise.all(["results", "fixtures", "odds_fixtures", "odds_1x2"].map(async (name) => readCsv(await text(`data/${folder}/${name}_${season}.csv`) ?? "")));
-        const built = buildOpenLeague(id, { results, fixtures, oddsFixtures, odds }, now.getTime());
+        const [results, fixtures, oddsFixtures, odds, goals] = await Promise.all(["results", "fixtures", "odds_fixtures", "odds_1x2", "odds_markets"].map(async (name) => readCsv(await text(`data/${folder}/${name}_${season}.csv`) ?? "")));
+        const built = buildOpenLeague(id, { results, fixtures, oddsFixtures, odds, goals }, now.getTime());
         games.push(...built.games);
         // Guarda também as épocas anteriores já recolhidas.
         const rows = new Map(read<HistoryRow[]>(`historico/${id}.json`, []).map((r) => [`${r[0]}|${r[1]}|${r[2]}`, r]));
@@ -124,5 +140,5 @@ export async function collectOpen(options: { read: <T>(name: string, fallback: T
   if (failed > OPEN_COMPETITIONS.length / 2) throw new Error(`${failed} campeonatos falharam`);
   games.sort((a, b) => a.inicio.localeCompare(b.inicio) || a.id.localeCompare(b.id));
   write("abertos/jogos.json", { v: OPEN_VERSION, em: now.toISOString(), gerado: failed ? "" : generated, credito: OPEN_SOURCE.url, jogos: games } satisfies OpenFile);
-  log(`campeonatos abertos: ${games.length} jogos, ${games.filter((g) => g.odds).length} com odds, ${failed} falhas`);
+  log(`campeonatos abertos: ${games.length} jogos, ${games.filter((g) => g.odds).length} com odds, ${games.filter((g) => g.golos).length} com odds de golos, ${failed} falhas`);
 }

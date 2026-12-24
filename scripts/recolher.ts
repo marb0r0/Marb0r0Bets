@@ -3,6 +3,7 @@
  *
  * 1. Atualiza o histórico de resultados das ligas seguidas.
  * 2. Grava os prognósticos e os votos dos agentes antes de cada jogo.
+ *    Guarda também as escolhas do dia e o Elo de clubes.
  * 3. Fecha os jogos terminados com o resultado e a odd de fecho.
  * 4. Lê a pressão e os onzes dos jogos recentes e cria o perfil de cada equipa.
  * 5. Mede a previsão e cada agente, e aprende com os jogos terminados.
@@ -14,19 +15,24 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { loadMatchAgentContext, runMatchAgents } from "../src/lib/agent-engine.ts";
+import { loadMatchAgentContext, runMatchAgents, type MatchAgentReport } from "../src/lib/agent-engine.ts";
+import { TIERS } from "../src/lib/bet-tiers.ts";
+import { buildClubElo, setClubElo } from "../src/lib/club-elo.ts";
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
 import { buildSnapshot, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
-import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds } from "../src/lib/football.ts";
+import { buildDayPicks, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks } from "../src/lib/day-picks.ts";
+import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds, type MatchView } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
 import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
+import type { OpenFile } from "../src/lib/open-leagues.ts";
 import { learn } from "../src/lib/learning.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { collectOpen } from "./recolher-abertos.ts";
 import { collectSports } from "./recolher-modalidades.ts";
+import { addOpenGames } from "../server/open-games.ts";
 import { fetchMatchPlays } from "../server/espn-proxy.ts";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -127,6 +133,9 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     if (list.length) write(`historico/${league}.json`, list);
     history.push(...unpackHistory(league, list));
   }
+  const clubElo = buildClubElo(history, nowIso);
+  setClubElo(clubElo);
+  if (Object.keys(clubElo.clubes).length) write("clubes.json", clubElo);
   log(`histórico: ${history.length} jogos, ${requests} pedidos, ${failures} falhas`);
 
   // 2. Prognósticos antes do jogo
@@ -138,8 +147,12 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   let contexts = 0;
   const leagueHistory = (league: string) => history.filter((row) => row.leagueId === league);
   const recordedIds = new Set<string>();
+  // As mesmas escolhas que a página Prognósticos mostra, gravadas antes dos jogos para serem iguais para todos.
+  const openGames = read<OpenFile | null>("abertos/jogos.json", null)?.jogos ?? [];
+  const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [];
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
+    const reports = new Map<string, MatchAgentReport>();
     for (const match of board.matches) {
       const left = Date.parse(match.kickoff) - Date.now();
       if (match.phase !== "pre" || !(left > 0) || left > 36 * HOUR || !hasReliableForecast(match) || recordedIds.has(match.id)) continue;
@@ -147,6 +160,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
       const context = left < 8 * HOUR && contexts < CONTEXTS ? (contexts += 1, await loadMatchAgentContext(match.leagueId, match.id).catch(() => null)) : null;
       // Com o histórico o estudo inclui remates e cantos, como na aplicação.
       const report = runMatchAgents(match, context, null, { historicalResults: leagueHistory(match.leagueId) });
+      reports.set(match.id, report);
       for (const vote of report.agentConsensus.votes) (state.nomes ??= {})[vote.id] = vote.agent;
       const target = file(monthKey(Date.parse(match.kickoff)));
       const snapshot = buildSnapshot({
@@ -157,6 +171,10 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
       }, target.agentes);
       if (recordForecast(target, match.id, { liga: match.leagueId, casa: match.home, fora: match.away, inicio: match.kickoff }, snapshot)) recordedIds.add(match.id);
     }
+    const open = addOpenGames({ ...board, feedStatus: "available" }, openGames, footballDateKey(offset)).matches;
+    const day = buildDayPicks({ matches: open, reports });
+    shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)));
+    pickMatches.push(...open.filter((m) => m.phase === "pre"));
   }
   const recorded = recordedIds.size;
   log(`prognósticos gravados: ${recorded}`);
@@ -168,11 +186,18 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     if (!summaries.has(id)) { summaries.set(id, await fetchSoccerSummaryRaw(league, id, "post")); await pause(wait); }
     return summaries.get(id)!;
   };
+  const ended = [
+    ...[...recent.values()].filter((g) => !g.prolongamento).map((g) => ({ id: g.id, homeScore: g.homeGoals, awayScore: g.awayGoals })),
+    ...openGames.flatMap((g) => (g.resultado ? [{ id: g.id, homeScore: g.resultado[0], awayScore: g.resultado[1] }] : [])),
+  ].map((g) => ({ ...g, phase: "post", detail: "FT" }) as MatchView);
+  const before = read<PublicPicks | null>("escolhas.json", null);
+  const escolhas = updateSavedPicks(before?.escolhas ?? [], shownPicks, [...pickMatches, ...ended], nowMs, PUBLIC_DAYS);
+  if (escolhas.length) write("escolhas.json", { em: nowIso, desde: before?.desde ?? nowIso, escolhas } satisfies PublicPicks);
   let settled = 0;
   for (const book of evidence.values()) {
     for (const [id, game] of Object.entries(book.jogos)) {
       if (game.resultado || game.anulado || Date.parse(game.inicio) > nowMs - 2 * HOUR) continue;
-      if (voided.has(id)) { game.anulado = true; continue; }
+      if (voided.has(id) || recent.get(id)?.prolongamento) { game.anulado = true; continue; }
       const result = recent.get(id);
       if (!result || settled >= SETTLEMENTS) continue;
       try {

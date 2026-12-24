@@ -2,6 +2,7 @@ import { OPEN_COMPETITIONS } from "./open-leagues.ts";
 import { MORE_COMPETITIONS } from "./more-leagues.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import { MARKET_FORECAST_MODEL_WEIGHT } from "./model-evidence.ts";
+import { blendClubElo, clubEloFor, clubEloXg, isClubCup, MIN_ELO_GAMES, type ClubElo } from "./club-elo.ts";
 import { estimateShotStrength, SHOT_STRENGTH_RHO } from "./shot-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
@@ -47,6 +48,8 @@ export type MatchView = {
   preMatch?: { odds: MarketOdds; total: MarketTotal | null } | null;
   /** Where `homeXg`/`awayXg` come from while the match is being played. */
   priorSource?: "odds" | "model";
+  /** Elo de clubes que junta todas as provas, calculado no servidor. */
+  clubElo?: ClubElo | null;
   /** Golos esperados calculados no servidor com a época toda: valem mais do que o histórico deste dispositivo. */
   season?: { xg: [number, number]; base: [number, number, number] };
   homeTeam?: TeamIdentity | null;
@@ -113,7 +116,7 @@ type EspnTotal = { over?: EspnTotalSide; under?: EspnTotalSide };
 type EspnStatusType = {name?:string;state?:string;completed?:boolean;shortDetail?:string;detail?:string};
 export type EspnEvent = {
   id?: string; uid?: string; date?: string; status?: {type?:EspnStatusType};
-  competitions?: Array<{competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{id?:string;displayName?:string;abbreviation?:string;logo?:string}}>;
+  competitions?: Array<{neutralSite?:boolean;competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{id?:string;displayName?:string;abbreviation?:string;logo?:string}}>;
     status?:{type?:EspnStatusType};
     odds?:Array<{provider?:{name?:string};overUnder?:number;total?:EspnTotal;moneyline?:{
       home?:{close?:{odds?:string};open?:{odds?:string}};
@@ -1041,29 +1044,37 @@ export function applyHistoricalStrengthToMatch(match: MatchView, records: Histor
       historicalMatches: league, historicalHomeMatches: home, historicalAwayMatches: away,
     });
   }
-  if ((match.phase !== "pre" && match.phase !== "in") || !Array.isArray(records) || records.length === 0) {
+  if ((match.phase !== "pre" && match.phase !== "in") || !Array.isArray(records) || (records.length === 0 && !match.clubElo)) {
     return anchorMatchToMarket({ ...match, modelSource: "recent-form", historicalMatches: 0, historicalHomeMatches: 0, historicalAwayMatches: 0 });
   }
   const estimate = estimateShotStrength(
     records,
     { leagueId: match.leagueId, kickoff: match.kickoff, home: match.home, away: match.away }
   );
-  if (!estimate.eligible || estimate.homeXg === null || estimate.awayXg === null) {
+  const elo = match.clubElo;
+  const eligible = estimate.eligible && estimate.homeXg !== null && estimate.awayXg !== null;
+  // Nas taças o Elo chega sozinho; num campeonato sem histórico não melhorou a estimativa pela forma.
+  const xg = eligible
+    ? elo ? blendClubElo(match.leagueId, estimate.homeXg!, estimate.awayXg!, elo) : [estimate.homeXg!, estimate.awayXg!]
+    : elo && isClubCup(match.leagueId) ? clubEloXg(elo) : null;
+  if (!xg) {
     return anchorMatchToMarket({ ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches, historicalHomeMatches: estimate.homeMatches, historicalAwayMatches: estimate.awayMatches });
   }
-  const matrix = scoreMatrix(estimate.homeXg, estimate.awayXg, SHOT_STRENGTH_RHO);
+  const [homeXg, awayXg] = xg.map((value) => Number(value.toFixed(3)));
+  const matrix = scoreMatrix(homeXg, awayXg, SHOT_STRENGTH_RHO);
   const result = summarize(matrix);
+  const [homeGames, awayGames] = eligible ? [estimate.homeMatches, estimate.awayMatches] : elo!.games;
   return anchorMatchToMarket({
     ...match,
-    homeXg: estimate.homeXg,
-    awayXg: estimate.awayXg,
+    homeXg,
+    awayXg,
     modelRaw: { home: result.home, draw: result.draw, away: result.away },
     model: { ...result },
     markets: calculateMarketProbabilities(matrix),
-    modelSource: "historical-strength",
-    historicalMatches: estimate.leagueMatches,
-    historicalHomeMatches: estimate.homeMatches,
-    historicalAwayMatches: estimate.awayMatches
+    modelSource: eligible || Math.min(homeGames, awayGames) >= MIN_ELO_GAMES ? "historical-strength" : "recent-form",
+    historicalMatches: eligible ? estimate.leagueMatches : homeGames + awayGames,
+    historicalHomeMatches: homeGames,
+    historicalAwayMatches: awayGames
   });
 }
 
@@ -1176,6 +1187,7 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
     formHome:home.form??"",formAway:away.form??"",...model,odds:phase==="in"?liveOdds(comp?.odds?.[0]):readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null,
     marketTotal:phase==="in"?liveTotal(comp?.odds?.[0]?.total):readTotal(comp?.odds?.[0]?.total,comp?.odds?.[0]?.overUnder),
     modelSource:"recent-form",historicalMatches:0,
+    clubElo:clubEloFor(competition.id,home.team?.displayName??"",away.team?.displayName??"",comp?.neutralSite===true),
     homeTeam:teamIdentity(home.team),awayTeam:teamIdentity(away.team)};
   mapped.preMatch=preMatchPrices(mapped.id,phase,comp?.odds?.[0]);
   return applyHistoricalStrengthToMatch(mapped, history);

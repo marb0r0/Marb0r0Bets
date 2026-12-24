@@ -1,3 +1,4 @@
+import type { PublicPicks } from "./day-picks";
 import type { EloFile } from "./elo";
 import type { EvidenceSummary } from "./evidence";
 import type { Learning } from "./learning";
@@ -30,6 +31,15 @@ export function fetchLearning(): Promise<Learning | null> {
     return r?.aprendizagem ?? null;
   });
   return learning;
+}
+
+let picks: Promise<PublicPicks | null> | null = null;
+export function fetchPublicPicks(): Promise<PublicPicks | null> {
+  picks ??= get<{ escolhas: PublicPicks | null }>("escolhas").then((r) => {
+    if (!Array.isArray(r?.escolhas?.escolhas)) picks = null;
+    return picks ? r!.escolhas : null;
+  });
+  return picks;
 }
 
 let elo: Promise<EloFile | null> | null = null;

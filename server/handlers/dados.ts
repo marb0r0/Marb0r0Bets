@@ -1,4 +1,4 @@
-import { loadElo, loadLeagueHistory, loadLearning, loadProfiles, loadSummary } from "../dados.ts";
+import { loadElo, loadLeagueHistory, loadLearning, loadProfiles, loadPublicPicks, loadSummary } from "../dados.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
 const MAX_HISTORY = 420;
@@ -18,6 +18,10 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
   if (action === "aprendizagem") {
     const learning = await loadLearning();
     return send({ aprendizagem: learning }, Boolean(learning));
+  }
+  if (action === "escolhas") {
+    const picks = await loadPublicPicks();
+    return send({ escolhas: picks }, Boolean(picks));
   }
   if (action === "elo") {
     const elo = await loadElo();

@@ -1,5 +1,7 @@
 /** Leitura do ramo público `dados`, criado pela recolha gratuita. Não usa a base de dados. */
 import { unpackHistory, type HistoryRow } from "../src/lib/espn-month.ts";
+import { setClubElo, type ClubEloFile } from "../src/lib/club-elo.ts";
+import type { PublicPicks } from "../src/lib/day-picks.ts";
 import type { EloFile } from "../src/lib/elo.ts";
 import type { EvidenceSummary } from "../src/lib/evidence.ts";
 import type { Learning } from "../src/lib/learning.ts";
@@ -43,6 +45,11 @@ async function readData<T>(name: string, fetcher: typeof fetch = fetch): Promise
 
 export const loadLearning = (fetcher?: typeof fetch) => readData<Learning>("aprendizagem.json", fetcher);
 export const loadOpenGames = (fetcher?: typeof fetch) => readData<OpenFile>("abertos/jogos.json", fetcher);
+/** Carrega o Elo de clubes para os jogos lidos a seguir. Sem ele a previsão fica como era. */
+export async function primeClubElo(fetcher?: typeof fetch): Promise<void> {
+  setClubElo(await readData<ClubEloFile>("clubes.json", fetcher));
+}
+export const loadPublicPicks = (fetcher?: typeof fetch) => readData<PublicPicks>("escolhas.json", fetcher);
 export const loadElo = (fetcher?: typeof fetch) => readData<EloFile>("elo.json", fetcher);
 export const loadSummary = (fetcher?: typeof fetch) => readData<EvidenceSummary>("resumo.json", fetcher);
 

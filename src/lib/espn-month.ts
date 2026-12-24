@@ -5,7 +5,7 @@ import type { HistoricalMatchResult } from "./team-strength.ts";
 export type MonthGame = HistoricalMatchResult & {
   id: string; homeId: string; awayId: string;
   golos: Array<[number, 0 | 1]>; vermelhos: Array<[number, 0 | 1]>;
-  jogadas: boolean;
+  prolongamento?: true; jogadas: boolean;
 };
 export type MonthResult = { jogos: MonthGame[]; anulados: string[] };
 
@@ -45,6 +45,7 @@ export function parseMonth(payload: unknown, leagueId: string): MonthResult {
       homeId: home.team.id, awayId: away.team.id, homeGoals: hg, awayGoals: ag,
       ...pair("ShotsOnTarget", "shotsOnTarget"), ...pair("TotalShots", "totalShots"), ...pair("Corners", "wonCorners"),
       golos: events((d) => d.scoringPlay === true), vermelhos: events((d) => d.redCard === true),
+      ...(/AET|PEN|EXTRA|SHOOTOUT/.test(status.name ?? "") ? { prolongamento: true as const } : {}),
       jogadas: comp.playByPlayAvailable === true,
     });
   }

@@ -35,6 +35,24 @@ Parâmetros escolhidos em jogos de 2018 a junho de 2024 e medidos em 15 257 jogo
 
 É o que conta nos jogos sem odds e nos jogos ao vivo.
 
+## Elo de clubes
+
+`club-elo.ts` dá a cada clube uma força única com todas as provas (campeonato, taças, Europa, Libertadores). A recolha grava-a em `clubes.json`; o servidor junta a diferença a cada jogo. Os clubes são guardados por país por causa dos homónimos (Barcelona, Arsenal, Everton). K 32, casa 65 pontos (zero em campo neutro), 400 pontos valem 2,3 golos. Peso 0,3 nos campeonatos, 0,65 nas taças em que o modelo das equipas tem dados e 1 nas outras. Num campeonato sem histórico não ajudou e não entra.
+
+Medido com o código da aplicação, em jogos que não serviram para escolher os parâmetros (cada jogo só vê os anteriores):
+
+| 1X2 sem odds | Jogos | Log Loss antes | Depois | Diferença, 95% | Favorito certo |
+|---|---|---|---|---|---|
+| Campeonatos da ESPN | 6286 | 1,0124 | 1,0103 | −0,0034 a −0,0008 | 49,8% → 50,0% |
+| UEFA e CONMEBOL | 382 | 1,0464 | 0,9566 | −0,1290 a −0,0538 | 47,6% → 54,2% |
+| Taças nacionais | 624 | 1,0944 | 0,9442 | −0,1833 a −0,1162 | 38,5% → 53,5% |
+
+Com odds publicadas a previsão mostrada continua a ser a do mercado; o ganho é nos jogos sem odds e no modelo que se compara com elas.
+
+Correção por mercado sem odds de golos: refeita depois de o total recuar para a média da liga. A antiga baixava os golos duas vezes (menos de 3,5 golos: 69,6% previsto, 66,6% real) e era pior do que não corrigir. Só "ambas marcam" ficou com correção (inclinação 0,8).
+
+As cinco escolhas do dia por categoria, sem odds, em 437 dias: cautelosas 85,0% previsto e 84,7% real; normais 70,4% e 68,9%; arriscadas 51,1% e 49,4% (1962 apostas cada). A odds justas o retorno é perto de zero: acertar muito não é ganhar dinheiro. `escolhas.json` guarda o que a página mostrou antes de cada jogo; os jogos com prolongamento ficam sem resultado, porque as apostas valem 90 minutos.
+
 ## Mercados de golos
 
 Sem odds de golos, o total do modelo recua para a média de golos da liga (`TOTAL_KEEP` 0,45) e a diferença entre equipas mantém-se. Escolhido em 9485 jogos de 41 ligas da ESPN e medido nos 9486 seguintes: mais de 1,5 golos −0,0055 de Log Loss (−0,0075 a −0,0032), 2,5 −0,0047 (−0,0072 a −0,0022), 3,5 −0,0076, ambas marcam −0,0034, 1X2 igual. Testado e deixado de fora: dispersão dos golos além de Poisson, rho por fase da época, dias de descanso e três jogos em sete dias (ganho de 0,0003 no 1X2 das ligas principais, mas pior nas outras).

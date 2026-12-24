@@ -7,8 +7,7 @@ import { learnedShift } from "./learned.ts";
  * até junho de 2024 e verificado em jogos posteriores. Ver docs/AGENT_ARCHITECTURE.md.
  * Um mercado sem entrada não teve amostra suficiente e não pode ser apresentado como Alta Precisão.
  *
- * Os mercados de golos têm duas versões: com odds de mais/menos golos o total vem do preço e quase não
- * precisa de correção; sem elas vem do modelo das equipas, que exagera mais.
+ * Os mercados de golos têm duas versões: com odds de mais/menos golos o total vem do preço; sem elas vem do modelo das equipas.
  */
 type Correction = readonly [intercept: number, slope: number];
 type Table = Readonly<Record<string, Correction>>;
@@ -32,18 +31,24 @@ const CORE: Table = {
   "Under 3,5": [-0.115, 1.131],
   "X2": [-0.008, 1.077],
 };
+/**
+ * Sem odds de golos. Refeito em dezembro de 2026: desde que o total é puxado para a média do campeonato, o modelo
+ * das equipas já acerta sozinho, e a correção antiga baixava os golos uma segunda vez. Só "ambas marcam" ganha com correção.
+ */
+const AS_IS: Correction = [0, 1];
+const BTTS_YES: Correction = [0.03, 0.8], BTTS_NO: Correction = [-0.03, 0.8];
 const CORE_WITHOUT_GOALS_ODDS: Table = {
-  "BTTS — Não": [-0.123, 0.922],
-  "BTTS — Sim": [-0.061, 0.689],
+  "BTTS — Não": BTTS_NO,
+  "BTTS — Sim": BTTS_YES,
   "Casa +1 (incl. empate)": [0.055, 1.048],
-  "Casa over 0,5": [0.019, 0.945],
-  "Casa sem sofrer": [-0.165, 1.008],
+  "Casa over 0,5": AS_IS,
+  "Casa sem sofrer": AS_IS,
   "Fora +1 (incl. empate)": [0.007, 1.093],
-  "Fora over 0,5": [-0.028, 0.931],
-  "Over 1,5": [0.188, 0.719],
-  "Over 2,5": [-0.084, 0.781],
-  "Under 2,5": [0.106, 0.779],
-  "Under 3,5": [0.299, 0.817],
+  "Fora over 0,5": AS_IS,
+  "Over 1,5": AS_IS,
+  "Over 2,5": AS_IS,
+  "Under 2,5": AS_IS,
+  "Under 3,5": AS_IS,
 };
 
 /** Mercados propostos pelo estudo pré-jogo dos agentes. */
@@ -82,19 +87,19 @@ const STUDY: Table = {
   "X2": [-0.037, 1.079],
 };
 const STUDY_WITHOUT_GOALS_ODDS: Table = {
-  "BTTS — Sim": [-0.163, 0.814],
+  "BTTS — Sim": BTTS_YES,
   "Casa +1.0 (AH)": [-0.02, 1.063],
   "Casa -1.0 (AH)": [-0.082, 1.082],
   "Casa 0.0 (DNB)": [0.061, 1.021],
-  "Casa over 0,5": [0.06, 0.978],
-  "Casa over 1,5": [-0.105, 1.07],
+  "Casa over 0,5": AS_IS,
+  "Casa over 1,5": AS_IS,
   "Fora +1.0 (AH)": [0.095, 1.042],
   "Fora 0.0 (DNB)": [0.006, 1.108],
-  "Fora over 0,5": [0.006, 0.932],
-  "Fora over 1,5": [-0.015, 0.956],
-  "Over 1,5": [-0.126, 0.819],
-  "Over 2,5": [-0.029, 0.737],
-  "Under 2,5": [0.059, 1.018],
+  "Fora over 0,5": AS_IS,
+  "Fora over 1,5": AS_IS,
+  "Over 1,5": [0.024, 0.892],
+  "Over 2,5": AS_IS,
+  "Under 2,5": AS_IS,
 };
 
 const lookup = (table: Table, market: string): Correction | undefined =>

@@ -2,7 +2,7 @@
 import { crestPath } from "../src/lib/emblemas.ts";
 import { applyHistoricalStrengthToMatch, boardFromEvents, fetchFootballBoardByDateDirect, type Board, type EspnEvent, type TeamIdentity } from "../src/lib/football.ts";
 import type { OpenGame } from "../src/lib/open-leagues.ts";
-import { loadOpenGames } from "./dados.ts";
+import { loadOpenGames, primeClubElo } from "./dados.ts";
 
 const american = (odds: number) => (odds >= 2 ? `+${Math.round((odds - 1) * 100)}` : `-${Math.round(100 / (odds - 1))}`);
 const lisbonDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" }).replace(/-/g, "");
@@ -18,7 +18,8 @@ export function openEvent(game: OpenGame, now: number): { league: string; event:
         { homeAway: "home", form: game.formaCasa, score: home === undefined ? undefined : String(home), team: { displayName: game.casa } },
         { homeAway: "away", form: game.formaFora, score: away === undefined ? undefined : String(away), team: { displayName: game.fora } },
       ],
-      ...(game.odds && !started ? { odds: [{ provider: { name: `Mediana de ${game.casas} casas` }, moneyline: { home: line(game.odds[0]), draw: line(game.odds[1]), away: line(game.odds[2]) } }] } : {}),
+      ...(game.odds && !started ? { odds: [{ provider: { name: `Mediana de ${game.casas} casas` }, moneyline: { home: line(game.odds[0]), draw: line(game.odds[1]), away: line(game.odds[2]) },
+        ...(game.golos ? { overUnder: 2.5, total: { over: line(game.golos[0]), under: line(game.golos[1]) } } : {}) }] } : {}),
     }],
   } };
 }
@@ -49,6 +50,7 @@ export function addCrests(board: Board): Board {
 }
 
 export async function loadServerBoard(date: string): Promise<Board> {
+  await primeClubElo();
   const [board, open] = await Promise.all([fetchFootballBoardByDateDirect(date, []), loadOpenGames().catch(() => null)]);
   return addCrests(addOpenGames(board, Array.isArray(open?.jogos) ? open.jogos : [], date));
 }
