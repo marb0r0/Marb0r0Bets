@@ -5,7 +5,7 @@ export const NOTIFY_PREF_KEY = "marb0ro-bets:notify-enabled:v1";
 export const NOTIFY_CATEGORIES_KEY = "marb0ro-bets:notify-categories:v1";
 export const NOTIFY_DEDUP_KEY = "marb0ro-bets:notify-dedup:v1";
 
-export type NotifyCategory = "tips" | "consensus" | "live" | "settlement";
+export type NotifyCategory = "tips" | "consensus" | "live" | "kickoff" | "settlement";
 
 export type NotifyCategoryPrefs = Record<NotifyCategory, boolean>;
 
@@ -13,6 +13,7 @@ export const DEFAULT_NOTIFY_CATEGORIES: NotifyCategoryPrefs = {
   tips: true,
   consensus: true,
   live: true,
+  kickoff: true,
   settlement: true,
 };
 
@@ -63,6 +64,7 @@ export function getNotifyCategoryPrefs(storage?: Storage | null): NotifyCategory
       tips: typeof parsed?.tips === "boolean" ? parsed.tips : true,
       consensus: typeof parsed?.consensus === "boolean" ? parsed.consensus : true,
       live: typeof parsed?.live === "boolean" ? parsed.live : true,
+      kickoff: typeof parsed?.kickoff === "boolean" ? parsed.kickoff : true,
       settlement: typeof parsed?.settlement === "boolean" ? parsed.settlement : true,
     };
   } catch {
@@ -201,7 +203,7 @@ export function notifyKickoffs(
   storage?: Storage | null,
   now = Date.now(),
 ): number {
-  if (!getNotifyCategoryPrefs(storage).live) return 0;
+  if (!getNotifyCategoryPrefs(storage).kickoff) return 0;
   let sent = 0;
   for (const m of matches) {
     const minutes = Math.ceil((Date.parse(m.kickoff) - now) / 60_000);

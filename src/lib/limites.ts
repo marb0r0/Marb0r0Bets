@@ -5,14 +5,16 @@ type Store = { getItem(key: string): string | null; setItem(key: string, value: 
 export const LIMITS_KEY = "marb0ro-bets:limites:v1";
 export const PERIODS = ["dia", "semana", "mes"] as const;
 export type Period = (typeof PERIODS)[number];
-export type LossLimits = Partial<Record<Period, number>>;
+/** `seguidas`: apostas perdidas seguidas que obrigam a parar 24 horas. */
+const FIELDS = [...PERIODS, "seguidas"] as const;
+export type LossLimits = Partial<Record<(typeof FIELDS)[number], number>>;
 type Saved = { limits: LossLimits; pending?: { limits: LossLimits; from: string }; pauseUntil?: string };
 const COOLDOWN = 24 * 60 * 60 * 1000;
 export const PERIOD_TEXT: Record<Period, string> = { dia: "de hoje", semana: "desta semana", mes: "deste mês" };
 
 const clean = (value: unknown): LossLimits => {
   const row = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-  return Object.fromEntries(PERIODS.flatMap((p) => { const v = row[p]; return typeof v === "number" && Number.isFinite(v) && v > 0 ? [[p, v]] : []; }));
+  return Object.fromEntries(FIELDS.flatMap((p) => { const v = row[p]; return typeof v === "number" && Number.isFinite(v) && v > 0 ? [[p, v]] : []; }));
 };
 const validDate = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
 
@@ -34,12 +36,12 @@ export function loadLimits(storage: Store, now = Date.now()): Saved {
 export function requestLimits(storage: Store, wanted: LossLimits, now = Date.now()): Saved {
   const current = loadLimits(storage, now), target = clean(wanted);
   const limits: LossLimits = {};
-  for (const p of PERIODS) {
+  for (const p of FIELDS) {
     const old = current.limits[p], next = target[p];
     const value = old === undefined ? next : Math.min(old, next ?? old);
     if (value !== undefined) limits[p] = value;
   }
-  const waits = PERIODS.some((p) => limits[p] !== target[p]);
+  const waits = FIELDS.some((p) => limits[p] !== target[p]);
   const saved: Saved = {
     limits,
     ...(waits ? { pending: { limits: target, from: new Date(now + COOLDOWN).toISOString() } } : {}),
@@ -76,12 +78,22 @@ export function lossesOf(bets: BetRecord[], now = Date.now()): Record<Period, nu
   return { dia: Math.max(0, -net.dia), semana: Math.max(0, -net.semana), mes: Math.max(0, -net.mes) };
 }
 
+/** Até quando dura a paragem por perdas seguidas, ou `null`. */
+export function streakStop(bets: BetRecord[], wanted: number, now = Date.now()): number | null {
+  const closed = bets.filter((b) => b.status === "won" || b.status === "lost").sort((a, b) => Date.parse(b.settledAt ?? b.kickoff) - Date.parse(a.settledAt ?? a.kickoff));
+  if (closed.length < wanted || closed.slice(0, wanted).some((b) => b.status !== "lost")) return null;
+  const until = Date.parse(closed[0].settledAt ?? closed[0].kickoff) + COOLDOWN;
+  return until > now ? until : null;
+}
+
 /** Razão para não registar mais apostas agora, ou `null`. */
 export function limitBlock(storage: Store, now = Date.now()): string | null {
   const { limits, pauseUntil } = loadLimits(storage, now);
   if (pauseUntil) return "Estás em pausa. Não registes apostas novas.";
-  if (!PERIODS.some((p) => limits[p] !== undefined)) return null;
-  const losses = lossesOf(loadBetLedger(storage), now);
+  if (!Object.keys(limits).length) return null;
+  const bets = loadBetLedger(storage), losses = lossesOf(bets, now);
+  const stop = limits.seguidas ? streakStop(bets, limits.seguidas, now) : null;
+  if (stop) return `Perdeste ${limits.seguidas} apostas seguidas. Podes voltar a registar a ${new Date(stop).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" })}.`;
   const hit = PERIODS.find((p) => limits[p] !== undefined && losses[p] >= limits[p]!);
   return hit ? `Chegaste ao teu limite de perda ${PERIOD_TEXT[hit]} (${limits[hit]!.toFixed(2).replace(".", ",")} €). Faz uma pausa.` : null;
 }

@@ -82,3 +82,9 @@ test("agents that repeat the favourite count as one family", () => {
   assert.equal(votingFamily({ id: "fair-market", family: "Mercado" }), votingFamily({ id: "hist-strength", family: "Força" }));
   assert.equal(votingFamily({ id: "xg-diff", family: "Força" }), "força");
 });
+
+test("o total recua para a média de golos da liga quando os remates prometem mais do que os golos", () => {
+  const { homeXg, awayXg } = estimateShotStrength(history.map((g) => ({ ...g, homeShotsOnTarget: 9, awayShotsOnTarget: 9, homeTotalShots: 20, awayTotalShots: 20 })), fixture);
+  const league = (24 + 1.52 * 40) / 64 + (24 + 1.22 * 40) / 64;
+  assert.ok(homeXg! + awayXg! > league && homeXg! + awayXg! < league * 1.3, `${homeXg! + awayXg!} ${league}`);
+});

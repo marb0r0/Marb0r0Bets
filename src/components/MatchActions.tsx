@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { CalendarPlus, Share2, Star } from "lucide-react";
-import { isFollowed, toggleFavorite, useFavorites } from "../lib/favoritos";
+import { Bookmark, CalendarPlus, Share2, Star } from "lucide-react";
+import { isFollowed, isSavedMatch, toggleFavorite, toggleSavedMatch, useFavorites } from "../lib/favoritos";
 import type { MatchView, TeamIdentity } from "../lib/football";
 import { gameUrl, saveToCalendar, share, shareText } from "../lib/partilha";
 
@@ -26,10 +26,12 @@ export function ShareButton({ match, bet }: { match: MatchView; bet?: { title: s
 
 /** Seguir as equipas, partilhar e guardar no calendário. */
 export function MatchActions({ match }: { match: MatchView }) {
+  const saved = isSavedMatch(useFavorites(), match.id);
   return (
     <div className="match-actions">
       <FollowButton name={match.home} leagueId={match.leagueId} team={match.homeTeam} />
       <FollowButton name={match.away} leagueId={match.leagueId} team={match.awayTeam} />
+      {match.phase !== "post" && <button type="button" className={`match-action${saved ? " is-on" : ""}`} aria-pressed={saved} onClick={() => toggleSavedMatch(match)}><Bookmark size={16} fill={saved ? "currentColor" : "none"} /> {saved ? "Jogo guardado" : "Guardar jogo"}</button>}
       <ShareButton match={match} />
       {match.phase === "pre" && <button type="button" className="match-action" onClick={() => void saveToCalendar(match, gameUrl(match, window.location.origin))}><CalendarPlus size={16} /> Calendário</button>}
     </div>

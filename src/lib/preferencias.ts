@@ -5,7 +5,7 @@ export const PREFS_KEY = "marb0ro-bets:preferencias:v1";
 export const THEME_KEY = "marb0ro-tema";
 export type Theme = "dark" | "light";
 export type ThemeChoice = Theme | "auto";
-export type Prefs = { tier: TierId; reminder: 0 | 30 | 60 | 120; guideSeen: boolean };
+export type Prefs = { tier: TierId; reminder: 0 | 30 | 60 | 120; guideSeen: boolean; contrast: boolean };
 const TIER_IDS: TierId[] = ["cautelosas", "normais", "arriscadas"];
 
 export function parsePrefs(raw: string | null): Prefs {
@@ -15,6 +15,7 @@ export function parsePrefs(raw: string | null): Prefs {
     tier: TIER_IDS.includes(row?.tier as TierId) ? row!.tier! : "cautelosas",
     reminder: [0, 30, 60, 120].includes(row?.reminder as number) ? row!.reminder! : 60,
     guideSeen: row?.guideSeen === true,
+    contrast: row?.contrast === true,
   };
 }
 export function loadPrefs(): Prefs {
@@ -28,6 +29,7 @@ export function savePrefs(change: Partial<Prefs>): Prefs {
   return next;
 }
 
+export const applyContrast = (on: boolean): void => { document.documentElement.toggleAttribute("data-contraste", on); };
 const darkQuery = () => window.matchMedia("(prefers-color-scheme: dark)");
 export function loadThemeChoice(): ThemeChoice {
   try {

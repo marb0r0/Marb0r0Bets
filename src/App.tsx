@@ -115,7 +115,8 @@ import { notifyKickoffs } from "./lib/app-notifications";
 import { getFavorites, isFavoriteMatch } from "./lib/favoritos";
 import { rememberOdds } from "./lib/odds-vistas";
 import { gameFromUrl } from "./lib/partilha";
-import { applyTheme, followSystemTheme, type Theme } from "./lib/preferencias";
+import { setFeedTime } from "./lib/feed-idade";
+import { applyContrast, applyTheme, followSystemTheme, loadPrefs, type Theme } from "./lib/preferencias";
 import { safeStorageSetItem } from "./lib/timeout-signal";
 import { loadTipJournal } from "./lib/tip-journal";
 import {
@@ -637,6 +638,8 @@ export default function App() {
   useEffect(() => {
     if (boardDateOffsetRef.current === 0 && matches.length) setTodayMatches(matches);
   }, [matches]);
+  useEffect(() => setFeedTime(board?.generatedAt), [board?.generatedAt]);
+  useEffect(() => applyContrast(loadPrefs().contrast), []);
   useEffect(() => {
     rememberOdds(window.localStorage, matches);
   }, [matches]);

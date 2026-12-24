@@ -46,6 +46,8 @@ import {
   type SuperiorAgentSynthesis,
 } from "../lib/agent-intelligence";
 import { isFollowed, useFavorites } from "../lib/favoritos";
+import { matchCautions } from "../lib/cuidados";
+import { useLiveStale } from "../lib/feed-idade";
 import { oddsMove } from "../lib/odds-vistas";
 import { matchesTerms } from "../lib/pesquisa";
 import { useKept } from "../hooks/useKept";
@@ -907,7 +909,9 @@ export function MatchCard({
   const reliable = hasReliableForecast(m);
   const line = useMemo(() => safestLine(m), [m]);
   const liveBest = liveReport?.liveStudy?.bestPick ?? null;
-  const livePaused = Boolean(liveForecast && (liveForecast.varFreezeAlert || !liveForecast.scoreReconciled));
+  const stale = useLiveStale() && m.phase === "in";
+  const livePaused = stale || Boolean(liveForecast && (liveForecast.varFreezeAlert || !liveForecast.scoreReconciled));
+  const cautions = useMemo(() => (expanded ? matchCautions(m) : []), [expanded, m]);
   const shown = m.phase === "in" && liveForecast ? liveForecast.probabilities : forecast;
   const marked = m.phase === "in" ? favouriteOf(shown).code : reliable ? favourite.code : null;
   const result =
@@ -925,7 +929,7 @@ export function MatchCard({
       ? null
       : m.phase === "in"
         ? livePaused
-          ? "Lance ou resultado em revisão. Espera pela confirmação."
+          ? stale ? "Os dados deste jogo pararam. Sem sugestões até voltarem." : "Lance ou resultado em revisão. Espera pela confirmação."
           : liveBest
             ? <>Mais provável agora: <b>{liveBest.selection}</b>, {Math.round(liveBest.probability * 100)}%</>
             : null
@@ -1063,6 +1067,12 @@ export function MatchCard({
           </dl>
           {m.phase !== "post" && !livePaused && (
             <BetTiersPanel match={m} report={agentReport} live={liveForecast} liveReport={liveReport} slip={slip} togglePick={togglePick} weak={!reliable} />
+          )}
+          {cautions.length > 0 && (
+            <section className="cautions" aria-label="Antes de apostares">
+              <h4>Antes de apostares</h4>
+              <ul>{cautions.map((text) => <li key={text}>{text}</li>)}</ul>
+            </section>
           )}
           {OPEN_LEAGUE_IDS.has(m.leagueId) && (
             <p className="fine-print">
