@@ -1,6 +1,6 @@
 /** Junta ao quadro da ESPN os campeonatos que ela não publica. */
 import { crestPath } from "../src/lib/emblemas.ts";
-import { boardFromEvents, fetchFootballBoardByDateDirect, type Board, type EspnEvent, type TeamIdentity } from "../src/lib/football.ts";
+import { applyHistoricalStrengthToMatch, boardFromEvents, fetchFootballBoardByDateDirect, type Board, type EspnEvent, type TeamIdentity } from "../src/lib/football.ts";
 import type { OpenGame } from "../src/lib/open-leagues.ts";
 import { loadOpenGames } from "./dados.ts";
 
@@ -26,7 +26,11 @@ export function openEvent(game: OpenGame, now: number): { league: string; event:
 export function addOpenGames(board: Board, games: OpenGame[], date: string, now = Date.now()): Board {
   // Sem ESPN o servidor tem outra reserva: estes jogos sozinhos escondiam a falha.
   if (board.feedStatus === "unavailable") return board;
-  const extra = boardFromEvents(games.filter((g) => lisbonDay(g.inicio) === date).map((g) => openEvent(g, now)), "").matches;
+  const today = games.filter((g) => lisbonDay(g.inicio) === date), byId = new Map(today.map((g) => [g.id, g]));
+  const extra = boardFromEvents(today.map((g) => openEvent(g, now)), "").matches.map((m) => {
+    const { xg, base } = byId.get(m.id) ?? {};
+    return xg && base ? applyHistoricalStrengthToMatch({ ...m, season: { xg, base } }, []) : m;
+  });
   if (!extra.length) return board;
   const rank = { in: 0, pre: 1, post: 2 };
   return {

@@ -109,6 +109,7 @@ const SlotsBetclic = lazy(() => import("./components/SlotsBetclic"));
 const Challenge1to1M = lazy(() => import("./components/Challenge1to1M"));
 const Preferencias = lazy(() => import("./components/Preferencias"));
 const TeamHub = lazy(() => import("./components/TeamHub"));
+import { DataAge } from "./components/DataAge";
 import { PauseScreen, TimeReminder, usePause } from "./components/JogoResponsavel";
 import { notifyKickoffs } from "./lib/app-notifications";
 import { getFavorites, isFavoriteMatch } from "./lib/favoritos";
@@ -1844,6 +1845,7 @@ export default function App() {
           <div className="page-header">
             <div>
               <h1>{PAGE_LABELS[page]}</h1>
+              {(page === "Visão geral" || page === "Jogos e mercados" || page === "Scanner e simulador") && <DataAge at={boardIsCurrent && !loading ? board?.generatedAt : undefined} />}
               {page === "Visão geral" && <p className="page-day">{dayText(footballDateKey(0), { weekday: "long", day: "numeric", month: "long" })}</p>}
             </div>
 

@@ -121,6 +121,13 @@ export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: 
   return [...kept, ...fresh];
 }
 
+/** Entre que valores anda a taxa de acerto real, com 95% de confiança (Wilson). */
+export function hitRange(won: number, done: number): [number, number] {
+  if (done <= 0) return [0, 1];
+  const z = 1.96, p = won / done, base = 1 + z ** 2 / done, middle = p + z ** 2 / (2 * done), margin = z * Math.sqrt((p * (1 - p) + z ** 2 / (4 * done)) / done);
+  return [Math.max(0, (middle - margin) / base), Math.min(1, (middle + margin) / base)];
+}
+
 export function tally(picks: SavedPick[]) {
   const done = picks.filter((p) => p.won !== undefined);
   return { done: done.length, won: done.filter((p) => p.won).length, expected: done.reduce((sum, p) => sum + p.probability, 0) };
