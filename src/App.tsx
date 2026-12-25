@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   BrainCircuit,
@@ -140,6 +140,7 @@ import {
 import { FORECAST_KEY, SLIP_KEY, STAKE_KEY, readForecasts, readSlip, readStake } from "./lib/app-storage";
 import type { ForecastRecord, Page, SlipPick } from "./types";
 import { PAGE_LABELS } from "./types";
+import SportMenu, { type SportTab } from "./components/sports/SportMenu";
 
 const NAV_ITEMS: Array<{ page: Page; icon: typeof LayoutDashboard; more?: boolean }> = [
   { page: "Visão geral", icon: CalendarDays },
@@ -164,6 +165,7 @@ export default function App() {
   const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [sportTab, setSportTab] = useState<SportTab>("all");
   const [sportsSearch, setSportsSearch] = useState("");
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -1690,9 +1692,9 @@ export default function App() {
 
         <nav className="sidebar-nav" aria-label="Navegação principal">
           {NAV_ITEMS.filter((item) => item.page !== "Modelos e auditoria" || isAdmin()).map(({ page: target, icon: Icon, more }) => (
+            <Fragment key={target}>
             <button
               type="button"
-              key={target}
               className={`nav-item${page === target ? " active" : ""}${more ? " is-more" : ""}`}
               aria-current={page === target ? "page" : undefined}
               onClick={() => {
@@ -1704,6 +1706,10 @@ export default function App() {
               <Icon size={18} />
               <span>{PAGE_LABELS[target]}</span>
             </button>
+            {target === "Outras modalidades" && page === target && (
+              <SportMenu value={sportTab} onChange={(next) => { setSportsSearch(""); setSportTab(next); setMobileNavOpen(false); }} />
+            )}
+            </Fragment>
           ))}
         </nav>
 
@@ -1782,6 +1788,7 @@ export default function App() {
             }
             setDateOffset(item.day);
             setSportsSearch(item.home.name);
+            setSportTab("all");
             setPage("Outras modalidades");
           }}
         />
@@ -2094,6 +2101,8 @@ export default function App() {
                 <SportsHub
                   key={sportsSearch}
                   initialSearch={sportsSearch}
+                  sport={sportTab}
+                  onSport={setSportTab}
                   dateOffset={dateOffset}
                   slip={slip}
                   togglePick={togglePick}

@@ -1,29 +1,21 @@
 /** Apostas das outras modalidades em três níveis, a partir da hipótese de vitória e dos pontos esperados. */
 import { TIERS, type TierId } from "./bet-tiers.ts";
+import type { Cell, ScoreView, Side } from "./distribuicoes.ts";
 
-export const normalCdf = (z: number): number => {
-  const t = 1 / (1 + 0.2316419 * Math.abs(z));
-  const tail = Math.exp((-z * z) / 2) * 0.3989423 * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
-  return z >= 0 ? 1 - tail : tail;
-};
-export const normalQuantile = (p: number): number => {
-  let low = -6, high = 6;
-  for (let i = 0; i < 50; i++) { const mid = (low + high) / 2; if (normalCdf(mid) < p) low = mid; else high = mid; }
-  return (low + high) / 2;
-};
+export { normalCdf, normalQuantile } from "./distribuicoes.ts";
 
-export type SportTierBet = { id: string; kind: "vencedor" | "handicap" | "total" | "equipa" | "sets"; market: string; title: string; selection: string; probability: number; fairOdds: number; bookOdds: number | null };
+export type SportBetKind = "vencedor" | "handicap" | "protecao" | "mais" | "menos" | "marca" | "limite" | "vence-mais" | "vence-menos" | "sets" | "sets-limpo" | "sets-menos" | "sets-mais" | "sets-rival" | `j-${"handicap" | "protecao" | "mais" | "menos" | "marca" | "limite" | "vence-mais" | "vence-menos"}`;
+export type SportTierBet = { id: string; kind: SportBetKind; market: string; title: string; selection: string; probability: number; fairOdds: number; bookOdds: number | null };
 export type SportTiers = Record<TierId, SportTierBet[]>;
 export type SportBetInput = {
   home: string; away: string; unit: string;
   pHome: number; bookHome?: number | null; bookAway?: number | null;
-  /** Desvio da diferença final. A média sai da hipótese de vitória, para as apostas nunca se contradizerem. */
-  marginSd?: number | null;
-  /** Total esperado e para que lado cai a previsão. */
-  total?: { mean: number; sd: number; over: boolean } | null;
-  teamSd?: number | null;
-  /** Sets para ganhar no ténis: 2 ou 3. */
-  sets?: 2 | 3 | null;
+  /** Hipótese de cada resultado. No ténis e no voleibol conta jogos ou pontos, e `unit` diz quais. */
+  view?: ScoreView | null;
+  /** Para que lado cai o total previsto face ao habitual. */
+  over?: boolean;
+  /** Resultados em sets, quando o encontro se joga assim: 2 ou 3 para ganhar. */
+  sets?: { toWin: 2 | 3; cells: Cell[] } | null;
 };
 
 export const comma = (value: number) => String(value).replace(".", ",");
@@ -39,85 +31,104 @@ export function handicapTitle(team: string, line: number, unit: string): string 
 const tierOf = (p: number): TierId => { const odds = 1 / p; return odds <= 1.25 ? "cautelosas" : odds <= 1.6 ? "normais" : "arriscadas"; };
 /** Uma aposta arriscada continua a ter de ser possível: abaixo disto é lotaria. */
 const LOWEST = 0.36, HIGHEST = 0.95;
+/** Um favorito de nível cautelosas pode ser mais provável do que qualquer linha que valha a pena propor. */
+const HIGHEST_LINE = 0.92;
 
 /** Linha com meio ponto que deixa a probabilidade mais perto do centro do nível. */
 function lineFor(tier: TierId, chance: (line: number) => number, centre: number, spread: number): number | null {
-  const { target } = TIERS.find((t) => t.id === tier)!, wanted = 1 / target;
+  const wanted = 1 / TIERS.find((t) => t.id === tier)!.target;
   let best: number | null = null, distance = Infinity;
-  for (let line = Math.floor(centre - 2.2 * spread) + 0.5; line <= centre + 2.2 * spread; line += 1) {
+  for (let line = Math.floor(centre - 2.4 * spread) + 0.5; line <= centre + 2.4 * spread; line += 1) {
     const p = chance(line);
-    if (p < LOWEST || p > HIGHEST || tierOf(p) !== tier) continue;
+    if (p < LOWEST || p > HIGHEST_LINE || tierOf(p) !== tier) continue;
     if (Math.abs(p - wanted) < distance) { distance = Math.abs(p - wanted); best = line; }
   }
   return best;
 }
 
-/** Hipótese de ganhar um set que explica a hipótese de ganhar o encontro. */
-export function setChance(match: number, toWin: 2 | 3): number {
-  const winMatch = (s: number) => (toWin === 2 ? s * s * (3 - 2 * s) : s ** 3 * (1 + 3 * (1 - s) + 6 * (1 - s) ** 2));
-  let low = 0.01, high = 0.99;
-  for (let i = 0; i < 40; i++) { const mid = (low + high) / 2; if (winMatch(mid) < match) low = mid; else high = mid; }
-  return (low + high) / 2;
-}
-
+/** Marca das apostas que contam jogos do ténis ou pontos do voleibol, e não sets. */
+const INNER = "Parciais · ";
+/**
+ * Todas as apostas que o jogo permite em cada nível, das que combinam melhor com a previsão para as que só entram
+ * se faltarem: primeiro as do favorito e do lado para onde cai o total, no fim as do outro lado.
+ */
 export function buildSportTiers(input: SportBetInput): SportTiers {
-  const { home, away, unit, pHome } = input;
+  const { home, away, unit, pHome, view, sets } = input;
   const out: SportTiers = { cautelosas: [], normais: [], arriscadas: [] };
-  const add = (bet: Omit<SportTierBet, "fairOdds" | "bookOdds"> & { bookOdds?: number | null }) => {
+  const add = (tier: TierId | null, bet: Omit<SportTierBet, "fairOdds" | "bookOdds" | "selection"> & { bookOdds?: number | null; selection?: string }) => {
     if (!(bet.probability >= LOWEST) || bet.probability > HIGHEST) return;
-    out[tierOf(bet.probability)].push({ ...bet, fairOdds: 1 / bet.probability, bookOdds: bet.bookOdds ?? null });
+    out[tier ?? tierOf(bet.probability)].push({ ...bet, selection: bet.selection ?? bet.title, fairOdds: 1 / bet.probability, bookOdds: bet.bookOdds ?? null });
   };
-  const side = pHome >= 0.5 ? "home" : "away", team = side === "home" ? home : away, p = Math.max(pHome, 1 - pHome);
-  add({ id: side === "home" ? "1" : "2", kind: "vencedor", market: `Vencedor · ${team}`, title: `${team} vence`, selection: team, probability: p, bookOdds: side === "home" ? input.bookHome : input.bookAway });
+  const fav: Side = pHome >= 0.5 ? "home" : "away", dog: Side = fav === "home" ? "away" : "home", names = { home, away }, team = names[fav], rival = names[dog], p = Math.max(pHome, 1 - pHome);
+  add(null, { id: fav === "home" ? "1" : "2", kind: "vencedor", market: `Vencedor · ${team}`, title: `${team} vence`, selection: team, probability: p, bookOdds: fav === "home" ? input.bookHome : input.bookAway });
 
-  const sd = input.marginSd;
-  if (sd) {
-    const mean = sd * normalQuantile(Math.min(0.97, p));
-    for (const { id } of TIERS) {
+  if (sets) {
+    const { toWin, cells } = sets, of = (test: (won: number, lost: number) => boolean) => cells.reduce((s, c) => s + (test(fav === "home" ? c.sh! : c.sa!, fav === "home" ? c.sa! : c.sh!) ? c.p : 0), 0);
+    const limit = toWin === 2 ? "2,5" : "3,5", short = of((w, l) => Math.min(w, l) === 0);
+    add(null, { id: "s-um", kind: "sets", market: `Set ${team}`, title: `${team} ganha pelo menos um set`, probability: of((w) => w >= 1) });
+    add(null, { id: "s-limpo", kind: "sets-limpo", market: `Sets ${team}`, title: `${team} vence sem perder sets`, probability: of((w, l) => w > l && l === 0) });
+    add(null, short >= 0.5
+      ? { id: "s-menos", kind: "sets-menos", market: `Menos de ${limit} sets`, title: `Menos de ${limit} sets`, probability: short }
+      : { id: "s-mais", kind: "sets-mais", market: `Mais de ${limit} sets`, title: `Mais de ${limit} sets`, probability: 1 - short });
+  }
+  if (view) {
+    const inner = sets ? INNER : "", k = (kind: string) => (sets ? `j-${kind}` : kind) as SportBetKind, over = input.over ?? true, { mean, sd } = view;
+    const total = (tier: TierId, up: boolean) => {
+      const chance = (l: number) => (up ? view.total(l) : 1 - view.total(l)), line = lineFor(tier, chance, mean.total, sd.total);
+      if (line === null || line < 0) return;
+      const market = `${up ? "Mais" : "Menos"} de ${comma(line)}`;
+      add(tier, { id: `${up ? "t" : "u"}-${tier}`, kind: k(up ? "mais" : "menos"), market: inner + market, title: `${market} ${unit}`, probability: chance(line) });
+    };
+    const handicap = (tier: TierId, side: Side) => {
       // `line` é o que a diferença tem de superar: -5,5 quer dizer que pode perder por 5.
-      const line = lineFor(id, (l) => 1 - normalCdf((l - mean) / sd), mean, sd);
-      if (line === null || Math.abs(line) < 1) continue;
-      const title = handicapTitle(team, -line, unit);
-      add({ id: `h-${id}`, kind: "handicap", market: `Handicap ${team}`, title, selection: title, probability: 1 - normalCdf((line - mean) / sd) });
-    }
-    if (input.total && input.teamSd) {
-      const points = (input.total.mean + mean) / 2, spread = input.teamSd;
-      for (const { id } of TIERS) {
-        const line = lineFor(id, (l) => 1 - normalCdf((l - points) / spread), points, spread);
-        if (line === null || line < 0) continue;
-        add({ id: `e-${id}`, kind: "equipa", market: `Pontos ${team}`, title: `${team} marca ${Math.ceil(line)} ou mais ${unit}`, selection: `${team} marca ${Math.ceil(line)} ou mais ${unit}`, probability: 1 - normalCdf((line - points) / spread) });
-      }
-    }
-  }
-  if (input.total) {
-    const { mean, sd: spread, over } = input.total;
+      const line = lineFor(tier, (l) => view.margin(side, l), side === "home" ? mean.margin : -mean.margin, sd.margin);
+      if (line === null || Math.abs(line) < 1) return;
+      add(tier, { id: `${side === fav ? "h" : "p"}-${tier}`, kind: k(side === fav ? "handicap" : "protecao"), market: `${inner}Handicap ${names[side]}`, title: handicapTitle(names[side], -line, unit), probability: view.margin(side, line) });
+    };
+    const points = (tier: TierId, side: Side, up: boolean) => {
+      const chance = (l: number) => (up ? view.team(side, l) : 1 - view.team(side, l)), line = lineFor(tier, chance, mean[side], sd.team);
+      if (line === null || line < 0) return;
+      const verb = sets ? "faz" : "marca";
+      add(tier, { id: `${up ? "e" : "l"}-${side}-${tier}`, kind: k(up ? "marca" : "limite"), market: `${inner}Pontos ${names[side]}`, title: up ? `${names[side]} ${verb} ${Math.ceil(line)} ou mais ${unit}` : `${names[side]} ${verb} no máximo ${Math.floor(line)} ${unit}`, probability: chance(line) });
+    };
+    const both = (tier: TierId, up: boolean) => {
+      const line = lineFor(tier, (l) => view.both(fav, l, up), mean.total, sd.total);
+      if (line === null || line < 0) return;
+      const market = `${up ? "mais" : "menos"} de ${comma(line)}`;
+      add(tier, { id: `${up ? "v" : "w"}-${tier}`, kind: k(up ? "vence-mais" : "vence-menos"), market: `${inner}Vence e total · ${team}`, title: `${team} vence e há ${market} ${unit}`, probability: view.both(fav, line, up) });
+    };
     for (const { id } of TIERS) {
-      const chance = (l: number) => { const below = normalCdf((l - mean) / spread); return over ? 1 - below : below; };
-      const line = lineFor(id, chance, mean, spread);
-      if (line === null || line < 0) continue;
-      const market = `${over ? "Mais" : "Menos"} de ${comma(line)}`;
-      add({ id: `t-${id}`, kind: "total", market, title: `${market} ${unit}`, selection: `${market} ${unit}`, probability: chance(line) });
+      handicap(id, fav); total(id, over); points(id, fav, true); points(id, dog, over); both(id, over);
+      if (id === "arriscadas") { both(id, !over); points(id, dog, false); continue; }
+      handicap(id, dog); total(id, !over); both(id, !over); points(id, dog, !over); points(id, fav, false);
     }
   }
-  if (input.sets) {
-    const s = setChance(p, input.sets), least = 1 - (1 - s) ** input.sets, straight = s ** input.sets, short = straight + (1 - s) ** input.sets;
-    const limit = input.sets === 2 ? "2,5" : "3,5";
-    add({ id: "s-um", kind: "sets", market: `Set ${team}`, title: `${team} ganha pelo menos um set`, selection: `${team} ganha pelo menos um set`, probability: least });
-    add({ id: "s-limpo", kind: "sets", market: `Sets ${team}`, title: `${team} vence sem perder sets`, selection: `${team} vence sem perder sets`, probability: straight });
-    add(short >= 0.5
-      ? { id: "s-menos", kind: "sets", market: `Menos de ${limit} sets`, title: `Menos de ${limit} sets`, selection: `Menos de ${limit} sets`, probability: short }
-      : { id: "s-mais", kind: "sets", market: `Mais de ${limit} sets`, title: `Mais de ${limit} sets`, selection: `Mais de ${limit} sets`, probability: 1 - short });
-  }
-  for (const { id, target } of TIERS) out[id].sort((a, b) => Math.abs(a.probability - 1 / target) - Math.abs(b.probability - 1 / target));
+  // O adversário ganhar um set só entra se faltarem apostas.
+  if (sets) add(null, { id: "s-rival", kind: "sets-rival", market: `Set ${rival}`, title: `${rival} ganha pelo menos um set`, probability: sets.cells.reduce((s, c) => s + ((dog === "home" ? c.sh! : c.sa!) >= 1 ? c.p : 0), 0) });
   return out;
 }
 
+/** "vence e há mais de 215,5 pontos": a parte do total. */
+function both(selection: string, total: number): boolean | null {
+  const seen = / e há (mais|menos) de (\d+(?:,\d+)?) /.exec(selection);
+  return seen ? total > Number(seen[2].replace(",", ".")) === (seen[1] === "mais") : null;
+}
+
 /** Resultado de uma destas apostas. `null` quando não se consegue ler. */
-export function betOutcome(bet: { market: string; selection: string }, game: { home: string; away: string; hs: number; as: number }): boolean | null {
+export function betOutcome(bet: { market: string; selection: string }, game: { home: string; away: string; hs: number; as: number; parciais?: readonly [number, number] | null }): boolean | null {
+  if (bet.market.startsWith(INNER)) {
+    if (!game.parciais) return null;
+    const market = bet.market.slice(INNER.length), mixed = /^Vence e total · (.+)$/.exec(market);
+    // Quem vence decide-se em sets; o total conta-se em jogos ou pontos.
+    if (mixed) { const win = betOutcome({ market: `Vencedor · ${mixed[1]}`, selection: "" }, game), sum = both(bet.selection, game.parciais[0] + game.parciais[1]); return win === null || sum === null ? null : win && sum; }
+    return betOutcome({ market, selection: bet.selection }, { home: game.home, away: game.away, hs: game.parciais[0], as: game.parciais[1] });
+  }
   const { home, away, hs, as } = game, sideOf = (name: string) => (name === home ? 1 : name === away ? -1 : 0);
   const find = (pattern: RegExp) => pattern.exec(bet.market)?.[1] ?? "";
   const winner = sideOf(find(/^Vencedor · (.+)$/));
   if (winner) return hs === as ? null : (hs > as ? 1 : -1) === winner;
+  const mixed = sideOf(find(/^Vence e total · (.+)$/));
+  if (mixed) { const sum = both(bet.selection, hs + as); return sum === null ? null : (hs - as) * mixed > 0 && sum; }
   const total = /^(Mais|Menos) de (\d+(?:,\d+)?)(?: sets)?$/.exec(bet.market);
   if (total) return hs + as > Number(total[2].replace(",", ".")) === (total[1] === "Mais");
   const one = sideOf(find(/^Set (.+)$/));
@@ -125,11 +136,21 @@ export function betOutcome(bet: { market: string; selection: string }, game: { h
   const clean = sideOf(find(/^Sets (.+)$/));
   if (clean) return clean > 0 ? hs > as && as === 0 : as > hs && hs === 0;
   const points = sideOf(find(/^Pontos (.+)$/));
-  if (points) { const least = Number(/ marca (\d+) ou mais /.exec(bet.selection)?.[1] ?? NaN); return Number.isFinite(least) ? (points > 0 ? hs : as) >= least : null; }
+  const most = Number(/ no máximo (\d+) /.exec(bet.selection)?.[1] ?? NaN);
+  if (points && Number.isFinite(most)) return (points > 0 ? hs : as) <= most;
+  if (points) { const least = Number(/ (?:marca|faz) (\d+) ou mais /.exec(bet.selection)?.[1] ?? NaN); return Number.isFinite(least) ? (points > 0 ? hs : as) >= least : null; }
   const handicap = sideOf(find(/^Handicap (.+)$/));
   if (!handicap) return null;
   const margin = (hs - as) * handicap, by = Number(/ por (\d+) ou mais /.exec(bet.selection)?.[1] ?? NaN);
   if (/ não perde$/.test(bet.selection)) return margin >= 0;
   if (!Number.isFinite(by)) return null;
   return / não perde por /.test(bet.selection) ? margin > -by : margin >= by;
+}
+
+/** Jogos ou pontos somados de todos os sets. `null` noutros desportos, numa desistência ou se faltar um set. */
+export function innerTotals(event: { sport?: string; homeScore: string | null; awayScore: string | null; detail?: string; linescores?: { home: string[]; away: string[] } | null }): [number, number] | null {
+  if ((event.sport !== "tennis" && event.sport !== "volleyball") || !event.linescores || /ret|walk|w\/o|desist/i.test(event.detail ?? "")) return null;
+  const played = Number(event.homeScore) + Number(event.awayScore), sides = [event.linescores.home, event.linescores.away].map((l) => l.map((x) => Number.parseInt(x, 10)));
+  if (!(played > 0) || sides.some((l) => l.length !== played || l.some((v) => !Number.isFinite(v)))) return null;
+  return [sides[0].reduce((s, v) => s + v, 0), sides[1].reduce((s, v) => s + v, 0)];
 }

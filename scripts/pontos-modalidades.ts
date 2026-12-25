@@ -1,5 +1,6 @@
 /** Pontos esperados em cada liga, medidos em jogos que o modelo não conhecia, e escolhas do dia das modalidades. */
 import { betOutcome, buildSportTiers, normalCdf, type SportTierBet } from "../src/lib/apostas-modalidades.ts";
+import { gridView, isGoalSport, learnSetShape, learnShape, setGrid, teamView, type SetSample, type SetShape } from "../src/lib/distribuicoes.ts";
 import { worldEvent, worldSeason, type WorldGame } from "../src/lib/basquete-mundo.ts";
 import { councilLearn, councilSeason, councilValues, learnCouncil, newCouncil, publishCouncil, type CouncilRow, type CouncilState } from "../src/lib/conselho-modalidades.ts";
 import { learnChances, logit, newTennis, publishTennis, tennisLearn, tennisValues, TENNIS_EXPERTS, type ChanceRow, type PublishedTennis } from "../src/lib/conselho-tenis.ts";
@@ -12,12 +13,12 @@ import type { SportRow } from "./recolher-modalidades.ts";
 
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; fetcher?: typeof fetch };
 type Tally = Record<string, { n: number; previsto: number; certo: number }>;
-const DAY = 86_400_000, VERSION = 2, WORLD_VERSION = 3;
+const DAY = 86_400_000, VERSION = 3, WORLD_VERSION = 3;
 const APP = "https://marb0r0-bets.vercel.app/api/modalidades?dia=";
 
-function count(tally: Tally, tiers: Record<string, SportTierBet[]>, game: { home: string; away: string; hs: number; as: number }, kinds?: ReadonlySet<string>): void {
+function count(tally: Tally, tiers: Record<string, SportTierBet[]>, game: { home: string; away: string; hs: number; as: number; parciais?: readonly [number, number] | null }): void {
   for (const [tier, bets] of Object.entries(tiers)) for (const bet of bets) {
-    const won = kinds && !kinds.has(bet.kind) ? null : betOutcome(bet, game);
+    const won = betOutcome(bet, game);
     if (won === null) continue;
     const row = (tally[`${bet.kind} ${tier}`] ??= { n: 0, previsto: 0, certo: 0 });
     row.n += 1; row.previsto += bet.probability; row.certo += won ? 1 : 0;
@@ -34,7 +35,7 @@ const inside = (p: number) => Math.min(0.97, Math.max(0.03, p));
  */
 export function buildPoints(group: string, parts: Array<[league: string, rows: SportRow[]]>, elo: EloFile | null): PointsLeague | null {
   const games = parts.flatMap(([league, rows]) => rows.map(([, at, home, away, hs, as, season, extra]): PointsGame => ({ league, at, home, away, hs, as, season, ...(extra === 1 ? { neutral: true } : {}) }))).sort((a, b) => a.at - b.at);
-  if (games.length < 300) return null;
+  if (games.length < 200) return null;
   const cut = Math.floor(games.length * 0.6);
   let best = { k: 0.05, carry: 0.5, value: Infinity }, sd = { total: 0, margem: 0, equipa: 0 };
   for (const k of [0.01, 0.02, 0.03, 0.05, 0.08]) for (const carry of [0.5, 0.75, 1]) {
@@ -58,32 +59,53 @@ export function buildPoints(group: string, parts: Array<[league: string, rows: S
     councilLearn(council, game, before);
   });
   const { conselho, shifts } = learnCouncil(rows, sport), tally: Tally = {};
+  // A forma dos resultados aprende-se só com os jogos anteriores aos da prova.
+  const shapeOf = (from: number, to: number) => (isGoalSport(sport) ? learnShape(known.filter((k) => k.i >= from && k.i < to).map((k) => ({ home: k.home, away: k.away, hs: games[k.i].hs, as: games[k.i].as }))) : undefined);
+  const older = shapeOf(0, cut);
   known.forEach((seen, at) => {
     if (seen.i < cut) return;
     const game = games[seen.i], total = seen.home + seen.away + shifts[at][1], byPoints = normalCdf((seen.home - seen.away + shifts[at][0]) / sd.margem);
     const p = inside(chances ? (byPoints + chances[seen.i]) / 2 : byPoints);
-    count(tally, buildSportTiers({ home: game.home, away: game.away, unit: "pontos", pHome: p, marginSd: sd.margem, teamSd: sd.equipa, total: { mean: total, sd: sd.total, over: total >= seen.mean } }), game);
+    const mean = { home: seen.home + (shifts[at][1] + shifts[at][0]) / 2, away: seen.away + (shifts[at][1] - shifts[at][0]) / 2 };
+    count(tally, buildSportTiers({ home: game.home, away: game.away, unit: "pontos", pHome: p, over: total >= seen.mean, view: teamView(sport, mean, p, sd, older) }), game);
   });
   const oldest = games[games.length - 1].at - 400 * DAY;
-  return { ...publishModel(model, shares(tally), oldest), conselho: publishCouncil(sport, conselho, council, base, games[games.length - 1].at - 300 * DAY) };
+  return { ...publishModel(model, shares(tally), oldest), conselho: publishCouncil(sport, conselho, council, base, games[games.length - 1].at - 300 * DAY), ...(isGoalSport(sport) ? { forma: shapeOf(Math.floor(games.length * 0.2), games.length) } : {}) };
 }
 
-const setsOnly = (medido: Tally): PointsLeague => ({ k: 0, carry: 1, casa: 0, ligas: {}, equipas: {}, desvio: { total: 0, margem: 0, equipa: 0 }, medido: shares(medido) });
-const SETS = new Set(["sets"]), WINNER_AND_SETS = new Set(["sets", "vencedor"]);
+const setsOnly = (medido: Tally, sets: PointsLeague["sets"]): PointsLeague => ({ k: 0, carry: 1, casa: 0, ligas: {}, equipas: {}, desvio: { total: 0, margem: 0, equipa: 0 }, medido: shares(medido), sets });
+/** Um encontro por sets que já acabou, com a hipótese que havia antes. */
+type SetMatch = { home: string; away: string; p: number; toWin: 2 | 3; sets: readonly [number, number]; inner: readonly [number, number] | null; place: string };
+/** Mede as apostas de sets, jogos e pontos: a forma dos sets aprende-se na metade antiga e a prova faz-se na recente. */
+function measureSets(sport: "tenis" | "voleibol", unit: string, matches: SetMatch[]): { medido: Tally; sets: PointsLeague["sets"] } {
+  const learn = (list: SetMatch[]) => {
+    const out: Partial<Record<string, SetShape>> = {};
+    const samples = (own: SetMatch[]): SetSample[] => own.flatMap((m) => (m.inner ? [{ p: m.p, toWin: m.toWin, straight: Math.min(...m.sets) === 0, total: m.inner[0] + m.inner[1] }] : []));
+    for (const place of ["todos", ...new Set(list.map((m) => m.place))]) { const shape = learnSetShape(sport, samples(place === "todos" ? list : list.filter((m) => m.place === place))); if (shape) out[place] = shape; }
+    return out;
+  };
+  const cut = Math.floor(matches.length / 2), older = learn(matches.slice(0, cut)), medido: Tally = {};
+  for (const m of matches.slice(cut)) {
+    const shape = older[m.place] ?? older.todos;
+    if (!shape || !m.inner) continue;
+    const cells = setGrid(sport, m.p, m.toWin, shape), view = gridView(cells);
+    count(medido, buildSportTiers({ home: m.home, away: m.away, unit, pHome: m.p, view, over: Math.abs(m.p - 0.5) < 0.15, sets: { toWin: m.toWin, cells } }), { home: m.home, away: m.away, hs: m.sets[0], as: m.sets[1], parciais: m.inner });
+  }
+  return { medido, sets: learn(matches) };
+}
+
 /** O voleibol joga-se à melhor de cinco sets: as apostas saem da hipótese que o Elo dava antes de cada jogo. */
 export function buildVolley(group: string, rows: SportRow[], elo: EloFile | null): PointsLeague | null {
   const params = elo?.ligas[group]?.parametros, sorted = [...rows].sort((a, b) => a[1] - b[1]);
   if (!params || sorted.length < 400) return null;
-  const seen = runElo(group, sorted.map(([, at, home, away, homeScore, awayScore, season, extra]): EloGame => ({ at, home, away, homeScore, awayScore, season, neutral: extra === 1 })), params).previsoes, tally: Tally = {};
+  const seen = runElo(group, sorted.map(([, at, home, away, homeScore, awayScore, season, extra]): EloGame => ({ at, home, away, homeScore, awayScore, season, neutral: extra === 1 })), params).previsoes;
   if (seen.length !== sorted.length) return null;
-  sorted.forEach((row, i) => {
-    if (i < sorted.length * 0.4 || seen[i].matches < 15 || Math.max(row[4], row[5]) !== 3) return;
-    count(tally, buildSportTiers({ home: row[2], away: row[3], unit: "sets", pHome: inside(seen[i].p), sets: 3 }), { home: row[2], away: row[3], hs: row[4], as: row[5] }, WINNER_AND_SETS);
-  });
-  return setsOnly(tally);
+  const matches = sorted.flatMap((row, i): SetMatch[] => (seen[i].matches < 15 || Math.max(row[4], row[5]) !== 3 ? [] : [{ home: row[2], away: row[3], p: inside(seen[i].p), toWin: 3, sets: [row[4], row[5]], inner: row[9] ?? null, place: "todos" }]));
+  const { medido, sets } = measureSets("voleibol", "pontos", matches);
+  return setsOnly(medido, sets);
 }
 
-/** Os dois circuitos ensinam os mesmos especialistas; as apostas de sets medem-se em cada um. */
+/** Os dois circuitos ensinam os mesmos especialistas; as apostas medem-se em cada um. */
 export function buildTennis(circuits: Array<[league: string, rows: SportRow[]]>, elo: EloFile | null): { tenis: PublishedTennis; ligas: Record<string, PointsLeague> } | null {
   const lines: Array<ChanceRow & { at: number; league: string; row: SportRow }> = [], state = newTennis();
   let last = 0;
@@ -102,13 +124,15 @@ export function buildTennis(circuits: Array<[league: string, rows: SportRow[]]>,
   }
   if (!lines.length) return null;
   lines.sort((a, b) => a.at - b.at);
-  const { conselho, bases } = learnChances(lines, TENNIS_EXPERTS.length), tallies: Record<string, Tally> = {};
-  lines.forEach(({ row, league }, i) => {
-    const sets = row[8];
-    if (i < lines.length * 0.5 || !sets) return;
-    count(tallies[league] ??= {}, buildSportTiers({ home: row[2], away: row[3], unit: "sets", pHome: inside(1 / (1 + Math.exp(-bases[i]))), sets: Math.max(...sets) >= 3 ? 3 : 2 }), { home: row[2], away: row[3], hs: sets[0], as: sets[1] }, SETS);
-  });
-  return { tenis: publishTennis(conselho, state, last - 75 * DAY), ligas: Object.fromEntries(Object.entries(tallies).map(([league, tally]) => [league, setsOnly(tally)])) };
+  const { conselho, bases } = learnChances(lines, TENNIS_EXPERTS.length), ligas: Record<string, PointsLeague> = {};
+  for (const league of new Set(lines.map((l) => l.league))) {
+    const matches = lines.flatMap(({ row, league: own }, i): SetMatch[] => (own !== league || !row[8] ? [] : [{
+      home: row[2], away: row[3], p: inside(1 / (1 + Math.exp(-bases[i]))), toWin: Math.max(...row[8]) >= 3 ? 3 : 2, sets: row[8], inner: row[9] ?? null, place: tennisSurface(String(row[7]), row[1]),
+    }]));
+    const { medido, sets } = measureSets("tenis", "jogos", matches);
+    ligas[league] = setsOnly(medido, sets);
+  }
+  return { tenis: publishTennis(conselho, state, last - 75 * DAY), ligas };
 }
 
 type WorldState = { v: number; dia: string; modelos: PointsModel[]; medido: Tally; conselho: CouncilState; linhas: CouncilRow[] };
@@ -143,7 +167,7 @@ export async function learnWorld({ read, write, now, log, fetcher = fetch }: Too
       }
       if (!known || !seen || seen.games < 8) continue;
       const total = seen.home + seen.away + (x ? push(x, "total") : 0), margin = seen.home - seen.away + (x ? push(x, "margem") : 0);
-      count(state.medido, buildSportTiers({ home: g.casa, away: g.fora, unit: "pontos", pHome: inside(normalCdf(margin / sd.margem)), marginSd: sd.margem, teamSd: sd.equipa, total: { mean: total, sd: sd.total, over: total >= mean } }), { home: g.casa, away: g.fora, hs: game.hs, as: game.as });
+      count(state.medido, buildSportTiers({ home: g.casa, away: g.fora, unit: "pontos", pHome: inside(normalCdf(margin / sd.margem)), over: total >= mean, view: teamView("basketball", { home: total / 2, away: total / 2 }, inside(normalCdf(margin / sd.margem)), sd) }), { home: g.casa, away: g.fora, hs: game.hs, as: game.as });
     }
     state.dia = day; days += 1;
   }

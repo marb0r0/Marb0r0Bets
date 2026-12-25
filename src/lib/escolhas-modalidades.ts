@@ -1,5 +1,5 @@
 /** Escolhas do dia das outras modalidades: gravadas antes dos jogos, iguais para todos, e fechadas com o resultado. */
-import { betOutcome, type SportTierBet } from "./apostas-modalidades.ts";
+import { betOutcome, innerTotals, type SportTierBet } from "./apostas-modalidades.ts";
 import { PER_TIER, TIERS, type TierId } from "./bet-tiers.ts";
 import type { SavedPick } from "./day-picks.ts";
 import type { MultiSportEvent, OtherSport } from "./multi-sport-types.ts";
@@ -55,7 +55,7 @@ export function settleSportPick(pick: SavedSportPick, event: MultiSportEvent | u
   if (!Number.isFinite(hs) || !Number.isFinite(as) || hs + as === 0) return pick;
   // Uma desistência no ténis deixa os sets a meio: as casas costumam anular.
   if (event.sport === "tennis" && (/ret|walk|w\/o|desist/i.test(event.detail) || Math.max(hs, as) < 2)) return pick;
-  const won = betOutcome(pick, { home: event.home, away: event.away, hs, as });
+  const won = betOutcome(pick, { home: event.home, away: event.away, hs, as, parciais: innerTotals(event) });
   return won === null ? pick : { ...pick, won, score: `${hs}–${as}` };
 }
 

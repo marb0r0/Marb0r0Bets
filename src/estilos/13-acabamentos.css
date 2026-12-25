@@ -576,8 +576,8 @@ td.num-col,
 .sport-chips::-webkit-scrollbar { display: none; }
 .sport-chips button { flex: none; min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
 .sport-chips button span { color: var(--text-muted); font-weight: 500; margin-left: 4px; }
-.sport-chips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
-.sport-chips button[aria-pressed="true"] span { color: inherit; }
+.sport-chips button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.sport-chips button[aria-selected="true"] span { color: inherit; }
 .sport-pick-list { list-style: none; margin: 12px 0; padding: 0; border-radius: 14px; background: var(--surface); overflow: hidden; }
 .sport-pick-list li { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
 .sport-pick-list li + li { border-top: 1px solid var(--line); }
@@ -607,3 +607,10 @@ td.num-col,
 .sport-experts dl { margin: 0; display: grid; gap: 6px; }
 .sport-experts dt { font-weight: 600; }
 .sport-experts dd { margin: 0; }
+.sport-chips button.is-empty:not([aria-selected="true"]) { color: var(--text-muted); font-weight: 500; }
+.sport-chips { position: relative; }
+.nav-sports { list-style: none; margin: 0 0 6px; padding: 0 0 0 30px; display: grid; }
+.nav-sports button { width: 100%; min-height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-size: 0.92rem; text-align: left; cursor: pointer; }
+.nav-sports button[aria-pressed="true"] { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+@media (hover: hover) { .nav-sports button:hover { background: color-mix(in srgb, currentColor 10%, transparent); } }
+@media (max-width: 900px) { .nav-sports button { min-height: 44px; } }

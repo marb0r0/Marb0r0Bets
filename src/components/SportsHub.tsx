@@ -22,6 +22,7 @@ import { setPoints } from "../lib/pontos";
 import { WORLD_LEAGUES } from "../lib/basquete-mundo";
 import { LiveCredit } from "./LiveCredit";
 import { setElo } from "../lib/elo";
+import { emptySport, SPORT_ORDER } from "../lib/ligas-modalidades";
 import { pushStateToServer } from "../lib/server-sync";
 import { isAdmin } from "../lib/role";
 import SportAccuracy from "./sports/SportAccuracy";
@@ -58,6 +59,8 @@ const GAMES_SHOWN = 12;
 export default function SportsHub({
   dateOffset,
   initialSearch = "",
+  sport,
+  onSport,
   slip = [],
   togglePick,
   onStateMutated,
@@ -65,6 +68,9 @@ export default function SportsHub({
   dateOffset: number;
   /** Equipa a mostrar ao chegar da barra de destaques. */
   initialSearch?: string;
+  /** Separador aberto, escolhido aqui ou no menu. */
+  sport: "all" | OtherSport;
+  onSport: (sport: "all" | OtherSport) => void;
   slip?: SlipPick[];
   togglePick?: (pick: SlipPick) => void;
   onStateMutated?: () => void;
@@ -428,7 +434,6 @@ export default function SportsHub({
   }, [dateOffset, hasLive]);
 
   const [phase, setPhase] = useState<"all" | Phase>("all");
-  const [sport, setSport] = useState<"all" | OtherSport>("all");
   const [search, setSearch] = useState(initialSearch);
   const [showAll, setShowAll] = useState<Partial<Record<Phase, boolean>>>({});
   const [openId, setOpenId] = useState<string | null>(null);
@@ -438,10 +443,15 @@ export default function SportsHub({
   const sports = useMemo(() => {
     const count = new Map<OtherSport, number>();
     for (const event of enrichedEvents) count.set(event.sport, (count.get(event.sport) ?? 0) + 1);
-    return [...count].sort((a, b) => b[1] - a[1]);
+    return SPORT_ORDER.map((id): [OtherSport, number] => [id, count.get(id) ?? 0]);
   }, [enrichedEvents]);
-  // A modalidade escolhida pode não ter jogos no dia seguinte.
-  const activeSport = sport !== "all" && sports.some(([id]) => id === sport) ? sport : "all";
+  const activeSport = sport;
+  const tabsRef = useRef<HTMLDivElement>(null);
+  // Num telemóvel nem todos os separadores cabem: o escolhido fica sempre à vista.
+  useEffect(() => {
+    const row = tabsRef.current, own = row?.querySelector<HTMLElement>("[aria-selected=true]");
+    if (row && own) row.scrollTo({ left: own.offsetLeft - (row.clientWidth - own.offsetWidth) / 2 });
+  }, [sport, loading]);
   const [league, setLeague] = useState("all");
   // Os campeonatos portugueses e europeus à frente; os outros por número de jogos.
   const leagues = useMemo(() => {
@@ -465,7 +475,7 @@ export default function SportsHub({
     if (!event) return;
     setPhase("all");
     setSearch("");
-    if (activeSport !== "all" && event.sport !== activeSport) setSport("all");
+    if (activeSport !== "all" && event.sport !== activeSport) onSport("all");
     setLeague("all");
     setShowAll((prev) => ({ ...prev, [event.phase]: true }));
     setOpenId(id);
@@ -486,15 +496,13 @@ export default function SportsHub({
 
   return (
     <div className="games today sports">
-      {sports.length > 1 && (
-        <div className="sport-chips" role="group" aria-label="Modalidade">
+      <div className="sport-chips" role="tablist" aria-label="Desporto" ref={tabsRef}>
           {([["all", enrichedEvents.length], ...sports] as Array<["all" | OtherSport, number]>).map(([id, count]) => (
-            <button key={id} type="button" aria-pressed={activeSport === id} onClick={() => { setSport(id); setLeague("all"); }}>
-              {id === "all" ? "Todas" : SPORT_NAME[id]} <span>{count}</span>
+            <button key={id} type="button" role="tab" aria-selected={activeSport === id} className={count ? undefined : "is-empty"} onClick={() => { onSport(id); setLeague("all"); }}>
+              {id === "all" ? "Todas" : SPORT_NAME[id]}{count > 0 && <span> {count}</span>}
             </button>
           ))}
         </div>
-      )}
       {activeSport === "all" && (
         <SportPicks events={enrichedEvents} day={day} onOpen={openPick} slip={slip} togglePick={togglePick} />
       )}
@@ -565,6 +573,8 @@ export default function SportsHub({
             ? "Não foi possível carregar os jogos. A app volta a tentar sozinha dentro de um minuto."
             : enrichedEvents.length === 0
               ? "Não há jogos de outras modalidades neste dia."
+              : activeSport !== "all" && !enrichedEvents.some((event) => event.sport === activeSport)
+              ? emptySport(activeSport, day)
               : "Nenhum jogo corresponde ao que escolheste."}
         </div>
       )}
