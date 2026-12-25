@@ -6,10 +6,11 @@ import { loadMultiSportEventSummary, type MultiSportEvent, type MultiSportEventS
 import type { SportTierBet } from "../../lib/apostas-modalidades";
 import { TIERS } from "../../lib/bet-tiers";
 import { fetchSportForm, restLabel, type FormGame, type SportForm } from "../../lib/forma-modalidades";
-import { expectedScore, leaderLines, SPORT_UNIT, sportForecast, sportReasons, sportTiers, startLabel, winnerPick, type SportBet } from "../../lib/sport-card";
+import { expectedScore, leaderLines, liveSportTiers, SPORT_UNIT, sportForecast, sportReasons, sportTiers, startLabel, winnerPick, type SportBet } from "../../lib/sport-card";
 import { pt } from "../../pt/texto";
 import type { SlipPick } from "../../types";
 import AICopilotCard from "../AICopilotCard";
+import SportFollow from "./SportFollow";
 import { LiveCredit } from "../LiveCredit";
 import { TeamCrest } from "../MatchInsights";
 
@@ -120,7 +121,7 @@ export default function SportCard({
   const { phase, analysis } = event;
   const official = Boolean(event.sport !== "mma" && event.espnSport && event.espnSlug && /^\d+$/.test(event.id));
   const forecast = sportForecast(event);
-  const tiers = sportTiers(event), points = expanded ? expectedScore(event) : null;
+  const tiers = phase === "in" ? (expanded ? liveSportTiers(event) : null) : sportTiers(event), points = expanded ? expectedScore(event) : null;
   const reasons = expanded && phase === "pre" ? sportReasons(event) : [];
   const [form, setForm] = useState<SportForm | null>(null);
   const study = phase === "pre" ? analysis?.preMatchStudy : null;
@@ -252,6 +253,8 @@ export default function SportCard({
               <ul>{reasons.map((text) => <li key={text}>{text}</li>)}</ul>
             </section>
           )}
+          {phase !== "pre" && <SportFollow event={event} />}
+          {phase === "in" && tiers && <h4 className="bet-now">Apostas com o marcador de agora</h4>}
           {tiers && TIERS.some(({ id }) => tiers[id].length > 0) && (
             <section className="bet-tiers" aria-label={`Apostas para ${event.home} vs ${event.away}`}>
               <div className="bet-tiers-grid">

@@ -15,6 +15,8 @@ import { COLLECTED_LEAGUE_IDS, PRIORITY_LEAGUE_IDS } from "../src/lib/priority-l
 import { checkSeals, type SealBlock, type SealHead } from "../src/lib/selo.ts";
 import type { PointsFile } from "../src/lib/pontos.ts";
 import { groupOfLeague, leaguesOf } from "../src/lib/ligas-modalidades.ts";
+import type { DayBets } from "../src/lib/apostas-dia.ts";
+import type { CountFile } from "../src/lib/contagem.ts";
 import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
@@ -74,6 +76,8 @@ export async function loadSportPicks(fetcher?: typeof fetch): Promise<PublicSpor
   if (!Array.isArray(file?.escolhas)) return null;
   return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, escolhas: file.escolhas.filter((p) => p.won !== undefined) } : file;
 }
+export const loadDayBets = (fetcher?: typeof fetch) => readData<DayBets>("apostas-dia.json", fetcher);
+export const loadCounts = (fetcher?: typeof fetch) => readData<CountFile>("contagem.json", fetcher);
 export const loadCouncil = (fetcher?: typeof fetch) => readData<CouncilFile>("conselho.json", fetcher);
 export const loadMarket = (fetcher?: typeof fetch) => readData<MarketFile>("mercado.json", fetcher);
 /** Carrega o Elo de clubes, as odds dos jogos anteriores e o conselho para os jogos lidos a seguir. Sem eles a previsão fica com o modelo base. */

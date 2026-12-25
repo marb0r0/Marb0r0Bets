@@ -614,3 +614,39 @@ td.num-col,
 .nav-sports button[aria-pressed="true"] { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
 @media (hover: hover) { .nav-sports button:hover { background: color-mix(in srgb, currentColor 10%, transparent); } }
 @media (max-width: 900px) { .nav-sports button { min-height: 44px; } }
+.bet-state { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 0.88rem; color: var(--text-muted); white-space: nowrap; }
+.bet-state b { color: var(--text); font-size: 1rem; }
+.bet-state.is-won { color: var(--positive); font-weight: 700; }
+.bet-state.is-lost { color: var(--danger); font-weight: 700; }
+.bet-follow { width: 100%; margin: 6px 0 18px; }
+.bet-follow h4 { margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.bet-follow h4 span { font-weight: 500; font-size: 0.88rem; color: var(--text-muted); }
+.bet-follow-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 18px 24px; }
+.bet-follow h5 { margin: 0; padding-top: 10px; font-size: 1rem; }
+.bet-follow ul { list-style: none; margin: 0; padding: 0; }
+.bet-follow li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; }
+.bet-follow li + li { border-top: 1px solid var(--line); }
+.bet-follow li > span:first-child { display: grid; gap: 2px; min-width: 0; }
+.bet-follow li strong { font-size: 0.95rem; }
+.bet-follow small { color: var(--text-muted); }
+.bet-now { width: 100%; margin: 4px 0 10px; }
+.tip-counter { padding: 18px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
+.tip-counter-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.tip-counter-head h2 { margin: 0; font-size: 1.15rem; }
+.tip-counter-spans { display: grid; grid-template-columns: repeat(4, 1fr); margin: 14px 0 6px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.tip-counter-spans button { min-height: 44px; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.tip-counter-spans button + button { border-left: 1px solid var(--line); }
+.tip-counter-spans button[aria-pressed="true"] { background: var(--accent); color: var(--surface); }
+.tip-counter-when { display: flex; align-items: center; justify-content: space-between; }
+.tip-counter-when button { width: 44px; height: 44px; display: grid; place-items: center; border: 0; background: none; color: var(--text); cursor: pointer; }
+.tip-counter-when button:disabled { opacity: 0.3; cursor: default; }
+.tip-counter dl { display: grid; grid-template-columns: repeat(3, 1fr); margin: 4px 0 8px; text-align: center; }
+.tip-counter dl > div + div { border-left: 1px solid var(--line); }
+.tip-counter dt { color: var(--text-muted); font-size: 0.9rem; }
+.tip-counter dd { margin: 0; font-size: 2rem; font-weight: 750; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.tip-counter .is-won dd { color: var(--positive); }
+.tip-counter .is-lost dd { color: var(--danger); }
+.tip-counter p { margin: 0; text-align: center; color: var(--text-muted); }
+.tip-counter p b { color: var(--text); }
+.day-tiers .sport-pick-list small { font-size: 0.78rem; }
+.day-tiers .sport-pick-list li { padding-inline: 0; }

@@ -5,6 +5,8 @@ import { worldEvent, worldSeason, type WorldGame } from "../src/lib/basquete-mun
 import { councilLearn, councilSeason, councilValues, learnCouncil, newCouncil, publishCouncil, type CouncilRow, type CouncilState } from "../src/lib/conselho-modalidades.ts";
 import { learnChances, logit, newTennis, publishTennis, tennisLearn, tennisValues, TENNIS_EXPERTS, type ChanceRow, type PublishedTennis } from "../src/lib/conselho-tenis.ts";
 import { ELO_START, runElo, setElo, tennisSurface, type EloFile, type EloGame } from "../src/lib/elo.ts";
+import { updateDayBets, type DayBets } from "../src/lib/apostas-dia.ts";
+import { sportTiers } from "../src/lib/sport-card.ts";
 import { updateSportPicks, type PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import { leaguesOf, TEAM_GROUPS } from "../src/lib/ligas-modalidades.ts";
 import { loadMultiSportEventsForDateStr } from "../src/lib/multi-sport.ts";
@@ -232,6 +234,8 @@ export async function collectSportPicks({ read, write, now, log, fetcher = fetch
   const pending = new Set((before?.escolhas ?? []).filter((p) => p.won === undefined && Date.parse(p.kickoff) < now.getTime()).map((p) => p.day));
   const todayEvents = await board(today), events = [...todayEvents];
   for (const day of [...pending].filter((d) => d !== today).slice(-3)) events.push(...await board(day));
+  // Depois da meia-noite ainda há jogos americanos do dia anterior por começar.
+  write("apostas-dia.json", updateDayBets(read<DayBets | null>("apostas-dia.json", null), todayEvents, sportTiers, now.getTime()));
   const escolhas = updateSportPicks(before?.escolhas ?? [], events, today, { now: now.getTime(), keepDays: KEEP, board: hour >= CHOOSE_HOUR ? todayEvents : null });
   if (escolhas.length || before) write("escolhas-modalidades.json", { em: now.toISOString(), desde: before?.desde ?? now.toISOString(), escolhas } satisfies PublicSportPicks);
   const own = escolhas.filter((p) => p.day === today), done = escolhas.filter((p) => p.won !== undefined);

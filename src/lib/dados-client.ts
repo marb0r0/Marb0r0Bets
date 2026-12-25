@@ -5,6 +5,8 @@ import type { MarketFile } from "./market-strength";
 import type { PublicPicks } from "./day-picks";
 import type { EloFile } from "./elo";
 import type { EvidenceSummary } from "./evidence";
+import type { DayBets } from "./apostas-dia";
+import type { CountFile } from "./contagem";
 import type { PublicSportPicks } from "./escolhas-modalidades";
 import type { PointsFile } from "./pontos";
 import type { Learning } from "./learning";
@@ -105,14 +107,20 @@ export function fetchPoints(): Promise<PointsFile | null> {
   });
   return points;
 }
-let sportPicks: Promise<PublicSportPicks | null> | null = null;
-export function fetchSportPicks(): Promise<PublicSportPicks | null> {
-  sportPicks ??= get<{ escolhas: PublicSportPicks | null }>("escolhas-modalidades").then((r) => {
-    if (!Array.isArray(r?.escolhas?.escolhas)) sportPicks = null;
-    return sportPicks ? r!.escolhas : null;
-  });
-  return sportPicks;
+/** Guarda a resposta uns minutos: a app fica aberta horas e estes registos mudam ao longo do dia. */
+function kept<T>(load: () => Promise<T | null>, ms = 4 * 60_000): () => Promise<T | null> {
+  let task: Promise<T | null> | null = null, until = 0;
+  return () => {
+    if (!task || Date.now() > until) {
+      const own = load().then((value) => { if (value === null && task === own) task = null; return value; });
+      task = own; until = Date.now() + ms;
+    }
+    return task;
+  };
 }
+export const fetchSportPicks = kept<PublicSportPicks>(() => get<{ escolhas: PublicSportPicks | null }>("escolhas-modalidades").then((r) => (Array.isArray(r?.escolhas?.escolhas) ? r.escolhas : null)));
+export const fetchDayBets = kept<DayBets>(() => get<{ apostas: DayBets | null }>("apostas-dia").then((r) => r?.apostas ?? null));
+export const fetchCounts = kept<CountFile>(() => get<{ contagem: CountFile | null }>("contagem").then((r) => r?.contagem ?? null));
 
 const profiles = new Map<string, Promise<Record<string, TeamProfile>>>();
 export function fetchTeamProfiles(homeId: string, awayId: string): Promise<Record<string, TeamProfile>> {

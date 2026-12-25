@@ -43,6 +43,8 @@ import { learnCouncil } from "./aprender.ts";
 import { collectPrices, notePrices, type PriceState } from "./mercado.ts";
 import { MARKET_VERSION, setMarketRatings, type MarketFile, type PriceRow } from "../src/lib/market-strength.ts";
 import { sealAll } from "./selar.ts";
+import { updateCounts, type CountFile } from "../src/lib/contagem.ts";
+import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import { collectSports } from "./recolher-modalidades.ts";
 import { addOpenGames } from "../server/open-games.ts";
 import { fetchMatchPlays } from "../server/espn-proxy.ts";
@@ -352,6 +354,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     try { await collectSportPicks({ read, write, now, log }); }
     catch (error) { log(`escolhas das modalidades: ${error instanceof Error ? error.message : error}`); }
   }
+  write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), read<PublicPicks | null>("escolhas.json", null)?.escolhas ?? [], read<PublicSportPicks | null>("escolhas-modalidades.json", null)?.escolhas ?? [], nowMs, PUBLIC_DAYS));
   await sealAll({ dir, read, write, nowMs: nowMs + (Date.now() - startedAt), log, stamps: options.sports !== false });
   state.ultima = nowIso;
   write("estado.json", state);

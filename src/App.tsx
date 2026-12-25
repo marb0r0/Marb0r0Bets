@@ -106,6 +106,8 @@ const MatchXRayModal = lazy(() => import("./components/MatchXRayModal"));
 const BetPerformance = lazy(() => import("./components/BetPerformance"));
 const IntelligenceHub = lazy(() => import("./components/IntelligenceHub"));
 const SimulatorPanel = lazy(() => import("./components/SimulatorPanel"));
+const TipCounter = lazy(() => import("./components/TipCounter"));
+const SportPicksPage = lazy(() => import("./components/sports/SportPicksPage"));
 const SportsHub = lazy(() => import("./components/SportsHub"));
 const SlotsBetclic = lazy(() => import("./components/SlotsBetclic"));
 const Challenge1to1M = lazy(() => import("./components/Challenge1to1M"));
@@ -165,6 +167,7 @@ export default function App() {
   const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [picksSport, setPicksSport] = useState<"futebol" | "outras">("futebol");
   const [sportTab, setSportTab] = useState<SportTab>("all");
   const [sportsSearch, setSportsSearch] = useState("");
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
@@ -2041,7 +2044,21 @@ export default function App() {
                   Simulador
                 </button>
               </div>
-              {scannerTab === "scanner" ? (
+              {scannerTab !== "simulator" && <Suspense fallback={null}><TipCounter /></Suspense>}
+              {scannerTab === "scanner" && (
+                <div className="sport-chips" role="tablist" aria-label="Prognósticos de">
+                  {(["futebol", "outras"] as const).map((id) => (
+                    <button key={id} type="button" role="tab" aria-selected={picksSport === id} onClick={() => setPicksSport(id)}>{id === "futebol" ? "Futebol" : "Outras modalidades"}</button>
+                  ))}
+                </div>
+              )}
+              {scannerTab === "scanner" && picksSport === "outras" ? (
+                <AppErrorBoundary resetKey={`${page}:outras:${dateOffset}`} sectionLabel="Prognósticos das outras modalidades">
+                  <Suspense fallback={<PanelSkeleton label="A carregar prognósticos…" />}>
+                    <SportPicksPage dateOffset={dateOffset} slip={slip} togglePick={togglePick} onOpen={(home) => { setSportTab("all"); setSportsSearch(home); setPage("Outras modalidades"); }} />
+                  </Suspense>
+                </AppErrorBoundary>
+              ) : scannerTab === "scanner" ? (
                 <AppErrorBoundary resetKey={`${page}:scanner`} sectionLabel="Scanner de valor">
                   <Suspense fallback={<PanelSkeleton label="A carregar prognósticos…" />}>
                     <DayPicksPage
