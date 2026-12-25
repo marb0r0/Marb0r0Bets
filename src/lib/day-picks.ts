@@ -79,6 +79,10 @@ export function pickReasons({ match, bet }: Pick<DayPick, "match" | "bet">): str
     const { gap } = match.clubElo;
     reasons.push(Math.abs(gap) < 0.35 ? "Contando todas as provas, as duas equipas estão ao mesmo nível." : `Contando todas as provas, ${gap > 0 ? match.home : match.away} é a equipa mais forte, já com o fator casa.`);
   }
+  if (match.mercado && !match.odds) {
+    const { gap } = match.mercado;
+    reasons.push(Math.abs(gap) < 0.25 ? "Pelas odds dos jogos anteriores, as duas equipas valem quase o mesmo." : `Pelas odds dos jogos anteriores, ${gap > 0 ? match.home : match.away} é a equipa mais forte, já com o fator casa.`);
+  }
   if (match.council) {
     const force = opinionsOf(match.council).filter((x) => x.tipo === "forca"), home = force.filter((x) => x.golos > 0.15).length, away = force.filter((x) => x.golos < -0.15).length;
     if (force.length && home !== away) reasons.push(`${Math.max(home, away)} dos ${force.length} especialistas veem vantagem de ${home > away ? match.home : match.away}.`);
@@ -89,7 +93,7 @@ export function pickReasons({ match, bet }: Pick<DayPick, "match" | "bet">): str
       ? `A casa paga ${comma(bet.bookOdds)}, acima da odd justa (${comma(bet.fairOdds)}).`
       : `A casa paga ${comma(bet.bookOdds)}, menos do que a odd justa (${comma(bet.fairOdds)}): a este preço não compensa.`);
   }
-  if (!match.odds) reasons.push("Ainda não há odds publicadas: a percentagem é só do nosso modelo.");
+  if (!match.odds) reasons.push("Ainda não há odds publicadas para este jogo: a percentagem é do nosso modelo.");
   return reasons;
 }
 

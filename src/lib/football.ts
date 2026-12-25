@@ -3,7 +3,8 @@ import { MORE_COMPETITIONS } from "./more-leagues.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import { MARKET_FORECAST_MODEL_WEIGHT } from "./model-evidence.ts";
 import { blendClubElo, clubEloFor, clubEloXg, isClubCup, MIN_ELO_GAMES, type ClubElo } from "./club-elo.ts";
-import { applyCouncil, councilFor, type CouncilView } from "./conselho.ts";
+import { applyCouncil, councilFor, groupOf, type CouncilView } from "./conselho.ts";
+import { blendMarket, marketFor, type MarketView } from "./market-strength.ts";
 import { estimateShotStrength, stretchTotal, SHOT_STRENGTH_RHO } from "./shot-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
@@ -53,6 +54,8 @@ export type MatchView = {
   clubElo?: ClubElo | null;
   /** Opiniões do conselho de especialistas, calculadas no servidor. */
   council?: CouncilView | null;
+  /** Força das equipas segundo as odds dos jogos anteriores, calculada no servidor. */
+  mercado?: MarketView | null;
   /** Golos esperados calculados no servidor com a época toda: valem mais do que o histórico deste dispositivo. */
   season?: { xg: [number, number]; base: [number, number, number] };
   homeTeam?: TeamIdentity | null;
@@ -1037,8 +1040,16 @@ export function anchorMatchToMarket(match: MatchView): MatchView {
   };
 }
 
-/** Junta o conselho de especialistas quando o teste do seu grupo de campeonatos o aprovou. */
-const heard = (match: MatchView, solid: boolean, xg: [number, number]): [number, number] => (solid && match.council?.ativa ? applyCouncil(xg[0], xg[1], match.council) : xg);
+/**
+ * Junta as odds dos jogos anteriores e depois o conselho de especialistas, cada um só onde o teste o aprovou.
+ * Com odds do próprio jogo as anteriores ficam de fora: são o preço que manda, e o modelo serve para o comparar.
+ */
+const heard = (match: MatchView, solid: boolean, xg: [number, number]): [number, number] => {
+  if (!solid) return xg;
+  const priced = match.phase === "in" ? match.preMatch?.odds : match.odds;
+  const base = match.mercado && !priced ? blendMarket(xg[0], xg[1], match.mercado) : xg;
+  return match.council?.ativa ? applyCouncil(base[0], base[1], match.council) : base;
+};
 
 export function applyHistoricalStrengthToMatch(match: MatchView, records: HistoricalMatchResult[]): MatchView {
   if (match.season && match.phase === "pre") {
@@ -1198,7 +1209,7 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
     formHome:home.form??"",formAway:away.form??"",...model,odds:phase==="in"?liveOdds(comp?.odds?.[0]):readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null,
     marketTotal:phase==="in"?liveTotal(comp?.odds?.[0]?.total):readTotal(comp?.odds?.[0]?.total,comp?.odds?.[0]?.overUnder),
     modelSource:"recent-form",historicalMatches:0,
-    clubElo,council:phase==="post"?null:councilFor(competition.id,...names,event.date??"",clubElo?.gap??null),
+    clubElo,council:phase==="post"?null:councilFor(competition.id,...names,event.date??"",clubElo?.gap??null),mercado:phase==="post"?null:marketFor(competition.id,groupOf(competition.id),...names),
     homeTeam:teamIdentity(home.team),awayTeam:teamIdentity(away.team)};
   mapped.preMatch=preMatchPrices(mapped.id,phase,comp?.odds?.[0]);
   return applyHistoricalStrengthToMatch(mapped, history);

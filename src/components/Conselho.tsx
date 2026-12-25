@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { decisions, EXPERTS, GROUPS, opinionsOf, type CouncilFile } from "../lib/conselho";
-import { fetchCouncil } from "../lib/dados-client";
+import { fetchCouncil, fetchMarket, type MarketSummary } from "../lib/dados-client";
 import type { MatchView } from "../lib/football";
 
 const one = (value: number) => Math.abs(value).toFixed(1).replace(".", ",");
@@ -14,8 +14,31 @@ const useCouncil = () => {
   return file;
 };
 
-/** O que cada especialista diz deste jogo. */
+/** O que as odds dos jogos anteriores dizem das duas equipas. */
+function PastOdds({ match }: { match: MatchView }) {
+  const view = match.mercado;
+  if (!view) return null;
+  const even = Math.abs(view.gap) < 0.05, seen = Math.min(...view.jogos);
+  return (
+    <section className="council" aria-labelledby={`past-odds-${match.id}`}>
+      <h3 id={`past-odds-${match.id}`}>O que dizem as odds dos jogos anteriores</h3>
+      <p>
+        {even ? "As casas têm avaliado as duas equipas por igual, já com o fator casa." : <>As casas têm avaliado <b>{view.gap > 0 ? match.home : match.away}</b> em mais {one(view.gap)} golos, já com o fator casa.</>}
+        {` Esperam ${one(view.total)} golos num jogo entre as duas.`}
+      </p>
+      <p className="fine-print">
+        {seen === 1 ? "Uma das equipas só tem um jogo com odds conhecidas." : `Cada equipa tem pelo menos ${seen} jogos com odds conhecidas.`}{" "}
+        {match.odds ? "Este jogo já tem odds próprias, e são essas que contam na previsão." : "Este jogo ainda não tem odds, por isso esta avaliação é a parte que mais pesa na previsão."}
+      </p>
+    </section>
+  );
+}
+
+/** O que as odds passadas e cada especialista dizem deste jogo. */
 export function MatchCouncil({ match }: { match: MatchView }) {
+  return <><PastOdds match={match} /><Experts match={match} /></>;
+}
+function Experts({ match }: { match: MatchView }) {
   if (!match.council) return null;
   const list = opinionsOf(match.council), force = list.filter((x) => x.tipo === "forca"), goals = list.filter((x) => x.tipo === "golos");
   const home = force.filter((x) => x.golos > 0.15).length, away = force.filter((x) => x.golos < -0.15).length, scale = Math.max(1, ...force.map((x) => Math.abs(x.golos)));
@@ -50,6 +73,37 @@ export function MatchCouncil({ match }: { match: MatchView }) {
 const five = (value: number) => value.toFixed(4).replace(".", ",");
 const dateOf = (iso: string) => new Date(iso).toLocaleDateString("pt-PT", { day: "numeric", month: "long", timeZone: "UTC" });
 
+const MARKET_GROUPS = GROUPS.filter((g) => g.id !== "tacas") as Array<{ id: "campeonatos" | "novos"; nome: string }>;
+/** Para o administrador: quanto as odds dos jogos anteriores melhoram a previsão dos que ainda não as têm. */
+function MarketReport() {
+  const [file, setFile] = useState<MarketSummary | null>(null);
+  useEffect(() => {
+    let active = true;
+    void fetchMarket().then((value) => { if (active) setFile(value); });
+    return () => { active = false; };
+  }, []);
+  if (!file) return null;
+  return (
+    <>
+      <h4>Odds dos jogos anteriores</h4>
+      <p className="muted-inline">
+        Um jogo sem odds é avaliado também pelo que as casas pagaram nos últimos jogos das duas equipas. Já foram lidos {file.odds.toLocaleString("pt-PT")} jogos com odds. Num campeonato em que deixe de ajudar, sai sozinho.
+      </p>
+      <div className="table-scroll">
+        <table>
+          <thead><tr><th>Provas</th><th>Situação</th><th>Jogos de teste</th><th>Erro sem elas</th><th>Erro com elas</th></tr></thead>
+          <tbody>
+            {MARKET_GROUPS.map(({ id, nome }) => {
+              const t = file.grupos[id];
+              return <tr key={id}><td>{nome}</td><td><span className={`verdict is-${t.ativa ? "ajuda" : "ensaio"}`}>{t.ativa ? "em uso" : "fora de uso"}</span></td><td>{t.jogos || "Faltam jogos"}</td><td>{t.jogos ? five(t.antes) : ""}</td><td>{t.jogos ? five(t.depois) : ""}</td></tr>;
+            })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 /** Para o administrador: o que o conselho aprendeu, quem está a ouvir e o que mudou sozinho. */
 export function CouncilReport() {
   const file = useCouncil();
@@ -57,6 +111,7 @@ export function CouncilReport() {
   const changes = decisions(file.diario);
   return (
     <div className="shot-table">
+      <MarketReport />
       <h4>Conselho de especialistas</h4>
       <p className="muted-inline">
         {EXPERTS.length} especialistas reaprendem em cada recolha com todos os jogos acabados. O que aprendem só entra nas previsões onde o teste com jogos posteriores provar que melhora, e sai sozinho se deixar de o provar. Última aprendizagem a {new Date(file.em).toLocaleString("pt-PT", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Lisbon" })}.
@@ -81,7 +136,7 @@ export function CouncilReport() {
           </tbody>
         </table>
       </div>
-      <p className="fine-print">O resto do peso é do modelo base, que já inclui força, remates, cantos e as provas todas. Um valor negativo quer dizer que o modelo já conta demais com esse sinal e o conselho desconta-o.</p>
+      <p className="fine-print">O resto do peso é do modelo base, que já inclui força, remates, cantos, as provas todas e as odds dos jogos anteriores. Um valor negativo quer dizer que o modelo já conta demais com esse sinal e o conselho desconta-o.</p>
       {changes.length > 0 && (
         <>
           <h4>O que mudou sozinho</h4>

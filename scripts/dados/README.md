@@ -6,6 +6,7 @@ Ramo criado pela recolha automática (`scripts/recolher.ts`). Só tem dados púb
 - `escolhas.json`: as apostas mostradas em Prognósticos, gravadas antes de cada jogo, e se acertaram.
 - `epoca.json`: hipóteses de cada equipa ser campeã, ficar no topo ou nos últimos lugares.
 - `corrida.json`: hipóteses de título em cada segunda-feira da época.
+- `mercado/` e `mercado.json`: diferença e total de golos que as odds de cada jogo implicam, notas das equipas e o teste que as mantém em uso.
 - `conselho.json` e `conselho-equipas.json`: pesos, teste e decisões do conselho de especialistas, e as notas de cada equipa.
 - `clubes.json`: Elo dos clubes, com todas as provas.
 - `selos/` e `selo.json`: um bloco por recolha com o código SHA-256 de cada registo e o selo do bloco anterior. Se um número antigo mudar, deixa de bater certo (`src/lib/selo.ts`).
