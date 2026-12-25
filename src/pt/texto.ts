@@ -4,6 +4,8 @@
  * Os mercados e as famílias de agentes têm códigos internos ("Over 2,5", "Ritmo live") gravados no histórico
  * e usados para liquidar e aprender. Mudá-los partia essas ligações, por isso são traduzidos só ao mostrar.
  */
+import { ptNames } from "./nomes.ts";
+
 type Rule = readonly [RegExp, string | ((match: string, ...groups: string[]) => string)];
 
 const FEMININE: Record<string, string> = {
@@ -59,6 +61,54 @@ const RULES: Rule[] = [
   [/\bincl\. empate\b/g, "inclui empate"],
 
   [/\brem\. enquadrados\b/gi, "remates à baliza"],
+
+  // Slots: os nomes dos jogos ficam no original, a explicação não
+  [/\bBonus Pick\b/g, "escolha de bónus"],
+  [/\bJackpot Pick\b/g, "escolha de jackpot"],
+  [/\bJackpot Bonus Game\b/g, "jogo de bónus com jackpot"],
+  [/\bBonus Buy\b/gi, "compra de bónus"],
+  [/\bFree Spins?\b/g, "rodadas grátis"],
+  [/\bMoney Respin\b/g, "rodada extra de moedas"],
+  [/\bRespins\b/gi, "rodadas extra"],
+  [/\bRespin\b(?! of)/gi, "rodada extra"],
+  [/ \(Max Win\)/g, ""],
+  [/\bMax Win\b/g, "ganho máximo"],
+  [/(?<![\wÀ-ÿ])(o|os|do|dos|no|nos|ao|aos|pelos|um|uns|os meus|os teus|meus|teus|todos os|muitos|poucos|primeiros|últimos) (spins?)\b(?: (registados|reais|acumulados|jogados|seguidos|grátis|restantes))?/g, (_m, a, w, adj) =>
+    `${a.replace("os meus", "as minhas").replace("os teus", "as tuas").replace("meus", "minhas").replace("teus", "tuas").replace(/^todos os$/, "todas as").replace(/^ao(s?)$/, "à$1").replace(/^uns$/, "umas").replace(/^um$/, "uma").replace(/o(s?)$/, "a$1")} ${w === "spins" ? "rodadas" : "rodada"}${adj ? ` ${adj.replace(/ados$/, "adas").replace(/idos$/, "idas")}` : ""}`],
+  [/\bMeus spins registados\b/g, "As minhas rodadas registadas"],
+  [/\bteus spins reais\b/g, "tuas rodadas reais"],
+  [/(?<![\w])spins\b/g, "rodadas"],
+  [/(?<![\w])spin\b/g, "rodada"],
+  [/(\d) sp\b/g, "$1 rodadas"],
+  [/\bAmostra agregada de trackers\b/g, "Amostra recolhida por jogadores"],
+  [/\bTrackers\b/gi, "registos de jogadores"],
+
+  // Termos que sobravam em inglês
+  [/\bconfirmed-lineups?\b/g, "onze confirmado"],
+  [/\bplayer-availability\b/g, "jogadores disponíveis"],
+  [/\btimestamped-forecasts\b/g, "previsões com hora"],
+  [/\bfinal-results\b/g, "resultados finais"],
+  [/\bsample-size\b/g, "tamanho da amostra"],
+  [/\bclosing line(?! value)\b/gi, "odd de fecho"],
+  [/\bclean sheets?\b/gi, "baliza inviolada"],
+  [/ \(Win to Nil\)/g, ""],
+  [/\bTeam (?=>)/g, "Equipa "],
+  [/^Push$/, "Devolvida"],
+  [/^Standard$/, "Normal"],
+  [/\bReliability\b/g, "Fiabilidade"],
+  [/\(Resolution ↑\)/g, "(resolução ↑)"],
+  [/\bAll-in progressivo\b/g, "Tudo em cada etapa"],
+  [/\bchecklist\b/gi, "lista"],
+  [/\binjury report\b/gi, "boletim de lesões"],
+  [/\bscoreboard\b/gi, "marcador"],
+  [/\bbrowser\b/gi, "navegador"],
+  [/\bBack-to-Back\b/g, "jogos em dias seguidos"],
+  [/\bmap pool\b/gi, "conjunto de mapas"],
+  [/\bwinrate\b/gi, "taxa de vitórias"],
+  [/\bscorecards\b/gi, "fichas de desempenho"],
+  [/\bscorecard\b/gi, "ficha de desempenho"],
+  [/\bgame state\b/gi, "estado do jogo"],
+  [/\b(?:Multi-)?Esports\b/g, "Desportos eletrónicos"],
 
   // Fontes de dados de cada agente
   [/\bfixtures\b/g, "jogos"],
@@ -122,9 +172,6 @@ const RULES: Rule[] = [
   [/\bjogos pré-live\b/gi, "jogos por começar"],
   [/\bpré-live\b/gi, "pré-jogo"],
   [/(?<![/\w-])live(?![\w-])/gi, "ao vivo"],
-  [/\bFamalicao\b/g, "Famalicão"],
-  [/\bMaritimo\b/g, "Marítimo"],
-  [/\bGuimaraes\b/g, "Guimarães"],
   [/\bao vivo ao vivo\b/gi, "ao vivo"],
   [/\bkick-?off\b/gi, "início do jogo"],
   [/\btimeline\b/gi, "cronologia"],
@@ -257,6 +304,7 @@ export function pt(text: string): string {
       });
     }
   }
+  if (/[A-Z]/.test(result)) result = ptNames(result);
   result = decimalComma(result);
   if (cache.size >= MAX_CACHE) cache.clear();
   cache.set(text, result);
