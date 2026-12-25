@@ -18,6 +18,7 @@ on:
       - "scripts/recolher-abertos.ts"
       - "scripts/mercado.ts"
       - "scripts/finais.ts"
+      - "scripts/pontos-modalidades.ts"
 
 permissions:
   contents: write

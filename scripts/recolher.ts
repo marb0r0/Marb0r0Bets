@@ -36,6 +36,7 @@ import { closingChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
+import { collectPoints, collectSportPicks } from "./pontos-modalidades.ts";
 import { collectFinals } from "./finais.ts";
 import { collectOpen } from "./recolher-abertos.ts";
 import { learnCouncil } from "./aprender.ts";
@@ -346,6 +347,10 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   if (options.sports !== false) {
     try { await collectSports({ read, write, now, wait, log }); }
     catch (error) { log(`modalidades: ${error instanceof Error ? error.message : error}`); }
+    try { await collectPoints({ read, write, now, log }); }
+    catch (error) { log(`pontos das modalidades: ${error instanceof Error ? error.message : error}`); }
+    try { await collectSportPicks({ read, write, now, log }); }
+    catch (error) { log(`escolhas das modalidades: ${error instanceof Error ? error.message : error}`); }
   }
   await sealAll({ dir, read, write, nowMs: nowMs + (Date.now() - startedAt), log, stamps: options.sports !== false });
   state.ultima = nowIso;

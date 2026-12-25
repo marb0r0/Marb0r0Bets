@@ -13,8 +13,8 @@ const SPORTS: Record<string, { path: string; months: number[] }> = {
   wta: { path: "tennis/wta", months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
 };
 
-/** Uma linha por jogo: id, início, casa, fora, pontos da casa, pontos de fora, época, campo neutro (1) ou torneio. */
-export type SportRow = [id: string, at: number, home: string, away: string, hs: number, as: number, season: string, extra: 0 | 1 | string];
+/** Uma linha por jogo: id, início, casa, fora, pontos da casa, pontos de fora, época, campo neutro (1) ou torneio, e sets no ténis. */
+export type SportRow = [id: string, at: number, home: string, away: string, hs: number, as: number, season: string, extra: 0 | 1 | string, sets?: [number, number]];
 
 type Competitor = { homeAway?: string; score?: string; winner?: boolean; team?: { displayName?: string }; athlete?: { displayName?: string }; linescores?: Array<{ winner?: boolean }> };
 type Competition = { id?: string; date?: string; neutralSite?: boolean; competitors?: Competitor[]; status?: { type?: { completed?: boolean; name?: string } } };
@@ -30,7 +30,10 @@ export function readSportRows(league: string, payload: unknown): SportRow[] {
       const hn = h?.athlete?.displayName, an = a?.athlete?.displayName;
       // Vence quem a ESPN marca; numa desistência os sets podem enganar.
       if (!c.id || !hn || !an || !Number.isFinite(at) || !c.status?.type?.completed || unplayed.test(c.status.type.name ?? "") || Boolean(h?.winner) === Boolean(a?.winner)) return [];
-      return [[c.id, at, hn, an, h?.winner ? 1 : 0, a?.winner ? 1 : 0, "", event.name ?? ""]];
+      const sets = [h, a].map((p) => (p?.linescores ?? []).filter((x) => x.winner).length) as [number, number];
+      // Uma desistência deixa os sets a meio: o vencedor conta, os sets não.
+      const complete = Math.max(...sets) >= 2 && sets[h?.winner ? 0 : 1] > sets[h?.winner ? 1 : 0] && !/retired/i.test(c.status.type.name ?? "");
+      return [[c.id, at, hn, an, h?.winner ? 1 : 0, a?.winner ? 1 : 0, "", event.name ?? "", ...(complete ? [sets] as [[number, number]] : [])] as SportRow];
     }));
   }
   return events.flatMap((event): SportRow[] => {
@@ -55,12 +58,12 @@ type Tools = {
 export async function collectSports({ read, write, now, wait, log }: Tools): Promise<void> {
   const nowMs = now.getTime(), oldest = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - MONTHS_BACK, 1);
   const progress = read<Progress>("modalidades/estado.json", {});
-  // As primeiras recolhas misturaram os dois circuitos de ténis: lê-os de novo.
-  const fresh = progress.versao !== "2";
+  // A versão 3 junta os sets do ténis: lê esses meses de novo, sem deitar fora o que já havia.
+  const fresh = progress.versao !== "3";
   if (fresh) for (const key of Object.keys(progress)) if (/^(atp|wta):/.test(key)) delete progress[key];
-  progress.versao = "2";
+  progress.versao = "3";
   const elo = read<EloFile>("elo.json", { em: "", ligas: {} });
-  const rows = new Map(Object.keys(SPORTS).map((l) => [l, new Map((fresh && isTennis(l) ? [] : read<SportRow[]>(`modalidades/${l}.json`, [])).map((r) => [r[0], r]))]));
+  const rows = new Map(Object.keys(SPORTS).map((l) => [l, new Map(read<SportRow[]>(`modalidades/${l}.json`, []).map((r) => [r[0], r]))]));
   const changed = new Set<string>();
   let requests = 0, failures = 0;
   // Mês a mês, do mais recente para o mais antigo: a ESPN recusa intervalos de datas, mas aceita um mês inteiro.

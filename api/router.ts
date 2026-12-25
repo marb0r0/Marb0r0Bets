@@ -10,6 +10,7 @@ import cs2Handler from "../server/handlers/cs2.ts";
 import espnHandler from "../server/handlers/espn.ts";
 import footballBoardHandler from "../server/handlers/football-board.ts";
 import healthHandler from "../server/handlers/health.ts";
+import modalidadesHandler from "../server/handlers/modalidades.ts";
 import multiSportLiveHandler from "../server/handlers/multi-sport-live.ts";
 import multiSportHandler from "../server/handlers/multi-sport.ts";
 import stateHandler from "../server/handlers/state.ts";
@@ -112,6 +113,7 @@ function resolveDispatch(route: string, query: Record<string, string | string[]>
     return dadosHandler;
   }
   if (route === "cs2") return cs2Handler;
+  if (route === "modalidades") return modalidadesHandler;
   if (route === "multi-sport") return multiSportHandler;
   if (route === "multi-sport-live") return multiSportLiveHandler;
   if (route === "ai/analyze") return aiAnalyzeHandler;

@@ -15,12 +15,17 @@ import {
 } from "../lib/multi-sport";
 import { footballDateKey } from "../lib/football";
 import { computeMultiSportAgentWeights } from "../lib/multi-sport-agents";
-import { SPORT_NAME, startLabel, topSportPicks, withClosingOdds } from "../lib/sport-card";
+import { SPORT_NAME, withClosingOdds } from "../lib/sport-card";
 import type { SlipPick } from "../types";
-import { fetchElo } from "../lib/dados-client";
+import { fetchElo, fetchPoints } from "../lib/dados-client";
+import { setPoints } from "../lib/pontos";
+import { WORLD_LEAGUES } from "../lib/basquete-mundo";
+import { LiveCredit } from "./LiveCredit";
 import { setElo } from "../lib/elo";
 import { pushStateToServer } from "../lib/server-sync";
+import { isAdmin } from "../lib/role";
 import SportAccuracy from "./sports/SportAccuracy";
+import SportPicks from "./sports/SportPicks";
 import SportCard from "./sports/SportCard";
 import SportStandings from "./sports/SportStandings";
 import {
@@ -95,7 +100,9 @@ export default function SportsHub({
     const requestedOffset = dateOffset;
     if (!force) setLoading(true);
     try {
-      setElo(await fetchElo());
+      const [elo, points] = await Promise.all([fetchElo(), fetchPoints()]);
+      setElo(elo);
+      setPoints(points);
       const next = await loadMultiSportBoard(requestedOffset, force, {
         includeExpandedSports: true,
       });
@@ -435,18 +442,33 @@ export default function SportsHub({
   }, [enrichedEvents]);
   // A modalidade escolhida pode não ter jogos no dia seguinte.
   const activeSport = sport !== "all" && sports.some(([id]) => id === sport) ? sport : "all";
+  const [league, setLeague] = useState("all");
+  // Os campeonatos portugueses e europeus à frente; os outros por número de jogos.
+  const leagues = useMemo(() => {
+    const count = new Map<string, number>();
+    for (const event of enrichedEvents) if (activeSport === "all" || event.sport === activeSport) count.set(event.competition, (count.get(event.competition) ?? 0) + 1);
+    const place = (name: string) => { const at = WORLD_LEAGUES.slice(0, 6).findIndex((l) => l.name === name); return at < 0 ? 99 : at; };
+    return [...count].sort((a, b) => place(a[0]) - place(b[0]) || b[1] - a[1] || a[0].localeCompare(b[0], "pt-PT"));
+  }, [enrichedEvents, activeSport]);
+  const activeLeague = leagues.some(([name]) => name === league) ? league : "all";
   const found = useMemo(() => {
     const query = search.trim().toLowerCase();
     return enrichedEvents
       .filter((event) => activeSport === "all" || event.sport === activeSport)
+      .filter((event) => activeLeague === "all" || event.competition === activeLeague)
       .filter((event) => !query || `${event.home} ${event.away} ${event.competition} ${SPORT_NAME[event.sport]}`.toLowerCase().includes(query))
       .sort((a, b) => Date.parse(a.start) - Date.parse(b.start) || a.home.localeCompare(b.home));
-  }, [enrichedEvents, activeSport, search]);
+  }, [enrichedEvents, activeSport, activeLeague, search]);
   const countOf = (id: "all" | Phase) => (id === "all" ? found.length : found.filter((event) => event.phase === id).length);
-  const top = useMemo(() => (phase === "all" && !search.trim() ? topSportPicks(found) : []), [found, phase, search]);
-  const openPick = (event: MultiSportEvent) => {
-    setShowAll((prev) => ({ ...prev, pre: true }));
-    setOpenId(event.id);
+  const openPick = (id: string) => {
+    const event = enrichedEvents.find((item) => item.id === id);
+    if (!event) return;
+    setPhase("all");
+    setSearch("");
+    if (activeSport !== "all" && event.sport !== activeSport) setSport("all");
+    setLeague("all");
+    setShowAll((prev) => ({ ...prev, [event.phase]: true }));
+    setOpenId(id);
   };
 
   if (loading && !board) {
@@ -464,6 +486,19 @@ export default function SportsHub({
 
   return (
     <div className="games today sports">
+      {sports.length > 1 && (
+        <div className="sport-chips" role="group" aria-label="Modalidade">
+          {([["all", enrichedEvents.length], ...sports] as Array<["all" | OtherSport, number]>).map(([id, count]) => (
+            <button key={id} type="button" aria-pressed={activeSport === id} onClick={() => { setSport(id); setLeague("all"); }}>
+              {id === "all" ? "Todas" : SPORT_NAME[id]} <span>{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {activeSport === "all" && (
+        <SportPicks events={enrichedEvents} day={day} onOpen={openPick} slip={slip} togglePick={togglePick} />
+      )}
+
       <div className="filter-bar">
         <div className="segmented-tabs" role="tablist" aria-label="Estado dos jogos">
           {PHASES.map((item) => (
@@ -483,32 +518,14 @@ export default function SportsHub({
               placeholder="Procurar equipa ou liga" aria-label="Filtrar equipa ou liga"
             />
           </div>
-          <select value={activeSport} onChange={(e) => setSport(e.target.value as "all" | OtherSport)} aria-label="Filtrar por modalidade">
-            <option value="all">Todas as modalidades</option>
-            {sports.map(([id, count]) => <option key={id} value={id}>{SPORT_NAME[id]} ({count})</option>)}
-          </select>
+          {leagues.length > 1 && (
+            <select value={activeLeague} onChange={(e) => setLeague(e.target.value)} aria-label="Filtrar por competição">
+              <option value="all">Todas as competições</option>
+              {leagues.map(([name, count]) => <option key={name} value={name}>{name} ({count})</option>)}
+            </select>
+          )}
         </div>
       </div>
-
-      {top.length > 0 && (
-        <section aria-labelledby="sports-top">
-          <h2 id="sports-top">Mais prováveis</h2>
-          <ol className="top-picks">
-            {top.map(({ event, pick }) => (
-              <li key={event.id}>
-                <button type="button" onClick={() => openPick(event)}>
-                  <span className="top-pick-pct">{Math.round(pick.probability * 100)}%</span>
-                  <span className="top-pick-main">
-                    <strong>{pick.title}</strong>
-                    <span>{event.home} – {event.away}, {event.competition}, {startLabel(event.start, day)}</span>
-                  </span>
-                  <span className="top-pick-odd">odd mínima <b>{pick.fairOdds.toFixed(2)}</b></span>
-                </button>
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
 
       {SECTIONS.map(({ id, title }) => {
         const list = found.filter((event) => event.phase === id && (phase === "all" || phase === id));
@@ -554,7 +571,7 @@ export default function SportsHub({
 
       <section>
         <div className="sports-extra">
-          {([["standings", "Classificações"], ["accuracy", "Quanto acertam os agentes"]] as const).map(([id, label]) => (
+          {([["standings", "Classificações"], ["accuracy", "Quanto acertam os agentes"]] as const).filter(([id]) => id === "standings" || isAdmin()).map(([id, label]) => (
             <button type="button" key={id} className="secondary-btn" aria-expanded={extra === id} onClick={() => setExtra((prev) => (prev === id ? null : id))}>
               {label}
             </button>
@@ -567,6 +584,7 @@ export default function SportsHub({
           </div>
         )}
       </section>
+      {enrichedEvents.some((event) => event.slugs) && <LiveCredit />}
     </div>
   );
 }

@@ -1,0 +1,75 @@
+/** Basquetebol fora dos Estados Unidos: jogos do dia, direto, resultado e últimos jogos de cada equipa. */
+import { FRANCE, LITHUANIA, WORLD_LEAGUES, worldTeam, type WorldGame, type WorldLeague } from "../src/lib/basquete-mundo.ts";
+import { list, teamGames, type SourceMatch } from "./ao-vivo.ts";
+
+const BY_ID = new Map(WORLD_LEAGUES.map((l) => [l.id, l]));
+const OTHER = /women|femin|\bu-?\d{2}\b|espoirs|youth|junior|reserve|\b2\b|\bb\b|\(w\)/i;
+export function worldLeague(row: SourceMatch): WorldLeague | null {
+  const known = BY_ID.get(row.competition_slug ?? "");
+  if (known) return known;
+  const name = row.competition ?? "";
+  if (OTHER.test(name)) return null;
+  if (row.country_slug === "france" && /betclic|elite|pro a\b|lnb/i.test(name)) return FRANCE;
+  return row.country_slug === "lithuania" && /lkl|lietuvos|lithuanian basketball league/i.test(name) ? LITHUANIA : null;
+}
+
+const logo = (url: string | undefined) => (/^https:\/\/img\.thesports\.com\/basketball\/team\/[a-f0-9]+\.(png|jpg|jpeg|webp)$/.test(url ?? "") ? url! : null);
+const score = (row: SourceMatch): [number, number] | null => {
+  const home = Number(row.home_score ?? NaN), away = Number(row.away_score ?? NaN);
+  return Number.isInteger(home) && Number.isInteger(away) && row.home_score !== "" && row.away_score !== "" ? [home, away] : null;
+};
+export function readWorldGame(row: SourceMatch): WorldGame | null {
+  const league = worldLeague(row), at = Date.parse(row.time ?? "");
+  if (!league || !row.home || !row.away || !row.home_slug || !row.away_slug || !Number.isFinite(at)) return null;
+  const text = `${row.status ?? ""} ${row.status_text ?? ""}`, pontos = score(row), inicio = new Date(at).toISOString();
+  const off = /postpon/i.test(text) ? "Adiado" : /cancel/i.test(text) ? "Cancelado" : /abandon|suspend|interrupt/i.test(text) ? "Interrompido" : null;
+  const quarter = /(\d)(?:st|nd|rd|th) quarter/i.exec(text)?.[1], half = /half.?time/i.test(text);
+  // Um jogo de basquetebol não acaba 0-0: é um resultado que nunca chegou.
+  const done = row.status === "finished" && pontos !== null && pontos[0] + pontos[1] > 0;
+  return {
+    id: `bm-${inicio.slice(0, 10)}-${row.home_slug}-${row.away_slug}`.slice(0, 160), liga: league.id, nome: league.name, inicio,
+    casa: worldTeam(row.home), fora: worldTeam(row.away), logoCasa: logo(row.home_logo), logoFora: logo(row.away_logo), slugCasa: row.home_slug, slugFora: row.away_slug,
+    fase: off || row.status === "finished" ? "post" : row.status === "live" ? "in" : "pre",
+    detalhe: off ?? (done ? "FT" : row.status === "finished" ? "Sem resultado" : row.status === "live" ? (half ? "Halftime" : quarter ? `Q${quarter}` : /over.?time/i.test(text) ? "OT" : "Em direto") : ""),
+    pontos: off || (row.status === "finished" && !done) || (row.status !== "finished" && row.status !== "live") ? null : pontos,
+  };
+}
+
+const DAY = 86_400_000;
+/** Jogos de um dia (AAAA-MM-DD). `null` quando a fonte não respondeu. */
+export async function worldDay(day: string, fetcher: typeof fetch = fetch, now = Date.now()): Promise<WorldGame[] | null> {
+  const age = now - Date.parse(`${day}T00:00:00Z`), ttl = age > 2 * DAY ? 12 * 3_600_000 : age < 0 ? 30 * 60_000 : 60_000;
+  const all = await list(`date=${day}`, ttl, fetcher, "basketball");
+  let rows = all.rows;
+  if (all.full) {
+    // Dia cheio: a lista vem cortada, pergunta-se campeonato a campeonato.
+    const queue = WORLD_LEAGUES.map((l) => l.id), extra: SourceMatch[] = [];
+    await Promise.all(Array.from({ length: 5 }, async () => {
+      for (let id = queue.shift(); id; id = queue.shift()) {
+        const part = await list(`date=${day}&competition=${id}`, ttl, fetcher, "basketball");
+        if (part.rows.length < 200) extra.push(...part.rows);
+      }
+    }));
+    rows = [...rows, ...extra];
+  }
+  if (!rows.length && all.full) return null;
+  const games = new Map<string, WorldGame>();
+  for (const row of rows) {
+    const game = readWorldGame(row), before = game && games.get(game.id);
+    if (game && (!before || (before.pontos === null && game.pontos !== null))) games.set(game.id, game);
+  }
+  return [...games.values()].sort((a, b) => a.inicio.localeCompare(b.inicio));
+}
+
+export type FormGame = { em: string; contra: string; casa: boolean; marcou: number; sofreu: number };
+export type FormReply = { casa: FormGame[]; fora: FormGame[]; confrontos: Array<{ em: string; casa: string; fora: string; pontos: [number, number] }> };
+export async function worldForm(home: string, away: string, before: number, fetcher: typeof fetch = fetch): Promise<FormReply> {
+  const [h, a] = await Promise.all([teamGames(home, "basketball", fetcher), teamGames(away, "basketball", fetcher)]);
+  const past = (rows: SourceMatch[]) => rows.filter((r) => r.status === "finished" && Date.parse(r.time ?? "") < before && score(r)).sort((x, y) => Date.parse(y.time!) - Date.parse(x.time!));
+  const form = (rows: SourceMatch[], slug: string): FormGame[] => past(rows).slice(0, 5).map((r) => {
+    const own = r.home_slug === slug, points = score(r)!;
+    return { em: r.time!, contra: worldTeam((own ? r.away : r.home) ?? ""), casa: own, marcou: points[own ? 0 : 1], sofreu: points[own ? 1 : 0] };
+  });
+  const met = past(h).filter((r) => r.home_slug === away || r.away_slug === away).slice(0, 5);
+  return { casa: form(h, home), fora: form(a, away), confrontos: met.map((r) => ({ em: r.time!, casa: worldTeam(r.home ?? ""), fora: worldTeam(r.away ?? ""), pontos: score(r)! })) };
+}
