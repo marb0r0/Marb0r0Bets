@@ -1079,10 +1079,11 @@ export function MatchCard({
           )}
           {OPEN_LEAGUE_IDS.has(m.leagueId) && (
             <p className="fine-print">
-              Dados: <a href={OPEN_SOURCE.url} target="_blank" rel="noopener noreferrer">{OPEN_SOURCE.name}</a>
+              Dados: {OPEN_SOURCE.name}
             </p>
           )}
-          {(m.aoVivo || activeDetail?.credito) && <LiveCredit />}
+          {/* O fundo da página já tem o crédito quando o jogo vem desta fonte. */}
+          {!m.aoVivo && activeDetail?.credito && <LiveCredit />}
           <MatchActions match={m} />
           {onInspectMatch && (
             <button type="button" className="secondary-btn" onClick={() => onInspectMatch(m.id)}>

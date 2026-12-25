@@ -304,9 +304,7 @@ export default function BankrollPanel() {
           {RESPONSIBLE_GAMING_RESOURCES.map((res, idx) => (
             <span key={res.url}>
               {idx > 0 ? " · " : ""}
-              <a href={res.url} target="_blank" rel="noopener noreferrer">
-                {res.name} ({res.contact})
-              </a>
+              {res.name} ({res.contact})
             </span>
           ))}
           .

@@ -9,7 +9,6 @@ import { limitBlock, loadLimits, lossesOf, PERIODS, requestLimits, startPause, t
 import { getNotifyCategoryPrefs, setNotifyCategoryEnabled } from "../lib/app-notifications";
 import { durationText, usage } from "../lib/tempo-uso";
 import { applyContrast, loadPrefs, loadThemeChoice, savePrefs, type Prefs, type ThemeChoice } from "../lib/preferencias";
-import { RESPONSIBLE_GAMING_RESOURCES } from "../lib/trust-audit";
 
 const BIG_CLUBS = [
   { name: "Benfica", team: { id: "1929", logo: null } },
@@ -149,7 +148,7 @@ function Limits({ onPaused }: { onPaused: () => void }) {
             <button type="button" className="secondary-btn" onClick={() => setAsking(null)}>Cancelar</button>
           </div>
         ) : <div className="pref-chips">{PAUSES.map((p) => <button key={p.days} type="button" className="secondary-btn" onClick={() => setAsking(p)}>{p.name}</button>)}</div>}
-        <p className="fine-print">Para te autoexcluíres de todas as casas legais em Portugal, usa o <a href={RESPONSIBLE_GAMING_RESOURCES[1].url} target="_blank" rel="noopener noreferrer">SRIJ</a>. Apoio gratuito: <a href="tel:1414">Linha Vida 1414</a>.</p>
+        <p className="fine-print">Para te autoexcluíres de todas as casas legais em Portugal, usa o site do SRIJ (srij.turismodeportugal.pt). Apoio gratuito: <a href="tel:1414">Linha Vida 1414</a>.</p>
       </Block>
     </>
   );
