@@ -51,3 +51,12 @@ test("o utilizador normal aposta só no seu dispositivo, sem tocar na conta do a
     applyRole("admin", storage);
   }
 });
+
+test("as equipas seguidas servem os dois acessos e voltam de onde tinham ficado", () => {
+  const data = new Map<string, string>([["marb0ro-perfil", "admin"], ["perfil:user:marb0ro-bets:favoritos:v1", '[{"name":"Sporting CP"}]'], ["marb0ro-bets:favoritos:v1", "[]"]]);
+  const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); }, key: (i: number) => [...data.keys()][i] ?? null, get length() { return data.size; } } as unknown as Storage;
+  applyRole("admin", storage);
+  assert.match(data.get("marb0ro-bets:favoritos:v1") ?? "", /Sporting/);
+  applyRole("user", storage);
+  assert.match(data.get("marb0ro-bets:favoritos:v1") ?? "", /Sporting/);
+});
