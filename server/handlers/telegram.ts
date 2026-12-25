@@ -3,10 +3,11 @@ import { matchApiFootballOdds } from "../api-football.ts";
 import { lisbonDateKey, lisbonDateOffsetKey, lisbonHourMinute, lisbonShortDateLabel, safeEqualSecret } from "./telegram/helpers.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evidence.ts";
 import { applyHistoricalStrengthToMatch, fetchFootballBoardByDateDirect, footballDateKey, type MatchView } from "../../src/lib/football.ts";
-import { loadLeagueHistory, loadOpenGames, loadPublicPicks, loadSeal, primeClubElo } from "../dados.ts";
+import { loadClubs, loadLeagueHistory, loadOpenGames, loadPublicPicks, loadSeal, loadSeason, primeClubElo } from "../dados.ts";
 import { addOpenGames } from "../open-games.ts";
 import { buildBetTiers } from "../../src/lib/bet-tiers.ts";
-import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, formatDayPicks, formatPublicRecord, formatTeamMatch, helpText, KEYBOARD } from "../../src/lib/telegram-escolhas.ts";
+import { rankClubs } from "../../src/lib/duelo.ts";
+import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, formatDayPicks, formatDuel, formatPublicRecord, formatSeason, formatTeamMatch, helpText, KEYBOARD } from "../../src/lib/telegram-escolhas.ts";
 import { pickLiveCall, pickOvertaking, probabilitiesByMarket, type SentForecast } from "../../src/lib/telegram-forecast.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
 import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
@@ -1364,6 +1365,10 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
   } else if (parsed.command === "registo") {
     const [file, seal] = await Promise.all([loadPublicPicks(), loadSeal(null)]);
     reply = formatPublicRecord(file, seal?.selo ?? null, siteUrl);
+  } else if (parsed.command === "epoca") {
+    reply = formatSeason(await loadSeason(), parsed.text ?? "", siteUrl);
+  } else if (parsed.command === "duelo") {
+    reply = formatDuel(rankClubs(await loadClubs()), parsed.text ?? "", siteUrl);
   } else if (parsed.command === "jogo") {
     reply = await teamReply(parsed.text ?? "", siteUrl);
   } else if (parsed.command === "picks") {

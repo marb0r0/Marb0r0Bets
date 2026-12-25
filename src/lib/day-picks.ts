@@ -1,5 +1,5 @@
 /** As melhores apostas do dia, por nível de risco, e o registo de como correram. */
-import { buildBetTiers, TIERS, type BetTiers, type TierBet, type TierId } from "./bet-tiers.ts";
+import { buildBetTiers, tierOf, TIERS, type BetTiers, type TierBet, type TierId } from "./bet-tiers.ts";
 import { isClubCup } from "./club-elo.ts";
 import type { MatchAgentReport } from "./agent-types.ts";
 import type { BetclicOdds } from "./betclic-odds.ts";
@@ -104,6 +104,11 @@ export function loadSavedPicks(storage: Store): SavedPick[] {
 
 const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
 
+export const toSavedPick = (match: MatchView, bet: TierBet, tier: TierId): SavedPick => ({
+  day: dayOf(match.kickoff), tier, matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market: bet.market, title: bet.title,
+  probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)),
+});
+
 /**
  * Guarda o que a página mostrou antes de cada jogo e fecha os que acabaram. Depois do apito inicial a aposta já não
  * muda, por isso o registo não se escolhe com o resultado à vista.
@@ -119,10 +124,7 @@ export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: 
     const won = resolveBinaryMarketOutcome(p.market, match.homeScore, match.awayScore);
     return won === null ? p : { ...p, won, score: `${match.homeScore}–${match.awayScore}` };
   });
-  const fresh = shown.filter(({ match }) => open.has(match.id)).map(({ match, bet, tier }): SavedPick => ({
-    day: dayOf(match.kickoff), tier, matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market: bet.market, title: bet.title,
-    probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)),
-  }));
+  const fresh = shown.filter(({ match }) => open.has(match.id)).map(({ match, bet, tier }) => toSavedPick(match, bet, tier));
   return [...kept, ...fresh];
 }
 
@@ -167,7 +169,9 @@ export function pinPublicPicks(live: DayPicks, saved: SavedPick[], matches: Matc
     const fixed = saved.flatMap((p): DayPick[] => {
       const match = byId.get(p.matchId);
       if (p.tier !== id || !match || match.phase !== "pre" || !(Date.parse(match.kickoff) > now)) return [];
-      const found = live[id].find((x) => x.match.id === match.id && x.bet.market === p.market)?.bet ?? Object.values(betsOf(match) ?? {}).flat().find((b) => b.market === p.market);
+      const same = live[id].find((x) => x.match.id === match.id && x.bet.market === p.market)?.bet ?? Object.values(betsOf(match) ?? {}).flat().find((b) => b.market === p.market);
+      // Se entretanto mudou de categoria, mostram-se os números com que foi gravada.
+      const found = same && tierOf(same.bookOdds ?? same.fairOdds) === id ? same : undefined;
       const fairOdds = 1 / p.probability;
       // As contas deste momento podem já preferir outra aposta no mesmo jogo: vale a que ficou gravada.
       const bet: TierBet = found ?? { id: p.market, market: p.market, title: p.title, selection: p.title, probability: p.probability, fairOdds, bookOdds: null, fromAgents: false, score: 0 };

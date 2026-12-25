@@ -471,7 +471,7 @@ export default function TeamHub() {
           className={tab === "ranking" ? "seg-tab active" : "seg-tab"}
           onClick={() => setTab("ranking")}
         >
-          Ranking de clubes
+          Ranking e duelos
         </button>
       </div>
 

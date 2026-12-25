@@ -20,7 +20,7 @@ import path from "node:path";
 import { loadMatchAgentContext, runMatchAgents, type MatchAgentReport } from "../src/lib/agent-engine.ts";
 import { TIERS } from "../src/lib/bet-tiers.ts";
 import { buildClubElo, setClubElo } from "../src/lib/club-elo.ts";
-import { SEASON_LEAGUES, simulateSeason, type SeasonFile } from "../src/lib/epoca.ts";
+import { RACE_VERSION, raceDates, SEASON_LEAGUES, simulateSeason, titleRace, type RacePoint, type RaceStore, type SeasonFile } from "../src/lib/epoca.ts";
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
 import { buildSnapshot, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
@@ -142,7 +142,29 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   setClubElo(clubElo);
   if (Object.keys(clubElo.clubes).length) write("clubes.json", clubElo);
   const ligas = Object.fromEntries(Object.keys(SEASON_LEAGUES).flatMap((id) => { const table = simulateSeason(history, id, nowMs); return table ? [[id, table]] : []; }));
-  write("epoca.json", { em: nowIso, ligas } satisfies SeasonFile);
+  const saved = read<RaceStore | null>("corrida.json", null);
+  const race: RaceStore = saved?.v === RACE_VERSION ? saved : { v: RACE_VERSION, ligas: {} };
+  const corrida: NonNullable<SeasonFile["corrida"]> = {};
+  const eloAt = new Map<number, ReturnType<typeof buildClubElo>>();
+  for (const [id, table] of Object.entries(ligas)) {
+    const dates = raceDates(history, id, nowMs), old = race.ligas[id] ?? {};
+    const points: Record<string, RacePoint> = {};
+    for (const at of dates) {
+      const day = new Date(at).toISOString().slice(0, 10);
+      if (old[day]) { points[day] = old[day]; continue; }
+      // Só com o que se sabia nessa segunda-feira.
+      if (!eloAt.has(at)) eloAt.set(at, buildClubElo(history.filter((g) => Date.parse(g.kickoff) < at), day));
+      setClubElo(eloAt.get(at)!);
+      const rows = simulateSeason(history, id, at, { runs: 2000 });
+      if (rows) points[day] = Object.fromEntries(rows.map((r) => [r.equipa, r.zonas.titulo ?? 0]));
+    }
+    race.ligas[id] = points;
+    const line = titleRace(points, dates, table, nowMs);
+    if (line) corrida[id] = line;
+  }
+  setClubElo(clubElo);
+  write("corrida.json", race);
+  write("epoca.json", { em: nowIso, ligas, corrida } satisfies SeasonFile);
   log(`histórico: ${history.length} jogos, ${requests} pedidos, ${failures} falhas`);
 
   // 2. Prognósticos antes do jogo

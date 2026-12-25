@@ -123,6 +123,9 @@ const split = (total: number, gap: number): [number, number] => {
   const sum = Math.max(total, Math.abs(gap) + MIN_REST);
   return [(sum + gap) / 2, (sum - gap) / 2];
 };
+/** Diferença esperada em golos entre dois clubes quaisquer, mesmo que nunca se tenham encontrado. */
+export const clubGap = (home: number, away: number, neutral: boolean): number => gapOf(home, away, neutral);
+
 /** Junta o Elo aos golos esperados do campeonato. O total não muda, salvo se a diferença não couber nele. */
 export const blendClubElo = (leagueId: string, homeXg: number, awayXg: number, elo: ClubElo): [number, number] => {
   const weight = isClubCup(leagueId) ? CUP_WEIGHT : LEAGUE_WEIGHT;

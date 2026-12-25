@@ -22,6 +22,10 @@ const footballBoardInflight = new Map<
   Promise<{ status: number; payload: Board & { stale?: boolean } }>
 >();
 
+/** Quatro casas chegam ao ecrã e às contas, e o quadro pesa metade no telemóvel. */
+export const slimBoard = <T extends Board>(board: T): T =>
+  JSON.parse(JSON.stringify(board, (_key, value) => (typeof value === "number" && !Number.isInteger(value) ? Math.round(value * 1e4) / 1e4 : value))) as T;
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
@@ -77,12 +81,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
           (merged.matches.length > 0 && keepsCoverage) ||
           (merged.feedStatus === "empty" && (!prior || ts - prior.fetchedAt > 12 * 60 * 60_000))
         ) {
-          footballBoardCache.set(date, { board: merged, fetchedAt: ts, expiresAt: ts + ttl });
+          footballBoardCache.set(date, { board: slimBoard(merged), fetchedAt: ts, expiresAt: ts + ttl });
         }
         return {
           status: 200,
           payload: {
-            ...merged,
+            ...slimBoard(merged),
             fromCache: fresh.matches.length === 0 && merged.matches.length > 0 ? true : merged.fromCache,
             stale: false,
           },
