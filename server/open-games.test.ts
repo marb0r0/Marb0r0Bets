@@ -41,7 +41,7 @@ test("junta-se ao dia certo em Portugal e nunca esconde uma falha da ESPN", () =
   assert.equal(day.feedStatus, "available");
   assert.ok(Math.abs((day.matches[0].odds?.home ?? 0) - 1.95) < 0.02);
   const later = addOpenGames(board("empty"), games, "20261223", NOW + 2 * 86_400_000).matches[0];
-  assert.deepEqual([later.phase, later.homeScore, later.detail], ["post", null, "Resultado por publicar"]);
+  assert.deepEqual([later.phase, later.homeScore, later.detail], ["post", null, "À espera do resultado"]);
   const past = addOpenGames(board("available"), games, "20261220", NOW).matches[0];
   assert.deepEqual([past.phase, past.homeScore, past.awayScore], ["post", 0, 0]);
   assert.equal(addOpenGames(board("unavailable"), games, "20261223", NOW).matches.length, 0);

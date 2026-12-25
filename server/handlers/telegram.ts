@@ -3,8 +3,8 @@ import { matchApiFootballOdds } from "../api-football.ts";
 import { lisbonDateKey, lisbonDateOffsetKey, lisbonHourMinute, lisbonShortDateLabel, safeEqualSecret } from "./telegram/helpers.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evidence.ts";
 import { applyHistoricalStrengthToMatch, fetchFootballBoardByDateDirect, footballDateKey, type MatchView } from "../../src/lib/football.ts";
-import { loadClubs, loadLeagueHistory, loadOpenGames, loadPublicPicks, loadSeal, loadSeason, primeClubElo } from "../dados.ts";
-import { addOpenGames } from "../open-games.ts";
+import { loadClubs, loadLeagueHistory, loadPublicPicks, loadSeal, loadSeason, primeClubElo } from "../dados.ts";
+import { addOpenGames, openDay } from "../open-games.ts";
 import { buildBetTiers } from "../../src/lib/bet-tiers.ts";
 import { rankClubs } from "../../src/lib/duelo.ts";
 import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, formatDayPicks, formatDuel, formatPublicRecord, formatSeason, formatTeamMatch, helpText, KEYBOARD } from "../../src/lib/telegram-escolhas.ts";
@@ -1289,11 +1289,11 @@ async function teamReply(query: string, appUrl: string | null): Promise<string> 
   const e = escapeTelegramMarkdownV2;
   if (query.trim().length < 2) return e("Escreve o nome da equipa a seguir ao comando, por exemplo: /jogo Benfica");
   await primeClubElo();
-  const open = (await loadOpenGames().catch(() => null))?.jogos ?? [];
   for (let offset = 0; offset < TEAM_DAYS; offset++) {
     const date = footballDateKey(offset);
     const board = await fetchFootballBoardByDateDirect(date, [], { leagueIds: PRIORITY_LEAGUE_IDS, workers: 5, pauseMs: 0 });
-    const match = findTeamMatch(addOpenGames({ ...board, feedStatus: "available" }, open, date).matches, query);
+    const open = await openDay(date);
+    const match = findTeamMatch(addOpenGames({ ...board, feedStatus: "available" }, open.games, date, Date.now(), open.live).matches, query);
     if (!match) continue;
     const ready = match.season ? match : applyHistoricalStrengthToMatch(match, await loadLeagueHistory(match.leagueId).catch(() => []));
     return formatTeamMatch(ready, ready.phase === "pre" ? buildBetTiers({ match: ready }) : null, appUrl);

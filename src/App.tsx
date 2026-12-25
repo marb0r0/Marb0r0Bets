@@ -33,6 +33,7 @@ import {
   mergeBoardWithFallback,
   parseLiveMinute,
   refreshLiveMatches,
+  rememberMatches,
   type Board,
   type LiveTelemetrySnapshot,
   type MatchDetail,
@@ -113,6 +114,9 @@ const TeamHub = lazy(() => import("./components/TeamHub"));
 import { DataAge } from "./components/DataAge";
 import { PauseScreen, TimeReminder, usePause } from "./components/JogoResponsavel";
 import { notifyKickoffs } from "./lib/app-notifications";
+import { EscudoFundo } from "./components/EscudoFundo";
+import { LiveCredit } from "./components/LiveCredit";
+import { keepFresher, needsLive } from "./lib/ao-vivo";
 import { getFavorites, isFavoriteMatch } from "./lib/favoritos";
 import { rememberOdds } from "./lib/odds-vistas";
 import { gameFromUrl } from "./lib/partilha";
@@ -287,6 +291,8 @@ export default function App() {
   const requestSequence = useRef(0);
   const boardDateOffsetRef = useRef<number | null>(null);
   const liveMatchesRef = useRef<MatchView[]>([]);
+  /** Quando cada jogo foi atualizado pelo acompanhamento ao vivo. */
+  const liveAtRef = useRef<Record<string, number>>({});
   const lastPreAuditSigRef = useRef("");
   const lastCompletedLedgerSigRef = useRef("");
   const lastAutoSettleSigRef = useRef("");
@@ -557,8 +563,11 @@ export default function App() {
     }
     setError("");
     try {
-      const data = await loadBoard(requestedOffset, force);
+      const loaded = await loadBoard(requestedOffset, force);
       if (sequence !== requestSequence.current) return;
+      const data = boardDateOffsetRef.current === requestedOffset
+        ? { ...loaded, matches: keepFresher(loaded.matches, liveMatchesRef.current, liveAtRef.current, Date.parse(loaded.generatedAt)) }
+        : loaded;
       let preservedExisting = false;
       setBoard((existing) => {
         if (
@@ -630,7 +639,11 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [board?.feedStatus, board?.failedLeagues.length, dateOffset, loading, refreshing]);
 
-  const matches = useMemo(() => board?.matches ?? [], [board?.matches]);
+  const matches = useMemo(() => {
+    const list = board?.matches ?? [];
+    rememberMatches(list);
+    return list;
+  }, [board?.matches]);
   // Ao mudar de dia, os jogos do dia anterior não ficam à vista por baixo da data nova.
   const boardIsCurrent = boardDateOffsetRef.current === dateOffset;
   const dayMatches = useMemo(() => (boardIsCurrent ? matches : []), [boardIsCurrent, matches]);
@@ -672,7 +685,7 @@ export default function App() {
     let active = true;
     const load = () => {
       if (document.hidden) return;
-      void loadBoard(0).then((data) => { if (active && data.matches.length) setTodayMatches(data.matches); }).catch(() => undefined);
+      void loadBoard(0).then((data) => { if (active && data.matches.length) { rememberMatches(data.matches); setTodayMatches(data.matches); } }).catch(() => undefined);
     };
     load();
     const timer = window.setInterval(load, 120_000);
@@ -691,12 +704,15 @@ export default function App() {
     let inFlight = false;
     const timer = window.setInterval(async () => {
       if (document.hidden) return;
-      const current = liveMatchesRef.current.filter((match) => match.phase === "in");
+      const now = Date.now();
+      const current = liveMatchesRef.current.filter((match) => needsLive(match, now));
       if (!current.length || inFlight) return;
       inFlight = true;
       try {
         const updates = await refreshLiveMatches(current);
         if (!updates.length) return;
+        const at = Date.now();
+        for (const match of updates) liveAtRef.current[match.id] = at;
         const currentById = new Map(current.map((match) => [match.id, match]));
         for (const fresh of updates) {
           const old = currentById.get(fresh.id);
@@ -2193,7 +2209,9 @@ export default function App() {
             </div>
           )}
         </div>
+        {(todayMatches.some((m) => m.aoVivo) || dayMatches.some((m) => m.aoVivo)) && <LiveCredit />}
       </main>
+      <EscudoFundo matches={todayMatches} />
 
       {slipDrawerOpen && (
         <Suspense fallback={<PanelSkeleton label="A abrir boletim…" />}>

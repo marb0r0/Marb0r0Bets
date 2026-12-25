@@ -1,4 +1,5 @@
-import { OPEN_COMPETITIONS } from "./open-leagues.ts";
+import { applyLive, needsLive, type LiveState } from "./ao-vivo.ts";
+import { OPEN_COMPETITIONS, OPEN_LEAGUE_IDS } from "./open-leagues.ts";
 import { MORE_COMPETITIONS } from "./more-leagues.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import { MARKET_FORECAST_MODEL_WEIGHT } from "./model-evidence.ts";
@@ -48,6 +49,8 @@ export type MatchView = {
   marketTotal?: MarketTotal | null;
   /** Last prices seen before kickoff: the starting point of the live forecast. */
   preMatch?: { odds: MarketOdds; total: MarketTotal | null } | null;
+  /** Número do jogo na fonte ao vivo, quando o resultado vem dela. */
+  aoVivo?: string;
   /** Where `homeXg`/`awayXg` come from while the match is being played. */
   priorSource?: "odds" | "model";
   /** Elo de clubes que junta todas as provas, calculado no servidor. */
@@ -1399,6 +1402,23 @@ async function fetchMore(date:string,history:HistoricalMatchResult[]):Promise<Ma
     return [];
   }
 }
+/** Jogos de um dia que ainda estão a decorrer, num só pedido. Serve para não os perder depois da meia-noite. */
+export async function fetchStillLive(date:string):Promise<MatchView[]>{
+  try{
+    const [slugs,response]=await Promise.all([espnLeagueSlugs(),
+      fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${date}&limit=900`,{headers:{accept:"application/json"},signal:timeoutSignal(12_000)})]);
+    if(!response.ok)return [];
+    const known=new Map(COMPETITIONS.map(c=>[c.id,c]));
+    return ((await response.json() as EspnScoreboard).events??[]).flatMap(event=>{
+      if((event.status?.type??event.competitions?.[0]?.status?.type)?.state!=="in")return [];
+      const competition=known.get(slugs.get(/~l:(\d+)/.exec(event.uid??"")?.[1]??"")??"");
+      const match=competition?mapEvent(event,competition,[]):null;
+      return match?[match]:[];
+    });
+  }catch{
+    return [];
+  }
+}
 /** Fetch raw ESPN football board directly for a YYYYMMDD date string (safe for both Node server proxy and unit tests). */
 export async function fetchFootballBoardByDateDirect(
   date:string,
@@ -1465,19 +1485,38 @@ export async function fetchFootballBoardByDateDirect(
   }
   return rawBoard;
 }
-/** Refresh only competitions that currently contain live matches, keeping the 10-second live poll lightweight. */
+const LIVE_POLL_MS=20_000;
+let lastLivePoll=0;
+/** Jogos sem direto na ESPN: o servidor junta-os num só pedido. */
+async function refreshOpenLive(current:MatchView[]):Promise<MatchView[]>{
+  if(!current.length||!isBrowserHttp()||Date.now()-lastLivePoll<LIVE_POLL_MS)return [];
+  lastLivePoll=Date.now();
+  try{
+    const response=await fetch(`/api/ao-vivo?dia=${dateKey(0)}`,{headers:{accept:"application/json"},signal:timeoutSignal(12_000)});
+    if(!response.ok)return [];
+    const states=(await response.json() as {jogos?:Record<string,LiveState>}).jogos??{};
+    return current.flatMap(match=>{const state=Object.prototype.hasOwnProperty.call(states,match.id)?states[match.id]:null;return state?[applyLive(match,state)]:[];});
+  }catch{
+    return [];
+  }
+}
+/** Refresh only competitions with matches being played, about to start or waiting for the score, keeping the 10-second poll light. */
 export async function refreshLiveMatches(current:MatchView[]):Promise<MatchView[]> {
-  if(isEspnRateLimited())return [];
-  const liveLeagueIds=[...new Set(current.filter(match=>match.phase==="in").map(match=>match.leagueId))];
+  const now=Date.now(),followed=current.filter(match=>needsLive(match,now));
+  const open=refreshOpenLive(followed.filter(match=>OPEN_LEAGUE_IDS.has(match.leagueId)));
+  const liveLeagueIds=[...new Set(followed.map(match=>match.leagueId))];
   if(!liveLeagueIds.length)return [];
+  if(isEspnRateLimited())return open;
   const history=readHistoricalForecastResults();
-  const date=dateKey(0);
+  // De madrugada ainda há jogos do dia anterior a decorrer.
+  const night=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Lisbon",hour:"2-digit",hourCycle:"h23"}).format(new Date(now))<"05";
+  const dates=night?[dateKey(0),dateKey(-1)]:[dateKey(0)];
   const rateState={rateLimitHits:0,aborted:false};
-  const results=await Promise.all(liveLeagueIds.map(id=>{
+  const results=await Promise.all(liveLeagueIds.flatMap(id=>{
     const competition=COMPETITIONS.find(item=>item.id===id);
-    return competition?fetchOne(competition,date,history,rateState):Promise.resolve({matches:[],ok:false});
+    return competition?dates.map(date=>fetchOne(competition,date,history,rateState)):[];
   }));
-  return results.flatMap(result=>result.matches);
+  return [...results.flatMap(result=>result.matches),...await open];
 }
 export async function loadBoard(offset=0,force=false):Promise<Board>{
   const date=dateKey(offset);
@@ -1658,6 +1697,8 @@ export type MatchDetail = {
   pressure?: MatchPressure | null;
   status: "available" | "partial" | "unavailable";
   updatedAt: string;
+  /** Verdadeiro quando os dados vêm da SportScore, que pede a ligação à vista. */
+  credito?: boolean;
 };
 export type TeamPastGame = {
   id: string; date: string; competition: string; opponent: string; opponentLogo: string | null;
@@ -1810,6 +1851,23 @@ export function statisticCategory(name:string):string{
   if(key.includes("pass")||key.includes("longball")||key.includes("cross"))return "Passe";
   return "Outras estatísticas";
 }
+/** Jogos vistos neste quadro, para saber que jogo pedir à fonte ao vivo. */
+const seenMatches=new Map<string,Pick<MatchView,"home"|"away"|"kickoff"|"leagueId"|"aoVivo">>();
+export function rememberMatches(matches:MatchView[]):void{
+  if(seenMatches.size>3_000)seenMatches.clear();
+  for(const m of matches)seenMatches.set(m.id,{home:m.home,away:m.away,kickoff:m.kickoff,leagueId:m.leagueId,aoVivo:m.aoVivo});
+}
+async function loadLiveDetail(eventId:string,phase:Phase):Promise<MatchDetail|null>{
+  const match=seenMatches.get(eventId);
+  if(!match||!isBrowserHttp()||(phase==="pre"&&!match.aoVivo)||(!match.aoVivo&&Date.now()-Date.parse(match.kickoff)>4*86_400_000))return null;
+  const query=match.aoVivo?`jogo=${match.aoVivo}`:`liga=${encodeURIComponent(match.leagueId)}&inicio=${encodeURIComponent(match.kickoff)}&casa=${encodeURIComponent(match.home)}&fora=${encodeURIComponent(match.away)}`;
+  try{
+    const response=await fetch(`/api/ao-vivo?${query}`,{headers:{accept:"application/json"},signal:timeoutSignal(12_000)});
+    return response.ok?(await response.json() as {detalhe?:MatchDetail|null}).detalhe??null:null;
+  }catch{
+    return null;
+  }
+}
 /** Plays with position for one match, reduced to pressure by zone. `null` when ESPN does not publish them. */
 export async function loadMatchPressure(match:Pick<MatchView,"id"|"leagueId"|"phase"|"homeTeam"|"awayTeam">):Promise<MatchPressure|null>{
   if(match.phase==="pre"||!match.homeTeam||!/^\d+$/.test(match.id)||!COMPETITIONS.some(c=>c.id===match.leagueId))return null;
@@ -1819,10 +1877,15 @@ export async function loadMatchPressure(match:Pick<MatchView,"id"|"leagueId"|"ph
 }
 export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phase):Promise<MatchDetail>{
   const empty=(status:MatchDetail["status"]):MatchDetail=>({statistics:[],timeline:[],lineups:{home:null,away:null},status,updatedAt:new Date().toISOString()});
-  if(!/^\d+$/.test(eventId)||!COMPETITIONS.some(c=>c.id===leagueId))return empty("unavailable");
   const key=leagueId+":"+eventId,hit=detailCache.get(key);
   if(hit&&hit.expires>Date.now())return hit.value;
-  if(isEspnRateLimited())return hit?.value??empty("unavailable");
+  const other=async():Promise<MatchDetail|null>=>{
+    const value=await loadLiveDetail(eventId,phase);
+    if(value)detailCache.set(key,{expires:Date.now()+(phase==="post"?60*60_000:25_000),value});
+    return value;
+  };
+  if(!/^\d+$/.test(eventId)||!COMPETITIONS.some(c=>c.id===leagueId))return await other()??empty("unavailable");
+  if(isEspnRateLimited())return hit?.value??await other()??empty("unavailable");
   const pending=detailRequests.get(key);if(pending)return pending;
   const request=(async()=>{
     try{
@@ -1923,8 +1986,10 @@ export async function loadMatchDetails(leagueId:string,eventId:string,phase:Phas
       const headerState=String(record(record(headerComp?.status)?.type)?.state??"");
       const ttlMs=headerState==="post"||phase==="post"?24*60*60_000:phase==="in"?25_000:hasLineups?10*60_000:180_000;
       const value:MatchDetail={statistics,timeline,lineups:{home:homeLineup,away:awayLineup},lastGames:{home:parseLastGames(payload,homeId),away:parseLastGames(payload,awayId)},status:statistics.length||timeline.length||hasLineups?"available":"partial",updatedAt:new Date().toISOString()};
+      // Muitos campeonatos só têm resultado na ESPN: os golos, cartões e remates vêm da outra fonte.
+      if(value.status==="partial"&&phase!=="pre"){const richer=await loadLiveDetail(eventId,phase);if(richer?.status==="available"){const joined={...richer,lastGames:value.lastGames};detailCache.set(key,{expires:Date.now()+ttlMs,value:joined});return joined;}}
       detailCache.set(key,{expires:Date.now()+ttlMs,value});return value;
-    }catch{return hit?.value??empty("unavailable");}
+    }catch{return hit?.value??await other()??empty("unavailable");}
   })().finally(()=>detailRequests.delete(key));
   detailRequests.set(key,request);return request;
 }

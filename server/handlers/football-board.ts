@@ -1,7 +1,8 @@
 import { isValidDateYyyymmdd } from "../espn-proxy.ts";
 import { loadBackupBoard } from "../football-data-org.ts";
-import { loadServerBoard } from "../open-games.ts";
+import { coverGaps, loadServerBoard } from "../open-games.ts";
 import { mergeBoardWithFallback, type Board } from "../../src/lib/football.ts";
+import { needsLive } from "../../src/lib/ao-vivo.ts";
 import {
   applySecurityHeaders,
   readQueryString,
@@ -64,13 +65,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const fresh = await loadServerBoard(date);
       const ts = Date.now();
       const prior = footballBoardCache.get(date);
-      const merged = mergeBoardWithFallback(fresh, prior?.board ?? null);
+      const merged = await coverGaps(mergeBoardWithFallback(fresh, prior?.board ?? null));
       if (merged.matches.length > 0 || merged.feedStatus === "empty") {
         const isPartial = merged.feedStatus === "partial" || merged.failedLeagues.length > 0;
         const ttl = isPartial
           ? 25_000
-          : merged.matches.some((m) => m.phase === "in")
-            ? 60_000
+          : merged.matches.some((m) => needsLive(m, ts))
+            ? 45_000
             : 180_000;
         const keepsCoverage =
           !prior ||
@@ -100,7 +101,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         return {
           status: 200,
           payload: {
-            ...staleHit.board,
+            ...(await coverGaps({ ...staleHit.board, fromCache: true })),
             fromCache: true,
             stale: true,
             feedStatus: "partial" as const,

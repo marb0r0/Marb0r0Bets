@@ -1,3 +1,4 @@
+import { LiveCredit } from "./LiveCredit";
 import { isAdmin } from "../lib/role";
 import { MatchCouncil } from "./Conselho";
 import { AgentVotes } from "./AgentVotes";
@@ -1457,6 +1458,7 @@ export default function MatchXRayModal({
               </div>
             </div>
           )}
+          {(m.aoVivo || activeDetail?.credito) && <LiveCredit />}
         </div>
       </div>
     </div>

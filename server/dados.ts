@@ -1,6 +1,7 @@
 /** Leitura do ramo público `dados`, criado pela recolha gratuita. Não usa a base de dados. */
 import { createHash } from "node:crypto";
 import { unpackHistory, type HistoryRow } from "../src/lib/espn-month.ts";
+import type { FinalsFile } from "../src/lib/ao-vivo.ts";
 import { setClubElo, type ClubEloFile } from "../src/lib/club-elo.ts";
 import { setCouncil, type CouncilFile, type CouncilStates } from "../src/lib/conselho.ts";
 import { setMarketRatings, type MarketFile } from "../src/lib/market-strength.ts";
@@ -55,6 +56,8 @@ async function readData<T>(name: string, fetcher: typeof fetch = fetch): Promise
 
 export const loadLearning = (fetcher?: typeof fetch) => readData<Learning>("aprendizagem.json", fetcher);
 export const loadOpenGames = (fetcher?: typeof fetch) => readData<OpenFile>("abertos/jogos.json", fetcher);
+/** Resultados fechados pela fonte ao vivo antes de a principal os publicar. */
+export const loadFinals = (fetcher?: typeof fetch) => readData<FinalsFile>("abertos/finais.json", fetcher);
 export const loadCouncil = (fetcher?: typeof fetch) => readData<CouncilFile>("conselho.json", fetcher);
 export const loadMarket = (fetcher?: typeof fetch) => readData<MarketFile>("mercado.json", fetcher);
 /** Carrega o Elo de clubes, as odds dos jogos anteriores e o conselho para os jogos lidos a seguir. Sem eles a previsão fica com o modelo base. */

@@ -1,3 +1,4 @@
+import { LiveCredit } from "./LiveCredit";
 import { OPEN_LEAGUE_IDS, OPEN_SOURCE } from "../lib/open-leagues";
 import { isAdmin } from "../lib/role";
 import { AgentVotes } from "./AgentVotes";
@@ -735,13 +736,15 @@ export function MatchCard({
   onInspectMatch?: (matchId: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  // A pressão precisa da posição das jogadas, que só a ESPN publica.
+  const hasPressure = !OPEN_LEAGUE_IDS.has(m.leagueId);
   const [detailTab, setDetailTab] = useState<"form" | "pressure" | "live-agents" | "markets" | "stats" | "timeline" | "lineups">(
-    m.phase === "pre" ? "form" : "pressure"
+    m.phase === "pre" ? "form" : hasPressure ? "pressure" : "stats"
   );
   const lastPhaseRef = useRef(m.phase);
   useEffect(() => {
     // O jogo começou com o cartão montado: o separador inicial passa a ser o do jogo.
-    if (lastPhaseRef.current === "pre" && m.phase === "in") setDetailTab("pressure");
+    if (lastPhaseRef.current === "pre" && m.phase === "in") setDetailTab(hasPressure ? "pressure" : "stats");
     lastPhaseRef.current = m.phase;
   }, [m.phase]);
   const [detail, setDetail] = useState<MatchDetail | null>(null);
@@ -1079,6 +1082,7 @@ export function MatchCard({
               Dados: <a href={OPEN_SOURCE.url} target="_blank" rel="noopener noreferrer">{OPEN_SOURCE.name}</a>
             </p>
           )}
+          {(m.aoVivo || activeDetail?.credito) && <LiveCredit />}
           <MatchActions match={m} />
           {onInspectMatch && (
             <button type="button" className="secondary-btn" onClick={() => onInspectMatch(m.id)}>
@@ -1200,7 +1204,7 @@ export function MatchCard({
           <div className="drawer-tabs" role="tablist" aria-label="Detalhes do jogo">
             {(
               [
-                m.phase !== "pre" && { id: "pressure", label: "Pressão" },
+                m.phase !== "pre" && hasPressure && { id: "pressure", label: "Pressão" },
                 m.phase !== "pre" && { id: "timeline", label: "Acontecimentos" },
                 { id: "form", label: "Últimos jogos" },
                 { id: "stats", label: "Estatísticas" },

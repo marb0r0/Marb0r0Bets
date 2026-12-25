@@ -5,7 +5,7 @@ export const PREFS_KEY = "marb0ro-bets:preferencias:v1";
 export const THEME_KEY = "marb0ro-tema";
 export type Theme = "dark" | "light";
 export type ThemeChoice = Theme | "auto";
-export type Prefs = { tier: TierId; reminder: 0 | 30 | 60 | 120; guideSeen: boolean; contrast: boolean; leagues: "todas" | "principais"; order: PickOrder };
+export type Prefs = { tier: TierId; reminder: 0 | 30 | 60 | 120; guideSeen: boolean; contrast: boolean; leagues: "todas" | "principais"; order: PickOrder; /** Equipa do escudo de fundo: vazio é a primeira que segues, "nenhum" desliga. */ crest: string };
 export type PickOrder = "best" | "time" | "chance" | "price";
 const ORDERS: PickOrder[] = ["best", "time", "chance", "price"];
 const TIER_IDS: TierId[] = ["cautelosas", "normais", "arriscadas"];
@@ -20,6 +20,7 @@ export function parsePrefs(raw: string | null): Prefs {
     contrast: row?.contrast === true,
     leagues: row?.leagues === "principais" ? "principais" : "todas",
     order: ORDERS.includes(row?.order as PickOrder) ? row!.order! : "best",
+    crest: typeof row?.crest === "string" ? row.crest.slice(0, 120) : "",
   };
 }
 export function loadPrefs(): Prefs {

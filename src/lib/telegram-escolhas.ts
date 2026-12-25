@@ -1,4 +1,5 @@
 /** Respostas do bot com as mesmas escolhas, o mesmo registo e as mesmas contas que a app mostra. */
+import { LIVE_SOURCE } from "./ao-vivo.ts";
 import { TIERS, type BetTiers, type TierId } from "./bet-tiers.ts";
 import { hitRange, tally, type PublicPicks, type SavedPick } from "./day-picks.ts";
 import { duel, findClubs, plainName, type RankedClub } from "./duelo.ts";
@@ -82,12 +83,13 @@ export function formatTeamMatch(match: MatchView, tiers: BetTiers | null, appUrl
   return [
     `⚽ *${e(`${match.home} – ${match.away}`)}*`,
     e(live ? `${match.league} · a decorrer: ${match.homeScore ?? 0}–${match.awayScore ?? 0} (${match.detail})` : `${match.league} · ${day(match.kickoff)} às ${time(match.kickoff)}`), "",
-    ...(live ? [e("O jogo já começou. Usa /live para o prognóstico com o resultado atual.")] : [
+    ...(live ? [e(match.aoVivo ? "O jogo já começou." : "O jogo já começou. Usa /live para o prognóstico com o resultado atual.")] : [
       `${e(match.home)} *${e(percent(p.home))}* · ${e("Empate")} *${e(percent(p.draw))}* · ${e(match.away)} *${e(percent(p.away))}*`,
       e(`Golos esperados: ${match.homeXg.toFixed(1).replace(".", ",")} – ${match.awayXg.toFixed(1).replace(".", ",")}`),
       ...(bets.length ? ["", ...bets, "", `_${e(RULE)}_`] : []),
       ...(!match.odds && match.modelSource !== "historical-strength" ? [`_${e("Poucos dados sobre estas equipas: leva estas percentagens com cautela.")}_`] : []),
     ]),
+    ...(live && match.aoVivo ? [`[Powered by SportScore](${LIVE_SOURCE.url})`] : []),
     ...link(appUrl),
   ].join("\n");
 }
