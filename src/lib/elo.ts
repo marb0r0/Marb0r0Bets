@@ -41,6 +41,8 @@ export const ELO_START: Record<string, EloParams> = {
   nhl: { k: 6, home: 35, carry: 0.7, rest: 20 },
   mlb: { k: 4, home: 24, carry: 0.67, rest: 0 },
   "nba-development": { k: 12, home: 45, carry: 0.4, rest: 20 },
+  "ncaa-m": { k: 22, home: 65, carry: 0.6, rest: 0 },
+  "ncaa-f": { k: 24, home: 60, carry: 0.6, rest: 0 },
   "mens-college-hockey": { k: 14, home: 45, carry: 0.6, rest: 0 },
   "college-football": { k: 30, home: 55, carry: 0.6, rest: 0 },
   "rugbi-clubes": { k: 20, home: 80, carry: 0.8, rest: 0 },
