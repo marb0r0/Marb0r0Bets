@@ -57,7 +57,7 @@ export const loadLearning = (fetcher?: typeof fetch) => readData<Learning>("apre
 export const loadOpenGames = (fetcher?: typeof fetch) => readData<OpenFile>("abertos/jogos.json", fetcher);
 export const loadCouncil = (fetcher?: typeof fetch) => readData<CouncilFile>("conselho.json", fetcher);
 export const loadMarket = (fetcher?: typeof fetch) => readData<MarketFile>("mercado.json", fetcher);
-/** Carrega o Elo de clubes, as notas pelas odds e o conselho para os jogos lidos a seguir. Sem eles a previsão fica com o modelo base. */
+/** Carrega o Elo de clubes, as odds dos jogos anteriores e o conselho para os jogos lidos a seguir. Sem eles a previsão fica com o modelo base. */
 export async function primeClubElo(fetcher?: typeof fetch): Promise<void> {
   const [clubs, council, states, market] = await Promise.all([readData<ClubEloFile>("clubes.json", fetcher), loadCouncil(fetcher), readData<CouncilStates>("conselho-equipas.json", fetcher), loadMarket(fetcher)]);
   setClubElo(clubs);

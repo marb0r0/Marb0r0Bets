@@ -1,15 +1,13 @@
 /**
- * Odds dos jogos já disputados, convertidas em golos, para as notas das equipas (src/lib/market-strength.ts).
+ * Odds dos jogos já disputados, convertidas em golos, para src/lib/market-strength.ts.
  *
  * A ESPN guarda as odds de cada jogo durante mais de um ano. Cada recolha lê primeiro os jogos recentes e usa o que
  * sobra do limite para recuar mês a mês. Só se guarda a diferença e o total de golos que a odd implica.
  */
 import { anchorMatchToMarket, impliedTotalGoals, type MarketOdds, type MarketTotal, type MatchView } from "../src/lib/football.ts";
-import { MarketRatings, type MarketView, type PriceRow } from "../src/lib/market-strength.ts";
+import type { PriceRow } from "../src/lib/market-strength.ts";
 import { parseMonth, type MonthGame } from "../src/lib/espn-month.ts";
 import type { OpenGame } from "../src/lib/open-leagues.ts";
-import { performanceGoals } from "../src/lib/shot-strength.ts";
-import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { blank } from "./aprender.ts";
 
 const DAY = 86_400_000, KEEP_DAYS = 420, MONTHS_BACK = 12, WORKERS = 5;
@@ -141,29 +139,4 @@ export function notePrices(options: { read: <T>(name: string, fallback: T) => T;
     if (changed) savePrices(write, league, rows, now);
   }
   return noted;
-}
-
-/** Percorre os jogos com odds por ordem. `before` diz o que as notas sabiam antes de cada jogo do histórico. */
-export function walkPrices(rows: readonly PriceRow[], history: readonly HistoricalMatchResult[]): { ratings: MarketRatings; before: Map<string, MarketView>; games: number } {
-  const ratings = new MarketRatings(), before = new Map<string, MarketView>(), prices = new Map(rows.map((r) => [`${r[0]}|${r[1]}|${r[2]}`, r]));
-  const played = new Map(history.map((g) => [keyOf(g), g]));
-  const all = new Map([...rows.map((r) => ({ kickoff: r[0], home: r[1], away: r[2] })), ...history].map((g) => [keyOf(g), Date.parse(g.kickoff)]));
-  // Jogos à mesma hora não sabem uns dos outros.
-  const order = [...all].filter(([, at]) => Number.isFinite(at)).sort((a, b) => a[1] - b[1]);
-  let games = 0;
-  for (let i = 0; i < order.length;) {
-    let j = i;
-    while (j < order.length && order[j][1] === order[i][1]) j += 1;
-    const slot = order.slice(i, j).map(([key]) => key);
-    for (const key of slot) { const g = played.get(key), view = g && ratings.read(g.home, g.away); if (view) before.set(key, view); }
-    for (const key of slot) {
-      const row = prices.get(key), g = played.get(key);
-      if (!row || row[3] === null) continue;
-      const home = g && performanceGoals(g.homeGoals, g.homeShotsOnTarget, g.homeTotalShots), away = g && performanceGoals(g.awayGoals, g.awayShotsOnTarget, g.awayTotalShots);
-      ratings.add(row[1], row[2], row[3], row[4], home !== undefined && away !== undefined ? { gap: home - away, total: home + away } : null);
-      games += 1;
-    }
-    i = j;
-  }
-  return { ratings, before, games };
 }

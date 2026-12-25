@@ -79,9 +79,8 @@ export function pickReasons({ match, bet }: Pick<DayPick, "match" | "bet">): str
     const { gap } = match.clubElo;
     reasons.push(Math.abs(gap) < 0.35 ? "Contando todas as provas, as duas equipas estão ao mesmo nível." : `Contando todas as provas, ${gap > 0 ? match.home : match.away} é a equipa mais forte, já com o fator casa.`);
   }
-  if (match.mercado && !match.odds) {
-    const { gap } = match.mercado;
-    reasons.push(Math.abs(gap) < 0.25 ? "Pelas odds dos jogos anteriores, as duas equipas valem quase o mesmo." : `Pelas odds dos jogos anteriores, ${gap > 0 ? match.home : match.away} é a equipa mais forte, já com o fator casa.`);
+  if (match.mercado && !match.odds && Math.abs(match.mercado.gap) >= 0.15) {
+    reasons.push(`Nos jogos anteriores, as casas deram mais valor a ${match.mercado.gap > 0 ? match.home : match.away} do que o nosso modelo, e a previsão já conta com isso.`);
   }
   if (match.council) {
     const force = opinionsOf(match.council).filter((x) => x.tipo === "forca"), home = force.filter((x) => x.golos > 0.15).length, away = force.filter((x) => x.golos < -0.15).length;

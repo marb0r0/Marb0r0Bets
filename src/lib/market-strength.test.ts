@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectPrices, impliedGoals, notePrices, readEspnOdds, walkPrices, type EspnOdds, type PriceState } from "../../scripts/mercado.ts";
-import { blank, testMarket } from "../../scripts/aprender.ts";
+import { collectPrices, impliedGoals, notePrices, readEspnOdds, type EspnOdds, type PriceState } from "../../scripts/mercado.ts";
+import { blank, learnCouncil, testMarket } from "../../scripts/aprender.ts";
 import { applyHistoricalStrengthToMatch } from "./football.ts";
 import { blendMarket, MarketRatings, MARKET_VERSION, marketFor, setMarketRatings, type MarketFile, type PriceRow } from "./market-strength.ts";
 import type { MonthGame } from "./espn-month.ts";
@@ -13,22 +13,18 @@ const espn = (home: [number, number], away: [number, number], open: ReturnType<t
   homeTeamOdds: { open: price(home[0]), close: price(home[1]) }, awayTeamOdds: { open: price(away[0]), close: price(away[1]) }, open, close,
 });
 
-test("as notas aproximam-se do que as odds dizem e só respondem com as duas equipas conhecidas", () => {
-  const ratings = new MarketRatings();
+test("o desvio aproxima-se do que as odds dizem a mais do que o modelo", () => {
+  const ratings = new MarketRatings(), model = { gap: 0.4, total: 2.6 };
   assert.equal(ratings.read("A", "B"), null);
-  for (let i = 0; i < 12; i++) { ratings.add("A", "B", 1.4, 3, null); ratings.add("B", "A", -0.8, 3, null); }
+  ratings.add("A", "B", { gap: 1, total: null }, model);
+  const first = ratings.read("A", "B")!;
+  // Uma odd só já conta, mas não de uma vez.
+  assert.ok(first.gap > 0.2 && first.gap < 0.4 && first.total === 0, JSON.stringify(first));
+  for (let i = 0; i < 25; i++) ratings.add("A", "B", { gap: 1, total: 3 }, model);
   const view = ratings.read("A", "B")!;
-  assert.ok(Math.abs(view.gap - 1.4) < 0.25 && Math.abs(view.total - 3) < 0.2, JSON.stringify(view));
-  assert.deepEqual(view.jogos, [24, 24]);
+  assert.ok(Math.abs(view.gap - 0.6) < 0.03 && Math.abs(view.total - 0.4) < 0.05, JSON.stringify(view));
+  assert.deepEqual(view.jogos, [26, 26]);
   assert.equal(ratings.read("A", "C"), null);
-});
-
-test("ganhar por mais do que a odd esperava sobe um pouco a nota", () => {
-  const plain = new MarketRatings(), surprised = new MarketRatings();
-  plain.add("A", "B", 0.3, 2.6, null);
-  surprised.add("A", "B", 0.3, 2.6, { gap: 3, total: 5 });
-  const lift = surprised.read("A", "B")!.gap - plain.read("A", "B")!.gap;
-  assert.ok(lift > 0.05 && lift < 0.4, String(lift));
 });
 
 test("o fecho gravado com o jogo a decorrer é trocado pela abertura", () => {
@@ -43,25 +39,29 @@ test("o fecho gravado com o jogo a decorrer é trocado pela abertura", () => {
   assert.equal(impliedGoals({ home: 1.1, draw: 1.1, away: 1.1 }, null), null);
 });
 
-test("cada jogo só vê as odds anteriores, e os marcados para a mesma hora não se veem", () => {
-  const day = (n: number) => `2026-10-${String(n).padStart(2, "0")}T15:00Z`;
-  const rows: PriceRow[] = [[day(1), "A", "B", 1, 2.8, 1], [day(8), "B", "A", -1, 2.8, 1], [day(8), "A", "C", 2, 3, 1], [day(20), "A", "B", 1, 2.8, 0]];
-  const game = (kickoff: string, home: string, away: string) => ({ leagueId: "x.1", kickoff, home, away, homeGoals: 1, awayGoals: 0 });
-  const { before, ratings, games } = walkPrices(rows, [game(day(1), "A", "B"), game(day(8), "B", "A"), game(day(8), "A", "C")]);
-  assert.equal(before.has(`${day(1)}|A|B`), false);
-  assert.deepEqual(before.get(`${day(8)}|B|A`)!.jogos, [1, 1]);
-  assert.equal(before.has(`${day(8)}|A|C`), false);
-  assert.equal(games, 4);
-  assert.ok(ratings.read("A", "B")!.gap > 0.5);
+test("a aprendizagem só usa odds de jogos anteriores e conta também as dos próximos", () => {
+  const teams = ["A", "B", "C", "D"], start = Date.parse("2026-08-01T15:00Z"), games = Array.from({ length: 60 }, (_, i) => {
+    const home = teams[i % 4], away = teams[(i + 1 + (i >> 2) % 3) % 4];
+    return { leagueId: "por.1", kickoff: new Date(start + i * 2 * 86_400_000).toISOString(), home, away, homeGoals: (i * 7) % 3, awayGoals: (i * 5) % 3 };
+  });
+  const row = (g: (typeof games)[number], gap: number): PriceRow => [g.kickoff, g.home, g.away, gap, 2.7, 1];
+  const run = (rows: PriceRow[]) => learnCouncil({ leagues: new Map([["por.1", games]]), open: new Set(), eloBefore: () => null, prices: () => rows, before: null, now: "2026-12-25T00:00:00.000Z" });
+  assert.deepEqual(run([]).ratings, {});
+  const last = run([row(games[59], 3)]);
+  assert.equal(last.odds, 1);
+  // A odd do próprio jogo não entra na previsão dele.
+  assert.equal(last.market.campeonatos.jogos, 0);
+  const next: PriceRow = ["2026-12-28T20:00Z", "A", "B", 2.5, 3, 0];
+  assert.ok(run([next]).ratings["por.1"].equipas.A[0] > 0.2);
 });
 
 const file = (ativa: boolean): MarketFile => {
   const t = { ativa, jogos: 0, antes: 0, depois: 0, de: 0, a: 0 };
-  return { v: MARKET_VERSION, em: "2026-12-25T00:00:00Z", odds: 10, grupos: { campeonatos: t, novos: t }, ligas: { "por.1": { base: [0.3, 2.6], equipas: { Porto: [0.9, 0.1, 8], Tondela: [-0.6, 0, 8] } } } };
+  return { v: MARKET_VERSION, em: "2026-12-25T00:00:00Z", odds: 10, grupos: { campeonatos: t, novos: t }, ligas: { "por.1": { base: [0.1, 0], equipas: { Porto: [0.3, 0.1, 8], Tondela: [-0.2, 0, 8] } } } };
 };
-test("as notas só saem onde o teste as mantém em uso, e nunca nas taças", () => {
+test("os desvios só saem onde o teste as mantém em uso, e nunca nas taças", () => {
   setMarketRatings(file(true));
-  assert.deepEqual(marketFor("por.1", "campeonatos", "Porto", "Tondela"), { gap: 1.8, total: 2.7, jogos: [8, 8] });
+  assert.deepEqual(marketFor("por.1", "campeonatos", "Porto", "Tondela"), { gap: 0.6, total: 0.1, jogos: [8, 8] });
   assert.equal(marketFor("por.1", "tacas", "Porto", "Tondela"), null);
   assert.equal(marketFor("por.1", "campeonatos", "Porto", "constructor"), null);
   setMarketRatings(file(false));
@@ -71,16 +71,16 @@ test("as notas só saem onde o teste as mantém em uso, e nunca nas taças", () 
 
 test("a previsão usa as odds anteriores só enquanto o jogo não tem as suas", () => {
   const match = { ...blank("por.1", { home: "Porto", away: "Tondela", kickoff: "2026-12-30T20:00Z" }), season: { xg: [1.4, 1.2] as [number, number], base: [60, 12, 12] as [number, number, number] } };
-  const mercado = { gap: 1.8, total: 2.9, jogos: [8, 8] as [number, number] };
+  const mercado = { gap: 0.9, total: 0.2, jogos: [8, 8] as [number, number] };
   const plain = applyHistoricalStrengthToMatch(match, []), fed = applyHistoricalStrengthToMatch({ ...match, mercado }, []);
-  assert.ok(fed.model.home > plain.model.home + 0.15);
+  assert.ok(fed.model.home > plain.model.home + 0.1);
   const odds = { home: 1.9, draw: 3.5, away: 4.1 };
   assert.deepEqual(applyHistoricalStrengthToMatch({ ...match, mercado, odds }, []), { ...applyHistoricalStrengthToMatch({ ...match, odds }, []), mercado });
   const [h, a] = blendMarket(1.4, 1.2, mercado);
   assert.ok(h > a && a > 0.1);
 });
 
-test("o teste próprio tira as notas de uso quando pioram a previsão", () => {
+test("o teste próprio tira as odds de uso quando pioram a previsão", () => {
   const row = { at: 0, gap: 0.5, total: 2.6, raw: [], h: 2, a: 0 }, good = { ...row, gap: 1.2 }, bad = { ...row, gap: -1.2 };
   const many = (mixed: typeof row) => testMarket(Array.from({ length: 300 }, () => ({ row, mixed })));
   assert.equal(many(good).ativa, true);

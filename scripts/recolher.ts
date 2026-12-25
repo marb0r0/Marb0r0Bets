@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadMatchAgentContext, runMatchAgents, type MatchAgentReport } from "../src/lib/agent-engine.ts";
 import { TIERS } from "../src/lib/bet-tiers.ts";
-import { buildClubElo, hasClubElo, isClubCup, setClubElo, type ClubElo } from "../src/lib/club-elo.ts";
+import { buildClubElo, clubEloFor, hasClubElo, isClubCup, setClubElo, type ClubElo } from "../src/lib/club-elo.ts";
 import { RACE_VERSION, raceDates, SEASON_LEAGUES, simulateSeason, titleRace, type RacePoint, type RaceStore, type SeasonFile } from "../src/lib/epoca.ts";
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
@@ -37,8 +37,8 @@ import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "..
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { collectOpen } from "./recolher-abertos.ts";
 import { learnCouncil } from "./aprender.ts";
-import { collectPrices, notePrices, walkPrices, type PriceState } from "./mercado.ts";
-import { MARKET_VERSION, setMarketRatings, type MarketFile, type MarketView, type PriceRow } from "../src/lib/market-strength.ts";
+import { collectPrices, notePrices, type PriceState } from "./mercado.ts";
+import { MARKET_VERSION, setMarketRatings, type MarketFile, type PriceRow } from "../src/lib/market-strength.ts";
 import { sealAll } from "./selar.ts";
 import { collectSports } from "./recolher-modalidades.ts";
 import { addOpenGames } from "../server/open-games.ts";
@@ -173,7 +173,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   write("epoca.json", { em: nowIso, ligas, corrida } satisfies SeasonFile);
   log(`histórico: ${history.length} jogos, ${requests} pedidos, ${failures} falhas`);
 
-  // Odds dos jogos passados, para as notas das equipas. Sem elas a previsão continua com o modelo de remates.
+  // Odds dos jogos passados, para saber o que as casas viam e o modelo não. Sem elas fica o modelo.
   const priced = leagues.filter((id) => !isClubCup(id) && hasClubElo(id));
   const prices = await collectPrices({ read, write, leagues: priced, recent: [...recent.values()], state: (state.odds ??= { meses: {}, semOdds: {} }), now: nowMs, budget: options.prices ?? PRICE_REQUESTS, log })
     .catch((error) => { log(`odds passadas: ${error instanceof Error ? error.message : error}`); return new Map<string, Map<string, PriceRow>>(); });
@@ -182,24 +182,14 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   try {
     const leagueRows = new Map(leagues.map((id) => [id, history.filter((g) => g.leagueId === id)] as const));
     const openRows = [...OPEN_LEAGUE_IDS].map((id) => [id, unpackHistory(id, read<HistoryRow[]>(`historico/${id}.json`, []))] as const);
-    const marketBefore = new Map<string, MarketView>(), ligas: MarketFile["ligas"] = {};
-    let odds = 0;
-    for (const [id, rows] of [...leagueRows, ...openRows]) {
-      if (isClubCup(id)) continue;
-      const walk = walkPrices([...(prices.get(id)?.values() ?? read<PriceRow[]>(`mercado/${id}.json`, []))], rows), saved = walk.ratings.save();
-      if (!walk.games) continue;
-      odds += walk.games;
-      ligas[id] = saved;
-      for (const [key, view] of walk.before) marketBefore.set(`${id}|${key}`, view);
-    }
-    const council = learnCouncil({ marketBefore: (g) => marketBefore.get(`${g.leagueId}|${g.kickoff}|${g.home}|${g.away}`) ?? null, leagues: new Map([...leagueRows, ...openRows]), open: OPEN_LEAGUE_IDS, eloBefore: (g) => eloBefore.get(g) ?? null, before: read<CouncilFile | null>("conselho.json", null), now: nowIso });
+    const council = learnCouncil({ prices: (id) => [...(prices.get(id)?.values() ?? read<PriceRow[]>(`mercado/${id}.json`, []))], eloAfter: clubEloFor, leagues: new Map([...leagueRows, ...openRows]), open: OPEN_LEAGUE_IDS, eloBefore: (g) => eloBefore.get(g) ?? null, before: read<CouncilFile | null>("conselho.json", null), now: nowIso });
     write("conselho.json", council.file);
     write("conselho-equipas.json", council.states);
     setCouncil(council.file, council.states);
-    const market: MarketFile = { v: MARKET_VERSION, em: nowIso, odds, grupos: council.market, ligas };
+    const market: MarketFile = { v: MARKET_VERSION, em: nowIso, odds: council.odds, grupos: council.market, ligas: council.ratings };
     write("mercado.json", market);
     setMarketRatings(market);
-    log(`notas pelas odds: ${odds} jogos, ${Object.entries(council.market).map(([id, t]) => `${id} ${t.jogos} de teste ${t.ativa ? "em uso" : "fora"} (${(t.depois - t.antes).toFixed(4)})`).join(", ")}`);
+    log(`odds dos jogos anteriores: ${council.odds} jogos, ${Object.entries(council.market).map(([id, t]) => `${id} ${t.jogos} de teste ${t.ativa ? "em uso" : "fora"} (${(t.depois - t.antes).toFixed(4)})`).join(", ")}`);
     log(`conselho: ${Object.entries(council.file.grupos).map(([id, g]) => `${id} ${g.jogos} jogos ${g.ativa ? "em uso" : "a aprender"}${g.teste ? ` (${(g.teste.depois - g.teste.antes).toFixed(4)})` : ""}`).join(", ")}`);
   } catch (error) { log(`conselho: ${error instanceof Error ? error.message : error}`); }
 
