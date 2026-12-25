@@ -507,7 +507,6 @@ export default function SportsHub({
               </li>
             ))}
           </ol>
-          <p className="fine-print">Só compensa apostar se a tua casa pagar mais do que a odd mínima.</p>
         </section>
       )}
 

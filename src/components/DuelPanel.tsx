@@ -52,11 +52,10 @@ export function DuelPanel({ clubs }: { clubs: RankedClub[] }) {
           </div>
           <p className="duel-names"><b>{home.name}</b><span>Empate</span><b>{away.name}</b></p>
           <p className="muted-inline">
-            Golos esperados: {one(result.golos[0])} – {one(result.golos[1])}. Resultados mais prováveis: {result.scores.map((s) => `${s.score} (${pct(s.p)})`).join(", ")}. Mais de 2,5 golos: {pct(result.over25)}.
+            Golos esperados: {one(result.golos[0])} – {one(result.golos[1])}
           </p>
         </div>
       ) : <p className="muted-inline">Escolhe dois clubes diferentes.</p>}
-      <p className="fine-print">Conta só a força geral de cada clube. Num jogo marcado, usa a previsão do próprio jogo: conhece melhor a forma e as odds.</p>
     </section>
   );
 }

@@ -5,29 +5,23 @@ import type { AgentLearningState } from "../lib/agent-learning";
 import { buildBetTiers, TIERS, type TierId } from "../lib/bet-tiers";
 import { BETCLIC_CHANGED_EVENT, loadBetclicOdds } from "../lib/betclic-odds";
 import {
-  buildDayPicks, DAY_PICKS_KEY, hitRange, loadSavedPicks, MEASURED_HITS, mergePicks, PICKS_SHOWN, pinPublicPicks, pickReasons, tally, toSavedPick, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
+  buildDayPicks, DAY_PICKS_KEY, loadSavedPicks, mergePicks, PICKS_SHOWN, pinPublicPicks, pickReasons, tally, toSavedPick, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
 } from "../lib/day-picks";
 import { fetchPublicPicks } from "../lib/dados-client";
 import { sharePicks } from "../lib/imagem-escolhas";
 import type { MatchView } from "../lib/football";
 import { loadPrefs, savePrefs, type PickOrder } from "../lib/preferencias";
 import { PRIORITY_LEAGUE_IDS } from "../lib/priority-leagues";
-import { probabilityMargin, tiersUnderWatch } from "../lib/qualidade";
+import { tiersUnderWatch } from "../lib/qualidade";
 import { swipeStep } from "../lib/touch-gestures";
 import type { SlipPick } from "../types";
 import { ShareButton } from "./MatchActions";
 import { SlowNotice } from "./SlowNotice";
-import { SeloRegisto } from "./SeloRegisto";
 import { TeamCrest } from "./MatchInsights";
 
 const MAIN = "principais";
 /** Quanto a casa paga acima do justo; sem odd da casa vai para o fim. */
 const priceEdge = (bet: DayPick["bet"]) => (bet.bookOdds === null ? -Infinity : bet.probability * bet.bookOdds - 1);
-const HINT: Record<TierId, string> = {
-  cautelosas: "Acertam mais vezes, pagam pouco.",
-  normais: "Equilíbrio entre risco e retorno.",
-  arriscadas: "Pagam melhor, falham mais vezes.",
-};
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
 const two = (value: number) => value.toFixed(2).replace(".", ",");
 
@@ -42,13 +36,13 @@ function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; s
       <p className="day-pick-game">
         <TeamCrest name={match.home} team={match.homeTeam} size={20} />
         <TeamCrest name={match.away} team={match.awayTeam} size={20} />
-        <span>{match.home} – {match.away}<small>{match.league}</small></span>
+        <span>{match.home} – {match.away}</span>
         <time dateTime={match.kickoff}>{timeOf(match.kickoff)}</time>
       </p>
       <div className="day-pick-bet">
         <div>
           <strong>{bet.title}</strong>
-          <span className="day-pick-chance"><b>{Math.round(bet.probability * 100)}%</b> de hipóteses <small title="Margem de erro da percentagem">(±{Math.max(1, Math.round(probabilityMargin(bet.probability, match) * 100))})</small>{bet.bookOdds !== null && `. Compensa acima de ${two(bet.fairOdds)}`}</span>
+          <span className="day-pick-chance"><b>{Math.round(bet.probability * 100)}%</b>{bet.bookOdds !== null && ` odd mínima ${two(bet.fairOdds)}`}</span>
         </div>
         <button
           type="button" className="secondary-btn" aria-pressed={active}
@@ -59,11 +53,11 @@ function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; s
           })}
         >
           <b>{two(odds)}</b>
-          <small>{active ? "no boletim" : bet.bookOdds !== null ? "na casa" : "odd justa"}</small>
+          <small>{active ? "no boletim" : bet.bookOdds !== null ? "na casa" : "mínima"}</small>
         </button>
       </div>
       <details className="coupon-why">
-        <summary>Porquê: <span>{pickReasons(pick)[1]}</span></summary>
+        <summary>Porquê</summary>
         <ul>{pickReasons(pick).map((reason) => <li key={reason}>{reason}</li>)}</ul>
         <div className="day-pick-more">
           <button type="button" className="link-btn" onClick={() => onInspectMatch(match.id)}>Ver o jogo <ChevronRight size={15} /></button>
@@ -74,35 +68,15 @@ function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; s
   );
 }
 
-function Results({ picks, day, shared }: { picks: SavedPick[]; day: string; shared: boolean }) {
+function Results({ picks, day }: { picks: SavedPick[]; day: string }) {
   const today = picks.filter((p) => p.day === day && p.won !== undefined).sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff));
   const all = tally(picks);
-  if (!all.done) return <SeloRegisto />;
+  if (!all.done) return null;
   const now = tally(today);
-  const range = hitRange(all.won, all.done).map((v) => Math.round(v * 100));
-  const misses = picks.filter((p) => p.won === false && p.probability >= 0.6).sort((a, b) => b.probability - a.probability).slice(0, 3);
   return (
     <section aria-labelledby="day-results">
       <h2 id="day-results">Como correram</h2>
-      <p className="muted-inline">
-        {now.done > 0 && `Neste dia: ${now.won} certas em ${now.done}. `}
-        Últimos 30 dias: {all.won} certas em {all.done}; pelas percentagens esperávamos {Math.round(all.expected)}.
-        {shared && " São as mesmas para todos e ficam gravadas antes de cada jogo."}
-        {all.done < 50 ? " Ainda são poucas para tirar conclusões." : ` A taxa de acerto real anda entre ${range.join("% e ")}%.`}
-      </p>
-      <ul className="tier-record">
-        {TIERS.map(({ id, name }) => {
-          const t = tally(picks.filter((p) => p.tier === id));
-          return t.done ? <li key={id}><b>{name}</b> {t.won} certas em {t.done}, esperávamos {Math.round(t.expected)}{t.done >= 30 && t.expected - t.won > 2 * Math.sqrt(t.expected * (1 - t.expected / t.done)) ? ". Estamos confiantes demais aqui" : ""}</li> : null;
-        })}
-      </ul>
-      <SeloRegisto />
-      {misses.length > 0 && (
-        <details className="coupon-why">
-          <summary>Onde falhámos com mais confiança</summary>
-          <ul>{misses.map((p) => <li key={`${p.tier}:${p.matchId}`}>{p.title}, a {Math.round(p.probability * 100)}%: {p.match} acabou {p.score}.</li>)}</ul>
-        </details>
-      )}
+      <p>{now.done > 0 && `Neste dia: ${now.won} em ${now.done}. `}Últimos 30 dias: {all.won} em {all.done}.</p>
       {today.length > 0 && (
         <ul className="day-results">
           {today.map((p) => (
@@ -207,7 +181,6 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
       ) : (
         <section aria-label="Melhores apostas do dia">
           <div className="day-picks-bar">
-            <p className="muted-inline">{upcoming.length} {upcoming.length === 1 ? "jogo" : "jogos"} por começar. Uma aposta por jogo em cada categoria.</p>
             <div className="day-picks-filters">
               {leagues.length > 1 && (
                 <select value={activeLeague} onChange={(e) => setLeague(e.target.value)} aria-label="Liga">
@@ -238,14 +211,12 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
               if (step) setTier((now) => TIERS[Math.max(0, Math.min(TIERS.length - 1, TIERS.findIndex((t) => t.id === now) + step))].id);
             }}
           >
-            {TIERS.map(({ id, name, range }) => {
+            {TIERS.map(({ id, name }) => {
               const list = listOf(id), shown = open[id] ? list : list.slice(0, PICKS_SHOWN);
               return (
                 <section key={id} className={`day-tier is-${id}${tier === id ? " is-chosen" : ""}`} aria-labelledby={`day-tier-${id}`}>
                   <header>
                     <h2 id={`day-tier-${id}`}>{name}</h2>
-                    <p>{range[0].toUpperCase() + range.slice(1)}. {HINT[id]}</p>
-                    <p className="day-tier-hits">Nos testes com jogos passados, acertaram <b>{MEASURED_HITS[id]} em cada 100</b>.</p>
                   </header>
                   {list.length === 0 && <p className="muted-inline">Sem apostas desta categoria {activeLeague === "all" ? "neste dia" : activeLeague === MAIN ? "nas ligas principais" : "nesta liga"}.</p>}
                   <ul>{shown.map((pick) => <PickCard key={`${pick.match.id}:${pick.bet.id}`} pick={pick} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />)}</ul>
@@ -266,15 +237,9 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
           >
             <ImageDown size={18} /> <span aria-live="polite">{{ "a preparar": "A preparar…", partilhada: "Imagem partilhada", guardada: "Imagem guardada", falhou: "Não consegui criar a imagem" }[sharing] ?? "Partilhar como imagem"}</span>
           </button>
-          <details className="pick-help">
-            <summary>O que querem dizer estes números?</summary>
-            <p><b>72% (±8):</b> a nossa estimativa é 72%, e o valor verdadeiro deve andar entre 64% e 80%. A margem é maior quando conhecemos poucos jogos das equipas.</p>
-            <p><b>Odd justa:</b> a mínima para compensar, pelas nossas contas. Se a tua casa pagar menos do que isso, não apostes.</p>
-            <p><b>Menos de cinco escolhas:</b> não havia mais jogos com dados suficientes. Preferimos mostrar menos.</p>
-          </details>
         </section>
       )}
-      <Results picks={results} day={day} shared={shared !== null} />
+      <Results picks={results} day={day} />
     </div>
   );
 }

@@ -18,16 +18,12 @@ const useCouncil = () => {
 function PastOdds({ match }: { match: MatchView }) {
   const view = match.mercado;
   if (!view) return null;
-  const even = Math.abs(view.gap) < 0.05, seen = Math.min(...view.jogos), goals = Math.abs(view.total) < 0.05 ? "" : ` Também esperavam ${view.total > 0 ? "mais" : "menos"} golos (${one(view.total)}).`;
+  const even = Math.abs(view.gap) < 0.05, goals = Math.abs(view.total) < 0.05 ? "" : ` Também esperavam ${view.total > 0 ? "mais" : "menos"} golos (${one(view.total)}).`;
   return (
     <section className="council" aria-labelledby={`past-odds-${match.id}`}>
       <h3 id={`past-odds-${match.id}`}>O que as casas viram nos jogos anteriores</h3>
       <p>
         {even ? "As casas avaliaram estas equipas como o nosso modelo." : <>As casas deram mais valor a <b>{view.gap > 0 ? match.home : match.away}</b> do que o nosso modelo: {one(view.gap)} golos de diferença.</>}{goals}
-      </p>
-      <p className="fine-print">
-        {seen === 1 ? "Uma das equipas só tem um jogo com odds conhecidas." : `Cada equipa tem pelo menos ${seen} jogos com odds conhecidas.`}{" "}
-        {match.odds ? "Este jogo já tem odds próprias, e são essas que contam na previsão." : "Este jogo ainda não tem odds, por isso a previsão junta esta diferença."}
       </p>
     </section>
   );
@@ -53,7 +49,7 @@ function Experts({ match }: { match: MatchView }) {
       <ul className="council-list">
         {force.map((x) => (
           <li key={x.id}>
-            <span><b>{x.nome}</b><small>{x.ve}</small></span>
+            <span><b>{x.nome}</b></span>
             <span className="council-bar" role="img" aria-label={Math.abs(x.golos) < 0.05 ? "equilíbrio" : `${one(x.golos)} golos a favor de ${x.golos > 0 ? match.home : match.away}`}>
               <i className={x.golos >= 0 ? "is-home" : "is-away"} style={{ width: `${(Math.abs(x.golos) / scale) * 50}%` }} />
             </span>
@@ -61,10 +57,6 @@ function Experts({ match }: { match: MatchView }) {
           </li>
         ))}
       </ul>
-      {goals.length > 0 && <p className="muted-inline">Golos no jogo: {goals.map((x) => `${x.nome.toLowerCase()} ${one(x.golos)}`).join(", ")}.</p>}
-      <p className="fine-print">
-        Em golos de vantagem, já com o fator casa. {match.council.ativa ? "Neste tipo de campeonato, o conselho corrige a previsão, porque o teste mostrou que melhora." : "Neste tipo de campeonato, o conselho ainda está a aprender e não mexe na previsão."}
-      </p>
     </section>
   );
 }
