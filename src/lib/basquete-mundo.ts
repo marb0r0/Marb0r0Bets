@@ -16,7 +16,7 @@ export const FRANCE: WorldLeague = { id: "franca-elite", name: "Liga de França"
 export const LITHUANIA: WorldLeague = { id: "lituania-lkl", name: "Liga da Lituânia" };
 export const WORLD_NAMES: ReadonlySet<string> = new Set([...WORLD_LEAGUES, FRANCE, LITHUANIA].map((l) => l.name));
 
-const NAMES: Record<string, string> = { "Lisboa e Benfica": "Benfica", "CD Povoa": "Póvoa", "Turk Telekom": "Türk Telekom" };
+const NAMES: Record<string, string> = { "Lisboa e Benfica": "Benfica", "CD Povoa": "Póvoa", "Porto": "FC Porto", "Vitoria SC": "Vitória SC", "Ovarense Aerosoles": "Ovarense", "UD Oliveirense": "Oliveirense", "Turk Telekom": "Türk Telekom" };
 /** Nome curto e em português, sem o que a fonte acrescenta. */
 export const worldTeam = (name: string): string => (Object.prototype.hasOwnProperty.call(NAMES, name) ? NAMES[name] : name.replace(/\s+B\.?C\.?$/, "").trim());
 

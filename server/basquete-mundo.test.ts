@@ -71,12 +71,12 @@ test("a recolha aprende dia a dia, para quando a fonte falha e nunca guarda os j
   }) as typeof fetch;
   const tools = { read: <T,>(name: string, fallback: T) => (files[name] as T) ?? fallback, write: (name: string, value: unknown) => { files[name] = value; }, log: () => undefined, fetcher, now: new Date("2026-12-25T10:00:00Z") };
   const state = await learnWorld(tools);
-  assert.equal(asked.length, 12);
-  assert.equal(state.modelos[0].jogos, 12);
+  assert.equal(asked.length, 20);
+  assert.equal(state.modelos[0].jogos, 20);
   assert.ok(!JSON.stringify(files).includes("2026-12-19T15:00"));
   broken = true;
   const stopped = await learnWorld(tools);
-  assert.deepEqual([asked.length, stopped.dia], [13, state.dia]);
+  assert.deepEqual([asked.length, stopped.dia], [21, state.dia]);
 });
 
 test("no ténis guarda os sets, menos quando há desistência", () => {
