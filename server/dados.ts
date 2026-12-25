@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { unpackHistory, type HistoryRow } from "../src/lib/espn-month.ts";
 import { setClubElo, type ClubEloFile } from "../src/lib/club-elo.ts";
 import type { PublicPicks } from "../src/lib/day-picks.ts";
+import type { SeasonFile } from "../src/lib/epoca.ts";
 import type { EloFile } from "../src/lib/elo.ts";
 import type { EvidenceSummary } from "../src/lib/evidence.ts";
 import type { Learning } from "../src/lib/learning.ts";
@@ -51,7 +52,10 @@ export const loadOpenGames = (fetcher?: typeof fetch) => readData<OpenFile>("abe
 export async function primeClubElo(fetcher?: typeof fetch): Promise<void> {
   setClubElo(await readData<ClubEloFile>("clubes.json", fetcher));
 }
-export const loadPublicPicks = (fetcher?: typeof fetch) => readData<PublicPicks>("escolhas.json", fetcher);
+export async function loadPublicPicks(fetcher?: typeof fetch): Promise<PublicPicks | null> {
+  const file = await readData<PublicPicks>("escolhas.json", fetcher);
+  return Array.isArray(file?.escolhas) ? file : null;
+}
 /** Os registos são conferidos em cada recolha; aqui volta a conferir-se a corrente dos últimos meses. */
 const SEAL_MONTHS = 3;
 export async function loadSeal(seen: number | null, fetcher?: typeof fetch): Promise<{ selo: SealHead; visto: string | null } | null> {
@@ -65,6 +69,8 @@ export async function loadSeal(seen: number | null, fetcher?: typeof fetch): Pro
   const broken = checkSeals((text) => createHash("sha256").update(text).digest("hex"), blocks, { livros: {}, escolhas: [] }).alterados.filter((k) => k.startsWith("bloco"));
   return { selo: { ...head, alterados: [...new Set([...head.alterados, ...broken])] }, visto };
 }
+export const loadClubs = (fetcher?: typeof fetch) => readData<ClubEloFile>("clubes.json", fetcher);
+export const loadSeason = (fetcher?: typeof fetch) => readData<SeasonFile>("epoca.json", fetcher);
 export const loadElo = (fetcher?: typeof fetch) => readData<EloFile>("elo.json", fetcher);
 export const loadSummary = (fetcher?: typeof fetch) => readData<EvidenceSummary>("resumo.json", fetcher);
 

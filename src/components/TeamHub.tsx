@@ -1,4 +1,5 @@
 import { isAdmin } from "../lib/role";
+import { ClubRanking, SeasonOutlook } from "./SeasonOutlook";
 import { useEffect, useMemo, useState } from "react";
 import { Database, MapPin, ShieldCheck, Trophy, Users } from "lucide-react";
 import { COMPETITIONS } from "../lib/football";
@@ -32,7 +33,7 @@ function feedErrorPt(error: unknown, fallback: string): string {
     : error.message;
 }
 
-type TeamTab = "standings" | "team" | "squad";
+type TeamTab = "standings" | "team" | "squad" | "ranking";
 
 export default function TeamHub() {
   const [tab, setTab] = useState<TeamTab>("standings");
@@ -463,7 +464,18 @@ export default function TeamHub() {
         >
           Plantel e jogadores {squad.length > 0 ? `(${squad.length})` : ""}
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "ranking"}
+          className={tab === "ranking" ? "seg-tab active" : "seg-tab"}
+          onClick={() => setTab("ranking")}
+        >
+          Ranking de clubes
+        </button>
       </div>
+
+      {tab === "ranking" && <ClubRanking />}
 
       {tab === "standings" && (
         <div className="stack-lg">
@@ -528,7 +540,9 @@ export default function TeamHub() {
             )}
           </div>
 
-          {table.length > 0 && (
+          <SeasonOutlook leagueId={leagueId} />
+
+          {isAdmin() && table.length > 0 && (
             <div>
               <div className="subpanel-head">
                 <div>

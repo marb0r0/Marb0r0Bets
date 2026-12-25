@@ -53,6 +53,29 @@ Correção por mercado sem odds de golos: refeita depois de o total recuar para 
 
 As cinco escolhas do dia por categoria, sem odds, em 437 dias: cautelosas 85,0% previsto e 84,7% real; normais 70,4% e 68,9%; arriscadas 51,1% e 49,4% (1962 apostas cada). A odds justas o retorno é perto de zero: acertar muito não é ganhar dinheiro. `escolhas.json` guarda o que a página mostrou antes de cada jogo; os jogos com prolongamento ficam sem resultado, porque as apostas valem 90 minutos.
 
+## Cantos e domínio
+
+`estimateShotStrength` segue a diferença de cantos de cada equipa, ajustada ao adversário (taxa 0,05), e soma 0,105 golos por canto à diferença esperada (0,075 depois da mistura com o Elo). Em 17 810 jogos de campeonato, por validação cruzada em seis períodos, o Log Loss do 1X2 desce 0,0025 (−0,0034 a −0,0015) e melhora nos seis. `stretchTotal`: total + 0,15 × |diferença| − 0,12; mais de 2,5 golos −0,0010 (−0,0016 a −0,0005). Remates totais: sem ganho, ficam de fora.
+
+Com o código da aplicação, nos 6286 jogos de campeonato mais recentes: 1,0103 → 1,0083 (−0,0035 a −0,0005).
+
+Medidos os votos em 23 270 jogos: três agentes de cantos acertavam 5 a 6 em cada 100 a mais do que o modelo previa. Com os cantos no modelo essa diferença desaparece, e nenhum agente acrescenta de forma clara. "H2H / Dérbi / 2.ª mão" acertava menos 2,7 em cada 100 e deixou de votar. Correções de cantos e remates refeitas: "Fora: mais de 3,5 cantos" previa 68,3% e acontecia 61,8%.
+
+## Fim da época
+
+`epoca.ts` simula 5000 vezes os pares por jogar em 12 campeonatos a duas voltas (`epoca.json`). Teste na época 2025/26, em quatro datas (novembro a março), 2808 previsões:
+
+| Previsto | Casos | Média prevista | Aconteceu |
+|---|---|---|---|
+| 5 a 20% | 259 | 11% | 10% |
+| 20 a 40% | 165 | 29% | 26% |
+| 40 a 60% | 111 | 49% | 59% |
+| 60 a 80% | 72 | 70% | 72% |
+| 80 a 95% | 73 | 88% | 90% |
+| 95% ou mais | 91 | 99% | 100% |
+
+Os parâmetros dos golos foram escolhidos em parte com jogos da mesma época. Desempate por diferença de golos; sem castigos de pontos.
+
 ## Selo do registo
 
 `scripts/selar.ts` corre no fim de cada recolha e junta um bloco a `selos/AAAA-MM.json`: código de cada prognóstico, resultado e escolha que mudou, mais o selo do bloco anterior. O primeiro bloco (n = 0) sela o que já existia e não prova que foi gravado antes dos jogos; os seguintes provam. Um prognóstico só pode voltar a ser selado até 15 minutos depois do início do jogo, e um resultado só uma vez.

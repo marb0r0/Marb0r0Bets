@@ -1,3 +1,5 @@
+import type { ClubEloFile } from "./club-elo";
+import type { SeasonFile } from "./epoca";
 import type { PublicPicks } from "./day-picks";
 import type { EloFile } from "./elo";
 import type { EvidenceSummary } from "./evidence";
@@ -58,6 +60,17 @@ export function fetchSeal(): Promise<SealStatus | null> {
     return { selo: reply.selo, refeito };
   })();
   return seal;
+}
+
+let clubs: Promise<ClubEloFile | null> | null = null;
+export function fetchClubs(): Promise<ClubEloFile | null> {
+  clubs ??= get<{ clubes: ClubEloFile | null }>("clubes").then((r) => { if (!r?.clubes?.clubes) clubs = null; return r?.clubes?.clubes ? r.clubes : null; });
+  return clubs;
+}
+let season: Promise<SeasonFile | null> | null = null;
+export function fetchSeason(): Promise<SeasonFile | null> {
+  season ??= get<{ epoca: SeasonFile | null }>("epoca").then((r) => { if (!r?.epoca?.ligas) season = null; return r?.epoca?.ligas ? r.epoca : null; });
+  return season;
 }
 
 let elo: Promise<EloFile | null> | null = null;

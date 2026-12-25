@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, X } from "lucide-react";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
 import type { AgentLearningState } from "../lib/agent-learning";
-import { TIERS, type TierId } from "../lib/bet-tiers";
+import { buildBetTiers, TIERS, type TierId } from "../lib/bet-tiers";
 import { BETCLIC_CHANGED_EVENT, loadBetclicOdds } from "../lib/betclic-odds";
 import {
-  buildDayPicks, DAY_PICKS_KEY, hitRange, loadSavedPicks, MEASURED_HITS, mergePicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
+  buildDayPicks, DAY_PICKS_KEY, hitRange, loadSavedPicks, MEASURED_HITS, mergePicks, PICKS_SHOWN, pinPublicPicks, pickReasons, tally, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
 } from "../lib/day-picks";
 import { fetchPublicPicks } from "../lib/dados-client";
 import type { MatchView } from "../lib/football";
@@ -137,12 +137,16 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
   }, []);
 
   const upcoming = useMemo(() => matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > Date.now()), [matches]);
-  const picks = useMemo(() => {
+  const live = useMemo(() => {
     const reports = new Map(runAgentsForBoard(upcoming, agentContexts, null, { learningState: agentLearningState }).map((r) => [r.matchId, r]));
     return buildDayPicks({ matches: upcoming, reports, betclic: (id) => loadBetclicOdds(window.localStorage, id) });
   }, [upcoming, agentContexts, agentLearningState, betclicTick]);
 
   const [shared, setShared] = useState<PublicPicks | null>(null);
+  const picks = useMemo(
+    () => (shared ? pinPublicPicks(live, shared.escolhas, upcoming, (match) => buildBetTiers({ match, betclic: loadBetclicOdds(window.localStorage, match.id) })) : live),
+    [live, shared, upcoming]
+  );
   useEffect(() => {
     let active = true;
     void fetchPublicPicks().then((value) => { if (active) setShared(value); });

@@ -289,3 +289,44 @@ button.date-display:hover, button.date-display[aria-expanded="true"] { border-co
 .seal.is-broken summary { color: var(--danger); }
 .seal p { margin: 0 0 8px; max-width: 65ch; color: var(--text-muted); }
 .seal code { font-size: 13px; color: var(--text); }
+
+/* Resultados públicos, fim da época e ranking */
+.public-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; }
+.season-outlook, .club-ranking { min-width: 0; }
+.public-results .lesson-table, .season-table { min-width: 0; width: 100%; border-collapse: collapse; }
+.public-results .lesson-table td:first-child, .season-table td:first-child { white-space: normal; }
+.public-results .lesson-table :is(th, td):not(:first-child), .season-table :is(th, td):not(:first-child) { text-align: right; }
+.field-col { min-width: 0; }
+.field-col :is(select, input) { width: 100%; max-width: 100%; box-sizing: border-box; }
+.club-ranking .day-picks-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.club-ranking .day-picks-filters :is(input, select) { width: 100%; box-sizing: border-box; }
+@media (max-width: 640px) {
+  .public-results .lesson-table :is(th, td), .season-table :is(th, td) { padding: 10px 6px; font-size: 13px; white-space: normal; }
+  .season-end { display: none; }
+  .season-table { table-layout: fixed; }
+  .season-table :is(th, td) { padding: 10px 3px; }
+  .season-table th { font-size: 12px; letter-spacing: 0; }
+  .season-table th:first-child { width: 30%; }
+  .season-table th:nth-child(2) { width: 14%; }
+}
+.hit-bars { list-style: none; margin: 16px 0 8px; padding: 0; display: grid; gap: 18px; }
+.hit-bars li { --tier: var(--accent); }
+.hit-bars li.is-normais { --tier: var(--gold); }
+.hit-bars li.is-arriscadas { --tier: var(--danger); }
+.hit-bars p { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.hit-bar { position: relative; height: 12px; margin: 6px 0; border-radius: 4px; background: var(--surface-raised); }
+.hit-bar span { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--tier); }
+.hit-bar i { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; background: var(--text); box-shadow: 0 0 0 2px var(--bg); }
+.results-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.results-day { border-top: 1px solid var(--line); }
+.results-day summary { display: flex; justify-content: space-between; align-items: center; min-height: 48px; cursor: pointer; font-weight: 600; }
+.ranking-list { list-style: none; margin: 16px 0; padding: 0; background: var(--surface); border-radius: var(--radius-lg); }
+.ranking-list li { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 48px; padding: 6px 16px; }
+.ranking-list li + li { border-top: 1px solid var(--line); }
+.ranking-list li > span, .ranking-list small { color: var(--text-muted); }
+.ranking-list small { display: block; font-weight: 400; font-size: 13px; }
+.club-ranking .day-picks-filters { margin-top: 12px; }
+.club-ranking .day-picks-filters select { text-overflow: ellipsis; padding-right: 28px; }
+.today .fine-print + .secondary-btn { margin-top: 10px; }
+.club-ranking .day-picks-filters input { min-height: 44px; min-width: 0; font-size: 16px; }
+.top-pick-main > small { font-size: 13px; color: var(--text-muted); }

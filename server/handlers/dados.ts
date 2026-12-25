@@ -1,4 +1,4 @@
-import { loadElo, loadLeagueHistory, loadLearning, loadProfiles, loadPublicPicks, loadSeal, loadSummary } from "../dados.ts";
+import { loadClubs, loadElo, loadLeagueHistory, loadLearning, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSummary } from "../dados.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
 const MAX_HISTORY = 420;
@@ -27,6 +27,14 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
     const seen = readQueryString(req, "n");
     const seal = await loadSeal(/^\d{1,7}$/.test(seen) ? Number(seen) : null);
     return send(seal ?? { selo: null, visto: null }, Boolean(seal));
+  }
+  if (action === "clubes") {
+    const clubs = await loadClubs();
+    return send({ clubes: clubs }, Boolean(clubs));
+  }
+  if (action === "epoca") {
+    const season = await loadSeason();
+    return send({ epoca: season }, Boolean(season));
   }
   if (action === "elo") {
     const elo = await loadElo();

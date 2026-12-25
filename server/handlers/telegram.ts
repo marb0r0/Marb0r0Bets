@@ -2,8 +2,11 @@ import { ptTelegram } from "../../src/pt/texto.ts";
 import { matchApiFootballOdds } from "../api-football.ts";
 import { lisbonDateKey, lisbonDateOffsetKey, lisbonHourMinute, lisbonShortDateLabel, safeEqualSecret } from "./telegram/helpers.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evidence.ts";
-import { fetchFootballBoardByDateDirect, type MatchView } from "../../src/lib/football.ts";
-import { primeClubElo } from "../dados.ts";
+import { applyHistoricalStrengthToMatch, fetchFootballBoardByDateDirect, footballDateKey, type MatchView } from "../../src/lib/football.ts";
+import { loadLeagueHistory, loadOpenGames, loadPublicPicks, loadSeal, primeClubElo } from "../dados.ts";
+import { addOpenGames } from "../open-games.ts";
+import { buildBetTiers } from "../../src/lib/bet-tiers.ts";
+import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, formatDayPicks, formatPublicRecord, formatTeamMatch, helpText, KEYBOARD } from "../../src/lib/telegram-escolhas.ts";
 import { pickLiveCall, pickOvertaking, probabilitiesByMarket, type SentForecast } from "../../src/lib/telegram-forecast.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
 import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
@@ -91,7 +94,7 @@ export function sleep(ms: number): Promise<void> {
 export async function sendTelegramMessage(
   chatId: string,
   markdownV2Text: string,
-  options: { replyToMessageId?: number | null } = {}
+  options: { replyToMessageId?: number | null; replyMarkup?: Record<string, unknown> } = {}
 ): Promise<{ ok: boolean; status: number; messageId?: number | null; error?: string }> {
   const token = (process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
   if (!token) {
@@ -119,6 +122,7 @@ export async function sendTelegramMessage(
         allow_sending_without_reply: true,
       };
     }
+    if (options.replyMarkup) payload.reply_markup = options.replyMarkup;
     const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -372,6 +376,7 @@ export async function runScheduledPreMatchDigest(options?: {
       valueMatchIds: valueIds,
       studyMatchesCount: store.studyState?.totalMatches || scanResult.historyCount,
       appUrl,
+      picks: dayPicksHeader(await loadPublicPicks().catch(() => null), dateKey),
     });
     let sSent = 0;
     let sFailed = 0;
@@ -1256,6 +1261,44 @@ async function handleLiveWebhook(req: ApiRequest, res: ApiResponse) {
   return res.status(200).json({ ok: true, alerted: sent > 0, sent, evaluation });
 }
 
+/** Menu de comandos do Telegram. Se falhar, os comandos continuam a funcionar escritos à mão. */
+async function setBotMenu(): Promise<boolean> {
+  const token = (process.env.TELEGRAM_BOT_TOKEN ?? "").trim();
+  if (!token) return false;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${token}/setMyCommands`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(5000), body: JSON.stringify({ commands: BOT_MENU }),
+    });
+    return response.ok;
+  } catch { return false; }
+}
+
+/** As escolhas de hoje ou, se já não houver nenhuma por jogar, as de amanhã. */
+async function loadPicksReply(): Promise<string | null> {
+  const file = await loadPublicPicks().catch(() => null), now = Date.now(), appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+  const today = lisbonDateKey(), tomorrow = lisbonDateKey(new Date(now + 86_400_000));
+  const open = (file?.escolhas ?? []).some((p) => p.day === today && Date.parse(p.kickoff) > now);
+  return (open ? formatDayPicks(file, today, { appUrl }) : formatDayPicks(file, tomorrow, { appUrl, tomorrow: true }) ?? formatDayPicks(file, today, { appUrl }));
+}
+
+const TEAM_DAYS = 4;
+/** Procura o próximo jogo da equipa, dia a dia, e só lê a liga desse jogo. */
+async function teamReply(query: string, appUrl: string | null): Promise<string> {
+  const e = escapeTelegramMarkdownV2;
+  if (query.trim().length < 2) return e("Escreve o nome da equipa a seguir ao comando, por exemplo: /jogo Benfica");
+  await primeClubElo();
+  const open = (await loadOpenGames().catch(() => null))?.jogos ?? [];
+  for (let offset = 0; offset < TEAM_DAYS; offset++) {
+    const date = footballDateKey(offset);
+    const board = await fetchFootballBoardByDateDirect(date, [], { leagueIds: PRIORITY_LEAGUE_IDS, workers: 5, pauseMs: 0 });
+    const match = findTeamMatch(addOpenGames({ ...board, feedStatus: "available" }, open, date).matches, query);
+    if (!match) continue;
+    const ready = match.season ? match : applyHistoricalStrengthToMatch(match, await loadLeagueHistory(match.leagueId).catch(() => []));
+    return formatTeamMatch(ready, ready.phase === "pre" ? buildBetTiers({ match: ready }) : null, appUrl);
+  }
+  return e(`Não encontrei nenhum jogo de “${query.trim()}” nos próximos ${TEAM_DAYS} dias. Confirma o nome ou vê os jogos na app.`);
+}
+
 async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
   if (!isAuthorizedWebhook(req, "TELEGRAM_WEBHOOK_SECRET")) {
@@ -1267,7 +1310,10 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     | { text?: unknown; chat?: { id?: number | string } }
     | undefined;
   const chatIdRaw = msg?.chat?.id !== undefined ? String(msg.chat.id).trim() : "";
-  const textRaw = typeof msg?.text === "string" ? msg.text : "";
+  const typed = typeof msg?.text === "string" ? msg.text.trim() : "";
+  const textRaw = Object.hasOwn(BUTTONS, typed) ? BUTTONS[typed] : typed;
+  // Os botões só fazem sentido numa conversa a dois; num grupo tapavam o teclado a toda a gente.
+  const privateChat = !chatIdRaw.startsWith("-");
 
   if (!CHAT_ID_REGEX.test(chatIdRaw) || !textRaw) {
     return res.status(200).json({ ok: true, ignored: true });
@@ -1288,12 +1334,17 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
   };
 
   const e = escapeTelegramMarkdownV2;
+  const siteUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
   let reply = "";
+  let withButtons = false;
+  const picksReply = parsed.command === "picks" ? await loadPicksReply() : null;
   if (parsed.command === "start") {
     prev.active = true;
     prev.updatedAt = new Date().toISOString();
     store.subscribers[chatIdRaw] = prev;
-    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Recebes a lista de jogos às 00:01, um prognóstico por jogo antes de começar, outro ao vivo só se algum lhe passar à frente, e o resumo às 23:59.")}\n\n${e("/hoje: todos os jogos do dia · /picks: os 8 mais prováveis · /live: jogos a decorrer · /resumo: resultados de hoje · /stats: acerto até agora · /stop: silenciar")}`;
+    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Recebes a lista de jogos às 00:01, um prognóstico por jogo antes de começar, outro ao vivo só se algum lhe passar à frente, e o resumo às 23:59.")}\n\n${helpText()}`;
+    withButtons = true;
+    await setBotMenu();
   } else if (parsed.command === "stop") {
     prev.active = false;
     prev.updatedAt = new Date().toISOString();
@@ -1308,8 +1359,15 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     } else {
       reply = e("Usa: /ev 3 (entre 0 e 30%).");
     }
+  } else if (parsed.command === "picks" && picksReply) {
+    reply = picksReply;
+  } else if (parsed.command === "registo") {
+    const [file, seal] = await Promise.all([loadPublicPicks(), loadSeal(null)]);
+    reply = formatPublicRecord(file, seal?.selo ?? null, siteUrl);
+  } else if (parsed.command === "jogo") {
+    reply = await teamReply(parsed.text ?? "", siteUrl);
   } else if (parsed.command === "picks") {
-    const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+    const appUrl = siteUrl;
     const scanResult = await loadFootballCandidatesAsync(store);
     const mById = new Map(scanResult.matches.map((m) => [m.id, m]));
     const todayLisbon = lisbonDateKey();
@@ -1413,6 +1471,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       valueMatchIds: scanResult.candidates.filter((c) => !c.degraded).map((c) => c.matchId),
       studyMatchesCount: store.studyState?.totalMatches || scanResult.historyCount,
       appUrl,
+      picks: dayPicksHeader(await loadPublicPicks().catch(() => null), todayLisbon),
     });
     for (let idx = 0; idx < msgs.length; idx++) {
       if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) break;
@@ -1520,21 +1579,15 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
     reply = formatLearningSummary(store.learning, appUrl);
   } else if (parsed.command === "status") {
-    const preferenceStatus = e(
-      `Estado: ${prev.active ? "ATIVO" : "SILENCIADO"} · Pré-jogo: ${prev.preMatch ? "Sim" : "Não"} · Ao vivo: ${prev.live ? "Sim" : "Não"} · EV mín.: +${(prev.minEv * 100).toFixed(1)}%`
-    );
-    const pendingCount = store.trackedPicks.filter((p) => !p.settledAt).length;
-    const settledCount = store.trackedPicks.filter((p) => p.settledAt).length;
-    reply =
-      preferenceStatus +
-      "\n" +
-      e(`Estudo: ${store.studyState.totalMatches} jogos · Qualidade ${store.studyState.dataQualityScore}/100 · ${store.studyState.leaguesReadyCount} ligas A/B.`) +
-      "\n" +
-      e(`Picks: ${pendingCount} abertos · ${settledCount} liquidados (🟢 ${store.learning.totalGreen} / 🔴 ${store.learning.totalRed} / ⚪ ${store.learning.totalVoid}).`) +
-      "\n" +
-      e("Comandos: /hoje · /picks · /live · /resumo · /stats · /estudo · /auditoria · /grupo");
+    reply = [
+      `*${e(prev.active ? "Alertas ligados" : "Alertas silenciados")}*`,
+      e(`Antes do jogo: ${prev.preMatch ? "sim" : "não"}. Ao vivo: ${prev.live ? "sim" : "não"}.`),
+      e(prev.active ? "Envia /stop para silenciar." : "Envia /start para voltares a receber."),
+      e(`Prognósticos enviados: ${store.trackedPicks.filter((p) => p.settledAt).length} já com resultado, ${store.trackedPicks.filter((p) => !p.settledAt).length} à espera.`),
+    ].join("\n");
   } else {
-    reply = e("Comandos: /hoje · /picks · /live · /resumo · /stats · /estudo · /auditoria · /grupo · /ev <n> · /start · /stop");
+    reply = helpText();
+    withButtons = true;
   }
 
   if (memoryUnknown() && (parsed.command === "start" || parsed.command === "stop" || (parsed.command === "ev" && typeof parsed.value === "number"))) {
@@ -1542,7 +1595,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
   }
   await persistStoreAsync(store);
   if (canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) {
-    const r = await sendTelegramMessage(chatIdRaw, reply);
+    const r = await sendTelegramMessage(chatIdRaw, reply, withButtons && privateChat ? { replyMarkup: KEYBOARD } : {});
     if (r.ok) recordChatSend(store.rateLimits, chatIdRaw);
     await persistStoreAsync(store);
   }
@@ -1580,6 +1633,7 @@ async function handleSetupWebhook(req: ApiRequest, res: ApiResponse) {
       }),
     });
     const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+    if (resp.ok && data.ok) await setBotMenu();
     return res.status(resp.ok && data.ok ? 200 : 502).json({
       ok: Boolean(resp.ok && data.ok),
       webhookUrl,
