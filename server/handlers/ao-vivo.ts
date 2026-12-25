@@ -1,6 +1,6 @@
 import type { LiveState } from "../../src/lib/ao-vivo.ts";
 import { footballDateKey } from "../../src/lib/football.ts";
-import { liveDetail, liveStates } from "../ao-vivo.ts";
+import { learnedLeagues, liveDetail, liveStates } from "../ao-vivo.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 import { openEvent, openDay } from "../open-games.ts";
 
@@ -29,7 +29,7 @@ export default async function aoVivoHandler(req: ApiRequest, res: ApiResponse) {
         }
       }
     }
-    return send({ jogos }, 20);
+    return send({ jogos, ligas: learnedLeagues() }, 20);
   }
 
   const jogo = readQueryString(req, "jogo");

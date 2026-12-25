@@ -19,10 +19,8 @@ export type Wanted = { id: string; liga: string; inicio: string; casa: string; f
 type Entry = { at: number; value: unknown };
 const cache = new Map<string, Entry>(), inflight = new Map<string, Promise<unknown>>();
 const finals = new Map<string, LiveState>(), learned = new Map<string, string>();
-let blockedUntil = 0, trouble = "", waitMs = 7_000;
-/** O último problema com a fonte, para o registo da recolha. */
-export const liveTrouble = (): string => trouble;
-export function resetLiveForTests(): void { cache.clear(); inflight.clear(); finals.clear(); learned.clear(); blockedUntil = 0; trouble = ""; waitMs = 7_000; }
+let blockedUntil = 0;
+export function resetLiveForTests(): void { cache.clear(); inflight.clear(); finals.clear(); learned.clear(); blockedUntil = 0; }
 
 async function ask(path: string, ttl: number, fetcher: typeof fetch): Promise<unknown> {
   const hit = cache.get(path);
@@ -32,9 +30,9 @@ async function ask(path: string, ttl: number, fetcher: typeof fetch): Promise<un
   if (Date.now() < blockedUntil) return hit?.value ?? null;
   const task = (async () => {
     try {
-      const response = await fetcher(`${BASE}/${path}&src=${SOURCE_TAG}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(waitMs) });
+      const response = await fetcher(`${BASE}/${path}&src=${SOURCE_TAG}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(9_000) });
       if (!response.ok) {
-        trouble = `HTTP ${response.status} em ${path.slice(0, 90)}`;
+        console.warn(JSON.stringify({ event: "ao_vivo_fonte", status: response.status, path: path.slice(0, 90) }));
         // Um travão da fonte respeita-se: dez minutos sem pedir nada.
         blockedUntil = Date.now() + (response.status === 429 || response.status === 403 ? 10 * 60_000 : 30_000);
         return hit?.value ?? null;
@@ -44,7 +42,7 @@ async function ask(path: string, ttl: number, fetcher: typeof fetch): Promise<un
       cache.set(path, { at: Date.now(), value });
       return value;
     } catch (error) {
-      trouble = `${error instanceof Error ? error.name : "erro"} em ${path.slice(0, 90)}`;
+      console.warn(JSON.stringify({ event: "ao_vivo_fonte", erro: error instanceof Error ? error.name : "erro", path: path.slice(0, 90) }));
       return hit?.value ?? null;
     } finally {
       inflight.delete(path);
@@ -149,8 +147,7 @@ const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
  * Estado de cada jogo pedido. Um ou dois pedidos chegam para o dia inteiro; só nos dias tão cheios que a
  * lista vem cortada se pergunta campeonato a campeonato, e com limite.
  */
-export async function liveStates(games: Wanted[], options: { now?: number; leagues?: Record<string, string>; fetcher?: typeof fetch; perLeague?: number; timeoutMs?: number } = {}): Promise<Map<string, LiveState>> {
-  if (options.timeoutMs) waitMs = options.timeoutMs;
+export async function liveStates(games: Wanted[], options: { now?: number; leagues?: Record<string, string>; fetcher?: typeof fetch; perLeague?: number } = {}): Promise<Map<string, LiveState>> {
   const now = options.now ?? Date.now(), fetcher = options.fetcher ?? fetch, found = new Map<string, LiveState>();
   for (const [league, slug] of Object.entries(options.leagues ?? {})) if (!learned.has(league)) learned.set(league, slug);
   const today = utcDay(now);
