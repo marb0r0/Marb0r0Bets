@@ -1,4 +1,5 @@
 import { eloForecast, tennisSurface } from "./elo.ts";
+import { groupOfLeague } from "./ligas-modalidades.ts";
 import { tennisMarkovMatchWin } from "./evolution-agents.ts";
 import { isMultiSportRecommendationEligible } from "./multi-sport-calibration.ts";
 import { applySportQualityGate } from "./multi-sport-gates.ts";
@@ -60,7 +61,7 @@ export function evaluateMultiSportEvent(
   const summary = enrichment?.summary ?? null;
 
   const start = Date.parse(event.start);
-  const elo = eloForecast(event.espnSlug ?? "", {
+  const elo = eloForecast(groupOfLeague(event.espnSlug ?? ""), {
     home: event.home, away: event.away, at: start,
     surface: event.sport === "tennis" ? tennisSurface(event.competition.split(" · ")[1] ?? "", start) : null,
   });

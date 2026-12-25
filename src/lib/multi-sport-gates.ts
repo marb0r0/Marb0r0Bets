@@ -115,6 +115,7 @@ const DEFAULTS: Record<SportKind, SportGateConfig> = {
 
 export function resolveSportKind(input?: string | null): SportKind {
   const s = (input || "").toLowerCase();
+  if (/rugby|australian-football|volleyball|lacrosse/.test(s)) return "other";
   if (s.includes("american-football") || s.includes("nfl") || s.includes("college-football"))
     return "american-football";
   if (!s || s.includes("futebol") || s.includes("football") || s.includes("soccer") || s.includes("premier league"))

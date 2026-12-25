@@ -141,7 +141,7 @@ test("a recolha das modalidades guarda jogos, cria o Elo e não repete janelas f
   try {
     await collectSports({ ...tools, now });
     const first = urls.length;
-    assert.ok(first >= 90 && first <= 92);
+    assert.ok(first >= 150 && first <= 153);
     const rows = tools.read<SportRow[]>("modalidades/nba.json", []);
     assert.ok(tools.read<SportRow[]>("modalidades/nhl.json", []).length > 3);
     assert.ok(rows.length > 3 && rows.every((r) => r[0].endsWith("a")));

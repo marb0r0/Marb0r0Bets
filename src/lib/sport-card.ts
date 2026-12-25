@@ -1,8 +1,9 @@
 /** O que o cartão das outras modalidades mostra: percentagens, estado do jogo e apostas, em frases simples. */
-import { buildSportTiers, handicapTitle, normalCdf, normalQuantile, type SportTierBet, type SportTiers } from "./apostas-modalidades.ts";
+import { buildSportTiers, comma, handicapTitle, normalCdf, normalQuantile, type SportTierBet, type SportTiers } from "./apostas-modalidades.ts";
 import { TIERS, type TierId } from "./bet-tiers.ts";
 import { americanOddsToDecimal, powerDeVigBinary } from "./multi-sport-odds.ts";
-import { measuredTiers, pointsView, type PointsView } from "./pontos.ts";
+import { tennisView } from "./conselho-tenis.ts";
+import { measuredTiers, pointsView, tennisCouncil, type PointsView } from "./pontos.ts";
 import type { MultiSportEvent, MultiSportEventSummary, OtherSport } from "./multi-sport-types.ts";
 
 export { handicapTitle };
@@ -10,21 +11,22 @@ export type SportSide = "home" | "away";
 
 export const SPORT_NAME: Record<OtherSport, string> = {
   basketball: "Basquetebol", tennis: "Ténis", hockey: "Hóquei no gelo", baseball: "Basebol", "american-football": "Futebol americano",
-  mma: "MMA", handball: "Andebol", futsal: "Futsal", cs2: "Counter-Strike 2",
+  mma: "MMA", rugby: "Râguebi", volleyball: "Voleibol", "australian-football": "Futebol australiano", lacrosse: "Lacrosse", handball: "Andebol", futsal: "Futsal", cs2: "Counter-Strike 2",
 };
 export const SPORT_UNIT: Record<OtherSport, string> = {
   basketball: "pontos", tennis: "jogos", hockey: "golos", baseball: "corridas", "american-football": "pontos",
-  mma: "assaltos", handball: "golos", futsal: "golos", cs2: "mapas",
+  mma: "assaltos", rugby: "pontos", volleyball: "sets", "australian-football": "pontos", lacrosse: "golos", handball: "golos", futsal: "golos", cs2: "mapas",
 };
 
 /** Desvio-padrão da diferença final nas ligas principais. */
-const MARGIN_SD: Partial<Record<OtherSport, number>> = { basketball: 12.5, "american-football": 13, hockey: 2.4, baseball: 4.3 };
+const MARGIN_SD: Partial<Record<OtherSport, number>> = { basketball: 12.5, "american-football": 13, hockey: 2.4, baseball: 4.3, rugby: 15, "australian-football": 36, lacrosse: 4.6 };
 
 /** Parte do jogo já jogada, de 0 a 1, lida do relógio da ESPN ("7:32 - 3rd", "Halftime", "Top 5th"). */
 export function elapsedShare(event: Pick<MultiSportEvent, "sport" | "detail" | "espnSlug">): number | null {
   const text = event.detail ?? "";
   const halves = event.espnSlug === "mens-college-basketball";
-  const [periods, minutes] = event.sport === "hockey" ? [3, 20] : event.sport === "american-football" ? [4, 15]
+  if (event.sport === "rugby") { const minute = Number(/(\d{1,3})\s*'/.exec(text)?.[1] ?? NaN); return Number.isFinite(minute) ? Math.min(0.99, minute / 80) : /half-?time|\bHT\b/i.test(text) ? 0.5 : null; }
+  const [periods, minutes] = event.sport === "hockey" ? [3, 20] : event.sport === "american-football" || event.sport === "lacrosse" ? [4, 15] : event.sport === "australian-football" ? [4, 20]
     : event.sport === "baseball" ? [9, 1] : event.sport === "basketball" ? (halves ? [2, 20] : [4, event.espnSlug === "nba" ? 12 : 10]) : [0, 0];
   if (!periods) return null;
   if (/half-?time|\bHT\b/i.test(text)) return 0.5;
@@ -96,14 +98,37 @@ export function withClosingOdds(event: MultiSportEvent, summary: MultiSportEvent
 }
 
 export const leagueKeyOf = (event: Pick<MultiSportEvent, "leagueKey" | "espnSlug">): string => event.leagueKey ?? event.espnSlug ?? "";
-export const eventPoints = (event: MultiSportEvent): PointsView | null => (event.sport === "tennis" ? null : pointsView(leagueKeyOf(event), event.home, event.away));
+export const eventPoints = (event: MultiSportEvent): PointsView | null => (event.sport === "tennis" ? null : pointsView(leagueKeyOf(event), event.home, event.away, Date.parse(event.start)));
+
+/** O que os especialistas do ténis mudam no Elo deste encontro. */
+export const tennisOpinion = (event: MultiSportEvent) => {
+  const p = event.sport === "tennis" && event.analysis?.basis.startsWith("Elo com") ? event.analysis.modelProbHome : null, at = Date.parse(event.start);
+  return p === null || !Number.isFinite(at) ? null : tennisView(tennisCouncil(), { at, home: event.home, away: event.away, tournament: event.competition.split(" · ")[1] ?? "" }, p, event.espnSlug === "atp");
+};
 
 /** Média entre o Elo e os pontos esperados: em jogos novos errou menos do que cada um sozinho. */
 export function modelHome(event: MultiSportEvent): { p: number; solid: boolean } | null {
   const view = eventPoints(event), byPoints = view ? normalCdf((view.home - view.away) / view.sd.margem) : null;
   const other = event.analysis?.modelProbHome ?? null, elo = event.analysis?.basis.startsWith("Elo com") ? other : null;
+  const tennis = tennisOpinion(event);
+  if (tennis) return { p: Math.min(0.97, Math.max(0.03, tennis.p)), solid: true };
   if (byPoints !== null) return { p: Math.min(0.97, Math.max(0.03, elo === null ? byPoints : (elo + byPoints) / 2)), solid: true };
   return other === null ? null : { p: other, solid: elo !== null };
+}
+
+/** As três razões que mais pesam num jogo, já com o lado que favorecem. */
+export function sportReasons(event: MultiSportEvent): string[] {
+  const one = (v: number) => comma(Number(Math.abs(v).toFixed(1)));
+  const tennis = tennisOpinion(event);
+  if (tennis) {
+    const weight = tennis.p * (1 - tennis.p) * 100;
+    return tennis.opinioes.map((o) => ({ ...o, v: o.empurra * weight })).filter((o) => o.id !== "firme" && Math.abs(o.v) >= 0.8)
+      .sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).slice(0, 3).map((o) => `${o.nome}: mais ${one(o.v)}% para ${o.v > 0 ? event.home : event.away}`);
+  }
+  const view = eventPoints(event), unit = SPORT_UNIT[event.sport];
+  return (view?.opinioes ?? []).map((o) => ({ ...o, part: Math.abs(o.pontos) / (o.tipo === "margem" ? view!.sd.margem : view!.sd.total) })).filter((o) => o.part >= 0.015)
+    .sort((a, b) => b.part - a.part).slice(0, 3)
+    .map((o) => (o.tipo === "margem" ? `${o.nome}: mais ${one(o.pontos)} ${unit} para ${o.pontos > 0 ? event.home : event.away}` : `${o.nome}: ${o.pontos > 0 ? "mais" : "menos"} ${one(o.pontos)} ${unit} no jogo`));
 }
 
 export type SportForecast = { home: number; away: number; source: "mercado" | "elo" | "modelo" | "ao vivo" };
@@ -117,7 +142,8 @@ export function sportForecast(event: MultiSportEvent): SportForecast | null {
     const home = liveWinProbability(event, before);
     return home === null ? null : { home, away: 1 - home, source: "ao vivo" };
   }
-  if (event.phase === "post" || before === null) return null;
+  // Num combate sem odds só há o registo de cada um, que não chega para uma percentagem.
+  if (event.phase === "post" || before === null || (event.sport === "mma" && fair === null)) return null;
   return { home: before, away: 1 - before, source: fair !== null ? "mercado" : model?.solid ? "elo" : "modelo" };
 }
 
@@ -153,7 +179,7 @@ export function sportTiers(event: MultiSportEvent): SportTiers | null {
   const centre = view && total !== null ? (line !== null && Math.abs(line - total) < 2.5 * view.sd.total ? line : total) : null;
   const tiers = buildSportTiers({
     home: event.home, away: event.away, unit: SPORT_UNIT[event.sport], pHome: forecast.home, bookHome: event.odds?.homeOdds, bookAway: event.odds?.awayOdds,
-    marginSd: view?.sd.margem, teamSd: view?.sd.equipa, sets: event.sport === "tennis" ? (isBestOfFive(event) ? 3 : 2) : null,
+    marginSd: view?.sd.margem, teamSd: view?.sd.equipa, sets: event.sport === "tennis" ? (isBestOfFive(event) ? 3 : 2) : event.sport === "volleyball" ? 3 : null,
     total: view && centre !== null ? { mean: centre, sd: view.sd.total, over: total! >= (centre === line ? line! : view.mean) } : null,
   });
   for (const { id } of TIERS) tiers[id] = tiers[id].filter((bet) => trusted(league, bet, id));

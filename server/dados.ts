@@ -14,6 +14,7 @@ import { OPEN_LEAGUE_IDS, type OpenFile } from "../src/lib/open-leagues.ts";
 import { COLLECTED_LEAGUE_IDS, PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
 import { checkSeals, type SealBlock, type SealHead } from "../src/lib/selo.ts";
 import type { PointsFile } from "../src/lib/pontos.ts";
+import { groupOfLeague, leaguesOf } from "../src/lib/ligas-modalidades.ts";
 import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
@@ -60,9 +61,13 @@ export const loadLearning = (fetcher?: typeof fetch) => readData<Learning>("apre
 export const loadOpenGames = (fetcher?: typeof fetch) => readData<OpenFile>("abertos/jogos.json", fetcher);
 /** Resultados fechados pela fonte ao vivo antes de a principal os publicar. */
 export const loadFinals = (fetcher?: typeof fetch) => readData<FinalsFile>("abertos/finais.json", fetcher);
-const SPORT_LEAGUES = new Set(["nba", "wnba", "nfl", "nhl", "mlb", "atp", "wta"]);
-/** Resultados de uma liga das outras modalidades, do mais antigo para o mais recente. */
-export const loadSportRows = async (league: string, fetcher?: typeof fetch) => (SPORT_LEAGUES.has(league) ? readData<Array<[string, number, string, string, number, number]>>(`modalidades/${league}.json`, fetcher) : null);
+type SportResult = [string, number, string, string, number, number];
+/** Resultados do grupo de uma prova das outras modalidades, do mais antigo para o mais recente. */
+export async function loadSportRows(league: string, fetcher?: typeof fetch): Promise<SportResult[] | null> {
+  const parts = await Promise.all(leaguesOf(groupOfLeague(league)).map((l) => readData<SportResult[]>(`modalidades/${l.slug}.json`, fetcher)));
+  const rows = parts.flatMap((part) => part ?? []);
+  return rows.length ? (parts.length > 1 ? rows.sort((a, b) => a[1] - b[1]) : rows) : null;
+}
 export const loadPoints = (fetcher?: typeof fetch) => readData<PointsFile>("pontos.json", fetcher);
 export async function loadSportPicks(fetcher?: typeof fetch): Promise<PublicSportPicks | null> {
   const file = await readData<PublicSportPicks>("escolhas-modalidades.json", fetcher);

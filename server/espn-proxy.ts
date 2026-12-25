@@ -29,6 +29,11 @@ const ALLOWED_MULTI_SPORT_TYPES = new Set([
   "football",
   "tennis",
   "mma",
+  "rugby",
+  "rugby-league",
+  "volleyball",
+  "australian-football",
+  "lacrosse",
 ]);
 
 const DEFAULT_DATA_DIR = path.resolve(process.cwd(), ".data");
@@ -166,7 +171,7 @@ export function resetServerEspnProxyForTests(): void {
 }
 
 export function isValidSlug(value: string): boolean {
-  return /^[a-z0-9._-]{2,48}$/i.test(value) && !value.includes("..");
+  return /^[a-z0-9._-]{1,48}$/i.test(value) && !value.includes("..");
 }
 
 export function isValidNumericId(value: string): boolean {

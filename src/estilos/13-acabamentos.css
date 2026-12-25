@@ -599,3 +599,11 @@ td.num-col,
 .sport-last-grid time { color: var(--text-muted); }
 .sport-form { display: inline-flex; gap: 6px; }
 .sport-form i { font-style: normal; font-weight: 700; }
+.sport-reasons { margin: 14px 0; }
+.sport-reasons h4 { margin: 0 0 6px; font-size: 0.95rem; }
+.sport-reasons ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.sport-experts { display: grid; gap: 18px; margin-top: 14px; }
+.sport-experts h4 { margin: 0 0 6px; }
+.sport-experts dl { margin: 0; display: grid; gap: 6px; }
+.sport-experts dt { font-weight: 600; }
+.sport-experts dd { margin: 0; }

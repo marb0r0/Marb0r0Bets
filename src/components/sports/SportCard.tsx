@@ -6,7 +6,7 @@ import { loadMultiSportEventSummary, type MultiSportEvent, type MultiSportEventS
 import type { SportTierBet } from "../../lib/apostas-modalidades";
 import { TIERS } from "../../lib/bet-tiers";
 import { fetchSportForm, restLabel, type FormGame, type SportForm } from "../../lib/forma-modalidades";
-import { eventPoints, leaderLines, SPORT_UNIT, sportForecast, sportTiers, startLabel, winnerPick, type SportBet } from "../../lib/sport-card";
+import { eventPoints, leaderLines, SPORT_UNIT, sportForecast, sportReasons, sportTiers, startLabel, winnerPick, type SportBet } from "../../lib/sport-card";
 import { pt } from "../../pt/texto";
 import type { SlipPick } from "../../types";
 import AICopilotCard from "../AICopilotCard";
@@ -118,9 +118,10 @@ export default function SportCard({
   const [loading, setLoading] = useState(false);
   const cardRef = useRef<HTMLElement>(null);
   const { phase, analysis } = event;
-  const official = Boolean(event.espnSport && event.espnSlug && /^\d+$/.test(event.id));
+  const official = Boolean(event.sport !== "mma" && event.espnSport && event.espnSlug && /^\d+$/.test(event.id));
   const forecast = sportForecast(event);
   const tiers = sportTiers(event), points = phase === "pre" ? eventPoints(event) : null;
+  const reasons = expanded && phase === "pre" ? sportReasons(event) : [];
   const [form, setForm] = useState<SportForm | null>(null);
   const study = phase === "pre" ? analysis?.preMatchStudy : null;
 
@@ -245,6 +246,12 @@ export default function SportCard({
             </dl>
           )}
 
+          {reasons.length > 0 && (
+            <section className="sport-reasons" aria-label="O que pesa neste jogo">
+              <h4>O que pesa neste jogo</h4>
+              <ul>{reasons.map((text) => <li key={text}>{text}</li>)}</ul>
+            </section>
+          )}
           {tiers && TIERS.some(({ id }) => tiers[id].length > 0) && (
             <section className="bet-tiers" aria-label={`Apostas para ${event.home} vs ${event.away}`}>
               <div className="bet-tiers-grid">
