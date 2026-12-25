@@ -40,6 +40,19 @@ test("num dia cheio pergunta campeonato a campeonato e não repete jogos", async
   assert.ok(seen.length > 10 && seen.every((u) => u.includes("sport=basketball")));
 });
 
+test("durante o dia só pergunta pelos jogos a decorrer e pelo campeonato dos que acabaram", async () => {
+  const seen: string[] = [], at = Date.parse("2026-12-19T17:10:00Z");
+  const waiting = row({ status: "upcoming", status_text: "Not started", home_score: null, away_score: null });
+  const fetcher = (async (input: RequestInfo | URL) => {
+    const url = String(input); seen.push(url);
+    return Response.json({ matches: url.includes("status=live") ? [] : url.includes("competition=") ? [row()] : [waiting] });
+  }) as typeof fetch;
+  assert.deepEqual((await worldDay("2026-12-19", fetcher, at))!.map((g) => [g.fase, g.pontos]), [["post", [89, 71]]]);
+  assert.equal(seen.length, 3);
+  await worldDay("2026-12-19", fetcher, at);
+  assert.equal(seen.length, 3, "tudo em cópia");
+});
+
 test("últimos jogos e confrontos, só com o que aconteceu antes", async () => {
   const fetcher = (async (input: RequestInfo | URL) => Response.json({ matches: String(input).includes("slug=lisboa") ? [row(), row({ time: "2027-01-05T15:00:00Z" })] : [row()] })) as typeof fetch;
   const form = await worldForm("lisboa-e-benfica", "cd-povoa", Date.parse("2026-12-26"), fetcher);
@@ -58,12 +71,12 @@ test("a recolha aprende dia a dia, para quando a fonte falha e nunca guarda os j
   }) as typeof fetch;
   const tools = { read: <T,>(name: string, fallback: T) => (files[name] as T) ?? fallback, write: (name: string, value: unknown) => { files[name] = value; }, log: () => undefined, fetcher, now: new Date("2026-12-25T10:00:00Z") };
   const state = await learnWorld(tools);
-  assert.equal(asked.length, 40);
-  assert.equal(state.modelos[0].jogos, 40);
+  assert.equal(asked.length, 12);
+  assert.equal(state.modelos[0].jogos, 12);
   assert.ok(!JSON.stringify(files).includes("2026-12-19T15:00"));
   broken = true;
   const stopped = await learnWorld(tools);
-  assert.deepEqual([asked.length, stopped.dia], [41, state.dia]);
+  assert.deepEqual([asked.length, stopped.dia], [13, state.dia]);
 });
 
 test("no ténis guarda os sets, menos quando há desistência", () => {

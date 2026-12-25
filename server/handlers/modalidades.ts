@@ -1,4 +1,5 @@
 import { eloKey } from "../../src/lib/elo.ts";
+import { sourceTrouble } from "../ao-vivo.ts";
 import { worldDay, worldForm, type FormGame, type FormReply } from "../basquete-mundo.ts";
 import { loadSportRows } from "../dados.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
@@ -21,8 +22,9 @@ export function leagueForm(rows: ReadonlyArray<readonly [string, number, string,
 export default async function modalidadesHandler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
+  // Uma cópia com poucos minutos aparece logo, e a seguinte já vem atualizada.
   const send = (body: unknown, seconds: number) => {
-    res.setHeader("Cache-Control", `public, s-maxage=${seconds}, stale-while-revalidate=${seconds}`);
+    res.setHeader("Cache-Control", `public, s-maxage=${seconds}, stale-while-revalidate=${Math.max(seconds, 900)}`);
     return res.status(200).json(body);
   };
   const invalid = () => { res.setHeader("Cache-Control", "no-store"); return res.status(400).json({ error: "invalid_parameters" }); };
@@ -32,7 +34,7 @@ export default async function modalidadesHandler(req: ApiRequest, res: ApiRespon
     const age = now - Date.parse(`${dia}T00:00:00Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !(age < 150 * DAY) || age < -10 * DAY) return invalid();
     const jogos = await worldDay(dia);
-    if (!jogos) { res.setHeader("Cache-Control", "no-store"); return res.status(502).json({ error: "fonte_indisponivel", jogos: [] }); }
+    if (!jogos) { res.setHeader("Cache-Control", "no-store"); return res.status(502).json({ error: "fonte_indisponivel", motivo: sourceTrouble(), jogos: [] }); }
     return send({ jogos }, age > 2 * DAY ? 43_200 : age < 0 ? 900 : 45);
   }
   const liga = readQueryString(req, "liga"), casa = readQueryString(req, "casa"), fora = readQueryString(req, "fora"), inicio = Date.parse(readQueryString(req, "inicio"));

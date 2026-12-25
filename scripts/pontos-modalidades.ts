@@ -69,7 +69,7 @@ export function buildSets(league: string, rows: SportRow[], elo: EloFile | null)
 }
 
 type WorldState = { v: number; dia: string; modelos: PointsModel[]; medido: Tally };
-const WORLD_START_DAYS = 115, DAYS_PER_RUN = 40;
+const WORLD_START_DAYS = 115, DAYS_PER_RUN = 12;
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** Aprende os dias já fechados do basquetebol europeu. Guarda só as notas das equipas, nunca os jogos. */
 export async function learnWorld({ read, write, now, log, fetcher = fetch }: Tools): Promise<WorldState> {
@@ -81,7 +81,7 @@ export async function learnWorld({ read, write, now, log, fetcher = fetch }: Too
   while (state.dia < last && days < DAYS_PER_RUN) {
     const day = isoDay(Date.parse(`${state.dia}T00:00:00Z`) + DAY);
     const response = await fetcher(APP + day, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(50_000) });
-    if (!response.ok) { log(`basquetebol europeu: HTTP ${response.status} em ${day}`); break; }
+    if (!response.ok) { log(`basquetebol europeu: HTTP ${response.status} em ${day}: ${(await response.text()).slice(0, 160)}`); break; }
     const { jogos = [] } = await response.json() as { jogos?: WorldGame[] };
     for (const g of jogos.filter((x) => x.fase === "post" && x.pontos && x.pontos[0] !== x.pontos[1]).sort((a, b) => a.inicio.localeCompare(b.inicio))) {
       const game: PointsGame = { league: g.liga, at: Date.parse(g.inicio), home: g.casa, away: g.fora, hs: g.pontos![0], as: g.pontos![1], season: worldSeason(g.inicio) };
