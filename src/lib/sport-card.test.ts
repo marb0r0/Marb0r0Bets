@@ -40,9 +40,11 @@ test("três níveis de apostas que não se contradizem, com a odd da casa quando
 });
 
 test("um tipo de aposta que falhou no teste deixa de aparecer", () => {
-  setPoints(pointsFile({ "total cautelosas": { n: 1800, previsto: 0.86, certo: 0.79 }, "handicap cautelosas": { n: 40, previsto: 0.86, certo: 0.7 }, "equipa cautelosas": { n: 900, previsto: 0.86, certo: 0.93 } }));
+  setPoints(pointsFile({ "total cautelosas": { n: 1800, previsto: 0.86, certo: 0.79 }, "handicap cautelosas": { n: 40, previsto: 0.86, certo: 0.8 }, "equipa cautelosas": { n: 900, previsto: 0.86, certo: 0.93 } }));
   const kinds = sportTiers(game())!.cautelosas.map((b) => b.kind);
-  assert.ok(!kinds.includes("total") && kinds.includes("handicap") && kinds.includes("equipa"), "só conta com casos que cheguem");
+  assert.ok(!kinds.includes("total") && kinds.includes("handicap") && kinds.includes("equipa"), "uma diferença que o acaso explica não esconde nada");
+  setPoints(pointsFile({ "handicap cautelosas": { n: 40, previsto: 0.86, certo: 0.6 } }));
+  assert.ok(!sportTiers(game())!.cautelosas.some((b) => b.kind === "handicap"), "poucos casos, mas longe demais do previsto");
   setPoints(null);
 });
 
