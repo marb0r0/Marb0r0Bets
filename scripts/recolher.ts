@@ -36,6 +36,7 @@ import { closingChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
+import { collectFinals } from "./finais.ts";
 import { collectOpen } from "./recolher-abertos.ts";
 import { learnCouncil } from "./aprender.ts";
 import { collectPrices, notePrices, type PriceState } from "./mercado.ts";
@@ -206,7 +207,9 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   // As mesmas escolhas que a página Prognósticos mostra, gravadas antes dos jogos para serem iguais para todos.
   const openFile = read<OpenFile | null>("abertos/jogos.json", null);
   // Dados parados há dias não servem para escolher; os resultados continuam a fechar o que já estava gravado.
-  const openGames = openFile?.jogos ?? [], openFresh = nowMs - Date.parse(openFile?.em ?? "") < 4 * DAY;
+  const openGames = await collectFinals({ read, write, games: openFile?.jogos ?? [], now: new Date(nowMs), log })
+    .catch((error: unknown) => { log(`resultados finais: ${error instanceof Error ? error.message : error}`); return openFile?.jogos ?? []; });
+  const openFresh = nowMs - Date.parse(openFile?.em ?? "") < 4 * DAY;
   const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [];
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });

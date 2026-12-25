@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { recordBet, settleBet } from "./bet-ledger.ts";
 import { getExposureStatus } from "./bankroll.ts";
-import { favoriteFrom, isFavoriteMatch, isSameTeam, isSavedMatch, parseFavorites } from "./favoritos.ts";
+import { favoriteFrom, isFavoriteMatch, isSameTeam, isSavedMatch, crestTeam, crestUrl, parseFavorites } from "./favoritos.ts";
 import { limitBlock, lossesOf, streakStop, loadLimits, requestLimits, startPause, LIMITS_KEY } from "./limites.ts";
 import { matchCautions } from "./cuidados.ts";
 import { isLiveStale } from "./feed-idade.ts";
@@ -129,8 +129,8 @@ test("mostra a subida ou descida da odd só com a mesma fonte", () => {
 });
 
 test("preferências estragadas voltam aos valores de origem e o deslize exige gesto lateral", () => {
-  assert.deepEqual(parsePrefs("{x"), { tier: "cautelosas", reminder: 60, guideSeen: false, contrast: false, leagues: "todas", order: "best" });
-  assert.deepEqual(parsePrefs('{"tier":"arriscadas","reminder":7,"guideSeen":true}'), { tier: "arriscadas", reminder: 60, guideSeen: true, contrast: false, leagues: "todas", order: "best" });
+  assert.deepEqual(parsePrefs("{x"), { tier: "cautelosas", reminder: 60, guideSeen: false, contrast: false, leagues: "todas", order: "best", crest: "" });
+  assert.deepEqual(parsePrefs('{"tier":"arriscadas","reminder":7,"guideSeen":true}'), { tier: "arriscadas", reminder: 60, guideSeen: true, contrast: false, leagues: "todas", order: "best", crest: "" });
   assert.deepEqual([swipeStep(-90, 10, 200), swipeStep(90, 10, 200), swipeStep(-90, 80, 200), swipeStep(-30, 0, 100)], [1, -1, 0, 0]);
 });
 
@@ -168,4 +168,15 @@ test("o tempo de uso soma sete dias e os dados parados contam a partir de três 
   assert.deepEqual(usage(s, now), { today: 3900, week: 4500 });
   assert.deepEqual([durationText(3900), durationText(7200), durationText(90)], ["1 h 5 min", "2 h", "2 min"]);
   assert.deepEqual([isLiveStale(0, now), isLiveStale(now - 100_000, now), isLiveStale(now - 200_000, now)], [false, false, true]);
+});
+test("o escudo de fundo é o da equipa escolhida e só usa endereços conhecidos", () => {
+  const benfica = favoriteFrom("Benfica", "por.1", { id: "1929", logo: null }), leixoes = favoriteFrom("Leixões", "por.2", { id: "", logo: "/emblemas/por/leixoes.webp" });
+  const saved = { name: "A – B", slug: "jogo:1", country: "", match: { id: "1", kickoff: "2026-12-25T18:00:00Z" } };
+  assert.equal(crestTeam([saved], ""), null);
+  assert.equal(crestTeam([saved, benfica, leixoes], "")?.name, "Benfica");
+  assert.equal(crestTeam([benfica, leixoes], "por:leixoes")?.name, "Leixões");
+  assert.equal(crestTeam([benfica], "nenhum"), null);
+  assert.equal(crestUrl(benfica, []), "https://a.espncdn.com/i/teamlogos/soccer/500/1929.png");
+  assert.equal(crestUrl(leixoes, []), "/emblemas/por/leixoes.webp");
+  assert.equal(crestUrl({ ...leixoes, logo: "https://exemplo.pt/x.png" }, []), null);
 });

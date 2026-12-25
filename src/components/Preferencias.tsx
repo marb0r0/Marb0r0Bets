@@ -3,7 +3,7 @@ import { Star, X } from "lucide-react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { TIERS } from "../lib/bet-tiers";
 import { loadBetLedger } from "../lib/bet-ledger";
-import { removeFavorite, toggleFavorite, useFavorites } from "../lib/favoritos";
+import { crestTeam, removeFavorite, toggleFavorite, useFavorites, type Favorite } from "../lib/favoritos";
 import type { MatchView } from "../lib/football";
 import { limitBlock, loadLimits, lossesOf, PERIODS, requestLimits, startPause, type LossLimits, type Period } from "../lib/limites";
 import { getNotifyCategoryPrefs, setNotifyCategoryEnabled } from "../lib/app-notifications";
@@ -13,10 +13,11 @@ import { RESPONSIBLE_GAMING_RESOURCES } from "../lib/trust-audit";
 
 const BIG_CLUBS = [
   { name: "Benfica", team: { id: "1929", logo: null } },
-  { name: "FC Porto", team: null },
-  { name: "Sporting CP", team: null },
+  { name: "FC Porto", team: { id: "437", logo: null } },
+  { name: "Sporting CP", team: { id: "2250", logo: null } },
   { name: "Braga", team: { id: "2994", logo: null } },
 ];
+const keyOf = (f: Favorite) => `${f.country}:${f.slug}`;
 const THEMES: Array<{ id: ThemeChoice; name: string }> = [{ id: "auto", name: "Automático" }, { id: "light", name: "Claro" }, { id: "dark", name: "Escuro" }];
 const REMINDERS: Array<{ id: Prefs["reminder"]; name: string }> = [{ id: 0, name: "Nunca" }, { id: 30, name: "30 min" }, { id: 60, name: "1 hora" }, { id: 120, name: "2 horas" }];
 const PERIOD_NAME: Record<Period, string> = { dia: "Por dia", semana: "Por semana", mes: "Por mês" };
@@ -44,6 +45,8 @@ function Teams({ matches }: { matches: MatchView[] }) {
   const favorites = useFavorites();
   const [text, setText] = useState("");
   const [note, setNote] = useState("");
+  const [crest, setCrest] = useState(() => loadPrefs().crest);
+  const followed = favorites.filter((f) => !f.match);
   const teams = matches.flatMap((m) => [{ name: m.home, league: m.leagueId, team: m.homeTeam }, { name: m.away, league: m.leagueId, team: m.awayTeam }]);
   const missing = BIG_CLUBS.filter((c) => !favorites.some((f) => f.name === c.name || (c.team && f.id === c.team.id)));
   const add = (event: FormEvent) => {
@@ -61,6 +64,14 @@ function Teams({ matches }: { matches: MatchView[] }) {
         <ul className="pref-teams">
           {favorites.map((f) => <li key={`${f.country}:${f.slug}`}><Star size={15} fill="currentColor" aria-hidden="true" /> {f.name}<button type="button" aria-label={`Deixar de seguir ${f.name}`} onClick={() => removeFavorite(f)}><X size={15} /></button></li>)}
         </ul>
+      )}
+      {followed.length > 0 && (
+        <label className="pref-escudo">Escudo de fundo
+          <select value={crestTeam(favorites, crest) ? keyOf(crestTeam(favorites, crest)!) : "nenhum"} onChange={(e) => setCrest(savePrefs({ crest: e.target.value }).crest)}>
+            {followed.map((f) => <option key={keyOf(f)} value={keyOf(f)}>{f.name}</option>)}
+            <option value="nenhum">Nenhum</option>
+          </select>
+        </label>
       )}
       {missing.length > 0 && <div className="pref-chips">{missing.map((c) => <button key={c.name} type="button" className="secondary-btn" onClick={() => toggleFavorite(c.name, "por.1", c.team)}><Star size={14} /> {c.name}</button>)}</div>}
       <form className="pref-add" onSubmit={add}>

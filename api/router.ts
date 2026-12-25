@@ -1,4 +1,5 @@
 import aiAnalyzeHandler from "../server/handlers/ai-analyze.ts";
+import aoVivoHandler from "../server/handlers/ao-vivo.ts";
 import authHandler from "../server/handlers/auth.ts";
 import bankrollHandler from "../server/handlers/bankroll.ts";
 import betclicSlotsHandler from "../server/handlers/betclic-slots.ts";
@@ -96,6 +97,7 @@ function resolveDispatch(route: string, query: Record<string, string | string[]>
     return closingLinesHandler;
   }
   if (route === "football-board") return footballBoardHandler;
+  if (route === "ao-vivo") return aoVivoHandler;
   if (route === "espn") return espnHandler;
   if (route.startsWith("espn/")) {
     const subRoute = route.slice("espn/".length);
