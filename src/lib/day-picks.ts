@@ -2,6 +2,7 @@
 import { buildBetTiers, tierOf, TIERS, type BetTiers, type TierBet, type TierId } from "./bet-tiers.ts";
 import { isClubCup } from "./club-elo.ts";
 import type { MatchAgentReport } from "./agent-types.ts";
+import { opinionsOf } from "./conselho.ts";
 import type { BetclicOdds } from "./betclic-odds.ts";
 import { resolveBinaryMarketOutcome } from "./calibration.ts";
 import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
@@ -77,6 +78,10 @@ export function pickReasons({ match, bet }: Pick<DayPick, "match" | "bet">): str
   if (match.clubElo && isClubCup(match.leagueId)) {
     const { gap } = match.clubElo;
     reasons.push(Math.abs(gap) < 0.35 ? "Contando todas as provas, as duas equipas estão ao mesmo nível." : `Contando todas as provas, ${gap > 0 ? match.home : match.away} é a equipa mais forte, já com o fator casa.`);
+  }
+  if (match.council) {
+    const force = opinionsOf(match.council).filter((x) => x.tipo === "forca"), home = force.filter((x) => x.golos > 0.15).length, away = force.filter((x) => x.golos < -0.15).length;
+    if (force.length && home !== away) reasons.push(`${Math.max(home, away)} dos ${force.length} especialistas veem vantagem de ${home > away ? match.home : match.away}.`);
   }
   if (bet.fromAgents) reasons.push("Os agentes também escolheram esta aposta.");
   if (bet.bookOdds !== null) {

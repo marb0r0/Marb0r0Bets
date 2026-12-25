@@ -53,6 +53,28 @@ Correção por mercado sem odds de golos: refeita depois de o total recuar para 
 
 As cinco escolhas do dia por categoria, sem odds, em 437 dias: cautelosas 85,0% previsto e 84,7% real; normais 70,4% e 68,9%; arriscadas 51,1% e 49,4% (1962 apostas cada). A odds justas o retorno é perto de zero: acertar muito não é ganhar dinheiro. `escolhas.json` guarda o que a página mostrou antes de cada jogo; os jogos com prolongamento ficam sem resultado, porque as apostas valem 90 minutos.
 
+## Conselho de especialistas
+
+`conselho.ts`: 20 especialistas, 12 de força (golos de vantagem) e 8 de golos (total). Cada um segue uma medida por equipa, ajustada ao adversário, e a opinião passa a golos por regressão. O modelo base recebe a correção `Σ peso × (opinião − base)`, com teto de 0,6 golos na diferença e 0,4 no total. Os pesos saem da verosimilhança de Poisson dos golos, com penalização que os puxa para zero.
+
+**Aprendizagem contínua** (`scripts/aprender.ts`, em cada recolha):
+1. Repete todos os jogos por ordem; cada previsão só vê o passado.
+2. Reaprende os pesos por grupo: campeonatos principais, campeonatos novos, taças.
+3. Divide o calendário em 8 fatias e prevê as 6 últimas só com as anteriores, com quatro níveis de cautela.
+4. O grupo usa o conselho se houver 600 jogos de teste e o intervalo de 95% da melhoria ficar todo abaixo de zero (1X2, mais de 2,5 e ambas marcam somados). Se deixar de o provar, volta ao modelo base na mesma recolha. `diario` guarda cada mudança.
+
+O nível de cautela é escolhido com as mesmas fatias do teste, por isso a melhoria indicada é ligeiramente otimista.
+
+Medição de 25/12/2026:
+
+| Grupo | Jogos de teste | Erro sem | Erro com | 95% | Situação |
+|---|---|---|---|---|---|
+| Campeonatos principais | 11 194 | 2,3729 | 2,3717 | −0,0020 a −0,0004 | em uso |
+| Campeonatos novos | 2655 | 2,3868 | 2,3855 | −0,0032 a +0,0007 | a aprender |
+| Taças e Europa | faltam jogos | | | | a aprender |
+
+`conselho-equipas.json` guarda as notas de cada equipa, para o servidor não reler o histórico. Para juntar um especialista: acrescentar a `EXPERTS` e a `CouncilState.read` pela mesma ordem, e subir `COUNCIL_VERSION`.
+
 ## Cantos e domínio
 
 `estimateShotStrength` segue a diferença de cantos de cada equipa, ajustada ao adversário (taxa 0,05), e soma 0,105 golos por canto à diferença esperada (0,075 depois da mistura com o Elo). Em 17 810 jogos de campeonato, por validação cruzada em seis períodos, o Log Loss do 1X2 desce 0,0025 (−0,0034 a −0,0015) e melhora nos seis. `stretchTotal`: total + 0,15 × |diferença| − 0,12; mais de 2,5 golos −0,0010 (−0,0016 a −0,0005). Remates totais: sem ganho, ficam de fora.

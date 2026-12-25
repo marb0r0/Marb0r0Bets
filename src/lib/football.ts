@@ -3,6 +3,7 @@ import { MORE_COMPETITIONS } from "./more-leagues.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import { MARKET_FORECAST_MODEL_WEIGHT } from "./model-evidence.ts";
 import { blendClubElo, clubEloFor, clubEloXg, isClubCup, MIN_ELO_GAMES, type ClubElo } from "./club-elo.ts";
+import { applyCouncil, councilFor, type CouncilView } from "./conselho.ts";
 import { estimateShotStrength, stretchTotal, SHOT_STRENGTH_RHO } from "./shot-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
@@ -50,6 +51,8 @@ export type MatchView = {
   priorSource?: "odds" | "model";
   /** Elo de clubes que junta todas as provas, calculado no servidor. */
   clubElo?: ClubElo | null;
+  /** Opiniões do conselho de especialistas, calculadas no servidor. */
+  council?: CouncilView | null;
   /** Golos esperados calculados no servidor com a época toda: valem mais do que o histórico deste dispositivo. */
   season?: { xg: [number, number]; base: [number, number, number] };
   homeTeam?: TeamIdentity | null;
@@ -1034,14 +1037,18 @@ export function anchorMatchToMarket(match: MatchView): MatchView {
   };
 }
 
+/** Junta o conselho de especialistas quando o teste do seu grupo de campeonatos o aprovou. */
+const heard = (match: MatchView, solid: boolean, xg: [number, number]): [number, number] => (solid && match.council?.ativa ? applyCouncil(xg[0], xg[1], match.council) : xg);
+
 export function applyHistoricalStrengthToMatch(match: MatchView, records: HistoricalMatchResult[]): MatchView {
   if (match.season && match.phase === "pre") {
     const { xg, base: [league, home, away] } = match.season;
-    const [homeXg, awayXg] = stretchTotal(...xg).map((value) => Number(value.toFixed(3)));
+    const solid = league >= 8 && home >= 3 && away >= 3;
+    const [homeXg, awayXg] = heard(match, solid, stretchTotal(...xg)).map((value) => Number(value.toFixed(3)));
     const matrix = scoreMatrix(homeXg, awayXg, SHOT_STRENGTH_RHO), result = summarize(matrix);
     return anchorMatchToMarket({
       ...match, homeXg, awayXg, model: { ...result }, modelRaw: { home: result.home, draw: result.draw, away: result.away }, markets: calculateMarketProbabilities(matrix),
-      modelSource: league >= 8 && home >= 3 && away >= 3 ? "historical-strength" : "recent-form",
+      modelSource: solid ? "historical-strength" : "recent-form",
       historicalMatches: league, historicalHomeMatches: home, historicalAwayMatches: away,
     });
   }
@@ -1061,10 +1068,11 @@ export function applyHistoricalStrengthToMatch(match: MatchView, records: Histor
   if (!xg) {
     return anchorMatchToMarket({ ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches, historicalHomeMatches: estimate.homeMatches, historicalAwayMatches: estimate.awayMatches });
   }
-  const [homeXg, awayXg] = (eligible ? stretchTotal(xg[0], xg[1]) : xg).map((value) => Number(value.toFixed(3)));
+  const [homeGames, awayGames] = eligible ? [estimate.homeMatches, estimate.awayMatches] : elo!.games;
+  const solid = eligible || Math.min(homeGames, awayGames) >= MIN_ELO_GAMES;
+  const [homeXg, awayXg] = heard(match, solid, eligible ? stretchTotal(xg[0], xg[1]) : [xg[0], xg[1]]).map((value) => Number(value.toFixed(3)));
   const matrix = scoreMatrix(homeXg, awayXg, SHOT_STRENGTH_RHO);
   const result = summarize(matrix);
-  const [homeGames, awayGames] = eligible ? [estimate.homeMatches, estimate.awayMatches] : elo!.games;
   return anchorMatchToMarket({
     ...match,
     homeXg,
@@ -1072,7 +1080,7 @@ export function applyHistoricalStrengthToMatch(match: MatchView, records: Histor
     modelRaw: { home: result.home, draw: result.draw, away: result.away },
     model: { ...result },
     markets: calculateMarketProbabilities(matrix),
-    modelSource: eligible || Math.min(homeGames, awayGames) >= MIN_ELO_GAMES ? "historical-strength" : "recent-form",
+    modelSource: solid ? "historical-strength" : "recent-form",
     historicalMatches: eligible ? estimate.leagueMatches : homeGames + awayGames,
     historicalHomeMatches: homeGames,
     historicalAwayMatches: awayGames
@@ -1181,6 +1189,8 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
   const unplayed=unplayedLabel(status);
   const model=modelFor(home.form??"",away.form??"",competition.id);
   const hs=home.score==null||home.score===""?null:Number(home.score),as=away.score==null||away.score===""?null:Number(away.score);
+  const names=[home.team?.displayName??"",away.team?.displayName??""] as const;
+  const clubElo=clubEloFor(competition.id,...names,comp?.neutralSite===true);
   const mapped: MatchView = {id:String(event.id??competition.id+"-"+home.team?.abbreviation+"-"+away.team?.abbreviation),
     league:competition.name,leagueId:competition.id,home:home.team?.displayName??"Casa",away:away.team?.displayName??"Fora",
     kickoff:event.date??"",phase:unplayed?"post":phase,detail:unplayed??status?.shortDetail??status?.detail??"",
@@ -1188,7 +1198,7 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
     formHome:home.form??"",formAway:away.form??"",...model,odds:phase==="in"?liveOdds(comp?.odds?.[0]):readOdds(comp?.odds?.[0]),book:comp?.odds?.[0]?.provider?.name??null,
     marketTotal:phase==="in"?liveTotal(comp?.odds?.[0]?.total):readTotal(comp?.odds?.[0]?.total,comp?.odds?.[0]?.overUnder),
     modelSource:"recent-form",historicalMatches:0,
-    clubElo:clubEloFor(competition.id,home.team?.displayName??"",away.team?.displayName??"",comp?.neutralSite===true),
+    clubElo,council:phase==="post"?null:councilFor(competition.id,...names,event.date??"",clubElo?.gap??null),
     homeTeam:teamIdentity(home.team),awayTeam:teamIdentity(away.team)};
   mapped.preMatch=preMatchPrices(mapped.id,phase,comp?.odds?.[0]);
   return applyHistoricalStrengthToMatch(mapped, history);

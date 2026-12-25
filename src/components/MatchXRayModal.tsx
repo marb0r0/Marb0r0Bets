@@ -1,4 +1,5 @@
 import { isAdmin } from "../lib/role";
+import { MatchCouncil } from "./Conselho";
 import { AgentVotes } from "./AgentVotes";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
@@ -912,6 +913,7 @@ export default function MatchXRayModal({
             </div>
           )}
 
+          {tab === "agents" && m.phase !== "post" && <MatchCouncil match={m} />}
           {tab === "agents" && m.phase === "in" && liveReport && (
             <div className="stack-lg">
               {liveForecast && !liveForecast.varFreezeAlert && liveForecast.scoreReconciled !== false && (

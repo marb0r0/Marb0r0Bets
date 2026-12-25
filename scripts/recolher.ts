@@ -19,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadMatchAgentContext, runMatchAgents, type MatchAgentReport } from "../src/lib/agent-engine.ts";
 import { TIERS } from "../src/lib/bet-tiers.ts";
-import { buildClubElo, setClubElo } from "../src/lib/club-elo.ts";
+import { buildClubElo, setClubElo, type ClubElo } from "../src/lib/club-elo.ts";
 import { RACE_VERSION, raceDates, SEASON_LEAGUES, simulateSeason, titleRace, type RacePoint, type RaceStore, type SeasonFile } from "../src/lib/epoca.ts";
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
@@ -28,13 +28,15 @@ import { buildDayPicks, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick
 import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds, type MatchView } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
 import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
-import type { OpenFile } from "../src/lib/open-leagues.ts";
+import { setCouncil, type CouncilFile } from "../src/lib/conselho.ts";
+import { OPEN_LEAGUE_IDS, type OpenFile } from "../src/lib/open-leagues.ts";
 import { learn } from "../src/lib/learning.ts";
 import { closingChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { collectOpen } from "./recolher-abertos.ts";
+import { learnCouncil } from "./aprender.ts";
 import { sealAll } from "./selar.ts";
 import { collectSports } from "./recolher-modalidades.ts";
 import { addOpenGames } from "../server/open-games.ts";
@@ -139,7 +141,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     if (list.length) write(`historico/${league}.json`, list);
     history.push(...unpackHistory(league, list));
   }
-  const clubElo = buildClubElo(history, nowIso);
+  const eloBefore = new Map<HistoricalMatchResult, ClubElo>();
+  const clubElo = buildClubElo(history, nowIso, (g, elo) => { if (elo.games[0] + elo.games[1]) eloBefore.set(g, elo); });
   setClubElo(clubElo);
   if (Object.keys(clubElo.clubes).length) write("clubes.json", clubElo);
   const ligas = Object.fromEntries(Object.keys(SEASON_LEAGUES).flatMap((id) => { const table = simulateSeason(history, id, nowMs); return table ? [[id, table]] : []; }));
@@ -167,6 +170,17 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   write("corrida.json", race);
   write("epoca.json", { em: nowIso, ligas, corrida } satisfies SeasonFile);
   log(`histórico: ${history.length} jogos, ${requests} pedidos, ${failures} falhas`);
+
+  // O conselho aprende com todos os jogos acabados e fica logo pronto para os de hoje. Uma falha aqui não estraga o resto.
+  try {
+    const leagueRows = new Map(leagues.map((id) => [id, history.filter((g) => g.leagueId === id)] as const));
+    const openRows = [...OPEN_LEAGUE_IDS].map((id) => [id, unpackHistory(id, read<HistoryRow[]>(`historico/${id}.json`, []))] as const);
+    const council = learnCouncil({ leagues: new Map([...leagueRows, ...openRows]), open: OPEN_LEAGUE_IDS, eloBefore: (g) => eloBefore.get(g) ?? null, before: read<CouncilFile | null>("conselho.json", null), now: nowIso });
+    write("conselho.json", council.file);
+    write("conselho-equipas.json", council.states);
+    setCouncil(council.file, council.states);
+    log(`conselho: ${Object.entries(council.file.grupos).map(([id, g]) => `${id} ${g.jogos} jogos ${g.ativa ? "em uso" : "a aprender"}${g.teste ? ` (${(g.teste.depois - g.teste.antes).toFixed(4)})` : ""}`).join(", ")}`);
+  } catch (error) { log(`conselho: ${error instanceof Error ? error.message : error}`); }
 
   // 2. Prognósticos antes do jogo
   const evidence = new Map<string, EvidenceFile>();

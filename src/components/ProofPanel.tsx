@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchEvidenceSummary, fetchLearning } from "../lib/dados-client";
+import { CouncilReport } from "./Conselho";
 import { QualityReport } from "./QualityReport";
 import { SeloRegisto } from "./SeloRegisto";
 import type { Learning } from "../lib/learning";
@@ -96,6 +97,7 @@ export function ProofPanel() {
         {" "}Atualizado a {new Date(data.em).toLocaleString("pt-PT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Lisbon" })}.
       </p>
       <SeloRegisto />
+      <CouncilReport />
       <QualityReport />
       {learning && <LearningSection data={learning} />}
       {!p ? (
