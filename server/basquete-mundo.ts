@@ -35,30 +35,45 @@ export function readWorldGame(row: SourceMatch): WorldGame | null {
   };
 }
 
-const DAY = 86_400_000;
-/** Jogos de um dia (AAAA-MM-DD). `null` quando a fonte não respondeu. */
-export async function worldDay(day: string, fetcher: typeof fetch = fetch, now = Date.now()): Promise<WorldGame[] | null> {
-  const age = now - Date.parse(`${day}T00:00:00Z`), ttl = age > 2 * DAY ? 12 * 3_600_000 : age < 0 ? 30 * 60_000 : 60_000;
-  const all = await list(`date=${day}`, ttl, fetcher, "basketball");
-  let rows = all.rows;
-  if (all.full) {
-    // Dia cheio: a lista vem cortada, pergunta-se campeonato a campeonato.
-    const queue = WORLD_LEAGUES.map((l) => l.id), extra: SourceMatch[] = [];
-    await Promise.all(Array.from({ length: 5 }, async () => {
-      for (let id = queue.shift(); id; id = queue.shift()) {
-        const part = await list(`date=${day}&competition=${id}`, ttl, fetcher, "basketball");
-        if (part.rows.length < 200) extra.push(...part.rows);
-      }
-    }));
-    rows = [...rows, ...extra];
-  }
-  if (!rows.length && all.full) return null;
-  const games = new Map<string, WorldGame>();
-  for (const row of rows) {
+const DAY = 86_400_000, MINUTE = 60_000;
+type Rows = SourceMatch[];
+/** Junta listas do mesmo dia; a que vier depois manda, porque é a mais recente. */
+function collect(lists: Rows[]): WorldGame[] {
+  const games = new Map<string, WorldGame>(), order = { pre: 0, in: 1, post: 2 };
+  for (const rows of lists) for (const row of rows) {
     const game = readWorldGame(row), before = game && games.get(game.id);
-    if (game && (!before || (before.pontos === null && game.pontos !== null))) games.set(game.id, game);
+    // A mesma partida pode vir repetida, com uma cópia parada: fica a que está mais adiantada.
+    if (game && (!before || order[game.fase] > order[before.fase] || (order[game.fase] === order[before.fase] && game.pontos !== null))) games.set(game.id, game);
   }
   return [...games.values()].sort((a, b) => a.inicio.localeCompare(b.inicio));
+}
+/**
+ * Jogos de um dia (AAAA-MM-DD). `null` quando a fonte não respondeu.
+ * O calendário lê-se de meia em meia hora; a cada minuto só se pergunta pelos jogos a decorrer e, depois de
+ * acabarem, pelo campeonato deles. Assim um dia cheio custa poucos pedidos.
+ */
+export async function worldDay(day: string, fetcher: typeof fetch = fetch, now = Date.now()): Promise<WorldGame[] | null> {
+  const age = now - Date.parse(`${day}T00:00:00Z`), closed = age > 1.5 * DAY, slow = closed ? 12 * 60 * MINUTE : 30 * MINUTE;
+  const all = await list(`date=${day}`, slow, fetcher, "basketball");
+  const lists = [all.rows];
+  let answered = all.rows.length > 0 || !all.full;
+  if (all.full) for (const { id } of WORLD_LEAGUES) {
+    // Dia cheio: a lista vem cortada, pergunta-se campeonato a campeonato.
+    const part = await list(`date=${day}&competition=${id}`, slow, fetcher, "basketball");
+    if (part.full) { if (!part.rows.length) answered = false; continue; }
+    lists.push(part.rows);
+  }
+  if (!answered) return null;
+  let games = collect(lists);
+  const started = games.filter((g) => g.fase !== "post" && now - Date.parse(g.inicio) > -2 * MINUTE && now - Date.parse(g.inicio) < 6 * 60 * MINUTE);
+  if (closed || !started.length) return games;
+  lists.push((await list("status=live", 50_000, fetcher, "basketball")).rows);
+  games = collect(lists);
+  const live = new Set(collect([lists[lists.length - 1]]).map((g) => g.id));
+  // Saiu dos jogos a decorrer: o resultado final está na lista do campeonato.
+  const ended = new Set(started.filter((g) => !live.has(g.id) && now - Date.parse(g.inicio) > 80 * MINUTE).map((g) => g.liga));
+  for (const id of [...ended].slice(0, 6)) if (BY_ID.has(id)) lists.push((await list(`date=${day}&competition=${id}&limit=60`, 4 * MINUTE, fetcher, "basketball")).rows);
+  return collect(lists);
 }
 
 export type FormGame = { em: string; contra: string; casa: boolean; marcou: number; sofreu: number };
