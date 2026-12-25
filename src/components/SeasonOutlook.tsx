@@ -23,7 +23,6 @@ export function SeasonOutlook({ leagueId }: { leagueId: string }) {
   return (
     <section className="season-outlook" aria-labelledby="season-title">
       <h3 id="season-title">Como pode acabar a época</h3>
-      <p className="muted-inline">Jogámos 5000 vezes os jogos que faltam, com a força atual das equipas. Os castigos de pontos não entram nas contas.</p>
       <div className="table-scroll">
         <table className="lesson-table season-table">
           <thead><tr><th>Equipa</th><th>Pontos</th>{league.zonas.map((z) => <th key={z.id}>{z.nome}</th>)}<th className="season-end">Pontos no fim</th></tr></thead>
@@ -35,7 +34,6 @@ export function SeasonOutlook({ leagueId }: { leagueId: string }) {
         </table>
       </div>
       {file?.corrida?.[leagueId] && <TitleRaceChart race={file.corrida[leagueId]} />}
-      <p className="fine-print">Testado na época passada, em 12 campeonatos: quando dávamos entre 60% e 80%, aconteceu 72 vezes em cada 100.</p>
     </section>
   );
 }
@@ -63,7 +61,6 @@ export function ClubRanking() {
     <DuelPanel clubs={all} />
     <section className="club-ranking" aria-labelledby="ranking-title">
       <h3 id="ranking-title">Os clubes mais fortes</h3>
-      <p className="muted-inline">Conta todas as provas: ganhar a uma equipa forte vale mais do que ganhar a uma fraca. 100 pontos a mais já são uma vantagem clara.</p>
       <div className="day-picks-filters">
         <input type="search" value={text} onChange={(e) => { setText(e.target.value); setShown(SHOWN); }} placeholder="Procurar clube" aria-label="Procurar clube" />
         <select value={country} onChange={(e) => { setCountry(e.target.value); setShown(SHOWN); }} aria-label="País">

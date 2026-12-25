@@ -256,7 +256,6 @@ export function PressureView({ match, state }: { match: MatchView; state: Pressu
         <PitchHeat name={match.home} team={match.homeTeam} side="home" data={data.home} shots={data.shots} />
         <PitchHeat name={match.away} team={match.awayTeam} side="away" data={data.away} shots={data.shots} />
       </div>
-      <p className="fine-print">Quanto mais forte a cor, mais bola a equipa teve ali. Os círculos são remates: quanto maiores, melhor a oportunidade. Os cheios foram golo.</p>
       {data.shots.length > 0 && (
         <details className="shot-table">
           <summary>Lista de remates ({data.shots.length})</summary>

@@ -402,3 +402,7 @@ button.date-display:hover, button.date-display[aria-expanded="true"] { border-co
 .day-bet .is-won { color: var(--accent); display: inline-flex; }
 .day-bet .is-lost { color: var(--danger); display: inline-flex; }
 @media (max-width: 600px) { .day-bet-card { padding: 16px; } .day-bet-main > strong, .day-bet-odd b { font-size: 22px; } }
+.day-bet-facts { display: flex; align-items: baseline; gap: 16px; color: var(--text-muted); }
+.day-bet-facts > b { font-size: 20px; color: var(--accent); }
+.day-bet-facts span b { color: var(--text); }
+@container (max-width: 860px) { .day-tier > header { display: none; } }

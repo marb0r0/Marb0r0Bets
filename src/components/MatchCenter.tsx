@@ -1058,7 +1058,7 @@ export function MatchCard({
                 <dd>{Math.round(m.model.btts * 100)}%</dd>
               </div>
             )}
-            {m.consensus && m.phase === "pre" && m.modelSource === "historical-strength" && (
+            {isAdmin() && m.consensus && m.phase === "pre" && m.modelSource === "historical-strength" && (
               <div>
                 <dt>Só o nosso modelo</dt>
                 <dd>{Math.round(m.modelRaw.home * 100)} / {Math.round(m.modelRaw.draw * 100)} / {Math.round(m.modelRaw.away * 100)}%</dd>
@@ -1076,7 +1076,7 @@ export function MatchCard({
           )}
           {OPEN_LEAGUE_IDS.has(m.leagueId) && (
             <p className="fine-print">
-              Jogos, resultados e odds de <a href={OPEN_SOURCE.url} target="_blank" rel="noopener noreferrer">{OPEN_SOURCE.name}</a>, atualizados uma vez por dia. Este campeonato não tem acompanhamento em direto.
+              Dados: <a href={OPEN_SOURCE.url} target="_blank" rel="noopener noreferrer">{OPEN_SOURCE.name}</a>
             </p>
           )}
           <MatchActions match={m} />
@@ -1086,7 +1086,7 @@ export function MatchCard({
               Análise completa
             </button>
           )}
-          {m.phase !== "post" && (
+          {isAdmin() && m.phase !== "post" && (
             <details className="coupon-why">
               <summary>O que dizem os agentes</summary>
               <div className="eligible-summary">

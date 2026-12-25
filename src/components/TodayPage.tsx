@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Star } from "lucide-react";
 import type { LiveTelemetrySnapshot, MatchDetail, MatchView } from "../lib/football";
 import type { MatchAgentContext } from "../lib/agent-engine";
 import type { AgentLearningState } from "../lib/agent-learning";
@@ -24,7 +23,7 @@ const timeOf = (kickoff: string) =>
 
 export default function TodayPage({
   matches, loading, highlightedTeams, agentContexts, liveDetails, livePrevTelemetry, degradedLiveCategories,
-  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, onSeePicks, onPreferences, renderFullPanel,
+  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, onSeePicks, renderFullPanel,
 }: {
   matches: MatchView[];
   loading: boolean;
@@ -39,7 +38,6 @@ export default function TodayPage({
   onInspectMatch: (matchId: string) => void;
   onSeeAll: () => void;
   onSeePicks: () => void;
-  onPreferences: () => void;
   renderFullPanel: () => ReactNode;
 }) {
   const [showAll, setShowAll] = useState(false);
@@ -84,7 +82,7 @@ export default function TodayPage({
   // Uma de cada categoria, das que o registo público guarda para este dia.
   const best = useMemo(() => {
     const open = new Set(matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > Date.now()).map((m) => m.id));
-    return TIERS.flatMap(({ id, name }) => { const pick = chosen.find((p) => p.tier === id && open.has(p.matchId)); return pick ? [{ pick, name, id }] : []; });
+    return TIERS.flatMap(({ id }) => { const pick = chosen.find((p) => p.tier === id && open.has(p.matchId)); return pick ? [{ pick, id }] : []; });
   }, [chosen, matches]);
 
   const card = (m: MatchView) => (
@@ -144,21 +142,19 @@ export default function TodayPage({
         <section aria-labelledby="today-best">
           <h2 id="today-best">Escolhas do dia</h2>
           <ol className="top-picks">
-            {best.map(({ pick, name, id }) => (
+            {best.map(({ pick, id }) => (
               <li key={id} className={`is-${id}`}>
                 <button type="button" onClick={() => onInspectMatch(pick.matchId)}>
                   <span className="top-pick-pct">{Math.round(pick.probability * 100)}%</span>
                   <span className="top-pick-main">
                     <strong>{pick.title}</strong>
                     <span>{pick.match}, {timeOf(pick.kickoff)}</span>
-                    <small>{name}</small>
                   </span>
                   <span className="top-pick-odd">odd mínima <b>{(1 / pick.probability).toFixed(2).replace(".", ",")}</b></span>
                 </button>
               </li>
             ))}
           </ol>
-          <p className="fine-print">Só compensa apostar se a tua casa pagar mais do que a odd mínima.</p>
           <button type="button" className="secondary-btn" onClick={onSeePicks}>Ver todas as escolhas</button>
         </section>
       )}
@@ -182,12 +178,7 @@ export default function TodayPage({
               </li>
             ))}
           </ol>
-          <p className="fine-print">Só compensa apostar se a tua casa pagar mais do que a odd mínima.</p>
         </section>
-      )}
-
-      {favorites.length === 0 && matches.length > 0 && (
-        <p className="follow-hint"><Star size={16} aria-hidden="true" /> Queres ver primeiro as tuas equipas? <button type="button" className="link-btn" onClick={onPreferences}>Escolher equipas</button></p>
       )}
 
       {live.length > 0 && (

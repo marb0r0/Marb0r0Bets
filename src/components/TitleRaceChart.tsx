@@ -46,7 +46,6 @@ export function TitleRaceChart({ race }: { race: TitleRace }) {
         {race.equipas.map((t, i) => <circle key={t.nome} className={`serie-${i + 1}`} cx={x(shown)} cy={y(t.valores[shown])} r={4.5} />)}
         {!narrow && labels.map((l) => <text key={l.nome} className="race-label" x={W - RIGHT + 12} y={l.y + 4}>{l.nome.length > 17 ? `${l.nome.slice(0, 16)}…` : l.nome}</text>)}
       </svg>
-      <p className="fine-print">Cada ponto foi calculado só com os jogos que já tinham acabado nessa segunda-feira.</p>
     </figure>
   );
 }

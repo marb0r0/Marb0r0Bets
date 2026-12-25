@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { LiveMatchAgentReport, MatchAgentReport } from "../lib/agent-engine";
 import { BETCLIC_CHANGED_EVENT, loadBetclicOdds } from "../lib/betclic-odds";
-import { buildBetTiers, PER_TIER, TIERS } from "../lib/bet-tiers";
+import { buildBetTiers, TIERS } from "../lib/bet-tiers";
 import type { LiveForecast, MatchView } from "../lib/football";
 import type { SlipPick } from "../types";
 
@@ -33,9 +33,9 @@ export default function BetTiersPanel({
     <section className="bet-tiers" aria-label={`Apostas para ${match.home} vs ${match.away}`}>
       {weak && <p className="text-warning">Há poucos dados deste jogo. Usa estas apostas só como orientação.</p>}
       <div className="bet-tiers-grid">
-        {TIERS.map(({ id, name, range }) => (
+        {TIERS.map(({ id, name }) => (
           <div className={`bet-tier is-${id}`} key={id}>
-            <h4>{name} <small>{range}</small></h4>
+            <h4>{name}</h4>
             <ul>
               {tiers[id].map((bet) => {
                 const pickId = `${match.id}:${phase}:${bet.id}`;
@@ -46,8 +46,8 @@ export default function BetTiersPanel({
                     <span className="bet-tier-text">
                       <strong>{bet.title}</strong>
                       <small>
-                        {Math.round(bet.probability * 100)}% de hipóteses
-                        {bet.bookOdds !== null && `. Compensa acima de ${bet.fairOdds.toFixed(2)}`}
+                        {Math.round(bet.probability * 100)}%
+                        {bet.bookOdds !== null && `, odd mínima ${bet.fairOdds.toFixed(2)}`}
                         {/devolve/.test(bet.title) && ". Não conta os casos em que devolvem"}
                       </small>
                     </span>
@@ -71,19 +71,15 @@ export default function BetTiersPanel({
                       })}
                     >
                       <b>{odds.toFixed(2)}</b>
-                      <small>{active ? "no boletim" : bet.bookOdds !== null ? "na casa" : "odd justa"}</small>
+                      <small>{active ? "no boletim" : bet.bookOdds !== null ? "na casa" : "mínima"}</small>
                     </button>
                   </li>
                 );
               })}
             </ul>
-            {tiers[id].length < PER_TIER && (
-              <p>{phase === "live" ? "O resultado já não deixa mais apostas nesta faixa." : "O jogo é tão desequilibrado que não há mais apostas nesta faixa."}</p>
-            )}
           </div>
         ))}
       </div>
-      <p>“Odd justa” é a mínima para compensar, calculada pelo nosso modelo. Se a tua casa pagar menos do que isso, não apostes.</p>
     </section>
   );
 }

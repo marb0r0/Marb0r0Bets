@@ -1856,7 +1856,6 @@ export default function App() {
             <div>
               <h1>{PAGE_LABELS[page]}</h1>
               {(page === "Visão geral" || page === "Jogos e mercados" || page === "Scanner e simulador") && <DataAge at={boardIsCurrent && !loading ? board?.generatedAt : undefined} />}
-              {page === "Visão geral" && <p className="page-day">{dayText(footballDateKey(0), { weekday: "long", day: "numeric", month: "long" })}</p>}
             </div>
 
             {(page === "Jogos e mercados" ||
@@ -1920,7 +1919,6 @@ export default function App() {
                   onInspectMatch={setInspectedMatchId}
                   onSeeAll={() => setPage("Jogos e mercados")}
                   onSeePicks={() => { setScannerTab("scanner"); setPage("Scanner e simulador"); }}
-                  onPreferences={openPreferences}
                   renderFullPanel={() => (
                     <OverviewPage
                   board={board}
