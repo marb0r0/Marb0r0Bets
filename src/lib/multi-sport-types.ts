@@ -9,6 +9,10 @@ export type OtherSport =
   | "baseball"
   | "american-football"
   | "mma"
+  | "rugby"
+  | "volleyball"
+  | "australian-football"
+  | "lacrosse"
   | "handball"
   | "futsal"
   | "cs2";

@@ -5,6 +5,8 @@ Aplicação independente de inteligência desportiva, com dados de jogos reais, 
 ## Funcionalidades
 - Scoreboards ESPN para competições de futebol, basquetebol e ténis.
 - Andebol e futsal via SportsAPI, usando o plano gratuito.
+- Râguebi, futebol americano universitário e do Canadá, NBA G League, hóquei e voleibol universitários, lacrosse, futebol australiano e MMA via ESPN (`src/lib/ligas-modalidades.ts`).
+- Especialistas por modalidade (`src/lib/conselho-modalidades.ts` e `src/lib/conselho-tenis.ts`): reaprendem com os jogos acabados e só corrigem a previsão onde erraram menos do que o modelo em jogos posteriores.
 - Calendário de CS2 via GGScore, usando o plano gratuito.
 - Atualização automática, cache e estados explícitos para feeds indisponíveis.
 - Modelo Poisson/Dixon–Coles para futebol; não é reutilizado noutras modalidades.

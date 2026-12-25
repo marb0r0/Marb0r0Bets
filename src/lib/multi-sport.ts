@@ -1,5 +1,6 @@
 import { WORLD_NAMES, worldEvent, type WorldGame } from "./basquete-mundo.ts";
 import { isOwnSingles } from "./elo.ts";
+import { leaguesOnDay, SPORT_LEAGUES } from "./ligas-modalidades.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
 import { fetchCachedEspnJson, resetSharedEspnCacheForTests } from "./espn-cache.ts";
 import { type OtherSport, type MultiSportLeader, type MultiSportEvent, type MultiSportBoard, type MultiSportStandingEntry, type MultiSportStandingsGroup, type MultiSportStandings, type MultiSportEventSummary } from "./multi-sport-types.ts";
@@ -18,38 +19,8 @@ type EspnCompetitionConfig = {
   slug: string;
   name: string;
 };
-
-const CORE_COMPETITIONS: EspnCompetitionConfig[] = [
-  { sport: "basketball", espnSport: "basketball", slug: "nba", name: "NBA" },
-  { sport: "basketball", espnSport: "basketball", slug: "wnba", name: "WNBA" },
-  {
-    sport: "basketball",
-    espnSport: "basketball",
-    slug: "mens-college-basketball",
-    name: "NCAA Masculino",
-  },
-  {
-    sport: "basketball",
-    espnSport: "basketball",
-    slug: "womens-college-basketball",
-    name: "NCAA Feminino",
-  },
-  { sport: "tennis", espnSport: "tennis", slug: "atp", name: "ATP" },
-  { sport: "tennis", espnSport: "tennis", slug: "wta", name: "WTA" },
-];
-
-const EXPANDED_COMPETITIONS: EspnCompetitionConfig[] = [
-  { sport: "hockey", espnSport: "hockey", slug: "nhl", name: "NHL" },
-  { sport: "baseball", espnSport: "baseball", slug: "mlb", name: "MLB" },
-  { sport: "american-football", espnSport: "football", slug: "nfl", name: "NFL" },
-  {
-    sport: "american-football",
-    espnSport: "football",
-    slug: "college-football",
-    name: "NCAA Football",
-  },
-  { sport: "mma", espnSport: "mma", slug: "ufc", name: "UFC" },
-];
+/** Basquetebol e ténis são o mínimo; as outras modalidades entram quando se pede o quadro completo. */
+const competitionsOn = (day: string, expanded: boolean): EspnCompetitionConfig[] => leaguesOnDay(day).filter((l) => expanded || l.sport === "basketball" || l.sport === "tennis");
 
 export const MULTI_SPORT_STANDINGS_LEAGUES: Array<{
   sport: OtherSport;
@@ -214,6 +185,17 @@ export function flattenTennis(events: RawEvent[], yyyymmdd: string, league: stri
         })) }],
       }));
   });
+}
+
+/** Uma gala de MMA vem como um só evento: passa a um jogo por combate, do principal para o primeiro. */
+export function flattenFights(events: RawEvent[]): RawEvent[] {
+  type Fight = NonNullable<RawEvent["competitions"]>[number] & { id?: string; date?: string };
+  return events.flatMap((event) => ((event.competitions ?? []) as Fight[]).filter((c) => c.competitors?.length === 2 && !c.competitors.some(isUnknownPlayer)).reverse().map((c): RawEvent => {
+    const done = (c.status ?? event.status)?.type?.state === "post", winner = c.competitors!.some((p) => (p as { winner?: boolean }).winner);
+    return { id: c.id ?? event.id, date: c.date ?? event.date, name: event.name, tournament: event.name, status: c.status ?? event.status, competitions: [{ ...c, competitors: c.competitors!.map((p) => ({
+      ...p, linescores: undefined, score: done && winner ? ((p as { winner?: boolean }).winner ? "1" : "0") : undefined,
+    })) }] };
+  }));
 }
 
 function mapEvent(
@@ -468,7 +450,7 @@ async function fetchCompetition(
       },
     });
     return {
-      events: (config.sport === "tennis" ? flattenTennis(payload.events ?? [], yyyymmdd, config.slug) : payload.events ?? [])
+      events: (config.sport === "tennis" ? flattenTennis(payload.events ?? [], yyyymmdd, config.slug) : config.sport === "mma" ? flattenFights(payload.events ?? []) : payload.events ?? [])
         .map((event) => mapEvent(event, config))
         .filter((event): event is MultiSportEvent => Boolean(event)),
       ok: true,
@@ -589,9 +571,7 @@ export async function loadMultiSportBoard(
   if (pending && !force) return pending;
 
   const task = (async (): Promise<MultiSportBoard> => {
-    const espnList = expanded
-      ? [...CORE_COMPETITIONS, ...EXPANDED_COMPETITIONS]
-      : CORE_COMPETITIONS;
+    const espnList = competitionsOn(date, expanded);
 
     const results = await Promise.all([
       ...espnList.map((config) => fetchCompetition(config, date, force)),
@@ -664,7 +644,7 @@ export async function loadMultiSportBoard(
   return task;
 }
 
-export const COMPETITION_NAMES: ReadonlySet<string> = new Set([...[...CORE_COMPETITIONS, ...EXPANDED_COMPETITIONS].map((config) => config.name), ...WORLD_NAMES]);
+export const COMPETITION_NAMES: ReadonlySet<string> = new Set([...SPORT_LEAGUES.map((config) => config.name), ...WORLD_NAMES]);
 
 export async function loadMultiSportEventsForDateStr(
   dateYyyyMmDd: string,
@@ -672,9 +652,7 @@ export async function loadMultiSportEventsForDateStr(
   onlyCompetitions?: ReadonlySet<string>
 ): Promise<MultiSportEvent[]> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateYyyyMmDd)) return [];
-  const espnList = (includeExpandedSports
-    ? [...CORE_COMPETITIONS, ...EXPANDED_COMPETITIONS]
-    : CORE_COMPETITIONS).filter((config) => !onlyCompetitions || onlyCompetitions.has(config.name));
+  const espnList = competitionsOn(dateYyyyMmDd, includeExpandedSports).filter((config) => !onlyCompetitions || onlyCompetitions.has(config.name));
   const wantsWorld = !onlyCompetitions || [...onlyCompetitions].some((name) => WORLD_NAMES.has(name));
   const results = await Promise.all([
     ...espnList.map((config) => fetchCompetition(config, dateYyyyMmDd)),

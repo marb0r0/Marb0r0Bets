@@ -5,6 +5,7 @@ import {
   computeMultiSportConfidenceBuckets, type MultiSportCalibrationAdjustment, type MultiSportValidationReport,
 } from "../../lib/multi-sport-calibration";
 import { summarizeMultiSportLedger, type MultiSportForecastLedgerRecord } from "../../lib/multi-sport-ledger";
+import SportExperts from "./SportExperts";
 import { SPORT_NAME } from "../../lib/sport-card";
 import { pct } from "../../types";
 
@@ -35,6 +36,7 @@ export default function SportAccuracy({ records, validationBySport, calibrationB
 
   return (
     <div className="stack-lg">
+      <SportExperts />
       <div className="subpanel">
         <div className="clean-card-head">
           <div>
