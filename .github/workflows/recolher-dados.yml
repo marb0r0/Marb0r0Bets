@@ -16,6 +16,7 @@ on:
       - "scripts/recolher.ts"
       - "scripts/recolher-modalidades.ts"
       - "scripts/recolher-abertos.ts"
+      - "scripts/mercado.ts"
 
 permissions:
   contents: write

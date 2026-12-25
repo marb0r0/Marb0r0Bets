@@ -53,6 +53,28 @@ Correção por mercado sem odds de golos: refeita depois de o total recuar para 
 
 As cinco escolhas do dia por categoria, sem odds, em 437 dias: cautelosas 85,0% previsto e 84,7% real; normais 70,4% e 68,9%; arriscadas 51,1% e 49,4% (1962 apostas cada). A odds justas o retorno é perto de zero: acertar muito não é ganhar dinheiro. `escolhas.json` guarda o que a página mostrou antes de cada jogo; os jogos com prolongamento ficam sem resultado, porque as apostas valem 90 minutos.
 
+## Notas pelas odds
+
+`market-strength.ts` e `scripts/mercado.ts`. Um jogo sem odds usa as odds dos jogos anteriores das duas equipas (ideia de Wunderlich e Memmert, 2018). Cada odd vira diferença e total de golos com o mesmo modelo do resto da app; a nota da equipa anda 60% do caminho até lá, e o que mereceu em campo corrige mais 3,5%. A previsão fica com 85% desta diferença e 60% deste total. Um jogo com odds próprias não as usa: aí manda o preço, e o modelo serve de comparação.
+
+Parâmetros escolhidos em 37 147 jogos de 2018 a 2023 e verificados em 22 716 de julho de 2023 a setembro de 2026 (22 campeonatos, erro logarítmico do 1X2):
+
+| Previsão | Erro |
+|---|---|
+| Modelo de remates e golos | 1,0132 |
+| CatBoost só com notas de equipas (o melhor dos artigos) | 1,0109 |
+| CatBoost com tudo, notas pelas odds incluídas | 1,0062 |
+| **Notas pelas odds + modelo** | **1,0055** |
+| Odds do próprio jogo | 0,9998 |
+
+Melhorou nos 22 campeonatos e nos seis semestres. Com as odds de há 15 dias o erro é 1,0089. Repetido com o código da app (Elo e cantos incluídos), em três janelas de 18 meses e 21 124 jogos: o erro dos três mercados desceu 0,0109, 0,0091 e 0,0108.
+
+Origem: a ESPN guarda as odds de cada jogo durante mais de um ano. Cada recolha lê os jogos recentes e recua mês a mês com o que sobra do limite de pedidos. Um fecho que se afasta mais de 0,9 golos da abertura foi gravado com o jogo a decorrer e troca-se pela abertura. Nos campeonatos novos guardam-se as odds vistas antes de cada jogo. A cada recolha o ganho é medido com os jogos da app; com 300 jogos, o grupo só as usa enquanto o erro médio for menor.
+
+As medições usaram [Club-Football-Match-Data](https://github.com/xgabora/Club-Football-Match-Data-2000-2025) (MIT), que junta dados do football-data.co.uk. Esses dados não entram na app: o site de origem não permite uso por programas automáticos.
+
+Medido e deixado de fora: outra forma de tirar a margem às odds (ganho de 0,0001 a 0,0004) e juntar o modelo às odds do próprio jogo (sem ganho).
+
 ## Conselho de especialistas
 
 `conselho.ts`: 20 especialistas, 12 de força (golos de vantagem) e 8 de golos (total). Cada um segue uma medida por equipa, ajustada ao adversário, e a opinião passa a golos por regressão. O modelo base recebe a correção `Σ peso × (opinião − base)`, com teto de 0,6 golos na diferença e 0,4 no total. Os pesos saem da verosimilhança de Poisson dos golos, com penalização que os puxa para zero.
