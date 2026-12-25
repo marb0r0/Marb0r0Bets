@@ -3,8 +3,8 @@ import type { ClubEloFile } from "../lib/club-elo";
 import { fetchClubs, fetchSeason } from "../lib/dados-client";
 import { SEASON_LEAGUES, type SeasonFile } from "../lib/epoca";
 
-/** Zero ou cem redondos só quando nas simulações não houve exceção. */
-const chance = (value: number | undefined) => value === undefined ? "" : value === 0 ? "0%" : value < 0.01 ? "<1%" : value === 1 ? "100%" : value > 0.99 ? ">99%" : `${Math.round(value * 100)}%`;
+/** Nunca 0% nem 100%: 5000 simulações iguais não são uma certeza. */
+const chance = (value: number | undefined) => value === undefined ? "" : value < 0.01 ? "<1%" : value > 0.99 ? ">99%" : `${Math.round(value * 100)}%`;
 const shade = (value: number | undefined) => ({ backgroundColor: `color-mix(in srgb, var(--accent) ${Math.round((value ?? 0) * 45)}%, transparent)` });
 
 /** Hipóteses de cada equipa no fim da época, a partir dos jogos que faltam. */
