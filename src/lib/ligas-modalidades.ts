@@ -19,6 +19,8 @@ export type SportLeague = {
   extra?: string;
   /** Jogos por pedido, quando a ESPN corta a lista de um mês inteiro. */
   limite?: number;
+  /** Tem jogos a mais para um pedido por mês: lê-se dia a dia, só as duas últimas épocas. */
+  diario?: true;
   /** Quando as provas do grupo não partem a época no mesmo mês, conta-se por esta data. */
   epoca?: "verao" | "ano";
 };
@@ -30,8 +32,8 @@ export const SPORT_LEAGUES: readonly SportLeague[] = [
   { slug: "nba", sport: "basketball", espnSport: "basketball", name: "NBA", grupo: "nba", meses: [10, 11, 12, 1, 2, 3, 4, 5, 6], media: 112 },
   { slug: "wnba", sport: "basketball", espnSport: "basketball", name: "WNBA", grupo: "wnba", meses: [5, 6, 7, 8, 9, 10], media: 82 },
   { slug: "nba-development", sport: "basketball", espnSport: "basketball", name: "NBA G League", grupo: "nba-development", meses: [11, 12, 1, 2, 3, 4], media: 113 },
-  { slug: "mens-college-basketball", sport: "basketball", espnSport: "basketball", name: "NCAA Masculino", grupo: "ncaa-m", meses: [11, 12, 1, 2, 3, 4], quadro: true },
-  { slug: "womens-college-basketball", sport: "basketball", espnSport: "basketball", name: "NCAA Feminino", grupo: "ncaa-f", meses: [11, 12, 1, 2, 3, 4], quadro: true },
+  { slug: "mens-college-basketball", sport: "basketball", espnSport: "basketball", name: "NCAA Masculino", grupo: "ncaa-m", meses: [11, 12, 1, 2, 3, 4], media: 75, extra: "groups=50", limite: 300, diario: true },
+  { slug: "womens-college-basketball", sport: "basketball", espnSport: "basketball", name: "NCAA Feminino", grupo: "ncaa-f", meses: [11, 12, 1, 2, 3, 4], media: 65, extra: "groups=50", limite: 300, diario: true },
   { slug: "nhl", sport: "hockey", espnSport: "hockey", name: "NHL", grupo: "nhl", meses: [10, 11, 12, 1, 2, 3, 4, 5, 6], media: 3.1 },
   { slug: "mens-college-hockey", sport: "hockey", espnSport: "hockey", name: "NCAA Hóquei", grupo: "mens-college-hockey", meses: [10, 11, 12, 1, 2, 3, 4], media: 2.9 },
   { slug: "nfl", sport: "american-football", espnSport: "football", name: "NFL", grupo: "nfl", meses: [9, 10, 11, 12, 1, 2], media: 22 },

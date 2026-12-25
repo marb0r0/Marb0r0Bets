@@ -114,7 +114,7 @@ test("um torneio de ténis dá um jogo por encontro de singulares do dia", () =>
   assert.deepEqual(flattenTennis(tennis.events as never, "20261103", "wta"), []);
   assert.equal(flat[0].competitions?.[0].competitors?.[0].score, "2");
   assert.deepEqual(readSportRows("wta", tennis), []);
-  assert.deepEqual(readSportRows("atp", tennis), [["1", Date.parse("2026-11-03T10:05Z"), "Adrian Mannarino", "Nuno Borges", 0, 1, "", "Rolex Paris Masters", [0, 2]]]);
+  assert.deepEqual(readSportRows("atp", tennis), [["1", Date.parse("2026-11-03T10:05Z"), "Adrian Mannarino", "Nuno Borges", 0, 1, "", "Rolex Paris Masters", [0, 2], [12, 12]]]);
 });
 
 test("a recolha das modalidades guarda jogos, cria o Elo e não repete janelas fechadas", async () => {
@@ -125,7 +125,7 @@ test("a recolha das modalidades guarda jogos, cria o Elo e não repete janelas f
   globalThis.fetch = (async (input: string | URL) => {
     const url = String(input);
     urls.push(url);
-    const start = /dates=(\d{4})(\d\d)&/.exec(url)!;
+    const start = /dates=(\d{4})(\d\d)(?:\d\d)?&/.exec(url)!;
     if (url.includes("/nhl/") && url.includes("limit=1000")) return new Response("", { status: 400 });
     const date = `${start[1]}-${start[2]}-03T20:00Z`;
     const side = (homeAway: string, name: string, score: string) => ({ homeAway, score, team: { displayName: name } });
@@ -141,7 +141,7 @@ test("a recolha das modalidades guarda jogos, cria o Elo e não repete janelas f
   try {
     await collectSports({ ...tools, now });
     const first = urls.length;
-    assert.ok(first >= 150 && first <= 153);
+    assert.ok(first >= 150 && first <= 153, String(first));
     const rows = tools.read<SportRow[]>("modalidades/nba.json", []);
     assert.ok(tools.read<SportRow[]>("modalidades/nhl.json", []).length > 3);
     assert.ok(rows.length > 3 && rows.every((r) => r[0].endsWith("a")));
