@@ -13,6 +13,7 @@ import { loadPrefs } from "../lib/preferencias";
 import { swipeStep } from "../lib/touch-gestures";
 import type { SlipPick } from "../types";
 import { ShareButton } from "./MatchActions";
+import { SeloRegisto } from "./SeloRegisto";
 import { TeamCrest } from "./MatchInsights";
 
 const HINT: Record<TierId, string> = {
@@ -69,7 +70,7 @@ function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; s
 function Results({ picks, day, shared }: { picks: SavedPick[]; day: string; shared: boolean }) {
   const today = picks.filter((p) => p.day === day && p.won !== undefined).sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff));
   const all = tally(picks);
-  if (!all.done) return null;
+  if (!all.done) return <SeloRegisto />;
   const now = tally(today);
   const range = hitRange(all.won, all.done).map((v) => Math.round(v * 100));
   const misses = picks.filter((p) => p.won === false && p.probability >= 0.6).sort((a, b) => b.probability - a.probability).slice(0, 3);
@@ -88,6 +89,7 @@ function Results({ picks, day, shared }: { picks: SavedPick[]; day: string; shar
           return t.done ? <li key={id}><b>{name}</b> {t.won} certas em {t.done}, esperávamos {Math.round(t.expected)}{t.done >= 30 && t.expected - t.won > 2 * Math.sqrt(t.expected * (1 - t.expected / t.done)) ? ". Estamos confiantes demais aqui" : ""}</li> : null;
         })}
       </ul>
+      <SeloRegisto />
       {misses.length > 0 && (
         <details className="coupon-why">
           <summary>Onde falhámos com mais confiança</summary>

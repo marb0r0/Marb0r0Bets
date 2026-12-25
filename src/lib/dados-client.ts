@@ -2,6 +2,7 @@ import type { PublicPicks } from "./day-picks";
 import type { EloFile } from "./elo";
 import type { EvidenceSummary } from "./evidence";
 import type { Learning } from "./learning";
+import { readSeen, rewritten, SEAL_SEEN_KEY, type SealHead } from "./selo";
 import type { TeamProfile } from "./team-profile";
 import type { HistoricalMatchResult } from "./team-strength";
 import { timeoutSignal } from "./timeout-signal";
@@ -40,6 +41,23 @@ export function fetchPublicPicks(): Promise<PublicPicks | null> {
     return picks ? r!.escolhas : null;
   });
   return picks;
+}
+
+export type SealStatus = { selo: SealHead; refeito: boolean };
+let seal: Promise<SealStatus | null> | null = null;
+/** Estado do selo. Este aparelho guarda o último que viu: se esse bloco mudar, alguém refez a corrente. */
+export function fetchSeal(): Promise<SealStatus | null> {
+  seal ??= (async () => {
+    const seen = readSeen(window.localStorage);
+    const reply = await get<{ selo: SealHead | null; visto: string | null }>(`selo${seen ? `?n=${seen.n}` : ""}`);
+    if (!reply?.selo || !Array.isArray(reply.selo.alterados)) { seal = null; return null; }
+    const refeito = rewritten(seen, reply.visto, reply.selo.n);
+    if (!refeito && (!seen || reply.selo.n > seen.n)) {
+      try { window.localStorage.setItem(SEAL_SEEN_KEY, JSON.stringify({ n: reply.selo.n, selo: reply.selo.selo })); } catch { /* sem espaço: fica só a conferência do servidor */ }
+    }
+    return { selo: reply.selo, refeito };
+  })();
+  return seal;
 }
 
 let elo: Promise<EloFile | null> | null = null;

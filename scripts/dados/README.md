@@ -5,6 +5,8 @@ Ramo criado pela recolha automática (`scripts/recolher.ts`). Só tem dados púb
 - `previsoes/`: prognósticos gravados antes de cada jogo e o resultado.
 - `escolhas.json`: as apostas mostradas em Prognósticos, gravadas antes de cada jogo, e se acertaram.
 - `clubes.json`: Elo dos clubes, com todas as provas.
+- `selos/` e `selo.json`: um bloco por recolha com o código SHA-256 de cada registo e o selo do bloco anterior. Se um número antigo mudar, deixa de bater certo (`src/lib/selo.ts`).
+- `carimbos/`: o selo do dia com a prova do OpenTimestamps. Em https://opentimestamps.org escolhe o `.ots` e depois o `.txt` com o mesmo nome.
 - `historico/`: resultados e remates por liga.
 - `fichas/` e `equipas.json`: pressão e onzes recentes.
 - `resumo.json`: acerto da previsão e de cada agente.

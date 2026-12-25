@@ -1,4 +1,5 @@
 /** Leitura do ramo público `dados`, criado pela recolha gratuita. Não usa a base de dados. */
+import { createHash } from "node:crypto";
 import { unpackHistory, type HistoryRow } from "../src/lib/espn-month.ts";
 import { setClubElo, type ClubEloFile } from "../src/lib/club-elo.ts";
 import type { PublicPicks } from "../src/lib/day-picks.ts";
@@ -7,6 +8,7 @@ import type { EvidenceSummary } from "../src/lib/evidence.ts";
 import type { Learning } from "../src/lib/learning.ts";
 import { OPEN_LEAGUE_IDS, type OpenFile } from "../src/lib/open-leagues.ts";
 import { COLLECTED_LEAGUE_IDS, PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
+import { checkSeals, type SealBlock, type SealHead } from "../src/lib/selo.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 
@@ -50,6 +52,19 @@ export async function primeClubElo(fetcher?: typeof fetch): Promise<void> {
   setClubElo(await readData<ClubEloFile>("clubes.json", fetcher));
 }
 export const loadPublicPicks = (fetcher?: typeof fetch) => readData<PublicPicks>("escolhas.json", fetcher);
+/** Os registos são conferidos em cada recolha; aqui volta a conferir-se a corrente dos últimos meses. */
+const SEAL_MONTHS = 3;
+export async function loadSeal(seen: number | null, fetcher?: typeof fetch): Promise<{ selo: SealHead; visto: string | null } | null> {
+  const head = await readData<SealHead>("selo.json", fetcher);
+  if (!head || !Array.isArray(head.meses) || !Array.isArray(head.alterados)) return null;
+  const months = head.meses.filter((m) => /^\d{4}-\d{2}$/.test(m)).slice(-SEAL_MONTHS);
+  const blocks = (await Promise.all(months.map((m) => readData<SealBlock[]>(`selos/${m}.json`, fetcher)))).flatMap((list) => (Array.isArray(list) ? list : []));
+  const visto = blocks.find((b) => b.n === seen)?.selo ?? null;
+  // Cópias de recolhas diferentes não se comparam: uma diferença de minutos parecia uma alteração.
+  if (blocks.at(-1)?.selo !== head.selo) return { selo: head, visto };
+  const broken = checkSeals((text) => createHash("sha256").update(text).digest("hex"), blocks, { livros: {}, escolhas: [] }).alterados.filter((k) => k.startsWith("bloco"));
+  return { selo: { ...head, alterados: [...new Set([...head.alterados, ...broken])] }, visto };
+}
 export const loadElo = (fetcher?: typeof fetch) => readData<EloFile>("elo.json", fetcher);
 export const loadSummary = (fetcher?: typeof fetch) => readData<EvidenceSummary>("resumo.json", fetcher);
 

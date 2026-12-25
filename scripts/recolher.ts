@@ -10,6 +10,8 @@
  *
  * 6. Atualiza o Elo das outras modalidades (scripts/recolher-modalidades.ts).
  *
+ * No fim sela o que gravou (scripts/selar.ts), para qualquer alteração posterior se notar.
+ *
  * Só guarda dados públicos de jogos: nenhuma aposta, conta ou conversa.
  * Uso: node --experimental-strip-types scripts/recolher.ts --dir=dados
  */
@@ -31,6 +33,7 @@ import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { collectOpen } from "./recolher-abertos.ts";
+import { sealAll } from "./selar.ts";
 import { collectSports } from "./recolher-modalidades.ts";
 import { addOpenGames } from "../server/open-games.ts";
 import { fetchMatchPlays } from "../server/espn-proxy.ts";
@@ -58,6 +61,7 @@ function finalStats(result: MonthGame, raw: Record<string, unknown>): NonNullabl
 
 export async function collect(options: { dir: string; now?: Date; version?: string; leagues?: string[]; sports?: boolean; pauseMs?: number; log?: (line: string) => void }) {
   const { dir } = options;
+  const startedAt = Date.now();
   const now = options.now ?? new Date();
   const nowMs = now.getTime(), nowIso = now.toISOString();
   const leagues = options.leagues ?? COLLECTED_LEAGUE_IDS;
@@ -275,6 +279,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     try { await collectSports({ read, write, now, wait, log }); }
     catch (error) { log(`modalidades: ${error instanceof Error ? error.message : error}`); }
   }
+  await sealAll({ dir, read, write, nowMs: nowMs + (Date.now() - startedAt), log, stamps: options.sports !== false });
   state.ultima = nowIso;
   write("estado.json", state);
   return { history: history.length, recorded, settled, sheets: read2, failures, summary: summaryFile };
