@@ -1,4 +1,5 @@
 import type { ClubEloFile } from "./club-elo";
+import type { CouncilFile } from "./conselho";
 import type { SeasonFile } from "./epoca";
 import type { PublicPicks } from "./day-picks";
 import type { EloFile } from "./elo";
@@ -66,6 +67,11 @@ let clubs: Promise<ClubEloFile | null> | null = null;
 export function fetchClubs(): Promise<ClubEloFile | null> {
   clubs ??= get<{ clubes: ClubEloFile | null }>("clubes").then((r) => { if (!r?.clubes?.clubes) clubs = null; return r?.clubes?.clubes ? r.clubes : null; });
   return clubs;
+}
+let council: Promise<CouncilFile | null> | null = null;
+export function fetchCouncil(): Promise<CouncilFile | null> {
+  council ??= get<{ conselho: CouncilFile | null }>("conselho").then((r) => { if (!r?.conselho?.grupos) council = null; return r?.conselho?.grupos ? r.conselho : null; });
+  return council;
 }
 let season: Promise<SeasonFile | null> | null = null;
 export function fetchSeason(): Promise<SeasonFile | null> {

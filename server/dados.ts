@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { unpackHistory, type HistoryRow } from "../src/lib/espn-month.ts";
 import { setClubElo, type ClubEloFile } from "../src/lib/club-elo.ts";
+import { setCouncil, type CouncilFile, type CouncilStates } from "../src/lib/conselho.ts";
 import type { PublicPicks } from "../src/lib/day-picks.ts";
 import type { SeasonFile } from "../src/lib/epoca.ts";
 import type { EloFile } from "../src/lib/elo.ts";
@@ -53,9 +54,12 @@ async function readData<T>(name: string, fetcher: typeof fetch = fetch): Promise
 
 export const loadLearning = (fetcher?: typeof fetch) => readData<Learning>("aprendizagem.json", fetcher);
 export const loadOpenGames = (fetcher?: typeof fetch) => readData<OpenFile>("abertos/jogos.json", fetcher);
-/** Carrega o Elo de clubes para os jogos lidos a seguir. Sem ele a previsão fica como era. */
+export const loadCouncil = (fetcher?: typeof fetch) => readData<CouncilFile>("conselho.json", fetcher);
+/** Carrega o Elo de clubes e o conselho para os jogos lidos a seguir. Sem eles a previsão fica com o modelo base. */
 export async function primeClubElo(fetcher?: typeof fetch): Promise<void> {
-  setClubElo(await readData<ClubEloFile>("clubes.json", fetcher));
+  const [clubs, council, states] = await Promise.all([readData<ClubEloFile>("clubes.json", fetcher), loadCouncil(fetcher), readData<CouncilStates>("conselho-equipas.json", fetcher)]);
+  setClubElo(clubs);
+  setCouncil(council, states);
 }
 export async function loadPublicPicks(fetcher?: typeof fetch): Promise<PublicPicks | null> {
   const file = await readData<PublicPicks>("escolhas.json", fetcher);
