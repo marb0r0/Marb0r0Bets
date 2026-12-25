@@ -18,17 +18,16 @@ const useCouncil = () => {
 function PastOdds({ match }: { match: MatchView }) {
   const view = match.mercado;
   if (!view) return null;
-  const even = Math.abs(view.gap) < 0.05, seen = Math.min(...view.jogos);
+  const even = Math.abs(view.gap) < 0.05, seen = Math.min(...view.jogos), goals = Math.abs(view.total) < 0.05 ? "" : ` Também esperavam ${view.total > 0 ? "mais" : "menos"} golos (${one(view.total)}).`;
   return (
     <section className="council" aria-labelledby={`past-odds-${match.id}`}>
-      <h3 id={`past-odds-${match.id}`}>O que dizem as odds dos jogos anteriores</h3>
+      <h3 id={`past-odds-${match.id}`}>O que as casas viram nos jogos anteriores</h3>
       <p>
-        {even ? "As casas têm avaliado as duas equipas por igual, já com o fator casa." : <>As casas têm avaliado <b>{view.gap > 0 ? match.home : match.away}</b> em mais {one(view.gap)} golos, já com o fator casa.</>}
-        {` Esperam ${one(view.total)} golos num jogo entre as duas.`}
+        {even ? "As casas avaliaram estas equipas como o nosso modelo." : <>As casas deram mais valor a <b>{view.gap > 0 ? match.home : match.away}</b> do que o nosso modelo: {one(view.gap)} golos de diferença.</>}{goals}
       </p>
       <p className="fine-print">
         {seen === 1 ? "Uma das equipas só tem um jogo com odds conhecidas." : `Cada equipa tem pelo menos ${seen} jogos com odds conhecidas.`}{" "}
-        {match.odds ? "Este jogo já tem odds próprias, e são essas que contam na previsão." : "Este jogo ainda não tem odds, por isso esta avaliação é a parte que mais pesa na previsão."}
+        {match.odds ? "Este jogo já tem odds próprias, e são essas que contam na previsão." : "Este jogo ainda não tem odds, por isso a previsão junta esta diferença."}
       </p>
     </section>
   );
@@ -87,7 +86,7 @@ function MarketReport() {
     <>
       <h4>Odds dos jogos anteriores</h4>
       <p className="muted-inline">
-        Um jogo sem odds é avaliado também pelo que as casas pagaram nos últimos jogos das duas equipas. Já foram lidos {file.odds.toLocaleString("pt-PT")} jogos com odds. Num campeonato em que deixe de ajudar, sai sozinho.
+        Num jogo sem odds, a previsão junta o que as casas viram nos últimos jogos das duas equipas e o nosso modelo não. Já foram lidos {file.odds.toLocaleString("pt-PT")} jogos com odds. Num campeonato em que deixe de ajudar, sai sozinho.
       </p>
       <div className="table-scroll">
         <table>

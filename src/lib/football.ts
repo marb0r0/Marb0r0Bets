@@ -54,7 +54,7 @@ export type MatchView = {
   clubElo?: ClubElo | null;
   /** Opiniões do conselho de especialistas, calculadas no servidor. */
   council?: CouncilView | null;
-  /** Força das equipas segundo as odds dos jogos anteriores, calculada no servidor. */
+  /** Golos que as odds dos jogos anteriores somam ao modelo, calculados no servidor. */
   mercado?: MarketView | null;
   /** Golos esperados calculados no servidor com a época toda: valem mais do que o histórico deste dispositivo. */
   season?: { xg: [number, number]; base: [number, number, number] };

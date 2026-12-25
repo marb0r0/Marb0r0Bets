@@ -53,23 +53,26 @@ Correção por mercado sem odds de golos: refeita depois de o total recuar para 
 
 As cinco escolhas do dia por categoria, sem odds, em 437 dias: cautelosas 85,0% previsto e 84,7% real; normais 70,4% e 68,9%; arriscadas 51,1% e 49,4% (1962 apostas cada). A odds justas o retorno é perto de zero: acertar muito não é ganhar dinheiro. `escolhas.json` guarda o que a página mostrou antes de cada jogo; os jogos com prolongamento ficam sem resultado, porque as apostas valem 90 minutos.
 
-## Notas pelas odds
+## Odds dos jogos anteriores
 
-`market-strength.ts` e `scripts/mercado.ts`. Um jogo sem odds usa as odds dos jogos anteriores das duas equipas (ideia de Wunderlich e Memmert, 2018). Cada odd vira diferença e total de golos com o mesmo modelo do resto da app; a nota da equipa anda 60% do caminho até lá, e o que mereceu em campo corrige mais 3,5%. A previsão fica com 85% desta diferença e 60% deste total. Um jogo com odds próprias não as usa: aí manda o preço, e o modelo serve de comparação.
+`market-strength.ts`, `scripts/mercado.ts` e `learnCouncil`. Um jogo sem odds usa as dos jogos anteriores das duas equipas (parte de Wunderlich e Memmert, 2018). Cada odd vira diferença e total de golos e compara-se com o que o modelo dizia desse jogo, só com o que se sabia antes dele. O desvio fica guardado por equipa (45% de cada novo desvio na diferença, 20% no total) e 90% dele soma-se à previsão seguinte. Um jogo com odds próprias não o usa: aí manda o preço, e o modelo serve de comparação.
 
-Parâmetros escolhidos em 37 147 jogos de 2018 a 2023 e verificados em 22 716 de julho de 2023 a setembro de 2026 (22 campeonatos, erro logarítmico do 1X2):
+Parâmetros escolhidos em 37 147 jogos de 2018 a 2023 e verificados em 22 716 de julho de 2023 a setembro de 2026, 22 campeonatos:
 
-| Previsão | Erro |
-|---|---|
-| Modelo de remates e golos | 1,0132 |
-| CatBoost só com notas de equipas (o melhor dos artigos) | 1,0109 |
-| CatBoost com tudo, notas pelas odds incluídas | 1,0062 |
-| **Notas pelas odds + modelo** | **1,0055** |
-| Odds do próprio jogo | 0,9998 |
+| Previsão | 1X2 | 1X2 e mais de 2,5 |
+|---|---|---|
+| Modelo de remates e golos | 1,0132 | 1,6948 |
+| CatBoost só com notas de equipas (o melhor dos artigos) | 1,0109 | |
+| CatBoost com tudo, primeira versão incluída | 1,0062 | |
+| Primeira versão: nota de raiz por equipa | 1,0055 | 1,6852 |
+| **Desvio face ao modelo** | | **1,6846** |
+| Odds do próprio jogo | 0,9998 | |
 
-Melhorou nos 22 campeonatos e nos seis semestres. Com as odds de há 15 dias o erro é 1,0089. Repetido com o código da app (Elo e cantos incluídos), em três janelas de 18 meses e 21 124 jogos: o erro dos três mercados desceu 0,0109, 0,0091 e 0,0108.
+A primeira versão falhou no arranque: com uma ou duas odds por equipa piorava a previsão, e o teste da própria recolha tirou-a de uso no primeiro dia (528 jogos, erro +0,026). Simulado um arranque a meio da época, com uma só odd por equipa: modelo 1,6886, primeira versão 1,7159, desvio 1,6861.
 
-Origem: a ESPN guarda as odds de cada jogo durante mais de um ano. Cada recolha lê os jogos recentes e recua mês a mês com o que sobra do limite de pedidos. Um fecho que se afasta mais de 0,9 golos da abertura foi gravado com o jogo a decorrer e troca-se pela abertura. Nos campeonatos novos guardam-se as odds vistas antes de cada jogo. A cada recolha o ganho é medido com os jogos da app; com 300 jogos, o grupo só as usa enquanto o erro médio for menor.
+Repetido com o código da app (Elo e cantos incluídos), em três janelas de 18 meses e 20 315 jogos: o erro dos três mercados somados desceu 0,0121, 0,0118 e 0,0102. Só com odds desde dezembro, em três épocas: desceu 0,0079, subiu 0,0007 e desceu 0,0033.
+
+Origem: a ESPN guarda as odds de cada jogo durante mais de um ano. Cada recolha lê os jogos recentes e recua mês a mês com o que sobra do limite de pedidos. Um fecho que se afasta mais de 0,9 golos da abertura foi gravado com o jogo a decorrer e troca-se pela abertura. Nos campeonatos novos guardam-se as odds vistas antes de cada jogo. A cada recolha o ganho é medido com os jogos da app: entre 300 e 3000 jogos o grupo deixa de as usar se o intervalo de 95% ficar todo do lado pior, e a partir daí tem de haver melhoria.
 
 As medições usaram [Club-Football-Match-Data](https://github.com/xgabora/Club-Football-Match-Data-2000-2025) (MIT), que junta dados do football-data.co.uk. Esses dados não entram na app: o site de origem não permite uso por programas automáticos.
 
