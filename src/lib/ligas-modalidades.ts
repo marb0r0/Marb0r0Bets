@@ -17,6 +17,8 @@ export type SportLeague = {
   quadro?: true;
   /** Filtro que a ESPN pede para dar todos os jogos universitários. */
   extra?: string;
+  /** Jogos por pedido, quando a ESPN corta a lista de um mês inteiro. */
+  limite?: number;
   /** Quando as provas do grupo não partem a época no mesmo mês, conta-se por esta data. */
   epoca?: "verao" | "ano";
 };
@@ -33,13 +35,12 @@ export const SPORT_LEAGUES: readonly SportLeague[] = [
   { slug: "nhl", sport: "hockey", espnSport: "hockey", name: "NHL", grupo: "nhl", meses: [10, 11, 12, 1, 2, 3, 4, 5, 6], media: 3.1 },
   { slug: "mens-college-hockey", sport: "hockey", espnSport: "hockey", name: "NCAA Hóquei", grupo: "mens-college-hockey", meses: [10, 11, 12, 1, 2, 3, 4], media: 2.9 },
   { slug: "nfl", sport: "american-football", espnSport: "football", name: "NFL", grupo: "nfl", meses: [9, 10, 11, 12, 1, 2], media: 22 },
-  { slug: "college-football", sport: "american-football", espnSport: "football", name: "NCAA Football", grupo: "college-football", meses: [8, 9, 10, 11, 12, 1], media: 27, extra: "groups=80" },
-  { slug: "cfl", sport: "american-football", espnSport: "football", name: "CFL, Canadá", grupo: "cfl", meses: [6, 7, 8, 9, 10, 11], media: 25 },
+  { slug: "college-football", sport: "american-football", espnSport: "football", name: "NCAA Football", grupo: "college-football", meses: [8, 9, 10, 11, 12, 1], media: 27, extra: "groups=80", limite: 300 },
   { slug: "mlb", sport: "baseball", espnSport: "baseball", name: "MLB", grupo: "mlb", meses: [3, 4, 5, 6, 7, 8, 9, 10, 11], media: 4.5 },
   rugby("270559", "Top 14, França", "rugbi-clubes", INVERNO), rugby("267979", "Premiership, Inglaterra", "rugbi-clubes", INVERNO), rugby("270557", "United Rugby Championship", "rugbi-clubes", INVERNO),
   rugby("271937", "Taça dos Campeões de râguebi", "rugbi-clubes", [12, 1, 4, 5]), rugby("272073", "Challenge Cup de râguebi", "rugbi-clubes", [12, 1, 4, 5]), rugby("242041", "Super Rugby", "rugbi-sul", [2, 3, 4, 5, 6]),
   rugby("180659", "Seis Nações", "rugbi-selecoes", [2, 3]), rugby("244293", "Rugby Championship", "rugbi-selecoes", [7, 8, 9, 10]), rugby("289234", "Jogos de seleções", "rugbi-selecoes", [6, 7, 8, 9, 10, 11]), rugby("164205", "Mundial de râguebi", "rugbi-selecoes", [9, 10, 11]),
-  { slug: "3", sport: "rugby", espnSport: "rugby-league", name: "NRL, Austrália", grupo: "nrl", meses: [3, 4, 5, 6, 7, 8, 9, 10], media: 22 },
+  { slug: "3", sport: "rugby", espnSport: "rugby-league", name: "NRL, Austrália", grupo: "nrl", meses: [3, 4, 5, 6, 7, 8, 9, 10], quadro: true },
   { slug: "afl", sport: "australian-football", espnSport: "australian-football", name: "AFL", grupo: "afl", meses: [3, 4, 5, 6, 7, 8, 9], media: 82 },
   { slug: "womens-college-volleyball", sport: "volleyball", espnSport: "volleyball", name: "NCAA Voleibol feminino", grupo: "womens-college-volleyball", meses: [8, 9, 10, 11, 12] },
   { slug: "mens-college-volleyball", sport: "volleyball", espnSport: "volleyball", name: "NCAA Voleibol masculino", grupo: "mens-college-volleyball", meses: [1, 2, 3, 4, 5] },
