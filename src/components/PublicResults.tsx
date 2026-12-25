@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, X } from "lucide-react";
 import { TIERS, type TierId } from "../lib/bet-tiers";
-import { fetchPublicPicks } from "../lib/dados-client";
+import { fetchPublicPicks, fetchSportPicks } from "../lib/dados-client";
 import { groupResults, tally, type PublicPicks, type SavedPick } from "../lib/day-picks";
 import { SeloRegisto } from "./SeloRegisto";
 
@@ -29,22 +29,28 @@ function TierBar({ name, id, picks }: { name: string; id: TierId; picks: SavedPi
 
 /** O que a app mostrou antes dos jogos e como correu, igual para toda a gente. */
 export default function PublicResults() {
-  const [state, setState] = useState<{ ready: boolean; data: PublicPicks | null }>({ ready: false, data: null });
+  const [state, setState] = useState<{ ready: boolean; data: PublicPicks | null; sports: SavedPick[] }>({ ready: false, data: null, sports: [] });
+  const [sport, setSport] = useState<"tudo" | "futebol" | "outras">("tudo");
   const [tier, setTier] = useState<TierId | "all">("all");
   const [days, setDays] = useState(DAYS);
   useEffect(() => {
     let active = true;
-    void fetchPublicPicks().then((data) => { if (active) setState({ ready: true, data }); });
+    void Promise.all([fetchPublicPicks(), fetchSportPicks()]).then(([data, sports]) => { if (active) setState({ ready: true, data, sports: sports?.escolhas ?? [] }); });
     return () => { active = false; };
   }, []);
-  const picks = useMemo(() => state.data?.escolhas ?? [], [state.data]);
+  const picks = useMemo((): SavedPick[] => [...(sport === "outras" ? [] : state.data?.escolhas ?? []), ...(sport === "futebol" ? [] : state.sports)], [state, sport]);
   const { byDay, byBet } = useMemo(() => groupResults(picks.filter((p) => tier === "all" || p.tier === tier)), [picks, tier]);
   if (!state.ready) return <div className="empty-box">A carregar…</div>;
   if (!state.data) return <div className="empty-box">Não consegui ler o registo. Tenta outra vez daqui a uns minutos.</div>;
   return (
     <div className="public-results">
       <section aria-labelledby="results-total">
-        <h2 id="results-total">Quanto acertámos</h2>
+        <div className="results-head">
+          <h2 id="results-total">Quanto acertámos</h2>
+          <select value={sport} onChange={(e) => { setSport(e.target.value as typeof sport); setDays(DAYS); }} aria-label="Desporto">
+            <option value="tudo">Tudo</option><option value="futebol">Futebol</option><option value="outras">Outras modalidades</option>
+          </select>
+        </div>
         <SeloRegisto />
         {byDay.length === 0 && tier === "all" ? (
           <div className="empty-box">Os primeiros resultados aparecem quando acabarem os jogos já gravados.</div>
@@ -71,7 +77,7 @@ export default function PublicResults() {
                 <summary><span>{dayName(day)}</span><b>{won} em {list.length}</b></summary>
                 <ul className="day-results">
                   {list.map((p) => (
-                    <li key={`${p.tier}:${p.matchId}`}>
+                    <li key={`${p.tier}:${p.matchId}:${p.market}`}>
                       <span className={p.won ? "is-won" : "is-lost"}>{p.won ? <Check size={16} aria-label="Certa" /> : <X size={16} aria-label="Errada" />}</span>
                       <span><strong>{p.title}</strong><small>{p.match}, {p.score}</small></span>
                       <b>{two(p.odds)}</b>

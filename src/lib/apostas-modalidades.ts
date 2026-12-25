@@ -108,44 +108,52 @@ export function buildSportTiers(input: SportBetInput): SportTiers {
   return out;
 }
 
+export type FinalScore = { hs: number; as: number; parciais?: readonly [number, number] | null };
+export type BetTest = (score: FinalScore) => boolean | null;
 /** "vence e há mais de 215,5 pontos": a parte do total. */
-function both(selection: string, total: number): boolean | null {
+function sumTest(selection: string): ((total: number) => boolean) | null {
   const seen = / e há (mais|menos) de (\d+(?:,\d+)?) /.exec(selection);
-  return seen ? total > Number(seen[2].replace(",", ".")) === (seen[1] === "mais") : null;
+  if (!seen) return null;
+  const line = Number(seen[2].replace(",", ".")), over = seen[1] === "mais";
+  return (total) => total > line === over;
 }
 
-/** Resultado de uma destas apostas. `null` quando não se consegue ler. */
-export function betOutcome(bet: { market: string; selection: string }, game: { home: string; away: string; hs: number; as: number; parciais?: readonly [number, number] | null }): boolean | null {
+/** Lê a aposta uma vez e devolve a pergunta a fazer a cada resultado. `null` quando não se consegue ler. */
+export function betTest(bet: { market: string; selection: string }, home: string, away: string): BetTest | null {
   if (bet.market.startsWith(INNER)) {
-    if (!game.parciais) return null;
     const market = bet.market.slice(INNER.length), mixed = /^Vence e total · (.+)$/.exec(market);
     // Quem vence decide-se em sets; o total conta-se em jogos ou pontos.
-    if (mixed) { const win = betOutcome({ market: `Vencedor · ${mixed[1]}`, selection: "" }, game), sum = both(bet.selection, game.parciais[0] + game.parciais[1]); return win === null || sum === null ? null : win && sum; }
-    return betOutcome({ market, selection: bet.selection }, { home: game.home, away: game.away, hs: game.parciais[0], as: game.parciais[1] });
+    if (mixed) {
+      const win = betTest({ market: `Vencedor · ${mixed[1]}`, selection: "" }, home, away), sum = sumTest(bet.selection);
+      return win && sum ? (g) => { const won = win(g); return !g.parciais || won === null ? null : won && sum(g.parciais[0] + g.parciais[1]); } : null;
+    }
+    const own = betTest({ market, selection: bet.selection }, home, away);
+    return own ? (g) => (g.parciais ? own({ hs: g.parciais[0], as: g.parciais[1] }) : null) : null;
   }
-  const { home, away, hs, as } = game, sideOf = (name: string) => (name === home ? 1 : name === away ? -1 : 0);
-  const find = (pattern: RegExp) => pattern.exec(bet.market)?.[1] ?? "";
+  const sideOf = (name: string) => (name === home ? 1 : name === away ? -1 : 0), find = (pattern: RegExp) => pattern.exec(bet.market)?.[1] ?? "";
   const winner = sideOf(find(/^Vencedor · (.+)$/));
-  if (winner) return hs === as ? null : (hs > as ? 1 : -1) === winner;
+  if (winner) return ({ hs, as }) => (hs === as ? null : (hs > as ? 1 : -1) === winner);
   const mixed = sideOf(find(/^Vence e total · (.+)$/));
-  if (mixed) { const sum = both(bet.selection, hs + as); return sum === null ? null : (hs - as) * mixed > 0 && sum; }
+  if (mixed) { const sum = sumTest(bet.selection); return sum ? ({ hs, as }) => (hs - as) * mixed > 0 && sum(hs + as) : null; }
   const total = /^(Mais|Menos) de (\d+(?:,\d+)?)(?: sets)?$/.exec(bet.market);
-  if (total) return hs + as > Number(total[2].replace(",", ".")) === (total[1] === "Mais");
+  if (total) { const line = Number(total[2].replace(",", ".")), over = total[1] === "Mais"; return ({ hs, as }) => hs + as > line === over; }
   const one = sideOf(find(/^Set (.+)$/));
-  if (one) return (one > 0 ? hs : as) >= 1;
+  if (one) return ({ hs, as }) => (one > 0 ? hs : as) >= 1;
   const clean = sideOf(find(/^Sets (.+)$/));
-  if (clean) return clean > 0 ? hs > as && as === 0 : as > hs && hs === 0;
+  if (clean) return ({ hs, as }) => (clean > 0 ? hs > as && as === 0 : as > hs && hs === 0);
   const points = sideOf(find(/^Pontos (.+)$/));
-  const most = Number(/ no máximo (\d+) /.exec(bet.selection)?.[1] ?? NaN);
-  if (points && Number.isFinite(most)) return (points > 0 ? hs : as) <= most;
-  if (points) { const least = Number(/ (?:marca|faz) (\d+) ou mais /.exec(bet.selection)?.[1] ?? NaN); return Number.isFinite(least) ? (points > 0 ? hs : as) >= least : null; }
+  if (points) {
+    const most = Number(/ no máximo (\d+) /.exec(bet.selection)?.[1] ?? NaN), least = Number(/ (?:marca|faz) (\d+) ou mais /.exec(bet.selection)?.[1] ?? NaN);
+    return Number.isFinite(most) ? ({ hs, as }) => (points > 0 ? hs : as) <= most : Number.isFinite(least) ? ({ hs, as }) => (points > 0 ? hs : as) >= least : null;
+  }
   const handicap = sideOf(find(/^Handicap (.+)$/));
   if (!handicap) return null;
-  const margin = (hs - as) * handicap, by = Number(/ por (\d+) ou mais /.exec(bet.selection)?.[1] ?? NaN);
-  if (/ não perde$/.test(bet.selection)) return margin >= 0;
-  if (!Number.isFinite(by)) return null;
-  return / não perde por /.test(bet.selection) ? margin > -by : margin >= by;
+  if (/ não perde$/.test(bet.selection)) return ({ hs, as }) => (hs - as) * handicap >= 0;
+  const by = Number(/ por (\d+) ou mais /.exec(bet.selection)?.[1] ?? NaN), safe = / não perde por /.test(bet.selection);
+  return Number.isFinite(by) ? ({ hs, as }) => { const margin = (hs - as) * handicap; return safe ? margin > -by : margin >= by; } : null;
 }
+/** Resultado de uma destas apostas. `null` quando não se consegue ler. */
+export const betOutcome = (bet: { market: string; selection: string }, game: { home: string; away: string } & FinalScore): boolean | null => betTest(bet, game.home, game.away)?.(game) ?? null;
 
 /** Jogos ou pontos somados de todos os sets. `null` noutros desportos, numa desistência ou se faltar um set. */
 export function innerTotals(event: { sport?: string; homeScore: string | null; awayScore: string | null; detail?: string; linescores?: { home: string[]; away: string[] } | null }): [number, number] | null {

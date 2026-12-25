@@ -1,0 +1,51 @@
+/** Quantas tips foram lançadas, quantas acertaram e quantas falharam, por dia, semana, mês e ano. */
+import type { SavedPick } from "./day-picks.ts";
+
+export type Count = [launched: number, won: number, lost: number];
+/** `f`: futebol. `m`: outras modalidades. */
+export type CountFile = { em: string; dias: Record<string, { f?: Count; m?: Count }> };
+export type CountSport = "tudo" | "f" | "m";
+export type Span = "dia" | "semana" | "mes" | "ano";
+export const SPANS: ReadonlyArray<{ id: Span; name: string }> = [{ id: "dia", name: "Dia" }, { id: "semana", name: "Semana" }, { id: "mes", name: "Mês" }, { id: "ano", name: "Ano" }];
+
+const DAY = 86_400_000;
+const countOf = (picks: SavedPick[]): Count => [picks.length, picks.filter((p) => p.won === true).length, picks.filter((p) => p.won === false).length];
+/**
+ * O registo das escolhas só guarda dois meses; a contagem fica para sempre. Os dias que ainda lá estão inteiros
+ * contam-se de novo, os mais antigos já não mudam.
+ */
+export function updateCounts(before: CountFile | null, football: SavedPick[], sports: SavedPick[], now: number, keepDays = 60): CountFile {
+  const dias: CountFile["dias"] = { ...(before?.dias ?? {}) }, oldest = new Date(now - (keepDays - 2) * DAY).toISOString().slice(0, 10);
+  for (const [key, picks] of [["f", football], ["m", sports]] as const) {
+    const days = new Map<string, SavedPick[]>();
+    for (const p of picks) days.set(p.day, [...(days.get(p.day) ?? []), p]);
+    for (const [day, list] of days) if (day >= oldest || !dias[day]?.[key]) dias[day] = { ...dias[day], [key]: countOf(list) };
+  }
+  return { em: new Date(now).toISOString(), dias };
+}
+
+const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
+const at = (day: string) => Date.parse(`${day}T12:00:00Z`), iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const short = (day: string) => `${Number(day.slice(8))}/${Number(day.slice(5, 7))}`;
+/** A semana começa à segunda-feira. */
+const monday = (day: string) => iso(at(day) - ((new Date(at(day)).getUTCDay() + 6) % 7) * DAY);
+export function spanKey(day: string, span: Span): string {
+  return span === "dia" ? day : span === "semana" ? monday(day) : span === "mes" ? day.slice(0, 7) : day.slice(0, 4);
+}
+export function spanLabel(key: string, span: Span, today: string): string {
+  if (key === spanKey(today, span)) return { dia: "Hoje", semana: "Esta semana", mes: "Este mês", ano: "Este ano" }[span];
+  if (span === "dia") return key === iso(at(today) - DAY) ? "Ontem" : key > today ? `Dia ${short(key)}, por jogar` : `Dia ${short(key)}`;
+  if (span === "semana") return `${short(key)} a ${short(iso(at(key) + 6 * DAY))}`;
+  return span === "mes" ? `${MONTHS[Number(key.slice(5)) - 1]} de ${key.slice(0, 4)}` : key;
+}
+export type Period = { key: string; label: string; launched: number; won: number; lost: number; open: number };
+/** Do mais recente para o mais antigo; o período de hoje aparece sempre, mesmo a zeros. */
+export function periods(file: CountFile | null, span: Span, sport: CountSport, today: string): Period[] {
+  const sums = new Map<string, Count>([[spanKey(today, span), [0, 0, 0]]]);
+  for (const [day, own] of Object.entries(file?.dias ?? {})) for (const part of sport === "tudo" ? [own.f, own.m] : [own[sport]]) {
+    if (!part) continue;
+    const key = spanKey(day, span), sum = sums.get(key) ?? [0, 0, 0];
+    sums.set(key, [sum[0] + part[0], sum[1] + part[1], sum[2] + part[2]]);
+  }
+  return [...sums].sort((a, b) => b[0].localeCompare(a[0])).map(([key, [launched, won, lost]]) => ({ key, label: spanLabel(key, span, today), launched, won, lost, open: launched - won - lost }));
+}

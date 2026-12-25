@@ -1,4 +1,4 @@
-import { loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadSummary } from "../dados.ts";
+import { loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadDayBets, loadCounts, loadSummary } from "../dados.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
 const MAX_HISTORY = 420;
@@ -53,6 +53,14 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
   if (action === "escolhas-modalidades") {
     const picks = await loadSportPicks();
     return send({ escolhas: picks }, Boolean(picks));
+  }
+  if (action === "apostas-dia") {
+    const bets = process.env.RECOMMENDATIONS_PAUSED === "1" ? null : await loadDayBets();
+    return send({ apostas: bets }, Boolean(bets));
+  }
+  if (action === "contagem") {
+    const counts = await loadCounts();
+    return send({ contagem: counts }, Boolean(counts));
   }
   if (action === "elo") {
     const elo = await loadElo();

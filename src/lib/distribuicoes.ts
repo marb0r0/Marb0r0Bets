@@ -124,13 +124,13 @@ export type SetShape = { nivel: number; dia: number };
 const logistic = (z: number) => 1 / (1 + Math.exp(-z)), logit = (p: number) => Math.log(p / (1 - p));
 type SetScore = [home: number, away: number, p: number];
 const SETS_CACHE = new Map<string, SetScore[]>();
-function tennisSet(level: number, edge: number): SetScore[] {
+function tennisSet(level: number, edge: number, from: readonly [number, number] = [0, 0]): SetScore[] {
   const hold = { home: logistic(logit(level) + edge), away: logistic(logit(level) - edge) }, out = new Map<number, number>();
   const put = (h: number, a: number, p: number) => { const key = h * 100 + a; out.set(key, (out.get(key) ?? 0) + p); };
   // Metade das vezes serve primeiro cada um; no desempate a diferença conta menos.
   for (const first of [0, 1]) {
-    let now = new Map<number, number>([[0, 0.5]]);
-    for (let game = 0; game < 12 && now.size; game++) {
+    let now = new Map<number, number>([[from[0] * 100 + from[1], 0.5]]);
+    for (let game = from[0] + from[1]; game < 12 && now.size; game++) {
       const next = new Map<number, number>(), win = (game + first) % 2 === 0 ? hold.home : 1 - hold.away;
       for (const [key, p] of now) for (const [h, a, q] of [[Math.floor(key / 100) + 1, key % 100, p * win], [Math.floor(key / 100), (key % 100) + 1, p * (1 - win)]] as const) {
         if ((h >= 6 || a >= 6) && Math.abs(h - a) >= 2) put(h, a, q); else next.set(h * 100 + a, (next.get(h * 100 + a) ?? 0) + q);
@@ -141,8 +141,21 @@ function tennisSet(level: number, edge: number): SetScore[] {
   }
   return [...out].map(([key, p]) => [Math.floor(key / 100), key % 100, p]);
 }
-function volleySet(edge: number, to: number): SetScore[] {
+function volleySet(edge: number, to: number, from: readonly [number, number] = [0, 0]): SetScore[] {
   const r = logistic(edge), out: SetScore[] = [];
+  if (from[0] || from[1]) {
+    // A meio do set: ponto a ponto a partir do marcador de agora.
+    let now = new Map<number, number>([[from[0] * 100 + from[1], 1]]);
+    for (let i = 0; i < 80 && now.size; i++) {
+      const next = new Map<number, number>();
+      for (const [key, p] of now) for (const [h, a, q] of [[Math.floor(key / 100) + 1, key % 100, p * r], [Math.floor(key / 100), (key % 100) + 1, p * (1 - r)]] as const) {
+        if (q < 1e-7) continue;
+        if (Math.max(h, a) >= to && Math.abs(h - a) >= 2) out.push([h, a, q]); else next.set(h * 100 + a, (next.get(h * 100 + a) ?? 0) + q);
+      }
+      now = next;
+    }
+    return out;
+  }
   // Até ao empate a `to`-1; daí em diante é preciso ganhar por dois.
   let ways = 1;
   for (let k = 0; k <= to - 2; k++) { if (k) ways *= (to - 1 + k) / k; out.push([to, k, ways * r ** to * (1 - r) ** k], [k, to, ways * (1 - r) ** to * r ** k]); }
@@ -161,26 +174,40 @@ const setWin = (scores: SetScore[]) => scores.reduce((s, [h, a, p]) => s + (h > 
 const DAYS: ReadonlyArray<readonly [number, number]> = [[-1.7321, 1 / 6], [0, 2 / 3], [1.7321, 1 / 6]];
 const matchWin = (s: number, last: number, toWin: 2 | 3) => (toWin === 2 ? s * s + 2 * s * (1 - s) * last : s ** 3 + 3 * s ** 3 * (1 - s) + 6 * s * s * (1 - s) ** 2 * last);
 const GRIDS = new Map<string, Cell[]>();
-/** Todos os resultados possíveis de um encontro por sets, com os jogos (ou pontos) somados. */
-export function setGrid(sport: "tenis" | "voleibol", pHome: number, toWin: 2 | 3, shape: SetShape): Cell[] {
-  const fine = sport === "tenis" ? 200 : 50, p = Math.round(Math.min(0.97, Math.max(0.03, pHome)) * fine) / fine, key = `${sport}|${p}|${toWin}|${shape.nivel}|${shape.dia}`, known = GRIDS.get(key);
-  if (known) return known;
-  const last = (sets: number) => sport === "voleibol" && sets === 4;
+/** Vantagem que dá a hipótese de vitória pedida antes do jogo. */
+function edgeFor(sport: "tenis" | "voleibol", p: number, toWin: 2 | 3, shape: SetShape): number {
   const chance = (edge: number) => DAYS.reduce((s, [z, w]) => { const e = edge + z * shape.dia; return s + w * matchWin(setWin(setScores(sport, shape, e, false)), setWin(setScores(sport, shape, e, sport === "voleibol")), toWin); }, 0);
   let low = -2, high = 2;
   for (let i = 0; i < 16; i++) { const mid = (low + high) / 2; if (chance(mid) < p) low = mid; else high = mid; }
-  const done = new Map<number, number>();
-  for (const [z, weight] of DAYS) {
-    let open = new Map<number, number>([[0, weight]]);
-    for (let set = 0; open.size; set++) {
-      const next = new Map<number, number>(), scores = setScores(sport, shape, (low + high) / 2 + z * shape.dia, last(set));
+  return (low + high) / 2;
+}
+/** O que já se jogou: sets ganhos, jogos ou pontos dos sets acabados e o marcador do set a decorrer. */
+export type SetsNow = { sets: readonly [number, number]; inner: readonly [number, number]; current: readonly [number, number] };
+/** Todos os resultados possíveis de um encontro por sets, com os jogos (ou pontos) somados. Com `now`, só o que ainda pode acontecer. */
+export function setGrid(sport: "tenis" | "voleibol", pHome: number, toWin: 2 | 3, shape: SetShape, now?: SetsNow): Cell[] {
+  const fine = sport === "tenis" ? 200 : 50, p = Math.round(Math.min(0.97, Math.max(0.03, pHome)) * fine) / fine, key = `${sport}|${p}|${toWin}|${shape.nivel}|${shape.dia}|${now ? JSON.stringify(now) : ""}`, known = GRIDS.get(key);
+  if (known) return known;
+  const edge = edgeFor(sport, p, toWin, shape), done = new Map<number, number>(), pack = (sh: number, sa: number, gh: number, ga: number) => sh * 1e7 + sa * 1e6 + gh * 1e3 + ga;
+  const start = now ? pack(now.sets[0], now.sets[1], now.inner[0], now.inner[1]) : 0, played = now ? now.sets[0] + now.sets[1] : 0;
+  const days = DAYS.map(([z, w]) => ({ e: edge + z * shape.dia, w }));
+  if (played) {
+    // Os sets já jogados dizem que tipo de dia está a ser.
+    for (const d of days) { const s = setWin(setScores(sport, shape, d.e, false)); d.w *= s ** now!.sets[0] * (1 - s) ** now!.sets[1]; }
+    const sum = days.reduce((s, d) => s + d.w, 0); for (const d of days) d.w /= sum;
+  }
+  if (now && Math.max(...now.sets) >= toWin) return [{ sh: now.sets[0], sa: now.sets[1], h: now.inner[0], a: now.inner[1], p: 1 }];
+  for (const { e, w } of days) {
+    let open = new Map<number, number>([[start, w]]);
+    for (let set = played; open.size; set++) {
+      const last = sport === "voleibol" && set === 4, partial = now && set === played && (now.current[0] || now.current[1]);
+      const scores = partial ? (sport === "tenis" ? tennisSet(shape.nivel, e, now.current) : volleySet(e, last ? 15 : 25, now.current)) : setScores(sport, shape, e, last);
+      const next = new Map<number, number>();
       for (const [state, q] of open) {
         // Só se larga o que é raro depois de somados todos os caminhos.
         if (q < 1e-7) continue;
         const sh = Math.floor(state / 1e7), sa = Math.floor(state / 1e6) % 10, gh = Math.floor(state / 1e3) % 1000, ga = state % 1000;
         for (const [x, y, s] of scores) {
-          const v = q * s;
-          const nh = sh + (x > y ? 1 : 0), na = sa + (x > y ? 0 : 1), to = nh * 1e7 + na * 1e6 + (gh + x) * 1e3 + ga + y, into = nh === toWin || na === toWin ? done : next;
+          const v = q * s, nh = sh + (x > y ? 1 : 0), na = sa + (x > y ? 0 : 1), to = pack(nh, na, gh + x, ga + y), into = nh === toWin || na === toWin ? done : next;
           into.set(to, (into.get(to) ?? 0) + v);
         }
       }
@@ -189,12 +216,42 @@ export function setGrid(sport: "tenis" | "voleibol", pHome: number, toWin: 2 | 3
   }
   const sum = [...done.values()].reduce((s, v) => s + v, 0);
   const cells = [...done].map(([state, v]): Cell => {
-    const sh = Math.floor(state / 1e7), sa = Math.floor(state / 1e6) % 10, more = sport === "voleibol" ? Math.round(((sh + sa) * shape.nivel) / 2) : 0;
+    const sh = Math.floor(state / 1e7), sa = Math.floor(state / 1e6) % 10, more = sport === "voleibol" ? Math.round(((sh + sa - played) * shape.nivel) / 2) : 0;
     return { sh, sa, h: (Math.floor(state / 1e3) % 1000) + more, a: (state % 1000) + more, p: v / sum };
   });
   if (GRIDS.size > 600) GRIDS.clear();
   GRIDS.set(key, cells);
   return cells;
+}
+
+/** O que falta de um jogo de golos: marcador de agora mais os golos esperados na parte que falta. */
+export function liveGoals(home: number, away: number, shape: GoalShape, now: readonly [number, number], left: number): Cell[] {
+  const mh = Math.max(0.005, home * left), ma = Math.max(0.005, away * left), size = Math.ceil(Math.max(mh, ma) + 5 * Math.sqrt(Math.max(mh, ma)) + 3);
+  const h = goalRow(mh, shape.espalha, size), a = goalRow(ma, shape.espalha, size), map = new Map<number, number>(), share = home / (home + away);
+  const put = (x: number, y: number, p: number) => map.set(x * 1000 + y, (map.get(x * 1000 + y) ?? 0) + p);
+  for (let i = 0; i < size; i++) for (let j = 0; j < size; j++) {
+    const x = now[0] + i, y = now[1] + j, p = h[i] * a[j];
+    if (p < 1e-9) continue;
+    if (x !== y) put(x, y, p); else { put(x, y, p * shape.empate); put(x + 1, y, p * (1 - shape.empate) * share); put(x, y + 1, p * (1 - shape.empate) * (1 - share)); }
+  }
+  const sum = [...map.values()].reduce((s, v) => s + v, 0);
+  return [...map].filter(([, p]) => p > 0).map(([key, p]) => ({ h: Math.floor(key / 1000), a: key % 1000, p: p / sum }));
+}
+/** O que falta de um jogo de muitos pontos: a incerteza encolhe com o tempo (Stern, 1994). */
+export function livePoints(pre: { margin: number; total: number }, sd: { total: number; margem: number }, now: readonly [number, number], left: number): Cell[] {
+  const root = Math.sqrt(Math.max(0.002, left)), m0 = now[0] - now[1] + pre.margin * left, t0 = now[0] + now[1] + pre.total * left, sm = Math.max(0.6, sd.margem * root), st = Math.max(0.6, sd.total * root);
+  const cells: Cell[] = [], low = Math.max(now[0] + now[1], Math.floor(t0 - 3.6 * st)), high = Math.ceil(t0 + 3.6 * st), from = Math.floor(m0 - 3.6 * sm), to = Math.ceil(m0 + 3.6 * sm);
+  const step = Math.max(1, Math.floor((high - low) / 70));
+  for (let t = low; t <= high; t += step) for (let m = from; m <= to; m++) {
+    if ((t + m) % 2 !== 0) continue;
+    const h = (t + m) / 2, a = (t - m) / 2;
+    if (h < now[0] || a < now[1]) continue;
+    const p = Math.exp(-(((t - t0) / st) ** 2 + ((m - m0) / sm) ** 2) / 2);
+    // Um empate resolve-se no prolongamento.
+    if (m === 0) cells.push({ h: h + 3, a, p: p / 2 }, { h, a: a + 3, p: p / 2 }); else cells.push({ h, a, p });
+  }
+  const sum = cells.reduce((s, c) => s + c.p, 0);
+  return sum > 0 ? cells.map((c) => ({ ...c, p: c.p / sum })) : [{ h: now[0] + (now[0] >= now[1] ? 1 : 0), a: now[1] + (now[0] >= now[1] ? 0 : 1), p: 1 }];
 }
 
 export type SetSample = { p: number; toWin: 2 | 3; straight: boolean; total: number };

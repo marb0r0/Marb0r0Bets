@@ -1,8 +1,8 @@
 /** O que o cartão das outras modalidades mostra: percentagens, estado do jogo e apostas, em frases simples. */
-import { gridView, isGoalSport, setGrid, teamView, type Cell, type ScoreView } from "./distribuicoes.ts";
+import { gridView, isGoalSport, liveGoals, livePoints, PLAIN_SHAPE, setGrid, teamView, type Cell, type ScoreView } from "./distribuicoes.ts";
 import { SPORT_NAME } from "./sport-names.ts";
 import { tennisSurface } from "./elo.ts";
-import { buildSportTiers, comma, handicapTitle, normalCdf, normalQuantile, type SportTierBet, type SportTiers } from "./apostas-modalidades.ts";
+import { buildSportTiers, comma, handicapTitle, innerTotals, normalCdf, normalQuantile, type SportTierBet, type SportTiers } from "./apostas-modalidades.ts";
 import { PER_TIER, TIERS, type TierId } from "./bet-tiers.ts";
 import { americanOddsToDecimal, powerDeVigBinary } from "./multi-sport-odds.ts";
 import { tennisView } from "./conselho-tenis.ts";
@@ -131,6 +131,7 @@ export function sportReasons(event: MultiSportEvent): string[] {
     .map((o) => (o.tipo === "margem" ? `${o.nome}: mais ${one(o.pontos)} ${unit} para ${o.pontos > 0 ? event.home : event.away}` : `${o.nome}: ${o.pontos > 0 ? "mais" : "menos"} ${one(o.pontos)} ${unit} no jogo`));
 }
 
+const lead = (c: Cell) => (c.sh === undefined ? c.h - c.a : c.sh - c.sa!);
 export type SportForecast = { home: number; away: number; source: "mercado" | "elo" | "modelo" | "ao vivo" };
 
 /** Antes do jogo manda o mercado sem margem, que acerta mais do que os nossos modelos; sem odds fica o modelo. */
@@ -139,7 +140,8 @@ export function sportForecast(event: MultiSportEvent): SportForecast | null {
   const model = modelHome(event);
   const before = fair ?? model?.p ?? null;
   if (event.phase === "in") {
-    const home = liveWinProbability(event, before);
+    const cells = liveCells(event), won = cells?.reduce((s, c) => s + (lead(c) > 0 ? c.p : 0), 0), lost = cells?.reduce((s, c) => s + (lead(c) < 0 ? c.p : 0), 0);
+    const home = cells && won! + lost! > 0 ? Math.min(0.99, Math.max(0.01, won! / (won! + lost!))) : liveWinProbability(event, before);
     return home === null ? null : { home, away: 1 - home, source: "ao vivo" };
   }
   // Num combate sem odds só há o registo de cada um, que não chega para uma percentagem.
@@ -195,6 +197,51 @@ function viewOf(event: MultiSportEvent, pHome: number): { view: ScoreView | null
   // Uma linha da casa muito longe dos pontos habituais é engano da fonte.
   const centre = line !== null && Math.abs(line - total) < 2.5 * own.sd.total ? line : total, scale = centre / total;
   return { view: teamView(sport, { home: own.home * scale, away: own.away * scale }, pHome, own.sd, own.forma), over: total >= (centre === line ? line : own.mean), sets: null };
+}
+
+const LIVE_CACHE = new WeakMap<MultiSportEvent, { file: unknown; cells: Cell[] | null }>();
+/** Resultados finais que ainda podem acontecer, com o marcador e o tempo de agora. `null` quando a fonte não diz a que altura vai o jogo. */
+export function liveCells(event: MultiSportEvent): Cell[] | null {
+  const file = pointsFile(), known = LIVE_CACHE.get(event);
+  if (known && known.file === file) return known.cells;
+  const cells = readLive(event);
+  LIVE_CACHE.set(event, { file, cells });
+  return cells;
+}
+function readLive(event: MultiSportEvent): Cell[] | null {
+  const h = Number(event.homeScore), a = Number(event.awayScore);
+  if (event.homeScore === null || event.awayScore === null || !Number.isFinite(h) || !Number.isFinite(a)) return null;
+  if (event.phase === "post") {
+    if (event.sport !== "tennis" && event.sport !== "volleyball") return h + a > 0 ? [{ h, a, p: 1 }] : null;
+    const inner = innerTotals(event);
+    return inner ? [{ sh: h, sa: a, h: inner[0], a: inner[1], p: 1 }] : null;
+  }
+  const before = marketHome(event) ?? modelHome(event)?.p ?? null;
+  if (event.phase !== "in" || before === null) return null;
+  if (event.sport === "tennis" || event.sport === "volleyball") {
+    const league = leagueData(leagueKeyOf(event)), place = event.sport === "tennis" ? tennisSurface(event.competition.split(" · ")[1] ?? "", Date.parse(event.start)) : "todos", shape = league?.sets?.[place] ?? league?.sets?.todos;
+    const lines = event.linescores, toWin = event.sport === "volleyball" || isBestOfFive(event) ? 3 : 2;
+    if (!shape || !lines || h + a > 4) return null;
+    const read = (list: string[]) => list.map((x) => Number.parseInt(x, 10)), home = read(lines.home), away = read(lines.away), done = h + a, sum = (list: number[]) => list.slice(0, done).reduce((s, v) => s + v, 0);
+    if (home.length < done || away.length < done || [...home, ...away].some((v) => !Number.isFinite(v))) return null;
+    const now: [number, number] = [home[done] ?? 0, away[done] ?? 0], most = event.sport === "tennis" ? 6 : 40;
+    return setGrid(event.sport === "tennis" ? "tenis" : "voleibol", before, toWin, shape, { sets: [h, a], inner: [sum(home), sum(away)], current: Math.max(...now) > most || (event.sport === "tennis" && now[0] + now[1] >= 12) ? [6, 6] : now });
+  }
+  const elapsed = elapsedShare(event), view = viewOf(event, before).view;
+  if (elapsed === null || !view) return null;
+  const left = Math.max(0.002, 1 - elapsed);
+  if (isGoalSport(event.sport)) return liveGoals(view.mean.home, view.mean.away, eventPoints(event)?.forma ?? leagueData(leagueKeyOf(event))?.forma ?? PLAIN_SHAPE, [h, a], left);
+  return livePoints(view.mean, { total: view.sd.total, margem: view.sd.margin }, [h, a], left);
+}
+/** Quatro apostas por nível com o marcador de agora. */
+export function liveSportTiers(event: MultiSportEvent): SportTiers | null {
+  const cells = event.phase === "in" ? liveCells(event) : null, forecast = cells && sportForecast(event);
+  if (!cells || !forecast) return null;
+  const sets = cells[0]?.sh !== undefined, view = gridView(cells), unit = event.sport === "tennis" ? "jogos" : event.sport === "volleyball" ? "pontos" : SPORT_UNIT[event.sport];
+  const toWin = event.sport === "volleyball" || isBestOfFive(event) ? 3 : 2, mean = viewOf(event, 0.5).view?.mean.total ?? view.mean.total;
+  const tiers = buildSportTiers({ home: event.home, away: event.away, unit, pHome: forecast.home, view, over: view.mean.total >= mean, sets: sets ? { toWin, cells } : null });
+  for (const { id } of TIERS) tiers[id] = tiers[id].filter((bet) => trusted(leagueKeyOf(event), bet, id)).slice(0, PER_TIER);
+  return TIERS.some(({ id }) => tiers[id].length) ? tiers : null;
 }
 
 /** Resultado esperado, com a mesma hipótese de vitória e a mesma linha das apostas do cartão. */

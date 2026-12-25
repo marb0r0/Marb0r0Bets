@@ -156,6 +156,13 @@ export function betKind(market: string): string {
     "BTTS — Sim": "Ambas marcam", "BTTS — Não": "Pelo menos uma não marca", "Casa sem sofrer": "Casa sem sofrer golos", "Fora sem sofrer": "Fora sem sofrer golos",
   };
   if (fixed[market]) return fixed[market];
+  const own = market.replace(/^Parciais · /, "");
+  if (/^Vencedor · /.test(own)) return "Vencedor";
+  if (/^Handicap /.test(own)) return "Handicap";
+  if (/^Vence e total · /.test(own)) return "Combinadas";
+  if (/^Pontos /.test(own)) return "Pontos ou golos de uma equipa";
+  if (/^Sets? |sets$/.test(own)) return "Sets";
+  if (/^(Mais|Menos) de /.test(own)) return `${own.startsWith("Mais") ? "Mais" : "Menos"} pontos ou golos no jogo`;
   const goals = /^(Casa |Fora )?(over|under) ([\d,]+)$/i.exec(market);
   if (goals) return `${goals[1] ? `${goals[1].trim()}: m` : "M"}${/over/i.test(goals[2]) ? "ais" : "enos"} de ${goals[3]} golos`;
   return /&/.test(market) ? "Combinadas" : /^AH/.test(market) ? "Handicap" : /golos$/.test(market) ? "Intervalo de golos" : market;
