@@ -1,4 +1,4 @@
-import { betOutcome } from "./apostas-modalidades.ts";
+import { betOutcome, innerTotals } from "./apostas-modalidades.ts";
 import { settleTipBankrollOnServer } from "./bankroll-remote.ts";
 import { WORLD_NAMES } from "./basquete-mundo.ts";
 import { espnDateOf } from "./multi-sport-ledger.ts";
@@ -9,15 +9,15 @@ type Outcome = "won" | "lost" | "void";
 const number = (text: string) => Number(text.replace(",", "."));
 
 /** Resultado de uma aposta de outra modalidade. `null` quando o jogo não acabou ou a aposta não se lê: fica por fechar à mão. */
-export function sportTipOutcome(tip: Pick<TipJournalEntry, "market" | "selection">, event: Pick<MultiSportEvent, "home" | "away" | "phase" | "homeScore" | "awayScore">): Outcome | null {
+export function sportTipOutcome(tip: Pick<TipJournalEntry, "market" | "selection">, event: Pick<MultiSportEvent, "home" | "away" | "phase" | "homeScore" | "awayScore"> & Partial<Pick<MultiSportEvent, "sport" | "linescores" | "detail">>): Outcome | null {
   if (event.phase !== "post" || event.homeScore === null || event.awayScore === null) return null;
   const home = Number(event.homeScore);
   const away = Number(event.awayScore);
   if (!Number.isFinite(home) || !Number.isFinite(away) || home + away === 0) return null;
   const compare = (value: number): Outcome => (value > 0 ? "won" : value < 0 ? "lost" : "void");
 
-  if (/^(Pontos|Sets?) /.test(tip.market)) {
-    const won = betOutcome(tip, { home: event.home, away: event.away, hs: home, as: away });
+  if (/^(Pontos|Sets?|Vence e total|Parciais) /.test(tip.market)) {
+    const won = betOutcome(tip, { home: event.home, away: event.away, hs: home, as: away, parciais: innerTotals(event) });
     return won === null ? null : won ? "won" : "lost";
   }
   const winner = tip.market === "1" ? event.home : tip.market === "2" ? event.away : /^Vencedor · (.+)$/.exec(tip.market)?.[1];

@@ -5,6 +5,7 @@
  */
 import { councilOpinions, councilValues, type PublishedCouncil, type SportOpinion } from "./conselho-modalidades.ts";
 import type { PublishedTennis } from "./conselho-tenis.ts";
+import type { GoalShape, SetShape } from "./distribuicoes.ts";
 import { eloKey } from "./elo.ts";
 import { sportLeague } from "./ligas-modalidades.ts";
 
@@ -74,6 +75,10 @@ export type PointsLeague = Pick<PointsModel, "k" | "carry" | "casa" | "ligas" | 
   /** Acertos medidos por nível de aposta, em jogos que o modelo não conhecia. */
   medido: Partial<Record<string, { n: number; previsto: number; certo: number }>>;
   conselho?: PublishedCouncil;
+  /** Desportos de poucos golos: como se distribuem os resultados. */
+  forma?: GoalShape;
+  /** Ténis e voleibol: como se joga um set, por piso. */
+  sets?: Partial<Record<string, SetShape>>;
 };
 export type PointsFile = { em: string; ligas: Record<string, PointsLeague>; tenis?: PublishedTennis };
 /** Todo o basquetebol fora da América partilha as mesmas equipas. */
@@ -95,7 +100,7 @@ export function publishModel(model: PointsModel, medido: PointsLeague["medido"],
 
 let current: PointsFile | null = null;
 export function setPoints(file: PointsFile | null): void { current = file; }
-export type PointsView = PointsForecast & { sd: PointsLeague["desvio"]; formHome: string; formAway: string; lastHome: number; lastAway: number; mean: number; opinioes: SportOpinion[] };
+export type PointsView = PointsForecast & { sd: PointsLeague["desvio"]; formHome: string; formAway: string; lastHome: number; lastAway: number; mean: number; forma?: GoalShape; opinioes: SportOpinion[] };
 /** Previsão para um jogo por disputar. `null` quando falta histórico de uma das equipas. */
 export function pointsView(league: string, home: string, away: string, at: number, neutral = false): PointsView | null {
   const data = current ? own(current.ligas, pointsGroup(league)) : undefined;
@@ -108,12 +113,13 @@ export function pointsView(league: string, home: string, away: string, at: numbe
     ? councilOpinions(council.resultado, council.sport, councilValues(council.estado, { league, at, home, away, neutral }, { ...council, home: seen.home, away: seen.away, mean, edge: data.casa })) : [];
   // Os especialistas corrigem a margem e o total; cada equipa fica com metade de cada correção.
   const push = (tipo: SportOpinion["tipo"]) => opinioes.reduce((s, o) => s + (o.tipo === tipo ? o.pontos : 0), 0) / 2, margin = push("margem"), total = push("total");
-  return { ...seen, home: Math.max(0.2, seen.home + total + margin), away: Math.max(0.2, seen.away + total - margin), opinioes, sd: data.desvio, formHome: h.forma, formAway: a.forma, lastHome: h.ultimo, lastAway: a.ultimo, mean };
+  return { ...seen, home: Math.max(0.2, seen.home + total + margin), away: Math.max(0.2, seen.away + total - margin), opinioes, forma: data.forma, sd: data.desvio, formHome: h.forma, formAway: a.forma, lastHome: h.ultimo, lastAway: a.ultimo, mean };
 }
 /** Forma de uma equipa, mesmo quando ainda não há jogos que cheguem para prever. */
 export function teamForm(league: string, name: string): PointsTeam | null {
   return (current && own(own(current.ligas, pointsGroup(league))?.equipas ?? {}, eloKey(name))) || null;
 }
+export const leagueData = (league: string): PointsLeague | null => (current && (own(current.ligas, league) ?? own(current.ligas, pointsGroup(league)))) || null;
 export const measuredTiers = (league: string): PointsLeague["medido"] | null =>
   (current && (own(current.ligas, league) ?? own(current.ligas, pointsGroup(league)))?.medido) || null;
 /** O que está carregado: a página dos agentes mostra a prova de cada modalidade. */

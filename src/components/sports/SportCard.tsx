@@ -6,7 +6,7 @@ import { loadMultiSportEventSummary, type MultiSportEvent, type MultiSportEventS
 import type { SportTierBet } from "../../lib/apostas-modalidades";
 import { TIERS } from "../../lib/bet-tiers";
 import { fetchSportForm, restLabel, type FormGame, type SportForm } from "../../lib/forma-modalidades";
-import { eventPoints, leaderLines, SPORT_UNIT, sportForecast, sportReasons, sportTiers, startLabel, winnerPick, type SportBet } from "../../lib/sport-card";
+import { expectedScore, leaderLines, SPORT_UNIT, sportForecast, sportReasons, sportTiers, startLabel, winnerPick, type SportBet } from "../../lib/sport-card";
 import { pt } from "../../pt/texto";
 import type { SlipPick } from "../../types";
 import AICopilotCard from "../AICopilotCard";
@@ -120,7 +120,7 @@ export default function SportCard({
   const { phase, analysis } = event;
   const official = Boolean(event.sport !== "mma" && event.espnSport && event.espnSlug && /^\d+$/.test(event.id));
   const forecast = sportForecast(event);
-  const tiers = sportTiers(event), points = phase === "pre" ? eventPoints(event) : null;
+  const tiers = sportTiers(event), points = expanded ? expectedScore(event) : null;
   const reasons = expanded && phase === "pre" ? sportReasons(event) : [];
   const [form, setForm] = useState<SportForm | null>(null);
   const study = phase === "pre" ? analysis?.preMatchStudy : null;

@@ -1,18 +1,18 @@
 /** O que o cartão das outras modalidades mostra: percentagens, estado do jogo e apostas, em frases simples. */
+import { gridView, isGoalSport, setGrid, teamView, type Cell, type ScoreView } from "./distribuicoes.ts";
+import { SPORT_NAME } from "./sport-names.ts";
+import { tennisSurface } from "./elo.ts";
 import { buildSportTiers, comma, handicapTitle, normalCdf, normalQuantile, type SportTierBet, type SportTiers } from "./apostas-modalidades.ts";
-import { TIERS, type TierId } from "./bet-tiers.ts";
+import { PER_TIER, TIERS, type TierId } from "./bet-tiers.ts";
 import { americanOddsToDecimal, powerDeVigBinary } from "./multi-sport-odds.ts";
 import { tennisView } from "./conselho-tenis.ts";
-import { measuredTiers, pointsView, tennisCouncil, type PointsView } from "./pontos.ts";
+import { leagueData, measuredTiers, pointsFile, pointsView, tennisCouncil, type PointsView } from "./pontos.ts";
 import type { MultiSportEvent, MultiSportEventSummary, OtherSport } from "./multi-sport-types.ts";
 
 export { handicapTitle };
 export type SportSide = "home" | "away";
 
-export const SPORT_NAME: Record<OtherSport, string> = {
-  basketball: "Basquetebol", tennis: "Ténis", hockey: "Hóquei no gelo", baseball: "Basebol", "american-football": "Futebol americano",
-  mma: "MMA", rugby: "Râguebi", volleyball: "Voleibol", "australian-football": "Futebol australiano", lacrosse: "Lacrosse", handball: "Andebol", futsal: "Futsal", cs2: "Counter-Strike 2",
-};
+export { SPORT_NAME };
 export const SPORT_UNIT: Record<OtherSport, string> = {
   basketball: "pontos", tennis: "jogos", hockey: "golos", baseball: "corridas", "american-football": "pontos",
   mma: "assaltos", rugby: "pontos", volleyball: "sets", "australian-football": "pontos", lacrosse: "golos", handball: "golos", futsal: "golos", cs2: "mapas",
@@ -164,28 +164,61 @@ const isBestOfFive = (event: MultiSportEvent) => event.espnSlug === "atp" && /au
 /** Um tipo de aposta que ficou mais de 4 pontos abaixo do previsto em jogos que cheguem não se mostra. */
 const MAX_GAP = 0.04, MIN_CASES = 200;
 export function trusted(league: string, bet: Pick<SportTierBet, "kind">, tier: TierId): boolean {
-  const all = measuredTiers(league), seen = all?.[`${bet.kind} ${tier}`];
-  if (bet.kind === "sets") return Boolean(seen && seen.n >= MIN_CASES && seen.previsto - seen.certo <= MAX_GAP);
+  const seen = measuredTiers(league)?.[`${bet.kind} ${tier}`];
+  // As contas set a set só se mostram depois de medidas.
+  if (/^(sets|j-)/.test(bet.kind)) return Boolean(seen && seen.n >= MIN_CASES && seen.previsto - seen.certo <= MAX_GAP);
   if (!seen) return true;
   // Com poucos casos o acaso pesa mais: só se esconde o que falha para lá dele.
   const slack = seen.n < MIN_CASES ? Math.max(MAX_GAP, 1.6 * Math.sqrt((seen.previsto * (1 - seen.previsto)) / Math.max(1, seen.n))) : MAX_GAP;
   return seen.previsto - seen.certo <= slack;
 }
 
-/** As apostas de um jogo por disputar, em três níveis de risco. */
+/** Desvio habitual do total quando ainda não o medimos nessa prova. */
+const TOTAL_SD: Partial<Record<OtherSport, number>> = { basketball: 17.5, "american-football": 13.5, rugby: 17, "australian-football": 30 };
+function viewOf(event: MultiSportEvent, pHome: number): { view: ScoreView | null; over: boolean; sets: { toWin: 2 | 3; cells: Cell[] } | null } {
+  const { sport } = event, league = leagueData(leagueKeyOf(event));
+  if (sport === "tennis" || sport === "volleyball") {
+    const place = sport === "tennis" ? tennisSurface(event.competition.split(" · ")[1] ?? "", Date.parse(event.start)) : "todos", shape = league?.sets?.[place] ?? league?.sets?.todos;
+    if (!shape) return { view: null, over: true, sets: null };
+    const toWin = sport === "volleyball" || isBestOfFive(event) ? 3 : 2, cells = setGrid(sport === "tennis" ? "tenis" : "voleibol", pHome, toWin, shape);
+    return { view: gridView(cells), over: Math.abs(pHome - 0.5) < 0.15, sets: { toWin, cells } };
+  }
+  const own = eventPoints(event), line = event.odds?.overUnder ?? null;
+  if (!own) {
+    // Sem histórico das equipas, a linha e as odds das casas chegam para as outras apostas.
+    const margem = league?.desvio.margem || MARGIN_SD[sport], total = league?.desvio.total || TOTAL_SD[sport];
+    if (!line || !margem || !(isGoalSport(sport) || total) || marketHome(event) === null) return { view: null, over: true, sets: null };
+    const lead = isGoalSport(sport) ? margem * normalQuantile(Math.min(0.9, Math.max(0.1, pHome))) * 0.8 : 0;
+    return { view: teamView(sport, { home: (line + lead) / 2, away: (line - lead) / 2 }, pHome, { total: total ?? margem, margem, equipa: league?.desvio.equipa || Math.hypot(total ?? margem, margem) / 2 }, league?.forma), over: true, sets: null };
+  }
+  const total = own.home + own.away;
+  // Uma linha da casa muito longe dos pontos habituais é engano da fonte.
+  const centre = line !== null && Math.abs(line - total) < 2.5 * own.sd.total ? line : total, scale = centre / total;
+  return { view: teamView(sport, { home: own.home * scale, away: own.away * scale }, pHome, own.sd, own.forma), over: total >= (centre === line ? line : own.mean), sets: null };
+}
+
+/** Resultado esperado, com a mesma hipótese de vitória e a mesma linha das apostas do cartão. */
+export function expectedScore(event: MultiSportEvent): { home: number; away: number } | null {
+  const forecast = event.phase === "pre" && event.sport !== "tennis" && event.sport !== "volleyball" && eventPoints(event) ? sportForecast(event) : null;
+  const mean = forecast && viewOf(event, forecast.home).view?.mean;
+  return mean ? { home: mean.home, away: mean.away } : null;
+}
+
+const TIERS_CACHE = new WeakMap<MultiSportEvent, { file: unknown; tiers: SportTiers | null }>();
+/** Quatro apostas em cada nível de risco para um jogo por disputar; só ficam menos quando as contas não dão para mais. */
 export function sportTiers(event: MultiSportEvent): SportTiers | null {
+  const known = TIERS_CACHE.get(event), file = pointsFile();
+  if (known && known.file === file) return known.tiers;
+  const tiers = tiersFor(event);
+  TIERS_CACHE.set(event, { file, tiers });
+  return tiers;
+}
+function tiersFor(event: MultiSportEvent): SportTiers | null {
   const forecast = sportForecast(event);
   if (!forecast || event.phase !== "pre" || forecast.source === "modelo") return null;
-  const view = eventPoints(event), line = event.odds?.overUnder ?? null, league = leagueKeyOf(event);
-  const total = view ? view.home + view.away : null;
-  // Uma linha da casa muito longe dos pontos habituais é engano da fonte.
-  const centre = view && total !== null ? (line !== null && Math.abs(line - total) < 2.5 * view.sd.total ? line : total) : null;
-  const tiers = buildSportTiers({
-    home: event.home, away: event.away, unit: SPORT_UNIT[event.sport], pHome: forecast.home, bookHome: event.odds?.homeOdds, bookAway: event.odds?.awayOdds,
-    marginSd: view?.sd.margem, teamSd: view?.sd.equipa, sets: event.sport === "tennis" ? (isBestOfFive(event) ? 3 : 2) : event.sport === "volleyball" ? 3 : null,
-    total: view && centre !== null ? { mean: centre, sd: view.sd.total, over: total! >= (centre === line ? line! : view.mean) } : null,
-  });
-  for (const { id } of TIERS) tiers[id] = tiers[id].filter((bet) => trusted(league, bet, id));
+  const league = leagueKeyOf(event), unit = event.sport === "tennis" ? "jogos" : event.sport === "volleyball" ? "pontos" : SPORT_UNIT[event.sport];
+  const tiers = buildSportTiers({ home: event.home, away: event.away, unit, pHome: forecast.home, bookHome: event.odds?.homeOdds, bookAway: event.odds?.awayOdds, ...viewOf(event, forecast.home) });
+  for (const { id } of TIERS) tiers[id] = tiers[id].filter((bet) => trusted(league, bet, id)).slice(0, PER_TIER);
   return tiers;
 }
 
