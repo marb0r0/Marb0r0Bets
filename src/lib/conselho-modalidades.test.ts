@@ -3,7 +3,7 @@ import test from "node:test";
 import { councilLearn, councilOpinions, councilValues, learnCouncil, MEASURE_COUNT, newCouncil, publishCouncil, sportExperts, type CouncilRow } from "./conselho-modalidades.ts";
 import { learnChances, logit, newTennis, publishTennis, TENNIS_EXPERTS, tennisLearn, tennisValues, tennisView, type ChanceRow } from "./conselho-tenis.ts";
 import { groupOfLeague, leaguesOnDay, SPORT_LEAGUES, seasonOf, sportLeague } from "./ligas-modalidades.ts";
-import { flattenFights, type RawEvent } from "./multi-sport.ts";
+import { flattenFights, loadMultiSportEventsForDateStr, type RawEvent } from "./multi-sport.ts";
 
 const DAY = 86_400_000;
 const base = { home: 110, away: 105, mean: 220, edge: 3, sd: { margem: 13, total: 18 }, elo: { k: 10, home: 65 } };
@@ -70,4 +70,13 @@ test("uma gala de MMA mostra todos os combates e quem venceu", () => {
   const fight = (id: string, state: string, a: object, b: object) => ({ id, date: "2026-12-20T03:00Z", status: { type: { state } }, competitors: [a, b] });
   const events = flattenFights([{ id: "9", name: "UFC 330", competitions: [fight("1", "post", fighter("A", true), fighter("B", false)), fight("2", "pre", fighter("C"), fighter("D")), fight("3", "pre", fighter("E"), fighter("TBD"))] }] as unknown as RawEvent[]);
   assert.deepEqual(events.map((e) => [e.id, e.tournament, e.competitions![0].competitors!.map((c) => c.score)]), [["2", "UFC 330", [undefined, undefined]], ["1", "UFC 330", ["1", "0"]]]);
+});
+
+test("no râguebi a série de resultados e as partes a zero não passam por registo nem por parciais", async () => {
+  const original = globalThis.fetch, side = (homeAway: string, displayName: string) => ({ homeAway, score: "0", team: { displayName }, linescores: [{ displayValue: "0" }, { displayValue: "0" }], records: [{ name: "overall", type: "total", summary: "LWLWL" }] });
+  globalThis.fetch = (async (input: RequestInfo | URL) => Response.json({ events: String(input).includes("270557") ? [{ id: "1", date: "2026-12-26T15:00Z", status: { type: { state: "pre" } }, competitions: [{ competitors: [side("home", "Dragons"), side("away", "Cardiff Blues")] }] }] : [] })) as typeof fetch;
+  try {
+    const [game] = await loadMultiSportEventsForDateStr("2026-12-26", true, new Set(["United Rugby Championship"]));
+    assert.deepEqual([game.sport, game.home, game.homeRecord, game.linescores], ["rugby", "Dragons", null, null]);
+  } finally { globalThis.fetch = original; }
 });

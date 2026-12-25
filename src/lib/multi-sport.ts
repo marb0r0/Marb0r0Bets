@@ -234,7 +234,8 @@ function mapEvent(
     .map((l) => l.displayValue ?? (l.value !== undefined ? String(l.value) : ""))
     .filter(Boolean);
   const linescores =
-    hLines.length > 0 && aLines.length > 0
+    // Antes do jogo vêm zeros, e no râguebi as partes não somam o resultado.
+    phase !== "pre" && config.sport !== "rugby" && hLines.length > 0 && aLines.length > 0
       ? { home: hLines, away: aLines }
       : null;
 
@@ -288,8 +289,8 @@ function mapEvent(
           : "Em direto"),
     homeScore: unplayed ? null : home?.score ?? null,
     awayScore: unplayed ? null : away?.score ?? null,
-    homeRecord: hRecSummary,
-    awayRecord: aRecSummary,
+    homeRecord: hRec.games ? hRecSummary : null,
+    awayRecord: aRec.games ? aRecSummary : null,
     homeWinPct: hRec.winPct,
     awayWinPct: aRec.winPct,
     homeGamesPlayed: hRec.games,
