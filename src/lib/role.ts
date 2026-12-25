@@ -6,8 +6,19 @@ export const isAdmin = (): boolean => current === "admin";
 
 const PROFILE_KEY = "marb0ro-perfil";
 const PREFIX = "marb0ro-bets:";
-/** Jogos, histórico público e avisos servem os dois acessos. */
-const SHARED = /^marb0ro-bets:(historical-results|history-bootstrap|espn-cache|ms-board|board-snapshot|notify-)/;
+/** Jogos, histórico público, avisos, equipas seguidas e gostos do aparelho servem os dois acessos. */
+const SHARED = /^marb0ro-bets:(favoritos|preferencias|historical-results|history-bootstrap|espn-cache|ms-board|board-snapshot|notify-)/;
+
+/** As equipas seguidas já estiveram separadas por acesso: quem as escolheu num deles volta a tê-las nos dois. */
+function rescueShared(storage: Storage): void {
+  for (const name of ["favoritos:v1", "preferencias:v1"]) for (const side of ["admin", "user"]) {
+    const kept = `perfil:${side}:${PREFIX}${name}`, value = storage.getItem(kept);
+    if (value === null) continue;
+    const now = storage.getItem(PREFIX + name);
+    if (now === null || now === "[]") storage.setItem(PREFIX + name, value);
+    storage.removeItem(kept);
+  }
+}
 
 /**
  * Cada acesso tem a sua banca, boletim e apostas, mesmo no mesmo browser: sem isto as apostas de um utilizador
@@ -15,6 +26,7 @@ const SHARED = /^marb0ro-bets:(historical-results|history-bootstrap|espn-cache|m
  */
 export function applyRole(role: Role, storage: Storage): boolean {
   current = role;
+  try { rescueShared(storage); } catch { /* sem espaço: fica como estava */ }
   try {
     const previous: Role = storage.getItem(PROFILE_KEY) === "user" ? "user" : "admin";
     if (previous === role) return false;

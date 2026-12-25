@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { crestTeam, crestUrl, useFavorites } from "../lib/favoritos";
 import type { MatchView } from "../lib/football";
 import { loadPrefs, PREFS_EVENT } from "../lib/preferencias";
@@ -8,7 +8,10 @@ export function EscudoFundo({ matches }: { matches: MatchView[] }) {
   const favorites = useFavorites();
   const [choice, setChoice] = useState(() => loadPrefs().crest);
   const [local, setLocal] = useState<{ key: string; url: string } | null>(null);
-  const [broken, setBroken] = useState("");
+  // Uma falha de rede não pode apagar o escudo até à próxima visita: volta a tentar, cada vez com mais calma.
+  const [tries, setTries] = useState(0);
+  const [hidden, setHidden] = useState(false);
+  const timer = useRef(0);
   useEffect(() => {
     const read = () => setChoice(loadPrefs().crest);
     window.addEventListener(PREFS_EVENT, read);
@@ -26,6 +29,18 @@ export function EscudoFundo({ matches }: { matches: MatchView[] }) {
     return () => { active = false; };
   }, [key, known]);
   const url = known ?? (local?.key === key ? local.url : null);
-  if (!url || url === broken) return null;
-  return <div className={url.startsWith("/") ? "escudo-fundo is-small" : "escudo-fundo"} aria-hidden="true"><img src={url} alt="" onError={() => setBroken(url)} /></div>;
+  useEffect(() => { setTries(0); setHidden(false); return () => window.clearTimeout(timer.current); }, [url]);
+  useEffect(() => {
+    const again = () => { if (!document.hidden) setHidden((was) => { if (was) setTries((n) => n + 1); return false; }); };
+    window.addEventListener("online", again);
+    document.addEventListener("visibilitychange", again);
+    return () => { window.removeEventListener("online", again); document.removeEventListener("visibilitychange", again); };
+  }, []);
+  if (!url) return null;
+  const failed = () => {
+    setHidden(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => { setTries((n) => n + 1); setHidden(false); }, Math.min(60_000, 2_000 * 2 ** Math.min(tries, 5)));
+  };
+  return <div className={url.startsWith("/") ? "escudo-fundo is-small" : "escudo-fundo"} aria-hidden="true">{!hidden && <img key={tries} src={url} alt="" onError={failed} />}</div>;
 }
