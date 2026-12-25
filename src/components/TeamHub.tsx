@@ -22,6 +22,7 @@ import {
   type TeamSeasonMetric,
   standingColumns,
 } from "../lib/team-data";
+import { playerStatView, positionName, teamStatView } from "../lib/nomes-estatisticas";
 import { buildTeamScoutAiContext } from "../lib/ai-copilot";
 import AICopilotCard from "./AICopilotCard";
 
@@ -346,13 +347,11 @@ export default function TeamHub() {
 
   const comparisonPlayer = squad.find((p) => p.id === comparisonPlayerId);
   const comparisonTeam = teams.find((t) => t.id === comparisonTeamId);
-  const comparisonTeamKeys = [
-    ...new Set([...teamSeasonMetrics, ...comparisonTeamMetrics].map((m) => m.name)),
-  ];
+  const teamRows = teamStatView(teamSeasonMetrics), otherTeamRows = teamStatView(comparisonTeamMetrics);
+  const comparisonTeamRows = [...new Map([...teamRows, ...otherTeamRows].map((row) => [row.key, row])).values()];
   const selectedPlayer = squad.find((p) => p.id === selectedPlayerId);
-  const comparisonKeys = [
-    ...new Set([...playerStats, ...comparisonStats].map((s) => `${s.category}|${s.name}`)),
-  ];
+  const playerRows = playerStatView(playerStats), otherPlayerRows = playerStatView(comparisonStats);
+  const comparisonRows = [...new Map([...playerRows, ...otherPlayerRows].map((row) => [row.key, row])).values()];
   const filteredTeams = teams.filter((team) =>
     team.name.toLocaleLowerCase().includes(search.toLocaleLowerCase())
   );
@@ -725,7 +724,7 @@ export default function TeamHub() {
                 <div className="subpanel-head">
                   <div>
                     <h3>Médias recentes da equipa (últimos 10 jogos)</h3>
-                    <p>Média por jogo a partir de encontros concluídos com resumo estatístico ESPN.</p>
+                    <p>Por jogo, em jogos já terminados.</p>
                   </div>
                   <div className="inline-control">
                     <label htmlFor="team-season">Época</label>
@@ -749,18 +748,13 @@ export default function TeamHub() {
 
                 {teamSeasonLoading ? (
                   <div className="empty-box">A recolher resumos dos jogos concluídos…</div>
-                ) : teamSeasonMetrics.length ? (
+                ) : teamRows.length ? (
                   <div className="mini-stat-grid">
-                    {teamSeasonMetrics.map((metric) => (
-                      <div className="mini-stat" key={metric.name}>
-                        <span>{metric.name}</span>
-                        <strong>
-                          {metric.average.toFixed(2)}
-                          {metric.unit || ""}
-                        </strong>
-                        <small>
-                          {metric.category} · {metric.matches}/{teamSeasonSample} jogos
-                        </small>
+                    {teamRows.map((row) => (
+                      <div className="mini-stat" key={row.key}>
+                        <span>{row.label}</span>
+                        <strong>{row.value}</strong>
+                        <small>{row.matches < teamSeasonSample ? `${row.group} · em ${row.matches} de ${teamSeasonSample} jogos` : row.group}</small>
                       </div>
                     ))}
                   </div>
@@ -797,7 +791,7 @@ export default function TeamHub() {
                 {comparisonTeamId &&
                   (comparisonTeamLoading ? (
                     <div className="empty-box">A carregar estatísticas da segunda equipa…</div>
-                  ) : comparisonTeamKeys.length ? (
+                  ) : comparisonTeamRows.length ? (
                     <div className="table-wrap">
                       <table>
                         <thead>
@@ -808,25 +802,16 @@ export default function TeamHub() {
                           </tr>
                         </thead>
                         <tbody>
-                          {comparisonTeamKeys.map((name) => {
-                            const left = teamSeasonMetrics.find((m) => m.name === name);
-                            const right = comparisonTeamMetrics.find((m) => m.name === name);
-                            const unit = left?.unit ?? right?.unit ?? "";
-                            return (
-                              <tr key={name}>
-                                <td>
-                                  <strong>{name}</strong>
-                                  <small>{left?.category ?? right?.category ?? "Estatística"}</small>
-                                </td>
-                                <td className="mono-num">
-                                  {left ? `${left.average.toFixed(2)}${unit} (${left.matches} j)` : "—"}
-                                </td>
-                                <td className="mono-num">
-                                  {right ? `${right.average.toFixed(2)}${unit} (${right.matches} j)` : "—"}
-                                </td>
-                              </tr>
-                            );
-                          })}
+                          {comparisonTeamRows.map((row) => (
+                            <tr key={row.key}>
+                              <td>
+                                <strong>{row.label}</strong>
+                                <small>{row.group}</small>
+                              </td>
+                              <td className="mono-num">{teamRows.find((r) => r.key === row.key)?.value ?? "—"}</td>
+                              <td className="mono-num">{otherTeamRows.find((r) => r.key === row.key)?.value ?? "—"}</td>
+                            </tr>
+                          ))}
                         </tbody>
                       </table>
                     </div>
@@ -1000,7 +985,7 @@ export default function TeamHub() {
                             <span>{player.name}</span>
                           </button>
                         </td>
-                        <td>{player.position}</td>
+                        <td>{positionName(player.position)}</td>
                         <td className="mono-num">{player.jersey}</td>
                         <td className="mono-num">{player.age ?? "—"}</td>
                         <td>{player.nationality}</td>
@@ -1022,13 +1007,13 @@ export default function TeamHub() {
                   </div>
                   {loadingPlayerStats ? (
                     <div className="empty-box">A consultar estatísticas individuais…</div>
-                  ) : playerStats.length ? (
+                  ) : playerRows.length ? (
                     <div className="mini-stat-grid">
-                      {playerStats.map((stat, idx) => (
-                        <div className="mini-stat" key={`${stat.category}-${stat.name}-${idx}`}>
-                          <span>{stat.name}</span>
-                          <strong>{stat.value}</strong>
-                          <small>{stat.category}</small>
+                      {playerRows.map((row) => (
+                        <div className="mini-stat" key={row.key}>
+                          <span>{row.label}</span>
+                          <strong>{row.value}</strong>
+                          <small>{row.group}</small>
                         </div>
                       ))}
                     </div>
@@ -1052,7 +1037,7 @@ export default function TeamHub() {
                         .filter((p) => p.id !== selectedPlayerId)
                         .map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.name} · {p.position}
+                            {p.name} · {positionName(p.position)}
                           </option>
                         ))}
                     </select>
@@ -1061,7 +1046,7 @@ export default function TeamHub() {
                   {comparisonPlayerId &&
                     (comparisonLoading ? (
                       <div className="empty-box">A carregar estatísticas do segundo jogador…</div>
-                    ) : comparisonKeys.length ? (
+                    ) : comparisonRows.length ? (
                       <div className="table-wrap">
                         <table>
                           <thead>
@@ -1072,25 +1057,16 @@ export default function TeamHub() {
                             </tr>
                           </thead>
                           <tbody>
-                            {comparisonKeys.map((key) => {
-                              const [category, name] = key.split("|");
-                              const left = playerStats.find(
-                                (s) => s.category === category && s.name === name
-                              );
-                              const right = comparisonStats.find(
-                                (s) => s.category === category && s.name === name
-                              );
-                              return (
-                                <tr key={key}>
-                                  <td>
-                                    <strong>{name}</strong>
-                                    <small>{category}</small>
-                                  </td>
-                                  <td className="mono-num">{left?.value ?? "—"}</td>
-                                  <td className="mono-num">{right?.value ?? "—"}</td>
-                                </tr>
-                              );
-                            })}
+                            {comparisonRows.map((row) => (
+                              <tr key={row.key}>
+                                <td>
+                                  <strong>{row.label}</strong>
+                                  <small>{row.group}</small>
+                                </td>
+                                <td className="mono-num">{playerRows.find((r) => r.key === row.key)?.value ?? "—"}</td>
+                                <td className="mono-num">{otherPlayerRows.find((r) => r.key === row.key)?.value ?? "—"}</td>
+                              </tr>
+                            ))}
                           </tbody>
                         </table>
                       </div>

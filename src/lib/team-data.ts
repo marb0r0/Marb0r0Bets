@@ -25,7 +25,7 @@ export type SquadPlayer = {
   weight: string;
   photo: string | null;
 };
-export type PlayerStatistic = { category: string; name: string; value: string };
+export type PlayerStatistic = { /** Código da fonte e valor por arredondar. */ code?: string; raw?: number; category: string; name: string; value: string };
 export type PlayerStatistics = { items: PlayerStatistic[]; source: string; warning: string | null };
 export type TeamSeasonMetric = { name: string; category: string; average: number; unit: string; matches: number };
 export type TeamSeasonStatistics = { items: TeamSeasonMetric[]; matchesSampled: number; season: number; source: string; warning: string | null };
@@ -247,7 +247,7 @@ function collectPlayerStats(value: unknown, category: string, output: PlayerStat
     if (!stat) continue;
     const name = firstString(stat.displayName, stat.name, stat.abbreviation, stat.shortDisplayName);
     const value = firstString(stat.displayValue, stat.value, stat.formattedValue);
-    if (name && value) output.push({ category: currentCategory, name, value });
+    if (name && value) output.push({ category: currentCategory, name, value, ...(typeof stat.name === "string" && stat.name ? { code: stat.name } : {}), ...(typeof stat.value === "number" && Number.isFinite(stat.value) ? { raw: stat.value } : {}) });
   }
   const categories = Array.isArray(row.categories) ? row.categories : [];
   for (const child of categories) collectPlayerStats(child, currentCategory, output);
