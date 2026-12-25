@@ -34,7 +34,7 @@ export default async function modalidadesHandler(req: ApiRequest, res: ApiRespon
     const age = now - Date.parse(`${dia}T00:00:00Z`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dia) || !(age < 150 * DAY) || age < -10 * DAY) return invalid();
     const jogos = await worldDay(dia);
-    if (!jogos) { res.setHeader("Cache-Control", "no-store"); return res.status(502).json({ error: "fonte_indisponivel", motivo: sourceTrouble(), jogos: [] }); }
+    if (!jogos) { res.setHeader("Cache-Control", "no-store"); return res.status(502).json({ error: "fonte_indisponivel", motivo: sourceTrouble("basketball"), jogos: [] }); }
     return send({ jogos }, age > 2 * DAY ? 43_200 : age < 0 ? 900 : 45);
   }
   const liga = readQueryString(req, "liga"), casa = readQueryString(req, "casa"), fora = readQueryString(req, "fora"), inicio = Date.parse(readQueryString(req, "inicio"));

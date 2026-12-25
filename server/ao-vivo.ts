@@ -17,41 +17,48 @@ export type SourceMatch = {
 };
 export type Wanted = { id: string; liga: string; inicio: string; casa: string; fora: string };
 
+export type SourceSport = "football" | "basketball";
 type Entry = { at: number; value: unknown };
 const cache = new Map<string, Entry>(), inflight = new Map<string, Promise<unknown>>();
 const finals = new Map<string, LiveState>(), learned = new Map<string, string>();
-let blockedUntil = 0, strikes = 0, trouble = "";
+type Brake = { until: number; strikes: number; why: string };
+/** Um travão por modalidade: o basquetebol nunca pára o direto do futebol. */
+const brakes: Record<SourceSport, Brake> = { football: { until: 0, strikes: 0, why: "" }, basketball: { until: 0, strikes: 0, why: "" } };
 /** O último travão da fonte, para se perceber porque falta um dia. */
-export const sourceTrouble = (): string => (Date.now() < blockedUntil ? trouble : "");
+export const sourceTrouble = (sport: SourceSport): string => (Date.now() < brakes[sport].until ? brakes[sport].why : "");
+/** Chave gratuita e opcional de https://sportscore.com/developers/api/key/, que sobe o limite de pedidos. */
+export const sourceKey = (): string => (process.env.SPORTSCORE_KEY ?? "").trim();
+const AGENT = "Marb0r0Bets/1.0 (+https://marb0r0-bets.vercel.app)";
 /** Os pedidos das modalidades vão em fila e com intervalo; os do futebol passam à frente. */
 let queue: Promise<unknown> = Promise.resolve();
-const GAP_MS = 350;
-export function resetLiveForTests(): void { cache.clear(); inflight.clear(); finals.clear(); learned.clear(); blockedUntil = 0; strikes = 0; trouble = ""; }
+const gapMs = () => (sourceKey() ? 60 : 400);
+export function resetLiveForTests(): void { cache.clear(); inflight.clear(); finals.clear(); learned.clear(); for (const brake of Object.values(brakes)) Object.assign(brake, { until: 0, strikes: 0, why: "" }); }
 
 async function ask(path: string, ttl: number, fetcher: typeof fetch): Promise<unknown> {
   const hit = cache.get(path);
   if (hit && Date.now() - hit.at < ttl) return hit.value;
   const running = inflight.get(path);
   if (running) return running;
-  if (Date.now() < blockedUntil) return hit?.value ?? null;
-  const paced = path.includes("sport=basketball") && fetcher === fetch;
-  const turn = paced ? (queue = queue.then(() => new Promise((resolve) => setTimeout(resolve, GAP_MS)))) : null;
+  const sport: SourceSport = path.includes("sport=basketball") ? "basketball" : "football", brake = brakes[sport];
+  if (Date.now() < brake.until) return hit?.value ?? null;
+  const paced = sport === "basketball" && fetcher === fetch;
+  const turn = paced ? (queue = queue.then(() => new Promise((resolve) => setTimeout(resolve, gapMs())))) : null;
   const task = (async () => {
     try {
       if (turn) await turn;
-      if (Date.now() < blockedUntil) return hit?.value ?? null;
-      const response = await fetcher(`${BASE}/${path}&src=${SOURCE_TAG}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(9_000) });
+      if (Date.now() < brake.until) return hit?.value ?? null;
+      const response = await fetcher(`${BASE}/${path}&src=${SOURCE_TAG}`, { headers: { accept: "application/json", "user-agent": AGENT, ...(sourceKey() ? { "x-api-key": sourceKey() } : {}) }, signal: AbortSignal.timeout(9_000) });
       if (!response.ok) {
         console.warn(JSON.stringify({ event: "ao_vivo_fonte", status: response.status, path: path.slice(0, 90) }));
         // Um travão da fonte respeita-se: espera-se o que ela pede ou, sem isso, cada vez mais, até dez minutos.
         const limited = response.status === 429 || response.status === 403, asked = Number(response.headers.get("retry-after"));
-        strikes = limited ? strikes + 1 : strikes;
-        trouble = `HTTP ${response.status}, espera ${response.headers.get("retry-after") ?? "por dizer"}, limite ${response.headers.get("x-ratelimit-limit") ?? "por dizer"}`;
-        blockedUntil = Date.now() + (!limited ? 30_000 : asked > 0 && asked < 3_600 ? asked * 1_000 : Math.min(10, 2 ** strikes) * 60_000);
+        if (limited) brake.strikes += 1;
+        brake.why = `HTTP ${response.status}, espera ${response.headers.get("retry-after") ?? "por dizer"}, limite ${response.headers.get("x-ratelimit-limit") ?? "por dizer"}`;
+        brake.until = Date.now() + (!limited ? 30_000 : asked > 0 && asked < 3_600 ? asked * 1_000 : Math.min(10, 2 ** brake.strikes) * 60_000);
         return hit?.value ?? null;
       }
       const value: unknown = await response.json();
-      strikes = 0;
+      brake.strikes = 0;
       if (cache.size > 400) cache.clear();
       cache.set(path, { at: Date.now(), value });
       return value;
@@ -65,7 +72,6 @@ async function ask(path: string, ttl: number, fetcher: typeof fetch): Promise<un
   inflight.set(path, task);
   return task;
 }
-export type SourceSport = "football" | "basketball";
 export async function list(query: string, ttl: number, fetcher: typeof fetch, sport: SourceSport = "football"): Promise<{ rows: SourceMatch[]; full: boolean }> {
   const body = await ask(`fixtures/?sport=${sport}&${query.includes("limit=") ? "" : `limit=${PAGE}&`}${query}`, ttl, fetcher) as { matches?: SourceMatch[] } | null;
   const rows = Array.isArray(body?.matches) ? body.matches : [];
