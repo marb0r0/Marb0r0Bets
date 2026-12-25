@@ -33,7 +33,7 @@ export interface FeedProviderStats {
 export interface OpsAlert {
   level: "warning" | "critical";
   code:
-    | "db_unreachable"
+    | "collection_late" | "db_unreachable"
     | "prod_env_incomplete"
     | "feed_circuit_open"
     | "feed_rate_limited"
@@ -242,12 +242,16 @@ export class FeedResilienceRegistry {
 
 export const feedResilience = new FeedResilienceRegistry();
 
+/** O GitHub salta horários nos repositórios gratuitos: até meio dia é normal. */
+export const MAX_COLLECTION_HOURS = 12;
 export function buildOpsAlerts(input: {
   dbOk: boolean;
   envEnvironment: string;
   productionReady: boolean;
   feeds: Record<FeedProviderId, FeedProviderStats>;
   staleThresholdSec?: number;
+  /** Horas desde a última recolha; `null` se não se conseguiu ler. */
+  collectionHours?: number | null;
 }): OpsAlert[] {
   const alerts: OpsAlert[] = [];
   const staleThresholdSec = input.staleThresholdSec ?? 900;
@@ -257,6 +261,13 @@ export function buildOpsAlerts(input: {
       level: "critical",
       code: "db_unreachable",
       message: "Base de dados Neon inacessível durante o health check profundo.",
+    });
+  }
+  if (input.collectionHours === null || (input.collectionHours ?? 0) > MAX_COLLECTION_HOURS) {
+    alerts.push({
+      level: "warning",
+      code: "collection_late",
+      message: input.collectionHours === null ? "Não consegui ler os dados da recolha automática." : `A recolha automática não corre há ${Math.round(input.collectionHours!)} horas.`,
     });
   }
   if (input.envEnvironment === "production" && !input.productionReady) {

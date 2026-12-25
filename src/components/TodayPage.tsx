@@ -11,6 +11,7 @@ import { loadPrefs, savePrefs } from "../lib/preferencias";
 import { isAdmin } from "../lib/role";
 import { safestLine } from "../lib/safest-line";
 import type { SlipPick } from "../types";
+import { SlowNotice } from "./SlowNotice";
 import { MatchCard } from "./MatchCenter";
 
 const TOP_PICKS = 5;
@@ -70,10 +71,11 @@ export default function TodayPage({
     [matches]
   );
 
+  const [paused, setPaused] = useState(false);
   const [chosen, setChosen] = useState<SavedPick[]>([]);
   useEffect(() => {
     let active = true;
-    void fetchPublicPicks().then((file) => { if (active) setChosen(file?.escolhas ?? []); });
+    void fetchPublicPicks().then((file) => { if (active) { setChosen(file?.escolhas ?? []); setPaused(file?.pausa === true); } });
     return () => { active = false; };
   }, []);
   // Uma de cada categoria, das que o registo público guarda para este dia.
@@ -101,6 +103,7 @@ export default function TodayPage({
   if (loading && !matches.length) {
     return (
       <div className="skeleton-grid" aria-label="A carregar jogos">
+        <SlowNotice />
         {[0, 1, 2].map((i) => (
           <div className="skeleton-card" key={i}>
             <div className="skeleton-line w-40" />
@@ -155,7 +158,7 @@ export default function TodayPage({
         </section>
       )}
 
-      {best.length === 0 && top.length > 0 && (
+      {best.length === 0 && !paused && top.length > 0 && (
         <section aria-labelledby="today-top">
           <h2 id="today-top">Mais prováveis</h2>
           <ol className="top-picks">

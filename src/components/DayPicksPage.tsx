@@ -10,13 +10,19 @@ import {
 import { fetchPublicPicks } from "../lib/dados-client";
 import { sharePicks } from "../lib/imagem-escolhas";
 import type { MatchView } from "../lib/football";
-import { loadPrefs } from "../lib/preferencias";
+import { loadPrefs, savePrefs, type PickOrder } from "../lib/preferencias";
+import { PRIORITY_LEAGUE_IDS } from "../lib/priority-leagues";
+import { probabilityMargin, tiersUnderWatch } from "../lib/qualidade";
 import { swipeStep } from "../lib/touch-gestures";
 import type { SlipPick } from "../types";
 import { ShareButton } from "./MatchActions";
+import { SlowNotice } from "./SlowNotice";
 import { SeloRegisto } from "./SeloRegisto";
 import { TeamCrest } from "./MatchInsights";
 
+const MAIN = "principais";
+/** Quanto a casa paga acima do justo; sem odd da casa vai para o fim. */
+const priceEdge = (bet: DayPick["bet"]) => (bet.bookOdds === null ? -Infinity : bet.probability * bet.bookOdds - 1);
 const HINT: Record<TierId, string> = {
   cautelosas: "Acertam mais vezes, pagam pouco.",
   normais: "Equilíbrio entre risco e retorno.",
@@ -42,7 +48,7 @@ function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; s
       <div className="day-pick-bet">
         <div>
           <strong>{bet.title}</strong>
-          <span className="day-pick-chance"><b>{Math.round(bet.probability * 100)}%</b> de hipóteses{bet.bookOdds !== null && `. Compensa acima de ${two(bet.fairOdds)}`}</span>
+          <span className="day-pick-chance"><b>{Math.round(bet.probability * 100)}%</b> de hipóteses <small title="Margem de erro da percentagem">(±{Math.max(1, Math.round(probabilityMargin(bet.probability, match) * 100))})</small>{bet.bookOdds !== null && `. Compensa acima de ${two(bet.fairOdds)}`}</span>
         </div>
         <button
           type="button" className="secondary-btn" aria-pressed={active}
@@ -57,7 +63,7 @@ function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; s
         </button>
       </div>
       <details className="coupon-why">
-        <summary>Porquê</summary>
+        <summary>Porquê: <span>{pickReasons(pick)[1]}</span></summary>
         <ul>{pickReasons(pick).map((reason) => <li key={reason}>{reason}</li>)}</ul>
         <div className="day-pick-more">
           <button type="button" className="link-btn" onClick={() => onInspectMatch(match.id)}>Ver o jogo <ChevronRight size={15} /></button>
@@ -128,8 +134,11 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
   const [tier, setTier] = useState<TierId>(() => loadPrefs().tier);
   const [sharing, setSharing] = useState("");
   const touch = useRef<{ x: number; y: number; at: number } | null>(null);
-  const [league, setLeague] = useState("all");
-  const [order, setOrder] = useState<"best" | "time" | "chance">("best");
+  const [league, setLeagueState] = useState(() => (loadPrefs().leagues === "principais" ? MAIN : "all"));
+  const [order, setOrderState] = useState<PickOrder>(() => loadPrefs().order);
+  // As duas grandes escolhas ficam para a próxima visita; uma liga em particular é só para agora.
+  const setLeague = (value: string) => { setLeagueState(value); if (value === MAIN || value === "all") savePrefs({ leagues: value === MAIN ? "principais" : "todas" }); };
+  const setOrder = (value: PickOrder) => { setOrderState(value); savePrefs({ order: value }); };
   const [open, setOpen] = useState<Partial<Record<TierId, boolean>>>({});
   const [betclicTick, setBetclicTick] = useState(0);
   useEffect(() => {
@@ -166,23 +175,29 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
   }, [picks, matches, loading]);
 
   const leagues = useMemo(() => [...new Set(TIERS.flatMap(({ id }) => picks[id].map((p) => p.match.league)))].sort((a, b) => a.localeCompare(b, "pt-PT")), [picks]);
-  const activeLeague = leagues.includes(league) ? league : "all";
+  const isMain = (p: DayPick) => PRIORITY_LEAGUE_IDS.includes(p.match.leagueId) || p.match.leagueId.startsWith("por.");
+  const hasMain = TIERS.some(({ id }) => picks[id].some(isMain));
+  const activeLeague = leagues.includes(league) || (league === MAIN && hasMain) ? league : "all";
   const listOf = (id: TierId) => {
-    const list = picks[id].filter((p) => activeLeague === "all" || p.match.league === activeLeague);
+    const list = picks[id].filter((p) => activeLeague === "all" || (activeLeague === MAIN ? isMain(p) : p.match.league === activeLeague));
     if (order === "time") return [...list].sort((a, b) => Date.parse(a.match.kickoff) - Date.parse(b.match.kickoff));
+    if (order === "price") return [...list].sort((a, b) => priceEdge(b.bet) - priceEdge(a.bet) || b.bet.probability - a.bet.probability);
     if (order === "chance") return [...list].sort((a, b) => b.bet.probability - a.bet.probability);
     return list;
   };
   const results = useMemo(() => mergePicks(shared?.escolhas ?? [], saved).filter((p) => Date.parse(p.kickoff) > Date.now() - 30 * 86_400_000), [shared, saved]);
+  const watched = useMemo(() => tiersUnderWatch(shared?.escolhas ?? []), [shared]);
   const any = TIERS.some(({ id }) => picks[id].length > 0);
 
   if (loading && !matches.length) {
-    return <div className="skeleton-grid" aria-label="A carregar prognósticos">{[0, 1, 2].map((i) => <div className="skeleton-card" key={i}><div className="skeleton-line w-40" /><div className="skeleton-line w-85" /></div>)}</div>;
+    return <div className="skeleton-grid" aria-label="A carregar prognósticos"><SlowNotice />{[0, 1, 2].map((i) => <div className="skeleton-card" key={i}><div className="skeleton-line w-40" /><div className="skeleton-line w-85" /></div>)}</div>;
   }
 
   return (
     <div className="day-picks">
-      {!any ? (
+      {shared?.pausa && <p className="notice-box" role="status">As recomendações estão em pausa. Os resultados anteriores continuam à vista.</p>}
+      {watched.length > 0 && !shared?.pausa && <p className="notice-box" role="status">Em observação: {TIERS.filter(({ id }) => watched.includes(id)).map(({ name }) => name).join(" e ")}. Temos acertado menos do que o previsto; leva estas percentagens com cautela.</p>}
+      {shared?.pausa ? null : !any ? (
         <div className="empty-box">
           <div className="stack-sm">
             <span>{upcoming.length ? "Os jogos que faltam neste dia ainda não têm dados suficientes para um prognóstico." : matches.length ? "Já não há jogos por começar neste dia." : "Não há jogos neste dia nas competições seguidas."}</span>
@@ -197,13 +212,15 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
               {leagues.length > 1 && (
                 <select value={activeLeague} onChange={(e) => setLeague(e.target.value)} aria-label="Liga">
                   <option value="all">Todas as ligas</option>
+                  {hasMain && <option value={MAIN}>Ligas principais</option>}
                   {leagues.map((name) => <option key={name} value={name}>{name}</option>)}
                 </select>
               )}
-              <select value={order} onChange={(e) => setOrder(e.target.value as typeof order)} aria-label="Ordem">
+              <select value={order} onChange={(e) => setOrder(e.target.value as PickOrder)} aria-label="Ordem">
                 <option value="best">Melhores</option>
                 <option value="chance">Mais prováveis</option>
                 <option value="time">Mais cedo</option>
+                <option value="price">Melhor preço da casa</option>
               </select>
             </div>
           </div>
@@ -230,7 +247,7 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
                     <p>{range[0].toUpperCase() + range.slice(1)}. {HINT[id]}</p>
                     <p className="day-tier-hits">Nos testes com jogos passados, acertaram <b>{MEASURED_HITS[id]} em cada 100</b>.</p>
                   </header>
-                  {list.length === 0 && <p className="muted-inline">Sem apostas desta categoria {activeLeague === "all" ? "neste dia" : "nesta liga"}.</p>}
+                  {list.length === 0 && <p className="muted-inline">Sem apostas desta categoria {activeLeague === "all" ? "neste dia" : activeLeague === MAIN ? "nas ligas principais" : "nesta liga"}.</p>}
                   <ul>{shown.map((pick) => <PickCard key={`${pick.match.id}:${pick.bet.id}`} pick={pick} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />)}</ul>
                   {list.length > PICKS_SHOWN && (
                     <button type="button" className="secondary-btn" onClick={() => setOpen((v) => ({ ...v, [id]: !v[id] }))}>{open[id] ? "Mostrar menos" : `Mostrar mais ${list.length - PICKS_SHOWN}`}</button>
@@ -249,7 +266,12 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
           >
             <ImageDown size={18} /> <span aria-live="polite">{{ "a preparar": "A preparar…", partilhada: "Imagem partilhada", guardada: "Imagem guardada", falhou: "Não consegui criar a imagem" }[sharing] ?? "Partilhar como imagem"}</span>
           </button>
-          <p className="fine-print">“Odd justa” é a mínima para compensar, pelas nossas contas. Se a tua casa pagar menos do que isso, não apostes.</p>
+          <details className="pick-help">
+            <summary>O que querem dizer estes números?</summary>
+            <p><b>72% (±8):</b> a nossa estimativa é 72%, e o valor verdadeiro deve andar entre 64% e 80%. A margem é maior quando conhecemos poucos jogos das equipas.</p>
+            <p><b>Odd justa:</b> a mínima para compensar, pelas nossas contas. Se a tua casa pagar menos do que isso, não apostes.</p>
+            <p><b>Menos de cinco escolhas:</b> não havia mais jogos com dados suficientes. Preferimos mostrar menos.</p>
+          </details>
         </section>
       )}
       <Results picks={results} day={day} shared={shared !== null} />

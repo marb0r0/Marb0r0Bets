@@ -364,3 +364,12 @@ button.date-display:hover, button.date-display[aria-expanded="true"] { border-co
 .duel-bar .is-away { background: var(--gold); color: var(--surface); }
 .duel-names { display: flex; justify-content: space-between; gap: 12px; margin: 6px 0 10px; }
 .share-image { margin: 14px 0 4px; display: inline-flex; align-items: center; gap: 8px; }
+
+.day-pick-chance small { color: var(--text-muted); font-weight: 400; }
+.day-pick .coupon-why summary span { color: var(--text-muted); font-weight: 400; }
+.pick-help { margin-top: 10px; font-size: 14px; }
+.pick-help summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+.pick-help p { margin: 0 0 8px; max-width: 65ch; }
+.quality-alerts { margin: 8px 0; padding-left: 20px; color: var(--danger); }
+.slow-notice { grid-column: 1 / -1; margin: 0; }
+.slow-notice:empty { display: none; }

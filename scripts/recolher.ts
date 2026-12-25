@@ -23,13 +23,14 @@ import { buildClubElo, setClubElo } from "../src/lib/club-elo.ts";
 import { RACE_VERSION, raceDates, SEASON_LEAGUES, simulateSeason, titleRace, type RacePoint, type RaceStore, type SeasonFile } from "../src/lib/epoca.ts";
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
-import { buildSnapshot, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
-import { buildDayPicks, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks } from "../src/lib/day-picks.ts";
+import { buildSnapshot, fairFromOdds, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
+import { buildDayPicks, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
 import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds, type MatchView } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
 import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
 import type { OpenFile } from "../src/lib/open-leagues.ts";
 import { learn } from "../src/lib/learning.ts";
+import { closingChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
@@ -177,7 +178,9 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const leagueHistory = (league: string) => history.filter((row) => row.leagueId === league);
   const recordedIds = new Set<string>();
   // As mesmas escolhas que a página Prognósticos mostra, gravadas antes dos jogos para serem iguais para todos.
-  const openGames = read<OpenFile | null>("abertos/jogos.json", null)?.jogos ?? [];
+  const openFile = read<OpenFile | null>("abertos/jogos.json", null);
+  // Dados parados há dias não servem para escolher; os resultados continuam a fechar o que já estava gravado.
+  const openGames = openFile?.jogos ?? [], openFresh = nowMs - Date.parse(openFile?.em ?? "") < 4 * DAY;
   const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [];
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
@@ -200,7 +203,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
       }, target.agentes);
       if (recordForecast(target, match.id, { liga: match.leagueId, casa: match.home, fora: match.away, inicio: match.kickoff }, snapshot)) recordedIds.add(match.id);
     }
-    const open = addOpenGames({ ...board, feedStatus: "available" }, openGames, footballDateKey(offset)).matches;
+    const open = addOpenGames({ ...board, feedStatus: "available" }, openFresh ? openGames : [], footballDateKey(offset)).matches;
     const day = buildDayPicks({ matches: open, reports });
     shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)));
     pickMatches.push(...open.filter((m) => m.phase === "pre"));
@@ -221,7 +224,6 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   ].map((g) => ({ ...g, phase: "post", detail: "FT" }) as MatchView);
   const before = read<PublicPicks | null>("escolhas.json", null);
   const escolhas = updateSavedPicks(before?.escolhas ?? [], shownPicks, [...pickMatches, ...ended], nowMs, PUBLIC_DAYS);
-  if (escolhas.length) write("escolhas.json", { em: nowIso, desde: before?.desde ?? nowIso, escolhas } satisfies PublicPicks);
   let settled = 0;
   for (const book of evidence.values()) {
     for (const [id, game] of Object.entries(book.jogos)) {
@@ -240,6 +242,13 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   }
   for (const [month, book] of evidence) if (Object.keys(book.jogos).length) write(`previsoes/${month}.json`, book);
   log(`jogos fechados: ${settled}`);
+  const closing = new Map([...evidence.values()].flatMap((book) => Object.entries(book.jogos).map(([id, game]) => [id, fairFromOdds(game.resultado?.fecho)] as const)));
+  const signed = escolhas.map((p): SavedPick => {
+    if (p.won === undefined) return Date.parse(p.kickoff) > nowMs ? { ...p, v: options.version ?? "local" } : p;
+    const fechoP = p.fechoP ?? closingChance(p.market, closing.get(p.matchId) ?? null);
+    return fechoP === null ? p : { ...p, fechoP: Number(fechoP.toFixed(4)) };
+  });
+  if (signed.length) write("escolhas.json", { em: nowIso, desde: before?.desde ?? nowIso, escolhas: signed } satisfies PublicPicks);
 
   // 4. Pressão, onzes e perfis
   const sheets = new Map([0, 1, 2].map((n) => [monthBack(n), read<SheetFile>(`fichas/${monthBack(n)}.json`, {})]));

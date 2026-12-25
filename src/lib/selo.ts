@@ -41,7 +41,7 @@ function currentItems(hash: Hash, { livros, escolhas }: SealData): Item[] {
     const start = Date.parse(record.inicio), result = resultCode(hash, record);
     return { key: `p|${month}|${id}`, start, value: `${forecastCode(hash, record)}@${start}`, end: result ? { key: `r|${month}|${id}`, value: result } : null };
   }));
-  return [...games, ...escolhas.map(({ won, score, ...pick }): Item => {
+  return [...games, ...escolhas.map(({ won, score, fechoP: _close, ...pick }): Item => {
     const start = Date.parse(pick.kickoff), id = `${pick.tier}|${pick.matchId}`;
     return { key: `e|${id}`, start, value: `${code(hash, pick)}@${start}`, end: won === undefined ? null : { key: `f|${id}`, value: code(hash, { won, score }) } };
   })];
