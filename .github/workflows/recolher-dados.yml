@@ -18,7 +18,6 @@ on:
       - "scripts/recolher-abertos.ts"
       - "scripts/mercado.ts"
       - "scripts/finais.ts"
-      - "server/ao-vivo.ts"
 
 permissions:
   contents: write

@@ -130,7 +130,11 @@ test("o detalhe traz golos, cartões, substituições e remates em português", 
 test("a recolha guarda o resultado final, menos nas taças, e o resultado oficial tem prioridade", async () => {
   const files: Record<string, unknown> = {}, now = new Date("2026-12-25T18:00:00Z");
   const list = [game({ inicio: "2026-12-25T15:00:00Z" }), game({ id: "taca", liga: "sui.cup", casa: "Basel", fora: "Sion", inicio: "2026-12-25T15:00:00Z" }), game({ id: "feito", resultado: [0, 0] })];
-  const fetcher = serve({ "status=finished": [row("KACM Marrakech", "FUS Rabat", { status: "finished", home_score: "2" }), row("Basel", "Sion", { status: "finished", home_score: "4", country_slug: "switzerland" })] });
+  const done = (golos: [number, number], extra = {}) => ({ fonte: "vjxm8gheyjx9r6o", fase: "post", detalhe: "FT", golos, inicio: "2026-12-25T15:00:00Z", ...extra });
+  const fetcher = (async (input: RequestInfo | URL) => {
+    assert.match(String(input), /^https:\/\/marb0r0-bets\.vercel\.app\/api\/ao-vivo\?dia=\d{8}$/);
+    return Response.json({ jogos: { "ab-1": done([2, 0]), taca: done([4, 0]), espera: done([0, 0], { golos: null, detalhe: WAITING }) }, ligas: { "mar.1": "the-botola-pro" } });
+  }) as typeof fetch;
   const options = { read: <T,>(name: string, fallback: T) => (files[name] as T) ?? fallback, write: (name: string, value: unknown) => { files[name] = value; }, games: list, log: () => undefined, fetcher };
   const out = await collectFinals({ ...options, now });
   assert.deepEqual(out.map((g) => g.resultado), [[2, 0], undefined, [0, 0]]);
