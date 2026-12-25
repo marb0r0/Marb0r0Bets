@@ -4,6 +4,7 @@ import { BETCLIC_CHANGED_EVENT, loadBetclicOdds } from "../lib/betclic-odds";
 import { buildBetTiers, TIERS } from "../lib/bet-tiers";
 import type { LiveForecast, MatchView } from "../lib/football";
 import type { SlipPick } from "../types";
+import Anel from "./Anel";
 
 /** As apostas do jogo em três níveis de risco: cautelosas, normais e arriscadas. */
 export default function BetTiersPanel({
@@ -43,12 +44,12 @@ export default function BetTiersPanel({
                 const odds = bet.bookOdds ?? bet.fairOdds;
                 return (
                   <li key={bet.id}>
+                    <Anel value={bet.probability} />
                     <span className="bet-tier-text">
                       <strong>{bet.title}</strong>
                       <small>
-                        {Math.round(bet.probability * 100)}%
-                        {bet.bookOdds !== null && `, odd mínima ${bet.fairOdds.toFixed(2)}`}
-                        {/devolve/.test(bet.title) && ". Não conta os casos em que devolvem"}
+                        {bet.bookOdds !== null && `odd mínima ${bet.fairOdds.toFixed(2)}`}
+                        {/devolve/.test(bet.title) && " Não conta os casos em que devolvem"}
                       </small>
                     </span>
                     <button

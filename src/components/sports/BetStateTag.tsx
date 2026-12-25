@@ -1,10 +1,15 @@
-import { Check, X } from "lucide-react";
 import type { BetState } from "../../lib/apostas-dia";
+import Anel from "../Anel";
 
-/** Certa, errada ou a percentagem de agora. */
+export const betStateText = (state: BetState | null, done: boolean): string =>
+  !state ? "À espera" : state.state === "aberta" ? "Agora" : state.state === "ganha" ? (done ? "Certa" : "Já ganha") : done ? "Errada" : "Perdida";
+
+/** Certa, errada ou a percentagem de agora, no anel da app. */
 export default function BetStateTag({ state, done }: { state: BetState | null; done: boolean }) {
-  if (!state) return <span className="bet-state">à espera</span>;
-  if (state.state === "aberta") return <span className="bet-state is-open"><b>{Math.round(state.probability * 100)}%</b> agora</span>;
-  const won = state.state === "ganha";
-  return <span className={`bet-state ${won ? "is-won" : "is-lost"}`}>{won ? <Check size={16} aria-hidden="true" /> : <X size={16} aria-hidden="true" />}{done ? (won ? "Certa" : "Errada") : won ? "Já ganha" : "Perdida"}</span>;
+  return (
+    <span className="bet-state">
+      <Anel value={state?.state === "aberta" ? state.probability : 0} tone={state?.state ?? "espera"} size={50} />
+      <small>{betStateText(state, done)}</small>
+    </span>
+  );
 }

@@ -10,6 +10,7 @@ import { expectedScore, leaderLines, liveSportTiers, SPORT_UNIT, sportForecast, 
 import { pt } from "../../pt/texto";
 import type { SlipPick } from "../../types";
 import AICopilotCard from "../AICopilotCard";
+import Anel from "../Anel";
 import SportFollow from "./SportFollow";
 import { LiveCredit } from "../LiveCredit";
 import { TeamCrest } from "../MatchInsights";
@@ -266,9 +267,10 @@ export default function SportCard({
                         const active = inSlip(bet), odds = bet.bookOdds ?? bet.fairOdds;
                         return (
                           <li key={bet.id}>
+                            <Anel value={bet.probability} />
                             <span className="bet-tier-text">
                               <strong>{bet.title}</strong>
-                              <small>{Math.round(bet.probability * 100)}%{bet.bookOdds !== null && `, odd mínima ${bet.fairOdds.toFixed(2)}`}</small>
+                              {bet.bookOdds !== null && <small>odd mínima {bet.fairOdds.toFixed(2)}</small>}
                             </span>
                             <button
                               type="button" className="secondary-btn" aria-pressed={active} disabled={!togglePick} onClick={() => togglePick?.(toPick(bet))}

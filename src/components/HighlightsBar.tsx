@@ -2,25 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Flame } from "lucide-react";
 import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
 import type { MatchView } from "../lib/football";
+import SportIcon from "./SportIcon";
 import { footballTicker, loadOtherSportsTicker, orderTicker, type TickerItem, type TickerSide, type TickerSport } from "../lib/ticker";
 
-const ICONS: Record<TickerSport, string[]> = {
-  football: ["M12 7.5l4.3 3.1-1.6 5h-5.4l-1.6-5z", "M12 7.5V3.2M16.3 10.6l4.2-1.3M14.7 15.6l2.6 3.6M9.3 15.6l-2.6 3.6M7.7 10.6L3.5 9.3"],
-  basketball: ["M3 12h18M12 3v18", "M5.6 5.6c3.6 3.6 3.6 9.2 0 12.8M18.4 5.6c-3.6 3.6-3.6 9.2 0 12.8"],
-  hockey: ["M6 9.5c0 3 12 3 12 0M6 9.5v5c0 3 12 3 12 0v-5c0-3-12-3-12 0z"],
-  "american-football": ["M4.5 19.5c-2-7 5-16 15-15 1 10-8 17-15 15z", "M9 15l6-6M10.5 11.5l2 2M12.5 9.5l2 2"],
-};
 const SPORT_NAMES: Record<TickerSport, string> = { football: "Futebol", basketball: "Basquetebol", hockey: "Hóquei no gelo", "american-football": "Futebol americano" };
-
-function SportIcon({ sport }: { sport: TickerSport }) {
-  const round = sport === "football" || sport === "basketball";
-  return (
-    <svg className="ticker-sport" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {round && <circle cx="12" cy="12" r="9" />}
-      {ICONS[sport].map((d) => <path key={d} d={d} />)}
-    </svg>
-  );
-}
 
 function Crest({ side }: { side: TickerSide }) {
   const [failed, setFailed] = useState(false);
@@ -95,7 +80,7 @@ export function HighlightsBar({ matches, onOpen }: { matches: MatchView[]; onOpe
               title={`${item.home.name} – ${item.away.name}, ${item.league}`}
               aria-label={`${SPORT_NAMES[item.sport]}, ${item.league}: ${item.home.name} ${item.home.score ?? ""} – ${item.away.score ?? ""} ${item.away.name}. ${item.phase === "in" ? "Em direto, " : ""}${item.label}`}
             >
-              <SportIcon sport={item.sport} />
+              <SportIcon className="ticker-sport" sport={item.sport} />
               <span className="ticker-label">{item.label}</span>
               <Crest side={item.home} />
               <b>{item.home.score !== null && item.away.score !== null ? `${item.home.score} - ${item.away.score}` : "-"}</b>
