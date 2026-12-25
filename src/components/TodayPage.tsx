@@ -5,12 +5,14 @@ import type { MatchAgentContext } from "../lib/agent-engine";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { TIERS } from "../lib/bet-tiers";
 import { fetchPublicPicks } from "../lib/dados-client";
+import type { DayBet } from "../lib/aposta-dia";
 import type { SavedPick } from "../lib/day-picks";
 import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
 import { loadPrefs, savePrefs } from "../lib/preferencias";
 import { isAdmin } from "../lib/role";
 import { safestLine } from "../lib/safest-line";
 import type { SlipPick } from "../types";
+import { ApostaDoDia } from "./ApostaDoDia";
 import { SlowNotice } from "./SlowNotice";
 import { MatchCard } from "./MatchCenter";
 
@@ -72,10 +74,11 @@ export default function TodayPage({
   );
 
   const [paused, setPaused] = useState(false);
+  const [dayBets, setDayBets] = useState<DayBet[] | null>(null);
   const [chosen, setChosen] = useState<SavedPick[]>([]);
   useEffect(() => {
     let active = true;
-    void fetchPublicPicks().then((file) => { if (active) { setChosen(file?.escolhas ?? []); setPaused(file?.pausa === true); } });
+    void fetchPublicPicks().then((file) => { if (active) { setChosen(file?.escolhas ?? []); setPaused(file?.pausa === true); setDayBets(file?.destaques ?? null); } });
     return () => { active = false; };
   }, []);
   // Uma de cada categoria, das que o registo público guarda para este dia.
@@ -127,6 +130,8 @@ export default function TodayPage({
           <button type="button" className="primary-btn" onClick={() => { savePrefs({ guideSeen: true }); setGuide(false); }}>Percebi</button>
         </section>
       )}
+
+      {dayBets && !paused && <ApostaDoDia list={dayBets} matches={matches} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />}
 
       {mine.length > 0 && (
         <section aria-labelledby="today-mine">

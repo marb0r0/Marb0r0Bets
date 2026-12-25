@@ -30,6 +30,7 @@ import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts
 import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
 import { setCouncil, type CouncilFile } from "../src/lib/conselho.ts";
 import { OPEN_LEAGUE_IDS, type OpenFile } from "../src/lib/open-leagues.ts";
+import { updateDayBets } from "../src/lib/aposta-dia.ts";
 import { learn } from "../src/lib/learning.ts";
 import { closingChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
@@ -275,7 +276,10 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     const fechoP = p.fechoP ?? closingChance(p.market, closing.get(p.matchId) ?? null);
     return fechoP === null ? p : { ...p, fechoP: Number(fechoP.toFixed(4)) };
   });
-  if (signed.length) write("escolhas.json", { em: nowIso, desde: before?.desde ?? nowIso, escolhas: signed } satisfies PublicPicks);
+  const destaques = updateDayBets(before?.destaques ?? [], [...pickMatches, ...ended], voided, nowMs, PUBLIC_DAYS);
+  const latest = destaques[destaques.length - 1];
+  log(`aposta do dia: ${latest ? `${latest.day} ${latest.title} (${latest.odds})` : "nenhuma"}`);
+  if (signed.length || destaques.length) write("escolhas.json", { em: nowIso, desde: before?.desde ?? nowIso, escolhas: signed, destaques } satisfies PublicPicks);
 
   // 4. Pressão, onzes e perfis
   const sheets = new Map([0, 1, 2].map((n) => [monthBack(n), read<SheetFile>(`fichas/${monthBack(n)}.json`, {})]));

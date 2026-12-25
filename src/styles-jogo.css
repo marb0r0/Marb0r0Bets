@@ -386,3 +386,19 @@ button.date-display:hover, button.date-display[aria-expanded="true"] { border-co
 .council-bar .is-home { right: 50%; margin-right: 1px; background: var(--accent); border-radius: 4px 0 0 4px; }
 .council-bar .is-away { left: 50%; margin-left: 1px; background: var(--gold); border-radius: 0 4px 4px 0; }
 .council-value { text-align: right; }
+
+/* Aposta do dia */
+.day-bet-card { margin-top: 12px; padding: 18px 20px; background: var(--surface); border-radius: var(--radius-lg); border-left: 4px solid var(--accent); display: grid; gap: 12px; }
+.day-bet-card p { margin: 0; }
+.day-bet-main { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.day-bet-main > strong { font-family: var(--font-display); font-size: 26px; line-height: 1.15; letter-spacing: -0.02em; min-width: 0; overflow-wrap: anywhere; }
+.day-bet-odd { display: grid; justify-items: end; flex: none; }
+.day-bet-odd b { font-size: 26px; line-height: 1.1; color: var(--gold); }
+.day-bet-odd small { color: var(--text-muted); font-size: 13px; }
+.day-bet-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.day-bet-card .coupon-why { padding: 0; }
+.day-bet-state, .day-bet-last { display: flex; align-items: center; gap: 8px; }
+.day-bet-last { margin: 12px 0 0; }
+.day-bet .is-won { color: var(--accent); display: inline-flex; }
+.day-bet .is-lost { color: var(--danger); display: inline-flex; }
+@media (max-width: 600px) { .day-bet-card { padding: 16px; } .day-bet-main > strong, .day-bet-odd b { font-size: 22px; } }

@@ -68,7 +68,7 @@ export async function loadPublicPicks(fetcher?: typeof fetch): Promise<PublicPic
   const file = await readData<PublicPicks>("escolhas.json", fetcher);
   if (!Array.isArray(file?.escolhas)) return null;
   // Travão do administrador: esconde o que está por jogar e mantém os resultados à vista.
-  return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, pausa: true, escolhas: file.escolhas.filter((p) => p.won !== undefined) } : file;
+  return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, pausa: true, escolhas: file.escolhas.filter((p) => p.won !== undefined), ...(file.destaques ? { destaques: file.destaques.filter((p) => p.won !== undefined) } : {}) } : file;
 }
 /** Os registos são conferidos em cada recolha; aqui volta a conferir-se a corrente dos últimos meses. */
 const SEAL_MONTHS = 3;
