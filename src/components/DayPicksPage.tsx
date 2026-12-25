@@ -15,6 +15,7 @@ import { PRIORITY_LEAGUE_IDS } from "../lib/priority-leagues";
 import { tiersUnderWatch } from "../lib/qualidade";
 import { swipeStep } from "../lib/touch-gestures";
 import type { SlipPick } from "../types";
+import Anel from "./Anel";
 import { ShareButton } from "./MatchActions";
 import { SlowNotice } from "./SlowNotice";
 import { TeamCrest } from "./MatchInsights";
@@ -40,9 +41,10 @@ function PickCard({ pick, slip, togglePick, onInspectMatch }: { pick: DayPick; s
         <time dateTime={match.kickoff}>{timeOf(match.kickoff)}</time>
       </p>
       <div className="day-pick-bet">
+        <Anel value={bet.probability} size={50} />
         <div>
           <strong>{bet.title}</strong>
-          <span className="day-pick-chance"><b>{Math.round(bet.probability * 100)}%</b>{bet.bookOdds !== null && ` odd mínima ${two(bet.fairOdds)}`}</span>
+          {bet.bookOdds !== null && <span className="day-pick-chance">odd mínima {two(bet.fairOdds)}</span>}
         </div>
         <button
           type="button" className="secondary-btn" aria-pressed={active}

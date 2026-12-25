@@ -4,7 +4,8 @@ import { TIERS } from "../../lib/bet-tiers";
 import { fetchDayBets } from "../../lib/dados-client";
 import type { MultiSportEvent } from "../../lib/multi-sport";
 import { liveCells } from "../../lib/sport-card";
-import BetStateTag from "./BetStateTag";
+import Anel from "../Anel";
+import { betStateText } from "./BetStateTag";
 
 /** As apostas gravadas antes do jogo e como vão, ou como acabaram. */
 export default function SportFollow({ event }: { event: MultiSportEvent }) {
@@ -28,8 +29,8 @@ export default function SportFollow({ event }: { event: MultiSportEvent }) {
             <ul>
               {states.filter((s) => s.bet.tier === id).map(({ bet, state }) => (
                 <li key={`${bet.market}|${bet.title}`}>
-                  <span><strong>{bet.title}</strong><small>{Math.round(bet.probability * 100)}% antes do jogo</small></span>
-                  <BetStateTag state={state} done={done} />
+                  <Anel value={state?.state === "aberta" ? state.probability : 0} tone={state?.state ?? "espera"} />
+                  <span className="bet-tier-text"><strong>{bet.title}</strong><small>{betStateText(state, done)}{!done && state?.state !== "ganha" && state?.state !== "perdida" && `, ${Math.round(bet.probability * 100)}% antes do jogo`}</small></span>
                 </li>
               ))}
             </ul>

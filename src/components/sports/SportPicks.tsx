@@ -8,6 +8,8 @@ import { loadPrefs, savePrefs } from "../../lib/preferencias";
 import { followBet, type BetState } from "../../lib/apostas-dia";
 import { liveCells, startLabel } from "../../lib/sport-card";
 import { pt } from "../../pt/texto";
+import Anel from "../Anel";
+import SportIcon from "../SportIcon";
 import BetStateTag from "./BetStateTag";
 import type { SlipPick } from "../../types";
 
@@ -53,11 +55,13 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
         const state: BetState | null = p.won !== undefined ? { state: p.won ? "ganha" : "perdida" } : event && cells ? followBet(p, event, cells) : null;
         return (
           <li key={p.matchId}>
+            <span className="sport-pick-icon"><SportIcon sport={p.sport} size={22} /></span>
             <button type="button" className="sport-pick-main" onClick={() => onOpen(p.matchId)} disabled={!event}>
               <strong>{p.title}</strong>
               <span>{p.match}</span>
               <span>{p.liga}, {event?.phase === "in" ? <b className="coupon-live">{event.homeScore ?? 0}–{event.awayScore ?? 0}, {pt(event.detail) || "em direto"}</b> : p.score ?? startLabel(p.kickoff, day)}</span>
             </button>
+            {p.won === undefined && event?.phase !== "in" && event?.phase !== "post" && <Anel value={p.probability} />}
             {p.won !== undefined || event?.phase === "in" || event?.phase === "post"
               ? <BetStateTag state={state} done={p.won !== undefined} />
               : (
@@ -67,7 +71,7 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
                   onClick={() => togglePick?.({ id: key, matchId: p.matchId, match: p.match.replace(" – ", " vs "), league: p.liga, market: p.market, selection: p.selection, odds: p.odds, oddsSource: p.casa ? "book" : "fair", probability: p.probability, sport: p.sport, kickoff: p.kickoff })}
                 >
                   <b>{two(p.odds)}</b>
-                  <small>{active ? "no boletim" : `${Math.round(p.probability * 100)}%`}</small>
+                  <small>{active ? "no boletim" : p.casa ? "na casa" : "mínima"}</small>
                 </button>
               )}
           </li>

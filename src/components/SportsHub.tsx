@@ -28,6 +28,7 @@ import { isAdmin } from "../lib/role";
 import SportAccuracy from "./sports/SportAccuracy";
 import SportPicks from "./sports/SportPicks";
 import SportCard from "./sports/SportCard";
+import SportIcon from "./SportIcon";
 import SportStandings from "./sports/SportStandings";
 import {
   appendMultiSportForecast,
@@ -496,10 +497,10 @@ export default function SportsHub({
 
   return (
     <div className="games today sports">
-      <div className="sport-chips" role="tablist" aria-label="Desporto" ref={tabsRef}>
+      <div className="sport-tabs" role="tablist" aria-label="Desporto" ref={tabsRef}>
           {([["all", enrichedEvents.length], ...sports] as Array<["all" | OtherSport, number]>).map(([id, count]) => (
             <button key={id} type="button" role="tab" aria-selected={activeSport === id} className={count ? undefined : "is-empty"} onClick={() => { onSport(id); setLeague("all"); }}>
-              {id === "all" ? "Todas" : SPORT_NAME[id]}{count > 0 && <span> {count}</span>}
+              <span className="sport-tab-icon">{id === "all" ? <span className="sport-tab-zero" /> : <SportIcon sport={id} size={24} />}{count > 0 && <b>{count}</b>}</span>{id === "all" ? "Todas" : SPORT_NAME[id]}
             </button>
           ))}
         </div>
