@@ -166,7 +166,10 @@ const MAX_GAP = 0.04, MIN_CASES = 200;
 export function trusted(league: string, bet: Pick<SportTierBet, "kind">, tier: TierId): boolean {
   const all = measuredTiers(league), seen = all?.[`${bet.kind} ${tier}`];
   if (bet.kind === "sets") return Boolean(seen && seen.n >= MIN_CASES && seen.previsto - seen.certo <= MAX_GAP);
-  return !seen || seen.n < MIN_CASES || seen.previsto - seen.certo <= MAX_GAP;
+  if (!seen) return true;
+  // Com poucos casos o acaso pesa mais: só se esconde o que falha para lá dele.
+  const slack = seen.n < MIN_CASES ? Math.max(MAX_GAP, 1.6 * Math.sqrt((seen.previsto * (1 - seen.previsto)) / Math.max(1, seen.n))) : MAX_GAP;
+  return seen.previsto - seen.certo <= slack;
 }
 
 /** As apostas de um jogo por disputar, em três níveis de risco. */

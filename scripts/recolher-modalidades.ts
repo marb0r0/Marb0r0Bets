@@ -56,17 +56,18 @@ export async function collectSports({ read, write, now, wait, log }: Tools): Pro
   const nowMs = now.getTime(), since = (months: number) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - months, 1);
   const progress = read<Progress>("modalidades/estado.json", {});
   // A versão 3 junta os sets do ténis: lê esses meses de novo, sem deitar fora o que já havia.
-  const fresh = progress.versao !== "3";
+  const fresh = !["3", "4"].includes(progress.versao);
   if (fresh) for (const key of Object.keys(progress)) if (/^(atp|wta):/.test(key)) delete progress[key];
-  progress.versao = "3";
+  if (progress.versao !== "4") for (const key of Object.keys(progress)) if (key.startsWith("college-football:")) delete progress[key];
+  progress.versao = "4";
   const elo = read<EloFile>("elo.json", { em: "", ligas: {} });
   const rows = new Map(HISTORY_LEAGUES.map(({ slug: l }) => [l, new Map(read<SportRow[]>(`modalidades/${l}.json`, []).map((r) => [r[0], r]))]));
   const changed = new Set<string>();
   let requests = 0, failures = 0;
   // Mês a mês, do mais recente para o mais antigo: a ESPN recusa intervalos de datas, mas aceita um mês inteiro.
   const monthStart = (back: number) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1);
-  const load = async ({ espnSport, slug, extra }: SportLeague, month: string): Promise<unknown> => {
-    for (const limit of [1000, 400]) {
+  const load = async ({ espnSport, slug, extra, limite }: SportLeague, month: string): Promise<unknown> => {
+    for (const limit of limite ? [limite, 400] : [1000, 400]) {
       requests += 1;
       const response = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${espnSport}/${slug}/scoreboard?dates=${month}&limit=${limit}${extra ? `&${extra}` : ""}`, {
         headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000),
