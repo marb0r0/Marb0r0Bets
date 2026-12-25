@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { currentSeason, SEASON_LEAGUES, simulateSeason } from "./epoca.ts";
+import { currentSeason, raceDates, SEASON_LEAGUES, simulateSeason, titleRace } from "./epoca.ts";
 import { stretchTotal } from "./shot-strength.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 
@@ -35,4 +35,15 @@ test("golos: um jogo desequilibrado sobe o total e a diferença não muda", () =
   const [h, a] = stretchTotal(2.4, 0.6), [x, y] = stretchTotal(1.3, 1.3);
   assert.ok(Math.abs(h - a - 1.8) < 1e-9 && h + a > 3 && x + y < 2.6);
   assert.ok(stretchTotal(5, 0.15).every((v) => v > 0));
+});
+
+test("corrida ao título: cada ponto só conhece o passado e só aparecem as equipas que lutam por ele", () => {
+  const now = START + 20 * 7 * DAY, dates = raceDates(all, "por.1", now);
+  assert.ok(dates.length >= 18 && dates.every((d) => new Date(d).getUTCDay() === 1 && d < now));
+  const points = Object.fromEntries(dates.slice(-3).map((d, i) => [new Date(d).toISOString().slice(0, 10), { [name(0)]: 0.5 + i / 10, [name(1)]: 0.3, [name(9)]: 0.01 }]));
+  const today = simulateSeason(all, "por.1", now, { runs: 200, elo: () => null })!, race = titleRace(points, dates, today, now)!;
+  assert.equal(race.datas.length, 4);
+  assert.ok(race.equipas.length <= 4 && race.equipas[0].nome === name(0) && !race.equipas.some((t) => t.nome === name(9)));
+  assert.ok(race.equipas.every((t) => t.valores.length === 4));
+  assert.equal(titleRace({}, dates, today, now), null);
 });

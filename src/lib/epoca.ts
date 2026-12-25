@@ -28,7 +28,12 @@ export const SEASON_LEAGUES: Record<string, { equipas: number; zonas: Zone[] }> 
 };
 
 export type SeasonRow = { equipa: string; jogos: number; pontos: number; golos: number; /** Média de pontos no fim. */ fim: number; zonas: Record<string, number> };
-export type SeasonFile = { em: string; ligas: Record<string, SeasonRow[]> };
+/** Hipóteses de título, segunda a segunda, das equipas que lutaram por ele. */
+export type TitleRace = { datas: string[]; equipas: Array<{ nome: string; valores: number[] }> };
+export type SeasonFile = { em: string; ligas: Record<string, SeasonRow[]>; corrida?: Record<string, TitleRace> };
+/** Subir quando o modelo mudar: as semanas passadas voltam a ser contadas com as contas novas. */
+export const RACE_VERSION = 1;
+const RACE_TEAMS = 4, WEEK = 7 * 86_400_000;
 
 const SEASON_BREAK_MS = 40 * 86_400_000;
 const MIN_PLAYED = 6;
@@ -95,4 +100,28 @@ export function simulateSeason(history: HistoricalMatchResult[], leagueId: strin
     equipa, jogos: games[i], pontos: points[i], golos: diff[i], fim: Number((total[i] / runs).toFixed(1)),
     zonas: Object.fromEntries(league.zonas.map((z, k) => [z.id, Number((counts[k][i] / runs).toFixed(3))])),
   })).sort((x, y) => y.pontos - x.pontos || y.golos - x.golos);
+}
+
+/** Todas as equipas de uma semana, para se poder escolher depois quem aparece. */
+export type RacePoint = Record<string, number>;
+export type RaceStore = { v: number; ligas: Record<string, Record<string, RacePoint>> };
+
+/** Segundas-feiras da época em curso, até agora. */
+export function raceDates(history: HistoricalMatchResult[], leagueId: string, now: number): number[] {
+  const season = currentSeason(history, leagueId, now);
+  if (!season.length) return [];
+  const first = Date.parse(season[0].kickoff), monday = Math.ceil((first - 4 * 86_400_000) / WEEK) * WEEK + 4 * 86_400_000;
+  const dates: number[] = [];
+  for (let at = monday; at < now; at += WEEK) dates.push(at);
+  return dates;
+}
+
+/** Junta as semanas guardadas à previsão de hoje. Cada semana foi calculada só com os jogos até essa data. */
+export function titleRace(points: Record<string, RacePoint>, dates: number[], today: SeasonRow[], now: number): TitleRace | null {
+  const weeks = dates.map((at) => new Date(at).toISOString().slice(0, 10)).filter((d) => points[d]);
+  if (weeks.length < 2) return null;
+  const last = Object.fromEntries(today.map((r) => [r.equipa, r.zonas.titulo ?? 0]));
+  const all = [...weeks.map((d) => points[d]), last], best = (name: string) => Math.max(...all.map((p) => p[name] ?? 0));
+  const names = Object.keys(last).filter((name) => best(name) >= 0.05).sort((a, b) => last[b] - last[a] || best(b) - best(a)).slice(0, RACE_TEAMS);
+  return names.length ? { datas: [...weeks, new Date(now).toISOString().slice(0, 10)], equipas: names.map((nome) => ({ nome, valores: all.map((p) => p[nome] ?? 0) })) } : null;
 }

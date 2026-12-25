@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronRight, X } from "lucide-react";
+import { Check, ChevronRight, ImageDown, X } from "lucide-react";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { buildBetTiers, TIERS, type TierId } from "../lib/bet-tiers";
 import { BETCLIC_CHANGED_EVENT, loadBetclicOdds } from "../lib/betclic-odds";
 import {
-  buildDayPicks, DAY_PICKS_KEY, hitRange, loadSavedPicks, MEASURED_HITS, mergePicks, PICKS_SHOWN, pinPublicPicks, pickReasons, tally, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
+  buildDayPicks, DAY_PICKS_KEY, hitRange, loadSavedPicks, MEASURED_HITS, mergePicks, PICKS_SHOWN, pinPublicPicks, pickReasons, tally, toSavedPick, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
 } from "../lib/day-picks";
 import { fetchPublicPicks } from "../lib/dados-client";
+import { sharePicks } from "../lib/imagem-escolhas";
 import type { MatchView } from "../lib/football";
 import { loadPrefs } from "../lib/preferencias";
 import { swipeStep } from "../lib/touch-gestures";
@@ -125,6 +126,7 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
   onNextDay?: () => void;
 }) {
   const [tier, setTier] = useState<TierId>(() => loadPrefs().tier);
+  const [sharing, setSharing] = useState("");
   const touch = useRef<{ x: number; y: number; at: number } | null>(null);
   const [league, setLeague] = useState("all");
   const [order, setOrder] = useState<"best" | "time" | "chance">("best");
@@ -237,6 +239,16 @@ export default function DayPicksPage({ matches, day, loading, agentContexts, age
               );
             })}
           </div>
+          <button
+            type="button" className="secondary-btn share-image" disabled={sharing === "a preparar"}
+            onClick={() => {
+              setSharing("a preparar");
+              const shown = TIERS.flatMap(({ id }) => picks[id].slice(0, PICKS_SHOWN)).map(({ match, bet, tier: kind }) => toSavedPick(match, bet, kind));
+              void sharePicks(shown, day).then((done) => setSharing(done ?? "")).catch(() => setSharing("falhou"));
+            }}
+          >
+            <ImageDown size={18} /> <span aria-live="polite">{{ "a preparar": "A preparar…", partilhada: "Imagem partilhada", guardada: "Imagem guardada", falhou: "Não consegui criar a imagem" }[sharing] ?? "Partilhar como imagem"}</span>
+          </button>
           <p className="fine-print">“Odd justa” é a mínima para compensar, pelas nossas contas. Se a tua casa pagar menos do que isso, não apostes.</p>
         </section>
       )}

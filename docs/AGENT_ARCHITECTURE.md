@@ -76,6 +76,15 @@ Medidos os votos em 23 270 jogos: três agentes de cantos acertavam 5 a 6 em cad
 
 Os parâmetros dos golos foram escolhidos em parte com jogos da mesma época. Desempate por diferença de golos; sem castigos de pontos.
 
+A corrida ao título (`corrida.json`) repete a conta em cada segunda-feira da época, só com os jogos anteriores. Subir `RACE_VERSION` quando o modelo mudar.
+
+## Testado e deixado de fora (dezembro de 2026)
+
+- **43 sinais juntos** (forma, remates, cantos, sorte na finalização, confronto direto, descanso, fase da época, dia e hora) num modelo de árvores sobre a previsão atual, 17 958 jogos, sempre com treino no passado: 1X2 +0,0018 (pior), mais de 2,5 +0,0005, ambas marcam +0,0002. O modelo já usa o que estes dados têm.
+- **Mais golos quando as duas equipas estão em boa forma:** −0,0003 nos golos, no limite do acaso, e +0,0002 no 1X2.
+- **Onze sem os titulares habituais:** 401 jogos, 0,34 ± 1,08 golos. Sem sinal claro; repetir quando houver uns 3000.
+- **Campeonatos em que o modelo falha sempre:** a falha na primeira metade dos dados não prevê a da segunda (correlação 0,02 a 0,11 em 43 campeonatos).
+
 ## Selo do registo
 
 `scripts/selar.ts` corre no fim de cada recolha e junta um bloco a `selos/AAAA-MM.json`: código de cada prognóstico, resultado e escolha que mudou, mais o selo do bloco anterior. O primeiro bloco (n = 0) sela o que já existia e não prova que foi gravado antes dos jogos; os seguintes provam. Um prognóstico só pode voltar a ser selado até 15 minutos depois do início do jogo, e um resultado só uma vez.

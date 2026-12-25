@@ -1,6 +1,8 @@
 /** Respostas do bot com as mesmas escolhas, o mesmo registo e as mesmas contas que a app mostra. */
 import { TIERS, type BetTiers, type TierId } from "./bet-tiers.ts";
 import { hitRange, tally, type PublicPicks, type SavedPick } from "./day-picks.ts";
+import { duel, findClubs, plainName, type RankedClub } from "./duelo.ts";
+import { SEASON_LEAGUES, type SeasonFile } from "./epoca.ts";
 import { forecastProbabilities, type MatchView } from "./football.ts";
 import type { SealHead } from "./selo.ts";
 import { escapeTelegramMarkdownV2 as e } from "./telegram-alerts.ts";
@@ -82,6 +84,57 @@ export function formatTeamMatch(match: MatchView, tiers: BetTiers | null, appUrl
   ].join("\n");
 }
 
+const SEASON_NAMES: Record<string, { liga: string; nomes: string }> = {
+  "por.1": { liga: "Liga Portugal", nomes: "portugal liga portuguesa" }, "eng.1": { liga: "Premier League", nomes: "inglaterra inglesa premier league" }, "esp.1": { liga: "La Liga", nomes: "espanha espanhola la liga" },
+  "ita.1": { liga: "Serie A", nomes: "italia italiana serie a" }, "ger.1": { liga: "Bundesliga", nomes: "alemanha alema bundesliga" }, "fra.1": { liga: "Ligue 1", nomes: "franca francesa ligue 1" },
+  "ned.1": { liga: "Eredivisie", nomes: "holanda paises baixos holandesa eredivisie" }, "tur.1": { liga: "Superliga da Turquia", nomes: "turquia turca" },
+};
+const chance = (value: number) => (value < 0.01 ? "<1%" : value > 0.99 ? ">99%" : percent(value));
+
+/** Como pode acabar um campeonato. Sem nome dá a Liga Portugal. */
+export function formatSeason(file: SeasonFile | null, query: string, appUrl?: string | null): string {
+  const wanted = plainName(query), id = wanted ? Object.keys(SEASON_NAMES).find((key) => plainName(SEASON_NAMES[key].nomes).includes(wanted) || plainName(SEASON_NAMES[key].liga).includes(wanted)) : "por.1";
+  const options = Object.values(SEASON_NAMES).map((x) => x.liga).join(", ");
+  if (!id) return e(`Não tenho esse campeonato. Podes pedir: ${options}. Exemplo: /epoca Espanha`);
+  const rows = file?.ligas[id];
+  if (!rows?.length) return e("Ainda não há contas para este campeonato. Aparecem depois das primeiras jornadas.");
+  const list = (zone: string, min: number) => rows.filter((r) => (r.zonas[zone] ?? 0) >= min).sort((a, b) => b.zonas[zone] - a.zonas[zone]).slice(0, 5).map((r) => `${e(r.equipa)} *${e(chance(r.zonas[zone]))}*`);
+  return [
+    `🏆 *${e(`Como pode acabar: ${SEASON_NAMES[id].liga}`)}*`, "",
+    `*${e("Campeão")}*`, ...list("titulo", 0.01), "", `*${e(SEASON_LEAGUES[id].zonas.find((z) => z.id === "descida")!.nome)}*`, ...list("descida", 0.05), "",
+    `_${e("Jogámos 5000 vezes os jogos que faltam.")}_`, ...(wanted ? [] : [`_${e("Outros: /epoca Espanha, /epoca Inglaterra…")}_`]), ...link(appUrl),
+  ].join("\n");
+}
+
+/** "Benfica Real Madrid" ou "Benfica - Real Madrid": tenta todos os sítios onde os nomes se podem separar. */
+export function splitClubs(clubs: RankedClub[], text: string): [RankedClub, RankedClub] | null {
+  const marked = text.split(/\s+(?:-|–|x|vs\.?|contra)\s+/i);
+  const tries = marked.length === 2 ? [marked] : text.trim().split(/\s+/).map((_, i, words) => [words.slice(0, i).join(" "), words.slice(i).join(" ")]).slice(1);
+  let best: { pair: [RankedClub, RankedClub]; score: number } | null = null;
+  for (const [a, b] of tries) {
+    const home = findClubs(clubs, a)[0], away = findClubs(clubs, b)[0];
+    if (!home || !away || home === away) continue;
+    const exact = (club: RankedClub, query: string) => (plainName(club.name) === plainName(query) ? 2 : ` ${plainName(club.name)} `.includes(` ${plainName(query)} `) ? 1 : 0);
+    const score = exact(home, a) + exact(away, b);
+    if (!best || score > best.score) best = { pair: [home, away], score };
+  }
+  return best?.pair ?? null;
+}
+
+export function formatDuel(clubs: RankedClub[], text: string, appUrl?: string | null): string {
+  if (!text.trim()) return e("Escreve dois clubes, por exemplo: /duelo Benfica - Real Madrid");
+  const pair = splitClubs(clubs, text);
+  if (!pair) return e("Não reconheci os dois clubes. Separa-os com um traço, por exemplo: /duelo Benfica - Real Madrid");
+  const [home, away] = pair, r = duel(home, away, false);
+  return [
+    `⚔️ *${e(`${home.name} – ${away.name}`)}*`, e(`Se ${home.name} jogasse em casa:`), "",
+    `${e(home.name)} *${e(percent(r.home))}* · ${e("Empate")} *${e(percent(r.draw))}* · ${e(away.name)} *${e(percent(r.away))}*`,
+    e(`Golos esperados: ${r.golos.map((x) => x.toFixed(1).replace(".", ",")).join(" – ")}`),
+    e(`Resultado mais provável: ${r.scores[0].score} (${percent(r.scores[0].p)})`),
+    e(`No ranking: ${home.place}.º e ${away.place}.º`), "", `_${e("Conta só a força geral de cada clube. Para um jogo marcado usa /jogo.")}_`, ...link(appUrl),
+  ].join("\n");
+}
+
 /** Botões por baixo da caixa de texto: escrevem o comando por ti. */
 export const BUTTONS: Record<string, string> = { "🎯 Escolhas do dia": "/picks", "🔴 Ao vivo": "/live", "🗓 Jogos de hoje": "/hoje", "📊 Registo": "/registo" };
 export const KEYBOARD = { keyboard: [Object.keys(BUTTONS).slice(0, 2), Object.keys(BUTTONS).slice(2)].map((row) => row.map((text) => ({ text }))), resize_keyboard: true, is_persistent: true };
@@ -90,6 +143,8 @@ export const BOT_MENU = [
   { command: "jogo", description: "Prognóstico de uma equipa: /jogo Benfica" },
   { command: "live", description: "Jogos a decorrer" },
   { command: "hoje", description: "Todos os jogos de hoje" },
+  { command: "epoca", description: "Quem pode ser campeão: /epoca Espanha" },
+  { command: "duelo", description: "Dois clubes quaisquer: /duelo Benfica - Real Madrid" },
   { command: "registo", description: "O que acertámos e falhámos" },
   { command: "resumo", description: "Resultados de hoje" },
   { command: "ajuda", description: "O que o bot sabe fazer" },
@@ -97,6 +152,6 @@ export const BOT_MENU = [
 ];
 export const helpText = (): string => [
   `*${e("O que podes pedir")}*`, "",
-  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: jogos a decorrer", "🗓 /hoje: todos os jogos de hoje", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
+  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: jogos a decorrer", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
   `_${e("A percentagem é a hipótese de acertar. Com 80%, falha 1 em cada 5.")}_`,
 ].join("\n");

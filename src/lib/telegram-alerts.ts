@@ -1021,7 +1021,7 @@ export function recordChatSend(
 
 /** Interpreta comandos de subscritor recebidos no webhook do bot Telegram. */
 export function parseBotCommand(text: string): {
-  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | "jogo" | "registo" | null;
+  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | "jogo" | "registo" | "epoca" | "duelo" | null;
   value?: number;
   text?: string;
 } {
@@ -1052,6 +1052,8 @@ export function parseBotCommand(text: string): {
     return { command: "auditoria" };
   }
   if (cmd === "/jogo" || cmd === "/equipa") return { command: "jogo", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 60) };
+  if (cmd === "/epoca" || cmd === "/campeao") return { command: "epoca", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 60) };
+  if (cmd === "/duelo" || cmd === "/vs") return { command: "duelo", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 120) };
   if (cmd === "/registo" || cmd === "/prova" || cmd === "/acertos") return { command: "registo" };
   if (cmd === "/live" || cmd === "/aovivo") return { command: "live" };
   if (cmd === "/stats" || cmd === "/aprender" || cmd === "/resultados" || cmd === "/aprendizagem") {

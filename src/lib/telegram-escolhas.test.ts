@@ -28,9 +28,11 @@ test("bot: a procura prefere o nome certo e a equipa portuguesa", () => {
 
 test("página: as escolhas do registo público vêm primeiro e não se repetem", () => {
   const now = Date.parse("2026-12-26T10:00:00Z"), one = match("1", "A", "B", "por.1", 15), two = match("2", "C", "D", "por.1", 16);
-  const bet = (market: string) => ({ market }) as never;
+  const bet = (market: string, fairOdds = 1.2) => ({ market, fairOdds, bookOdds: null, probability: 1 / fairOdds }) as never;
   const live = { cautelosas: [{ match: two, bet: bet("1X"), tier: "cautelosas" as const }, { match: one, bet: bet("1X"), tier: "cautelosas" as const }], normais: [], arriscadas: [] };
   const pinned = pinPublicPicks(live, [pick({}), pick({ matchId: "9" })], [one, two], () => ({ cautelosas: [bet("Over 1,5")], normais: [], arriscadas: [] }), now);
+  const moved = pinPublicPicks(live, [pick({})], [one, two], () => ({ cautelosas: [], normais: [bet("Over 1,5", 1.4)], arriscadas: [] }), now);
+  assert.equal(moved.cautelosas[0].bet.probability, 0.8, "mudou de categoria: valem os números gravados");
   assert.deepEqual(pinned.cautelosas.map((p) => [p.match.id, p.bet.market]), [["1", "Over 1,5"], ["2", "1X"]]);
 });
 
