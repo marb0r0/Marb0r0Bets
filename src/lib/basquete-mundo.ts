@@ -6,15 +6,13 @@ export const WORLD_LEAGUES: ReadonlyArray<WorldLeague> = [
   { id: "liga-portuguesa-de-basquetebol", name: "Liga Betclic Masculina" }, { id: "portugal-basketball-cup", name: "Taça de Portugal" }, { id: "portugal-lpb-cup", name: "Taça Hugo dos Santos" },
   { id: "euroleague", name: "EuroLiga" }, { id: "eurocup-basketball", name: "EuroCup" }, { id: "basketball-champions-league", name: "Liga dos Campeões de basquetebol" },
   { id: "fiba-europe-cup", name: "Taça FIBA Europa" }, { id: "europe-cup", name: "Taça FIBA Europa" },
-  { id: "spain-acb-league", name: "Liga ACB, Espanha" }, { id: "lega-basket-serie-a", name: "Liga de Itália" }, { id: "basketball-bundesliga", name: "Bundesliga, Alemanha" },
-  { id: "greek-basket-league", name: "Liga da Grécia" }, { id: "basketbol-super-ligi", name: "Liga da Turquia" }, { id: "adriatic-basketball-association-league", name: "Liga Adriática" },
-  { id: "israel-basketball-league", name: "Liga de Israel" }, { id: "polska-liga-koszykowk", name: "Liga da Polónia" }, { id: "austrian-basketball-superliga", name: "Liga da Áustria" },
+  { id: "liga-asociacion-de-clubs-de-baloncesto", name: "Liga ACB, Espanha" }, { id: "lega-basket-serie-a", name: "Liga de Itália" }, { id: "basketball-bundesliga", name: "Bundesliga, Alemanha" },
+  { id: "ligue-nationale-de-basket-pro-a", name: "Liga de França" }, { id: "greek-basket-league", name: "Liga da Grécia" }, { id: "basketbol-super-ligi", name: "Liga da Turquia" }, { id: "adriatic-basketball-association-league", name: "Liga Adriática" },
+  { id: "israel-basketball-league", name: "Liga de Israel" }, { id: "lietuvos-krepsinio-lyga", name: "Liga da Lituânia" }, { id: "polska-liga-koszykowk", name: "Liga da Polónia" }, { id: "austrian-basketball-superliga", name: "Liga da Áustria" },
   { id: "novo-basquete-brasil", name: "NBB, Brasil" }, { id: "argentina-liga-nacional", name: "Liga da Argentina" }, { id: "national-basketball-league", name: "NBL, Austrália" },
   { id: "chinese-basketball-association", name: "CBA, China" }, { id: "bleague-premier", name: "B.League, Japão" }, { id: "korean-basketball-league", name: "KBL, Coreia do Sul" },
 ];
-export const FRANCE: WorldLeague = { id: "franca-elite", name: "Liga de França" };
-export const LITHUANIA: WorldLeague = { id: "lituania-lkl", name: "Liga da Lituânia" };
-export const WORLD_NAMES: ReadonlySet<string> = new Set([...WORLD_LEAGUES, FRANCE, LITHUANIA].map((l) => l.name));
+export const WORLD_NAMES: ReadonlySet<string> = new Set(WORLD_LEAGUES.map((l) => l.name));
 
 const NAMES: Record<string, string> = { "Lisboa e Benfica": "Benfica", "CD Povoa": "Póvoa", "Porto": "FC Porto", "Vitoria SC": "Vitória SC", "Ovarense Aerosoles": "Ovarense", "UD Oliveirense": "Oliveirense", "Turk Telekom": "Türk Telekom" };
 /** Nome curto e em português, sem o que a fonte acrescenta. */

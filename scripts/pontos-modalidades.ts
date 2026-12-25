@@ -9,7 +9,7 @@ import type { SportRow } from "./recolher-modalidades.ts";
 
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; fetcher?: typeof fetch };
 type Tally = Record<string, { n: number; previsto: number; certo: number }>;
-const DAY = 86_400_000, VERSION = 1;
+const DAY = 86_400_000, VERSION = 1, WORLD_VERSION = 2;
 const APP = "https://marb0r0-bets.vercel.app/api/modalidades?dia=";
 const TEAM_LEAGUES = ["nba", "wnba", "nfl", "nhl", "mlb"];
 
@@ -74,7 +74,7 @@ const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** Aprende os dias já fechados do basquetebol europeu. Guarda só as notas das equipas, nunca os jogos. */
 export async function learnWorld({ read, write, now, log, fetcher = fetch }: Tools): Promise<WorldState> {
   const before = read<WorldState | null>("mundo-basquete.json", null);
-  const state: WorldState = before?.v === VERSION ? before : { v: VERSION, dia: isoDay(now.getTime() - WORLD_START_DAYS * DAY), modelos: [0.03, 0.06, 0.1].map((k) => newPointsModel(k, 0.5)), medido: {} };
+  const state: WorldState = before?.v === WORLD_VERSION ? before : { v: WORLD_VERSION, dia: isoDay(now.getTime() - WORLD_START_DAYS * DAY), modelos: [0.03, 0.06, 0.1].map((k) => newPointsModel(k, 0.5)), medido: {} };
   // Um dia só fecha às 6 da manhã seguinte, para nenhum jogo da noite ficar de fora.
   const last = isoDay(now.getTime() - DAY - 6 * 3_600_000);
   let days = 0, games = 0;

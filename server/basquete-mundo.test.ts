@@ -12,11 +12,10 @@ const row = (extra: Partial<SourceMatch> = {}): SourceMatch => ({
 });
 beforeEach(() => resetLiveForTests());
 
-test("reconhece os campeonatos seguidos e deixa de fora femininos, jovens e segundas divisões", () => {
+test("só entram os campeonatos seguidos", () => {
   assert.equal(worldLeague(row())?.name, "Liga Betclic Masculina");
-  assert.equal(worldLeague(row({ competition_slug: "x", competition: "Betclic Elite", country_slug: "france" }))?.id, "franca-elite");
-  assert.equal(worldLeague(row({ competition_slug: "x", competition: "Pro A Women", country_slug: "france" })), null);
-  assert.equal(worldLeague(row({ competition_slug: "nba", competition: "National Basketball Association" })), null);
+  assert.equal(worldLeague(row({ competition_slug: "liga-asociacion-de-clubs-de-baloncesto" }))?.name, "Liga ACB, Espanha");
+  assert.equal(worldLeague(row({ competition_slug: "france-lnb-espoirs-u21" })), null);
 });
 
 test("lê o resultado, o período e os jogos sem resultado", () => {

@@ -135,12 +135,12 @@ export const winnerPick = (event: MultiSportEvent, side: SportSide): SportBet | 
 
 /** Os quatro torneios maiores jogam-se, nos homens, à melhor de cinco sets. */
 const isBestOfFive = (event: MultiSportEvent) => event.espnSlug === "atp" && /australian open|roland garros|french open|wimbledon|us open/i.test(event.competition);
-/** Um tipo de aposta que falhou o previsto por mais de 4 pontos em jogos que cheguem não se mostra. */
+/** Um tipo de aposta que ficou mais de 4 pontos abaixo do previsto em jogos que cheguem não se mostra. */
 const MAX_GAP = 0.04, MIN_CASES = 200;
 export function trusted(league: string, bet: Pick<SportTierBet, "kind">, tier: TierId): boolean {
   const all = measuredTiers(league), seen = all?.[`${bet.kind} ${tier}`];
-  if (bet.kind === "sets") return Boolean(seen && seen.n >= MIN_CASES && Math.abs(seen.certo - seen.previsto) <= MAX_GAP);
-  return !seen || seen.n < MIN_CASES || Math.abs(seen.certo - seen.previsto) <= MAX_GAP;
+  if (bet.kind === "sets") return Boolean(seen && seen.n >= MIN_CASES && seen.previsto - seen.certo <= MAX_GAP);
+  return !seen || seen.n < MIN_CASES || seen.previsto - seen.certo <= MAX_GAP;
 }
 
 /** As apostas de um jogo por disputar, em três níveis de risco. */
