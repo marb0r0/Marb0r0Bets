@@ -21,9 +21,16 @@ const line = (p: SavedPick) => {
   return `${mark}${e(time(p.kickoff))} ${e(p.match)}\n     *${e(p.title)}* · ${e(percent(p.probability))} · ${e(`mín. ${two(1 / p.probability)}`)}`;
 };
 
+/** A aposta do dia em três linhas; vazio se não houver. */
+const dayBetLines = (file: PublicPicks | null, dayKey: string): string[] => {
+  const bet = file?.destaques?.find((p) => p.day === dayKey);
+  return bet ? [`⭐ *${e("Aposta do dia")}*`, line(bet), `     ${e(`${bet.livro} paga ${two(bet.odds)}`)}`] : [];
+};
+
 /** Uma mensagem com as três categorias do dia; `null` se não houver escolhas nesse dia. */
 export function formatDayPicks(file: PublicPicks | null, dayKey: string, options: { appUrl?: string | null; tomorrow?: boolean } = {}): string | null {
   const picks = (file?.escolhas ?? []).filter((p) => p.day === dayKey);
+  const star = dayBetLines(file, dayKey);
   if (!picks.length) return null;
   const blocks = TIERS.flatMap(({ id, name, range }) => {
     const list = picks.filter((p) => p.tier === id).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)).slice(0, PER_TIER);
@@ -31,14 +38,15 @@ export function formatDayPicks(file: PublicPicks | null, dayKey: string, options
   });
   return [
     `🎯 *${e(options.tomorrow ? "Escolhas de amanhã" : "Escolhas do dia")}* · ${e(day(`${dayKey}T12:00:00Z`))}`, "",
-    blocks.join("\n\n"), "", `_${e(RULE)}_`, ...link(options.appUrl),
+    ...(star.length ? [...star, ""] : []), blocks.join("\n\n"), "", `_${e(RULE)}_`, ...link(options.appUrl),
   ].join("\n");
 }
 
 /** Três linhas para pôr no topo da lista diária, uma por categoria. */
 export const dayPicksHeader = (file: PublicPicks | null, dayKey: string): string[] => {
   const best = TIERS.flatMap(({ id, name }) => { const pick = file?.escolhas.find((p) => p.day === dayKey && p.tier === id && p.won === undefined); return pick ? [{ id, name, pick }] : []; });
-  return best.length ? ["", `🎯 *${e("Escolhas do dia")}* _${e("(as 15 em /picks)")}_`, ...best.map(({ id, pick }) => `${ICON[id]} ${e(time(pick.kickoff))} *${e(pick.title)}* · ${e(percent(pick.probability))}\n     ${e(pick.match)}`)] : [];
+  const star = file?.destaques?.some((p) => p.day === dayKey && p.won === undefined) ? ["", ...dayBetLines(file, dayKey)] : [];
+  return best.length ? [...star, "", `🎯 *${e("Escolhas do dia")}* _${e("(as 15 em /picks)")}_`, ...best.map(({ id, pick }) => `${ICON[id]} ${e(time(pick.kickoff))} *${e(pick.title)}* · ${e(percent(pick.probability))}\n     ${e(pick.match)}`)] : [];
 };
 
 export function formatPublicRecord(file: PublicPicks | null, seal: SealHead | null, appUrl?: string | null): string {

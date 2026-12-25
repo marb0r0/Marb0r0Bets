@@ -3,6 +3,7 @@ import { buildBetTiers, tierOf, TIERS, type BetTiers, type TierBet, type TierId 
 import { isClubCup } from "./club-elo.ts";
 import type { MatchAgentReport } from "./agent-types.ts";
 import { opinionsOf } from "./conselho.ts";
+import type { DayBet } from "./aposta-dia.ts";
 import type { BetclicOdds } from "./betclic-odds.ts";
 import { resolveBinaryMarketOutcome } from "./calibration.ts";
 import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
@@ -119,12 +120,22 @@ export function loadSavedPicks(storage: Store): SavedPick[] {
   }
 }
 
-const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+/** Dia em Portugal, em AAAA-MM-DD. */
+export const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
 
 export const toSavedPick = (match: MatchView, bet: TierBet, tier: TierId): SavedPick => ({
   day: dayOf(match.kickoff), tier, matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market: bet.market, title: bet.title,
   probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)), ...(bet.bookOdds !== null ? { casa: true as const } : {}),
 });
+
+/** Fecha uma escolha com o resultado do jogo, se já houver um que conte. */
+export function settlePick<T extends SavedPick>(p: T, match: MatchView | undefined): T {
+  if (p.won !== undefined || match?.phase !== "post" || match.homeScore === null || match.awayScore === null) return p;
+  // As apostas valem para os 90 minutos e a ESPN só dá o resultado depois do prolongamento.
+  if (/aet|pen|prolong|postp|canc|aband|adiad/i.test(match.detail)) return p;
+  const won = resolveBinaryMarketOutcome(p.market, match.homeScore, match.awayScore);
+  return won === null ? p : { ...p, won, score: `${match.homeScore}–${match.awayScore}` };
+}
 
 /**
  * Guarda o que a página mostrou antes de cada jogo e fecha os que acabaram. Depois do apito inicial a aposta já não
@@ -133,14 +144,7 @@ export const toSavedPick = (match: MatchView, bet: TierBet, tier: TierId): Saved
 export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: MatchView[], now = Date.now(), keepDays = KEEP_DAYS): SavedPick[] {
   const byId = new Map(matches.map((m) => [m.id, m]));
   const open = new Set(matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > now).map((m) => m.id));
-  const kept = saved.filter((p) => !open.has(p.matchId) && Date.parse(p.kickoff) > now - keepDays * 86_400_000).map((p): SavedPick => {
-    const match = byId.get(p.matchId);
-    if (p.won !== undefined || match?.phase !== "post" || match.homeScore === null || match.awayScore === null) return p;
-    // As apostas valem para os 90 minutos e a ESPN só dá o resultado depois do prolongamento.
-    if (/aet|pen|prolong|postp|canc|aband|adiad/i.test(match.detail)) return p;
-    const won = resolveBinaryMarketOutcome(p.market, match.homeScore, match.awayScore);
-    return won === null ? p : { ...p, won, score: `${match.homeScore}–${match.awayScore}` };
-  });
+  const kept = saved.filter((p) => !open.has(p.matchId) && Date.parse(p.kickoff) > now - keepDays * 86_400_000).map((p) => settlePick(p, byId.get(p.matchId)));
   const fresh = shown.filter(({ match }) => open.has(match.id)).map(({ match, bet, tier }) => toSavedPick(match, bet, tier));
   return [...kept, ...fresh];
 }
@@ -177,8 +181,8 @@ export function hitRange(won: number, done: number): [number, number] {
 
 /** Registo público, igual para todos: a recolha grava antes dos jogos o que a página mostra. */
 export const PUBLIC_DAYS = 60;
-/** `pausa`: o administrador desligou as recomendações. */
-export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[]; pausa?: true };
+/** `destaques`: a aposta de cada dia. `pausa`: o administrador desligou as recomendações. */
+export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[]; destaques?: DayBet[]; pausa?: true };
 
 /** Põe à frente as escolhas já gravadas no registo público: a página, o bot e a prova mostram as mesmas. */
 export function pinPublicPicks(live: DayPicks, saved: SavedPick[], matches: MatchView[], betsOf: (match: MatchView) => BetTiers | null, now = Date.now()): DayPicks {

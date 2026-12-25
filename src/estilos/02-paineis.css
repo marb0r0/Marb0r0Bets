@@ -190,7 +190,7 @@
 }
 
 .primary-btn:hover:not(:disabled) {
-  background: #c8f1a8;
+  background: var(--accent-strong);
 }
 
 .primary-btn.full-width {

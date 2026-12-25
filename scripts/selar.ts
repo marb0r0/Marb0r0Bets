@@ -29,9 +29,10 @@ export async function sealAll(options: { dir: string; read: <T>(name: string, fa
   const months = (folder: string) => {
     try { return fs.readdirSync(path.join(dir, folder)).filter((f) => /^\d{4}-\d{2}\.json$/.test(f)).map((f) => f.slice(0, 7)).sort(); } catch { return []; }
   };
+  const picks = read<PublicPicks | null>("escolhas.json", null);
   const data: SealData = {
     livros: Object.fromEntries(months("previsoes").map((m) => [m, read<EvidenceFile>(`previsoes/${m}.json`, { agentes: [], jogos: {} })])),
-    escolhas: read<PublicPicks | null>("escolhas.json", null)?.escolhas ?? [],
+    escolhas: picks?.escolhas ?? [], destaques: picks?.destaques ?? [],
   };
   const blocks = months("selos").flatMap((m) => read<SealBlock[]>(`selos/${m}.json`, []));
   const block = sealBlock(sha256, blocks, data, nowMs);
