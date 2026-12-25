@@ -1,17 +1,9 @@
 /** Basquetebol fora dos Estados Unidos: jogos do dia, direto, resultado e últimos jogos de cada equipa. */
-import { FRANCE, LITHUANIA, WORLD_LEAGUES, worldTeam, type WorldGame, type WorldLeague } from "../src/lib/basquete-mundo.ts";
+import { WORLD_LEAGUES, worldTeam, type WorldGame, type WorldLeague } from "../src/lib/basquete-mundo.ts";
 import { list, teamGames, type SourceMatch } from "./ao-vivo.ts";
 
 const BY_ID = new Map(WORLD_LEAGUES.map((l) => [l.id, l]));
-const OTHER = /women|femin|\bu-?\d{2}\b|espoirs|youth|junior|reserve|\b2\b|\bb\b|\(w\)/i;
-export function worldLeague(row: SourceMatch): WorldLeague | null {
-  const known = BY_ID.get(row.competition_slug ?? "");
-  if (known) return known;
-  const name = row.competition ?? "";
-  if (OTHER.test(name)) return null;
-  if (row.country_slug === "france" && /betclic|elite|pro a\b|lnb/i.test(name)) return FRANCE;
-  return row.country_slug === "lithuania" && /lkl|lietuvos|lithuanian basketball league/i.test(name) ? LITHUANIA : null;
-}
+export const worldLeague = (row: SourceMatch): WorldLeague | null => BY_ID.get(row.competition_slug ?? "") ?? null;
 
 const logo = (url: string | undefined) => (/^https:\/\/img\.thesports\.com\/basketball\/team\/[a-f0-9]+\.(png|jpg|jpeg|webp)$/.test(url ?? "") ? url! : null);
 const score = (row: SourceMatch): [number, number] | null => {
