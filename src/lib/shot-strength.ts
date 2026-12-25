@@ -64,6 +64,15 @@ export function performanceGoals(goals: number, onTarget?: number, total?: numbe
   return (1 - SHOT_WEIGHT) * goals + SHOT_WEIGHT * fromShots;
 }
 
+/** Jogos desequilibrados têm mais golos do que a média, e os equilibrados menos. Mesma medição. */
+export function stretchTotal(homeXg: number, awayXg: number): [number, number] {
+  const gap = homeXg - awayXg, total = Math.max(homeXg + awayXg + 0.15 * Math.abs(gap) - 0.12, Math.abs(gap) + 0.3, 0.8);
+  return [(total + gap) / 2, (total - gap) / 2];
+}
+
+/** Domínio em cantos, medido em 17 810 jogos de campeonato: ver "Cantos e domínio" em docs/AGENT_ARCHITECTURE.md. */
+const CORNER_RATE = 0.05, GOALS_PER_CORNER = 0.105, MIN_CORNER_GAMES = 5;
+
 export function estimateShotStrength(
   records: HistoricalMatchResult[],
   fixture: TeamStrengthFixture
@@ -98,16 +107,19 @@ export function estimateShotStrength(
   let homeBase = homeMean;
   let awayBase = awayMean;
 
-  type Rating = { attack: number; defence: number; matches: number; last: number; sinceBreak: number };
+  type Rating = { attack: number; defence: number; matches: number; last: number; sinceBreak: number; corners: number; cornerGames: number };
+  let cornerHome = 0, cornerRows = 0;
   const ratings = new Map<string, Rating>();
   const rating = (team: string): Rating => {
     let value = ratings.get(team);
-    if (!value) ratings.set(team, (value = { attack: 0, defence: 0, matches: 0, last: NaN, sinceBreak: Infinity }));
+    if (!value) ratings.set(team, (value = { attack: 0, defence: 0, matches: 0, last: NaN, sinceBreak: Infinity, corners: 0, cornerGames: 0 }));
     return value;
   };
   const rate = (team: Rating) =>
     LEARNING_RATE * (1 + NEW_TEAM_BOOST * Math.exp(-team.matches / NEW_TEAM_FADE_MATCHES)
       + SEASON_START_BOOST * Math.exp(-team.sinceBreak / SEASON_START_FADE_MATCHES));
+
+  const cornerRate = (team: Rating) => CORNER_RATE * (1 + 2 * Math.exp(-team.cornerGames / 6));
 
   for (const item of past) {
     const h = rating(item.home);
@@ -126,6 +138,15 @@ export function estimateShotStrength(
     h.defence += homeRate * awayError;
     homeBase += LEAGUE_LEARNING_RATE * 2 * homeError;
     awayBase += LEAGUE_LEARNING_RATE * 2 * awayError;
+    if (typeof row.homeCorners === "number" && typeof row.awayCorners === "number") {
+      const error = row.homeCorners - row.awayCorners - (cornerHome + h.corners - a.corners);
+      cornerRows += 1;
+      cornerHome += error / Math.max(20, Math.min(cornerRows, 300));
+      h.corners += cornerRate(h) * error;
+      a.corners -= cornerRate(a) * error;
+      h.cornerGames += 1;
+      a.cornerGames += 1;
+    }
     for (const team of [h, a]) {
       team.matches += 1;
       team.sinceBreak += 1;
@@ -136,9 +157,11 @@ export function estimateShotStrength(
   const h = rating(home);
   const a = rating(away);
   const rawHome = Math.exp(homeBase + h.attack + a.defence), rawAway = Math.exp(awayBase + a.attack + h.defence);
+  // Quem ganha mais cantos do que os adversários domina mais do que os golos e remates mostram.
+  const territory = h.cornerGames >= MIN_CORNER_GAMES && a.cornerGames >= MIN_CORNER_GAMES ? GOALS_PER_CORNER * (h.corners - a.corners) : 0;
   const leagueTotal = Math.exp(homeMean) + Math.exp(awayMean);
   const total = leagueTotal ** (1 - TOTAL_KEEP) * (rawHome + rawAway) ** TOTAL_KEEP;
-  const gap = Math.min(total - 0.3, Math.max(0.3 - total, rawHome - rawAway));
+  const gap = Math.min(total - 0.3, Math.max(0.3 - total, rawHome - rawAway + territory));
   const clampXg = (value: number) => Number(Math.min(6, Math.max(0.15, value)).toFixed(3));
   return {
     eligible: true, reason: null, leagueMatches: past.length, homeMatches, awayMatches,

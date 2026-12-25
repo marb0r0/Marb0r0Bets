@@ -1,8 +1,11 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Star } from "lucide-react";
 import type { LiveTelemetrySnapshot, MatchDetail, MatchView } from "../lib/football";
 import type { MatchAgentContext } from "../lib/agent-engine";
 import type { AgentLearningState } from "../lib/agent-learning";
+import { TIERS } from "../lib/bet-tiers";
+import { fetchPublicPicks } from "../lib/dados-client";
+import type { SavedPick } from "../lib/day-picks";
 import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
 import { loadPrefs, savePrefs } from "../lib/preferencias";
 import { isAdmin } from "../lib/role";
@@ -18,7 +21,7 @@ const timeOf = (kickoff: string) =>
 
 export default function TodayPage({
   matches, loading, highlightedTeams, agentContexts, liveDetails, livePrevTelemetry, degradedLiveCategories,
-  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, onPreferences, renderFullPanel,
+  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, onSeePicks, onPreferences, renderFullPanel,
 }: {
   matches: MatchView[];
   loading: boolean;
@@ -32,6 +35,7 @@ export default function TodayPage({
   togglePick: (pick: SlipPick) => void;
   onInspectMatch: (matchId: string) => void;
   onSeeAll: () => void;
+  onSeePicks: () => void;
   onPreferences: () => void;
   renderFullPanel: () => ReactNode;
 }) {
@@ -65,6 +69,18 @@ export default function TodayPage({
         .slice(0, TOP_PICKS),
     [matches]
   );
+
+  const [chosen, setChosen] = useState<SavedPick[]>([]);
+  useEffect(() => {
+    let active = true;
+    void fetchPublicPicks().then((file) => { if (active) setChosen(file?.escolhas ?? []); });
+    return () => { active = false; };
+  }, []);
+  // Uma de cada categoria, das que o registo público guarda para este dia.
+  const best = useMemo(() => {
+    const open = new Set(matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > Date.now()).map((m) => m.id));
+    return TIERS.flatMap(({ id, name }) => { const pick = chosen.find((p) => p.tier === id && open.has(p.matchId)); return pick ? [{ pick, name, id }] : []; });
+  }, [chosen, matches]);
 
   const card = (m: MatchView) => (
     <MatchCard
@@ -116,7 +132,30 @@ export default function TodayPage({
         </section>
       )}
 
-      {top.length > 0 && (
+      {best.length > 0 && (
+        <section aria-labelledby="today-best">
+          <h2 id="today-best">Escolhas do dia</h2>
+          <ol className="top-picks">
+            {best.map(({ pick, name, id }) => (
+              <li key={id} className={`is-${id}`}>
+                <button type="button" onClick={() => onInspectMatch(pick.matchId)}>
+                  <span className="top-pick-pct">{Math.round(pick.probability * 100)}%</span>
+                  <span className="top-pick-main">
+                    <strong>{pick.title}</strong>
+                    <span>{pick.match}, {timeOf(pick.kickoff)}</span>
+                    <small>{name}</small>
+                  </span>
+                  <span className="top-pick-odd">odd mínima <b>{(1 / pick.probability).toFixed(2).replace(".", ",")}</b></span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          <p className="fine-print">Só compensa apostar se a tua casa pagar mais do que a odd mínima.</p>
+          <button type="button" className="secondary-btn" onClick={onSeePicks}>Ver todas as escolhas</button>
+        </section>
+      )}
+
+      {best.length === 0 && top.length > 0 && (
         <section aria-labelledby="today-top">
           <h2 id="today-top">Mais prováveis</h2>
           <ol className="top-picks">
@@ -129,7 +168,7 @@ export default function TodayPage({
                     <span>{match.home} – {match.away}, {timeOf(match.kickoff)}</span>
                   </span>
                   <span className="top-pick-odd">
-                    odd mínima <b>{line.fairOdds.toFixed(2)}</b>
+                    odd mínima <b>{line.fairOdds.toFixed(2).replace(".", ",")}</b>
                   </span>
                 </button>
               </li>
@@ -181,12 +220,12 @@ export default function TodayPage({
         </div>
       )}
 
-      <section>
+      {isAdmin() && <section>
         <button type="button" className="secondary-btn" aria-expanded={showPanel} onClick={() => setShowPanel((v) => !v)}>
           {showPanel ? "Fechar painel completo" : "Abrir painel completo"}
         </button>
         {showPanel && <div className="full-panel">{renderFullPanel()}</div>}
-      </section>
+      </section>}
     </div>
   );
 }

@@ -20,6 +20,7 @@ import path from "node:path";
 import { loadMatchAgentContext, runMatchAgents, type MatchAgentReport } from "../src/lib/agent-engine.ts";
 import { TIERS } from "../src/lib/bet-tiers.ts";
 import { buildClubElo, setClubElo } from "../src/lib/club-elo.ts";
+import { SEASON_LEAGUES, simulateSeason, type SeasonFile } from "../src/lib/epoca.ts";
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
 import { buildSnapshot, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
@@ -140,6 +141,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const clubElo = buildClubElo(history, nowIso);
   setClubElo(clubElo);
   if (Object.keys(clubElo.clubes).length) write("clubes.json", clubElo);
+  const ligas = Object.fromEntries(Object.keys(SEASON_LEAGUES).flatMap((id) => { const table = simulateSeason(history, id, nowMs); return table ? [[id, table]] : []; }));
+  write("epoca.json", { em: nowIso, ligas } satisfies SeasonFile);
   log(`histórico: ${history.length} jogos, ${requests} pedidos, ${failures} falhas`);
 
   // 2. Prognósticos antes do jogo

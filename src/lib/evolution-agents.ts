@@ -1916,24 +1916,6 @@ export function runEvolutionAgentsForMatch(
         ? "2"
         : "neutro";
 
-  const contextSpecialVote: "1" | "X" | "2" | "neutro" =
-    twoLeg.isSecondLeg &&
-    twoLeg.homeAggregateLead !== null &&
-    twoLeg.homeAggregateLead <= -1 &&
-    !derby.isDerby
-      ? "1"
-      : twoLeg.isSecondLeg &&
-          twoLeg.homeAggregateLead !== null &&
-          twoLeg.homeAggregateLead >= 2
-        ? "neutro"
-        : derby.isDerby
-          ? "X"
-          : h2h.total >= 2 && h2h.homeWins > h2h.awayWins
-            ? "1"
-            : h2h.total >= 2 && h2h.awayWins > h2h.homeWins
-              ? "2"
-              : "neutro";
-
   const lineupXgSwing =
     lineupRecalc.status === "executed"
       ? (lineupRecalc.adjustedHomeXg - match.homeXg) -
@@ -2067,13 +2049,9 @@ export function runEvolutionAgentsForMatch(
           agent: "H2H 24m / Dérbi / 2.ª Mão",
           family: "Forma e contexto",
           status: "executed",
-          vote: contextSpecialVote,
-          confidence:
-            contextSpecialVote === "neutro"
-              ? 0.5
-              : derby.isDerby
-                ? 0.6
-                : Number(clamp(0.55 + Math.abs(h2h.homeWins - h2h.awayWins) * 0.03, 0.55, 0.66).toFixed(3)),
+          // Em 2411 jogos o voto acertou menos 2,7 em cada 100 do que o modelo previa: informa, mas já não vota.
+          vote: "neutro",
+          confidence: 0.5,
           reason: [h2h.note, derby.isDerby ? derby.note : "", twoLeg.isSecondLeg ? twoLeg.note : ""]
             .filter(Boolean)
             .join(" "),

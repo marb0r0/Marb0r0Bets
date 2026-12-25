@@ -1021,8 +1021,9 @@ export function recordChatSend(
 
 /** Interpreta comandos de subscritor recebidos no webhook do bot Telegram. */
 export function parseBotCommand(text: string): {
-  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | null;
+  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | "jogo" | "registo" | null;
   value?: number;
+  text?: string;
 } {
   const clean = String(text ?? "").trim();
   if (!clean.startsWith("/")) return { command: null };
@@ -1050,6 +1051,8 @@ export function parseBotCommand(text: string): {
   if (cmd === "/auditoria" || cmd === "/matriz" || cmd === "/audit" || cmd === "/agentes") {
     return { command: "auditoria" };
   }
+  if (cmd === "/jogo" || cmd === "/equipa") return { command: "jogo", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 60) };
+  if (cmd === "/registo" || cmd === "/prova" || cmd === "/acertos") return { command: "registo" };
   if (cmd === "/live" || cmd === "/aovivo") return { command: "live" };
   if (cmd === "/stats" || cmd === "/aprender" || cmd === "/resultados" || cmd === "/aprendizagem") {
     return { command: "stats" };
@@ -1636,6 +1639,8 @@ export function formatFullDailySlateMessages(params: {
   valueMatchIds?: Set<string> | string[];
   studyMatchesCount?: number;
   appUrl?: string | null;
+  /** Linhas já formatadas com as escolhas do dia; sem elas aparecem os favoritos. */
+  picks?: string[];
 }): string[] {
   const e = escapeTelegramMarkdownV2;
   const valueSet =
@@ -1653,7 +1658,8 @@ export function formatFullDailySlateMessages(params: {
     `⭐ ${e("65% ou mais")} · 🔵 ${e("50 a 64%")} · ⚪ ${e("jogo equilibrado")}`,
   ];
   const favourites = items.filter((r) => r.fairProbPct >= 65).sort((a, b) => b.fairProbPct - a.fairProbPct).slice(0, 5);
-  if (favourites.length > 0) {
+  if (params.picks?.length) headerLines.push(...params.picks);
+  else if (favourites.length > 0) {
     headerLines.push(
       "",
       `🏅 *${e("Mais prováveis do dia")}*`,

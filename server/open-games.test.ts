@@ -125,10 +125,10 @@ test("os golos esperados da época chegam ao jogo e o histórico do dispositivo 
   const game: OpenGame = { id: "om-1", liga: "por.2", inicio: "2026-12-23T18:00:00Z", casa: "A", fora: "B", formaCasa: "WWW", formaFora: "LLL", xg: [2, 0.7], base: [90, 11, 12] };
   const empty = boardFromEvents([], "");
   const [m] = addOpenGames(empty, [game], "20261223", NOW).matches;
-  assert.deepEqual([m.homeXg, m.awayXg, m.modelSource, m.historicalMatches], [2, 0.7, "historical-strength", 90]);
+  assert.deepEqual([m.homeXg, m.awayXg, m.modelSource, m.historicalMatches], [2.038, 0.737, "historical-strength", 90]);
   assert.ok(m.model.home > 0.6 && Math.abs(m.model.home + m.model.draw + m.model.away - 1) < 1e-6);
   const rows = Array.from({ length: 20 }, (_, i) => ({ leagueId: "por.2", kickoff: `2026-11-${String(i + 1).padStart(2, "0")}T18:00:00Z`, home: i % 2 ? "A" : "B", away: i % 2 ? "B" : "A", homeGoals: 1, awayGoals: 1 }));
-  assert.equal(applyHistoricalStrengthToMatch(m, rows).homeXg, 2);
+  assert.equal(applyHistoricalStrengthToMatch(m, rows).homeXg, 2.038);
   const [few] = addOpenGames(empty, [{ ...game, base: [5, 1, 1] }], "20261223", NOW).matches;
   assert.equal(few.modelSource, "recent-form");
 });

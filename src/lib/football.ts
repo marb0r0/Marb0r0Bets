@@ -3,7 +3,7 @@ import { MORE_COMPETITIONS } from "./more-leagues.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
 import { MARKET_FORECAST_MODEL_WEIGHT } from "./model-evidence.ts";
 import { blendClubElo, clubEloFor, clubEloXg, isClubCup, MIN_ELO_GAMES, type ClubElo } from "./club-elo.ts";
-import { estimateShotStrength, SHOT_STRENGTH_RHO } from "./shot-strength.ts";
+import { estimateShotStrength, stretchTotal, SHOT_STRENGTH_RHO } from "./shot-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
 import { mulberry32 } from "./prng.ts";
@@ -1036,7 +1036,8 @@ export function anchorMatchToMarket(match: MatchView): MatchView {
 
 export function applyHistoricalStrengthToMatch(match: MatchView, records: HistoricalMatchResult[]): MatchView {
   if (match.season && match.phase === "pre") {
-    const { xg: [homeXg, awayXg], base: [league, home, away] } = match.season;
+    const { xg, base: [league, home, away] } = match.season;
+    const [homeXg, awayXg] = stretchTotal(...xg).map((value) => Number(value.toFixed(3)));
     const matrix = scoreMatrix(homeXg, awayXg, SHOT_STRENGTH_RHO), result = summarize(matrix);
     return anchorMatchToMarket({
       ...match, homeXg, awayXg, model: { ...result }, modelRaw: { home: result.home, draw: result.draw, away: result.away }, markets: calculateMarketProbabilities(matrix),
@@ -1060,7 +1061,7 @@ export function applyHistoricalStrengthToMatch(match: MatchView, records: Histor
   if (!xg) {
     return anchorMatchToMarket({ ...match, modelSource: "recent-form", historicalMatches: estimate.leagueMatches, historicalHomeMatches: estimate.homeMatches, historicalAwayMatches: estimate.awayMatches });
   }
-  const [homeXg, awayXg] = xg.map((value) => Number(value.toFixed(3)));
+  const [homeXg, awayXg] = (eligible ? stretchTotal(xg[0], xg[1]) : xg).map((value) => Number(value.toFixed(3)));
   const matrix = scoreMatrix(homeXg, awayXg, SHOT_STRENGTH_RHO);
   const result = summarize(matrix);
   const [homeGames, awayGames] = eligible ? [estimate.homeMatches, estimate.awayMatches] : elo!.games;

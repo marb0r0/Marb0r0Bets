@@ -126,6 +126,29 @@ export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: 
   return [...kept, ...fresh];
 }
 
+/** Nome do tipo de aposta sem o nome das equipas, para juntar jogos diferentes. */
+export function betKind(market: string): string {
+  const fixed: Record<string, string> = {
+    "1": "Vitória da equipa da casa", "2": "Vitória da equipa de fora", "X": "Empate", "1X": "Casa ou empate", "X2": "Fora ou empate", "12": "Não há empate",
+    "BTTS — Sim": "Ambas marcam", "BTTS — Não": "Pelo menos uma não marca", "Casa sem sofrer": "Casa sem sofrer golos", "Fora sem sofrer": "Fora sem sofrer golos",
+  };
+  if (fixed[market]) return fixed[market];
+  const goals = /^(Casa |Fora )?(over|under) ([\d,]+)$/i.exec(market);
+  if (goals) return `${goals[1] ? `${goals[1].trim()}: m` : "M"}${/over/i.test(goals[2]) ? "ais" : "enos"} de ${goals[3]} golos`;
+  return /&/.test(market) ? "Combinadas" : /^AH/.test(market) ? "Handicap" : /golos$/.test(market) ? "Intervalo de golos" : market;
+}
+
+/** Escolhas fechadas, por dia (o mais recente primeiro) e por tipo de aposta. */
+export function groupResults(picks: SavedPick[]) {
+  const done = picks.filter((p) => p.won !== undefined), days = new Map<string, SavedPick[]>(), bets = new Map<string, SavedPick[]>();
+  const push = (map: Map<string, SavedPick[]>, key: string, pick: SavedPick) => map.set(key, [...(map.get(key) ?? []), pick]);
+  for (const pick of done) { push(days, pick.day, pick); push(bets, betKind(pick.market), pick); }
+  return {
+    byDay: [...days].sort((a, b) => b[0].localeCompare(a[0])).map(([day, list]) => ({ day, picks: list.sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff)) })),
+    byBet: [...bets].map(([name, list]) => ({ name, ...tally(list) })).sort((a, b) => b.done - a.done || a.name.localeCompare(b.name, "pt-PT")),
+  };
+}
+
 /** Entre que valores anda a taxa de acerto real, com 95% de confiança (Wilson). */
 export function hitRange(won: number, done: number): [number, number] {
   if (done <= 0) return [0, 1];
@@ -136,6 +159,25 @@ export function hitRange(won: number, done: number): [number, number] {
 /** Registo público, igual para todos: a recolha grava antes dos jogos o que a página mostra. */
 export const PUBLIC_DAYS = 60;
 export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[] };
+
+/** Põe à frente as escolhas já gravadas no registo público: a página, o bot e a prova mostram as mesmas. */
+export function pinPublicPicks(live: DayPicks, saved: SavedPick[], matches: MatchView[], betsOf: (match: MatchView) => BetTiers | null, now = Date.now()): DayPicks {
+  const byId = new Map(matches.map((m) => [m.id, m]));
+  const pin = (id: TierId): DayPick[] => {
+    const fixed = saved.flatMap((p): DayPick[] => {
+      const match = byId.get(p.matchId);
+      if (p.tier !== id || !match || match.phase !== "pre" || !(Date.parse(match.kickoff) > now)) return [];
+      const found = live[id].find((x) => x.match.id === match.id && x.bet.market === p.market)?.bet ?? Object.values(betsOf(match) ?? {}).flat().find((b) => b.market === p.market);
+      const fairOdds = 1 / p.probability;
+      // As contas deste momento podem já preferir outra aposta no mesmo jogo: vale a que ficou gravada.
+      const bet: TierBet = found ?? { id: p.market, market: p.market, title: p.title, selection: p.title, probability: p.probability, fairOdds, bookOdds: null, fromAgents: false, score: 0 };
+      return [{ match, bet, tier: id }];
+    });
+    const used = new Set(fixed.map((p) => p.match.id));
+    return [...fixed, ...live[id].filter((p) => !used.has(p.match.id))];
+  };
+  return { cautelosas: pin("cautelosas"), normais: pin("normais"), arriscadas: pin("arriscadas") };
+}
 
 /** O registo público manda; o deste aparelho só completa o que lá não está. */
 export function mergePicks(shared: SavedPick[], own: SavedPick[]): SavedPick[] {

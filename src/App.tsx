@@ -99,6 +99,7 @@ const BetSlipDrawer = lazy(() =>
 );
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const DayPicksPage = lazy(() => import("./components/DayPicksPage"));
+const PublicResults = lazy(() => import("./components/PublicResults"));
 const DecisionScannerConnected = lazy(() => import("./components/DecisionScannerConnected"));
 const MatchXRayModal = lazy(() => import("./components/MatchXRayModal"));
 const BetPerformance = lazy(() => import("./components/BetPerformance"));
@@ -155,7 +156,7 @@ export default function App() {
   authStateRef.current = authState;
   const [authEnabled, setAuthEnabled] = useState(true);
   const [intelligenceTab, setIntelligenceTab] = useState<HubTab>("decisions");
-  const [scannerTab, setScannerTab] = useState<"scanner" | "simulator">("scanner");
+  const [scannerTab, setScannerTab] = useState<"scanner" | "results" | "simulator">("scanner");
   const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -1912,6 +1913,7 @@ export default function App() {
                   togglePick={togglePick}
                   onInspectMatch={setInspectedMatchId}
                   onSeeAll={() => setPage("Jogos e mercados")}
+                  onSeePicks={() => { setScannerTab("scanner"); setPage("Scanner e simulador"); }}
                   onPreferences={openPreferences}
                   renderFullPanel={() => (
                     <OverviewPage
@@ -1996,6 +1998,15 @@ export default function App() {
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={scannerTab === "results"}
+                  className={scannerTab === "results" ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setScannerTab("results")}
+                >
+                  Resultados
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={scannerTab === "simulator"}
                   className={scannerTab === "simulator" ? "seg-tab active" : "seg-tab"}
                   onClick={() => setScannerTab("simulator")}
@@ -2034,6 +2045,10 @@ export default function App() {
                     />
                   </Suspense>
                   </div>}
+                </AppErrorBoundary>
+              ) : scannerTab === "results" ? (
+                <AppErrorBoundary resetKey={`${page}:results`} sectionLabel="Resultados">
+                  <Suspense fallback={<PanelSkeleton label="A carregar resultados…" />}><PublicResults /></Suspense>
                 </AppErrorBoundary>
               ) : (
                 <AppErrorBoundary resetKey={`${page}:simulator`} sectionLabel="Simulador Monte Carlo">

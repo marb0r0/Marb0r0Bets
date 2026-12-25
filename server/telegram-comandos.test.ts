@@ -18,7 +18,7 @@ function problems(text: string): string[] {
   return found;
 }
 
-const COMMANDS = ["/start", "/status", "/ev 3", "/ev", "/picks", "/live", "/hoje", "/resumo", "/stats", "/estudo", "/auditoria", "/grupo", "/ajuda", "/stop"];
+const COMMANDS = ["/start", "/status", "/ev 3", "/ev", "/picks", "/live", "/hoje", "/resumo", "/stats", "/estudo", "/auditoria", "/grupo", "/ajuda", "/stop", "/jogo Köln", "/jogo Inexistente", "/jogo", "/registo", "🎯 Escolhas do dia"];
 
 test("todos os comandos respondem com uma mensagem que o Telegram aceita", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-"));
@@ -35,13 +35,18 @@ test("todos os comandos respondem com uma mensagem que o Telegram aceita", async
       odds: [{ provider: { name: "DraftKings" }, overUnder: 2.5, moneyline: { home: line("-200"), draw: line("+320"), away: line("+550") } }],
     }],
   });
-  let sent: string[] = [];
+  let sent: string[] = [], menus = 0, keyboards = 0;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+  const pick = (tier: string, won?: boolean) => ({ day: today, tier, matchId: tier, match: "St. Pauli (B) – 1. FC Köln", kickoff: new Date(Date.now() + (won === undefined ? 60_000 : -7_200_000)).toISOString(), market: "1X", title: "St. Pauli (B) ou empate", probability: 0.8, odds: 1.25, ...(won === undefined ? {} : { won, score: "1–0" }) });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes("api.telegram.org")) {
-      sent.push(JSON.parse(String(init?.body)).text);
+      const body = JSON.parse(String(init?.body));
+      if (url.endsWith("/setMyCommands")) menus += 1;
+      else { sent.push(body.text); if (body.reply_markup) keyboards += 1; }
       return Response.json({ ok: true, result: { message_id: 1 } });
     }
+    if (url.endsWith("/escolhas.json")) return Response.json({ em: "x", desde: "x", escolhas: [pick("cautelosas"), pick("normais", true), pick("arriscadas", false)] });
     if (url.includes("scoreboard")) return Response.json({ events: url.includes("/por.1/") ? [event("1", "pre", "St. Pauli (B)", "1. FC Köln"), event("2", "in", "Sporting CP", "Estoril-Praia")] : [] });
     return Response.json({});
   }) as typeof fetch;
@@ -64,6 +69,7 @@ test("todos os comandos respondem com uma mensagem que o Telegram aceita", async
       for (const message of sent) for (const problem of problems(message)) failures.push(`${text}: ${problem}`);
     }
     assert.deepEqual(failures, []);
+    assert.ok(menus === 1 && keyboards === 2, "o menu e os botões vão no /start; os botões também na ajuda");
   } finally {
     process.chdir(saved.cwd);
     globalThis.fetch = saved.fetch;
