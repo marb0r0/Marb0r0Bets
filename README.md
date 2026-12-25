@@ -81,4 +81,6 @@ A aplicação distingue estimativas exploratórias de modelos historicamente val
 
 Os campeonatos que a ESPN não publica (Liga Portugal 2, Liga 3, Suíça, Polónia e outros) vêm de [open-matchday](https://github.com/oladeeayo/open-matchday), para uso não comercial: não se pode cobrar acesso a esses dados.
 
+Os jogos ao vivo e resultados finais desses campeonatos vêm da [SportScore](https://sportscore.com/), gratuita desde que a ligação “Powered by SportScore” esteja visível em cada ecrã com os seus dados.
+
 Os emblemas em `public/emblemas` vêm sobretudo de [JoseArroyave/football-logos](https://github.com/JoseArroyave/football-logos) e, em menor número, de [football-crests](https://github.com/football-logos/football-crests), [EscudosDeFutbol](https://github.com/juanmaioli/EscudosDeFutbol) e [Escudos_Futbol_2025-26](https://github.com/diegosy12/Escudos_Futbol_2025-26). Pertencem aos respetivos clubes e servem só para os identificar.
