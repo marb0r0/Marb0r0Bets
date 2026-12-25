@@ -282,3 +282,10 @@ button.date-display:hover, button.date-display[aria-expanded="true"] { border-co
 }
 .admin-tools { margin-top: 40px; padding-top: 24px; border-top: 1px solid var(--line); }
 .day-pick-game small { display: block; font-size: 12px; opacity: 0.85; }
+
+/* Selo do registo */
+.seal { margin: 12px 0; font-size: 14px; }
+.seal summary { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; color: var(--accent); font-weight: 600; }
+.seal.is-broken summary { color: var(--danger); }
+.seal p { margin: 0 0 8px; max-width: 65ch; color: var(--text-muted); }
+.seal code { font-size: 13px; color: var(--text); }

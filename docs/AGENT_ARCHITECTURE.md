@@ -53,6 +53,12 @@ Correção por mercado sem odds de golos: refeita depois de o total recuar para 
 
 As cinco escolhas do dia por categoria, sem odds, em 437 dias: cautelosas 85,0% previsto e 84,7% real; normais 70,4% e 68,9%; arriscadas 51,1% e 49,4% (1962 apostas cada). A odds justas o retorno é perto de zero: acertar muito não é ganhar dinheiro. `escolhas.json` guarda o que a página mostrou antes de cada jogo; os jogos com prolongamento ficam sem resultado, porque as apostas valem 90 minutos.
 
+## Selo do registo
+
+`scripts/selar.ts` corre no fim de cada recolha e junta um bloco a `selos/AAAA-MM.json`: código de cada prognóstico, resultado e escolha que mudou, mais o selo do bloco anterior. O primeiro bloco (n = 0) sela o que já existia e não prova que foi gravado antes dos jogos; os seguintes provam. Um prognóstico só pode voltar a ser selado até 15 minutos depois do início do jogo, e um resultado só uma vez.
+
+Deteta alterações, não as impede. Quem controla o repositório podia refazer a corrente inteira; para isso se notar, cada aparelho guarda o último selo que viu e o selo do dia vai para o OpenTimestamps (só o código, sem dados). O carimbo fica confirmado na rede Bitcoin umas horas depois.
+
 ## Mercados de golos
 
 Sem odds de golos, o total do modelo recua para a média de golos da liga (`TOTAL_KEEP` 0,45) e a diferença entre equipas mantém-se. Escolhido em 9485 jogos de 41 ligas da ESPN e medido nos 9486 seguintes: mais de 1,5 golos −0,0055 de Log Loss (−0,0075 a −0,0032), 2,5 −0,0047 (−0,0072 a −0,0022), 3,5 −0,0076, ambas marcam −0,0034, 1X2 igual. Testado e deixado de fora: dispersão dos golos além de Poisson, rho por fase da época, dias de descanso e três jogos em sete dias (ganho de 0,0003 no 1X2 das ligas principais, mas pior nas outras).

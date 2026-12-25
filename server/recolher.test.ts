@@ -6,6 +6,7 @@ import test from "node:test";
 import { collect } from "../scripts/recolher.ts";
 import type { EvidenceFile } from "../src/lib/evidence.ts";
 import type { PublicPicks } from "../src/lib/day-picks.ts";
+import type { SealHead } from "../src/lib/selo.ts";
 import type { Learning } from "../src/lib/learning.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
 import { resetServerEspnProxyForTests } from "./espn-proxy.ts";
@@ -91,6 +92,15 @@ test("a recolha grava antes do jogo, fecha depois e nunca reescreve o passado", 
     assert.equal(profiles["1"].titulares.filter((p) => p[3] === profiles["1"].onzes).length, 11);
 
     const saved = fs.readFileSync(path.join(dir, `previsoes/${month}.json`), "utf8");
+    const head = () => JSON.parse(fs.readFileSync(path.join(dir, "selo.json"), "utf8")) as SealHead;
+    assert.deepEqual([head().n, head().alterados], [1, []], "um bloco por recolha, tudo a bater certo");
+    const file = path.join(dir, "previsoes", `${month}.json`), changed = book();
+    changed.jogos["900"].ultima.p[0] = 0.99;
+    fs.writeFileSync(file, JSON.stringify(changed));
+    await run(now + 6.5 * HOUR);
+    assert.deepEqual(head().alterados, [`p|${month}|900`], "a recolha seguinte acusa o número mudado");
+    fs.writeFileSync(file, saved);
+
     phase = "falha";
     await assert.rejects(run(now + 7 * HOUR), /não respondeu/);
     assert.equal(fs.readFileSync(path.join(dir, `previsoes/${month}.json`), "utf8"), saved);
