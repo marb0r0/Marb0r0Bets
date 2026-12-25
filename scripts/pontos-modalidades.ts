@@ -13,7 +13,7 @@ import type { SportRow } from "./recolher-modalidades.ts";
 
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; fetcher?: typeof fetch };
 type Tally = Record<string, { n: number; previsto: number; certo: number }>;
-const DAY = 86_400_000, VERSION = 3, WORLD_VERSION = 3;
+const DAY = 86_400_000, VERSION = 3, WORLD_VERSION = 4;
 const APP = "https://marb0r0-bets.vercel.app/api/modalidades?dia=";
 
 function count(tally: Tally, tiers: Record<string, SportTierBet[]>, game: { home: string; away: string; hs: number; as: number; parciais?: readonly [number, number] | null }): void {
