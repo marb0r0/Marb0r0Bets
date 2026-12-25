@@ -129,8 +129,8 @@ test("mostra a subida ou descida da odd só com a mesma fonte", () => {
 });
 
 test("preferências estragadas voltam aos valores de origem e o deslize exige gesto lateral", () => {
-  assert.deepEqual(parsePrefs("{x"), { tier: "cautelosas", reminder: 60, guideSeen: false, contrast: false });
-  assert.deepEqual(parsePrefs('{"tier":"arriscadas","reminder":7,"guideSeen":true}'), { tier: "arriscadas", reminder: 60, guideSeen: true, contrast: false });
+  assert.deepEqual(parsePrefs("{x"), { tier: "cautelosas", reminder: 60, guideSeen: false, contrast: false, leagues: "todas", order: "best" });
+  assert.deepEqual(parsePrefs('{"tier":"arriscadas","reminder":7,"guideSeen":true}'), { tier: "arriscadas", reminder: 60, guideSeen: true, contrast: false, leagues: "todas", order: "best" });
   assert.deepEqual([swipeStep(-90, 10, 200), swipeStep(90, 10, 200), swipeStep(-90, 80, 200), swipeStep(-30, 0, 100)], [1, -1, 0, 0]);
 });
 

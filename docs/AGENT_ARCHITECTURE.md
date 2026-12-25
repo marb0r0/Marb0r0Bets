@@ -78,6 +78,14 @@ Os parâmetros dos golos foram escolhidos em parte com jogos da mesma época. De
 
 A corrida ao título (`corrida.json`) repete a conta em cada segunda-feira da época, só com os jogos anteriores. Subir `RACE_VERSION` quando o modelo mudar.
 
+## Qualidade das escolhas
+
+`qualidade.ts` mede as escolhas gravadas: Brier, erro logarítmico, retorno e valor face ao fecho (`odd × hipótese do fecho − 1`, só com odd de casa e mercados 1X2). Uma categoria com 60 casos ou mais e a acertar 2,5 desvios-padrão abaixo do previsto passa a "Em observação": continua gravada, com aviso na página. O relatório está em Análise avançada, na prova dos prognósticos.
+
+Margem mostrada em cada percentagem: 1,96 × `probabilityError` (jogos da equipa com menos histórico; com odds conta o mercado). Medido em 139 572 apostas: a percentagem acerta igualmente bem com menos de 6 jogos conhecidos (87,9% previsto, 87,5% real) e com mais de 30 (87,9% e 87,5%).
+
+Limites: nada acima de 95%; campeonatos abertos com dados parados há 4 dias não entram; `RECOMMENDATIONS_PAUSED=1` no Vercel esconde as escolhas em Prognósticos, em Hoje e no `/picks`. `/api/health` diz há quantas horas correu a última recolha (`dados.atrasados` acima de 12).
+
 ## Testado e deixado de fora (dezembro de 2026)
 
 - **43 sinais juntos** (forma, remates, cantos, sorte na finalização, confronto direto, descanso, fase da época, dia e hora) num modelo de árvores sobre a previsão atual, 17 958 jogos, sempre com treino no passado: 1X2 +0,0018 (pior), mais de 2,5 +0,0005, ambas marcam +0,0002. O modelo já usa o que estes dados têm.

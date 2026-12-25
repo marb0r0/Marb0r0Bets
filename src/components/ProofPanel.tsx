@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchEvidenceSummary, fetchLearning } from "../lib/dados-client";
+import { QualityReport } from "./QualityReport";
 import { SeloRegisto } from "./SeloRegisto";
 import type { Learning } from "../lib/learning";
 import type { AgentScore, EvidenceSummary } from "../lib/evidence";
@@ -95,6 +96,7 @@ export function ProofPanel() {
         {" "}Atualizado a {new Date(data.em).toLocaleString("pt-PT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Lisbon" })}.
       </p>
       <SeloRegisto />
+      <QualityReport />
       {learning && <LearningSection data={learning} />}
       {!p ? (
         <div className="empty-box">Ainda nenhum dos jogos gravados terminou. Os primeiros resultados aparecem depois da próxima recolha.</div>

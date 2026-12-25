@@ -29,7 +29,12 @@ async function readData<T>(name: string, fetcher: typeof fetch = fetch): Promise
   if (running) return running as Promise<T | null>;
   const task = (async () => {
     try {
-      const response = await fetcher(`${BASE}/${name}`, { signal: AbortSignal.timeout(8000) });
+      const ask = () => fetcher(`${BASE}/${name}`, { signal: AbortSignal.timeout(8000) });
+      let response = await ask();
+      if (response.status >= 500 || response.status === 429) {
+        await new Promise((resolve) => setTimeout(resolve, 200 + Math.random() * 300));
+        response = await ask();
+      }
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const value = await response.json() as T;
       cache.set(name, { at: Date.now(), ok: true, value });
@@ -54,7 +59,9 @@ export async function primeClubElo(fetcher?: typeof fetch): Promise<void> {
 }
 export async function loadPublicPicks(fetcher?: typeof fetch): Promise<PublicPicks | null> {
   const file = await readData<PublicPicks>("escolhas.json", fetcher);
-  return Array.isArray(file?.escolhas) ? file : null;
+  if (!Array.isArray(file?.escolhas)) return null;
+  // Travão do administrador: esconde o que está por jogar e mantém os resultados à vista.
+  return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, pausa: true, escolhas: file.escolhas.filter((p) => p.won !== undefined) } : file;
 }
 /** Os registos são conferidos em cada recolha; aqui volta a conferir-se a corrente dos últimos meses. */
 const SEAL_MONTHS = 3;

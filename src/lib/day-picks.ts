@@ -11,6 +11,7 @@ export type DayPick = { match: MatchView; bet: TierBet; tier: TierId };
 export type DayPicks = Record<TierId, DayPick[]>;
 
 export const PICKS_SHOWN = 5;
+const MAX_CHANCE = 0.95;
 /** Sem isto a coluna enchia-se com a mesma aposta em jogos diferentes. */
 const SAME_MARKET = 2;
 
@@ -29,6 +30,8 @@ export function buildDayPicks({ matches, reports, betclic, now = Date.now() }: I
   const pick = (id: TierId) => {
     const ranked = tiers.flatMap(({ match, built }: { match: MatchView; built: BetTiers }) =>
       built[id].flatMap((bet) => {
+        // Quase certezas são quase sempre excesso de confiança, e a casa não as paga.
+        if (bet.probability > MAX_CHANCE) return [];
         // Só apostas que o resultado final decide, para se poder dizer depois se acertaram.
         if (resolveBinaryMarketOutcome(bet.market, 0, 0) === null) return [];
         // O modelo foi medido nas grandes ligas: com dados iguais, são elas que aparecem primeiro.
@@ -90,6 +93,12 @@ const KEEP_DAYS = 30;
 export type SavedPick = {
   day: string; tier: TierId; matchId: string; match: string; kickoff: string; market: string; title: string;
   probability: number; odds: number; score?: string; won?: boolean;
+  /** A odd é de uma casa; sem isto é a odd justa. */
+  casa?: true;
+  /** Versão do modelo que fez a escolha. */
+  v?: string;
+  /** Hipótese que as odds de fecho davam a esta aposta. */
+  fechoP?: number;
 };
 type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 
@@ -106,7 +115,7 @@ const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZ
 
 export const toSavedPick = (match: MatchView, bet: TierBet, tier: TierId): SavedPick => ({
   day: dayOf(match.kickoff), tier, matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market: bet.market, title: bet.title,
-  probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)),
+  probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)), ...(bet.bookOdds !== null ? { casa: true as const } : {}),
 });
 
 /**
@@ -160,7 +169,8 @@ export function hitRange(won: number, done: number): [number, number] {
 
 /** Registo público, igual para todos: a recolha grava antes dos jogos o que a página mostra. */
 export const PUBLIC_DAYS = 60;
-export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[] };
+/** `pausa`: o administrador desligou as recomendações. */
+export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[]; pausa?: true };
 
 /** Põe à frente as escolhas já gravadas no registo público: a página, o bot e a prova mostram as mesmas. */
 export function pinPublicPicks(live: DayPicks, saved: SavedPick[], matches: MatchView[], betsOf: (match: MatchView) => BetTiers | null, now = Date.now()): DayPicks {

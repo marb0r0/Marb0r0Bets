@@ -2,7 +2,8 @@ import { hasValidSession, isAuthConfigured } from "../auth.ts";
 import { classifyDbError, getSql } from "../db.ts";
 import { validateServerEnv } from "../env.ts";
 import { getEspnProxyStats } from "../espn-proxy.ts";
-import { buildOpsAlerts, feedResilience } from "../feed-resilience.ts";
+import { loadSummary } from "../dados.ts";
+import { buildOpsAlerts, feedResilience, MAX_COLLECTION_HOURS } from "../feed-resilience.ts";
 import {
   applySecurityHeaders,
   readQueryString,
@@ -16,6 +17,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
 
+  const summary = await loadSummary().catch(() => null), collected = Date.parse(summary?.em ?? "");
+  const collectionHours = Number.isFinite(collected) ? Number(((Date.now() - collected) / 3_600_000).toFixed(1)) : null;
   const base = {
     ok: true,
     mode: process.env.VERCEL_ENV === "preview" ? "preview" : "production",
@@ -23,6 +26,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     authConfigured: isAuthConfigured(),
     databaseConfigured: Boolean(process.env.DATABASE_URL),
     aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    dados: { horas: collectionHours, atrasados: collectionHours === null || collectionHours > MAX_COLLECTION_HOURS },
   };
 
   if (readQueryString(req, "deep") === "1" && hasValidSession(req)) {
@@ -54,6 +58,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       envEnvironment: envReport.environment,
       productionReady: envReport.productionReady,
       feeds,
+      collectionHours,
     });
     const overallOk = dbOk && (envReport.environment !== "production" || envReport.productionReady);
     return res.status(overallOk ? 200 : 503).json({

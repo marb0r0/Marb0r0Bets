@@ -1277,6 +1277,7 @@ async function setBotMenu(): Promise<boolean> {
 /** As escolhas de hoje ou, se já não houver nenhuma por jogar, as de amanhã. */
 async function loadPicksReply(): Promise<string | null> {
   const file = await loadPublicPicks().catch(() => null), now = Date.now(), appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
+  if (file?.pausa) return escapeTelegramMarkdownV2("As recomendações estão em pausa. Vê os resultados anteriores com /registo.");
   const today = lisbonDateKey(), tomorrow = lisbonDateKey(new Date(now + 86_400_000));
   const open = (file?.escolhas ?? []).some((p) => p.day === today && Date.parse(p.kickoff) > now);
   return (open ? formatDayPicks(file, today, { appUrl }) : formatDayPicks(file, tomorrow, { appUrl, tomorrow: true }) ?? formatDayPicks(file, today, { appUrl }));
