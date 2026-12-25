@@ -1,7 +1,11 @@
 /** O que o cartão das outras modalidades mostra: percentagens, estado do jogo e apostas, em frases simples. */
+import { buildSportTiers, handicapTitle, normalCdf, normalQuantile, type SportTierBet, type SportTiers } from "./apostas-modalidades.ts";
+import { TIERS, type TierId } from "./bet-tiers.ts";
 import { americanOddsToDecimal, powerDeVigBinary } from "./multi-sport-odds.ts";
+import { measuredTiers, pointsView, type PointsView } from "./pontos.ts";
 import type { MultiSportEvent, MultiSportEventSummary, OtherSport } from "./multi-sport-types.ts";
 
+export { handicapTitle };
 export type SportSide = "home" | "away";
 
 export const SPORT_NAME: Record<OtherSport, string> = {
@@ -15,20 +19,6 @@ export const SPORT_UNIT: Record<OtherSport, string> = {
 
 /** Desvio-padrão da diferença final nas ligas principais. */
 const MARGIN_SD: Partial<Record<OtherSport, number>> = { basketball: 12.5, "american-football": 13, hockey: 2.4, baseball: 4.3 };
-
-const normalCdf = (z: number): number => {
-  const t = 1 / (1 + 0.2316419 * Math.abs(z));
-  const tail = Math.exp((-z * z) / 2) * 0.3989423 * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
-  return z >= 0 ? 1 - tail : tail;
-};
-const normalQuantile = (p: number): number => {
-  let low = -6, high = 6;
-  for (let i = 0; i < 50; i++) {
-    const mid = (low + high) / 2;
-    if (normalCdf(mid) < p) low = mid; else high = mid;
-  }
-  return (low + high) / 2;
-};
 
 /** Parte do jogo já jogada, de 0 a 1, lida do relógio da ESPN ("7:32 - 3rd", "Halftime", "Top 5th"). */
 export function elapsedShare(event: Pick<MultiSportEvent, "sport" | "detail" | "espnSlug">): number | null {
@@ -105,19 +95,30 @@ export function withClosingOdds(event: MultiSportEvent, summary: MultiSportEvent
   } };
 }
 
+export const leagueKeyOf = (event: Pick<MultiSportEvent, "leagueKey" | "espnSlug">): string => event.leagueKey ?? event.espnSlug ?? "";
+export const eventPoints = (event: MultiSportEvent): PointsView | null => (event.sport === "tennis" ? null : pointsView(leagueKeyOf(event), event.home, event.away));
+
+/** Média entre o Elo e os pontos esperados: em jogos novos errou menos do que cada um sozinho. */
+export function modelHome(event: MultiSportEvent): { p: number; solid: boolean } | null {
+  const view = eventPoints(event), byPoints = view ? normalCdf((view.home - view.away) / view.sd.margem) : null;
+  const other = event.analysis?.modelProbHome ?? null, elo = event.analysis?.basis.startsWith("Elo com") ? other : null;
+  if (byPoints !== null) return { p: Math.min(0.97, Math.max(0.03, elo === null ? byPoints : (elo + byPoints) / 2)), solid: true };
+  return other === null ? null : { p: other, solid: elo !== null };
+}
+
 export type SportForecast = { home: number; away: number; source: "mercado" | "elo" | "modelo" | "ao vivo" };
 
 /** Antes do jogo manda o mercado sem margem, que acerta mais do que os nossos modelos; sem odds fica o modelo. */
 export function sportForecast(event: MultiSportEvent): SportForecast | null {
   const fair = marketHome(event);
-  const model = event.analysis?.modelProbHome ?? null;
-  const before = fair ?? model;
+  const model = modelHome(event);
+  const before = fair ?? model?.p ?? null;
   if (event.phase === "in") {
     const home = liveWinProbability(event, before);
     return home === null ? null : { home, away: 1 - home, source: "ao vivo" };
   }
   if (event.phase === "post" || before === null) return null;
-  return { home: before, away: 1 - before, source: fair !== null ? "mercado" : event.analysis?.basis.startsWith("Elo com") ? "elo" : "modelo" };
+  return { home: before, away: 1 - before, source: fair !== null ? "mercado" : model?.solid ? "elo" : "modelo" };
 }
 
 export type SportBet = { id: string; market: string; title: string; probability: number; fairOdds: number; bookOdds: number | null; testing: boolean };
@@ -132,39 +133,31 @@ export const winnerPick = (event: MultiSportEvent, side: SportSide): SportBet | 
   };
 };
 
-/** "cobre -4.5" passa a "vence por 5 ou mais pontos". */
-export function handicapTitle(team: string, line: number, unit: string): string {
-  if (line === 0) return `${team} vence (empate devolve)`;
-  const whole = Number.isInteger(line);
-  if (line < 0) {
-    const by = Math.floor(-line) + 1;
-    return `${team} vence por ${by} ou mais ${unit}${whole ? ` (por ${-line}, devolvem)` : ""}`;
-  }
-  const by = Math.floor(line) + 1;
-  return by === 1 ? `${team} não perde` : `${team} não perde por ${by} ou mais ${unit}${whole ? ` (por ${line}, devolvem)` : ""}`;
+/** Os quatro torneios maiores jogam-se, nos homens, à melhor de cinco sets. */
+const isBestOfFive = (event: MultiSportEvent) => event.espnSlug === "atp" && /australian open|roland garros|french open|wimbledon|us open/i.test(event.competition);
+/** Um tipo de aposta que falhou o previsto por mais de 4 pontos em jogos que cheguem não se mostra. */
+const MAX_GAP = 0.04, MIN_CASES = 200;
+export function trusted(league: string, bet: Pick<SportTierBet, "kind">, tier: TierId): boolean {
+  const all = measuredTiers(league), seen = all?.[`${bet.kind} ${tier}`];
+  if (bet.kind === "sets") return Boolean(seen && seen.n >= MIN_CASES && Math.abs(seen.certo - seen.previsto) <= MAX_GAP);
+  return !seen || seen.n < MIN_CASES || Math.abs(seen.certo - seen.previsto) <= MAX_GAP;
 }
 
-/** O vencedor mais provável e, quando há linhas publicadas, o que o modelo espera do total e do handicap. */
-export function sportBets(event: MultiSportEvent): SportBet[] {
+/** As apostas de um jogo por disputar, em três níveis de risco. */
+export function sportTiers(event: MultiSportEvent): SportTiers | null {
   const forecast = sportForecast(event);
-  if (!forecast || event.phase !== "pre") return [];
-  const unit = SPORT_UNIT[event.sport];
-  const winner = winnerPick(event, forecast.home >= forecast.away ? "home" : "away");
-  const others = (event.analysis?.preMatchStudy?.topOpportunities ?? []).flatMap((item): SportBet[] => {
-    const { probability } = item;
-    // Uma linha do mercado vale perto de 50%: muito acima disso o erro é do modelo.
-    if (probability === null || !(probability >= 0.5) || probability > 0.75) return [];
-    let title: string | null = null;
-    if (item.id === "ms-ou") title = `${item.market} ${unit}`;
-    if (item.id === "ms-tennis-sets") title = item.market;
-    if (item.id === "ms-spread") {
-      const team = item.selection.startsWith(event.home) ? event.home : event.away;
-      const line = Number(/([+-]?\d+(?:\.\d+)?)$/.exec(item.selection)?.[1] ?? NaN);
-      title = Number.isFinite(line) ? handicapTitle(team, line, unit) : null;
-    }
-    return title ? [{ id: item.id, market: item.market, title, probability, fairOdds: 1 / probability, bookOdds: null, testing: true }] : [];
+  if (!forecast || event.phase !== "pre" || forecast.source === "modelo") return null;
+  const view = eventPoints(event), line = event.odds?.overUnder ?? null, league = leagueKeyOf(event);
+  const total = view ? view.home + view.away : null;
+  // Uma linha da casa muito longe dos pontos habituais é engano da fonte.
+  const centre = view && total !== null ? (line !== null && Math.abs(line - total) < 2.5 * view.sd.total ? line : total) : null;
+  const tiers = buildSportTiers({
+    home: event.home, away: event.away, unit: SPORT_UNIT[event.sport], pHome: forecast.home, bookHome: event.odds?.homeOdds, bookAway: event.odds?.awayOdds,
+    marginSd: view?.sd.margem, teamSd: view?.sd.equipa, sets: event.sport === "tennis" ? (isBestOfFive(event) ? 3 : 2) : null,
+    total: view && centre !== null ? { mean: centre, sd: view.sd.total, over: total! >= (centre === line ? line! : view.mean) } : null,
   });
-  return [...(winner ? [winner] : []), ...others];
+  for (const { id } of TIERS) tiers[id] = tiers[id].filter((bet) => trusted(league, bet, id));
+  return tiers;
 }
 
 const MIN_FAIR_ODDS = 1.1;

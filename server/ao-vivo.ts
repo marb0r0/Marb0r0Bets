@@ -12,7 +12,8 @@ const LIVE_TTL = 45_000, TODAY_TTL = 90_000, OLD_TTL = 30 * 60_000, HOUR = 3_600
 export type SourceMatch = {
   home?: string; away?: string; home_score?: string | number | null; away_score?: string | number | null;
   home_shootout_score?: number | null; status?: string; status_text?: string; live_minute?: string | number | null;
-  coverage_mlive?: boolean; time?: string; url?: string; competition_slug?: string; country_slug?: string;
+  coverage_mlive?: boolean; time?: string; url?: string; competition?: string; competition_slug?: string; country_slug?: string;
+  home_logo?: string; away_logo?: string; home_slug?: string; away_slug?: string;
 };
 export type Wanted = { id: string; liga: string; inicio: string; casa: string; fora: string };
 
@@ -51,8 +52,9 @@ async function ask(path: string, ttl: number, fetcher: typeof fetch): Promise<un
   inflight.set(path, task);
   return task;
 }
-async function list(query: string, ttl: number, fetcher: typeof fetch): Promise<{ rows: SourceMatch[]; full: boolean }> {
-  const body = await ask(`fixtures/?sport=football&limit=${PAGE}&${query}`, ttl, fetcher) as { matches?: SourceMatch[] } | null;
+export type SourceSport = "football" | "basketball";
+export async function list(query: string, ttl: number, fetcher: typeof fetch, sport: SourceSport = "football"): Promise<{ rows: SourceMatch[]; full: boolean }> {
+  const body = await ask(`fixtures/?sport=${sport}&limit=${PAGE}&${query}`, ttl, fetcher) as { matches?: SourceMatch[] } | null;
   const rows = Array.isArray(body?.matches) ? body.matches : [];
   // Uma lista que não chegou trata-se como cortada: pergunta-se campeonato a campeonato, que é mais leve.
   return { rows, full: !body || rows.length >= PAGE };
@@ -267,6 +269,12 @@ export function readDetail(raw: unknown): MatchDetail | null {
   return { statistics, timeline, lineups, status: statistics.length || timeline.length || lineups.home || lineups.away ? "available" : "partial", updatedAt: new Date().toISOString(), credito: true };
 }
 
+/** Jogos de uma equipa, do mais recente para o mais antigo. */
+export async function teamGames(slug: string, sport: SourceSport, fetcher: typeof fetch = fetch): Promise<SourceMatch[]> {
+  if (!/^[a-z0-9-]{2,80}$/.test(slug)) return [];
+  const body = await ask(`team/?sport=${sport}&slug=${slug}&limit=20`, OLD_TTL, fetcher) as { matches?: SourceMatch[] } | null;
+  return Array.isArray(body?.matches) ? body.matches : [];
+}
 export async function liveDetail(fonte: string, fetcher: typeof fetch = fetch): Promise<MatchDetail | null> {
   if (!/^[a-z0-9]{8,24}$/.test(fonte)) return null;
   return readDetail(await ask(`match/?sport=football&id=${fonte}`, LIVE_TTL, fetcher));

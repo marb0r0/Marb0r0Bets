@@ -1,4 +1,6 @@
+import { betOutcome } from "./apostas-modalidades.ts";
 import { settleTipBankrollOnServer } from "./bankroll-remote.ts";
+import { WORLD_NAMES } from "./basquete-mundo.ts";
 import { espnDateOf } from "./multi-sport-ledger.ts";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
 import { loadTipJournal, updateTipOutcome, type SimpleStorage, type TipJournalEntry } from "./tip-journal.ts";
@@ -14,6 +16,10 @@ export function sportTipOutcome(tip: Pick<TipJournalEntry, "market" | "selection
   if (!Number.isFinite(home) || !Number.isFinite(away) || home + away === 0) return null;
   const compare = (value: number): Outcome => (value > 0 ? "won" : value < 0 ? "lost" : "void");
 
+  if (/^(Pontos|Sets?) /.test(tip.market)) {
+    const won = betOutcome(tip, { home: event.home, away: event.away, hs: home, as: away });
+    return won === null ? null : won ? "won" : "lost";
+  }
   const winner = tip.market === "1" ? event.home : tip.market === "2" ? event.away : /^Vencedor · (.+)$/.exec(tip.market)?.[1];
   if (winner) return winner === event.home ? compare(home - away) : winner === event.away ? compare(away - home) : null;
 
@@ -46,7 +52,7 @@ export async function settlePendingSportTips(
   const due = loadTipJournal(storage).filter((tip) =>
     (!tip.outcome || tip.outcome === "pending") && competitions.has(tip.league) && Date.parse(tip.kickoff) < now - AFTER_START);
   if (!due.length) return 0;
-  const dates = [...new Set(due.map((tip) => espnDateOf(tip.kickoff)))].sort().slice(-4);
+  const dates = [...new Set(due.flatMap((tip) => [espnDateOf(tip.kickoff), ...(WORLD_NAMES.has(tip.league) ? [tip.kickoff.slice(0, 10)] : [])]))].sort().slice(-4);
   const leagues = new Set(due.map((tip) => tip.league));
   const events = new Map((await Promise.all(dates.map((date) => load(date, leagues)))).flat().map((event) => [event.id, event]));
   let settled = 0;

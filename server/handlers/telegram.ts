@@ -1,13 +1,14 @@
+import { dayOf } from "../../src/lib/day-picks.ts";
 import { ptTelegram } from "../../src/pt/texto.ts";
 import { matchApiFootballOdds } from "../api-football.ts";
 import { lisbonDateKey, lisbonDateOffsetKey, lisbonHourMinute, lisbonShortDateLabel, safeEqualSecret } from "./telegram/helpers.ts";
 import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evidence.ts";
 import { applyHistoricalStrengthToMatch, fetchFootballBoardByDateDirect, footballDateKey, type MatchView } from "../../src/lib/football.ts";
-import { loadClubs, loadLeagueHistory, loadPublicPicks, loadSeal, loadSeason, primeClubElo } from "../dados.ts";
+import { loadClubs, loadLeagueHistory, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, primeClubElo } from "../dados.ts";
 import { addOpenGames, openDay } from "../open-games.ts";
 import { buildBetTiers } from "../../src/lib/bet-tiers.ts";
 import { rankClubs } from "../../src/lib/duelo.ts";
-import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, formatDayPicks, formatDuel, formatPublicRecord, formatSeason, formatTeamMatch, helpText, KEYBOARD } from "../../src/lib/telegram-escolhas.ts";
+import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, formatDayPicks, formatDuel, formatPublicRecord, formatSeason, formatSportPicks, formatTeamMatch, helpText, KEYBOARD } from "../../src/lib/telegram-escolhas.ts";
 import { pickLiveCall, pickOvertaking, probabilitiesByMarket, type SentForecast } from "../../src/lib/telegram-forecast.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
 import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
@@ -1368,6 +1369,8 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     reply = formatPublicRecord(file, seal?.selo ?? null, siteUrl);
   } else if (parsed.command === "epoca") {
     reply = formatSeason(await loadSeason(), parsed.text ?? "", siteUrl);
+  } else if (parsed.command === "modalidades") {
+    reply = formatSportPicks(await loadSportPicks(), dayOf(new Date().toISOString()), siteUrl);
   } else if (parsed.command === "duelo") {
     reply = formatDuel(rankClubs(await loadClubs()), parsed.text ?? "", siteUrl);
   } else if (parsed.command === "jogo") {

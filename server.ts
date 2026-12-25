@@ -5,6 +5,7 @@ import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import oddsHandler from "./server/handlers/odds.ts";
 import aoVivoHandler from "./server/handlers/ao-vivo.ts";
+import modalidadesHandler from "./server/handlers/modalidades.ts";
 import dadosHandler from "./server/handlers/dados.ts";
 import cs2Handler from "./server/handlers/cs2.ts";
 import multiSportHandler from "./server/handlers/multi-sport.ts";
@@ -471,6 +472,10 @@ async function startServer() {
 
   app.all("/api/ao-vivo", (req: Request, res: Response) => {
     void aoVivoHandler(toApiRequest(req), res as unknown as ApiResponse);
+  });
+
+  app.all("/api/modalidades", (req: Request, res: Response) => {
+    void modalidadesHandler(toApiRequest(req), res as unknown as ApiResponse);
   });
 
   app.all("/api/odds", (req: Request, res: Response) => {

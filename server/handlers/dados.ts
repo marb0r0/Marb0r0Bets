@@ -1,4 +1,4 @@
-import { loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSummary } from "../dados.ts";
+import { loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadSummary } from "../dados.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
 const MAX_HISTORY = 420;
@@ -45,6 +45,14 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
     // As notas de cada equipa já viajam com os jogos; aqui segue só o resumo do teste.
     const summary = market?.grupos ? { em: market.em, odds: market.odds, grupos: market.grupos } : null;
     return send({ mercado: summary }, Boolean(summary));
+  }
+  if (action === "pontos") {
+    const points = await loadPoints();
+    return send({ pontos: points }, Boolean(points));
+  }
+  if (action === "escolhas-modalidades") {
+    const picks = await loadSportPicks();
+    return send({ escolhas: picks }, Boolean(picks));
   }
   if (action === "elo") {
     const elo = await loadElo();

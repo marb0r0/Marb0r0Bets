@@ -1,3 +1,4 @@
+import { WORLD_NAMES, worldEvent, type WorldGame } from "./basquete-mundo.ts";
 import { isOwnSingles } from "./elo.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
 import { fetchCachedEspnJson, resetSharedEspnCacheForTests } from "./espn-cache.ts";
@@ -558,6 +559,20 @@ async function fetchProvider(
   }
 }
 
+/** Basquetebol europeu e do resto do mundo, através do nosso servidor. */
+async function fetchWorld(date: string): Promise<ProviderResult> {
+  const name = "Basquetebol europeu";
+  if (typeof window === "undefined") return { events: [], ok: true, name };
+  try {
+    const response = await fetch(`/api/modalidades?dia=${date}`, { headers: { accept: "application/json" }, signal: timeoutSignal(12_000) });
+    if (!response.ok) return { events: [], ok: false, name };
+    const { jogos } = (await response.json()) as { jogos?: WorldGame[] };
+    return { events: (Array.isArray(jogos) ? jogos : []).map(worldEvent), ok: true, name };
+  } catch {
+    return { events: [], ok: false, name };
+  }
+}
+
 /** ESPN scoreboards plus free-tier server-side provider proxies. Only real records & published odds are analyzed. */
 export async function loadMultiSportBoard(
   offset = 0,
@@ -580,6 +595,7 @@ export async function loadMultiSportBoard(
 
     const results = await Promise.all([
       ...espnList.map((config) => fetchCompetition(config, date, force)),
+      ...(typeof window === "undefined" ? [] : [fetchWorld(date)]),
       fetchProvider(
         "/api/multi-sport?sport=handball&date=" + date,
         "Andebol · chave gratuita"
@@ -648,7 +664,7 @@ export async function loadMultiSportBoard(
   return task;
 }
 
-export const COMPETITION_NAMES: ReadonlySet<string> = new Set([...CORE_COMPETITIONS, ...EXPANDED_COMPETITIONS].map((config) => config.name));
+export const COMPETITION_NAMES: ReadonlySet<string> = new Set([...[...CORE_COMPETITIONS, ...EXPANDED_COMPETITIONS].map((config) => config.name), ...WORLD_NAMES]);
 
 export async function loadMultiSportEventsForDateStr(
   dateYyyyMmDd: string,
@@ -659,9 +675,11 @@ export async function loadMultiSportEventsForDateStr(
   const espnList = (includeExpandedSports
     ? [...CORE_COMPETITIONS, ...EXPANDED_COMPETITIONS]
     : CORE_COMPETITIONS).filter((config) => !onlyCompetitions || onlyCompetitions.has(config.name));
-  const results = await Promise.all(
-    espnList.map((config) => fetchCompetition(config, dateYyyyMmDd))
-  );
+  const wantsWorld = !onlyCompetitions || [...onlyCompetitions].some((name) => WORLD_NAMES.has(name));
+  const results = await Promise.all([
+    ...espnList.map((config) => fetchCompetition(config, dateYyyyMmDd)),
+    ...(wantsWorld ? [fetchWorld(dateYyyyMmDd)] : []),
+  ]);
   const byId = new Map<string, MultiSportEvent>();
   for (const result of results) {
     for (const event of result.events) byId.set(event.id, event);

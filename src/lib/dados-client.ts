@@ -5,6 +5,8 @@ import type { MarketFile } from "./market-strength";
 import type { PublicPicks } from "./day-picks";
 import type { EloFile } from "./elo";
 import type { EvidenceSummary } from "./evidence";
+import type { PublicSportPicks } from "./escolhas-modalidades";
+import type { PointsFile } from "./pontos";
 import type { Learning } from "./learning";
 import { readSeen, rewritten, SEAL_SEEN_KEY, type SealHead } from "./selo";
 import type { TeamProfile } from "./team-profile";
@@ -93,6 +95,23 @@ export function fetchElo(): Promise<EloFile | null> {
     return r?.elo ?? null;
   });
   return elo;
+}
+
+let points: Promise<PointsFile | null> | null = null;
+export function fetchPoints(): Promise<PointsFile | null> {
+  points ??= get<{ pontos: PointsFile | null }>("pontos").then((r) => {
+    if (!r?.pontos) points = null;
+    return r?.pontos ?? null;
+  });
+  return points;
+}
+let sportPicks: Promise<PublicSportPicks | null> | null = null;
+export function fetchSportPicks(): Promise<PublicSportPicks | null> {
+  sportPicks ??= get<{ escolhas: PublicSportPicks | null }>("escolhas-modalidades").then((r) => {
+    if (!Array.isArray(r?.escolhas?.escolhas)) sportPicks = null;
+    return sportPicks ? r!.escolhas : null;
+  });
+  return sportPicks;
 }
 
 const profiles = new Map<string, Promise<Record<string, TeamProfile>>>();

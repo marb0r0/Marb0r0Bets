@@ -169,6 +169,10 @@ export type MultiSportEvent = {
   competition: string;
   espnSport?: string | null;
   espnSlug?: string | null;
+  /** Campeonato no nosso modelo de pontos, quando não é da ESPN. */
+  leagueKey?: string | null;
+  /** Nomes das duas equipas na fonte europeia, para pedir os últimos jogos. */
+  slugs?: [home: string, away: string] | null;
   home: string;
   away: string;
   start: string;

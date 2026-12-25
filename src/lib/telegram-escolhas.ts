@@ -2,6 +2,7 @@
 import { LIVE_SOURCE } from "./ao-vivo.ts";
 import { TIERS, type BetTiers, type TierId } from "./bet-tiers.ts";
 import { hitRange, tally, type PublicPicks, type SavedPick } from "./day-picks.ts";
+import type { PublicSportPicks } from "./escolhas-modalidades.ts";
 import { duel, findClubs, plainName, type RankedClub } from "./duelo.ts";
 import { SEASON_LEAGUES, type SeasonFile } from "./epoca.ts";
 import { forecastProbabilities, type MatchView } from "./football.ts";
@@ -40,6 +41,21 @@ export function formatDayPicks(file: PublicPicks | null, dayKey: string, options
   return [
     `🎯 *${e(options.tomorrow ? "Escolhas de amanhã" : "Escolhas do dia")}* · ${e(day(`${dayKey}T12:00:00Z`))}`, "",
     ...(star.length ? [...star, ""] : []), blocks.join("\n\n"), "", `_${e(RULE)}_`, ...link(options.appUrl),
+  ].join("\n");
+}
+
+/** As escolhas de hoje das outras modalidades, com o que já acertaram. */
+export function formatSportPicks(file: PublicSportPicks | null, dayKey: string, appUrl?: string | null): string {
+  const picks = (file?.escolhas ?? []).filter((p) => p.day === dayKey), done = tally(file?.escolhas ?? []);
+  const blocks = TIERS.flatMap(({ id, name, range }) => {
+    const list = picks.filter((p) => p.tier === id).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
+    return list.length ? [`${ICON[id]} *${e(name)}* _${e(range)}_\n${list.map((p) => `${line(p)} · ${e(p.liga)}`).join("\n")}`] : [];
+  });
+  return [
+    `🏀 *${e("Outras modalidades")}* · ${e(day(`${dayKey}T12:00:00Z`))}`, "",
+    blocks.length ? blocks.join("\n\n") : e("Ainda não há escolhas para hoje. São feitas a partir das 8 da manhã, quando há jogos com dados que cheguem."), "",
+    ...(done.done ? [e(`Até agora: ${done.won} certas em ${done.done}.`)] : []), ...(blocks.length ? [`_${e(RULE)}_`] : []),
+    ...(picks.some((p) => p.matchId.startsWith("bm-")) ? [`[Powered by SportScore](${LIVE_SOURCE.url})`] : []), ...link(appUrl),
   ].join("\n");
 }
 
@@ -153,6 +169,7 @@ export const BOT_MENU = [
   { command: "jogo", description: "Prognóstico de uma equipa: /jogo Benfica" },
   { command: "live", description: "Jogos a decorrer" },
   { command: "hoje", description: "Todos os jogos de hoje" },
+  { command: "modalidades", description: "Escolhas de basquetebol, hóquei, ténis e outras" },
   { command: "epoca", description: "Quem pode ser campeão: /epoca Espanha" },
   { command: "duelo", description: "Dois clubes quaisquer: /duelo Benfica - Real Madrid" },
   { command: "registo", description: "O que acertámos e falhámos" },
@@ -162,6 +179,6 @@ export const BOT_MENU = [
 ];
 export const helpText = (): string => [
   `*${e("O que podes pedir")}*`, "",
-  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: jogos a decorrer", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
+  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🏀 /modalidades: as escolhas de basquetebol, hóquei e outras", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: jogos a decorrer", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
   `_${e("A percentagem é a hipótese de acertar. Com 80%, falha 1 em cada 5.")}_`,
 ].join("\n");

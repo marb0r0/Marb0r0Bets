@@ -570,3 +570,32 @@ td.num-col,
 .live-credit { text-align: center; padding: 8px 16px 20px; margin: 0; }
 .pref-escudo { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 10px 0; }
 .pref-escudo select { width: auto; min-width: 150px; }
+
+/* Outras modalidades */
+.sport-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px 0 12px; }
+.sport-chips::-webkit-scrollbar { display: none; }
+.sport-chips button { flex: none; min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.sport-chips button span { color: var(--text-muted); font-weight: 500; margin-left: 4px; }
+.sport-chips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.sport-chips button[aria-pressed="true"] span { color: inherit; }
+.sport-pick-list { list-style: none; margin: 12px 0; padding: 0; border-radius: 14px; background: var(--surface); overflow: hidden; }
+.sport-pick-list li { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.sport-pick-list li + li { border-top: 1px solid var(--line); }
+.sport-pick-main { flex: 1; min-width: 0; display: grid; gap: 2px; text-align: left; background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.sport-pick-main:disabled { cursor: default; opacity: 1; }
+.sport-pick-main span { color: var(--text-muted); font-size: 0.88rem; overflow-wrap: anywhere; }
+.sport-pick-list .secondary-btn { flex: none; display: grid; justify-items: center; min-width: 72px; padding: 6px 10px; }
+.sport-pick-list .secondary-btn small { font-weight: 500; }
+.sport-pick-end { flex: none; width: 72px; display: grid; place-items: center; }
+.sport-pick-end.is-won, .sport-form .is-won { color: var(--positive); }
+.sport-pick-end.is-lost, .sport-form .is-lost { color: var(--danger); }
+.sport-last { width: 100%; }
+.sport-last h4 { margin: 18px 0 8px; }
+.sport-last-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px 28px; }
+.sport-last h5 { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 6px; font-size: 0.95rem; }
+.sport-last-grid ul { list-style: none; margin: 0; padding: 0; font-size: 0.88rem; }
+.sport-last-grid li { display: flex; gap: 10px; padding: 4px 0; }
+.sport-last-grid li span { flex: 1; min-width: 0; color: var(--text-muted); }
+.sport-last-grid time { color: var(--text-muted); }
+.sport-form { display: inline-flex; gap: 6px; }
+.sport-form i { font-style: normal; font-weight: 700; }

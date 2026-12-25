@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setPoints, type PointsFile } from "./pontos.ts";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
-import { elapsedShare, handicapTitle, leaderLines, liveWinProbability, sportBets, sportForecast, startLabel, topSportPicks, winnerPick, withClosingOdds } from "./sport-card.ts";
+import { elapsedShare, handicapTitle, leaderLines, liveWinProbability, sportForecast, sportTiers, startLabel, topSportPicks, winnerPick, withClosingOdds } from "./sport-card.ts";
 
 const game = (extra: Record<string, unknown> = {}): MultiSportEvent => ({
   id: "1", sport: "basketball", competition: "NBA", espnSport: "basketball", espnSlug: "nba", home: "Knicks", away: "Celtics", start: "2026-12-23T00:30Z",
@@ -19,14 +20,40 @@ test("antes do jogo a percentagem vem do mercado; sem odds vem do modelo", () =>
   assert.equal(sportForecast(game({ phase: "post" })), null);
 });
 
-test("as apostas leem-se sem jargão e deixam de fora as certezas do modelo", () => {
-  const bets = sportBets(game());
-  assert.deepEqual(bets.map((b) => b.title), ["Knicks vence", "Celtics não perde por 7 ou mais pontos"]);
-  assert.deepEqual(bets.map((b) => b.testing), [false, true]);
+const team = (o: number, d: number) => ({ o, d, n: 30, epoca: "2027", ultimo: Date.parse("2026-12-21T00:00Z"), forma: "VDVVV" });
+const pointsFile = (medido = {}): PointsFile => ({ em: "", ligas: { nba: { k: 0.05, carry: 0.5, casa: 2, desvio: { total: 18, margem: 14, equipa: 11.5 }, medido, ligas: { nba: { media: 112, n: 900 } }, equipas: { knicks: team(4, -2), celtics: team(1, 1) } } } });
+
+test("três níveis de apostas que não se contradizem, com a odd da casa quando existe", () => {
+  setPoints(pointsFile());
+  const tiers = sportTiers(game())!, all = [...tiers.cautelosas, ...tiers.normais, ...tiers.arriscadas];
+  assert.ok(tiers.cautelosas.length >= 3 && tiers.arriscadas.length >= 2);
+  assert.ok(tiers.cautelosas.every((b) => b.fairOdds <= 1.25) && tiers.arriscadas.every((b) => b.fairOdds > 1.6));
+  assert.equal(all.find((b) => b.kind === "vencedor")?.bookOdds, 1.36);
+  assert.ok(all.filter((b) => b.kind !== "total").every((b) => b.title.startsWith("Knicks")));
+  assert.equal(new Set(all.filter((b) => b.kind === "total").map((b) => b.title.split(" ")[0])).size, 1);
   assert.equal(winnerPick(game(), "away")?.bookOdds, 3.1);
   assert.equal(handicapTitle("Knicks", -4.5, "pontos"), "Knicks vence por 5 ou mais pontos");
   assert.equal(handicapTitle("Knicks", -4, "pontos"), "Knicks vence por 5 ou mais pontos (por 4, devolvem)");
   assert.equal(handicapTitle("Knicks", 0.5, "pontos"), "Knicks não perde");
+  setPoints(null);
+  assert.deepEqual(Object.values(sportTiers(game())!).flat().map((b) => b.kind), ["vencedor"], "sem histórico fica só o vencedor");
+});
+
+test("um tipo de aposta que falhou no teste deixa de aparecer", () => {
+  setPoints(pointsFile({ "total cautelosas": { n: 1800, previsto: 0.86, certo: 0.79 }, "handicap cautelosas": { n: 40, previsto: 0.86, certo: 0.7 } }));
+  const kinds = sportTiers(game())!.cautelosas.map((b) => b.kind);
+  assert.ok(!kinds.includes("total") && kinds.includes("handicap"), "só conta com casos que cheguem");
+  setPoints(null);
+});
+
+test("os sets do ténis só aparecem depois de medidos", () => {
+  const match = game({ sport: "tennis", espnSlug: "atp", competition: "ATP · Brisbane International" });
+  assert.deepEqual(Object.values(sportTiers(match)!).flat().map((b) => b.kind), ["vencedor"]);
+  const medido = Object.fromEntries(["cautelosas", "normais", "arriscadas"].map((t) => [`sets ${t}`, { n: 500, previsto: 0.6, certo: 0.61 }]));
+  setPoints({ em: "", ligas: { atp: { ...pointsFile().ligas.nba, medido } } });
+  const titles = Object.values(sportTiers(match)!).flat().map((b) => b.title);
+  assert.ok(titles.includes("Knicks ganha pelo menos um set") && titles.includes("Menos de 2,5 sets"));
+  setPoints(null);
 });
 
 test("lê o relógio da ESPN", () => {
