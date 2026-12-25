@@ -38,3 +38,19 @@ test("a mensagem do Telegram continua a ser MarkdownV2 válido", () => {
   const out = ptTelegram("*GREEN* Casa 0\\.0 \\(DNB\\) @ 1\\.85 /live [app](https://x.pt/?tab=live)");
   assert.equal(out, "*GANHA* Casa \\(empate anula\\) @ 1,85 /live [app](https://x.pt/?tab=live)");
 });
+
+test("clubes, seleções e provas ficam como se escrevem em Portugal", () => {
+  const cases: Array<[string, string]> = [
+    ["FC Famalicao", "FC Famalicão"], ["Vitória de Guimaraes – Maritimo", "Vitória de Guimarães – Marítimo"], ["Bayern Munich vence", "Bayern de Munique vence"], ["Valencia – Sevilla", "Valência – Sevilha"],
+    ["Spain vs Jordan", "Espanha vs Jordânia"], ["AFC Champions League Elite", "Liga dos Campeões da Ásia Elite"], ["Champions League", "Liga dos Campeões"], ["Coupe de France", "Taça de França"],
+  ];
+  for (const [from, to] of cases) assert.equal(pt(from), to, from);
+  for (const name of ["Jordan Pickford", "Enner Valencia", "Paris Saint-Germain", "Premier League", "Twin Spin", "Fernando Guimaraesinho"]) assert.equal(pt(name), name);
+});
+
+test("a explicação das slots fica em português, com concordância", () => {
+  assert.equal(pt("10 Free Spins com Wilds"), "10 rodadas grátis com Wilds");
+  assert.equal(pt("Regista os teus spins reais"), "Regista as tuas rodadas reais");
+  assert.equal(pt("Cada spin em slots"), "Cada rodada em slots");
+  assert.equal(pt("1 em 43 sp"), "1 em 43 rodadas");
+});
