@@ -4,7 +4,7 @@ import { crestPath } from "../src/lib/emblemas.ts";
 import { applyHistoricalStrengthToMatch, boardFromEvents, fetchFootballBoardByDateDirect, fetchStillLive, footballDateKey, type Board, type EspnEvent, type TeamIdentity } from "../src/lib/football.ts";
 import type { OpenGame } from "../src/lib/open-leagues.ts";
 import { liveStates, waitingState } from "./ao-vivo.ts";
-import { absencesOf, withAbsentees } from "./baixas.ts";
+import { withAbsentees } from "./baixas-jogo.ts";
 import { loadAbsenceWeight, loadFinals, loadOpenGames, loadProfiles, primeClubElo } from "./dados.ts";
 import { apiFootballKey } from "./env.ts";
 
@@ -101,7 +101,8 @@ const isPlaying = (m: Board["matches"][number]) => m.phase === "in" || (m.phase 
 async function noteAbsentees(matches: Board["matches"], date: string): Promise<Board["matches"]> {
   if (!apiFootballKey() || ![footballDateKey(0), footballDateKey(1)].includes(date) || !matches.some((m) => m.phase === "pre")) return matches;
   try {
-    const day = await absencesOf(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}`, { key: apiFootballKey() });
+    // Só o servidor precisa disto: a recolha do dia usa este ficheiro sem pacotes instalados.
+    const { absencesOf } = await import("./baixas.ts"), day = await absencesOf(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}`, { key: apiFootballKey() });
     if ("error" in day) return matches;
     const ids = matches.flatMap((m) => (m.phase === "pre" ? [m.homeTeam?.id, m.awayTeam?.id] : [])).filter((id): id is string => Boolean(id));
     const [profiles, peso] = await Promise.all([loadProfiles(ids), loadAbsenceWeight().catch(() => null)]);

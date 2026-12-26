@@ -15,7 +15,7 @@
  * Só guarda dados públicos de jogos: nenhuma aposta, conta ou conversa.
  * Uso: node --experimental-strip-types scripts/recolher.ts --dir=dados
  */
-import { withAbsentees, type AbsenceRow } from "../server/baixas.ts";
+import { withAbsentees, type AbsenceRow } from "../server/baixas-jogo.ts";
 import { measureAbsences } from "../src/lib/baixas.ts";
 import { APP_URL } from "../src/lib/app-url.ts";
 import fs from "node:fs";

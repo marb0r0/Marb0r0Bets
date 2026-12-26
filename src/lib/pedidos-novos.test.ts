@@ -31,7 +31,7 @@ const raw = [{ name: "1xBet", bets: [{ name: "3Way Result", values: [{ value: "H
   { name: "Betano", bets: [{ name: "3Way Result", values: [{ value: "Home", odd: "1.60" }, { value: "Draw", odd: "9" }, { value: "Away", odd: "2.80" }] }] }];
 test("compara as casas e encontra o preço de cada aposta", () => {
   const table = readPrices("handball", raw, "2026-12-26T10:00:00Z"), fair = fairOf(table, ["1", "X", "2"])!;
-  assert.ok(Math.abs(fair[0] + fair[1] + fair[2] - 1) < 1e-9 && fair[0] > 0.56 && fair[0] < 0.6);
+  assert.ok(Math.abs(fair[0] + fair[1] + fair[2] - 1) < 1e-9 && fair[0] > 0.56 && fair[0] < 0.64);
   assert.equal(mainLine(table), 57.5);
   assert.deepEqual(pricesFor(table, "1").map((p) => [p.casa, p.odd, p.licenca]), [["Betano", 1.6, true], ["1xBet", 1.56, false]]);
   const key = (market: string, title = market) => priceKey({ market, title }, "Savehof", "Alingsas");

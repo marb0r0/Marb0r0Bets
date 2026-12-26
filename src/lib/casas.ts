@@ -35,11 +35,18 @@ export function readPrices(sport: PriceSport, books: RawBook[], em: string): Pri
   return { em, casas, precos };
 }
 
+/** Tira a margem pela potência: dividir por igual dava hipóteses a mais a quem quase não as tem. */
+function withoutMargin(raw: number[]): number[] {
+  let low = 0.5, high = 3;
+  for (let i = 0; i < 40; i++) { const k = (low + high) / 2; if (raw.reduce((s, v) => s + v ** k, 0) > 1) low = k; else high = k; }
+  const all = raw.map((v) => v ** low), sum = all.reduce((s, v) => s + v, 0);
+  return all.map((v) => v / sum);
+}
 /** Hipótese justa de um conjunto de resultados que se excluem, sem a margem das casas. `null` com menos de uma casa completa. */
 export function fairOf(table: PriceTable, keys: string[]): number[] | null {
   const byBook = new Map<number, number[]>();
   keys.forEach((key, i) => { for (const [book, odd] of table.precos[key] ?? []) { const row = byBook.get(book) ?? []; row[i] = 1 / odd; byBook.set(book, row); } });
-  const full = [...byBook.values()].filter((r) => keys.every((_, i) => r[i] > 0)).map((r) => { const sum = r.reduce((s, v) => s + v, 0); return r.map((v) => v / sum); });
+  const full = [...byBook.values()].filter((r) => keys.every((_, i) => r[i] > 0)).map(withoutMargin);
   return full.length ? keys.map((_, i) => full.reduce((s, r) => s + r[i], 0) / full.length) : null;
 }
 export const averageOdds = (table: PriceTable, key: string): number | null => { const list = table.precos[key]; return list?.length ? Number((list.reduce((s, [, o]) => s + o, 0) / list.length).toFixed(2)) : null; };
