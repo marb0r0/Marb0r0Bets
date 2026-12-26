@@ -1486,7 +1486,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       valueMatchIds: scanResult.candidates.filter((c) => !c.degraded).map((c) => c.matchId),
       studyMatchesCount: store.studyState?.totalMatches || scanResult.historyCount,
       appUrl,
-      picks: dayPicksHeader(await loadPublicPicks().catch(() => null), todayLisbon, ["dia", "mes"]),
+      picks: dayPicksHeader(await loadPublicPicks().catch(() => null), todayLisbon),
     });
     for (let idx = 0; idx < msgs.length; idx++) {
       if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) break;
