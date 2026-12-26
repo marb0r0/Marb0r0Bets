@@ -17,12 +17,14 @@ export const roundStake = (value: number): number => { const step = value >= 20 
 
 export type StakeAdvice = { valor: number; /** Porque não se aposta. */ nao: "preco" | "limite" | "pequena" | null };
 /** `casa` diz que a odd é mesmo a de uma casa. Sem ela o valor serve para quando a odd chegar à mínima. */
+/** A odd chega à mínima que se vê no ecrã? Comparam-se as duas às centésimas, para o texto nunca contradizer os números. */
+export const reaches = (odd: number, minimum: number): boolean => Math.round(odd * 100) >= Math.round(minimum * 100);
 export function stakeFor(bet: { probability: number; odds: number; casa: boolean }, bank: Bank): StakeAdvice {
   if (!(bet.probability > 0 && bet.probability < 1)) return { valor: 0, nao: "preco" };
   if (bank.parar) return { valor: 0, nao: "limite" };
   const wanted = roundStake(bank.banca * shareOf(bet.probability)), valor = Math.min(wanted, roundStake(bank.hoje));
   // A odd de agora não paga o risco: o valor só serve se ela subir até à mínima.
-  return valor >= 0.1 ? { valor, nao: bet.casa && bet.probability * bet.odds < 1 ? "preco" : null } : { valor: 0, nao: wanted >= 0.1 ? "limite" : "pequena" };
+  return valor >= 0.1 ? { valor, nao: bet.casa && !reaches(bet.odds, 1 / bet.probability) ? "preco" : null } : { valor: 0, nao: wanted >= 0.1 ? "limite" : "pequena" };
 }
 export const euros = (value: number): string => `${value.toFixed(Number.isInteger(value) ? 0 : 2).replace(".", ",")} €`;
 

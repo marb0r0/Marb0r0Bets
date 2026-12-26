@@ -1,3 +1,4 @@
+import { reaches } from "./valor-aposta.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { absenceFactors, absenceLine, absenceSide, measureAbsences, samePlayer, withAbsences } from "./baixas.ts";
@@ -85,4 +86,8 @@ test("cartões vermelhos do quadro e dos lances", () => {
   const m = { phase: "in", vermelhos: [1, 0] } as unknown as MatchView, detail = { timeline: [{ type: "red-card", side: "away" }, { type: "goal", side: "home" }] } as never;
   assert.deepEqual(redCards(m, detail), [1, 1]);
   assert.deepEqual(redCards({ ...m, phase: "pre" }), [0, 0]);
+});
+
+test("odd igual à mínima mostrada conta como boa", () => {
+  assert.ok(reaches(1.21, 1 / 0.824) && !reaches(1.2, 1 / 0.824));
 });

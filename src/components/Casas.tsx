@@ -1,3 +1,4 @@
+import { reaches } from "../lib/valor-aposta";
 import { useState } from "react";
 import { priceKey, pricesFor, type PriceSport, type PriceTable } from "../lib/casas";
 import { timeoutSignal } from "../lib/timeout-signal";
@@ -28,8 +29,8 @@ export default function Casas({ game, bet, minimum }: { game: PriceGame; bet: { 
   return (
     <div className="casas" role="status">
       <h4>Odd em cada casa</h4>
-      <ul>{shown.map((p) => <li key={p.casa} className={p.odd >= minimum ? "is-boa" : ""}><span>{p.casa}{p.licenca && <small>com licença em Portugal</small>}</span><b>{two(p.odd)}</b></li>)}</ul>
-      <p className="fine-print">{list[0].odd >= minimum ? `A verde, as que pagam a odd mínima de ${two(minimum)}.` : `Nenhuma chega à odd mínima de ${two(minimum)}: não compensa.`}</p>
+      <ul>{shown.map((p) => <li key={p.casa} className={reaches(p.odd, minimum) ? "is-boa" : ""}><span>{p.casa}{p.licenca && <small>com licença em Portugal</small>}</span><b>{two(p.odd)}</b></li>)}</ul>
+      <p className="fine-print">{reaches(list[0].odd, minimum) ? `A verde, as que pagam a odd mínima de ${two(minimum)}.` : `Nenhuma chega à odd mínima de ${two(minimum)}: não compensa.`}</p>
     </div>
   );
 }
