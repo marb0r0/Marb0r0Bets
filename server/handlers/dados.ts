@@ -1,4 +1,4 @@
-import { loadArchiveIndex, loadArchiveMonth, loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadDayBets, loadCounts, loadSummary } from "../dados.ts";
+import { loadEvolution, loadArchiveIndex, loadArchiveMonth, loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadDayBets, loadCounts, loadSummary } from "../dados.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
 const MAX_HISTORY = 420;
@@ -61,6 +61,10 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
   if (action === "contagem") {
     const counts = await loadCounts();
     return send({ contagem: counts }, Boolean(counts));
+  }
+  if (action === "evolucao") {
+    const evolution = await loadEvolution();
+    return send({ evolucao: evolution }, Boolean(evolution));
   }
   if (action === "arquivo") {
     const month = readQueryString(req, "mes");

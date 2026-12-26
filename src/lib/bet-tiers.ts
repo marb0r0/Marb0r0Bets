@@ -4,6 +4,7 @@
  * Cautelosas até 1,25; normais acima de 1,25 e até 1,60; arriscadas acima de 1,60. O nível sai da odd que a casa
  * paga, quando a conhecemos, e da odd justa do modelo nos outros mercados.
  */
+import { reviewed } from "./learned.ts";
 import type { LiveMatchAgentReport, MatchAgentReport, PreMatchMarketOpportunity } from "./agent-types.ts";
 import { readableBet } from "./best-bets.ts";
 import type { BetclicOdds } from "./betclic-odds.ts";
@@ -31,6 +32,8 @@ export type TierBet = {
   fairOdds: number;
   /** Odd de uma casa, quando é conhecida. */
   bookOdds: number | null;
+  /** Hipótese antes da revisão da categoria. */
+  base?: number;
   /** A mesma aposta foi escolhida pelo estudo dos agentes. */
   fromAgents: boolean;
   /** Ordem de preferência: dados, preço e proximidade ao centro da faixa. */
@@ -198,8 +201,10 @@ export function buildBetTiers({ match, report, live, liveReport, betclic }: Tier
   };
 
   const make = (base: Omit<Candidate, "tier" | "score" | "fairOdds">, usual: number, calibrated: boolean): Candidate[] => {
-    const { probability, bookOdds: book } = base;
-    if (!(probability > 0) || probability > MAX_PROBABILITY) return [];
+    const { bookOdds: book, probability: raw } = base;
+    if (!(raw > 0) || raw > MAX_PROBABILITY) return [];
+    // As apostas de resultado têm de bater certo com as percentagens do cartão.
+    const probability = playing || RESULT.has(base.market) ? raw : reviewed(`futebol|${tierOf(book ?? 1 / raw)}`, raw);
     const fairOdds = 1 / probability;
     const odds = book ?? fairOdds;
     if (odds > LAST_RESORT_ODDS || odds < 1.02) return [];
@@ -208,7 +213,7 @@ export function buildBetTiers({ match, report, live, liveReport, betclic }: Tier
     const value = book === null ? 0 : Math.max(-0.5, Math.min(0.5, (probability * book - 1) * 6));
     const score = usual + (calibrated ? 0.35 : 0) + (base.fromAgents ? 0.5 : 0) + value
       - Math.abs(Math.log(odds / target)) * (tier === "arriscadas" ? 1.6 : 4);
-    return [{ ...base, fairOdds, tier, score }];
+    return [{ ...base, probability, ...(probability === raw ? {} : { base: raw }), fairOdds, tier, score }];
   };
 
   const candidates: Candidate[] = Object.entries(MARKETS).flatMap(([name, market]) => {

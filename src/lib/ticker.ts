@@ -5,7 +5,7 @@ import { footballDateKey, type MatchView } from "./football.ts";
 import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
 
 export type TickerSport = "football" | "basketball" | "hockey" | "american-football";
-export type TickerSide = { name: string; logo: string | null; score: string | null };
+export type TickerSide = { name: string; logo: string | null; score: string | null; /** Nome por inteiro, o que se guarda ao seguir a equipa. */ full?: string };
 export type TickerItem = {
   id: string; sport: TickerSport; league: string; start: string;
   phase: "pre" | "in" | "post";
@@ -53,6 +53,7 @@ export function otherSportsTicker(payload: unknown, league: (typeof LEAGUES)[num
     const phase = state === "in" ? "in" : state === "post" ? "post" : "pre", period = status?.period ?? 0;
     const regular = league.period === "P" ? 3 : 4;
     const side = (s: RawSide): TickerSide => ({
+      ...(s.team?.displayName ? { full: s.team.displayName } : {}),
       name: s.team?.shortDisplayName ?? s.team?.displayName ?? "",
       logo: /^https:\/\/[a-z0-9.-]*espncdn\.com\//i.test(s.team?.logo ?? "") ? s.team!.logo! : null,
       score: phase === "pre" || !s.score ? null : s.score,

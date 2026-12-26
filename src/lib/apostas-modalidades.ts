@@ -5,7 +5,7 @@ import type { Cell, ScoreView, Side } from "./distribuicoes.ts";
 export { normalCdf, normalQuantile } from "./distribuicoes.ts";
 
 export type SportBetKind = "vencedor" | "handicap" | "protecao" | "mais" | "menos" | "marca" | "limite" | "vence-mais" | "vence-menos" | "sets" | "sets-limpo" | "sets-menos" | "sets-mais" | "sets-rival" | `j-${"handicap" | "protecao" | "mais" | "menos" | "marca" | "limite" | "vence-mais" | "vence-menos"}`;
-export type SportTierBet = { id: string; kind: SportBetKind; market: string; title: string; selection: string; probability: number; fairOdds: number; bookOdds: number | null };
+export type SportTierBet = { id: string; kind: SportBetKind; market: string; title: string; selection: string; probability: number; fairOdds: number; bookOdds: number | null; /** Hipótese antes da revisão da categoria. */ base?: number };
 export type SportTiers = Record<TierId, SportTierBet[]>;
 export type SportBetInput = {
   home: string; away: string; unit: string;
@@ -28,7 +28,7 @@ export function handicapTitle(team: string, line: number, unit: string): string 
   return by === 1 ? `${team} não perde` : `${team} não perde por ${by} ou mais ${unit}${whole ? ` (por ${line}, devolvem)` : ""}`;
 }
 
-const tierOf = (p: number): TierId => { const odds = 1 / p; return odds <= 1.25 ? "cautelosas" : odds <= 1.6 ? "normais" : "arriscadas"; };
+export const tierOf = (p: number): TierId => { const odds = 1 / p; return odds <= 1.25 ? "cautelosas" : odds <= 1.6 ? "normais" : "arriscadas"; };
 /** Uma aposta arriscada continua a ter de ser possível: abaixo disto é lotaria. */
 const LOWEST = 0.36, HIGHEST = 0.95;
 /** Um favorito de nível cautelosas pode ser mais provável do que qualquer linha que valha a pena propor. */

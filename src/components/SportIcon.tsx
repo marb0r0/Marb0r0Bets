@@ -1,7 +1,6 @@
 import { useId, type ReactNode } from "react";
-import type { OtherSport } from "../lib/multi-sport-types";
+import type { AnySport } from "../lib/multi-sport-types";
 
-export type AnySport = OtherSport | "football";
 /** `corpo` é a forma cheia; `corte` são as costuras, abertas na forma para deixarem ver o fundo; `traco` são hastes e linhas grossas. */
 type Drawing = { corpo?: ReactNode; corte?: string[]; traco?: string[] };
 const BOLA = <circle cx="12" cy="12" r="10" />;

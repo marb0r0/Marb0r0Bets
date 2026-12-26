@@ -21,7 +21,7 @@ function Aviso({ alert, onOpen, onClose }: { alert: ScoreAlert; onOpen: () => vo
     const timer = window.setTimeout(() => onClose(false), SECONDS * 1000);
     return () => window.clearTimeout(timer);
   }, [alert.id]);
-  const team = alert[alert.side];
+  const team = alert[alert.side], draw = alert.fim === true && alert.home.score === alert.away.score;
   return (
     <li className="aviso">
       <button type="button" className="aviso-corpo" onClick={onOpen} aria-label={`${alert.title}, ${team.name}. ${alert.home.name} ${alert.home.score}, ${alert.away.name} ${alert.away.score}. Abrir o jogo`}>
@@ -31,8 +31,8 @@ function Aviso({ alert, onOpen, onClose }: { alert: ScoreAlert; onOpen: () => vo
         </span>
         <span className="aviso-texto">
           <span className="aviso-topo"><strong>{alert.lead && isBusySport(alert.sport) ? "Passa para a frente" : alert.title}</strong><small>{[alert.league, alert.when].filter(Boolean).join(", ")}</small></span>
-          <Team side={alert.home} scored={alert.side === "home"} />
-          <Team side={alert.away} scored={alert.side === "away"} />
+          <Team side={alert.home} scored={alert.side === "home" && !draw} />
+          <Team side={alert.away} scored={alert.side === "away" && !draw} />
         </span>
       </button>
       <button type="button" className="aviso-fechar" onClick={() => onClose(true)} aria-label="Fechar aviso" title={isBusySport(alert.sport) ? "Fechar e não avisar mais neste jogo" : undefined}><X size={16} /></button>

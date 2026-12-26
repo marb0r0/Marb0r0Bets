@@ -13,3 +13,27 @@ self.addEventListener("notificationclick", (event) => {
     })
   );
 });
+
+/* Aviso enviado pelo servidor, com a app fechada ou em segundo plano. */
+self.addEventListener("push", (event) => {
+  let data = null;
+  try { data = event.data && event.data.json(); } catch (error) { data = null; }
+  const text = (value, fallback) => (typeof value === "string" && value ? value.slice(0, 200) : fallback);
+  const show = () => self.registration.showNotification(text(data && data.title, "Marb0r0Bets"), {
+    body: text(data && data.body, "Há novidades num jogo que segues."),
+    tag: text(data && data.tag, "aviso"),
+    icon: data && typeof data.icon === "string" && /^(https:\/\/[a-z0-9.-]*espncdn\.com\/|\/emblemas\/)/i.test(data.icon) ? data.icon : "/pwa-192x192.png",
+    badge: "/aviso-96.png",
+    renotify: true,
+    vibrate: [90, 50, 90],
+    lang: "pt-PT",
+    data: { url: data && data.url },
+  });
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      // Com a app à vista já lá aparece o cartão. O iPhone obriga a mostrar sempre.
+      const looking = windows.some((w) => w.visibilityState === "visible") && data && data.tag !== "teste";
+      return looking && !/iPhone|iPad|iPod/.test(self.navigator.userAgent) ? undefined : show();
+    })
+  );
+});

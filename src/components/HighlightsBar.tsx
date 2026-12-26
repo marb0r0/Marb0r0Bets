@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Flame } from "lucide-react";
 import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
 import type { MatchView } from "../lib/football";
-import { scoreAlert, type ScoreAlert } from "../lib/marcador";
+import type { WatchGame } from "../lib/avisos-regras";
 import { pt } from "../pt/texto";
 import SportIcon from "./SportIcon";
 import { footballTicker, loadOtherSportsTicker, orderTicker, type TickerItem, type TickerSide, type TickerSport } from "../lib/ticker";
@@ -17,9 +17,7 @@ function Crest({ side }: { side: TickerSide }) {
 }
 
 /** Barra no topo da aplicação com os jogos de hoje: em direto, a seguir e terminados. */
-export function HighlightsBar({ matches, onOpen, onScore }: { matches: MatchView[]; onOpen: (item: TickerItem) => void; onScore: (alert: ScoreAlert) => void }) {
-  /** Último marcador lido de cada jogo, para saber quem marcou. */
-  const seen = useRef(new Map<string, { home: number; away: number }>());
+export function HighlightsBar({ matches, onOpen, onScores }: { matches: MatchView[]; onOpen: (item: TickerItem) => void; onScores: (games: WatchGame[]) => void }) {
   const [others, setOthers] = useState<TickerItem[]>([]);
   const [everything, setEverything] = useState(false);
   const [edges, setEdges] = useState({ left: false, right: false });
@@ -31,13 +29,10 @@ export function HighlightsBar({ matches, onOpen, onScore }: { matches: MatchView
     const load = () => { if (!document.hidden) void loadOtherSportsTicker().then((items) => {
       if (!active) return;
       setOthers(items);
-      for (const item of items) {
-        const now = { home: Number(item.home.score ?? NaN), away: Number(item.away.score ?? NaN) }, key = `${item.sport}:${item.id}`, before = seen.current.get(key);
-        if (!Number.isFinite(now.home) || !Number.isFinite(now.away)) continue;
-        seen.current.set(key, now);
-        const alert = before && item.phase === "in" ? scoreAlert(before, { matchId: item.id, sport: item.sport, league: item.league, when: pt(item.label), start: item.start, home: { ...item.home, score: now.home }, away: { ...item.away, score: now.away } }) : null;
-        if (alert) onScore(alert);
-      }
+      onScores(items.map((item): WatchGame => {
+        const side = (own: TickerSide) => ({ name: own.full ?? own.name, logo: own.logo, score: own.score === null || !Number.isFinite(Number(own.score)) ? null : Number(own.score) });
+        return { id: item.id, sport: item.sport, leagueId: `m-${item.league.toLowerCase()}`, league: item.league, start: item.start, phase: item.phase, when: item.phase === "in" ? pt(item.label) : "", home: side(item.home), away: side(item.away) };
+      }));
     }); };
     load();
     const timer = window.setInterval(load, live ? 30_000 : 300_000);

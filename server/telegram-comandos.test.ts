@@ -35,7 +35,7 @@ test("todos os comandos respondem com uma mensagem que o Telegram aceita", async
       odds: [{ provider: { name: "DraftKings" }, overUnder: 2.5, moneyline: { home: line("-200"), draw: line("+320"), away: line("+550") } }],
     }],
   });
-  let sent: string[] = [], menus = 0, keyboards = 0;
+  let sent: string[] = [], menus = 0, keyboards = 0, inline = 0, webhooks = 0;
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
   const pick = (tier: string, won?: boolean) => ({ day: today, tier, matchId: tier, match: "St. Pauli (B) – 1. FC Köln", kickoff: new Date(Date.now() + (won === undefined ? 60_000 : -7_200_000)).toISOString(), market: "1X", title: "St. Pauli (B) ou empate", probability: 0.8, odds: 1.25, ...(won === undefined ? {} : { won, score: "1–0" }) });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -43,7 +43,10 @@ test("todos os comandos respondem com uma mensagem que o Telegram aceita", async
     if (url.includes("api.telegram.org")) {
       const body = JSON.parse(String(init?.body));
       if (url.endsWith("/setMyCommands")) menus += 1;
-      else { sent.push(body.text); if (body.reply_markup) keyboards += 1; }
+      else if (url.endsWith("/getWebhookInfo")) return Response.json({ ok: true, result: { url: "https://marb0r0-bets.vercel.app/api/telegram/webhook", allowed_updates: ["message"] } });
+      else if (url.endsWith("/setWebhook")) { webhooks += 1; assert.ok(body.allowed_updates.includes("callback_query")); }
+      else if (url.endsWith("/answerCallbackQuery")) { /* só para o botão parar de rodar */ }
+      else { sent.push(body.text); if (body.reply_markup?.keyboard) keyboards += 1; if (body.reply_markup?.inline_keyboard) inline += 1; }
       return Response.json({ ok: true, result: { message_id: 1 } });
     }
     if (url.endsWith("/clubes.json")) return Response.json({ em: "x", clubes: { "por|Benfica": [1880, 70], "ger|St. Pauli": [1500, 60] } });
@@ -72,6 +75,14 @@ test("todos os comandos respondem com uma mensagem que o Telegram aceita", async
       if (!sent.length) failures.push(`${text}: sem resposta`);
       for (const message of sent) for (const problem of problems(message)) failures.push(`${text}: ${problem}`);
     }
+    assert.ok(inline >= 4, "escolhas, modalidades e contagem levam botões na mensagem");
+    const { handleCallback, ensureButtons } = await import("./handlers/telegram/botoes.ts");
+    const tap = async (data: string) => { sent = []; const done = await handleCallback({ id: "1", data, message: { message_id: 5, chat: { id: 9001 } } }); for (const message of sent) for (const problem of problems(message)) failures.push(`${data}: ${problem}`); return [done, sent.length]; };
+    for (const data of ["p", "p:normais", "p:arriscadas", "m", "m:cautelosas", "m:arriscadas", "c:f", "c:m", "c:tudo"]) assert.deepEqual(await tap(data), [true, 1], data);
+    assert.deepEqual(await tap("x:1"), [false, 0]);
+    assert.deepEqual(await tap("p:constructor"), [false, 0]);
+    assert.equal(await ensureButtons(), true);
+    assert.equal(webhooks, 1);
     assert.deepEqual(failures, []);
     assert.ok(menus === 1 && keyboards === 2, "o menu e os botões vão no /start; os botões também na ajuda");
   } finally {

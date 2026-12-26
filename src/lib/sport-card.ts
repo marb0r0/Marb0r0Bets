@@ -1,8 +1,9 @@
 /** O que o cartão das outras modalidades mostra: percentagens, estado do jogo e apostas, em frases simples. */
+import { reviewed } from "./learned.ts";
 import { gridView, isGoalSport, liveGoals, livePoints, PLAIN_SHAPE, setGrid, teamView, type Cell, type ScoreView } from "./distribuicoes.ts";
 import { SPORT_NAME } from "./sport-names.ts";
 import { tennisSurface } from "./elo.ts";
-import { buildSportTiers, comma, handicapTitle, innerTotals, normalCdf, normalQuantile, type SportTierBet, type SportTiers } from "./apostas-modalidades.ts";
+import { buildSportTiers, comma, handicapTitle, innerTotals, normalCdf, normalQuantile, type SportTierBet, type SportTiers, tierOf } from "./apostas-modalidades.ts";
 import { PER_TIER, TIERS, type TierId } from "./bet-tiers.ts";
 import { americanOddsToDecimal, powerDeVigBinary } from "./multi-sport-odds.ts";
 import { tennisView } from "./conselho-tenis.ts";
@@ -265,8 +266,15 @@ function tiersFor(event: MultiSportEvent): SportTiers | null {
   if (!forecast || event.phase !== "pre" || forecast.source === "modelo") return null;
   const league = leagueKeyOf(event), unit = event.sport === "tennis" ? "jogos" : event.sport === "volleyball" ? "pontos" : SPORT_UNIT[event.sport];
   const tiers = buildSportTiers({ home: event.home, away: event.away, unit, pHome: forecast.home, bookHome: event.odds?.homeOdds, bookAway: event.odds?.awayOdds, ...viewOf(event, forecast.home) });
-  for (const { id } of TIERS) tiers[id] = tiers[id].filter((bet) => trusted(league, bet, id)).slice(0, PER_TIER);
-  return tiers;
+  for (const { id } of TIERS) tiers[id] = tiers[id].filter((bet) => trusted(league, bet, id));
+  const out: SportTiers = { cautelosas: [], normais: [], arriscadas: [] };
+  // A revisão pode mudar uma aposta de categoria. O vencedor fica igual à percentagem do cartão.
+  for (const { id } of TIERS) for (const bet of tiers[id]) {
+    const probability = bet.kind === "vencedor" ? bet.probability : reviewed(`outras|${id}`, bet.probability);
+    if (probability === bet.probability) out[id].push(bet); else out[tierOf(probability)].push({ ...bet, probability, fairOdds: 1 / probability, base: bet.probability });
+  }
+  for (const { id } of TIERS) out[id] = out[id].slice(0, PER_TIER);
+  return out;
 }
 
 const MIN_FAIR_ODDS = 1.1;

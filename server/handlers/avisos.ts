@@ -1,0 +1,36 @@
+import { requireSameOrigin, requireSession } from "../auth.ts";
+import { clockAlive, pushKeys, readDevice, register, runAlerts, sendTest, sharedMemory, unregister } from "../avisos.ts";
+import { applySecurityHeaders, checkRateLimit, getClientAddress, parseJsonBody, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
+
+/** Registo dos aparelhos (`registar`, `sair`), estado (`estado`) e a passagem do relógio (`passagem`). */
+export default async function avisosHandler(req: ApiRequest, res: ApiResponse) {
+  applySecurityHeaders(res);
+  res.setHeader("Cache-Control", "no-store");
+  const action = readQueryString(req, "action");
+  if (action === "passagem") {
+    // Aberta de propósito: quem a chama não recebe dados nem decide nada, e corre no máximo uma vez a cada 40 segundos.
+    if (req.method !== "GET" && req.method !== "POST") return sendMethodNotAllowed(res, "GET, POST");
+    const { ok, motivo } = await runAlerts();
+    return res.status(200).json({ ok, memoria: sharedMemory(), ...(motivo === "cedo" ? { motivo } : {}) });
+  }
+  if (action === "estado") {
+    if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
+    if (!requireSession(req, res, "user")) return;
+    return res.status(200).json({ chave: pushKeys()?.publicKey ?? null, relogio: await clockAlive().catch(() => false) });
+  }
+  if (action !== "registar" && action !== "sair") return res.status(404).json({ error: "not_found" });
+  if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
+  if (!requireSameOrigin(req, res) || !requireSession(req, res, "user")) return;
+  if (!checkRateLimit(`avisos:${getClientAddress(req)}`, 40, 10 * 60_000).allowed) return res.status(429).json({ error: "too_many_requests" });
+  const body = parseJsonBody(req);
+  if (action === "sair") {
+    if (typeof body?.endpoint !== "string") return res.status(400).json({ error: "invalid_parameters" });
+    await unregister(body.endpoint);
+    return res.status(200).json({ ok: true });
+  }
+  const device = readDevice(body, Date.now());
+  if (!device || !pushKeys()) return res.status(device ? 503 : 400).json({ error: device ? "push_not_configured" : "invalid_subscription" });
+  await register(device);
+  const teste = body?.teste === true ? await sendTest(device) : null;
+  return res.status(200).json({ ok: true, ...(teste === null ? {} : { teste: teste >= 200 && teste < 300 }) });
+}

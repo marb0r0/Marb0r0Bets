@@ -96,3 +96,21 @@
 @media (prefers-reduced-motion: reduce) {
   .aviso, .aviso-anel > svg:last-child, .aviso-equipa.marcou b, .coupon-score.subiu { animation: none; }
 }
+
+/* Evolução do acerto */
+.evo-chart { margin: 14px 0 8px; }
+.evo-chart figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; min-height: 26px; font-size: 14px; color: var(--text-muted); }
+.evo-chart output { margin-left: auto; color: var(--text); font-weight: 600; }
+.evo-key { display: inline-flex; align-items: center; gap: 7px; }
+.evo-key::before { content: ""; width: 12px; height: 12px; border-radius: 3px; background: var(--accent); }
+.evo-key.is-mark::before { width: 16px; height: 3px; border-radius: 0; background: var(--text); }
+.evo-chart svg { display: block; width: 100%; height: auto; }
+.evo-chart text { fill: var(--text-muted); font-size: 12px; font-family: inherit; }
+.evo-grid { stroke: var(--line); stroke-width: 1; }
+.evo-col path { fill: var(--accent); }
+.evo-col.is-few path { fill: color-mix(in srgb, var(--accent) 45%, var(--surface)); }
+.evo-col.is-on path { fill: var(--accent-strong); }
+.evo-mark { stroke: var(--text); stroke-width: 3; }
+.evo-sports td > span { display: inline-flex; align-items: center; gap: 8px; }
+.evo-sports svg { flex: none; color: var(--accent); }
+@media (max-width: 600px) { .evo-chart text { font-size: 19px; } .evo-chart output { flex-basis: 100%; margin: 0; } }

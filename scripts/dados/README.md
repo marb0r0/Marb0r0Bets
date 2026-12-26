@@ -5,6 +5,7 @@ Ramo criado pela recolha automática (`scripts/recolher.ts`). Só tem dados púb
 - `previsoes/`: prognósticos gravados antes de cada jogo e o resultado.
 - `escolhas.json`: as apostas mostradas em Prognósticos, gravadas antes de cada jogo, e se acertaram.
 - `arquivo/`: todas as escolhas de futebol e das outras modalidades, um ficheiro por mês, para sempre.
+- `evolucao.json`: escolhas decididas, certas e esperadas, por dia e por desporto.
 - `epoca.json`: hipóteses de cada equipa ser campeã, ficar no topo ou nos últimos lugares.
 - `corrida.json`: hipóteses de título em cada segunda-feira da época.
 - `mercado/` e `mercado.json`: diferença e total de golos que as odds de cada jogo implicam, notas das equipas e o teste que as mantém em uso.

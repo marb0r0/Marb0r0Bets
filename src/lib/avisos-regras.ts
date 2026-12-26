@@ -1,0 +1,73 @@
+/** Quem quer ser avisado de quê. As mesmas regras valem na app aberta e no servidor, que avisa com ela fechada. */
+import { isSameTeam, type Favorite } from "./favoritos.ts";
+import { groupOfLeague } from "./ligas-modalidades.ts";
+import { scoreAlert, worthNotifying, type ScoreAlert, type ScoreNow } from "./marcador.ts";
+import type { AnySport, MultiSportEvent } from "./multi-sport-types.ts";
+
+export type AlertPrefs = {
+  inicio: boolean; marcador: boolean; fim: boolean;
+  /** Jogos das escolhas do dia das outras modalidades, mesmo sem seguir as equipas. */
+  escolhas: boolean;
+  semDesportos: AnySport[];
+  /** Equipas que se seguem sem aviso: `país:nome`. */
+  semEquipas: string[];
+};
+export const DEFAULT_ALERTS: AlertPrefs = { inicio: true, marcador: true, fim: false, escolhas: true, semDesportos: [], semEquipas: [] };
+const texts = (value: unknown, max: number) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.length > 0 && v.length <= 120).slice(0, max) : []);
+export function parseAlerts(raw: unknown): AlertPrefs {
+  const row = (raw && typeof raw === "object" ? raw : {}) as Partial<AlertPrefs>, flag = (key: "inicio" | "marcador" | "fim" | "escolhas") => (typeof row[key] === "boolean" ? row[key] : DEFAULT_ALERTS[key]);
+  return { inicio: flag("inicio"), marcador: flag("marcador"), fim: flag("fim"), escolhas: flag("escolhas"), semDesportos: texts(row.semDesportos, 20) as AnySport[], semEquipas: texts(row.semEquipas, 60) };
+}
+
+export type WatchSide = { name: string; id?: string; logo: string | null; score: number | null };
+export type WatchGame = { id: string; sport: AnySport; /** Campeonato do futebol, ou `m-grupo` nas outras modalidades. */ leagueId: string; league: string; start: string; phase: "pre" | "in" | "post"; when: string; home: WatchSide; away: WatchSide };
+export type Watcher = { prefs: AlertPrefs; favoritos: Favorite[]; /** Jogos do boletim. */ jogos: string[] };
+
+export const teamKey = (fav: Pick<Favorite, "country" | "slug">): string => `${fav.country}:${fav.slug}`;
+/** Onde uma equipa das outras modalidades fica guardada: as provas em que se cruza partilham o grupo. */
+export const sportLeagueId = (event: Pick<MultiSportEvent, "leagueKey" | "espnSlug" | "sport">): string =>
+  `m-${event.leagueKey ? "mundo" : groupOfLeague(event.espnSlug ?? event.sport)}`;
+
+export function follows(watcher: Watcher, game: Pick<WatchGame, "id" | "sport" | "leagueId" | "home" | "away">, picks: ReadonlySet<string>): boolean {
+  const { prefs, favoritos, jogos } = watcher;
+  if (prefs.semDesportos.includes(game.sport)) return false;
+  if (jogos.includes(game.id) || (prefs.escolhas && picks.has(game.id))) return true;
+  return favoritos.some((fav) => (fav.match ? fav.match.id === game.id : !prefs.semEquipas.includes(teamKey(fav))
+    && ([game.home, game.away].some((side) => isSameTeam(fav, side.name, game.leagueId, side.id ? { id: side.id, logo: side.logo } : null)))));
+}
+
+const points = (value: string | null): number | null => { const n = value === null || value === "" ? NaN : Number(value); return Number.isFinite(n) ? n : null; };
+export const watchEvent = (event: MultiSportEvent, when: string): WatchGame => ({
+  id: event.id, sport: event.sport, leagueId: sportLeagueId(event), league: event.competition, start: event.start, phase: event.phase, when,
+  home: { name: event.home, logo: event.homeLogo ?? null, score: points(event.homeScore) }, away: { name: event.away, logo: event.awayLogo ?? null, score: points(event.awayScore) },
+});
+
+/** O que já se sabia de um jogo. */
+export type Seen = { h: number | null; a: number | null; f: WatchGame["phase"]; /** Já se avisou do início. */ i?: 1 };
+export type GameNews = { game: WatchGame; kind: "inicio" | "marcador" | "fim"; alert?: ScoreAlert };
+const KICKOFF_MS = 16 * 60_000;
+
+/** O que mudou num jogo desde a última leitura. Sem leitura anterior só pode avisar do início. */
+export function gameNews(before: Seen | undefined, game: WatchGame, now: number): { seen: Seen; news: GameNews[] } {
+  const news: GameNews[] = [], h = game.home.score ?? before?.h ?? null, a = game.away.score ?? before?.a ?? null, left = Date.parse(game.start) - now;
+  const seen: Seen = { h, a, f: game.phase, ...(before?.i ? { i: 1 as const } : {}) };
+  if (game.phase === "pre" && !before?.i && left > 0 && left <= KICKOFF_MS) { news.push({ game, kind: "inicio" }); seen.i = 1; }
+  if (h === null || a === null) return { seen, news };
+  const now_: ScoreNow = { matchId: game.id, sport: game.sport, league: game.league, when: game.when, start: game.start, home: { ...game.home, score: h }, away: { ...game.away, score: a } };
+  const scored = before && before.f !== "post" && game.phase !== "pre" && (before.f === "in" || game.phase === "in") ? scoreAlert({ home: before.h ?? 0, away: before.a ?? 0 }, now_) : null;
+  if (game.phase === "post") {
+    // O último golo e o fim chegam juntos: basta o fim, e quem só quer golos recebe o golo.
+    if (before?.f === "in") news.push({ game, kind: "fim", alert: { ...now_, id: `fim:${game.id}`, side: h >= a ? "home" : "away", title: "Final", lead: false, fim: true } });
+    if (scored && game.sport !== "mma") news.push({ game, kind: "marcador", alert: scored });
+  } else if (scored) news.push({ game, kind: "marcador", alert: scored });
+  return { seen, news };
+}
+/** As novidades que interessam a uma pessoa: do mesmo jogo só uma, com o fim à frente do golo. */
+export function newsFor(watcher: Watcher, news: GameNews[], picks: ReadonlySet<string>): GameNews[] {
+  const out = new Map<string, GameNews>();
+  for (const item of news) {
+    if (!watcher.prefs[item.kind] || (item.kind === "marcador" && !worthNotifying(item.alert!)) || !follows(watcher, item.game, picks)) continue;
+    if (!out.has(item.game.id) || item.kind === "fim") out.set(item.game.id, item);
+  }
+  return [...out.values()];
+}
