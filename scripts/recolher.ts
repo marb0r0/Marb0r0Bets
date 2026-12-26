@@ -15,6 +15,9 @@
  * Só guarda dados públicos de jogos: nenhuma aposta, conta ou conversa.
  * Uso: node --experimental-strip-types scripts/recolher.ts --dir=dados
  */
+import { withAbsentees, type AbsenceRow } from "../server/baixas.ts";
+import { measureAbsences } from "../src/lib/baixas.ts";
+import { APP_URL } from "../src/lib/app-url.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { loadMatchAgentContext, runMatchAgents, type MatchAgentReport } from "../src/lib/agent-engine.ts";
@@ -34,7 +37,7 @@ import { updateDayBets } from "../src/lib/aposta-dia.ts";
 import { learn } from "../src/lib/learning.ts";
 import { closingChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
-import { buildProfiles, type GameSheet, type PlayerRef, type SideGame } from "../src/lib/team-profile.ts";
+import { buildProfiles, type GameSheet, type PlayerRef, type SideGame, type TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { collectPoints, collectSportPicks } from "./pontos-modalidades.ts";
 import { collectFinals } from "./finais.ts";
@@ -72,6 +75,14 @@ function finalStats(result: MonthGame, raw: Record<string, unknown>): NonNullabl
   const cantos = pair(result.homeCorners, result.awayCorners), enquadrados = pair(result.homeShotsOnTarget, result.awayShotsOnTarget);
   const amarelos = pair(yellow(result.homeId), yellow(result.awayId));
   return { ...(cantos ? { cantos } : {}), ...(enquadrados ? { enquadrados } : {}), ...(amarelos ? { amarelos } : {}) };
+}
+
+/** As ausências pedem uma chave que só o servidor tem: a recolha lê-as da app publicada. */
+async function readAppAbsences(day: string): Promise<AbsenceRow[]> {
+  const response = await fetch(`${APP_URL}/api/casas?baixas=${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const body = (await response.json()) as { faltas?: AbsenceRow[] };
+  return Array.isArray(body.faltas) ? body.faltas : [];
 }
 
 export async function collect(options: { dir: string; now?: Date; version?: string; leagues?: string[]; sports?: boolean; pauseMs?: number; prices?: number; log?: (line: string) => void }) {
@@ -221,9 +232,17 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const openGames = await collectFinals({ read, write, games: openFile?.jogos ?? [], now: new Date(nowMs), log })
     .catch((error: unknown) => { log(`resultados finais: ${error instanceof Error ? error.message : error}`); return openFile?.jogos ?? []; });
   const openFresh = nowMs - Date.parse(openFile?.em ?? "") < 4 * DAY;
+  const allSheets = [2, 1, 0].flatMap((n) => Object.values(read<SheetFile>(`fichas/${monthBack(n)}.json`, {}))), weight = measureAbsences(allSheets), profilesNow = read<Record<string, TeamProfile>>("equipas.json", {});
+  write("baixas.json", { em: nowIso, ...weight });
+  log(`peso das ausências: ataque ${weight.ataque}, defesa ${weight.defesa}, medido em ${weight.jogos} equipas`);
   const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [], learned = read<Learning | null>("aprendizagem.json", null);
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
+    if (options.sports !== false) {
+      const missing = await readAppAbsences(footballDateKey(offset)).catch((error: unknown) => { log(`ausências: ${error instanceof Error ? error.message : error}`); return []; });
+      board.matches = withAbsentees(board.matches, missing, profilesNow, weight, leagueHistory);
+      log(`ausências: ${missing.length} jogadores, ${board.matches.filter((m) => m.baixas).length} jogos com titulares de fora`);
+    }
     const reports = new Map<string, MatchAgentReport>();
     for (const match of board.matches) {
       const left = Date.parse(match.kickoff) - Date.now();

@@ -30,7 +30,7 @@ function TierBar({ name, id, picks }: { name: string; id: TierId; picks: SavedPi
 }
 
 /** O que a app mostrou antes dos jogos e como correu, igual para toda a gente. */
-export default function PublicResults() {
+export default function PublicResults({ view }: { view: "geral" | "dias" }) {
   const [state, setState] = useState<{ ready: boolean; data: PublicPicks | null; sports: SavedPick[] }>({ ready: false, data: null, sports: [] });
   const [sport, setSport] = useState<"tudo" | "futebol" | "outras">("tudo");
   const [tier, setTier] = useState<TierId | "all">("all");
@@ -58,9 +58,9 @@ export default function PublicResults() {
   if (!state.data) return <div className="empty-box">Não consegui ler o registo. Tenta outra vez daqui a uns minutos.</div>;
   return (
     <div className="public-results">
-      <section aria-labelledby="results-total">
+      <section aria-label={view === "dias" ? "O que mostrar" : undefined} aria-labelledby={view === "geral" ? "results-total" : undefined}>
         <div className="results-head">
-          <h2 id="results-total">Quanto acertámos</h2>
+          {view === "geral" && <h2 id="results-total">Quanto acertámos</h2>}
           <div className="results-filters">
           {months.length > 1 && <select value={month} onChange={(e) => { setMonth(e.target.value); setDays(DAYS); }} aria-label="Período">
             <option value="">Últimos 60 dias</option>
@@ -71,17 +71,17 @@ export default function PublicResults() {
           </select>
           </div>
         </div>
-        <SeloRegisto />
+        {view === "geral" && <SeloRegisto />}
         {byDay.length === 0 && tier === "all" ? (
           <div className="empty-box">{month ? (reading ? "A carregar…" : old ? "Sem resultados neste mês." : "Não consegui ler este mês. Tenta outra vez daqui a uns minutos.") : "Os primeiros resultados aparecem quando acabarem os jogos já gravados."}</div>
         ) : (
-          <>
+          view === "geral" && <>
             <ul className="hit-bars">{TIERS.map(({ id, name }) => <TierBar key={id} id={id} name={name} picks={picks.filter((p) => p.tier === id)} />)}</ul>
           </>
         )}
       </section>
-      {!month && <Evolucao />}
-      {(byDay.length > 0 || tier !== "all") && (
+      {view === "geral" && !month && <Evolucao />}
+      {view === "dias" && (byDay.length > 0 || tier !== "all") && (
         <section aria-labelledby="results-days">
           <div className="results-head">
             <h2 id="results-days">Dia a dia</h2>
@@ -111,7 +111,7 @@ export default function PublicResults() {
           {byDay.length > days && <button type="button" className="secondary-btn" onClick={() => setDays((v) => v + DAYS)}>Mostrar mais dias</button>}
         </section>
       )}
-      {byBet.length > 0 && (
+      {view === "dias" && byBet.length > 0 && (
         <section aria-labelledby="results-bets">
           <h2 id="results-bets">Por tipo de aposta</h2>
           <div className="table-scroll">

@@ -29,6 +29,8 @@ export type MultiSportOdds = {
   fairHome: number | null;
   fairAway: number | null;
   overround: number | null;
+  /** Hipótese de empate ao fim do tempo normal, no andebol. */
+  fairDraw?: number;
 };
 
 export type MultiSportAgentVote = {

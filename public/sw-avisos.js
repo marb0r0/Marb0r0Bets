@@ -14,6 +14,16 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
+/* Os últimos avisos recebidos, para a app os mostrar nas Preferências. */
+async function keepNotice(data) {
+  try {
+    if (!data || !data.tipo || typeof data.title !== "string") return;
+    const cache = await caches.open("avisos-recentes"), old = await cache.match("/avisos-recentes.json"), list = old ? await old.json() : [];
+    list.unshift({ em: Date.now(), titulo: data.title.slice(0, 120), texto: String(data.body || "").slice(0, 200), tipo: data.tipo, desporto: data.desporto });
+    await cache.put("/avisos-recentes.json", new Response(JSON.stringify(list.slice(0, 20)), { headers: { "content-type": "application/json" } }));
+  } catch (error) { /* o histórico é opcional */ }
+}
+
 /* Aviso enviado pelo servidor, com a app fechada ou em segundo plano. */
 self.addEventListener("push", (event) => {
   let data = null;
@@ -29,6 +39,7 @@ self.addEventListener("push", (event) => {
     lang: "pt-PT",
     data: { url: data && data.url },
   });
+  event.waitUntil(keepNotice(data));
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
       // Com a app à vista já lá aparece o cartão. O iPhone obriga a mostrar sempre.

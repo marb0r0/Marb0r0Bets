@@ -5,11 +5,13 @@
  * basta abrir a app. Um relógio de fora chama `runAlerts` de minuto a minuto; quando não há jogos seguidos não se
  * pergunta nada a ninguém.
  */
+import { apiSportsDay, type ApiSport } from "./api-sports.ts";
+import { apiFootballKey } from "./env.ts";
 import { createECDH, createHash, hkdfSync } from "node:crypto";
 import * as webpush from "web-push";
 import { worldEvent } from "../src/lib/basquete-mundo.ts";
 import { isExtraTime, type OwnBet } from "../src/lib/aposta-agora.ts";
-import { betNews, follows, gameNews, newsFor, parseAlerts, watchEvent, type AlertPrefs, type GameNews, type Seen, type WatchGame } from "../src/lib/avisos-regras.ts";
+import { betNews, isQuiet, follows, gameNews, newsFor, parseAlerts, watchEvent, type AlertPrefs, type GameNews, type Seen, type WatchGame } from "../src/lib/avisos-regras.ts";
 import { parseFavorites, type Favorite } from "../src/lib/favoritos.ts";
 import { COMPETITIONS, espnLeagueSlugs, footballDateKey, type EspnEvent } from "../src/lib/football.ts";
 import { groupOfLeague, leaguesOnDay } from "../src/lib/ligas-modalidades.ts";
@@ -113,6 +115,10 @@ async function readSource(fonte: string, fetcher: typeof fetch, now: number): Pr
       const { games, live } = await openDay(a, now);
       return games.flatMap((game) => { const { league, event } = openEvent(game, now, live.get(game.id)), row = footballRow(event, league, fonte); return row ? [row] : []; });
     }
+    if (kind === "h") {
+      const reply = await apiSportsDay(a as ApiSport, dash(b), apiFootballKey(), { fetcher, now });
+      return "events" in reply ? reply.events.map((event) => ({ ...watchEvent(event, event.phase === "in" ? event.detail : ""), fonte })) : null;
+    }
     const events = kind === "b" ? ((await worldDay(dash(a), fetcher, now)) ?? []).map(worldEvent) : await loadMultiSportEventsForDateStr(dash(b), true, new Set([a]));
     return events.map((event) => ({ ...watchEvent(event, event.phase === "in" ? event.detail : ""), fonte }));
   } catch { return null; }
@@ -128,7 +134,7 @@ async function buildAgenda(devices: Device[], versao: string, now: number, fetch
   const sources = days.flatMap((day) => {
     const football = slips || favorites.some((f) => !f.country.startsWith("m-"));
     const leagues = leaguesOnDay(dash(day)).filter((l) => slips || pickSports.has(l.sport) || groups.has(groupOfLeague(l.slug)));
-    return [...(football ? [`f|all|${day}`, `a|${day}`] : []), ...leagues.map((l) => `m|${l.name}|${day}`), ...(slips || groups.has("mundo") || escolhas.some((id) => id.startsWith("bm-")) ? [`b|${day}`] : [])];
+    return [...(football ? [`f|all|${day}`, `a|${day}`] : []), ...leagues.map((l) => `m|${l.name}|${day}`), ...(["handball", "volleyball"] as const).filter((s) => slips || groups.has(s) || pickSports.has(s)).map((s) => `h|${s}|${day}`), ...(slips || groups.has("mundo") || escolhas.some((id) => id.startsWith("bm-")) ? [`b|${day}`] : [])];
   });
   const lists = await Promise.all(sources.map((s) => readSource(s, fetcher, now))), chosen = new Set(escolhas), rows = new Map<string, Row>();
   for (const row of lists.flatMap((l) => l ?? [])) if (row.phase !== "post" && devices.some((d) => follows(d, row, chosen) || (d.prefs.aposta && d.apostas?.some((b) => b.jogo === row.id)))) rows.set(row.id, row);
@@ -137,8 +143,9 @@ async function buildAgenda(devices: Device[], versao: string, now: number, fetch
   return { em: failed ? now - STALE_AGENDA + 5 * 60_000 : now, versao, jogos: [...rows.values()], escolhas };
 }
 
-export type Message = { title: string; body: string; tag: string; url: string; icon: string | null };
-export function messageOf({ game, kind, alert }: GameNews): Message {
+export type Message = { title: string; body: string; tag: string; url: string; icon: string | null; /** Para o histórico no aparelho: o que foi e de que desporto. */ tipo?: GameNews["kind"]; desporto?: string };
+export const messageOf = (item: GameNews): Message => ({ ...textOf(item), tipo: item.kind, desporto: item.game.sport });
+function textOf({ game, kind, alert }: GameNews): Message {
   const tag = kind === "aposta" && alert ? alert.id.slice(0, 180) : `marcador-${game.sport}-${game.id}`, url = scoreUrl({ sport: game.sport, matchId: game.id, start: game.start });
   if (kind === "inicio" || !alert) {
     const minutes = Math.max(1, Math.ceil((Date.parse(game.start) - Date.now()) / 60_000));
@@ -202,7 +209,7 @@ export async function runAlerts(options: { now?: number; store?: Store; fetcher?
   await store.set("estado", { em: now, jogos: kept }, 3 * DAY);
 
   const picks = new Set(agenda.escolhas);
-  const mail = Object.entries(registry).flatMap(([id, device]) => [...newsFor(device, news, picks), ...(device.prefs.aposta && device.apostas?.length ? read.flatMap(({ game, before }) => betNews(device.apostas!, before, game)) : [])].map((item) => ({ id, device, message: messageOf(item), kind: item.kind })));
+  const mail = Object.entries(registry).flatMap(([id, device]) => [...newsFor(device, news, picks), ...(device.prefs.aposta && device.apostas?.length ? read.flatMap(({ game, before }) => betNews(device.apostas!, before, game)) : [])].map((item) => ({ id, device, message: messageOf(item), kind: item.kind }))).filter(({ device }) => !isQuiet(device.prefs, now));
   let sent = 0;
   const gone = new Set<string>();
   for (let at = 0; at < mail.length; at += 20) await Promise.all(mail.slice(at, at + 20).map(async ({ id, device, message, kind }) => {

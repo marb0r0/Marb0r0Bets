@@ -3,6 +3,7 @@ import { dayBetView, type DayBet } from "../lib/aposta-dia";
 import { dayOf, settlePick } from "../lib/day-picks";
 import type { MatchView } from "../lib/football";
 import type { SlipPick } from "../types";
+import { useBank, Valor } from "./Banca";
 import { TeamCrest } from "./MatchInsights";
 
 const two = (value: number) => value.toFixed(2).replace(".", ",");
@@ -13,6 +14,7 @@ const Mark = ({ won }: { won: boolean }) => <span className={won ? "is-won" : "i
 
 /** A aposta do dia, a mesma para todos, e como correu a anterior. */
 export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }: { list: DayBet[]; matches: MatchView[]; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onInspectMatch: (id: string) => void }) {
+  const bank = useBank();
   const today = dayOf(new Date().toISOString()), { bet: saved, last } = dayBetView(list, today);
   const match = saved ? matches.find((m) => m.id === saved.matchId) : undefined;
   // O resultado aparece assim que o jogo acaba, sem esperar pelo registo.
@@ -43,7 +45,7 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
           ) : !waiting ? (
             <p className="day-bet-state">À espera do resultado.</p>
           ) : (
-            <p className="day-bet-facts"><b>{Math.round(bet.probability * 100)}%</b> <span>odd mínima <b>{two(1 / bet.probability)}</b></span></p>
+            <p className="day-bet-facts"><b>{Math.round(bet.probability * 100)}%</b> <span>odd mínima <b>{two(1 / bet.probability)}</b></span> <Valor probability={bet.probability} odds={bet.odds} casa bank={bank} /></p>
           )}
           {match && (
             <div className="day-bet-actions">

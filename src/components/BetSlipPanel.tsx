@@ -1,6 +1,6 @@
 import { isAdmin } from "../lib/role";
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowRight, Calculator, Check, Copy, ShieldCheck, Ticket, Trash2, Wallet, X } from "lucide-react";
+import { ArrowRight, Check, Copy, Ticket, Trash2, Wallet, X } from "lucide-react";
 import {
   getExposureStatus,
 } from "../lib/bankroll";
@@ -12,8 +12,9 @@ import { evaluateParlaySlip, formatSlipAuditText } from "../lib/parlay-engine";
 import { optimizeSimultaneousPortfolio } from "../lib/portfolio-optimizer";
 import { addTipEntry } from "../lib/tip-journal";
 import { computeStakePct, gradeOpportunity, TIPSTER_STRICT } from "../lib/tipster-engine";
-import { MODEL_EVIDENCE } from "../lib/model-evidence";
+import { euros, slipStake } from "../lib/valor-aposta";
 import AICopilotCard from "./AICopilotCard";
+import Banca, { useBank } from "./Banca";
 import type { Page, SlipPick } from "../types";
 
 type SlipProps = {
@@ -26,7 +27,20 @@ type SlipProps = {
   onStateMutated?: () => void;
 };
 
-const euro = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
+
+const two = (value: number) => value.toFixed(2).replace(".", ",");
+const SAME_GAME = "Há apostas do mesmo jogo ou da mesma liga: quando uma falha, as outras costumam falhar também. A hipótese já conta com isso.";
+/** O valor certo para este boletim, segundo a banca da pessoa. */
+function StakeHint({ picks, stake, setStake }: { picks: SlipPick[]; stake: number; setStake: (v: number) => void }) {
+  const bank = useBank(), advice = slipStake(picks, bank);
+  if (!bank) return <Banca />;
+  if (!advice) return null;
+  if (advice.nao === "preco") return <p className="notice-box" role="status"><span>A esta odd não compensa apostar.</span></p>;
+  if (advice.nao === "limite") return <p className="notice-box" role="status"><span>{bank.parar ?? "Já chegaste ao máximo de hoje para a tua banca."}</span></p>;
+  if (advice.nao) return null;
+  if (Math.abs(stake - advice.valor) < 0.005) return <p className="valor-dica">É o valor certo para a tua banca de {euros(bank.banca)}.</p>;
+  return <p className="valor-dica">Para a tua banca de {euros(bank.banca)}, aposta <b>{euros(advice.valor)}</b>. <button type="button" className="link-btn" onClick={() => setStake(advice.valor)}>Usar</button></p>;
+}
 
 function extractSideKey(pick: SlipPick): "1" | "X" | "2" | null {
   const head = pick.market.trim().charAt(0).toUpperCase();
@@ -44,12 +58,12 @@ function SlipOddInput({
   pick: SlipPick;
   onCommit: (nextOdd: number) => void;
 }) {
-  const [draft, setDraft] = useState(() => pick.odds.toFixed(2));
+  const [draft, setDraft] = useState(() => two(pick.odds));
   const [focused, setFocused] = useState(false);
 
   useEffect(() => {
     if (!focused) {
-      setDraft(pick.odds.toFixed(2));
+      setDraft(two(pick.odds));
     }
   }, [pick.odds, focused]);
 
@@ -82,7 +96,7 @@ function SlipOddInput({
       onBlur={() => {
         setFocused(false);
         if (!commitDraft(draft)) {
-          setDraft(pick.odds.toFixed(2));
+          setDraft(two(pick.odds));
         }
       }}
     />
@@ -98,12 +112,12 @@ function SlipStakeInput({
   value: number;
   onCommit: (nextStake: number) => void;
 }) {
-  const [draft, setDraft] = useState(() => (value > 0 ? String(value) : ""));
+  const [draft, setDraft] = useState(() => (value > 0 ? String(value).replace(".", ",") : ""));
   const [focused, setFocused] = useState(false);
 
   useEffect(() => {
     if (!focused) {
-      setDraft(value > 0 ? String(value) : "");
+      setDraft(value > 0 ? String(value).replace(".", ",") : "");
     }
   }, [value, focused]);
 
@@ -114,7 +128,7 @@ function SlipStakeInput({
       inputMode="decimal"
       className="mono-num"
       value={draft}
-      placeholder="10.00"
+      placeholder="10"
       onFocus={() => setFocused(true)}
       onChange={(e) => {
         const val = e.target.value;
@@ -130,9 +144,9 @@ function SlipStakeInput({
         if (Number.isFinite(parsed) && parsed > 0 && parsed <= 10000) {
           const clean = Number(parsed.toFixed(2));
           onCommit(clean);
-          setDraft(String(clean));
+          setDraft(String(clean).replace(".", ","));
         } else {
-          setDraft(value > 0 ? String(value) : "");
+          setDraft(value > 0 ? String(value).replace(".", ",") : "");
         }
       }}
     />
@@ -233,7 +247,7 @@ async function registerSlipSelection(
     return { ok: false, message: "Boletim vazio." };
   }
   if (!Number.isFinite(stake) || stake <= 0) {
-    return { ok: false, message: "Define uma stake positiva em €." };
+    return { ok: false, message: "Escreve quanto queres apostar." };
   }
   const exposure = getExposureStatus(window.localStorage, TIPSTER_STRICT);
   if (!exposure.canBet) {
@@ -301,7 +315,7 @@ async function registerSlipSelection(
   if (stake > exposure.dailyRemaining) {
     return {
       ok: false,
-      message: `Stake ${stake.toFixed(2)}€ excede restante diário ${exposure.dailyRemaining.toFixed(2)}€.`,
+      message: `Hoje só cabem mais ${euros(Number(exposure.dailyRemaining.toFixed(2)))} na tua banca.`,
     };
   }
   const comboId = `combo:${picks.map((p) => p.id).join("+")}:${Date.now()}`;
@@ -318,13 +332,13 @@ async function registerSlipSelection(
   const comboLeague = picks.every((p) => p.league === firstLeague) ? firstLeague : "Múltipla";
 
   if (stake < 0.5) {
-    return { ok: false, message: "A stake mínima para uma combinada é 0,50€." };
+    return { ok: false, message: "O mínimo para uma múltipla é 0,50 €." };
   }
   const stakePct = stake / exposure.bankroll;
   if (stakePct > TIPSTER_STRICT.maxStakePct) {
     return {
       ok: false,
-      message: `Stake combinada excede o teto de ${(TIPSTER_STRICT.maxStakePct * 100).toFixed(2)}% da banca (${euro.format(exposure.bankroll * TIPSTER_STRICT.maxStakePct)}).`,
+      message: `É muito para a tua banca: numa só aposta, no máximo ${euros(Number((exposure.bankroll * TIPSTER_STRICT.maxStakePct).toFixed(2)))}.`,
     };
   }
   const res = await placeTipStakeOnServer(window.localStorage, {
@@ -344,7 +358,7 @@ async function registerSlipSelection(
   onStateMutated?.();
   return {
     ok: true,
-    message: `Combinada de ${picks.length} seleções registada (${euro.format(stake)} @ ${stats.totalOdds.toFixed(2)}).`,
+    message: `Múltipla de ${picks.length} apostas registada: ${euros(stake)} a ${two(stats.totalOdds)}.`,
   };
 }
 
@@ -400,13 +414,9 @@ export function BetSlipPanel({
     <section className="panel">
       <div className="panel-head">
         <div>
-          <span className="eyebrow">Simulação Combinatória · Registo Auditável</span>
-          <h2>Boletim e Gestão {parlay.kellyModeLabel}</h2>
-          <p>
-            Calcula probabilidade conjunta corrigida por correlação, odd justa do modelo, EV% real da múltipla e stake fracional segura antes de registar na banca.
-          </p>
+          <h2>Boletim</h2>
         </div>
-        <span className="status-text mono-num">{picks.length} {picks.length === 1 ? "seleção" : "seleções"}</span>
+        <span className="status-text mono-num">{picks.length} {picks.length === 1 ? "aposta" : "apostas"}</span>
       </div>
 
       {!picks.length ? (
@@ -414,7 +424,7 @@ export function BetSlipPanel({
           <Ticket size={28} />
           <h4>O boletim está vazio</h4>
           <p>
-            Vai a Jogos e mercados ou Outras modalidades e clica numa odd para construir uma aposta simples ou combinada.
+            Toca numa odd em Jogos ou em Prognósticos para a juntares aqui.
           </p>
           <button type="button" className="primary-btn" onClick={onExploreMatches}>
             Explorar jogos <ArrowRight size={15} />
@@ -423,18 +433,14 @@ export function BetSlipPanel({
       ) : (
         <div className="stack-md">
           <div className="slip-list">
-            {parlay.legs.map(({ pick: p, probability, singleEv }) => (
+            {parlay.legs.map(({ pick: p, probability }) => (
               <div className="slip-item" key={p.id}>
                 <div className="slip-item-info">
                   <strong>{p.match}</strong>
                   <span className="mono-num">
-                    {p.league} · {p.market}
-                    {p.selection && !p.market.includes(p.selection) ? ` (${p.selection})` : ""}
-                    {p.oddsSource === "fair" ? " · Odd justa" : ""}
-                    {probability !== null ? ` · Mod ${(probability * 100).toFixed(1)}%` : ""}
-                    {singleEv !== null
-                      ? ` · EV ${singleEv >= 0 ? "+" : ""}${(singleEv * 100).toFixed(1)}%`
-                      : ""}
+                    {p.selection || p.market}
+                    {probability !== null ? `, ${Math.round(probability * 100)}%` : ""}
+                    {p.oddsSource === "fair" ? ". Troca a odd pela da tua casa" : ""}
                   </span>
                 </div>
                 <SlipOddInput
@@ -477,137 +483,12 @@ export function BetSlipPanel({
                 }}
               />
             </div>
-            <div className="mini-stat">
-              <span>Odd combinada / Justa</span>
-              <strong className="mono-num">
-                {stats.totalOdds.toFixed(2)}
-                {parlay.fairParlayOdds !== null ? ` / @${parlay.fairParlayOdds.toFixed(2)}` : ""}
-              </strong>
-            </div>
-            <div className="mini-stat">
-              <span>Prob. conjunta / EV</span>
-              <strong
-                className={`mono-num ${
-                  parlay.parlayEv !== null
-                    ? parlay.parlayEv >= 0.02
-                      ? "text-positive"
-                      : parlay.parlayEv < 0
-                        ? "text-danger"
-                        : ""
-                    : ""
-                }`}
-              >
-                {parlay.adjustedJointProb !== null
-                  ? `${(parlay.adjustedJointProb * 100).toFixed(1)}% · ${
-                      parlay.parlayEv !== null
-                        ? `${parlay.parlayEv >= 0 ? "+" : ""}${(parlay.parlayEv * 100).toFixed(1)}%`
-                        : "—"
-                    }`
-                  : `${parlay.knownProbabilityCount}/${parlay.legCount} legs`}
-              </strong>
-            </div>
-            <div className="mini-stat">
-              <span>Retorno / Lucro pot.</span>
-              <strong className="mono-num text-positive">
-                {valid
-                  ? `${(stake * stats.totalOdds).toFixed(2)} € (+${(stake * (stats.totalOdds - 1)).toFixed(2)} €)`
-                  : "—"}
-              </strong>
-            </div>
+            <div className="mini-stat"><span>Odd total</span><strong>{two(stats.totalOdds)}</strong></div>
+            <div className="mini-stat"><span>Hipótese de acertar</span><strong>{parlay.adjustedJointProb !== null ? `${Math.round(parlay.adjustedJointProb * 100)}%` : "–"}</strong></div>
+            <div className="mini-stat"><span>Se acertares, recebes</span><strong>{valid ? euros(Number((stake * stats.totalOdds).toFixed(2))) : "–"}</strong></div>
           </div>
-
-          {parlay.warnings.length > 0 && (
-            <div className="notice-box error" role="alert">
-              <AlertTriangle size={15} />
-              <span>
-                {parlay.warnings
-                  .map((w) =>
-                    w.type === "same-match"
-                      ? `Mesmo jogo (${w.label} ×${w.count}): dependência direta — aplicada penalização de correlação.`
-                      : `Mesma liga (${w.label} ×${w.count}): ajuste de correlação macro (${((1 - parlay.correlationScale) * 100).toFixed(1)}%).`
-                  )
-                  .join(" ")}
-              </span>
-            </div>
-          )}
-
-          {stats.exposure && (
-            <div className="notice-box tipster-notice">
-              <Calculator size={15} />
-              <span>
-                Banca: <strong>{euro.format(stats.exposure.bankroll)}</strong> · Restante hoje:{" "}
-                <strong>{euro.format(stats.exposure.dailyRemaining)}</strong> · Semanal:{" "}
-                <strong>{euro.format(stats.exposure.weeklyRemaining)}</strong>
-                {stats.suggestedEuro > 0
-                  ? ` · ${parlay.kellyModeLabel} sugere ${euro.format(stats.suggestedEuro)} (${(stats.suggestedPct * 100).toFixed(2)}%)`
-                  : !MODEL_EVIDENCE.validated
-                    ? " · Sem stake sugerida: modelo sem vantagem comprovada."
-                    : stats.allProbsKnown
-                    ? " · Edge insuficiente para Kelly positivo."
-                    : ""}
-              </span>
-            </div>
-          )}
-
-          {stats.drawdownSim && stats.drawdownSim.runs > 0 && (
-            <div className="notice-box">
-              <ShieldCheck size={15} />
-              <span>
-                Monte Carlo (100 apostas): Risco{" "}
-                <strong>{stats.drawdownSim.riskLabel}</strong> · Prob. DD ≥15%:{" "}
-                <strong className="mono-num">
-                  {(stats.drawdownSim.probDrawdown15Pct * 100).toFixed(1)}%
-                </strong>{" "}
-                · Mediana:{" "}
-                <strong className="mono-num">
-                  {(stats.drawdownSim.medianEndBankrollPct * 100).toFixed(0)}%
-                </strong>
-              </span>
-            </div>
-          )}
-
-          {MODEL_EVIDENCE.validated && stats.portfolioOpt.allocations.length > 0 && (
-            <div className="quant-portfolio-card">
-              <div className="quant-portfolio-head">
-                <strong>Alocação Simultânea Kelly (Covariância)</strong>
-                <span className="muted-inline mono-num">
-                  N_eff {stats.portfolioOpt.effectiveIndependentBets.toFixed(1)}/{stats.portfolioOpt.allocations.length}
-                </span>
-              </div>
-              <div className="quant-portfolio-kpis">
-                <div>
-                  <span>Exposição ótima</span>
-                  <strong className="mono-num">
-                    {(stats.portfolioOpt.totalStakePct * 100).toFixed(2)}%
-                    {stats.exposure && stats.portfolioOpt.totalStakePct > 0
-                      ? ` (${euro.format(stats.portfolioOpt.totalStakePct * stats.exposure.bankroll)})`
-                      : ""}
-                  </strong>
-                </div>
-                <div>
-                  <span>Sharpe / Cresc. esp.</span>
-                  <strong className="mono-num text-positive">
-                    {stats.portfolioOpt.sharpeRatio.toFixed(2)} · +{(stats.portfolioOpt.expectedGrowthPct * 100).toFixed(2)}%
-                  </strong>
-                </div>
-                <div>
-                  <span>Risco de ruína (−25%)</span>
-                  <strong className="mono-num">
-                    {(stats.portfolioOpt.analyticalRiskOfRuin25Pct * 100).toFixed(1)}%
-                  </strong>
-                </div>
-                <div>
-                  <span>Volatilidade σ</span>
-                  <strong className="mono-num">
-                    {(stats.portfolioOpt.portfolioStdDevPct * 100).toFixed(2)}%
-                  </strong>
-                </div>
-              </div>
-              {stats.portfolioOpt.concentrationWarning && (
-                <small className="muted-inline">{stats.portfolioOpt.concentrationWarning}</small>
-              )}
-            </div>
-          )}
+          <StakeHint picks={picks} stake={stake} setStake={(v) => { setStake(v); setFeedback(null); }} />
+          {parlay.warnings.length > 0 && <p className="notice-box" role="status"><span>{SAME_GAME}</span></p>}
 
           <div className="toolbar-actions">
             <button
@@ -625,25 +506,12 @@ export function BetSlipPanel({
                 }
               }}
             >
-              <Wallet size={14} /> {submitting ? "A registar..." : "Registar na Banca & Histórico"}
+              <Wallet size={14} /> {submitting ? "A registar…" : "Registar aposta"}
             </button>
-
-            {stats.suggestedEuro > 0 && (
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => {
-                  setStake(stats.suggestedEuro);
-                  setFeedback(null);
-                }}
-              >
-                Aplicar {parlay.kellyModeLabel} ({euro.format(stats.suggestedEuro)})
-              </button>
-            )}
 
             <button type="button" className="secondary-btn" onClick={() => void copyAudit()}>
               {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? "Copiado" : "Copiar análise"}
+              {copied ? "Copiado" : "Copiar boletim"}
             </button>
 
             <button
@@ -696,12 +564,7 @@ export function BetSlipPanel({
         </div>
       )}
 
-      <div className="notice-box">
-        <ShieldCheck size={16} />
-        <span>
-          As odds refletem valores publicados pela ESPN no momento da consulta e não garantem disponibilidade nem retorno.
-        </span>
-      </div>
+      <p className="fine-print">As odds mudam até ao jogo. Confirma sempre na tua casa de apostas antes de apostares.</p>
     </section>
   );
 }
@@ -747,10 +610,7 @@ export function BetSlipDrawer({
           <div>
             <h3>Boletim</h3>
             <span className="muted-inline mono-num">
-              {picks.length} {picks.length === 1 ? "seleção ativa" : "seleções ativas"}
-              {parlay.parlayEv !== null
-                ? parlay.parlayEv >= 0 ? ". Paga acima do justo." : ". Paga abaixo do justo."
-                : ""}
+              {picks.length} {picks.length === 1 ? "aposta" : "apostas"}
             </span>
           </div>
           <button
@@ -767,7 +627,7 @@ export function BetSlipDrawer({
           {!picks.length ? (
             <div className="empty-box">
               <Ticket size={24} />
-              <p>Clica numa odd 1X2 nos cartões de jogos para construir o boletim.</p>
+              <p>Toca numa odd para a juntares aqui.</p>
             </div>
           ) : (
             <div className="stack-md">
@@ -777,10 +637,9 @@ export function BetSlipDrawer({
                     <div className="slip-item-info">
                       <strong>{p.match}</strong>
                       <span className="mono-num">
-                        {p.market}
-                        {p.selection && !p.market.includes(p.selection) ? ` (${p.selection})` : ""}
-                        {p.oddsSource === "fair" ? " · Justa" : ""}
-                        {probability !== null ? ` · ${(probability * 100).toFixed(0)}%` : ""}
+                        {p.selection || p.market}
+                        {probability !== null ? `, ${Math.round(probability * 100)}%` : ""}
+                        {p.oddsSource === "fair" ? ". Troca a odd pela da tua casa" : ""}
                       </span>
                     </div>
                     <SlipOddInput
@@ -810,14 +669,7 @@ export function BetSlipDrawer({
                   </div>
                 ))}
               </div>
-              {parlay.warnings.length > 0 && (
-                <div className="notice-box error">
-                  <AlertTriangle size={14} />
-                  <span>
-                    Correlação detetada ({parlay.warnings.map((w) => w.label).join(", ")}) — ajuste aplicado.
-                  </span>
-                </div>
-              )}
+              {parlay.warnings.length > 0 && <p className="notice-box" role="status"><span>{SAME_GAME}</span></p>}
               {isAdmin() && <details className="coupon-why">
             <summary>Pedir opinião à IA</summary>
           <AICopilotCard
@@ -855,18 +707,7 @@ export function BetSlipDrawer({
         {picks.length > 0 && (
           <div className="slip-drawer-foot">
             <div className="field-col">
-              <div className="clean-card-head">
-                <label htmlFor="drawer-stake">Valor a apostar (€)</label>
-                {stats.suggestedEuro > 0 && (
-                  <button
-                    type="button"
-                    className="link-btn compact-link-btn"
-                    onClick={() => setStake(stats.suggestedEuro)}
-                  >
-                    {parlay.kellyModeLabel}: {euro.format(stats.suggestedEuro)}
-                  </button>
-                )}
-              </div>
+              <label htmlFor="drawer-stake">Valor a apostar (€)</label>
               <SlipStakeInput
                 id="drawer-stake"
                 value={stake}
@@ -876,15 +717,16 @@ export function BetSlipDrawer({
                 }}
               />
             </div>
+            <StakeHint picks={picks} stake={stake} setStake={(v) => { setStake(v); setFeedback(null); }} />
             <div className="slip-drawer-totals">
               <div>
-                <span>Odd combinada {parlay.fairParlayOdds ? `/ Justa @${parlay.fairParlayOdds.toFixed(2)}` : ""}</span>
-                <strong className="mono-num">{stats.totalOdds.toFixed(2)}</strong>
+                <span>Odd total</span>
+                <strong>{two(stats.totalOdds)}</strong>
               </div>
               <div>
-                <span>Retorno potencial</span>
-                <strong className="mono-num text-positive">
-                  {valid ? `${(stake * stats.totalOdds).toFixed(2)} €` : "—"}
+                <span>Se acertares, recebes</span>
+                <strong>
+                  {valid ? euros(Number((stake * stats.totalOdds).toFixed(2))) : "–"}
                 </strong>
               </div>
             </div>
@@ -909,7 +751,7 @@ export function BetSlipDrawer({
                   }
                 }}
               >
-                <Wallet size={14} /> {submitting ? "A registar..." : "Registar na Banca"}
+                <Wallet size={14} /> {submitting ? "A registar…" : "Registar aposta"}
               </button>
               <button
                 type="button"

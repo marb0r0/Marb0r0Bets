@@ -33,6 +33,7 @@ import {
   type MatchView,
   type TeamLineup,
   forecastProbabilities,
+  redCards,
 } from "../lib/football";
 import {
   runAgentsForBoard,
@@ -66,6 +67,7 @@ import {
 import LiveValueCalculator from "./LiveValueCalculator";
 import BetclicOddsBox from "./BetclicOddsBox";
 import BetTiersPanel from "./BetTiersPanel";
+import Vermelhos from "./Vermelhos";
 import {
   LeagueBoardView,
   QuantTableView,
@@ -922,6 +924,7 @@ export function MatchCard({
     m.phase !== "post" || m.homeScore === null || m.awayScore === null
       ? null
       : m.homeScore > m.awayScore ? "1" : m.homeScore === m.awayScore ? "X" : "2";
+  const reds = redCards(m, activeDetail);
   const boxes = [
     { key: "1", selection: m.home, odds: m.odds?.home, prob: shown.home },
     { key: "X", selection: "Empate", odds: m.odds?.draw, prob: shown.draw },
@@ -965,6 +968,7 @@ export function MatchCard({
             <span className="coupon-team" key={index}>
               <TeamCrest name={team.name} team={team.team} />
               <span className={highlightedTeam === team.name ? "goal-highlight" : undefined}>{team.name}</span>
+              <Vermelhos n={reds[index]} />
               {isFollowed(favorites, team.name, m.leagueId, team.team) && <Star className="followed-star" size={13} fill="currentColor" aria-label="A seguir" />}
               {m.phase !== "pre" && <Pontos value={team.score} />}
             </span>
@@ -1037,6 +1041,9 @@ export function MatchCard({
           {surprises.map((item) => (
             <p className="lineup-surprise" key={item.name}><b>{item.name}:</b> {item.text}.</p>
           ))}
+          {m.phase === "pre" && ([[m.home, m.baixas?.casa], [m.away, m.baixas?.fora]] as const).map(([name, side]) => side?.lista.length ? (
+            <p className="lineup-surprise" key={`baixas ${name}`}><b>{name}:</b> {side.lista.slice(0, 6).map((a) => `${a.nome} (${a.duvida ? "em dúvida, " : ""}${a.motivo})`).join(", ")}.</p>
+          ) : null)}
           <dl className="coupon-facts">
             {m.phase === "in" && liveForecast && (
               <div>

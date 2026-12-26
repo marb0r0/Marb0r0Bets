@@ -14,12 +14,22 @@ export type AlertPrefs = {
   semDesportos: AnySport[];
   /** Equipas que se seguem sem aviso: `país:nome`. */
   semEquipas: string[];
+  /** Horas em Portugal sem avisos do telemóvel: de uma até à outra. */
+  silencio: [de: number, ate: number] | null;
 };
-export const DEFAULT_ALERTS: AlertPrefs = { inicio: true, marcador: true, fim: false, aposta: true, escolhas: true, semDesportos: [], semEquipas: [] };
+export const DEFAULT_ALERTS: AlertPrefs = { inicio: true, marcador: true, fim: false, aposta: true, escolhas: true, semDesportos: [], semEquipas: [], silencio: null };
+const isHour = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 24;
 const texts = (value: unknown, max: number) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.length > 0 && v.length <= 120).slice(0, max) : []);
 export function parseAlerts(raw: unknown): AlertPrefs {
   const row = (raw && typeof raw === "object" ? raw : {}) as Partial<AlertPrefs>, flag = (key: "inicio" | "marcador" | "fim" | "aposta" | "escolhas") => (typeof row[key] === "boolean" ? row[key] : DEFAULT_ALERTS[key]);
-  return { inicio: flag("inicio"), marcador: flag("marcador"), fim: flag("fim"), aposta: flag("aposta"), escolhas: flag("escolhas"), semDesportos: texts(row.semDesportos, 20) as AnySport[], semEquipas: texts(row.semEquipas, 60) };
+  return { inicio: flag("inicio"), marcador: flag("marcador"), fim: flag("fim"), aposta: flag("aposta"), escolhas: flag("escolhas"), semDesportos: texts(row.semDesportos, 20) as AnySport[], semEquipas: texts(row.semEquipas, 60), silencio: Array.isArray(row.silencio) && isHour(row.silencio[0]) && isHour(row.silencio[1]) && row.silencio[0] !== row.silencio[1] ? [row.silencio[0], row.silencio[1]] : null };
+}
+
+/** Diz se agora é hora de não incomodar. Pode passar da meia-noite. */
+export function isQuiet({ silencio }: Pick<AlertPrefs, "silencio">, now: number): boolean {
+  if (!silencio) return false;
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" }).format(now)), [from, to] = silencio;
+  return from < to ? hour >= from && hour < to : hour >= from || hour < to;
 }
 
 export type WatchSide = { name: string; id?: string; logo: string | null; score: number | null };
@@ -29,7 +39,7 @@ export type Watcher = { prefs: AlertPrefs; favoritos: Favorite[]; /** Jogos do b
 export const teamKey = (fav: Pick<Favorite, "country" | "slug">): string => `${fav.country}:${fav.slug}`;
 /** Onde uma equipa das outras modalidades fica guardada: as provas em que se cruza partilham o grupo. */
 export const sportLeagueId = (event: Pick<MultiSportEvent, "leagueKey" | "espnSlug" | "sport">): string =>
-  `m-${event.leagueKey ? "mundo" : groupOfLeague(event.espnSlug ?? event.sport)}`;
+  `m-${event.sport === "basketball" && event.leagueKey ? "mundo" : groupOfLeague(event.espnSlug ?? event.sport)}`;
 
 export function follows(watcher: Watcher, game: Pick<WatchGame, "id" | "sport" | "leagueId" | "home" | "away">, picks: ReadonlySet<string>): boolean {
   const { prefs, favoritos, jogos } = watcher;

@@ -1,3 +1,4 @@
+import { withAbsences, type Absences } from "./baixas.ts";
 import { applyLive, needsLive, type LiveState } from "./ao-vivo.ts";
 import { OPEN_COMPETITIONS, OPEN_LEAGUE_IDS } from "./open-leagues.ts";
 import { MORE_COMPETITIONS } from "./more-leagues.ts";
@@ -63,7 +64,16 @@ export type MatchView = {
   season?: { xg: [number, number]; base: [number, number, number] };
   homeTeam?: TeamIdentity | null;
   awayTeam?: TeamIdentity | null;
+  /** Expulsos de cada lado. Só existe quando há algum. */
+  vermelhos?: [casa: number, fora: number];
+  /** Titulares que se sabe que não jogam. */
+  baixas?: Absences | null;
 };
+/** Expulsos de cada lado, juntando o quadro e os lances do jogo. */
+export function redCards(match:MatchView,detail?:MatchDetail|null):[number,number]{
+  const seen=(side:"home"|"away")=>detail?.timeline.filter(e=>e.type==="red-card"&&e.side===side).length??0;
+  return match.phase==="pre"?[0,0]:[Math.max(match.vermelhos?.[0]??0,seen("home")),Math.max(match.vermelhos?.[1]??0,seen("away"))];
+}
 export type TeamIdentity = { id: string; logo: string | null };
 export type Board = {
   generatedAt: string; matches: MatchView[]; source: string;
@@ -125,7 +135,7 @@ type EspnTotal = { over?: EspnTotalSide; under?: EspnTotalSide };
 type EspnStatusType = {name?:string;state?:string;completed?:boolean;shortDetail?:string;detail?:string};
 export type EspnEvent = {
   id?: string; uid?: string; date?: string; status?: {type?:EspnStatusType};
-  competitions?: Array<{neutralSite?:boolean;competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{id?:string;displayName?:string;abbreviation?:string;logo?:string}}>;
+  competitions?: Array<{neutralSite?:boolean;details?:Array<{redCard?:boolean;team?:{id?:string}}>;competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{id?:string;displayName?:string;abbreviation?:string;logo?:string}}>;
     status?:{type?:EspnStatusType};
     odds?:Array<{provider?:{name?:string};overUnder?:number;total?:EspnTotal;moneyline?:{
       home?:{close?:{odds?:string};open?:{odds?:string}};
@@ -1058,7 +1068,7 @@ export function applyHistoricalStrengthToMatch(match: MatchView, records: Histor
   if (match.season && match.phase === "pre") {
     const { xg, base: [league, home, away] } = match.season;
     const solid = league >= 8 && home >= 3 && away >= 3;
-    const [homeXg, awayXg] = heard(match, solid, stretchTotal(...xg)).map((value) => Number(value.toFixed(3)));
+    const [homeXg, awayXg] = withAbsences(heard(match, solid, stretchTotal(...xg)), match.baixas).map((value) => Number(value.toFixed(3)));
     const matrix = scoreMatrix(homeXg, awayXg, SHOT_STRENGTH_RHO), result = summarize(matrix);
     return anchorMatchToMarket({
       ...match, homeXg, awayXg, model: { ...result }, modelRaw: { home: result.home, draw: result.draw, away: result.away }, markets: calculateMarketProbabilities(matrix),
@@ -1084,7 +1094,7 @@ export function applyHistoricalStrengthToMatch(match: MatchView, records: Histor
   }
   const [homeGames, awayGames] = eligible ? [estimate.homeMatches, estimate.awayMatches] : elo!.games;
   const solid = eligible || Math.min(homeGames, awayGames) >= MIN_ELO_GAMES;
-  const [homeXg, awayXg] = heard(match, solid, eligible ? stretchTotal(xg[0], xg[1]) : [xg[0], xg[1]]).map((value) => Number(value.toFixed(3)));
+  const [homeXg, awayXg] = withAbsences(heard(match, solid, eligible ? stretchTotal(xg[0], xg[1]) : [xg[0], xg[1]]), match.baixas).map((value) => Number(value.toFixed(3)));
   const matrix = scoreMatrix(homeXg, awayXg, SHOT_STRENGTH_RHO);
   const result = summarize(matrix);
   return anchorMatchToMarket({
@@ -1214,6 +1224,8 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
     modelSource:"recent-form",historicalMatches:0,
     clubElo,council:phase==="post"?null:councilFor(competition.id,...names,event.date??"",clubElo?.gap??null),mercado:phase==="post"?null:marketFor(competition.id,groupOf(competition.id),...names),
     homeTeam:teamIdentity(home.team),awayTeam:teamIdentity(away.team)};
+  const reds=[home,away].map(side=>(comp?.details??[]).filter(d=>d.redCard===true&&d.team?.id!==undefined&&String(d.team.id)===String(side.team?.id)).length) as [number,number];
+  if(phase!=="pre"&&reds[0]+reds[1])mapped.vermelhos=reds;
   mapped.preMatch=preMatchPrices(mapped.id,phase,comp?.odds?.[0]);
   return applyHistoricalStrengthToMatch(mapped, history);
 }

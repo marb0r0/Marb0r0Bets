@@ -648,6 +648,9 @@ export async function loadMultiSportBoard(
 
 export const COMPETITION_NAMES: ReadonlySet<string> = new Set([...SPORT_LEAGUES.map((config) => config.name), ...WORLD_NAMES]);
 
+/** Andebol e voleibol da Europa, para pedir só estes. */
+export const API_SPORTS = { handball: "Andebol, fonte própria", volleyball: "Voleibol, fonte própria" } as const;
+
 export async function loadMultiSportEventsForDateStr(
   dateYyyyMmDd: string,
   includeExpandedSports = true,
@@ -659,6 +662,7 @@ export async function loadMultiSportEventsForDateStr(
   const results = await Promise.all([
     ...espnList.map((config) => fetchCompetition(config, dateYyyyMmDd)),
     ...(wantsWorld ? [fetchWorld(dateYyyyMmDd)] : []),
+    ...(typeof window === "undefined" ? [] : (["handball", "volleyball"] as const).filter((sport) => !onlyCompetitions || onlyCompetitions.has(API_SPORTS[sport])).map((sport) => fetchProvider(`/api/multi-sport?sport=${sport}&date=${dateYyyyMmDd}`, API_SPORTS[sport]))),
   ]);
   const byId = new Map<string, MultiSportEvent>();
   for (const result of results) {

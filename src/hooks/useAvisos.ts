@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchSportPicks } from "../lib/dados-client";
 import { getFavorites, useFavorites } from "../lib/favoritos";
 import type { MatchView } from "../lib/football";
-import { betNews, gameNews, newsFor, type Seen, type WatchGame, type Watcher } from "../lib/avisos-regras";
+import { noteAlert } from "../lib/avisos-recentes";
+import { betNews, isQuiet, gameNews, newsFor, type Seen, type WatchGame, type Watcher } from "../lib/avisos-regras";
 import { isExtraTime, ownBets, type OwnBet } from "../lib/aposta-agora";
 import { loadBetLedger } from "../lib/bet-ledger";
 import { loadAlerts } from "../lib/avisos-prefs";
@@ -56,7 +57,9 @@ export function useAvisos(slip: Slip, ready: boolean) {
       if ((muted.current.has(item.game.id) && item.kind !== "aposta") || said.current.has(id)) continue;
       said.current.add(id);
       if (item.alert) setAlerts((list) => addAlert(list, item.alert!));
-      if (!mine.has(item) || pushCovers()) continue;
+      if (!mine.has(item)) continue;
+      noteAlert(item);
+      if (pushCovers() || isQuiet(own.prefs, now)) continue;
       if (item.alert) notifyScoreEvent(window.localStorage, item.alert);
       else {
         const minutes = Math.max(1, Math.ceil((Date.parse(item.game.start) - now) / 60_000));

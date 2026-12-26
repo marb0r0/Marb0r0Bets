@@ -8,6 +8,7 @@ import type { MatchView } from "../lib/football";
 import { limitBlock, loadLimits, lossesOf, PERIODS, requestLimits, startPause, type LossLimits, type Period } from "../lib/limites";
 import { getNotifyPermission, isNotifyEnabled, requestNotifyPermission, setNotifyEnabled } from "../lib/app-notifications";
 import { loadAlerts, saveAlerts } from "../lib/avisos-prefs";
+import { recentNotices, type Notice } from "../lib/avisos-recentes";
 import { teamKey, type AlertPrefs } from "../lib/avisos-regras";
 import { SPORT_ORDER } from "../lib/ligas-modalidades";
 import type { AnySport } from "../lib/multi-sport-types";
@@ -31,7 +32,7 @@ const REMINDERS: Array<{ id: Prefs["reminder"]; name: string }> = [{ id: 0, name
 const PERIOD_NAME: Record<Period, string> = { dia: "Por dia", semana: "Por semana", mes: "Por mês" };
 const PAUSES = [{ days: 1, name: "24 horas" }, { days: 7, name: "7 dias" }, { days: 30, name: "30 dias" }];
 const NEWS: Array<{ date: string; items: string[] }> = [
-  { date: "26 de dezembro", items: ["Página para cada equipa que segues: próximos jogos, forma e as nossas apostas nela.", "Resumo dos últimos 7 dias: o que correu bem, o que falhou e porquê.", "Aviso quando uma aposta do teu boletim fica ganha ou perdida.", "Guardar as tuas apostas com um código e abri-las noutro telemóvel.", "Andebol e voleibol da Europa, com resultados.", "A app abre mais depressa, mesmo com pouca rede.", "Textos mais simples na Análise das apostas.", "Alertas com a app fechada e em todos os desportos, à escolha por equipa e por desporto.", "Seguir equipas de basquetebol, hóquei e outros desportos.", "Evolução do acerto, mês a mês e por desporto.", "Página Apostas mais simples."] },
+  { date: "26 de dezembro", items: ["Diz quanto tens de banca e vê o valor certo para cada aposta.", "Prognósticos arrumados: escolhas, resultados e contagem, cada um no seu sítio.", "Cartão vermelho à frente da equipa que ficou com menos um.", "Comparar a odd de várias casas para a mesma aposta.", "Prognósticos e alertas de andebol e voleibol.", "Lesões e castigos dos titulares entram na previsão de futebol.", "Resumo do mês e apostas parecidas.", "Horas sem avisos e lista dos últimos que recebeste.", "Página para cada equipa que segues: próximos jogos, forma e as nossas apostas nela.", "Resumo dos últimos 7 dias: o que correu bem, o que falhou e porquê.", "Aviso quando uma aposta do teu boletim fica ganha ou perdida.", "Guardar as tuas apostas com um código e abri-las noutro telemóvel.", "Andebol e voleibol da Europa, com resultados.", "A app abre mais depressa, mesmo com pouca rede.", "Textos mais simples na Análise das apostas.", "Alertas com a app fechada e em todos os desportos, à escolha por equipa e por desporto.", "Seguir equipas de basquetebol, hóquei e outros desportos.", "Evolução do acerto, mês a mês e por desporto.", "Página Apostas mais simples."] },
   { date: "25 de dezembro", items: ["Conselho de 20 especialistas que aprende todos os dias e corrige as previsões onde provar que melhora.", "Previsões melhores: cantos, desequilíbrio entre equipas e jogos de todas as provas entram nas contas.", "Resultados das escolhas, dia a dia e por tipo de aposta.", "Como pode acabar a época: campeão, lugares do topo e descida.", "Ranking dos clubes mais fortes e “E se jogassem?”, com dois clubes à escolha.", "Hipóteses de título semana a semana.", "Partilhar as escolhas do dia como imagem.", "Margem de erro em cada percentagem e o porquê à vista.", "As ligas principais e a ordem escolhida ficam guardadas.", "Bot do Telegram: escolhas iguais às da app, /jogo com o nome da equipa e botões.", "Registo dos prognósticos selado: se alguém mudar um número antigo, a aplicação avisa."] },
   { date: "24 de dezembro", items: ["Melhores previsões nas taças e nas provas europeias: contam os jogos de todas as competições.", "Registo público das escolhas do dia, igual para todos.", "Mais odds de golos nos campeonatos novos.", "Seguir equipas, com aviso antes do jogo e nos golos.", "Pesquisa por frases, como “jogo do Benfica amanhã”.", "Partilhar um jogo e guardá-lo no calendário.", "Limites de perda, pausas e aviso de tempo.", "Setas que mostram se a odd subiu ou desceu.", "Contas melhores nos campeonatos novos, equipa a equipa.", "Previsões de golos corrigidas nas ligas principais: contavam golos a mais.", "Cuidados a ter antes de apostar em cada jogo.", "Guardar jogos, contraste alto e pausa depois de perdas seguidas."] },
   { date: "22 de dezembro", items: ["Mais de 120 campeonatos novos, incluindo a Liga Portugal 2.", "Emblemas das equipas.", "Nova página de Prognósticos."] },
@@ -95,6 +96,30 @@ function Teams({ matches }: { matches: MatchView[] }) {
 
 const KINDS = [["inicio", "15 minutos antes do jogo"], ["marcador", "Golos e pontos"], ["fim", "Resultado final"], ["aposta", "Apostas do boletim ganhas ou perdidas"], ["escolhas", "Escolhas do dia das outras modalidades"]] as const;
 const SPORTS: AnySport[] = ["football", ...SPORT_ORDER];
+const QUIET = [{ id: "nunca", name: "Nunca" }, { id: "23-8", name: "23h às 8h" }, { id: "0-9", name: "0h às 9h" }, { id: "1-10", name: "1h às 10h" }];
+const KIND_NAME: Record<Notice["tipo"], string> = { inicio: "avisos antes do jogo", marcador: "golos e pontos", fim: "resultados finais", aposta: "avisos das apostas" };
+/** O que chegou há pouco, com o que é preciso para deixar de receber cada tipo. */
+function Recent({ prefs, change }: { prefs: AlertPrefs; change: (part: Partial<AlertPrefs>) => void }) {
+  const [list, setList] = useState<Notice[]>([]), [open, setOpen] = useState<number | null>(null);
+  useEffect(() => { let active = true; void recentNotices().then((value) => { if (active) setList(value); }); return () => { active = false; }; }, []);
+  if (!list.length) return null;
+  return (
+    <details className="coupon-why avisos-recentes">
+      <summary>Últimos avisos recebidos</summary>
+      <ul>{list.map((n, i) => (
+        <li key={`${n.em}${n.titulo}`}>
+          <span><b>{n.titulo}</b><small>{n.texto} {when(new Date(n.em).toISOString())}</small></span>
+          {open !== i ? <button type="button" className="link-btn" onClick={() => setOpen(i)}>Não quero destes</button> : (
+            <span className="pref-chips">
+              {prefs[n.tipo] ? <button type="button" className="secondary-btn" onClick={() => change({ [n.tipo]: false })}>Sem {KIND_NAME[n.tipo]}</button> : <small>Já não recebes {KIND_NAME[n.tipo]}.</small>}
+              {n.desporto && (!prefs.semDesportos.includes(n.desporto) ? <button type="button" className="secondary-btn" onClick={() => change({ semDesportos: [...prefs.semDesportos, n.desporto!] })}>Sem {n.desporto === "football" ? "futebol" : SPORT_NAME[n.desporto].toLowerCase()}</button> : <small>Já não recebes avisos deste desporto.</small>)}
+            </span>
+          )}
+        </li>
+      ))}</ul>
+    </details>
+  );
+}
 const CLOCK_URL = "/api/avisos/passagem";
 function Alerts() {
   const [prefs, setPrefs] = useState(loadAlerts), favorites = useFavorites().filter((f) => !f.match), push = usePushState();
@@ -129,6 +154,9 @@ function Alerts() {
       </>}
       <h4>De que desportos</h4>
       <div className="pref-chips">{SPORTS.map((id) => <button key={id} type="button" className="pref-toggle" aria-pressed={!prefs.semDesportos.includes(id)} onClick={() => change({ semDesportos: flip(prefs.semDesportos, id) })}><SportIcon sport={id} size={16} /> {id === "football" ? "Futebol" : SPORT_NAME[id]}</button>)}</div>
+      <h4>Não incomodar</h4>
+      <Choice label="Horas sem avisos" options={QUIET} value={prefs.silencio?.join("-") ?? "nunca"} onChange={(id) => change({ silencio: id === "nunca" ? null : (id.split("-").map(Number) as [number, number]) })} />
+      <Recent prefs={prefs} change={change} />
       <p className="fine-print">No basquetebol, andebol, lacrosse e futebol australiano marca-se a toda a hora: avisamos só quando muda quem vai à frente.</p>
     </Block>
   );
@@ -178,17 +206,21 @@ const SOURCES = [
   ["reserva", "Jogos de futebol se a fonte principal falhar", "FOOTBALL_DATA_KEY", "https://www.football-data.org/client/register"],
   ["direto", "Mais atualizações por minuto nos jogos em direto", "SPORTSCORE_KEY", "https://sportscore.com/developers/api/key/"],
 ] as const;
+const DB_WHY: Record<string, string> = { quota: "Está parada porque gastou o limite gratuito deste mês. Volta sozinha no início do próximo, ou muda já para uma nova.", falta: "Ainda não há nenhuma ligada." };
 /** Só para o admin: que fontes gratuitas faltam ligar e o que cada uma acrescenta. */
 function Sources() {
-  const [on, setOn] = useState<Record<string, boolean> | null>(null);
-  useEffect(() => { let active = true; void fetch("/api/health?fontes=1", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((b: { fontes?: Record<string, boolean> } | null) => { if (active) setOn(b?.fontes ?? null); }).catch(() => undefined); return () => { active = false; }; }, []);
+  const [on, setOn] = useState<Record<string, boolean> | null>(null), [db, setDb] = useState<{ ok: boolean; motivo?: string } | null>(null);
+  useEffect(() => { let active = true; void fetch("/api/health?fontes=1", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((b: { fontes?: Record<string, boolean>; base?: { ok: boolean; motivo?: string } } | null) => { if (active) { setOn(b?.fontes ?? null); setDb(b?.base ?? null); } }).catch(() => undefined); return () => { active = false; }; }, []);
   if (!on) return null;
   const missing = SOURCES.some(([id]) => !on[id]);
-  return (
+  return (<>
+    {db && <Block title="Base de dados" hint={db.ok ? "Está a funcionar." : DB_WHY[db.motivo ?? ""] ?? "Não responde neste momento."}>
+      {!db.ok && <ol className="passos"><li>Entra em <a href="https://console.neon.tech" target="_blank" rel="noreferrer">console.neon.tech</a> e cria um projeto novo, gratuito.</li><li>Copia a ligação que começa por <code>postgresql://</code>.</li><li>No Vercel, em Settings, Environment Variables, troca o valor de <code>DATABASE_URL</code> por essa ligação.</li><li>Carrega em Redeploy. A app cria as tabelas sozinha e leva para lá as apostas que tem guardadas de reserva.</li></ol>}
+    </Block>}
     <Block title="Fontes de dados" hint={missing ? "Todas têm plano gratuito. Cria a conta no site, copia a chave e cola-a no Vercel, em Settings, Environment Variables, com o nome indicado. Depois carrega em Redeploy." : "Estão todas ligadas."}>
       <ul className="fontes">{SOURCES.map(([id, what, name, url]) => <li key={id}><span className={on[id] ? "is-on" : ""}>{on[id] ? "Ligada" : "Por ligar"}</span><b>{what}</b>{!on[id] && <small><a href={url} target="_blank" rel="noreferrer">{new URL(url).hostname.replace("www.", "")}</a> <code>{name}</code></small>}</li>)}</ul>
     </Block>
-  );
+  </>);
 }
 
 const STREAKS = [{ id: 0, name: "Nunca" }, { id: 3, name: "3 perdas" }, { id: 5, name: "5 perdas" }];

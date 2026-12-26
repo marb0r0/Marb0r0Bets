@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import oddsHandler from "./server/handlers/odds.ts";
+import casasHandler from "./server/handlers/casas.ts";
 import equipaHandler from "./server/handlers/equipa.ts";
 import copiaHandler from "./server/handlers/copia.ts";
 import avisosHandler from "./server/handlers/avisos.ts";
@@ -473,6 +474,9 @@ async function startServer() {
     void dadosHandler({ ...request, method: req.method, query: { ...request.query, action: String(req.params.action) } } as typeof request, res as unknown as ApiResponse);
   });
 
+  app.all("/api/casas", (req: Request, res: Response) => {
+    void casasHandler(toApiRequest(req), res as unknown as ApiResponse);
+  });
   app.all("/api/equipa", (req: Request, res: Response) => {
     void equipaHandler(toApiRequest(req), res as unknown as ApiResponse);
   });

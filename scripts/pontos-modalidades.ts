@@ -1,4 +1,6 @@
 /** Pontos esperados em cada liga, medidos em jogos que o modelo não conhecia, e escolhas do dia das modalidades. */
+import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
+import { APP_URL } from "../src/lib/app-url.ts";
 import { betOutcome, buildSportTiers, normalCdf, type SportTierBet } from "../src/lib/apostas-modalidades.ts";
 import { gridView, isGoalSport, learnSetShape, learnShape, setGrid, teamView, type SetSample, type SetShape } from "../src/lib/distribuicoes.ts";
 import { worldEvent, worldSeason, type WorldGame } from "../src/lib/basquete-mundo.ts";
@@ -16,7 +18,9 @@ import type { SportRow } from "./recolher-modalidades.ts";
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; fetcher?: typeof fetch };
 type Tally = Record<string, { n: number; previsto: number; certo: number }>;
 const DAY = 86_400_000, VERSION = 3, WORLD_VERSION = 4;
-const APP = "https://marb0r0-bets.vercel.app/api/modalidades?dia=";
+const APP = `${APP_URL}/api/modalidades?dia=`;
+/** Andebol e voleibol pedem uma chave que só o servidor tem. */
+const ELSEWHERE = ["handball", "volleyball"] as const;
 
 function count(tally: Tally, tiers: Record<string, SportTierBet[]>, game: { home: string; away: string; hs: number; as: number; parciais?: readonly [number, number] | null }): void {
   for (const [tier, bets] of Object.entries(tiers)) for (const bet of bets) {
@@ -224,11 +228,13 @@ export async function collectSportPicks({ read, write, now, log, fetcher = fetch
   const lisbon = (options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Lisbon", ...options }).format(now);
   const today = lisbon({ year: "numeric", month: "2-digit", day: "2-digit" }), hour = Number(lisbon({ hour: "2-digit", hourCycle: "h23" }));
   const board = async (day: string) => {
-    const [american, world] = await Promise.all([
+    const [american, world, ...others] = await Promise.all([
       loadMultiSportEventsForDateStr(day),
       fetcher(APP + day, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(50_000) }).then(async (r) => (r.ok ? ((await r.json()) as { jogos?: WorldGame[] }).jogos ?? [] : [])).catch(() => []),
+      ...ELSEWHERE.map((sport) => fetcher(`${APP_URL}/api/multi-sport?sport=${sport}&date=${day}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(50_000) }).then(async (r) => (r.ok ? ((await r.json()) as { events?: MultiSportEvent[] }).events ?? [] : [])).catch((): MultiSportEvent[] => [])),
     ]);
-    return [...american, ...world.map(worldEvent)];
+    log(`jogos de ${day}: ${ELSEWHERE.map((sport, i) => `${sport} ${others[i].length}, ${others[i].filter((e) => e.odds).length} com odds`).join("; ")}`);
+    return [...american, ...world.map(worldEvent), ...others.flat()];
   };
   const before = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
   const pending = new Set((before?.escolhas ?? []).filter((p) => p.won === undefined && Date.parse(p.kickoff) < now.getTime()).map((p) => p.day));

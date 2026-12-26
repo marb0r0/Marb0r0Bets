@@ -25,7 +25,7 @@ test("placeTipStake rejects a stake that exceeds the remaining weekly limit", ()
   }, TIPSTER_STRICT);
 
   assert.equal(result.ok, false);
-  if (!result.ok) assert.match(result.message, /restante semanal/);
+  if (!result.ok) assert.match(result.message, /semana só cabem mais/);
 });
 
 
@@ -43,7 +43,7 @@ test("placeTipStake rejects a stake above the configured per-bet cap", () => {
   }, TIPSTER_STRICT);
 
   assert.equal(result.ok, false);
-  if (!result.ok) assert.match(result.message, /teto por aposta/);
+  if (!result.ok) assert.match(result.message, /muito para a tua banca/);
   assert.equal(storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY), null);
   assert.equal(loadBankrollBets(storage).length, 0);
 });

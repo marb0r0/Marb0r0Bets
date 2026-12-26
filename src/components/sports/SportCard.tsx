@@ -12,6 +12,7 @@ import type { SlipPick } from "../../types";
 import AICopilotCard from "../AICopilotCard";
 import Anel from "../Anel";
 import Pontos from "../Pontos";
+import { useBank, Valor } from "../Banca";
 import { FollowButton } from "../MatchActions";
 import { sportLeagueId } from "../../lib/avisos-regras";
 import SportFollow from "./SportFollow";
@@ -124,6 +125,7 @@ export default function SportCard({
   const cardRef = useRef<HTMLElement>(null);
   const { phase, analysis } = event;
   const official = Boolean(event.sport !== "mma" && event.espnSport && event.espnSlug && /^\d+$/.test(event.id));
+  const bank = useBank();
   const forecast = sportForecast(event);
   const tiers = phase === "in" ? (expanded ? liveSportTiers(event) : null) : sportTiers(event), points = expanded ? expectedScore(event) : null;
   const reasons = expanded && phase === "pre" ? sportReasons(event) : [];
@@ -273,6 +275,7 @@ export default function SportCard({
                             <Anel value={bet.probability} />
                             <span className="bet-tier-text">
                               <strong>{bet.title}</strong>
+                              {phase === "pre" && <Valor probability={bet.probability} odds={odds} casa={bet.bookOdds !== null} bank={bank} />}
                               {bet.bookOdds !== null && <small>odd mínima {bet.fairOdds.toFixed(2)}</small>}
                             </span>
                             <button
@@ -338,8 +341,8 @@ export default function SportCard({
           {event.slugs && <LiveCredit />}
           {loading && <p className="muted-inline">A carregar mais dados…</p>}
           <div className="match-actions">
-            <FollowButton name={event.home} leagueId={sportLeagueId(event)} team={{ id: "", logo: event.homeLogo ?? null }} />
-            <FollowButton name={event.away} leagueId={sportLeagueId(event)} team={{ id: "", logo: event.awayLogo ?? null }} />
+            <FollowButton name={event.home} leagueId={sportLeagueId(event)} team={{ id: event.slugs?.[0] ?? "", logo: event.homeLogo ?? null }} />
+            <FollowButton name={event.away} leagueId={sportLeagueId(event)} team={{ id: event.slugs?.[1] ?? "", logo: event.awayLogo ?? null }} />
           </div>
         </div>
       )}

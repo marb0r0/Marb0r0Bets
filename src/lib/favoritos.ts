@@ -40,7 +40,7 @@ export function crestTeam(list: readonly Favorite[], choice: string): Favorite |
   const teams = list.filter((f) => !f.match);
   return teams.find((f) => `${f.country}:${f.slug}` === choice) ?? teams[0] ?? null;
 }
-const SAFE_LOGO = /^(https:\/\/[a-z0-9.-]*espncdn\.com\/|\/emblemas\/)[\w./%?=&-]+$/i;
+const SAFE_LOGO = /^(https:\/\/(?:[a-z0-9.-]*espncdn\.com|media\.api-sports\.io|img\.thesports\.com)\/|\/emblemas\/)[\w./%?=&-]+$/i;
 /** Endereço do escudo: o guardado, o de um jogo à vista, ou o que o número da ESPN permite construir. */
 export function crestUrl(fav: Favorite, matches: ReadonlyArray<Pick<MatchView, "home" | "away" | "leagueId" | "homeTeam" | "awayTeam">>): string | null {
   const seen = matches.flatMap((m) => [[m.home, m.leagueId, m.homeTeam] as const, [m.away, m.leagueId, m.awayTeam] as const]).find(([name, league, team]) => team?.logo && isSameTeam(fav, name, league, team))?.[2]?.logo;
