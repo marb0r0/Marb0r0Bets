@@ -9,7 +9,7 @@ export type SportTierBet = { id: string; kind: SportBetKind; market: string; tit
 export type SportTiers = Record<TierId, SportTierBet[]>;
 export type SportBetInput = {
   home: string; away: string; unit: string;
-  pHome: number; bookHome?: number | null; bookAway?: number | null;
+  pHome: number; /** Hipótese de empate, onde o há: tira-se a quem vence. */ draw?: number; bookHome?: number | null; bookAway?: number | null;
   /** Hipótese de cada resultado. No ténis e no voleibol conta jogos ou pontos, e `unit` diz quais. */
   view?: ScoreView | null;
   /** Para que lado cai o total previsto face ao habitual. */
@@ -59,8 +59,8 @@ export function buildSportTiers(input: SportBetInput): SportTiers {
     if (!(bet.probability >= LOWEST) || bet.probability > HIGHEST) return;
     out[tier ?? tierOf(bet.probability)].push({ ...bet, selection: bet.selection ?? bet.title, fairOdds: 1 / bet.probability, bookOdds: bet.bookOdds ?? null });
   };
-  const fav: Side = pHome >= 0.5 ? "home" : "away", dog: Side = fav === "home" ? "away" : "home", names = { home, away }, team = names[fav], rival = names[dog], p = Math.max(pHome, 1 - pHome);
-  add(null, { id: fav === "home" ? "1" : "2", kind: "vencedor", market: `Vencedor · ${team}`, title: `${team} vence`, selection: team, probability: p, bookOdds: fav === "home" ? input.bookHome : input.bookAway });
+  const fav: Side = pHome >= 0.5 ? "home" : "away", dog: Side = fav === "home" ? "away" : "home", names = { home, away }, team = names[fav], rival = names[dog], p = Math.max(pHome, 1 - pHome), won = 1 - (input.draw ?? 0);
+  add(null, { id: fav === "home" ? "1" : "2", kind: "vencedor", market: `Vencedor · ${team}`, title: `${team} vence`, selection: team, probability: p * won, bookOdds: fav === "home" ? input.bookHome : input.bookAway });
 
   if (sets) {
     const { toWin, cells } = sets, of = (test: (won: number, lost: number) => boolean) => cells.reduce((s, c) => s + (test(fav === "home" ? c.sh! : c.sa!, fav === "home" ? c.sa! : c.sh!) ? c.p : 0), 0);
@@ -92,10 +92,10 @@ export function buildSportTiers(input: SportBetInput): SportTiers {
       add(tier, { id: `${up ? "e" : "l"}-${side}-${tier}`, kind: k(up ? "marca" : "limite"), market: `${inner}Pontos ${names[side]}`, title: up ? `${names[side]} ${verb} ${Math.ceil(line)} ou mais ${unit}` : `${names[side]} ${verb} no máximo ${Math.floor(line)} ${unit}`, probability: chance(line) });
     };
     const both = (tier: TierId, up: boolean) => {
-      const line = lineFor(tier, (l) => view.both(fav, l, up), mean.total, sd.total);
+      const line = lineFor(tier, (l) => view.both(fav, l, up) * won, mean.total, sd.total);
       if (line === null || line < 0) return;
       const market = `${up ? "mais" : "menos"} de ${comma(line)}`;
-      add(tier, { id: `${up ? "v" : "w"}-${tier}`, kind: k(up ? "vence-mais" : "vence-menos"), market: `${inner}Vence e total · ${team}`, title: `${team} vence e há ${market} ${unit}`, probability: view.both(fav, line, up) });
+      add(tier, { id: `${up ? "v" : "w"}-${tier}`, kind: k(up ? "vence-mais" : "vence-menos"), market: `${inner}Vence e total · ${team}`, title: `${team} vence e há ${market} ${unit}`, probability: view.both(fav, line, up) * won });
     };
     for (const { id } of TIERS) {
       handicap(id, fav); total(id, over); points(id, fav, true); points(id, dog, over); both(id, over);

@@ -5,6 +5,7 @@ import { buildBetTiers, TIERS } from "../lib/bet-tiers";
 import type { LiveForecast, MatchView } from "../lib/football";
 import type { SlipPick } from "../types";
 import Anel from "./Anel";
+import { useBank, Valor } from "./Banca";
 
 /** As apostas do jogo em três níveis de risco: cautelosas, normais e arriscadas. */
 export default function BetTiersPanel({
@@ -26,6 +27,7 @@ export default function BetTiersPanel({
     window.addEventListener(BETCLIC_CHANGED_EVENT, read);
     return () => window.removeEventListener(BETCLIC_CHANGED_EVENT, read);
   }, [match.id]);
+  const bank = useBank();
   const tiers = useMemo(() => buildBetTiers({ match, report, live, liveReport, betclic }), [match, report, live, liveReport, betclic]);
   if (!tiers) return null;
   const phase = match.phase === "in" ? "live" : "pre";
@@ -47,6 +49,7 @@ export default function BetTiersPanel({
                     <Anel value={bet.probability} />
                     <span className="bet-tier-text">
                       <strong>{bet.title}</strong>
+                      {phase === "pre" && <Valor probability={bet.probability} odds={odds} casa={bet.bookOdds !== null} bank={bank} />}
                       <small>
                         {bet.bookOdds !== null && `odd mínima ${bet.fairOdds.toFixed(2)}`}
                         {/devolve/.test(bet.title) && " Não conta os casos em que devolvem"}

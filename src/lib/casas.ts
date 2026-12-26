@@ -1,0 +1,81 @@
+/** Preços de várias casas para a mesma aposta. */
+export type PriceTable = { em: string; casas: string[]; /** Por aposta, os pares [casa, odd]. */ precos: Record<string, Array<[number, number]>> };
+export type PriceSport = "football" | "handball" | "volleyball";
+type Bet = { name?: string; values?: Array<{ value?: string | number; odd?: string | number }> };
+export type RawBook = { name?: string | null; bets?: Bet[] };
+
+/** Casas com licença em Portugal que aparecem na fonte. */
+export const LICENSED: ReadonlySet<string> = new Set(["Betano", "Bwin", "Betclic"]);
+const line = (value: string) => /^(over|under)\s+(\d+(?:\.\d+)?)$/i.exec(value);
+const side = (value: string) => ({ home: "1", draw: "X", away: "2" } as Record<string, string>)[value.toLowerCase()] ?? null;
+
+function keyOf(sport: PriceSport, name: string, value: string): string | null {
+  const n = name.toLowerCase().trim(), v = value.trim(), seen = line(v), handicap = /^(home|away)\s+([+-]?\d+(?:\.\d+)?)$/i.exec(v);
+  if (/^(match winner|3way result|home\/away)$/.test(n)) return sport === "football" && n === "home/away" ? (side(v) ? `dnb${side(v)}` : null) : side(v);
+  if (n === "double chance") return ({ "home/draw": "1X", "home/away": "12", "draw/away": "X2" } as Record<string, string>)[v.toLowerCase()] ?? null;
+  if (n === "both teams score") return /^yes$/i.test(v) ? "btts:sim" : /^no$/i.test(v) ? "btts:nao" : null;
+  if (n === "total - home" || n === "total - away") return seen ? `t${n.endsWith("home") ? 1 : 2}-${seen[1].toLowerCase()}:${Number(seen[2])}` : null;
+  // No voleibol "Over/Under" são sets; os pontos vêm noutro nome.
+  if (n === "goals over/under" || n === "over/under by games in match" || (n === "over/under" && sport === "handball")) return seen ? `${seen[1].toLowerCase()}:${Number(seen[2])}` : null;
+  if (n === "over/under" && sport === "volleyball") return seen ? `sets-${seen[1].toLowerCase()}:${Number(seen[2])}` : null;
+  if (n === "asian handicap" && sport !== "volleyball" || n === "asian handicap (games)") return handicap ? `h${side(handicap[1])}:${Number(handicap[2])}` : null;
+  return null;
+}
+export function readPrices(sport: PriceSport, books: RawBook[], em: string): PriceTable {
+  const casas: string[] = [], precos: PriceTable["precos"] = {};
+  for (const book of books) {
+    if (!book.name) continue;
+    const at = casas.push(book.name) - 1, seen = new Set<string>();
+    for (const bet of book.bets ?? []) for (const { value, odd } of bet.values ?? []) {
+      const key = keyOf(sport, bet.name ?? "", String(value ?? "")), price = Number(odd);
+      if (!key || seen.has(key) || !(price > 1.01 && price < 500)) continue;
+      seen.add(key); (precos[key] ??= []).push([at, price]);
+    }
+  }
+  return { em, casas, precos };
+}
+
+/** Hipótese justa de um conjunto de resultados que se excluem, sem a margem das casas. `null` com menos de uma casa completa. */
+export function fairOf(table: PriceTable, keys: string[]): number[] | null {
+  const byBook = new Map<number, number[]>();
+  keys.forEach((key, i) => { for (const [book, odd] of table.precos[key] ?? []) { const row = byBook.get(book) ?? []; row[i] = 1 / odd; byBook.set(book, row); } });
+  const full = [...byBook.values()].filter((r) => keys.every((_, i) => r[i] > 0)).map((r) => { const sum = r.reduce((s, v) => s + v, 0); return r.map((v) => v / sum); });
+  return full.length ? keys.map((_, i) => full.reduce((s, r) => s + r[i], 0) / full.length) : null;
+}
+export const averageOdds = (table: PriceTable, key: string): number | null => { const list = table.precos[key]; return list?.length ? Number((list.reduce((s, [, o]) => s + o, 0) / list.length).toFixed(2)) : null; };
+/** A linha em que os dois lados estão mais perto de meio por meio. */
+export function mainLine(table: PriceTable): number | null {
+  let best: number | null = null, gap = Infinity;
+  for (const key of Object.keys(table.precos)) {
+    const value = Number(/^over:(\d+\.5)$/.exec(key)?.[1] ?? NaN), fair = Number.isFinite(value) ? fairOf(table, [key, `under:${value}`]) : null;
+    if (fair && Math.abs(fair[0] - 0.5) < gap) { gap = Math.abs(fair[0] - 0.5); best = value; }
+  }
+  return best;
+}
+
+const number = (text: string) => Number(text.replace(",", "."));
+/** Que preço procurar para uma aposta da app. `null` quando as casas não têm esse mercado na fonte. */
+export function priceKey(bet: { market: string; title: string; selection?: string }, home: string, away: string): string | null {
+  const code = bet.market.split(" · ")[0].trim(), lone = /^(1|X|2|1X|X2|12)$/.exec(code);
+  if (lone) return lone[1];
+  if (/^BTTS.*sim$/i.test(bet.market)) return "btts:sim";
+  if (/^BTTS.*n[ãa]o$/i.test(bet.market)) return "btts:nao";
+  const goals = /^(over|under) (\d+(?:[.,]\d+)?)$/i.exec(bet.market) ?? null;
+  if (goals) return `${goals[1].toLowerCase()}:${number(goals[2])}`;
+  const own = /^(Casa|Fora) (over|under) (\d+(?:[.,]\d+)?)$/i.exec(bet.market);
+  if (own) return `t${own[1] === "Casa" ? 1 : 2}-${own[2].toLowerCase()}:${number(own[3])}`;
+  const total = /^(?:Parciais · )?(Mais|Menos) de (\d+(?:,\d+)?)( sets)?$/.exec(bet.market);
+  if (total) return `${total[3] ? "sets-" : ""}${total[1] === "Mais" ? "over" : "under"}:${number(total[2])}`;
+  const winner = /^Vencedor · (.+)$/.exec(bet.market);
+  if (winner) return winner[1] === home ? "1" : winner[1] === away ? "2" : null;
+  const team = /^(?:Parciais · )?Handicap (.+)$/.exec(bet.market)?.[1], which = team === home ? "1" : team === away ? "2" : null;
+  if (which) {
+    const by = /vence por (\d+) ou mais/.exec(bet.title), safe = /não perde por (\d+) ou mais/.exec(bet.title);
+    return by ? `h${which}:${-(Number(by[1]) - 0.5)}` : safe ? `h${which}:${Number(safe[1]) - 0.5}` : null;
+  }
+  return null;
+}
+export type BookPrice = { casa: string; odd: number; licenca: boolean };
+/** Do melhor preço para o pior. */
+export const pricesFor = (table: PriceTable, key: string): BookPrice[] =>
+  (table.precos[key] ?? []).map(([at, odd]) => ({ casa: table.casas[at], odd, licenca: LICENSED.has(table.casas[at]) })).sort((a, b) => b.odd - a.odd || Number(b.licenca) - Number(a.licenca));

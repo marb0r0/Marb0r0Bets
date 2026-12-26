@@ -12,6 +12,10 @@ export type TeamGame = { id: string; inicio: string; prova: string; liga: string
 export function teamSource(fav: Favorite): { prova: string; equipa: string } | null {
   if (fav.match) return null;
   if (!fav.country.startsWith("m-")) return fav.id && /^\d+$/.test(fav.id) ? { prova: "futebol", equipa: fav.id } : null;
+  const club = /\/(handball|volley)\/teams\/(\d+)\.png$/.exec(fav.logo ?? "");
+  if (club) return { prova: club[1] === "handball" ? "andebol" : "voleibol", equipa: club[2] };
+  // Quem começou a seguir antes de se guardar o nome da fonte ainda se reconhece pelo nome.
+  if (fav.country === "m-mundo") return { prova: "mundo", equipa: fav.id || nameSlug(fav.name) };
   const seen = /\/teamlogos\/([a-z0-9-]+)\/500(?:-dark)?\/(?:scoreboard\/)?([a-z0-9]{1,12})\.png/i.exec(fav.logo ?? ""), group = fav.country.slice(2);
   if (!seen) return null;
   const own = SPORT_LEAGUES.filter((l) => l.grupo === group && l.sport !== "tennis" && l.sport !== "mma"), league = own.find((l) => l.slug === seen[1]) ?? own[0];

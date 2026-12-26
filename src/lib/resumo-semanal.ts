@@ -35,7 +35,17 @@ const line = (nome: string, list: Pick[]): GroupLine => { const t = tally(list);
 const groups = <K extends string>(list: Pick[], key: (p: Pick) => K): Map<K, Pick[]> => { const out = new Map<K, Pick[]>(); for (const p of list) out.set(key(p), [...(out.get(key(p)) ?? []), p]); return out; };
 
 export function weekReport(picks: Pick[], today: string): WeekReport | null {
-  const end = Date.parse(`${today}T12:00:00Z`) - DAY, de = iso(end - 6 * DAY), ate = iso(end), before = [iso(end - 13 * DAY), iso(end - 7 * DAY)];
+  const end = Date.parse(`${today}T12:00:00Z`) - DAY;
+  return report(picks, [iso(end - 6 * DAY), iso(end)], [iso(end - 13 * DAY), iso(end - 7 * DAY)]);
+}
+const lastDay = (month: string) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+export const monthBefore = (month: string): string => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
+/** Um mês inteiro, ou até ontem se ainda vai a meio. Só se compara com o anterior quando os dois estão completos. */
+export function monthReport(picks: Pick[], month: string, today: string): WeekReport | null {
+  const yesterday = iso(Date.parse(`${today}T12:00:00Z`) - DAY), full = lastDay(month) <= yesterday, prev = monthBefore(month);
+  return report(picks, [`${month}-01`, full ? lastDay(month) : yesterday], full ? [`${prev}-01`, lastDay(prev)] : ["", ""]);
+}
+function report(picks: Pick[], [de, ate]: [string, string], before: [string, string]): WeekReport | null {
   const decided = picks.filter((p) => p.won !== undefined), week = decided.filter((p) => p.day >= de && p.day <= ate), past = tally(decided.filter((p) => p.day >= before[0] && p.day <= before[1]));
   if (!week.length) return null;
   const all = tally(week), [low, high] = hitRange(all.won, all.done), wanted = all.expected / all.done;
@@ -53,8 +63,8 @@ export function weekReport(picks: Pick[], today: string): WeekReport | null {
 }
 export const READING: Record<WeekReport["leitura"], string> = {
   poucas: "Foram poucas apostas para tirar conclusões.",
-  normal: "Está dentro do que se esperava: as diferenças destes dias cabem na sorte.",
-  acima: "Correu melhor do que se esperava. Não contes com isto todas as semanas.",
+  normal: "Está dentro do que se esperava: a diferença cabe na sorte.",
+  acima: "Correu melhor do que se esperava. Não contes que seja sempre assim.",
   abaixo: "Correu pior do que se esperava, para lá do que a sorte costuma explicar. A revisão automática tem isto em conta.",
 };
 const UNIT: Partial<Record<AnySport, [string, string]>> = { football: ["golo", "golos"], hockey: ["golo", "golos"], handball: ["golo", "golos"], futsal: ["golo", "golos"], lacrosse: ["golo", "golos"], tennis: ["set", "sets"], volleyball: ["set", "sets"], baseball: ["corrida", "corridas"] };

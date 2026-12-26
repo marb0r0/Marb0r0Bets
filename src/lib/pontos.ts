@@ -83,7 +83,9 @@ export type PointsLeague = Pick<PointsModel, "k" | "carry" | "casa" | "ligas" | 
 export type PointsFile = { em: string; ligas: Record<string, PointsLeague>; tenis?: PublishedTennis };
 /** Todo o basquetebol fora da América partilha as mesmas equipas. */
 export const WORLD = "basquete";
-export const pointsGroup = (league: string): string => sportLeague(league)?.grupo ?? WORLD;
+/** Provas lidas noutra fonte. O voleibol joga-se com as mesmas regras do universitário, que já foi medido. */
+const ELSEWHERE: Record<string, string> = { andebol: "andebol", voleibol: "mens-college-volleyball", "voleibol-f": "womens-college-volleyball" };
+export const pointsGroup = (league: string): string => own(ELSEWHERE, league) ?? sportLeague(league)?.grupo ?? WORLD;
 
 export const deviations = (model: PointsModel) => {
   const { n, total, margem, equipa } = model.erros, sd = (sum: number) => Number(Math.sqrt(sum / Math.max(1, n)).toFixed(3));

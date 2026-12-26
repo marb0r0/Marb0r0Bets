@@ -4,7 +4,9 @@ import { crestPath } from "../src/lib/emblemas.ts";
 import { applyHistoricalStrengthToMatch, boardFromEvents, fetchFootballBoardByDateDirect, fetchStillLive, footballDateKey, type Board, type EspnEvent, type TeamIdentity } from "../src/lib/football.ts";
 import type { OpenGame } from "../src/lib/open-leagues.ts";
 import { liveStates, waitingState } from "./ao-vivo.ts";
-import { loadFinals, loadOpenGames, primeClubElo } from "./dados.ts";
+import { absencesOf, withAbsentees } from "./baixas.ts";
+import { loadAbsenceWeight, loadFinals, loadOpenGames, loadProfiles, primeClubElo } from "./dados.ts";
+import { apiFootballKey } from "./env.ts";
 
 const american = (odds: number) => (odds >= 2 ? `+${Math.round((odds - 1) * 100)}` : `-${Math.round(100 / (odds - 1))}`);
 const lisbonDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" }).replace(/-/g, "");
@@ -95,6 +97,18 @@ export async function coverGaps<T extends Board>(board: T, now = Date.now()): Pr
 const lisbonHour = (now: number) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" }).format(now));
 const isPlaying = (m: Board["matches"][number]) => m.phase === "in" || (m.phase === "post" && m.detail === WAITING);
 
+/** Lesões e castigos só interessam hoje e amanhã. Uma falha aqui deixa o quadro como estava. */
+async function noteAbsentees(matches: Board["matches"], date: string): Promise<Board["matches"]> {
+  if (!apiFootballKey() || ![footballDateKey(0), footballDateKey(1)].includes(date) || !matches.some((m) => m.phase === "pre")) return matches;
+  try {
+    const day = await absencesOf(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}`, { key: apiFootballKey() });
+    if ("error" in day) return matches;
+    const ids = matches.flatMap((m) => (m.phase === "pre" ? [m.homeTeam?.id, m.awayTeam?.id] : [])).filter((id): id is string => Boolean(id));
+    const [profiles, peso] = await Promise.all([loadProfiles(ids), loadAbsenceWeight().catch(() => null)]);
+    return withAbsentees(matches, day.faltas, profiles, peso);
+  } catch { return matches; }
+}
+
 export async function loadServerBoard(date: string): Promise<Board> {
   await primeClubElo();
   const night = date === footballDateKey(0) && lisbonHour(Date.now()) < 5, before = footballDateKey(-1);
@@ -103,6 +117,7 @@ export async function loadServerBoard(date: string): Promise<Board> {
     night ? fetchStillLive(before) : [], night ? openDay(before) : null,
   ]);
   const full = addOpenGames(board, day.games, date, Date.now(), day.live);
+  full.matches = await noteAbsentees(full.matches, date);
   if (!night || full.feedStatus === "unavailable") return addCrests(full);
   // Um jogo que começou antes da meia-noite continua à vista até acabar.
   const empty = { ...board, feedStatus: "empty" as const, matches: [] }, seen = new Set(full.matches.map((m) => m.id));

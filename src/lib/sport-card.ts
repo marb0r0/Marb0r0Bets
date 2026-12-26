@@ -20,12 +20,13 @@ export const SPORT_UNIT: Record<OtherSport, string> = {
 };
 
 /** Desvio-padrão da diferença final nas ligas principais. */
-const MARGIN_SD: Partial<Record<OtherSport, number>> = { basketball: 12.5, "american-football": 13, hockey: 2.4, baseball: 4.3, rugby: 15, "australian-football": 36, lacrosse: 4.6 };
+const MARGIN_SD: Partial<Record<OtherSport, number>> = { basketball: 12.5, "american-football": 13, hockey: 2.4, baseball: 4.3, rugby: 15, "australian-football": 36, lacrosse: 4.6, handball: 5.4 };
 
 /** Parte do jogo já jogada, de 0 a 1, lida do relógio da ESPN ("7:32 - 3rd", "Halftime", "Top 5th"). */
 export function elapsedShare(event: Pick<MultiSportEvent, "sport" | "detail" | "espnSlug">): number | null {
   const text = event.detail ?? "";
   const halves = event.espnSlug === "mens-college-basketball";
+  if (event.sport === "handball") return /^1/.test(text) ? 0.25 : /interval/i.test(text) ? 0.5 : /^2/.test(text) ? 0.75 : /prolong|pen/i.test(text) ? 0.97 : null;
   if (event.sport === "rugby") { const minute = Number(/(\d{1,3})\s*'/.exec(text)?.[1] ?? NaN); return Number.isFinite(minute) ? Math.min(0.99, minute / 80) : /half-?time|\bHT\b/i.test(text) ? 0.5 : null; }
   const [periods, minutes] = event.sport === "hockey" ? [3, 20] : event.sport === "american-football" || event.sport === "lacrosse" ? [4, 15] : event.sport === "australian-football" ? [4, 20]
     : event.sport === "baseball" ? [9, 1] : event.sport === "basketball" ? (halves ? [2, 20] : [4, event.espnSlug === "nba" ? 12 : 10]) : [0, 0];
@@ -66,7 +67,8 @@ const ONE_SIDE_MARGIN = 1.04;
 export function marketHome(event: MultiSportEvent): number | null {
   const { odds } = event;
   if (!odds) return null;
-  if (odds.fairHome !== null) return odds.fairHome;
+  // No andebol pode haver empate: aqui interessa só quem é mais forte.
+  if (odds.fairHome !== null) return odds.fairDraw && odds.fairAway ? odds.fairHome / (odds.fairHome + odds.fairAway) : odds.fairHome;
   const single = odds.homeOdds ?? odds.awayOdds;
   if (single !== null && single > 1) {
     const p = 1 / (single * ONE_SIDE_MARGIN);
@@ -147,7 +149,8 @@ export function sportForecast(event: MultiSportEvent): SportForecast | null {
   }
   // Num combate sem odds só há o registo de cada um, que não chega para uma percentagem.
   if (event.phase === "post" || before === null || (event.sport === "mma" && fair === null)) return null;
-  return { home: before, away: 1 - before, source: fair !== null ? "mercado" : model?.solid ? "elo" : "modelo" };
+  const decided = 1 - (event.odds?.fairDraw ?? 0);
+  return { home: before * decided, away: (1 - before) * decided, source: fair !== null ? "mercado" : model?.solid ? "elo" : "modelo" };
 }
 
 export type SportBet = { id: string; market: string; title: string; probability: number; fairOdds: number; bookOdds: number | null; testing: boolean };
@@ -177,7 +180,7 @@ export function trusted(league: string, bet: Pick<SportTierBet, "kind">, tier: T
 }
 
 /** Desvio habitual do total quando ainda não o medimos nessa prova. */
-const TOTAL_SD: Partial<Record<OtherSport, number>> = { basketball: 17.5, "american-football": 13.5, rugby: 17, "australian-football": 30 };
+const TOTAL_SD: Partial<Record<OtherSport, number>> = { basketball: 17.5, "american-football": 13.5, rugby: 17, "australian-football": 30, handball: 6.7 };
 function viewOf(event: MultiSportEvent, pHome: number): { view: ScoreView | null; over: boolean; sets: { toWin: 2 | 3; cells: Cell[] } | null } {
   const { sport } = event, league = leagueData(leagueKeyOf(event));
   if (sport === "tennis" || sport === "volleyball") {
@@ -265,7 +268,8 @@ function tiersFor(event: MultiSportEvent): SportTiers | null {
   const forecast = sportForecast(event);
   if (!forecast || event.phase !== "pre" || forecast.source === "modelo") return null;
   const league = leagueKeyOf(event), unit = event.sport === "tennis" ? "jogos" : event.sport === "volleyball" ? "pontos" : SPORT_UNIT[event.sport];
-  const tiers = buildSportTiers({ home: event.home, away: event.away, unit, pHome: forecast.home, bookHome: event.odds?.homeOdds, bookAway: event.odds?.awayOdds, ...viewOf(event, forecast.home) });
+  const draw = event.odds?.fairDraw ?? 0, strength = forecast.home / (forecast.home + forecast.away);
+  const tiers = buildSportTiers({ home: event.home, away: event.away, unit, pHome: strength, draw, bookHome: event.odds?.homeOdds, bookAway: event.odds?.awayOdds, ...viewOf(event, strength) });
   for (const { id } of TIERS) tiers[id] = tiers[id].filter((bet) => trusted(league, bet, id));
   const out: SportTiers = { cautelosas: [], normais: [], arriscadas: [] };
   // A revisão pode mudar uma aposta de categoria. O vencedor fica igual à percentagem do cartão.

@@ -1,6 +1,12 @@
 import { espnLeagueSlugs, COMPETITIONS } from "../../src/lib/football.ts";
 import { SPORT_LEAGUES } from "../../src/lib/ligas-modalidades.ts";
 import type { TeamGame } from "../../src/lib/equipa.ts";
+import type { MultiSportEvent } from "../../src/lib/multi-sport-types.ts";
+import { worldEvent } from "../../src/lib/basquete-mundo.ts";
+import { apiSportsTeam } from "../api-sports.ts";
+import { teamGames } from "../ao-vivo.ts";
+import { readWorldGame } from "../basquete-mundo.ts";
+import { apiFootballKey } from "../env.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 import { DAY, sharedStore } from "../memoria.ts";
 
@@ -22,12 +28,25 @@ export function readTeamGames(events: Raw[], team: { id: string; own?: string },
   });
 }
 
+const nearNow = (jogos: TeamGame[], now = Date.now()): TeamGame[] => [...jogos.filter((j) => j.fase === "post").slice(-10), ...jogos.filter((j) => j.fase !== "post" && Date.parse(j.inicio) > now - DAY * 1000).slice(0, 6)];
+const fromEvent = (e: MultiSportEvent, own: boolean): TeamGame => ({
+  id: e.id, inicio: e.start, prova: e.competition, liga: "", fase: e.phase, casa: e.home, fora: e.away, logoCasa: e.homeLogo ?? null, logoFora: e.awayLogo ?? null,
+  pontos: e.phase !== "pre" && e.homeScore !== null && e.awayScore !== null ? [Number(e.homeScore), Number(e.awayScore)] : null, emCasa: own,
+});
+
 /** Jogos recentes e próximos de uma equipa. Futebol com todas as provas; nas outras modalidades, a prova dela. */
 export default async function equipaHandler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
-  const prova = readQueryString(req, "prova"), equipa = readQueryString(req, "equipa").toLowerCase(), league = prova === "futebol" ? null : SPORT_LEAGUES.find((l) => l.slug === prova);
-  if ((prova !== "futebol" && !league) || !/^[a-z0-9]{1,12}$/.test(equipa)) { res.setHeader("Cache-Control", "no-store"); return res.status(400).json({ error: "invalid_parameters" }); }
+  const prova = readQueryString(req, "prova"), equipa = readQueryString(req, "equipa").toLowerCase(), elsewhere = prova === "andebol" || prova === "voleibol" || prova === "mundo", league = prova === "futebol" || elsewhere ? null : SPORT_LEAGUES.find((l) => l.slug === prova);
+  if ((prova !== "futebol" && !league && !elsewhere) || !(prova === "mundo" ? /^[a-z0-9-]{2,80}$/ : /^[a-z0-9]{1,12}$/).test(equipa)) { res.setHeader("Cache-Control", "no-store"); return res.status(400).json({ error: "invalid_parameters" }); }
+  if (elsewhere) {
+    const events = prova === "mundo" ? (await teamGames(equipa, "basketball")).flatMap((row) => { const game = readWorldGame(row); return game ? [{ event: worldEvent(game), own: row.home_slug === equipa }] : []; })
+      : (await apiSportsTeam(prova === "andebol" ? "handball" : "volleyball", equipa, { key: apiFootballKey() })).map((event) => ({ event, own: (event.homeLogo ?? "").endsWith(`/teams/${equipa}.png`) }));
+    const jogos = events.map(({ event, own }) => fromEvent(event, own)).sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio));
+    res.setHeader("Cache-Control", `public, s-maxage=${jogos.length ? 900 : 120}, stale-while-revalidate=3600`);
+    return res.status(200).json({ jogos: nearNow(jogos) });
+  }
   const base = `https://site.api.espn.com/apis/site/v2/sports/${league ? `${league.espnSport}/${league.slug}` : "soccer/all"}/teams/${equipa}/schedule`, store = sharedStore("equipas-v1"), key = `${prova}|${equipa}`;
   const read = async (query: string): Promise<{ events: Raw[]; own?: string } | null> => {
     try {
@@ -44,7 +63,7 @@ export default async function equipaHandler(req: ApiRequest, res: ApiResponse) {
     return kept ? res.status(200).json({ jogos: kept }) : res.status(502).json({ error: "fonte_indisponivel", jogos: [] });
   }
   const own = past?.own ?? next?.own, all = new Map([...(past?.events ?? []), ...(next?.events ?? [])].map((e) => [e.id, e])), jogos = readTeamGames([...all.values()], { id: equipa, ...(own ? { own } : {}) }, league?.name ?? "", slugs).sort((a, b) => Date.parse(a.inicio) - Date.parse(b.inicio));
-  const now = Date.now(), done = jogos.filter((j) => j.fase === "post").slice(-10), ahead = jogos.filter((j) => j.fase !== "post" && Date.parse(j.inicio) > now - DAY * 1000).slice(0, 6), list = [...done, ...ahead];
+  const list = nearNow(jogos);
   if (list.length) await store.set(key, list, 7 * DAY).catch(() => undefined);
   res.setHeader("Cache-Control", "public, s-maxage=900, stale-while-revalidate=3600");
   return res.status(200).json({ jogos: list });

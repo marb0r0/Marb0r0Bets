@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import { TIERS, type TierId } from "../../lib/bet-tiers";
 import { fetchSportPicks } from "../../lib/dados-client";
 import { tally } from "../../lib/day-picks";
@@ -6,9 +7,12 @@ import { pickSports, settleSportPick, toSavedSportPick, type PublicSportPicks, t
 import type { MultiSportEvent } from "../../lib/multi-sport";
 import { loadPrefs, savePrefs } from "../../lib/preferencias";
 import { followBet, type BetState } from "../../lib/apostas-dia";
-import { liveCells, startLabel } from "../../lib/sport-card";
+import { liveCells, sportReasons, startLabel } from "../../lib/sport-card";
 import { pt } from "../../pt/texto";
-import Anel from "../Anel";
+import { similarBets } from "../../lib/parecidas";
+import { useBank } from "../Banca";
+import Casas from "../Casas";
+import Escolha from "../Escolha";
 import SportIcon from "../SportIcon";
 import BetStateTag from "./BetStateTag";
 import type { SlipPick } from "../../types";
@@ -16,7 +20,7 @@ import type { SlipPick } from "../../types";
 const two = (value: number) => value.toFixed(2).replace(".", ",");
 
 /** Quatro escolhas por nível de risco. As de hoje são as gravadas antes dos jogos, iguais para todos. */
-export default function SportPicks({ events, day, onOpen, slip, togglePick, whole = false }: {
+export default function SportPicks({ events, day, onOpen, slip, togglePick, whole = false, head }: {
   events: MultiSportEvent[];
   /** Dia aberto, em AAAAMMDD. */
   day: string;
@@ -25,7 +29,9 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
   togglePick?: (pick: SlipPick) => void;
   /** Os três níveis lado a lado, como nos Prognósticos. */
   whole?: boolean;
+  head?: ReactNode;
 }) {
+  const bank = useBank();
   const [shared, setShared] = useState<PublicSportPicks | null>(null);
   const [tier, setTier] = useState<TierId>(() => loadPrefs().tier);
   useEffect(() => {
@@ -44,43 +50,39 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
   }, [shared, events, iso]);
   const done = tally(shared?.escolhas ?? []);
   const filled = TIERS.filter(({ id }) => picks.some((p) => p.tier === id));
-  if (!filled.length) return whole ? <div className="empty-box">Ainda não há escolhas das outras modalidades para este dia. São feitas de manhã, a partir das 8h.</div> : done.done ? <Record done={done} /> : null;
+  if (!filled.length) return whole ? <div className="day-picks">{head}<div className="empty-box">Ainda não há escolhas das outras modalidades para este dia. São feitas de manhã, a partir das 8h.</div></div> : done.done ? <Record done={done} /> : null;
   const current = filled.some((t) => t.id === tier) ? tier : filled[0].id;
   const list = (id: TierId) => (
-    <ul className="sport-pick-list">
+    <ul>
       {picks.filter((p) => p.tier === id).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)).map((p) => {
         const event = events.find((e) => e.id === p.matchId), key = `ms:${p.matchId}:${p.selection}`;
-        const open = event?.phase === "pre" && p.won === undefined, active = slip.some((item) => item.id === key);
+        const open = event?.phase === "pre" && p.won === undefined, active = slip.some((item) => item.id === key), started = p.won !== undefined || event?.phase === "in" || event?.phase === "post";
         const cells = event?.phase === "in" ? liveCells(event) : null;
         const state: BetState | null = p.won !== undefined ? { state: p.won ? "ganha" : "perdida" } : event && cells ? followBet(p, event, cells) : null;
+        const [home = "", away = ""] = event ? [event.home, event.away] : p.match.split(" – ");
         return (
-          <li key={p.matchId}>
-            <span className="sport-pick-icon"><SportIcon sport={p.sport} size={22} /></span>
-            <button type="button" className="sport-pick-main" onClick={() => onOpen(p.matchId)} disabled={!event}>
-              <strong>{p.title}</strong>
-              <span>{p.match}</span>
-              <span>{p.liga}, {event?.phase === "in" ? <b className="coupon-live">{event.homeScore ?? 0}–{event.awayScore ?? 0}, {pt(event.detail) || "em direto"}</b> : p.score ?? startLabel(p.kickoff, day)}</span>
-            </button>
-            {p.won === undefined && event?.phase !== "in" && event?.phase !== "post" && <Anel value={p.probability} />}
-            {p.won !== undefined || event?.phase === "in" || event?.phase === "post"
-              ? <BetStateTag state={state} done={p.won !== undefined} />
-              : (
-                <button
-                  type="button" className="secondary-btn" aria-pressed={active} disabled={!togglePick || !open}
-                  aria-label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, odd ${p.casa ? "" : "mínima "}${two(p.odds)}`}
-                  onClick={() => togglePick?.({ id: key, matchId: p.matchId, match: p.match.replace(" – ", " vs "), league: p.liga, market: p.market, selection: p.selection, odds: p.odds, oddsSource: p.casa ? "book" : "fair", probability: p.probability, sport: p.sport, kickoff: p.kickoff })}
-                >
-                  <b>{two(p.odds)}</b>
-                  <small>{active ? "no boletim" : p.casa ? "na casa" : "mínima"}</small>
-                </button>
-              )}
-          </li>
+          <Escolha
+            key={`${p.matchId}:${p.market}`} jogo={<><SportIcon sport={p.sport} size={20} /><span>{p.match}<small>{p.liga}</small></span></>}
+            quando={event?.phase === "in" ? <b className="coupon-live">{event.homeScore ?? 0}–{event.awayScore ?? 0}, {pt(event.detail) || "em direto"}</b> : <time dateTime={p.kickoff}>{p.score ?? startLabel(p.kickoff, day)}</time>}
+            titulo={p.title} probability={p.probability} odds={p.odds} casa={p.casa === true} active={active} bank={open ? bank : null} parecidas={started ? null : similarBets(shared?.escolhas ?? [], p)}
+            estado={started ? <BetStateTag state={state} done={p.won !== undefined} /> : undefined}
+            label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, odd ${p.casa ? "" : "mínima "}${two(p.odds)}`}
+            onToggle={togglePick && open ? () => togglePick({ id: key, matchId: p.matchId, match: p.match.replace(" – ", " vs "), league: p.liga, market: p.market, selection: p.selection, odds: p.odds, oddsSource: p.casa ? "book" : "fair", probability: p.probability, sport: p.sport, kickoff: p.kickoff }) : undefined}
+          >
+            {event && <>
+              {open && sportReasons(event).length > 0 && <ul>{sportReasons(event).map((r) => <li key={r}>{r}</li>)}</ul>}
+              {open && (p.sport === "handball" || p.sport === "volleyball") && <Casas game={{ id: p.matchId, desporto: p.sport, casa: home, fora: away, inicio: p.kickoff }} bet={p} minimum={1 / p.probability} />}
+              <div className="day-pick-more"><button type="button" className="link-btn" onClick={() => onOpen(p.matchId)}>Ver o jogo <ChevronRight size={15} /></button></div>
+            </>}
+          </Escolha>
         );
       })}
     </ul>
   );
   if (whole) return (
     <div className="day-picks">
+      <section aria-label="Melhores apostas do dia">
+      {head && <div className="day-picks-bar">{head}</div>}
       <div className="day-tier-tabs" role="group" aria-label="Categoria">
         {TIERS.map(({ id, name }) => <button key={id} type="button" className={`is-${id}`} aria-pressed={current === id} onClick={() => setTier(id)}>{name}</button>)}
       </div>
@@ -92,6 +94,7 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
           </section>
         ))}
       </div>
+      </section>
     </div>
   );
   return (
@@ -102,7 +105,7 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
           <button key={id} type="button" role="tab" aria-selected={current === id} className={current === id ? "seg-tab active" : "seg-tab"} onClick={() => { setTier(id); savePrefs({ tier: id }); }}>{name}</button>
         ))}
       </div>
-      {list(current)}
+      <div className={`day-tier is-solto is-${current}`}>{list(current)}</div>
       {done.done > 0 && <Record done={done} />}
     </section>
   );

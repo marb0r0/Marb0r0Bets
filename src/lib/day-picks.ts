@@ -1,4 +1,5 @@
 /** As melhores apostas do dia, por nível de risco, e o registo de como correram. */
+import { absenceLine } from "./baixas.ts";
 import { buildBetTiers, tierOf, TIERS, type BetTiers, type TierBet, type TierId } from "./bet-tiers.ts";
 import { isClubCup } from "./club-elo.ts";
 import type { MatchAgentReport } from "./agent-types.ts";
@@ -76,6 +77,7 @@ export function pickReasons({ match, bet }: Pick<DayPick, "match" | "bet">): str
   const home = form(match.formHome), away = form(match.formAway);
   if (home) reasons.push(`${match.home}: ${home}.`);
   if (away) reasons.push(`${match.away}: ${away}.`);
+  for (const [name, side] of [[match.home, match.baixas?.casa], [match.away, match.baixas?.fora]] as const) { const line = absenceLine(side); if (line) reasons.push(`${name}: ${line[0].toLowerCase()}${line.slice(1)}. A previsão já conta com isso.`); }
   if (match.clubElo && isClubCup(match.leagueId)) {
     const { gap } = match.clubElo;
     reasons.push(Math.abs(gap) < 0.35 ? "Contando todas as provas, as duas equipas estão ao mesmo nível." : `Contando todas as provas, ${gap > 0 ? match.home : match.away} é a equipa mais forte, já com o fator casa.`);

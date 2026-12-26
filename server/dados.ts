@@ -6,6 +6,7 @@ import { setClubElo, type ClubEloFile } from "../src/lib/club-elo.ts";
 import { setCouncil, type CouncilFile, type CouncilStates } from "../src/lib/conselho.ts";
 import { setMarketRatings, type MarketFile } from "../src/lib/market-strength.ts";
 import type { PublicPicks } from "../src/lib/day-picks.ts";
+import type { AbsenceWeight } from "../src/lib/baixas.ts";
 import type { SeasonFile } from "../src/lib/epoca.ts";
 import type { EloFile } from "../src/lib/elo.ts";
 import type { EvidenceSummary } from "../src/lib/evidence.ts";
@@ -114,6 +115,7 @@ export async function loadSeal(seen: number | null, fetcher?: typeof fetch): Pro
 export const loadClubs = (fetcher?: typeof fetch) => readData<ClubEloFile>("clubes.json", fetcher);
 export const loadSeason = (fetcher?: typeof fetch) => readData<SeasonFile>("epoca.json", fetcher);
 export const loadElo = (fetcher?: typeof fetch) => readData<EloFile>("elo.json", fetcher);
+export const loadAbsenceWeight = (fetcher?: typeof fetch) => readData<AbsenceWeight>("baixas.json", fetcher);
 export const loadSummary = (fetcher?: typeof fetch) => readData<EvidenceSummary>("resumo.json", fetcher);
 
 export async function loadProfiles(ids: string[], fetcher?: typeof fetch): Promise<Record<string, TeamProfile>> {

@@ -9,7 +9,7 @@ import oddsHandler from "../server/handlers/odds.ts";
 import dadosHandler from "../server/handlers/dados.ts";
 import copiaHandler from "../server/handlers/copia.ts";
 import cs2Handler from "../server/handlers/cs2.ts";
-import sondaHandler from "../server/handlers/sonda.ts";
+import casasHandler from "../server/handlers/casas.ts";
 import equipaHandler from "../server/handlers/equipa.ts";
 import espnHandler from "../server/handlers/espn.ts";
 import footballBoardHandler from "../server/handlers/football-board.ts";
@@ -120,7 +120,7 @@ function resolveDispatch(route: string, query: Record<string, string | string[]>
     query.action = route.slice("dados/".length);
     return dadosHandler;
   }
-  if (route === "sonda") return sondaHandler;
+  if (route === "casas") return casasHandler;
   if (route === "equipa") return equipaHandler;
   if (route === "copia") return copiaHandler;
   if (route === "cs2") return cs2Handler;

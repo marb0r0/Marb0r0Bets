@@ -481,25 +481,25 @@ export function placeTipStake(
   const status = getExposureStatus(storage, config);
   if (!status.canBet) return { ok: false, message: status.message };
   if (!Number.isFinite(input.stakePct) || input.stakePct <= 0) {
-    return { ok: false, message: "Stake % inválida." };
+    return { ok: false, message: "Valor inválido." };
   }
   if (input.stakePct > config.maxStakePct) {
     return {
       ok: false,
-      message: `Stake excede o teto por aposta de ${(config.maxStakePct * 100).toFixed(2)}% da banca.`,
+      message: `É muito para a tua banca: numa só aposta, no máximo ${(config.maxStakePct * 100).toFixed(1).replace(".", ",")}%.`,
     };
   }
   const pct = input.stakePct;
   let stake = +(snap.bankroll * pct).toFixed(2);
   if (stake < 0.5) stake = Math.min(status.dailyRemaining, Math.max(0.5, snap.bankroll * 0.002));
   if (stake > status.dailyRemaining) {
-    return { ok: false, message: `Stake ${euroPt(stake)} excede restante diário ${euroPt(status.dailyRemaining)}.` };
+    return { ok: false, message: `Hoje só cabem mais ${euroPt(status.dailyRemaining)} na tua banca.` };
   }
   if (stake > status.weeklyRemaining) {
-    return { ok: false, message: `Stake ${euroPt(stake)} excede restante semanal ${euroPt(status.weeklyRemaining)}.` };
+    return { ok: false, message: `Esta semana só cabem mais ${euroPt(status.weeklyRemaining)} na tua banca.` };
   }
   if (stake > status.exposureRemaining) {
-    return { ok: false, message: `Stake ${euroPt(stake)} excede exposição restante ${euroPt(status.exposureRemaining)}.` };
+    return { ok: false, message: `Tens apostas por decidir: só cabem mais ${euroPt(status.exposureRemaining)}.` };
   }
   const id = input.tipId || `bet:${input.matchId}:${input.market}:${Date.now()}`;
   const existing = loadBankrollBets(storage);
@@ -528,18 +528,18 @@ export function placeTipStake(
   try {
     storage.setItem(BANKROLL_PLACEMENT_JOURNAL_KEY, JSON.stringify({ bet } satisfies PlacementJournal));
     const persisted = storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY);
-    if (!persisted) return { ok: false, message: "Não foi possível guardar o registo da stake." };
+    if (!persisted) return { ok: false, message: "Não foi possível guardar o registo da aposta." };
     const parsed = JSON.parse(persisted) as PlacementJournal;
-    if (parsed.bet?.id !== bet.id) return { ok: false, message: "Não foi possível confirmar o registo da stake." };
+    if (parsed.bet?.id !== bet.id) return { ok: false, message: "Não foi possível confirmar o registo da aposta." };
   } catch {
-    return { ok: false, message: "Não foi possível guardar o registo da stake." };
+    return { ok: false, message: "Não foi possível guardar o registo da aposta." };
   }
 
   recoverPendingPlacement(storage);
   const persistedBet = loadBankrollBets(storage).find((item) => item.id === bet.id && item.status === "open");
   const nextSnap = loadBankroll(storage);
   if (!persistedBet || nextSnap.lastPlacementId !== bet.id || storage.getItem(BANKROLL_PLACEMENT_JOURNAL_KEY) !== "") {
-    return { ok: false, message: "Stake pendente de recuperação; não foi confirmada como registada." };
+    return { ok: false, message: "A aposta ficou a meio e não foi confirmada. Vê se aparece em Apostas." };
   }
   return {
     ok: true,
@@ -643,8 +643,8 @@ export function getExposureStatus(
     message: ownLimit ?? (canBet
       ? `Disponível hoje: ${euroPt(dailyRemaining)} · Semana: ${euroPt(weeklyRemaining)} · DD ${(drawdownPct * 100).toFixed(1)}%`
       : weeklyRemaining < minUnit
-        ? "Stop-Loss semanal atingido — proteger banca até próxima semana."
-        : "Exposição diária esgotada — proteger banca."),
+        ? "Chegaste ao máximo desta semana. Volta na próxima."
+        : "Chegaste ao máximo de hoje para a tua banca."),
   };
 }
 
