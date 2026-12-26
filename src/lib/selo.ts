@@ -6,9 +6,11 @@
 import type { SavedPick } from "./day-picks.ts";
 import type { EvidenceFile, EvidenceRecord } from "./evidence.ts";
 
-/** Chaves: `p|mês|id` prognóstico, `r|mês|id` resultado, `e|nível|id` escolha do dia (nível `dia`: a aposta do dia), `f|nível|id` fecho da escolha. Vazio: saiu. */
+/** Chaves: `p|mês|id` prognóstico, `r|mês|id` resultado, `e|nível|id` escolha do dia (nível `dia`: a aposta do dia; `m-…`: outras modalidades), `f|nível|id` fecho da escolha. Vazio: saiu. */
 export type SealBlock = { n: number; em: string; anterior: string; itens: Record<string, string>; selo: string };
-export type SealData = { livros: Record<string, EvidenceFile>; escolhas: SavedPick[]; destaques?: SavedPick[] };
+export type SealData = { livros: Record<string, EvidenceFile>; escolhas: SavedPick[]; destaques?: SavedPick[]; modalidades?: SavedPick[] };
+/** As outras modalidades passaram a ser seladas neste dia; as escolhas de antes não têm selo. */
+export const SPORTS_SEALED_FROM = "2026-12-27";
 export type SealReport = { blocos: number; registos: number; alterados: string[]; retiradas: number; n: number; selo: string; em: string };
 /** Publicado em `selo.json`. */
 export type SealHead = SealReport & { desde: string; meses: string[]; carimbo?: string };
@@ -36,16 +38,17 @@ const forecastCode = (hash: Hash, { liga, casa, fora, inicio, primeira, ultima }
 const resultCode = (hash: Hash, { resultado, anulado }: EvidenceRecord) => (resultado || anulado ? code(hash, { resultado, anulado }) : null);
 
 type Item = { key: string; start: number; value: string; end: { key: string; value: string } | null };
-function currentItems(hash: Hash, { livros, escolhas, destaques = [] }: SealData): Item[] {
+function currentItems(hash: Hash, { livros, escolhas, destaques = [], modalidades = [] }: SealData): Item[] {
   const games = Object.entries(livros).flatMap(([month, book]) => Object.entries(book.jogos).map(([id, record]): Item => {
     const start = Date.parse(record.inicio), result = resultCode(hash, record);
     return { key: `p|${month}|${id}`, start, value: `${forecastCode(hash, record)}@${start}`, end: result ? { key: `r|${month}|${id}`, value: result } : null };
   }));
-  const pickItem = (level: string, { won, score, fechoP: _close, ...pick }: SavedPick): Item => {
-    const start = Date.parse(pick.kickoff), id = `${level}|${pick.matchId}`;
+  const pickItem = (level: string, { won, score, fechoP: _close, ...pick }: SavedPick, extra = ""): Item => {
+    const start = Date.parse(pick.kickoff), id = `${level}|${pick.matchId}${extra}`;
     return { key: `e|${id}`, start, value: `${code(hash, pick)}@${start}`, end: won === undefined ? null : { key: `f|${id}`, value: code(hash, { won, score }) } };
   };
-  return [...games, ...escolhas.map((p) => pickItem(p.tier, p)), ...destaques.map((p) => pickItem("dia", p))];
+  return [...games, ...escolhas.map((p) => pickItem(p.tier, p)), ...destaques.map((p) => pickItem("dia", p)),
+    ...modalidades.filter((p) => p.day >= SPORTS_SEALED_FROM).map((p) => pickItem(`m-${p.tier}`, p, `|${p.market}`))];
 }
 
 const pairKey = (key: string) => (key[0] === "p" ? "r" : "f") + key.slice(1);

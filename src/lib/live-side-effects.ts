@@ -2,6 +2,7 @@
 
 import { captureClosingFromMatches } from "./closing-line.ts";
 import { getNotifyCategoryPrefs, sendLocalNotification } from "./app-notifications.ts";
+import { isGoalSport, scoreUrl, worthNotifying, type ScoreAlert } from "./marcador.ts";
 
 export type LiveMatchLike = {
   id: string;
@@ -29,20 +30,18 @@ export function runClosingCaptureTick(
   }
 }
 
-/**
- * Notifica golo se o utilizador tiver alertas ativos (dedup por score).
- */
-export function notifyGoalEvent(
-  storage: Storage | null | undefined,
-  event: { matchId: string; match: string; team: string; score: string }
-): boolean {
-  if (!storage || !getNotifyCategoryPrefs(storage as Storage).live) return false;
+/** Aviso do telemóvel ou do computador quando muda o marcador. O mesmo jogo ocupa sempre o mesmo aviso. */
+export function notifyScoreEvent(storage: Storage | null | undefined, alert: ScoreAlert): boolean {
+  if (!storage || !worthNotifying(alert) || !getNotifyCategoryPrefs(storage).live) return false;
+  const { home, away } = alert, team = alert[alert.side];
   try {
     return sendLocalNotification({
-      title: `Golo · ${event.team}`,
-      body: `${event.match} · ${event.score}`,
-      tag: `goal-${event.matchId}-${event.score}`,
-      dedupKey: `goal:${event.matchId}:${event.score}`,
+      title: `${home.name} ${home.score}–${away.score} ${away.name}`,
+      body: `${alert.lead && !isGoalSport(alert.sport) ? `${team.name} passou para a frente` : `${alert.title}, ${team.name}`}${alert.when ? ` (${alert.when})` : ""}`,
+      tag: `marcador-${alert.sport}-${alert.matchId}`,
+      dedupKey: `marcador:${alert.id}`,
+      icon: team.logo,
+      url: alert.start ? scoreUrl(alert) : undefined,
       storage,
     });
   } catch {

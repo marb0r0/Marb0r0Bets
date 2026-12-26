@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, X } from "lucide-react";
 import { TIERS, type TierId } from "../lib/bet-tiers";
-import { fetchPublicPicks, fetchSportPicks } from "../lib/dados-client";
+import type { ArchiveMonth } from "../lib/arquivo";
+import { fetchArchive, fetchArchiveMonths, fetchPublicPicks, fetchSportPicks } from "../lib/dados-client";
 import { groupResults, tally, type PublicPicks, type SavedPick } from "../lib/day-picks";
 import { SeloRegisto } from "./SeloRegisto";
 
@@ -33,12 +34,24 @@ export default function PublicResults() {
   const [sport, setSport] = useState<"tudo" | "futebol" | "outras">("tudo");
   const [tier, setTier] = useState<TierId | "all">("all");
   const [days, setDays] = useState(DAYS);
+  const [months, setMonths] = useState<string[]>([]), [month, setMonth] = useState(""), [old, setOld] = useState<ArchiveMonth | null>(null), [reading, setReading] = useState(false);
+  useEffect(() => { let active = true; void fetchArchiveMonths().then((list) => { if (active && list) setMonths([...list].reverse()); }); return () => { active = false; }; }, []);
+  useEffect(() => {
+    setOld(null);
+    if (!month) return;
+    let active = true;
+    setReading(true);
+    void fetchArchive(month).then((file) => { if (active) { setOld(file); setReading(false); } });
+    return () => { active = false; };
+  }, [month]);
   useEffect(() => {
     let active = true;
     void Promise.all([fetchPublicPicks(), fetchSportPicks()]).then(([data, sports]) => { if (active) setState({ ready: true, data, sports: sports?.escolhas ?? [] }); });
     return () => { active = false; };
   }, []);
-  const picks = useMemo((): SavedPick[] => [...(sport === "outras" ? [] : state.data?.escolhas ?? []), ...(sport === "futebol" ? [] : state.sports)], [state, sport]);
+  const picks = useMemo((): SavedPick[] => [
+    ...(sport === "outras" ? [] : (month ? old?.futebol : state.data?.escolhas) ?? []), ...(sport === "futebol" ? [] : (month ? old?.modalidades : state.sports) ?? []),
+  ], [state, sport, month, old]);
   const { byDay, byBet } = useMemo(() => groupResults(picks.filter((p) => tier === "all" || p.tier === tier)), [picks, tier]);
   if (!state.ready) return <div className="empty-box">A carregar…</div>;
   if (!state.data) return <div className="empty-box">Não consegui ler o registo. Tenta outra vez daqui a uns minutos.</div>;
@@ -47,13 +60,19 @@ export default function PublicResults() {
       <section aria-labelledby="results-total">
         <div className="results-head">
           <h2 id="results-total">Quanto acertámos</h2>
+          <div className="results-filters">
+          {months.length > 1 && <select value={month} onChange={(e) => { setMonth(e.target.value); setDays(DAYS); }} aria-label="Período">
+            <option value="">Últimos 60 dias</option>
+            {months.map((m) => <option key={m} value={m}>{new Date(`${m}-15T12:00:00Z`).toLocaleDateString("pt-PT", { month: "long", year: "numeric", timeZone: "UTC" })}</option>)}
+          </select>}
           <select value={sport} onChange={(e) => { setSport(e.target.value as typeof sport); setDays(DAYS); }} aria-label="Desporto">
             <option value="tudo">Tudo</option><option value="futebol">Futebol</option><option value="outras">Outras modalidades</option>
           </select>
+          </div>
         </div>
         <SeloRegisto />
         {byDay.length === 0 && tier === "all" ? (
-          <div className="empty-box">Os primeiros resultados aparecem quando acabarem os jogos já gravados.</div>
+          <div className="empty-box">{month ? (reading ? "A carregar…" : old ? "Sem resultados neste mês." : "Não consegui ler este mês. Tenta outra vez daqui a uns minutos.") : "Os primeiros resultados aparecem quando acabarem os jogos já gravados."}</div>
         ) : (
           <>
             <ul className="hit-bars">{TIERS.map(({ id, name }) => <TierBar key={id} id={id} name={name} picks={picks.filter((p) => p.tier === id)} />)}</ul>

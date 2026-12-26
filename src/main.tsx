@@ -31,6 +31,7 @@ import "./styles-jogo.css";
 import "./styles-preferencias.css";
 import "./styles-marca.css";
 import "./styles-iphone.css";
+import "./styles-alinhamento.css";
 
 installStorageGuard();
 installSheetGestures();

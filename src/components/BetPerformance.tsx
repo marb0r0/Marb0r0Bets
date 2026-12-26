@@ -320,7 +320,7 @@ export default function BetPerformance() {
             Diário e scorecards
           </button>
         </div>
-        <span className="status-text mono-num">{metrics.total} registos</span>
+        {metrics.total > 0 && <span className="status-text mono-num">{metrics.total} {metrics.total === 1 ? "registo" : "registos"}</span>}
       </div>
 
       {sectionTab === "journal" && (

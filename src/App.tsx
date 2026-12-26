@@ -77,7 +77,7 @@ import {
   type LiveForecastSnapshot,
 } from "./lib/live-ledger";
 import { autoSettleTipsFromMatchesOnServer, resolveFinishedMatchesWithHistory } from "./lib/auto-settle";
-import { notifyGoalEvent, runClosingCaptureTick } from "./lib/live-side-effects";
+import { notifyScoreEvent, runClosingCaptureTick } from "./lib/live-side-effects";
 import { BrandName, BrandSymbol } from "./components/Brand";
 import { DayPicker } from "./components/DayPicker";
 import { PullToRefresh } from "./components/PullToRefresh";
@@ -142,6 +142,12 @@ import {
 import { FORECAST_KEY, SLIP_KEY, STAKE_KEY, readForecasts, readSlip, readStake } from "./lib/app-storage";
 import type { ForecastRecord, Page, SlipPick } from "./types";
 import { PAGE_LABELS } from "./types";
+import AvisosMarcador from "./components/AvisosMarcador";
+import { addAlert, isBusySport, scoreAlert, worthNotifying, type ScoreAlert } from "./lib/marcador";
+import { fetchSportPicks } from "./lib/dados-client";
+import { pageFromUrl, useBackButton } from "./lib/endereco";
+import { OPEN_EVENT } from "./lib/app-notifications";
+import { pt } from "./pt/texto";
 import SportMenu, { type SportTab } from "./components/sports/SportMenu";
 
 const NAV_ITEMS: Array<{ page: Page; icon: typeof LayoutDashboard; more?: boolean }> = [
@@ -306,9 +312,18 @@ export default function App() {
   const partialRetryAtRef = useRef<Record<number, number>>({});
   const autoEnrichedKeysRef = useRef<Set<string>>(new Set());
   const imminentLineupRefreshRef = useRef<Record<string, number>>({});
-  const [goalAlerts, setGoalAlerts] = useState<
-    Array<{ id: string; match: string; team: string; score: string }>
-  >([]);
+  const [scoreAlerts, setScoreAlerts] = useState<ScoreAlert[]>([]);
+  const mutedGames = useRef(new Set<string>());
+  const announceScore = useCallback((alert: ScoreAlert) => {
+    if (mutedGames.current.has(alert.matchId)) return;
+    setScoreAlerts((items) => addAlert(items, alert));
+    notifyScoreEvent(window.localStorage, alert);
+  }, []);
+  /** Nas outras modalidades avisam os jogos do boletim e os das escolhas do dia; nestes, no basquetebol, só quando muda quem vai à frente. */
+  const announceFollowed = useCallback((alert: ScoreAlert) => {
+    if (slipRef.current.some((p) => p.matchId === alert.matchId)) { announceScore(alert); return; }
+    if (worthNotifying(alert)) void fetchSportPicks().then((file) => { if (file?.escolhas.some((p) => p.matchId === alert.matchId && p.won === undefined)) announceScore(alert); });
+  }, [announceScore]);
   const [highlightedTeams, setHighlightedTeams] = useState<Record<string, string>>({});
   const [board, setBoard] = useState<Board | null>(null);
   const [loading, setLoading] = useState(true);
@@ -677,13 +692,22 @@ export default function App() {
     const timer = window.setInterval(check, 60_000);
     return () => window.clearInterval(timer);
   }, [todayMatches]);
-  // Endereço partilhado: abre o jogo no seu dia, já com a sessão iniciada.
+  // Endereço partilhado, atalho do ícone ou toque num aviso: abre o jogo ou a página, já com a sessão iniciada.
+  const openUrl = (url: string) => {
+    const search = url.slice(Math.max(0, url.indexOf("?"))), wanted = gameFromUrl(search, footballDateKey(0)), target = pageFromUrl(search);
+    if (wanted) openGameOnDay(wanted.offset, wanted.id); else if (target) setPage(target);
+  };
   useEffect(() => {
     if (authState !== "authenticated") return;
-    const wanted = gameFromUrl(window.location.search, footballDateKey(0));
-    if (!wanted) return;
-    window.history.replaceState(null, "", window.location.pathname);
-    openGameOnDay(wanted.offset, wanted.id);
+    if (window.location.search) {
+      openUrl(window.location.search);
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }
+    const fromPage = (event: Event) => openUrl(String((event as CustomEvent<string>).detail));
+    const fromWorker = (event: MessageEvent) => { if (event.data?.tipo === "abrir" && typeof event.data.url === "string") openUrl(event.data.url); };
+    window.addEventListener(OPEN_EVENT, fromPage);
+    navigator.serviceWorker?.addEventListener("message", fromWorker);
+    return () => { window.removeEventListener(OPEN_EVENT, fromPage); navigator.serviceWorker?.removeEventListener("message", fromWorker); };
   }, [authState]);
   useEffect(() => {
     if (dateOffset === 0) return;
@@ -738,26 +762,11 @@ export default function App() {
           const favorites = getFavorites();
           if (favorites.length && !isFavoriteMatch(favorites, fresh) && !slipRef.current.some((p) => p.matchId === fresh.id)) continue;
           const team = homeDelta > 0 ? fresh.home : fresh.away;
-          const id = `${fresh.id}:${fresh.homeScore}:${fresh.awayScore}:${Date.now()}`;
-          setGoalAlerts((items) => [
-            ...items,
-            {
-              id,
-              match: `${fresh.home} vs ${fresh.away}`,
-              team,
-              score: `${fresh.homeScore} – ${fresh.awayScore}`,
-            },
-          ]);
-          notifyGoalEvent(window.localStorage, {
-            matchId: fresh.id,
-            match: `${fresh.home} vs ${fresh.away}`,
-            team,
-            score: `${fresh.homeScore} – ${fresh.awayScore}`,
+          const alert = scoreAlert({ home: old.homeScore, away: old.awayScore }, {
+            matchId: fresh.id, sport: "football", league: fresh.league, when: pt(fresh.detail), start: fresh.kickoff,
+            home: { name: fresh.home, logo: fresh.homeTeam?.logo ?? null, score: fresh.homeScore }, away: { name: fresh.away, logo: fresh.awayTeam?.logo ?? null, score: fresh.awayScore },
           });
-          window.setTimeout(
-            () => setGoalAlerts((items) => items.filter((item) => item.id !== id)),
-            10000
-          );
+          if (alert) announceScore(alert);
           setHighlightedTeams((items) => ({ ...items, [fresh.id]: team }));
           window.setTimeout(
             () =>
@@ -1659,6 +1668,15 @@ export default function App() {
     ? matches.find((m) => m.id === inspectedMatchId) ?? todayMatches.find((m) => m.id === inspectedMatchId) ?? null
     : null;
 
+  useBackButton(page, Boolean(inspectedMatch) || slipDrawerOpen || mobileNavOpen || commandPaletteOpen || prefsOpen, setPage, () => {
+    // Fecha só a janela de cima: o Raio-X pode estar aberto por baixo do boletim.
+    if (commandPaletteOpen) setCommandPaletteOpen(false);
+    else if (prefsOpen) setPrefsOpen(false);
+    else if (slipDrawerOpen) setSlipDrawerOpen(false);
+    else if (mobileNavOpen) setMobileNavOpen(false);
+    else setInspectedMatchId(null);
+  });
+
   // Cada página abre no topo, e não a meio de onde estava a anterior.
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" });
@@ -1699,6 +1717,7 @@ export default function App() {
             <button
               type="button"
               className={`nav-item${page === target ? " active" : ""}${more ? " is-more" : ""}`}
+              title={PAGE_LABELS[target]}
               aria-current={page === target ? "page" : undefined}
               onClick={() => {
                 setSportsSearch("");
@@ -1735,7 +1754,7 @@ export default function App() {
                 <span>Atualizar</span>
               </button>
             </div>
-            <button type="button" className="secondary-btn sidebar-prefs" onClick={openPreferences}>
+            <button type="button" title="Preferências" className="secondary-btn sidebar-prefs" onClick={openPreferences}>
               <SlidersHorizontal size={16} />
               <span>Preferências</span>
             </button>
@@ -1746,6 +1765,7 @@ export default function App() {
             {authEnabled && (
               <button
                 type="button"
+                title="Terminar sessão"
                 className="secondary-btn sidebar-logout-btn"
                 onClick={() => {
                   setMobileNavOpen(false);
@@ -1782,8 +1802,21 @@ export default function App() {
       )}
 
       <main id="main-content" className="main-area" tabIndex={-1}>
+        <AvisosMarcador
+          alerts={scoreAlerts}
+          onClose={(alert, byHand) => {
+            // Fechar à mão um jogo de muitos pontos cala-o até se voltar a abrir a app.
+            if (byHand && isBusySport(alert.sport)) mutedGames.current.add(alert.matchId);
+            setScoreAlerts((items) => items.filter((item) => item.id !== alert.id));
+          }}
+          onOpen={(alert) => {
+            if (alert.sport === "football") { setInspectedMatchId(alert.matchId); return; }
+            setSportsSearch(alert.home.name); setSportTab("all"); setPage("Outras modalidades");
+          }}
+        />
         <HighlightsBar
           matches={todayMatches}
+          onScore={announceFollowed}
           onOpen={(item) => {
             if (item.sport === "football") {
               setInspectedMatchId(item.id);
@@ -1865,19 +1898,6 @@ export default function App() {
         </header>
 
         <div className="content-container">
-          {goalAlerts.length > 0 && (
-            <div className="goal-toast-stack" aria-live="assertive">
-              {goalAlerts.map((alert) => (
-                <div className="goal-toast" key={alert.id}>
-                  <strong>Golo · {alert.team}</strong>
-                  <span>
-                    {alert.match} · {alert.score}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-
           <div className="page-header">
             <div>
               <h1>{PAGE_LABELS[page]}</h1>

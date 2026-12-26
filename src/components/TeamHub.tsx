@@ -363,15 +363,10 @@ export default function TeamHub() {
 
   return (
     <section className="panel">
-      <div className="panel-head">
-        <div>
-          <span className="eyebrow">Competições · Clubes · Jogadores</span>
-          {isAdmin() && <p>
-            Consulta a classificação oficial publicada pela ESPN, compara métricas de clubes e explora plantéis e estatísticas individuais.
-          </p>}
-        </div>
+      {isAdmin() && <div className="panel-head">
+        <p>Consulta a classificação oficial publicada pela ESPN, compara métricas de clubes e explora plantéis e estatísticas individuais.</p>
         <span className="status-text">{COMPETITIONS.length} competições</span>
-      </div>
+      </div>}
 
       <div className="team-toolbar">
         <div className="field-col">

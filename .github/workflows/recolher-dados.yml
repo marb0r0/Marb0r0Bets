@@ -62,3 +62,12 @@ jobs:
           if git diff --cached --quiet; then echo "Sem novidades."; exit 0; fi
           git commit --quiet -m "Dados de $(date -u +'%Y-%m-%d %H:%M') UTC"
           git push --quiet origin dados
+      # Uma cópia por mês fora do ramo: se alguém apagar ou reescrever o ramo, o registo não se perde.
+      - name: Cópia de segurança do mês
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="copia-$(date -u +%Y-%m)"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "Já existe $TAG."; exit 0; fi
+          tar --exclude=.git -czf "/tmp/$TAG.tar.gz" dados
+          gh release create "$TAG" "/tmp/$TAG.tar.gz" --repo "$GITHUB_REPOSITORY" --latest=false --title "Cópia dos dados $(date -u +%Y-%m)" --notes "Cópia automática do ramo dados."

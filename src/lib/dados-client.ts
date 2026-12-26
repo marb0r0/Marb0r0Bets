@@ -6,6 +6,7 @@ import type { PublicPicks } from "./day-picks";
 import type { EloFile } from "./elo";
 import type { EvidenceSummary } from "./evidence";
 import type { DayBets } from "./apostas-dia";
+import type { ArchiveMonth } from "./arquivo";
 import type { CountFile } from "./contagem";
 import type { PublicSportPicks } from "./escolhas-modalidades";
 import type { PointsFile } from "./pontos";
@@ -120,6 +121,8 @@ function kept<T>(load: () => Promise<T | null>, ms = 4 * 60_000): () => Promise<
 }
 export const fetchSportPicks = kept<PublicSportPicks>(() => get<{ escolhas: PublicSportPicks | null }>("escolhas-modalidades").then((r) => (Array.isArray(r?.escolhas?.escolhas) ? r.escolhas : null)));
 export const fetchDayBets = kept<DayBets>(() => get<{ apostas: DayBets | null }>("apostas-dia").then((r) => r?.apostas ?? null));
+export const fetchArchiveMonths = kept<string[]>(() => get<{ meses: string[] }>("arquivo").then((r) => (Array.isArray(r?.meses) ? r.meses : null)));
+export const fetchArchive = (month: string) => get<{ arquivo: ArchiveMonth | null }>(`arquivo?mes=${month}`).then((r) => r?.arquivo ?? null);
 export const fetchCounts = kept<CountFile>(() => get<{ contagem: CountFile | null }>("contagem").then((r) => r?.contagem ?? null));
 
 const profiles = new Map<string, Promise<Record<string, TeamProfile>>>();

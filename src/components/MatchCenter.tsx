@@ -1,4 +1,5 @@
 import { LiveCredit } from "./LiveCredit";
+import Pontos from "./Pontos";
 import { OPEN_LEAGUE_IDS, OPEN_SOURCE } from "../lib/open-leagues";
 import { isAdmin } from "../lib/role";
 import { AgentVotes } from "./AgentVotes";
@@ -965,7 +966,7 @@ export function MatchCard({
               <TeamCrest name={team.name} team={team.team} />
               <span className={highlightedTeam === team.name ? "goal-highlight" : undefined}>{team.name}</span>
               {isFollowed(favorites, team.name, m.leagueId, team.team) && <Star className="followed-star" size={13} fill="currentColor" aria-label="A seguir" />}
-              {m.phase !== "pre" && <b className="coupon-score">{team.score ?? "–"}</b>}
+              {m.phase !== "pre" && <Pontos value={team.score} />}
             </span>
           ))}
         </button>

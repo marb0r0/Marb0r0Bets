@@ -18,7 +18,7 @@ function problems(text: string): string[] {
   return found;
 }
 
-const COMMANDS = ["/start", "/status", "/ev 3", "/ev", "/picks", "/live", "/hoje", "/resumo", "/stats", "/estudo", "/auditoria", "/grupo", "/ajuda", "/stop", "/jogo Köln", "/jogo Inexistente", "/jogo", "/registo", "/epoca", "/epoca Marte", "/duelo Benfica - St. Pauli", "/duelo", "/duelo Nada", "🎯 Escolhas do dia"];
+const COMMANDS = ["/start", "/status", "/ev 3", "/ev", "/picks", "/live", "/hoje", "/resumo", "/stats", "/estudo", "/auditoria", "/grupo", "/ajuda", "/stop", "/jogo Köln", "/jogo Inexistente", "/jogo", "/registo", "/contagem", "🧮 Contagem", "/modalidades", "/modalidades tenis", "/epoca", "/epoca Marte", "/duelo Benfica - St. Pauli", "/duelo", "/duelo Nada", "🎯 Escolhas do dia"];
 
 test("todos os comandos respondem com uma mensagem que o Telegram aceita", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-"));
@@ -47,6 +47,8 @@ test("todos os comandos respondem com uma mensagem que o Telegram aceita", async
       return Response.json({ ok: true, result: { message_id: 1 } });
     }
     if (url.endsWith("/clubes.json")) return Response.json({ em: "x", clubes: { "por|Benfica": [1880, 70], "ger|St. Pauli": [1500, 60] } });
+    if (url.endsWith("/contagem.json")) return Response.json({ em: "x", dias: { [today]: { f: [15, 9, 4], m: [12, 0, 0] } } });
+    if (url.endsWith("/escolhas-modalidades.json")) return Response.json({ em: "x", desde: "x", escolhas: [{ ...pick("normais", true), sport: "basketball", liga: "NBA (Leste)" }, { ...pick("cautelosas"), sport: "tennis", liga: "ATP" }] });
     if (url.endsWith("/epoca.json")) return Response.json({ em: "x", ligas: { "por.1": [{ equipa: "Benfica (B)", jogos: 15, pontos: 40, golos: 20, fim: 80, zonas: { titulo: 0.6, topo: 0.99, descida: 0 } }, { equipa: "A.F.S.", jogos: 15, pontos: 9, golos: -20, fim: 25, zonas: { titulo: 0, topo: 0, descida: 0.995 } }] } });
     if (url.endsWith("/escolhas.json")) return Response.json({ em: "x", desde: "x", escolhas: [pick("cautelosas"), pick("normais", true), pick("arriscadas", false)] });
     if (url.includes("scoreboard")) return Response.json({ events: url.includes("/por.1/") ? [event("1", "pre", "St. Pauli (B)", "1. FC Köln"), event("2", "in", "Sporting CP", "Estoril-Praia")] : [] });

@@ -47,8 +47,8 @@ export function otherSportsTicker(payload: unknown, league: (typeof LEAGUES)[num
   return ((payload as { events?: RawEvent[] } | null)?.events ?? []).flatMap((event): TickerItem[] => {
     const comp = event.competitions?.[0], status = event.status ?? comp?.status, state = status?.type?.state;
     const home = comp?.competitors?.find((c) => c.homeAway === "home"), away = comp?.competitors?.find((c) => c.homeAway === "away");
-    // Só jogos que começam hoje em Portugal: o quadro americano junta dois dias.
-    if (!event.id || !event.date || !home?.team || !away?.team || lisbonDay(event.date) !== today) return [];
+    // Só jogos que começam hoje em Portugal, porque o quadro americano junta dois dias, e os de ontem à noite que ainda decorrem.
+    if (!event.id || !event.date || !home?.team || !away?.team || (lisbonDay(event.date) !== today && state !== "in")) return [];
     if (state === "post" && /postpon|cancel|suspend/i.test(status?.type?.name ?? "")) return [];
     const phase = state === "in" ? "in" : state === "post" ? "post" : "pre", period = status?.period ?? 0;
     const regular = league.period === "P" ? 3 : 4;
@@ -71,7 +71,7 @@ export async function loadOtherSportsTicker(): Promise<TickerItem[]> {
     const date = addDays(today, day);
     try {
       const payload = await fetchCachedEspnJson<unknown>({
-        cacheKey: `ms:scoreboard:${league.espn}:${league.slug}:${date}`, ttlMs: 50_000, staleTtlMs: 6 * 3_600_000,
+        cacheKey: `ms:scoreboard:${league.espn}:${league.slug}:${date}`, ttlMs: 25_000, staleTtlMs: 6 * 3_600_000,
         proxyPath: `/api/espn/multi-sport/scoreboard?espnSport=${league.espn}&slug=${league.slug}&date=${date}`,
         directUrl: `https://site.api.espn.com/apis/site/v2/sports/${league.espn}/${league.slug}/scoreboard?dates=${date}`,
         timeoutMs: 8000,

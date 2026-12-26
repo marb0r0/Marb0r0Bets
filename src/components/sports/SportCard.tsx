@@ -11,6 +11,7 @@ import { pt } from "../../pt/texto";
 import type { SlipPick } from "../../types";
 import AICopilotCard from "../AICopilotCard";
 import Anel from "../Anel";
+import Pontos from "../Pontos";
 import SportFollow from "./SportFollow";
 import { LiveCredit } from "../LiveCredit";
 import { TeamCrest } from "../MatchInsights";
@@ -196,7 +197,7 @@ export default function SportCard({
             <span className="coupon-team" key={side}>
               <TeamCrest name={event[side]} logo={side === "home" ? event.homeLogo : event.awayLogo} />
               <span>{event[side]}</span>
-              {phase !== "pre" && <b className="coupon-score">{(side === "home" ? event.homeScore : event.awayScore) ?? "–"}</b>}
+              {phase !== "pre" && <Pontos value={side === "home" ? event.homeScore : event.awayScore} />}
             </span>
           ))}
         </button>
