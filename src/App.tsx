@@ -77,7 +77,7 @@ import {
   type LiveForecastSnapshot,
 } from "./lib/live-ledger";
 import { autoSettleTipsFromMatchesOnServer, resolveFinishedMatchesWithHistory } from "./lib/auto-settle";
-import { notifyScoreEvent, runClosingCaptureTick } from "./lib/live-side-effects";
+import { runClosingCaptureTick } from "./lib/live-side-effects";
 import { BrandName, BrandSymbol } from "./components/Brand";
 import { DayPicker } from "./components/DayPicker";
 import { PullToRefresh } from "./components/PullToRefresh";
@@ -115,7 +115,6 @@ const Preferencias = lazy(() => import("./components/Preferencias"));
 const TeamHub = lazy(() => import("./components/TeamHub"));
 import { DataAge } from "./components/DataAge";
 import { PauseScreen, TimeReminder, usePause } from "./components/JogoResponsavel";
-import { notifyKickoffs } from "./lib/app-notifications";
 import { EscudoFundo } from "./components/EscudoFundo";
 import { LiveCredit } from "./components/LiveCredit";
 import { keepFresher, needsLive } from "./lib/ao-vivo";
@@ -143,8 +142,7 @@ import { FORECAST_KEY, SLIP_KEY, STAKE_KEY, readForecasts, readSlip, readStake }
 import type { ForecastRecord, Page, SlipPick } from "./types";
 import { PAGE_LABELS } from "./types";
 import AvisosMarcador from "./components/AvisosMarcador";
-import { addAlert, isBusySport, scoreAlert, worthNotifying, type ScoreAlert } from "./lib/marcador";
-import { fetchSportPicks } from "./lib/dados-client";
+import { useAvisos, watchMatch } from "./hooks/useAvisos";
 import { pageFromUrl, useBackButton } from "./lib/endereco";
 import { OPEN_EVENT } from "./lib/app-notifications";
 import { pt } from "./pt/texto";
@@ -170,7 +168,7 @@ export default function App() {
   const [authEnabled, setAuthEnabled] = useState(true);
   const [intelligenceTab, setIntelligenceTab] = useState<HubTab>("decisions");
   const [scannerTab, setScannerTab] = useState<"scanner" | "results" | "simulator">("scanner");
-  const [betsTab, setBetsTab] = useState<"performance" | "slip">("performance");
+  const [betsTab, setBetsTab] = useState<"performance" | "slip" | "analysis">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [picksSport, setPicksSport] = useState<"futebol" | "outras">("futebol");
@@ -312,18 +310,7 @@ export default function App() {
   const partialRetryAtRef = useRef<Record<number, number>>({});
   const autoEnrichedKeysRef = useRef<Set<string>>(new Set());
   const imminentLineupRefreshRef = useRef<Record<string, number>>({});
-  const [scoreAlerts, setScoreAlerts] = useState<ScoreAlert[]>([]);
-  const mutedGames = useRef(new Set<string>());
-  const announceScore = useCallback((alert: ScoreAlert) => {
-    if (mutedGames.current.has(alert.matchId)) return;
-    setScoreAlerts((items) => addAlert(items, alert));
-    notifyScoreEvent(window.localStorage, alert);
-  }, []);
-  /** Nas outras modalidades avisam os jogos do boletim e os das escolhas do dia; nestes, no basquetebol, só quando muda quem vai à frente. */
-  const announceFollowed = useCallback((alert: ScoreAlert) => {
-    if (slipRef.current.some((p) => p.matchId === alert.matchId)) { announceScore(alert); return; }
-    if (worthNotifying(alert)) void fetchSportPicks().then((file) => { if (file?.escolhas.some((p) => p.matchId === alert.matchId && p.won === undefined)) announceScore(alert); });
-  }, [announceScore]);
+  const { alerts: scoreAlerts, watchGames, closeAlert } = useAvisos(slip, authState === "authenticated");
   const [highlightedTeams, setHighlightedTeams] = useState<Record<string, string>>({});
   const [board, setBoard] = useState<Board | null>(null);
   const [loading, setLoading] = useState(true);
@@ -684,14 +671,11 @@ export default function App() {
     rememberOdds(window.localStorage, matches);
   }, [matches]);
   useEffect(() => {
-    const check = () => {
-      const favorites = getFavorites();
-      if (favorites.length) notifyKickoffs(todayMatches.filter((m) => isFavoriteMatch(favorites, m)), window.localStorage);
-    };
+    const check = () => watchGames(todayMatches.map(watchMatch));
     check();
     const timer = window.setInterval(check, 60_000);
     return () => window.clearInterval(timer);
-  }, [todayMatches]);
+  }, [todayMatches, watchGames]);
   // Endereço partilhado, atalho do ícone ou toque num aviso: abre o jogo ou a página, já com a sessão iniciada.
   const openUrl = (url: string) => {
     const search = url.slice(Math.max(0, url.indexOf("?"))), wanted = gameFromUrl(search, footballDateKey(0)), target = pageFromUrl(search);
@@ -743,6 +727,7 @@ export default function App() {
         const at = Date.now();
         for (const match of updates) liveAtRef.current[match.id] = at;
         const currentById = new Map(current.map((match) => [match.id, match]));
+        watchGames(updates.map(watchMatch));
         for (const fresh of updates) {
           const old = currentById.get(fresh.id);
           if (
@@ -758,15 +743,7 @@ export default function App() {
           const homeDelta = fresh.homeScore - old.homeScore;
           const awayDelta = fresh.awayScore - old.awayScore;
           if (homeDelta <= 0 && awayDelta <= 0) continue;
-          // Com equipas escolhidas, só interessam os golos delas e dos jogos no boletim.
-          const favorites = getFavorites();
-          if (favorites.length && !isFavoriteMatch(favorites, fresh) && !slipRef.current.some((p) => p.matchId === fresh.id)) continue;
           const team = homeDelta > 0 ? fresh.home : fresh.away;
-          const alert = scoreAlert({ home: old.homeScore, away: old.awayScore }, {
-            matchId: fresh.id, sport: "football", league: fresh.league, when: pt(fresh.detail), start: fresh.kickoff,
-            home: { name: fresh.home, logo: fresh.homeTeam?.logo ?? null, score: fresh.homeScore }, away: { name: fresh.away, logo: fresh.awayTeam?.logo ?? null, score: fresh.awayScore },
-          });
-          if (alert) announceScore(alert);
           setHighlightedTeams((items) => ({ ...items, [fresh.id]: team }));
           window.setTimeout(
             () =>
@@ -1804,11 +1781,7 @@ export default function App() {
       <main id="main-content" className="main-area" tabIndex={-1}>
         <AvisosMarcador
           alerts={scoreAlerts}
-          onClose={(alert, byHand) => {
-            // Fechar à mão um jogo de muitos pontos cala-o até se voltar a abrir a app.
-            if (byHand && isBusySport(alert.sport)) mutedGames.current.add(alert.matchId);
-            setScoreAlerts((items) => items.filter((item) => item.id !== alert.id));
-          }}
+          onClose={closeAlert}
           onOpen={(alert) => {
             if (alert.sport === "football") { setInspectedMatchId(alert.matchId); return; }
             setSportsSearch(alert.home.name); setSportTab("all"); setPage("Outras modalidades");
@@ -1816,7 +1789,7 @@ export default function App() {
         />
         <HighlightsBar
           matches={todayMatches}
-          onScore={announceFollowed}
+          onScores={watchGames}
           onOpen={(item) => {
             if (item.sport === "football") {
               setInspectedMatchId(item.id);
@@ -2230,11 +2203,20 @@ export default function App() {
                 >
                   Boletim ({slip.length})
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={betsTab === "analysis"}
+                  className={betsTab === "analysis" ? "seg-tab active" : "seg-tab"}
+                  onClick={() => setBetsTab("analysis")}
+                >
+                  Análise
+                </button>
               </div>
-              {betsTab === "performance" ? (
+              {betsTab !== "slip" ? (
                 <AppErrorBoundary resetKey={`${page}:perf`} sectionLabel="Desempenho das apostas">
                   <Suspense fallback={<PanelSkeleton label="A carregar desempenho e banca…" />}>
-                    <BetPerformance />
+                    <BetPerformance view={betsTab === "analysis" ? "analysis" : "summary"} />
                   </Suspense>
                 </AppErrorBoundary>
               ) : (

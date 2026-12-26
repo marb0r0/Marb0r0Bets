@@ -12,6 +12,7 @@ const slugOf = (name: string) => {
   const slug = nameSlug(name);
   return slug.split("-").filter((word) => !SHORT.has(word)).join("-") || slug;
 };
+/** `m-nba` é o grupo de provas de outra modalidade e não um país. */
 const countryOf = (leagueId: string) => leagueId.split(".")[0];
 /** Provas entre países: o nome chega para reconhecer o clube. */
 const isInternational = (country: string) => ["uefa", "fifa", "conmebol", "concacaf", "caf", "afc", "club", "global"].includes(country);

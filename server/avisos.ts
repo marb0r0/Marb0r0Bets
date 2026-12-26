@@ -1,0 +1,226 @@
+/**
+ * Avisos com a app fechada (Web Push), sem base de dados e sem custos.
+ *
+ * Os aparelhos registados ficam na cache do Vercel e voltam a registar-se sempre que a app abre: se a cache os perder,
+ * basta abrir a app. Um relógio de fora chama `runAlerts` de minuto a minuto; quando não há jogos seguidos não se
+ * pergunta nada a ninguém.
+ */
+import { createECDH, createHash, hkdfSync } from "node:crypto";
+import { getCache } from "@vercel/functions";
+import * as webpush from "web-push";
+import { worldEvent } from "../src/lib/basquete-mundo.ts";
+import { follows, gameNews, newsFor, parseAlerts, watchEvent, type AlertPrefs, type GameNews, type Seen, type WatchGame } from "../src/lib/avisos-regras.ts";
+import { parseFavorites, type Favorite } from "../src/lib/favoritos.ts";
+import { COMPETITIONS, espnLeagueSlugs, footballDateKey, type EspnEvent } from "../src/lib/football.ts";
+import { groupOfLeague, leaguesOnDay } from "../src/lib/ligas-modalidades.ts";
+import { scoreText, scoreUrl } from "../src/lib/marcador.ts";
+import { loadMultiSportEventsForDateStr } from "../src/lib/multi-sport.ts";
+import { OPEN_COMPETITIONS } from "../src/lib/open-leagues.ts";
+import { pt } from "../src/pt/texto.ts";
+import { worldDay } from "./basquete-mundo.ts";
+import { loadSportPicks } from "./dados.ts";
+import { openDay, openEvent } from "./open-games.ts";
+
+export type Device = { s: { endpoint: string; keys: { p256dh: string; auth: string } }; prefs: AlertPrefs; favoritos: Favorite[]; jogos: string[]; em: number };
+export type Store = { get<T>(key: string): Promise<T | null>; set(key: string, value: unknown, seconds: number): Promise<void> };
+type Row = WatchGame & { /** Onde se lê o marcador: `f|liga|dia`, `m|prova|dia`, `b|dia` ou `a|dia`. */ fonte: string };
+type Agenda = { em: number; versao: string; jogos: Row[]; escolhas: string[] };
+type State = { em: number; jogos: Record<string, Seen> };
+
+const DAY = 86_400, MAX_DEVICES = 200, STALE_AGENDA = 3 * 3_600_000, GAP = 40 * 60_000, MIN_INTERVAL = 40_000;
+const memory = new Map<string, { value: string; until: number }>();
+const memoryStore: Store = {
+  async get<T>(key: string) { const hit = memory.get(key); return hit && hit.until > Date.now() ? (JSON.parse(hit.value) as T) : null; },
+  async set(key, value, seconds) { memory.set(key, { value: JSON.stringify(value), until: Date.now() + seconds * 1000 }); },
+};
+export function defaultStore(): Store {
+  if (process.env.VERCEL !== "1") return memoryStore;
+  const cache = getCache({ namespace: "avisos-v1" });
+  return { get: async <T>(key: string) => ((await cache.get(key)) as T | undefined) ?? null, set: async (key, value, seconds) => { await cache.set(key, value, { ttl: seconds }); } };
+}
+
+/** Diz se a cache partilhada responde; sem ela cada servidor só se lembra do que ele próprio viu. */
+export function sharedMemory(): boolean {
+  const context = (globalThis as Record<symbol, { get?: () => { cache?: unknown } | undefined } | undefined>)[Symbol.for("@vercel/request-context")];
+  return Boolean(context?.get?.()?.cache) || Boolean(process.env.RUNTIME_CACHE_ENDPOINT && process.env.RUNTIME_CACHE_HEADERS);
+}
+
+/** As chaves saem do segredo das sessões: não há mais nada para configurar nem para guardar. */
+export function pushKeys(secret = process.env.APP_SESSION_SECRET ?? ""): { publicKey: string; privateKey: string } | null {
+  if (secret.length < 32) return null;
+  for (let turn = 0; turn < 8; turn++) {
+    try {
+      const ecdh = createECDH("prime256v1");
+      ecdh.setPrivateKey(Buffer.from(hkdfSync("sha256", secret, "marb0r0bets", `avisos-vapid-${turn}`, 32)));
+      return { publicKey: ecdh.getPublicKey().toString("base64url"), privateKey: ecdh.getPrivateKey().toString("base64url").padStart(43, "A") };
+    } catch { /* fora do intervalo da curva: tenta o seguinte */ }
+  }
+  return null;
+}
+
+/** Só os serviços de avisos dos navegadores: um endereço qualquer punha o servidor a chamar quem não deve. */
+const PUSH_HOSTS = /^(fcm\.googleapis\.com|([a-z0-9-]+\.)*push\.apple\.com|updates\.push\.services\.mozilla\.com|([a-z0-9-]+\.)+notify\.windows\.com)$/;
+export function readDevice(body: Record<string, unknown> | null, now: number): Device | null {
+  const sub = body?.sub as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | undefined, endpoint = sub?.endpoint, p256dh = sub?.keys?.p256dh, auth = sub?.keys?.auth;
+  if (typeof endpoint !== "string" || endpoint.length > 1000 || typeof p256dh !== "string" || !/^[\w-]{80,100}=*$/.test(p256dh) || typeof auth !== "string" || !/^[\w-]{20,30}=*$/.test(auth)) return null;
+  try { const url = new URL(endpoint); if (url.protocol !== "https:" || url.port || !PUSH_HOSTS.test(url.hostname)) return null; } catch { return null; }
+  const favoritos = parseFavorites(JSON.stringify(Array.isArray(body?.favoritos) ? body.favoritos : [])).map(({ name, slug, country, id, match }): Favorite =>
+    ({ name: name.slice(0, 80), slug: slug.slice(0, 80), country: country.slice(0, 40), ...(typeof id === "string" ? { id: id.slice(0, 20) } : {}), ...(match && typeof match.id === "string" ? { match: { id: match.id.slice(0, 80), kickoff: String(match.kickoff).slice(0, 30) } } : {}) }));
+  const jogos = Array.isArray(body?.jogos) ? body.jogos.filter((j): j is string => typeof j === "string" && j.length <= 80).slice(0, 60) : [];
+  return { s: { endpoint, keys: { p256dh, auth } }, prefs: parseAlerts(body?.prefs), favoritos, jogos, em: now };
+}
+export const deviceId = (endpoint: string): string => createHash("sha256").update(endpoint).digest("hex").slice(0, 24);
+
+type Registry = Record<string, Device>;
+const readRegistry = async (store: Store): Promise<Registry> => (await store.get<Registry>("aparelhos")) ?? {};
+const saveRegistry = (store: Store, registry: Registry) => store.set("aparelhos", registry, 60 * DAY);
+export async function register(device: Device, store = defaultStore()): Promise<number> {
+  const registry = await readRegistry(store);
+  registry[deviceId(device.s.endpoint)] = device;
+  const kept = Object.entries(registry).filter(([, d]) => device.em - d.em < 45 * DAY * 1000).sort((a, b) => b[1].em - a[1].em).slice(0, MAX_DEVICES);
+  await saveRegistry(store, Object.fromEntries(kept));
+  return kept.length;
+}
+export async function unregister(endpoint: string, store = defaultStore()): Promise<void> {
+  const registry = await readRegistry(store), id = deviceId(endpoint);
+  if (!registry[id]) return;
+  delete registry[id];
+  await saveRegistry(store, registry);
+}
+/** O relógio está a bater se passou há pouco. */
+export async function clockAlive(now = Date.now(), store = defaultStore()): Promise<boolean> {
+  const state = await store.get<State>("estado");
+  return Boolean(state && now - state.em < 6 * 60_000);
+}
+
+const dash = (day: string) => `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
+const NAMES = new Map([...COMPETITIONS.map((c) => [c.id, c.name] as const), ...OPEN_COMPETITIONS.map((c) => [c.id, c.name] as const)]);
+/** Jogo de futebol da ESPN, sem as contas dos prognósticos. */
+export function footballRow(event: EspnEvent, leagueId: string, fonte: string): Row | null {
+  const comp = event.competitions?.[0], type = event.status?.type ?? comp?.status?.type, home = comp?.competitors?.find((c) => c.homeAway === "home"), away = comp?.competitors?.find((c) => c.homeAway === "away");
+  if (!event.id || !event.date || !home?.team?.displayName || !away?.team?.displayName) return null;
+  if (/postpon|cancel|abandon|suspend/i.test(type?.name ?? "")) return null;
+  const phase = type?.state === "in" ? "in" : type?.state === "post" ? "post" : "pre";
+  const side = (c: typeof home) => ({ name: c.team!.displayName!, ...(c.team!.id ? { id: String(c.team!.id) } : {}), logo: typeof c.team!.logo === "string" ? c.team!.logo : null, score: phase === "pre" || c.score === undefined || c.score === "" ? null : Number(c.score) });
+  return { id: String(event.id), sport: "football", leagueId, league: NAMES.get(leagueId) ?? leagueId, start: event.date, phase, when: phase === "in" ? type?.shortDetail ?? type?.detail ?? "" : "", home: side(home), away: side(away), fonte };
+}
+const espn = async (league: string, day: string, fetcher: typeof fetch): Promise<EspnEvent[]> => {
+  const response = await fetcher(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/scoreboard?dates=${day}${league === "all" ? "&limit=900" : ""}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return ((await response.json()) as { events?: EspnEvent[] }).events ?? [];
+};
+
+/** Os jogos de uma fonte, com o marcador de agora. `null` quando ela não respondeu. */
+async function readSource(fonte: string, fetcher: typeof fetch, now: number): Promise<Row[] | null> {
+  const [kind, a, b] = fonte.split("|");
+  try {
+    if (kind === "f") {
+      const slugs = a === "all" ? await espnLeagueSlugs() : null;
+      return (await espn(a, b, fetcher)).flatMap((event) => {
+        const league = slugs ? slugs.get(/~l:(\d+)/.exec(event.uid ?? "")?.[1] ?? "") : a;
+        const row = league && NAMES.has(league) ? footballRow(event, league, `f|${league}|${b}`) : null;
+        return row ? [row] : [];
+      });
+    }
+    if (kind === "a") {
+      const { games, live } = await openDay(a, now);
+      return games.flatMap((game) => { const { league, event } = openEvent(game, now, live.get(game.id)), row = footballRow(event, league, fonte); return row ? [row] : []; });
+    }
+    const events = kind === "b" ? ((await worldDay(dash(a), fetcher, now)) ?? []).map(worldEvent) : await loadMultiSportEventsForDateStr(dash(b), true, new Set([a]));
+    return events.map((event) => ({ ...watchEvent(event, event.phase === "in" ? event.detail : ""), fonte }));
+  } catch { return null; }
+}
+
+/** Junta os jogos de hoje que alguém segue. Custa mais pedidos, por isso só se refaz de três em três horas ou quando alguém muda as escolhas. */
+async function buildAgenda(devices: Device[], versao: string, now: number, fetcher: typeof fetch): Promise<Agenda> {
+  const today = footballDateKey(0), hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" }).format(now)), days = hour < 9 ? [footballDateKey(-1), today] : [today];
+  const picks = (await loadSportPicks().catch(() => null))?.escolhas.filter((p) => p.won === undefined && Math.abs(Date.parse(p.kickoff) - now) < 30 * 3_600_000) ?? [];
+  const escolhas = devices.some((d) => d.prefs.escolhas) ? [...new Set(picks.map((p) => p.matchId))] : [];
+  const favorites = devices.flatMap((d) => d.favoritos), slips = devices.some((d) => d.jogos.length), groups = new Set(favorites.filter((f) => f.country.startsWith("m-")).map((f) => f.country.slice(2)));
+  const pickSports = new Set(escolhas.length ? picks.map((p) => p.sport) : []);
+  const sources = days.flatMap((day) => {
+    const football = slips || favorites.some((f) => !f.country.startsWith("m-"));
+    const leagues = leaguesOnDay(dash(day)).filter((l) => slips || pickSports.has(l.sport) || groups.has(groupOfLeague(l.slug)));
+    return [...(football ? [`f|all|${day}`, `a|${day}`] : []), ...leagues.map((l) => `m|${l.name}|${day}`), ...(slips || groups.has("mundo") || escolhas.some((id) => id.startsWith("bm-")) ? [`b|${day}`] : [])];
+  });
+  const lists = await Promise.all(sources.map((s) => readSource(s, fetcher, now))), chosen = new Set(escolhas), rows = new Map<string, Row>();
+  for (const row of lists.flatMap((l) => l ?? [])) if (row.phase !== "post" && devices.some((d) => follows(d, row, chosen))) rows.set(row.id, row);
+  // Se nada respondeu, volta-se a tentar daqui a pouco.
+  const failed = lists.length > 0 && lists.every((l) => l === null);
+  return { em: failed ? now - STALE_AGENDA + 5 * 60_000 : now, versao, jogos: [...rows.values()], escolhas };
+}
+
+export type Message = { title: string; body: string; tag: string; url: string; icon: string | null };
+export function messageOf({ game, kind, alert }: GameNews): Message {
+  const tag = `marcador-${game.sport}-${game.id}`, url = scoreUrl({ sport: game.sport, matchId: game.id, start: game.start });
+  if (kind === "inicio" || !alert) {
+    const minutes = Math.max(1, Math.ceil((Date.parse(game.start) - Date.now()) / 60_000));
+    return { title: pt(`${game.home.name} – ${game.away.name}`), body: pt(`Começa daqui a ${minutes} ${minutes === 1 ? "minuto" : "minutos"}. ${game.league}`), tag, url, icon: game.home.logo };
+  }
+  const text = scoreText({ ...alert, when: pt(alert.when) });
+  return { title: pt(text.title), body: pt(text.body), tag, url, icon: alert[alert.side].logo };
+}
+
+export type Sender = (device: Device, payload: string, options: { ttl: number; topic: string }) => Promise<number>;
+const sendPush: Sender = async (device, payload, { ttl, topic }) => {
+  const keys = pushKeys();
+  if (!keys) return 0;
+  try {
+    const { statusCode } = await webpush.sendNotification(device.s, payload, { TTL: ttl, urgency: "high", topic, timeout: 8000, vapidDetails: { subject: "https://marb0r0-bets.vercel.app", ...keys } });
+    return statusCode;
+  } catch (error) { return (error as { statusCode?: number }).statusCode ?? 0; }
+};
+const topicOf = (tag: string) => createHash("sha256").update(tag).digest("base64url").slice(0, 32);
+export const sendTest = (device: Device, send: Sender = sendPush): Promise<number> =>
+  send(device, JSON.stringify({ title: "Alertas ligados", body: "É assim que te vamos avisar, mesmo com a app fechada.", tag: "teste", url: "/", icon: null } satisfies Message), { ttl: 300, topic: "teste" });
+
+export type RunReport = { ok: true; aparelhos: number; jogos: number; lidos: number; enviados: number; motivo?: string };
+export async function runAlerts(options: { now?: number; store?: Store; fetcher?: typeof fetch; send?: Sender } = {}): Promise<RunReport> {
+  const now = options.now ?? Date.now(), store = options.store ?? defaultStore(), fetcher = options.fetcher ?? fetch, send = options.send ?? sendPush;
+  const report = (part: Partial<RunReport>): RunReport => ({ ok: true, aparelhos: 0, jogos: 0, lidos: 0, enviados: 0, ...part });
+  const state = (await store.get<State>("estado")) ?? { em: 0, jogos: {} };
+  if (now - state.em < MIN_INTERVAL) return report({ motivo: "cedo" });
+  // Marca já a passagem: duas chamadas ao mesmo tempo não avisam a dobrar.
+  const gap = now - state.em;
+  await store.set("estado", { ...state, em: now }, 3 * DAY);
+  const registry = await readRegistry(store), devices = Object.values(registry);
+  if (!devices.length) return report({ motivo: "ninguém registado" });
+
+  const versao = createHash("sha256").update(JSON.stringify([footballDateKey(0), Object.entries(registry).map(([id, d]) => [id, d.prefs.escolhas, d.prefs.semDesportos, d.prefs.semEquipas, d.favoritos, d.jogos]).sort()])).digest("hex").slice(0, 16);
+  let agenda = await store.get<Agenda>("agenda");
+  if (!agenda || agenda.versao !== versao || now - agenda.em > STALE_AGENDA) {
+    const open = (agenda?.jogos ?? []).filter((g) => state.jogos[g.id]?.f === "in");
+    agenda = await buildAgenda(devices, versao, now, fetcher);
+    // Um jogo a decorrer não se perde por a lista do dia ter falhado ou por ter passado da meia-noite.
+    const known = new Set(agenda.jogos.map((g) => g.id));
+    agenda.jogos.push(...open.filter((g) => !known.has(g.id)));
+    await store.set("agenda", agenda, DAY);
+  }
+  const due = agenda.jogos.filter((g) => { const left = Date.parse(g.start) - now; return left <= 16 * 60_000 && left > -8 * 3_600_000 && state.jogos[g.id]?.f !== "post"; });
+  if (!due.length) return report({ aparelhos: devices.length, jogos: agenda.jogos.length });
+
+  const byId = new Map(due.map((g) => [g.id, g])), begun = (g: Row) => Date.parse(g.start) <= now + 60_000;
+  const lists = await Promise.all([...new Set(due.filter(begun).map((g) => g.fonte))].map((s) => readSource(s, fetcher, now)));
+  const fresh = [...lists.flatMap((l) => l ?? []).filter((g) => byId.has(g.id)), ...due.filter((g) => !begun(g))];
+  // Depois de uma paragem longa o marcador antigo já não serve: recomeça sem avisar do que se passou entretanto.
+  const news: GameNews[] = [], jogos: State["jogos"] = Object.fromEntries(Object.entries(state.jogos).filter(([id]) => byId.has(id) || state.jogos[id].f === "post"));
+  for (const game of fresh) {
+    const own = state.jogos[game.id], result = gameNews(gap > GAP && own ? { ...own, h: null, a: null, f: "pre" } : own, game, now);
+    jogos[game.id] = result.seen;
+    news.push(...result.news.filter((n) => gap <= GAP || n.kind === "inicio"));
+  }
+  const kept = Object.fromEntries(Object.entries(jogos).slice(-400));
+  await store.set("estado", { em: now, jogos: kept }, 3 * DAY);
+
+  const picks = new Set(agenda.escolhas);
+  const mail = Object.entries(registry).flatMap(([id, device]) => newsFor(device, news, picks).map((item) => ({ id, device, message: messageOf(item), kind: item.kind })));
+  let sent = 0;
+  const gone = new Set<string>();
+  for (let at = 0; at < mail.length; at += 20) await Promise.all(mail.slice(at, at + 20).map(async ({ id, device, message, kind }) => {
+    const status = await send(device, JSON.stringify(message), { ttl: kind === "fim" ? 3600 : 600, topic: topicOf(message.tag) });
+    if (status >= 200 && status < 300) sent++;
+    if (status === 404 || status === 410) gone.add(id);
+  }));
+  if (gone.size) { const latest = await readRegistry(store); for (const id of gone) delete latest[id]; await saveRegistry(store, latest); }
+  return report({ aparelhos: devices.length, jogos: agenda.jogos.length, lidos: fresh.length, enviados: sent });
+}

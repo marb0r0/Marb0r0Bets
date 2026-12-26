@@ -9,6 +9,7 @@ import {
   setNotifyEnabled,
   type NotifyPermission,
 } from "../lib/app-notifications";
+import { PUSH_CHANGED } from "../lib/push";
 
 export function PWAInstallButton() {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -129,8 +130,11 @@ export function NotificationToggle() {
   const [enabled, setEnabled] = useState(false);
 
   useEffect(() => {
-    setPermission(getNotifyPermission());
-    setEnabled(isNotifyEnabled());
+    const read = () => { setPermission(getNotifyPermission()); setEnabled(isNotifyEnabled()); };
+    read();
+    // O mesmo interruptor existe nas Preferências.
+    window.addEventListener(PUSH_CHANGED, read);
+    return () => window.removeEventListener(PUSH_CHANGED, read);
   }, []);
 
   if (permission === "unsupported") return null;
@@ -139,6 +143,7 @@ export function NotificationToggle() {
     const next = await requestNotifyPermission();
     setPermission(next);
     setEnabled(next === "granted" && isNotifyEnabled());
+    if (next === "granted") window.dispatchEvent(new CustomEvent(PUSH_CHANGED, { detail: true }));
   };
 
   const toggle = () => {
@@ -149,6 +154,7 @@ export function NotificationToggle() {
     const next = !enabled;
     setNotifyEnabled(next);
     setEnabled(next);
+    window.dispatchEvent(new CustomEvent(PUSH_CHANGED, { detail: next }));
   };
 
   const label =
@@ -165,7 +171,7 @@ export function NotificationToggle() {
       type="button"
       className={enabled ? "secondary-btn pwa-install-btn active" : "secondary-btn pwa-install-btn"}
       onClick={toggle}
-      title="Avisos das equipas que segues, enquanto a app está aberta"
+      title="Avisos das equipas e dos jogos que segues"
       disabled={permission === "denied"}
     >
       {enabled ? <Bell size={14} /> : <BellOff size={14} />}

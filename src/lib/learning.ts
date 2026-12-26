@@ -22,6 +22,8 @@ export type Learning = {
   /** Chave `study|mercado` ou `core|mercado`. */
   mercados: Record<string, MarketLesson>;
   agentes: Record<string, AgentLesson>;
+  /** Escolhas mostradas, por categoria. */
+  revisao?: Record<string, MarketLesson>;
   /** Erro da previsão por semana, ao lado do erro da odd de fecho nos mesmos jogos. */
   semanas: Array<{ inicio: string; jogos: number; erro: number; erroFecho: number | null }>;
 };

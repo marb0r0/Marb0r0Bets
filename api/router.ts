@@ -1,6 +1,7 @@
 import aiAnalyzeHandler from "../server/handlers/ai-analyze.ts";
 import aoVivoHandler from "../server/handlers/ao-vivo.ts";
 import authHandler from "../server/handlers/auth.ts";
+import avisosHandler from "../server/handlers/avisos.ts";
 import bankrollHandler from "../server/handlers/bankroll.ts";
 import betclicSlotsHandler from "../server/handlers/betclic-slots.ts";
 import closingLinesHandler from "../server/handlers/closing-lines.ts";
@@ -99,6 +100,10 @@ function resolveDispatch(route: string, query: Record<string, string | string[]>
   }
   if (route === "football-board") return footballBoardHandler;
   if (route === "ao-vivo") return aoVivoHandler;
+  if (route.startsWith("avisos/")) {
+    query.action = route.slice("avisos/".length);
+    return avisosHandler;
+  }
   if (route === "espn") return espnHandler;
   if (route.startsWith("espn/")) {
     const subRoute = route.slice("espn/".length);

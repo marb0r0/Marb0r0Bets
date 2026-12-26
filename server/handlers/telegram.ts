@@ -8,7 +8,8 @@ import { loadClubs, loadLeagueHistory, loadCounts, loadPublicPicks, loadSeal, lo
 import { addOpenGames, openDay } from "../open-games.ts";
 import { buildBetTiers } from "../../src/lib/bet-tiers.ts";
 import { rankClubs } from "../../src/lib/duelo.ts";
-import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, countLines, formatCounts, formatDayPicks, formatDuel, formatPublicRecord, formatSeason, formatSportPicks, formatTeamMatch, helpText, KEYBOARD } from "../../src/lib/telegram-escolhas.ts";
+import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, countLines, formatCounts, formatDayPicks, formatDuel, formatPublicRecord, formatSeason, formatSportPicks, formatTeamMatch, helpText, KEYBOARD, viewButtons, type View } from "../../src/lib/telegram-escolhas.ts";
+import { ensureButtons, handleCallback, UPDATES, viewText, type Callback } from "./telegram/botoes.ts";
 import { pickLiveCall, pickOvertaking, probabilitiesByMarket, type SentForecast } from "../../src/lib/telegram-forecast.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
 import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
@@ -1193,7 +1194,7 @@ async function handleLiveScan(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
   res.setHeader("Cache-Control", "no-store");
   if (!isAuthorizedCron(req)) return res.status(401).json({ error: "unauthorized" });
-  const result = await withCarriedState(req, () => runScheduledLiveScan());
+  const [result] = await Promise.all([withCarriedState(req, () => runScheduledLiveScan()), ensureButtons().catch(() => false)]);
   return res.status(result.reason === "telegram_not_configured" ? 503 : 200).json(result);
 }
 
@@ -1279,15 +1280,6 @@ async function setBotMenu(): Promise<boolean> {
   } catch { return false; }
 }
 
-/** As escolhas de hoje ou, se já não houver nenhuma por jogar, as de amanhã. */
-async function loadPicksReply(): Promise<string | null> {
-  const file = await loadPublicPicks().catch(() => null), now = Date.now(), appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
-  if (file?.pausa) return escapeTelegramMarkdownV2("As recomendações estão em pausa. Vê os resultados anteriores com /registo.");
-  const today = lisbonDateKey(), tomorrow = lisbonDateKey(new Date(now + 86_400_000));
-  const open = (file?.escolhas ?? []).some((p) => p.day === today && Date.parse(p.kickoff) > now);
-  return (open ? formatDayPicks(file, today, { appUrl }) : formatDayPicks(file, tomorrow, { appUrl, tomorrow: true }) ?? formatDayPicks(file, today, { appUrl }));
-}
-
 const TEAM_DAYS = 4;
 /** Procura o próximo jogo da equipa, dia a dia, e só lê a liga desse jogo. */
 async function teamReply(query: string, appUrl: string | null): Promise<string> {
@@ -1313,6 +1305,10 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
   }
 
   const update = parseJsonBody(req);
+  if (update?.callback_query && typeof update.callback_query === "object") {
+    const done = await handleCallback(update.callback_query as Callback);
+    return res.status(200).json({ ok: true, done });
+  }
   const msg = (update?.message ?? update?.channel_post) as
     | { text?: unknown; chat?: { id?: number | string } }
     | undefined;
@@ -1343,8 +1339,8 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
   const e = escapeTelegramMarkdownV2;
   const siteUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
   let reply = "";
-  let withButtons = false;
-  const picksReply = parsed.command === "picks" ? await loadPicksReply() : null;
+  let withButtons = false, view: View | null = null;
+  const picksReply = parsed.command === "picks" ? await viewText({ kind: "p" }) : null;
   if (parsed.command === "start") {
     prev.active = true;
     prev.updatedAt = new Date().toISOString();
@@ -1368,6 +1364,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     }
   } else if (parsed.command === "picks" && picksReply) {
     reply = picksReply;
+    view = { kind: "p" };
   } else if (parsed.command === "registo") {
     const [file, seal, sports] = await Promise.all([loadPublicPicks(), loadSeal(null), loadSportPicks()]);
     reply = formatPublicRecord(file, seal?.selo ?? null, siteUrl, sports);
@@ -1375,8 +1372,10 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     reply = formatSeason(await loadSeason(), parsed.text ?? "", siteUrl);
   } else if (parsed.command === "modalidades") {
     reply = formatSportPicks(await loadSportPicks(), dayOf(new Date().toISOString()), siteUrl, parsed.text);
+    if (!parsed.text) view = { kind: "m" };
   } else if (parsed.command === "contagem") {
     reply = formatCounts(await loadCounts(), dayOf(new Date().toISOString()), siteUrl);
+    view = { kind: "c", sport: "tudo" };
   } else if (parsed.command === "duelo") {
     reply = formatDuel(rankClubs(await loadClubs()), parsed.text ?? "", siteUrl);
   } else if (parsed.command === "jogo") {
@@ -1611,7 +1610,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
   }
   await persistStoreAsync(store);
   if (canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) {
-    const r = await sendTelegramMessage(chatIdRaw, reply, withButtons && privateChat ? { replyMarkup: KEYBOARD } : {});
+    const r = await sendTelegramMessage(chatIdRaw, reply, withButtons && privateChat ? { replyMarkup: KEYBOARD } : view ? { replyMarkup: viewButtons(view) } : {});
     if (r.ok) recordChatSend(store.rateLimits, chatIdRaw);
     await persistStoreAsync(store);
   }
@@ -1645,7 +1644,7 @@ async function handleSetupWebhook(req: ApiRequest, res: ApiResponse) {
       body: JSON.stringify({
         url: webhookUrl,
         secret_token: webhookSecret,
-        allowed_updates: ["message", "channel_post"],
+        allowed_updates: UPDATES,
       }),
     });
     const data = (await resp.json().catch(() => ({}))) as { ok?: boolean; description?: string };

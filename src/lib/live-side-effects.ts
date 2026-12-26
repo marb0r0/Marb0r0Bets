@@ -1,8 +1,8 @@
 /** Side-effects leves para o ciclo live / board refresh. */
 
 import { captureClosingFromMatches } from "./closing-line.ts";
-import { getNotifyCategoryPrefs, sendLocalNotification } from "./app-notifications.ts";
-import { isGoalSport, scoreUrl, worthNotifying, type ScoreAlert } from "./marcador.ts";
+import { sendLocalNotification } from "./app-notifications.ts";
+import { scoreText, scoreUrl, worthNotifying, type ScoreAlert } from "./marcador.ts";
 
 export type LiveMatchLike = {
   id: string;
@@ -32,15 +32,13 @@ export function runClosingCaptureTick(
 
 /** Aviso do telemóvel ou do computador quando muda o marcador. O mesmo jogo ocupa sempre o mesmo aviso. */
 export function notifyScoreEvent(storage: Storage | null | undefined, alert: ScoreAlert): boolean {
-  if (!storage || !worthNotifying(alert) || !getNotifyCategoryPrefs(storage).live) return false;
-  const { home, away } = alert, team = alert[alert.side];
+  if (!storage || (!alert.fim && !worthNotifying(alert))) return false;
   try {
     return sendLocalNotification({
-      title: `${home.name} ${home.score}–${away.score} ${away.name}`,
-      body: `${alert.lead && !isGoalSport(alert.sport) ? `${team.name} passou para a frente` : `${alert.title}, ${team.name}`}${alert.when ? ` (${alert.when})` : ""}`,
+      ...scoreText(alert),
       tag: `marcador-${alert.sport}-${alert.matchId}`,
       dedupKey: `marcador:${alert.id}`,
-      icon: team.logo,
+      icon: alert[alert.side].logo,
       url: alert.start ? scoreUrl(alert) : undefined,
       storage,
     });

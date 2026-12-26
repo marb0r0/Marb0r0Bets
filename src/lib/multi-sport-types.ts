@@ -17,6 +17,9 @@ export type OtherSport =
   | "futsal"
   | "cs2";
 
+/** Qualquer desporto da app. */
+export type AnySport = OtherSport | "football";
+
 export type MultiSportOdds = {
   provider: string | null;
   details: string | null;

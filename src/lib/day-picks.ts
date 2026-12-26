@@ -106,6 +106,8 @@ export type SavedPick = {
   casa?: true;
   /** Versão do modelo que fez a escolha. */
   v?: string;
+  /** Hipótese antes da revisão da categoria, quando houve uma. */
+  base?: number;
   /** Hipótese que as odds de fecho davam a esta aposta. */
   fechoP?: number;
 };
@@ -125,7 +127,7 @@ export const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", 
 
 export const toSavedPick = (match: MatchView, bet: TierBet, tier: TierId): SavedPick => ({
   day: dayOf(match.kickoff), tier, matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market: bet.market, title: bet.title,
-  probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)), ...(bet.bookOdds !== null ? { casa: true as const } : {}),
+  probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)), ...(bet.bookOdds !== null ? { casa: true as const } : {}), ...(bet.base ? { base: Number(bet.base.toFixed(4)) } : {}),
 });
 
 /** Fecha uma escolha com o resultado do jogo, se já houver um que conte. */

@@ -19,7 +19,7 @@ import { settleTipBankrollOnServer } from "../lib/bankroll-remote";
 import { buildBacktestReport } from "../lib/backtest";
 import { TIPSTER_STRICT } from "../lib/tipster-engine";
 import { generateUniqueId } from "../lib/prng";
-import { updateTipOutcome } from "../lib/tip-journal";
+import { loadTipJournal, updateTipOutcome } from "../lib/tip-journal";
 import AICopilotCard from "./AICopilotCard";
 import BankrollPanel from "./BankrollPanel";
 import TipJournalPanel from "./TipJournalPanel";
@@ -51,7 +51,7 @@ const EQUITY_TOOLTIP_STYLE = {
 };
 const formatEquityTooltip = (val: unknown): [string, string] => [`${val} €`, "Acumulado"];
 
-export default function BetPerformance() {
+export default function BetPerformance({ view }: { view: "summary" | "analysis" }) {
   const [records, setRecords] = useState<BetRecord[]>(() =>
     typeof window === "undefined" ? [] : loadBetLedger(window.localStorage)
   );
@@ -70,7 +70,6 @@ export default function BetPerformance() {
   const [historySearch, setHistorySearch] = useState("");
   const [historyDays, setHistoryDays] = useState(0);
   const [historyLeague, setHistoryLeague] = useState("all");
-  const [sectionTab, setSectionTab] = useState<"summary" | "clv" | "journal">("summary");
 
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -288,72 +287,34 @@ export default function BetPerformance() {
     }
   };
 
+  if (view === "analysis" && !metrics.total && !loadTipJournal(window.localStorage).length) {
+    return <div className="empty-box"><Activity size={26} /><h4>Ainda não há nada para analisar</h4><p>Regista apostas em Resultados ou no Boletim. Aqui vais ver se apanhaste melhores preços do que a odd final e em que ligas te corre melhor.</p></div>;
+  }
+
   return (
     <div className="stack-lg">
-      <div className="sub-section-tabs">
-        <div className="segmented-tabs" role="tablist" aria-label="Secções de desempenho">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sectionTab === "summary"}
-            className={sectionTab === "summary" ? "seg-tab active" : "seg-tab"}
-            onClick={() => setSectionTab("summary")}
-          >
-            Resumo e histórico
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sectionTab === "clv"}
-            className={sectionTab === "clv" ? "seg-tab active" : "seg-tab"}
-            onClick={() => setSectionTab("clv")}
-          >
-            CLV e diagnóstico
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={sectionTab === "journal"}
-            className={sectionTab === "journal" ? "seg-tab active" : "seg-tab"}
-            onClick={() => setSectionTab("journal")}
-          >
-            Diário e scorecards
-          </button>
-        </div>
-        {metrics.total > 0 && <span className="status-text mono-num">{metrics.total} {metrics.total === 1 ? "registo" : "registos"}</span>}
-      </div>
+      {view === "summary" && !metrics.total && <BankrollPanel />}
 
-      {sectionTab === "journal" && (
-        <div className="stack-lg">
-          <TipJournalPanel />
-          <AgentBrierPanel />
-          <LeagueMarketScorecards records={enrichedRecords} />
-        </div>
-      )}
-
-      {sectionTab === "summary" && <BankrollPanel />}
-
-      {sectionTab !== "journal" && (
         <section className="panel stack-lg">
           <div className="panel-head">
             <div>
               <span className="eyebrow">
-                {sectionTab === "summary" ? "Controlo pessoal" : "Qualidade de execução"}
+                {view === "summary" ? "Controlo pessoal" : "Qualidade de execução"}
               </span>
               <h2>
-                {sectionTab === "summary"
+                {view === "summary"
                   ? "Desempenho das apostas"
                   : "Closing Line Value e diagnóstico"}
               </h2>
               <p>
-                {sectionTab === "summary"
+                {view === "summary"
                   ? "Resultados reais, ROI e histórico sincronizado com o scanner."
                   : "Mede se bateste a odd de fecho do mercado, drawdown e janela holdout de 30 dias."}
               </p>
             </div>
           </div>
 
-          {sectionTab === "summary" && (
+          {view === "summary" && metrics.total > 0 && (
             <div className="kpi-grid">
               <div className="kpi-card">
                 <div className="kpi-head"><span>Lucro / prejuízo</span><TrendingUp size={17} /></div>
@@ -382,7 +343,7 @@ export default function BetPerformance() {
             </div>
           )}
 
-          {sectionTab === "clv" && (
+          {view === "analysis" && (
             <div className="stack-lg">
               <div className="kpi-grid">
                 <div className="kpi-card">
@@ -508,7 +469,7 @@ export default function BetPerformance() {
             </div>
           )}
 
-          {sectionTab === "summary" && equityCurve.length >= 2 && (
+          {view === "summary" && equityCurve.length >= 2 && (
             <div className="chart-box">
               <div className="subpanel-head"><div><h3>Evolução acumulada (€)</h3></div></div>
               <div className="chart-area-wrap-sm">
@@ -525,7 +486,7 @@ export default function BetPerformance() {
             </div>
           )}
 
-          {sectionTab === "summary" && (
+          {view === "summary" && (
             <details className="essential-disclosure">
               <summary>
                 <span className="essential-disclosure-meta">
@@ -551,7 +512,7 @@ export default function BetPerformance() {
             </details>
           )}
 
-          {sectionTab === "summary" && (
+          {view === "summary" && (
             <div>
           <div className="subpanel-head">
             <div><h3>Histórico</h3></div>
@@ -714,6 +675,15 @@ export default function BetPerformance() {
           </div>
           )}
         </section>
+
+      {view === "summary" && metrics.total > 0 && <BankrollPanel />}
+
+      {view === "analysis" && (
+        <div className="stack-lg">
+          <TipJournalPanel />
+          <AgentBrierPanel />
+          <LeagueMarketScorecards records={enrichedRecords} />
+        </div>
       )}
     </div>
   );

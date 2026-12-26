@@ -45,6 +45,9 @@ import { MARKET_VERSION, setMarketRatings, type MarketFile, type PriceRow } from
 import { sealAll } from "./selar.ts";
 import { updateCounts, type CountFile } from "../src/lib/contagem.ts";
 import { archivePicks, EMPTY_MONTH, looksLost, type ArchiveIndex, type ArchiveMonth } from "../src/lib/arquivo.ts";
+import { reviewPicks, updateEvolution, type Evolution } from "../src/lib/evolucao.ts";
+import { setLearned } from "../src/lib/learned.ts";
+import type { Learning } from "../src/lib/learning.ts";
 import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import { collectSports } from "./recolher-modalidades.ts";
 import { addOpenGames } from "../server/open-games.ts";
@@ -218,7 +221,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const openGames = await collectFinals({ read, write, games: openFile?.jogos ?? [], now: new Date(nowMs), log })
     .catch((error: unknown) => { log(`resultados finais: ${error instanceof Error ? error.message : error}`); return openFile?.jogos ?? []; });
   const openFresh = nowMs - Date.parse(openFile?.em ?? "") < 4 * DAY;
-  const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [];
+  const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [], learned = read<Learning | null>("aprendizagem.json", null);
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
     const reports = new Map<string, MatchAgentReport>();
@@ -241,7 +244,10 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
       if (recordForecast(target, match.id, { liga: match.leagueId, casa: match.home, fora: match.away, inicio: match.kickoff }, snapshot)) recordedIds.add(match.id);
     }
     const open = addOpenGames({ ...board, feedStatus: "available" }, openFresh ? openGames : [], footballDateKey(offset)).matches;
+    // O que se aprendeu só entra nas escolhas: a prova continua a gravar os números de origem, senão aprendia consigo mesma.
+    setLearned(learned);
     const day = buildDayPicks({ matches: open, reports });
+    setLearned(null);
     shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)));
     pickMatches.push(...open.filter((m) => m.phase === "pre"));
   }
@@ -342,7 +348,10 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   for (const agent of summaryFile.agentes) agent.nome = state.nomes?.[agent.id];
   write("resumo.json", summaryFile);
   const lessons = learn(books, nowIso);
+  const lastMonths = read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses.slice(-12);
+  lessons.revisao = reviewPicks(lastMonths.map((m) => read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH)));
   write("aprendizagem.json", lessons);
+  log(`revisão das escolhas: ${Object.entries(lessons.revisao).map(([k, m]) => `${k} ${m.casos} casos, prometido ${Math.round(m.previsto * 100)}%, real ${Math.round(m.real * 100)}%${m.ativa ? ", em uso" : ""}`).join("; ") || "sem resultados"}`);
   log(`aprendizagem: ${lessons.jogos} jogos, ${Object.values(lessons.mercados).filter((m) => m.ativa).length} correções em uso`);
   // Campeonatos que a ESPN não tem. Uma falha aqui também não estraga o resto.
   if (options.sports !== false) {
@@ -356,13 +365,17 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     catch (error) { log(`modalidades: ${error instanceof Error ? error.message : error}`); }
     try { await collectPoints({ read, write, now, log }); }
     catch (error) { log(`pontos das modalidades: ${error instanceof Error ? error.message : error}`); }
+    setLearned(lessons);
     try { await collectSportPicks({ read, write, now, log }); }
     catch (error) { log(`escolhas das modalidades: ${error instanceof Error ? error.message : error}`); }
   }
+  setLearned(null);
   write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), read<PublicPicks | null>("escolhas.json", null)?.escolhas ?? [], read<PublicSportPicks | null>("escolhas-modalidades.json", null)?.escolhas ?? [], nowMs, PUBLIC_DAYS));
   const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
   const archived = archivePicks({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [], modalidades: sports?.escolhas ?? [] }, (m) => read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH), nowMs);
   for (const [month, value] of archived) write(`arquivo/${month}.json`, value);
+  const past = read<Evolution | null>("evolucao.json", null), unread = past ? [] : read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses.filter((m) => !archived.has(m));
+  if (archived.size || !past) write("evolucao.json", updateEvolution(past, new Map([...unread.map((m) => [m, read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH)] as const), ...archived]), nowIso));
   if (archived.size) {
     write("arquivo/indice.json", { em: nowIso, meses: [...new Set([...read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses, ...archived.keys()])].sort() } satisfies ArchiveIndex);
     log(`arquivo: ${[...archived].map(([m, v]) => `${m} com ${v.futebol.length + v.destaques.length + v.modalidades.length} escolhas`).join(", ")}`);

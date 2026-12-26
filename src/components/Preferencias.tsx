@@ -1,12 +1,20 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Star, X } from "lucide-react";
+import { Bell, BellOff, Star, X } from "lucide-react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { TIERS } from "../lib/bet-tiers";
 import { loadBetLedger } from "../lib/bet-ledger";
 import { crestTeam, removeFavorite, toggleFavorite, useFavorites, type Favorite } from "../lib/favoritos";
 import type { MatchView } from "../lib/football";
 import { limitBlock, loadLimits, lossesOf, PERIODS, requestLimits, startPause, type LossLimits, type Period } from "../lib/limites";
-import { getNotifyCategoryPrefs, setNotifyCategoryEnabled } from "../lib/app-notifications";
+import { getNotifyPermission, isNotifyEnabled, requestNotifyPermission, setNotifyEnabled } from "../lib/app-notifications";
+import { loadAlerts, saveAlerts } from "../lib/avisos-prefs";
+import { teamKey, type AlertPrefs } from "../lib/avisos-regras";
+import { SPORT_ORDER } from "../lib/ligas-modalidades";
+import type { AnySport } from "../lib/multi-sport-types";
+import { PUSH_CHANGED, usePushState } from "../lib/push";
+import { isAdmin } from "../lib/role";
+import { SPORT_NAME } from "../lib/sport-names";
+import SportIcon from "./SportIcon";
 import { durationText, usage } from "../lib/tempo-uso";
 import { applyContrast, loadPrefs, loadThemeChoice, savePrefs, type Prefs, type ThemeChoice } from "../lib/preferencias";
 
@@ -22,6 +30,7 @@ const REMINDERS: Array<{ id: Prefs["reminder"]; name: string }> = [{ id: 0, name
 const PERIOD_NAME: Record<Period, string> = { dia: "Por dia", semana: "Por semana", mes: "Por mês" };
 const PAUSES = [{ days: 1, name: "24 horas" }, { days: 7, name: "7 dias" }, { days: 30, name: "30 dias" }];
 const NEWS: Array<{ date: string; items: string[] }> = [
+  { date: "26 de dezembro", items: ["Alertas com a app fechada e em todos os desportos, à escolha por equipa e por desporto.", "Seguir equipas de basquetebol, hóquei e outros desportos.", "Evolução do acerto, mês a mês e por desporto.", "Página Apostas mais simples."] },
   { date: "25 de dezembro", items: ["Conselho de 20 especialistas que aprende todos os dias e corrige as previsões onde provar que melhora.", "Previsões melhores: cantos, desequilíbrio entre equipas e jogos de todas as provas entram nas contas.", "Resultados das escolhas, dia a dia e por tipo de aposta.", "Como pode acabar a época: campeão, lugares do topo e descida.", "Ranking dos clubes mais fortes e “E se jogassem?”, com dois clubes à escolha.", "Hipóteses de título semana a semana.", "Partilhar as escolhas do dia como imagem.", "Margem de erro em cada percentagem e o porquê à vista.", "As ligas principais e a ordem escolhida ficam guardadas.", "Bot do Telegram: escolhas iguais às da app, /jogo com o nome da equipa e botões.", "Registo dos prognósticos selado: se alguém mudar um número antigo, a aplicação avisa."] },
   { date: "24 de dezembro", items: ["Melhores previsões nas taças e nas provas europeias: contam os jogos de todas as competições.", "Registo público das escolhas do dia, igual para todos.", "Mais odds de golos nos campeonatos novos.", "Seguir equipas, com aviso antes do jogo e nos golos.", "Pesquisa por frases, como “jogo do Benfica amanhã”.", "Partilhar um jogo e guardá-lo no calendário.", "Limites de perda, pausas e aviso de tempo.", "Setas que mostram se a odd subiu ou desceu.", "Contas melhores nos campeonatos novos, equipa a equipa.", "Previsões de golos corrigidas nas ligas principais: contavam golos a mais.", "Cuidados a ter antes de apostar em cada jogo.", "Guardar jogos, contraste alto e pausa depois de perdas seguidas."] },
   { date: "22 de dezembro", items: ["Mais de 120 campeonatos novos, incluindo a Liga Portugal 2.", "Emblemas das equipas.", "Nova página de Prognósticos."] },
@@ -58,7 +67,7 @@ function Teams({ matches }: { matches: MatchView[] }) {
     setNote("");
   };
   return (
-    <Block title="As tuas equipas" hint="Aparecem primeiro. Com os alertas ligados e a app aberta, recebes aviso antes do jogo e nos golos delas.">
+    <Block title="As tuas equipas" hint="Aparecem primeiro e são delas os alertas que recebes. Para seguir equipas de outros desportos, abre um jogo delas.">
       {favorites.length > 0 && (
         <ul className="pref-teams">
           {favorites.map((f) => <li key={`${f.country}:${f.slug}`}><Star size={15} fill="currentColor" aria-hidden="true" /> {f.name}<button type="button" aria-label={`Deixar de seguir ${f.name}`} onClick={() => removeFavorite(f)}><X size={15} /></button></li>)}
@@ -83,13 +92,40 @@ function Teams({ matches }: { matches: MatchView[] }) {
   );
 }
 
+const KINDS = [["inicio", "15 minutos antes do jogo"], ["marcador", "Golos e pontos"], ["fim", "Resultado final"], ["escolhas", "Escolhas do dia das outras modalidades"]] as const;
+const SPORTS: AnySport[] = ["football", ...SPORT_ORDER];
+const CLOCK_URL = "/api/avisos/passagem";
 function Alerts() {
-  const [on, setOn] = useState(() => getNotifyCategoryPrefs());
+  const [prefs, setPrefs] = useState(loadAlerts), favorites = useFavorites().filter((f) => !f.match), push = usePushState();
+  const [on, setOn] = useState(() => isNotifyEnabled()), [denied, setDenied] = useState(() => getNotifyPermission() === "denied");
+  const change = (part: Partial<AlertPrefs>) => setPrefs(saveAlerts(part));
+  const flip = <T extends string>(list: T[], id: T): T[] => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
+  const start = async () => {
+    const result = await requestNotifyPermission();
+    setDenied(result === "denied");
+    if (result !== "granted") return;
+    setNotifyEnabled(true);
+    setOn(true);
+    window.dispatchEvent(new CustomEvent(PUSH_CHANGED, { detail: true }));
+  };
+  const stop = () => { setNotifyEnabled(false); setOn(false); window.dispatchEvent(new CustomEvent(PUSH_CHANGED, { detail: false })); };
+  const hint = denied ? "Os avisos estão bloqueados nas definições deste navegador." : !on ? "Estão desligados neste aparelho."
+    : push.registado && push.relogio ? "Chegam mesmo com a app fechada." : "Por agora só chegam com a app aberta.";
   return (
-    <Block title="Que alertas queres" hint="Só dos teus jogos e equipas. Liga os alertas no menu.">
-      {([["kickoff", "15 minutos antes do jogo"], ["live", "Golos"]] as const).map(([id, name]) => (
-        <label key={id} className="pref-check"><input type="checkbox" checked={on[id]} onChange={(e) => setOn(setNotifyCategoryEnabled(id, e.target.checked))} /> {name}</label>
-      ))}
+    <Block title="Alertas" hint={hint}>
+      {!denied && getNotifyPermission() !== "unsupported" && <button type="button" className={on ? "secondary-btn pref-alert-switch" : "primary-btn pref-alert-switch"} onClick={() => (on ? stop() : void start())}>{on ? <BellOff size={16} /> : <Bell size={16} />} {on ? "Desligar alertas" : "Ligar alertas"}</button>}
+      {isAdmin() && on && push.registado && !push.relogio && (
+        <p className="fine-print">Para chegarem com a app fechada, abre conta grátis em cron-job.org e manda visitar este endereço de minuto a minuto: <code className="pref-clock">{window.location.origin}{CLOCK_URL}</code></p>
+      )}
+      <h4>O que avisar</h4>
+      {KINDS.map(([id, name]) => <label key={id} className="pref-check"><input type="checkbox" checked={prefs[id]} onChange={(e) => change({ [id]: e.target.checked })} /> {name}</label>)}
+      {favorites.length > 0 && <>
+        <h4>De que equipas</h4>
+        <div className="pref-chips">{favorites.map((f) => { const active = !prefs.semEquipas.includes(teamKey(f)); return <button key={teamKey(f)} type="button" className="pref-toggle" aria-pressed={active} onClick={() => change({ semEquipas: flip(prefs.semEquipas, teamKey(f)) })}>{active ? <Bell size={15} /> : <BellOff size={15} />} {f.name}</button>; })}</div>
+      </>}
+      <h4>De que desportos</h4>
+      <div className="pref-chips">{SPORTS.map((id) => <button key={id} type="button" className="pref-toggle" aria-pressed={!prefs.semDesportos.includes(id)} onClick={() => change({ semDesportos: flip(prefs.semDesportos, id) })}><SportIcon sport={id} size={16} /> {id === "football" ? "Futebol" : SPORT_NAME[id]}</button>)}</div>
+      <p className="fine-print">No basquetebol, andebol, lacrosse e futebol australiano marca-se a toda a hora: avisamos só quando muda quem vai à frente.</p>
     </Block>
   );
 }

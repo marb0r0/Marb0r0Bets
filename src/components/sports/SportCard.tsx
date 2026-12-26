@@ -12,6 +12,8 @@ import type { SlipPick } from "../../types";
 import AICopilotCard from "../AICopilotCard";
 import Anel from "../Anel";
 import Pontos from "../Pontos";
+import { FollowButton } from "../MatchActions";
+import { sportLeagueId } from "../../lib/avisos-regras";
 import SportFollow from "./SportFollow";
 import { LiveCredit } from "../LiveCredit";
 import { TeamCrest } from "../MatchInsights";
@@ -335,6 +337,10 @@ export default function SportCard({
           )}
           {event.slugs && <LiveCredit />}
           {loading && <p className="muted-inline">A carregar mais dados…</p>}
+          <div className="match-actions">
+            <FollowButton name={event.home} leagueId={sportLeagueId(event)} team={{ id: "", logo: event.homeLogo ?? null }} />
+            <FollowButton name={event.away} leagueId={sportLeagueId(event)} team={{ id: "", logo: event.awayLogo ?? null }} />
+          </div>
         </div>
       )}
     </article>

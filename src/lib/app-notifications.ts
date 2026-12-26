@@ -1,5 +1,4 @@
 import { pt } from "../pt/texto.ts";
-import { gameUrl } from "./partilha.ts";
 /** Notificações locais do browser (sem push server). */
 
 export const NOTIFY_PREF_KEY = "marb0ro-bets:notify-enabled:v1";
@@ -209,22 +208,6 @@ export function sendLocalNotification(opts: LocalNotifyOptions): boolean {
   } catch {
     return false;
   }
-}
-
-/** Avisa 15 minutos antes dos jogos das equipas seguidas. */
-export function notifyKickoffs(
-  matches: Array<{ id: string; home: string; away: string; league: string; kickoff: string; phase: string }>,
-  storage?: Storage | null,
-  now = Date.now(),
-): number {
-  if (!getNotifyCategoryPrefs(storage).kickoff) return 0;
-  let sent = 0;
-  for (const m of matches) {
-    const minutes = Math.ceil((Date.parse(m.kickoff) - now) / 60_000);
-    if (m.phase !== "pre" || !(minutes > 0 && minutes <= 15)) continue;
-    if (sendLocalNotification({ title: `${m.home} – ${m.away}`, body: `Começa daqui a ${minutes} ${minutes === 1 ? "minuto" : "minutos"}. ${m.league}`, tag: `inicio-${m.id}`, url: gameUrl(m, ""), dedupKey: `inicio:${m.id}`, storage })) sent++;
-  }
-  return sent;
 }
 
 export function notifyActionableTips(

@@ -1378,7 +1378,7 @@ async function fetchOne(
 }
 let leagueSlugs:{at:number;byId:Map<string,string>}|null=null;
 /** O pedido "all" só traz o número do campeonato: a lista da ESPN diz a que código corresponde. */
-async function espnLeagueSlugs():Promise<Map<string,string>>{
+export async function espnLeagueSlugs():Promise<Map<string,string>>{
   if(leagueSlugs&&Date.now()-leagueSlugs.at<24*60*60_000)return leagueSlugs.byId;
   const response=await fetch("https://site.api.espn.com/apis/site/v2/leagues/dropdown?lang=en&region=us&calendartype=whitelist&limit=500&sport=soccer",{headers:{accept:"application/json"},signal:timeoutSignal(8500)});
   const leagues=response.ok?(await response.json() as {leagues?:Array<{id?:string;slug?:string}>}).leagues??[]:[];

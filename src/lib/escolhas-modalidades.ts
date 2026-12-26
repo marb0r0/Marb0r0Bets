@@ -45,7 +45,7 @@ export function pickSports(events: MultiSportEvent[], options: { now?: number; t
 
 export const toSavedSportPick = ({ event, bet, tier }: SportPick, day: string): SavedSportPick => ({
   day, tier, matchId: event.id, match: `${event.home} – ${event.away}`, kickoff: event.start, market: bet.market, title: bet.title, selection: bet.selection,
-  probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)), ...(bet.bookOdds !== null ? { casa: true as const } : {}),
+  probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)), ...(bet.bookOdds !== null ? { casa: true as const } : {}), ...(bet.base ? { base: Number(bet.base.toFixed(4)) } : {}),
   sport: event.sport, liga: event.competition,
 });
 

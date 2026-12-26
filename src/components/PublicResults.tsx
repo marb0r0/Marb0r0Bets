@@ -4,6 +4,7 @@ import { TIERS, type TierId } from "../lib/bet-tiers";
 import type { ArchiveMonth } from "../lib/arquivo";
 import { fetchArchive, fetchArchiveMonths, fetchPublicPicks, fetchSportPicks } from "../lib/dados-client";
 import { groupResults, tally, type PublicPicks, type SavedPick } from "../lib/day-picks";
+import Evolucao from "./Evolucao";
 import { SeloRegisto } from "./SeloRegisto";
 
 const two = (value: number) => value.toFixed(2).replace(".", ",");
@@ -79,6 +80,7 @@ export default function PublicResults() {
           </>
         )}
       </section>
+      {!month && <Evolucao />}
       {(byDay.length > 0 || tier !== "all") && (
         <section aria-labelledby="results-days">
           <div className="results-head">

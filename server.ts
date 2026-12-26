@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import oddsHandler from "./server/handlers/odds.ts";
+import avisosHandler from "./server/handlers/avisos.ts";
 import aoVivoHandler from "./server/handlers/ao-vivo.ts";
 import modalidadesHandler from "./server/handlers/modalidades.ts";
 import dadosHandler from "./server/handlers/dados.ts";
@@ -470,6 +471,11 @@ async function startServer() {
     void dadosHandler({ ...request, method: req.method, query: { ...request.query, action: String(req.params.action) } } as typeof request, res as unknown as ApiResponse);
   });
 
+  app.all("/api/avisos/:action", (req: Request, res: Response) => {
+    const own = toApiRequest(req);
+    own.query = { ...own.query, action: String(req.params.action) };
+    void avisosHandler(own, res as unknown as ApiResponse);
+  });
   app.all("/api/ao-vivo", (req: Request, res: Response) => {
     void aoVivoHandler(toApiRequest(req), res as unknown as ApiResponse);
   });

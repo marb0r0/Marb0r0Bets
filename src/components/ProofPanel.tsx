@@ -1,3 +1,4 @@
+import { REVIEW_MIN } from "../lib/evolucao";
 import { useEffect, useState } from "react";
 import { fetchEvidenceSummary, fetchLearning } from "../lib/dados-client";
 import { CouncilReport } from "./Conselho";
@@ -39,6 +40,15 @@ function LearningSection({ data }: { data: Learning }) {
           : `Aprenderam com ${data.jogos} ${data.jogos === 1 ? "jogo" : "jogos"}. ${active === 0 ? "Ainda nenhuma correção provou melhorar a previsão." : `${active} ${active === 1 ? "correção em uso" : "correções em uso"}.`}`}
         {" "}Uma correção só entra em uso com 60 casos e se tiver melhorado previsões de jogos que ainda não conhecia.
       </p>
+      {data.revisao && Object.keys(data.revisao).length > 0 && (
+        <div className="table-scroll">
+          <table className="lesson-table">
+            <caption>Escolhas mostradas: a correção só entra com {REVIEW_MIN} resultados na categoria</caption>
+            <thead><tr><th>Categoria</th><th>Situação</th><th>Prometido</th><th>Aconteceu</th><th>Casos</th></tr></thead>
+            <tbody>{Object.entries(data.revisao).map(([key, m]) => { const [part, tier] = key.split("|"); return <tr key={key}><td>{part === "futebol" ? "Futebol" : "Outras modalidades"}, {tier}</td><td>{m.ativa ? "em uso" : m.casos < REVIEW_MIN ? `faltam ${REVIEW_MIN - m.casos}` : "sem desvio provado"}</td><td>{percent(m.previsto)}</td><td>{percent(m.real)}</td><td>{m.casos}</td></tr>; })}</tbody>
+          </table>
+        </div>
+      )}
       {lessons.length > 0 && (
         <div className="table-scroll">
           <table className="lesson-table">
