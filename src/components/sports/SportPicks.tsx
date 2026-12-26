@@ -11,7 +11,9 @@ import { liveCells, sportReasons, startLabel } from "../../lib/sport-card";
 import { pt } from "../../pt/texto";
 import { similarBets } from "../../lib/parecidas";
 import { useBank } from "../Banca";
+import { eventPlaces, NO_PLACES } from "../../lib/lugares";
 import Casas from "../Casas";
+import Lugar, { usePlaces } from "../Lugar";
 import Escolha from "../Escolha";
 import SportIcon from "../SportIcon";
 import BetStateTag from "./BetStateTag";
@@ -31,7 +33,7 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
   whole?: boolean;
   head?: ReactNode;
 }) {
-  const bank = useBank();
+  const bank = useBank(), file = usePlaces();
   const [shared, setShared] = useState<PublicSportPicks | null>(null);
   const [tier, setTier] = useState<TierId>(() => loadPrefs().tier);
   useEffect(() => {
@@ -59,10 +61,10 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
         const open = event?.phase === "pre" && p.won === undefined, active = slip.some((item) => item.id === key), started = p.won !== undefined || event?.phase === "in" || event?.phase === "post";
         const cells = event?.phase === "in" ? liveCells(event) : null;
         const state: BetState | null = p.won !== undefined ? { state: p.won ? "ganha" : "perdida" } : event && cells ? followBet(p, event, cells) : null;
-        const [home = "", away = ""] = event ? [event.home, event.away] : p.match.split(" – ");
+        const [home = "", away = ""] = event ? [event.home, event.away] : p.match.split(" – "), lugares = event ? eventPlaces(file, event) : NO_PLACES;
         return (
           <Escolha
-            key={`${p.matchId}:${p.market}`} jogo={<><SportIcon sport={p.sport} size={20} /><span>{p.match}<small>{p.liga}</small></span></>}
+            key={`${p.matchId}:${p.market}`} jogo={<><SportIcon sport={p.sport} size={20} /><span>{home} <Lugar place={lugares[0]} /> – {away} <Lugar place={lugares[1]} /><small>{p.liga}</small></span></>}
             quando={event?.phase === "in" ? <b className="coupon-live">{event.homeScore ?? 0}–{event.awayScore ?? 0}, {pt(event.detail) || "em direto"}</b> : <time dateTime={p.kickoff}>{p.score ?? startLabel(p.kickoff, day)}</time>}
             titulo={p.title} probability={p.probability} odds={p.odds} casa={p.casa === true} active={active} bank={open ? bank : null} parecidas={started ? null : similarBets(shared?.escolhas ?? [], p)}
             estado={started ? <BetStateTag state={state} done={p.won !== undefined} /> : undefined}

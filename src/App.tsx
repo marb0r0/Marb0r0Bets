@@ -82,7 +82,7 @@ import { BrandName, BrandSymbol } from "./components/Brand";
 import { DayPicker } from "./components/DayPicker";
 import { PullToRefresh } from "./components/PullToRefresh";
 import { HighlightsBar } from "./components/HighlightsBar";
-import { clampOffset, dayText, MAX_DAY_OFFSET } from "./lib/calendar-month";
+import { clampOffset, dayOffset, dayText, MAX_DAY_OFFSET } from "./lib/calendar-month";
 import { applyRole, isAdmin, lastSession, rememberSession } from "./lib/role";
 import AccessGate from "./components/AccessGate";
 import AppErrorBoundary, { PanelSkeleton } from "./components/AppErrorBoundary";
@@ -102,6 +102,7 @@ const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const DayPicksPage = lazy(() => import("./components/DayPicksPage"));
 const DecisionScannerConnected = lazy(() => import("./components/DecisionScannerConnected"));
 const MatchXRayModal = lazy(() => import("./components/MatchXRayModal"));
+const MinhasApostas = lazy(() => import("./components/MinhasApostas"));
 const BetPerformance = lazy(() => import("./components/BetPerformance"));
 const IntelligenceHub = lazy(() => import("./components/IntelligenceHub"));
 const SimulatorPanel = lazy(() => import("./components/SimulatorPanel"));
@@ -1186,15 +1187,24 @@ export default function App() {
   // As apostas de outras modalidades não estão na lista de futebol: procuram-se à parte.
   useEffect(() => {
     if (authState !== "authenticated") return;
+    let turns = 0;
     const run = async () => {
-      if (!loadTipJournal(window.localStorage).some((t) => !t.outcome || t.outcome === "pending")) return;
+      const waiting = loadTipJournal(window.localStorage).filter((t) => (!t.outcome || t.outcome === "pending") && Date.parse(t.kickoff) < Date.now() - 80 * 60_000);
+      // Um jogo adiado há dias não precisa de uma pergunta por minuto.
+      if (!waiting.length || document.hidden || (turns++ % 10 !== 0 && !waiting.some((t) => Date.parse(t.kickoff) > Date.now() - 86_400_000))) return;
+      // Jogos de futebol de outros dias: a lista aberta pode não ser a deles.
+      const [{ dueOffsets }, { dayOf }] = await Promise.all([import("./lib/registo-vivo"), import("./lib/day-picks")]);
+      for (const offset of dueOffsets(waiting.map((t) => ({ day: dayOf(t.kickoff), kickoff: t.kickoff })), footballDateKey(0), Date.now()).filter((n) => n !== boardDateOffsetRef.current)) {
+        const finished = (await loadBoard(offset)).matches.filter((m) => m.phase === "post" && waiting.some((t) => t.matchId === m.id));
+        if (finished.length && (await autoSettleTipsFromMatchesOnServer(window.localStorage, finished)).settled > 0) window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
+      }
       const [{ settlePendingSportTips }, { COMPETITION_NAMES, loadMultiSportEventsForDateStr }] = await Promise.all([import("./lib/sport-settle"), import("./lib/multi-sport")]);
       const settled = await settlePendingSportTips(window.localStorage, COMPETITION_NAMES, (date, only) => loadMultiSportEventsForDateStr(date, true, only));
       if (settled > 0) window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
     };
     const attempt = () => void run().catch(() => undefined);
     const first = window.setTimeout(attempt, 8_000);
-    const timer = window.setInterval(attempt, 10 * 60_000);
+    const timer = window.setInterval(attempt, 60_000);
     return () => { window.clearTimeout(first); window.clearInterval(timer); };
   }, [authState]);
 
@@ -1659,6 +1669,7 @@ export default function App() {
     const advice = slipStake(next, readBank(window.localStorage));
     if (advice && advice.nao === null) setStake(advice.valor);
   };
+  const isoDay = footballDateKey(dateOffset).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
   const sportSwitch = (
     <div className="sport-chips" role="tablist" aria-label="Prognósticos de">
       {(["futebol", "outras"] as const).map((id) => <button key={id} type="button" role="tab" aria-selected={picksSport === id} onClick={() => setPicksSport(id)}>{id === "futebol" ? "Futebol" : "Outras modalidades"}</button>)}
@@ -1908,7 +1919,7 @@ export default function App() {
           <div className="page-header">
             <div>
               <h1>{PAGE_LABELS[page]}</h1>
-              {(page === "Visão geral" || page === "Jogos e mercados" || page === "Scanner e simulador") && <DataAge at={boardIsCurrent && !loading ? board?.generatedAt : undefined} />}
+              {(page === "Visão geral" || page === "Jogos e mercados" || (page === "Scanner e simulador" && scannerTab !== "results")) && <DataAge at={boardIsCurrent && !loading ? board?.generatedAt : undefined} />}
             </div>
 
             {(page === "Jogos e mercados" ||
@@ -2085,7 +2096,7 @@ export default function App() {
                     <DayPicksPage
                       head={sportSwitch}
                       matches={dayMatches}
-                      day={footballDateKey(dateOffset).replace(/^(\d{4})-?(\d{2})-?(\d{2})$/, "$1-$2-$3")}
+                      day={isoDay}
                       loading={loading || !boardIsCurrent}
                       agentContexts={agentContexts}
                       agentLearningState={agentLearningState}
@@ -2114,12 +2125,12 @@ export default function App() {
                 </AppErrorBoundary>
               ) : scannerTab === "results" ? (
                 <AppErrorBoundary resetKey={`${page}:results`} sectionLabel="Resultados">
-                  <Suspense fallback={<PanelSkeleton label="A carregar resultados…" />}><Resultados view={resultsView} onView={setResultsView} /></Suspense>
+                  <Suspense fallback={<PanelSkeleton label="A carregar resultados…" />}><Resultados view={resultsView} onView={setResultsView} day={isoDay} onDay={(day) => setDateOffset(clampOffset(dayOffset(day.replace(/-/g, ""), footballDateKey(0))))} /></Suspense>
                 </AppErrorBoundary>
               ) : (
                 <AppErrorBoundary resetKey={`${page}:simulator`} sectionLabel="Simulador Monte Carlo">
                   <Suspense fallback={<PanelSkeleton label="A carregar simulador Monte Carlo…" />}>
-                    <SimulatorPanel matches={matches} />
+                    <SimulatorPanel key={dateOffset} matches={dayMatches} />
                   </Suspense>
                 </AppErrorBoundary>
               )}
@@ -2225,7 +2236,7 @@ export default function App() {
                   className={betsTab === "performance" ? "seg-tab active" : "seg-tab"}
                   onClick={() => setBetsTab("performance")}
                 >
-                  Resultados
+                  As minhas apostas
                 </button>
                 <button
                   type="button"
@@ -2249,7 +2260,7 @@ export default function App() {
               {betsTab !== "slip" ? (
                 <AppErrorBoundary resetKey={`${page}:perf`} sectionLabel="Desempenho das apostas">
                   <Suspense fallback={<PanelSkeleton label="A carregar desempenho e banca…" />}>
-                    <BetPerformance view={betsTab === "analysis" ? "analysis" : "summary"} />
+                    {betsTab === "analysis" ? <BetPerformance /> : <MinhasApostas onPicks={() => { setScannerTab("scanner"); setPage("Scanner e simulador"); }} onSlip={() => setBetsTab("slip")} />}
                   </Suspense>
                 </AppErrorBoundary>
               ) : (

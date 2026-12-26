@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronRight, ImageDown, X } from "lucide-react";
+import { ChevronRight, ImageDown } from "lucide-react";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { buildBetTiers, TIERS, type TierId } from "../lib/bet-tiers";
 import { BETCLIC_CHANGED_EVENT, loadBetclicOdds } from "../lib/betclic-odds";
 import {
-  buildDayPicks, DAY_PICKS_KEY, loadSavedPicks, mergePicks, PICKS_SHOWN, pinPublicPicks, pickReasons, tally, toSavedPick, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
+  buildDayPicks, DAY_PICKS_KEY, loadSavedPicks, mergePicks, PICKS_SHOWN, pinPublicPicks, pickReasons, toSavedPick, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
 } from "../lib/day-picks";
 import { fetchPublicPicks } from "../lib/dados-client";
 import { sharePicks } from "../lib/imagem-escolhas";
@@ -17,7 +17,10 @@ import { swipeStep } from "../lib/touch-gestures";
 import type { SlipPick } from "../types";
 import { similarBets } from "../lib/parecidas";
 import type { Bank } from "../lib/valor-aposta";
+import ApostasDoDia from "./ApostasDoDia";
 import { useBank } from "./Banca";
+import Lugar, { usePlaces } from "./Lugar";
+import { matchPlaces } from "../lib/lugares";
 import Casas from "./Casas";
 import Escolha from "./Escolha";
 import { ShareButton } from "./MatchActions";
@@ -32,11 +35,12 @@ const two = (value: number) => value.toFixed(2).replace(".", ",");
 
 function PickCard({ pick, slip, togglePick, onInspectMatch, bank, past }: { pick: DayPick; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onInspectMatch: (id: string) => void; bank: Bank | null; past: SavedPick[] }) {
   const { match, bet } = pick;
+  const [homePlace, awayPlace] = matchPlaces(usePlaces(), match);
   // O mesmo identificador do cartão do jogo: a aposta aparece marcada nos dois sítios.
   const id = `${match.id}:pre:${bet.id}`, active = slip.some((item) => item.id === id), casa = bet.bookOdds !== null, odds = bet.bookOdds ?? bet.fairOdds;
   return (
     <Escolha
-      jogo={<><TeamCrest name={match.home} team={match.homeTeam} size={20} /><TeamCrest name={match.away} team={match.awayTeam} size={20} /><span>{match.home} – {match.away}</span></>}
+      jogo={<><TeamCrest name={match.home} team={match.homeTeam} size={20} /><TeamCrest name={match.away} team={match.awayTeam} size={20} /><span>{match.home} <Lugar place={homePlace} /> – {match.away} <Lugar place={awayPlace} /></span></>}
       quando={<time dateTime={match.kickoff}>{timeOf(match.kickoff)}</time>}
       titulo={bet.title} probability={bet.probability} odds={odds} casa={casa} active={active} bank={bank} parecidas={similarBets(past, bet)}
       label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${bet.title}, ${match.home} vs ${match.away}, odd ${casa ? "" : "justa "}${two(odds)}`}
@@ -52,30 +56,6 @@ function PickCard({ pick, slip, togglePick, onInspectMatch, bank, past }: { pick
         <ShareButton match={match} bet={bet} />
       </div>
     </Escolha>
-  );
-}
-
-function Results({ picks, day }: { picks: SavedPick[]; day: string }) {
-  const today = picks.filter((p) => p.day === day && p.won !== undefined).sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff));
-  const all = tally(picks);
-  if (!all.done) return null;
-  const now = tally(today);
-  return (
-    <section aria-labelledby="day-results">
-      <h2 id="day-results">Como correram</h2>
-      <p>{now.done > 0 && `Neste dia: ${now.won} em ${now.done}. `}Últimos 30 dias: {all.won} em {all.done}.</p>
-      {today.length > 0 && (
-        <ul className="day-results">
-          {today.map((p) => (
-            <li key={`${p.tier}:${p.matchId}`}>
-              <span className={p.won ? "is-won" : "is-lost"}>{p.won ? <Check size={16} aria-label="Certa" /> : <X size={16} aria-label="Errada" />}</span>
-              <span><strong>{p.title}</strong><small>{p.match}, {p.score}</small></span>
-              <b>{two(p.odds)}</b>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
   );
 }
 
@@ -123,9 +103,10 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
   );
   useEffect(() => {
     let active = true;
-    void fetchPublicPicks().then((value) => { if (active) setShared(value); });
+    void fetchPublicPicks().then((value) => { if (active && value) setShared(value); });
     return () => { active = false; };
-  }, []);
+    // Cada atualização do quadro volta a perguntar; a resposta fica guardada uns minutos.
+  }, [matches]);
   const [saved, setSaved] = useState<SavedPick[]>(() => loadSavedPicks(window.localStorage));
   useEffect(() => {
     if (loading) return;
@@ -148,7 +129,6 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
     if (order === "chance") return [...list].sort((a, b) => b.bet.probability - a.bet.probability);
     return list;
   };
-  const results = useMemo(() => mergePicks(shared?.escolhas ?? [], saved).filter((p) => Date.parse(p.kickoff) > Date.now() - 30 * 86_400_000), [shared, saved]);
   const watched = useMemo(() => tiersUnderWatch(shared?.escolhas ?? []), [shared]);
   const bank = useBank(), past = useMemo(() => mergePicks(shared?.escolhas ?? [], saved), [shared, saved]);
   const any = TIERS.some(({ id }) => picks[id].length > 0);
@@ -231,7 +211,7 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
           </button>
         </section>
       )}
-      <Results picks={results} day={day} />
+      <ApostasDoDia day={day} so="futebol" own={saved} />
     </div>
   );
 }

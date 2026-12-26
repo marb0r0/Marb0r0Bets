@@ -72,6 +72,9 @@ async function ask(path: string, ttl: number, fetcher: typeof fetch): Promise<un
   inflight.set(path, task);
   return task;
 }
+export type SourceTable = { tables?: Array<{ group?: string; rows?: Array<{ pos?: number; team?: string; p?: number }> }> };
+/** Classificação de um campeonato, com o nome que a fonte lhe dá. */
+export const tableOf = async (sport: SourceSport, slug: string, fetcher: typeof fetch = fetch): Promise<SourceTable | null> => (await ask(`standings/?sport=${sport}&slug=${encodeURIComponent(slug)}`, OLD_TTL, fetcher)) as SourceTable | null;
 export async function list(query: string, ttl: number, fetcher: typeof fetch, sport: SourceSport = "football"): Promise<{ rows: SourceMatch[]; full: boolean }> {
   const body = await ask(`fixtures/?sport=${sport}&${query.includes("limit=") ? "" : `limit=${PAGE}&`}${query}`, ttl, fetcher) as { matches?: SourceMatch[] } | null;
   const rows = Array.isArray(body?.matches) ? body.matches : [];

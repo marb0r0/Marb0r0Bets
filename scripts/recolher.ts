@@ -42,6 +42,7 @@ import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { collectPoints, collectSportPicks } from "./pontos-modalidades.ts";
 import { collectFinals } from "./finais.ts";
 import { collectOpen } from "./recolher-abertos.ts";
+import { collectPlaces } from "./lugares.ts";
 import { learnCouncil } from "./aprender.ts";
 import { collectPrices, notePrices, type PriceState } from "./mercado.ts";
 import { MARKET_VERSION, setMarketRatings, type MarketFile, type PriceRow } from "../src/lib/market-strength.ts";
@@ -389,6 +390,10 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     catch (error) { log(`escolhas das modalidades: ${error instanceof Error ? error.message : error}`); }
   }
   setLearned(null);
+  if (options.sports !== false) {
+    try { await collectPlaces({ read, write, now, log, leagues, ended: [...recent.values()], pause: () => pause(wait) }); }
+    catch (error) { log(`lugares: ${error instanceof Error ? error.message : error}`); }
+  }
   write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), read<PublicPicks | null>("escolhas.json", null)?.escolhas ?? [], read<PublicSportPicks | null>("escolhas-modalidades.json", null)?.escolhas ?? [], nowMs, PUBLIC_DAYS));
   const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
   const archived = archivePicks({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [], modalidades: sports?.escolhas ?? [] }, (m) => read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH), nowMs);
