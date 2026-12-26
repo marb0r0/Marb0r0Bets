@@ -81,7 +81,7 @@ export async function list(query: string, ttl: number, fetcher: typeof fetch, sp
 
 const GENERIC = new Set(["fc", "cf", "sc", "afc", "ac", "cp", "sv", "sk", "fk", "nk", "cd", "ud", "as", "club", "clube", "de", "da", "do", "dos", "das", "the", "futebol", "football", "al", "el", "sad"]);
 const WEAK = new Set(["united", "city", "town", "sporting", "athletic", "atletico", "real", "rovers", "county", "st", "saint", "sport", "deportivo", "dinamo", "lokomotiv", "b"]);
-const SAME: Record<string, string> = { utd: "united", ii: "b", dynamo: "dinamo", lok: "lokomotiv", ath: "athletic", din: "dinamo", stars: "stars" };
+const SAME: Record<string, string> = { utd: "united", ii: "b", dynamo: "dinamo", lok: "lokomotiv", ath: "athletic", din: "dinamo", stars: "stars", wolves: "wolverhampton", munchen: "munich", cologne: "koln", rennais: "rennes" };
 const words = (name: string): string[] => {
   const all = nameSlug(name).split("-").filter(Boolean), kept = all.filter((w) => !GENERIC.has(w));
   return (kept.length ? kept : all).map((w) => (Object.hasOwn(SAME, w) ? SAME[w] : w));
@@ -108,6 +108,12 @@ export function nameLikeness(a: string, b: string): number {
   }
   const total = [...left, ...right].reduce((sum, word) => sum + weight(word), 0);
   return total ? shared / total : 0;
+}
+
+/** Um nome é a forma curta do outro: "Brighton" e "Brighton & Hove Albion", "West Brom" e "West Bromwich Albion". */
+export function shortNameOf(a: string, b: string): boolean {
+  const [short, long] = [words(a), words(b)].sort((x, y) => x.length - y.length);
+  return squad(a) === squad(b) && short.some((w) => weight(w) === 1) && short.every((w) => long.some((other) => other === w || (w.length >= 4 && other.startsWith(w))));
 }
 
 const COUNTRY: Record<string, string> = {
