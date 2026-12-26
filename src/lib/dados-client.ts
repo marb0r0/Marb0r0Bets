@@ -1,21 +1,22 @@
-import type { ClubEloFile } from "./club-elo";
-import type { CouncilFile } from "./conselho";
-import type { SeasonFile } from "./epoca";
-import type { MarketFile } from "./market-strength";
-import type { PublicPicks } from "./day-picks";
-import type { EloFile } from "./elo";
-import type { EvidenceSummary } from "./evidence";
-import type { DayBets } from "./apostas-dia";
-import type { ArchiveMonth } from "./arquivo";
-import type { Evolution } from "./evolucao";
-import type { CountFile } from "./contagem";
-import type { PublicSportPicks } from "./escolhas-modalidades";
-import type { PointsFile } from "./pontos";
-import type { Learning } from "./learning";
-import { readSeen, rewritten, SEAL_SEEN_KEY, type SealHead } from "./selo";
-import type { TeamProfile } from "./team-profile";
-import type { HistoricalMatchResult } from "./team-strength";
-import { timeoutSignal } from "./timeout-signal";
+import type { ClubEloFile } from "./club-elo.ts";
+import type { CouncilFile } from "./conselho.ts";
+import type { SeasonFile } from "./epoca.ts";
+import type { MarketFile } from "./market-strength.ts";
+import type { PublicPicks } from "./day-picks.ts";
+import type { EloFile } from "./elo.ts";
+import type { EvidenceSummary } from "./evidence.ts";
+import type { DayBets } from "./apostas-dia.ts";
+import type { ArchiveMonth } from "./arquivo.ts";
+import type { Evolution } from "./evolucao.ts";
+import type { CountFile } from "./contagem.ts";
+import type { PlacesFile } from "./lugares.ts";
+import type { PublicSportPicks } from "./escolhas-modalidades.ts";
+import type { PointsFile } from "./pontos.ts";
+import type { Learning } from "./learning.ts";
+import { readSeen, rewritten, SEAL_SEEN_KEY, type SealHead } from "./selo.ts";
+import type { TeamProfile } from "./team-profile.ts";
+import type { HistoricalMatchResult } from "./team-strength.ts";
+import { timeoutSignal } from "./timeout-signal.ts";
 
 async function get<T>(path: string): Promise<T | null> {
   try {
@@ -42,15 +43,6 @@ export function fetchLearning(): Promise<Learning | null> {
     return r?.aprendizagem ?? null;
   });
   return learning;
-}
-
-let picks: Promise<PublicPicks | null> | null = null;
-export function fetchPublicPicks(): Promise<PublicPicks | null> {
-  picks ??= get<{ escolhas: PublicPicks | null }>("escolhas").then((r) => {
-    if (!Array.isArray(r?.escolhas?.escolhas)) picks = null;
-    return picks ? r!.escolhas : null;
-  });
-  return picks;
 }
 
 export type SealStatus = { selo: SealHead; refeito: boolean };
@@ -120,6 +112,8 @@ function kept<T>(load: () => Promise<T | null>, ms = 4 * 60_000): () => Promise<
     return task;
   };
 }
+export const fetchPublicPicks = kept<PublicPicks>(() => get<{ escolhas: PublicPicks | null }>("escolhas").then((r) => (Array.isArray(r?.escolhas?.escolhas) ? r.escolhas : null)));
+export const fetchPlaces = kept<PlacesFile>(() => get<{ lugares: PlacesFile | null }>("lugares").then((r) => r?.lugares ?? null), 15 * 60_000);
 export const fetchSportPicks = kept<PublicSportPicks>(() => get<{ escolhas: PublicSportPicks | null }>("escolhas-modalidades").then((r) => (Array.isArray(r?.escolhas?.escolhas) ? r.escolhas : null)));
 export const fetchDayBets = kept<DayBets>(() => get<{ apostas: DayBets | null }>("apostas-dia").then((r) => r?.apostas ?? null));
 export const fetchArchiveMonths = kept<string[]>(() => get<{ meses: string[] }>("arquivo").then((r) => (Array.isArray(r?.meses) ? r.meses : null)));

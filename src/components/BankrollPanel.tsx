@@ -6,7 +6,6 @@ import {
   getExposureStatus,
   loadBankroll,
   loadBankrollBets,
-  rebalanceSettledUnit,
   setBankrollAmount,
 } from "../lib/bankroll";
 import { TIPSTER_STRICT } from "../lib/tipster-engine";
@@ -15,7 +14,6 @@ import {
   reconcileBankrollLedger,
   RESPONSIBLE_GAMING_RESOURCES,
 } from "../lib/trust-audit";
-import TelegramAlertsCard from "./TelegramAlertsCard";
 
 const euro = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
 const PRIVACY_KEY = "marb0ro-bets:privacy-hide-amounts:v1";
@@ -111,16 +109,6 @@ export default function BankrollPanel() {
     applySave(amount);
   };
 
-  const handleRebalance = () => {
-    setErr("");
-    const res = rebalanceSettledUnit(window.localStorage, 0.01);
-    setSnap(loadBankroll(window.localStorage));
-    window.dispatchEvent(new CustomEvent("marb0ro:state-updated"));
-    setMsg(
-      `Unidade reequilibrada sobre saldo fechado (${fmt(res.closedBankroll)}): 1u = ${fmt(res.unitEuro)}.`
-    );
-  };
-
   if (!status) return null;
 
   const ddHigh = status.drawdownPct >= 0.08;
@@ -129,10 +117,9 @@ export default function BankrollPanel() {
     <section className="panel stack-md">
       <div className="panel-head">
         <div>
-          <span className="eyebrow">Disciplina · Teto diário {(TIPSTER_STRICT.maxDailyExposurePct * 100).toFixed(0)}%</span>
           <h2>Banca</h2>
           <p>
-            No máximo {(TIPSTER_STRICT.maxStakePct * 100).toFixed(1).replace(".", ",")}% da banca por aposta. Pausa automática se perderes 8% desde o ponto mais alto.
+            No máximo {(TIPSTER_STRICT.maxDailyExposurePct * 100).toFixed(0)}% da banca por dia e {(TIPSTER_STRICT.maxStakePct * 100).toFixed(1).replace(".", ",")}% da banca por aposta. Pausa automática se perderes 8% desde o ponto mais alto.
           </p>
         </div>
         <button
@@ -242,9 +229,6 @@ export default function BankrollPanel() {
           <button type="button" className="primary-btn" onClick={save}>
             Guardar banca
           </button>
-          <button type="button" className="secondary-btn" onClick={handleRebalance}>
-            Recalcular unidade
-          </button>
         </div>
         {pendingIncrease !== null && snap && (
           <div className="notice-box error" role="alert" aria-live="polite">
@@ -292,8 +276,6 @@ export default function BankrollPanel() {
           </div>
         )}
       </div>
-
-      {isAdmin() && <TelegramAlertsCard />}
 
       {isAdmin() && <aside className="notice-box" role="note" aria-label="Jogo responsável">
         <ShieldAlert size={16} />

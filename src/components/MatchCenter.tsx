@@ -67,6 +67,8 @@ import {
 import LiveValueCalculator from "./LiveValueCalculator";
 import BetclicOddsBox from "./BetclicOddsBox";
 import BetTiersPanel from "./BetTiersPanel";
+import { matchPlaces } from "../lib/lugares";
+import Lugar, { usePlaces } from "./Lugar";
 import Vermelhos from "./Vermelhos";
 import {
   LeagueBoardView,
@@ -924,7 +926,7 @@ export function MatchCard({
     m.phase !== "post" || m.homeScore === null || m.awayScore === null
       ? null
       : m.homeScore > m.awayScore ? "1" : m.homeScore === m.awayScore ? "X" : "2";
-  const reds = redCards(m, activeDetail);
+  const reds = redCards(m, activeDetail), places = matchPlaces(usePlaces(), m);
   const boxes = [
     { key: "1", selection: m.home, odds: m.odds?.home, prob: shown.home },
     { key: "X", selection: "Empate", odds: m.odds?.draw, prob: shown.draw },
@@ -968,6 +970,7 @@ export function MatchCard({
             <span className="coupon-team" key={index}>
               <TeamCrest name={team.name} team={team.team} />
               <span className={highlightedTeam === team.name ? "goal-highlight" : undefined}>{team.name}</span>
+              <Lugar place={places[index]} />
               <Vermelhos n={reds[index]} />
               {isFollowed(favorites, team.name, m.leagueId, team.team) && <Star className="followed-star" size={13} fill="currentColor" aria-label="A seguir" />}
               {m.phase !== "pre" && <Pontos value={team.score} />}

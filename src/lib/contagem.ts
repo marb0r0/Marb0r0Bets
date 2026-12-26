@@ -40,8 +40,8 @@ export function spanLabel(key: string, span: Span, today: string): string {
 }
 export type Period = { key: string; label: string; launched: number; won: number; lost: number; open: number };
 /** Do mais recente para o mais antigo; o período de hoje aparece sempre, mesmo a zeros. */
-export function periods(file: CountFile | null, span: Span, sport: CountSport, today: string): Period[] {
-  const sums = new Map<string, Count>([[spanKey(today, span), [0, 0, 0]]]);
+export function periods(file: CountFile | null, span: Span, sport: CountSport, today: string, /** Dia que tem de aparecer, mesmo sem tips. */ day = today): Period[] {
+  const sums = new Map<string, Count>([[spanKey(today, span), [0, 0, 0]], [spanKey(day, span), [0, 0, 0]]]);
   for (const [day, own] of Object.entries(file?.dias ?? {})) for (const part of sport === "tudo" ? [own.f, own.m] : [own[sport]]) {
     if (!part) continue;
     const key = spanKey(day, span), sum = sums.get(key) ?? [0, 0, 0];

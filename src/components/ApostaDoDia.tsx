@@ -4,6 +4,8 @@ import { dayOf, settlePick } from "../lib/day-picks";
 import type { MatchView } from "../lib/football";
 import type { SlipPick } from "../types";
 import { useBank, Valor } from "./Banca";
+import { matchPlaces, NO_PLACES } from "../lib/lugares";
+import Lugar, { usePlaces } from "./Lugar";
 import { TeamCrest } from "./MatchInsights";
 
 const two = (value: number) => value.toFixed(2).replace(".", ",");
@@ -17,6 +19,7 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
   const bank = useBank();
   const today = dayOf(new Date().toISOString()), { bet: saved, last } = dayBetView(list, today);
   const match = saved ? matches.find((m) => m.id === saved.matchId) : undefined;
+  const places = usePlaces(), [homePlace, awayPlace] = match ? matchPlaces(places, match) : NO_PLACES;
   // O resultado aparece assim que o jogo acaba, sem esperar pelo registo.
   const bet = saved ? settlePick(saved, match) : null;
   const waiting = bet !== null && bet.won === undefined && match?.phase !== "in" && match?.phase !== "post" && Date.parse(bet.kickoff) > Date.now();
@@ -31,7 +34,7 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
           <p className="day-pick-game">
             <TeamCrest name={match?.home ?? ""} team={match?.homeTeam} size={24} />
             <TeamCrest name={match?.away ?? ""} team={match?.awayTeam} size={24} />
-            <span>{bet.match}</span>
+            <span>{match ? <>{match.home} <Lugar place={homePlace} /> – {match.away} <Lugar place={awayPlace} /></> : bet.match}</span>
             <time dateTime={bet.kickoff}>{timeOf(bet.kickoff)}</time>
           </p>
           <div className="day-bet-main">

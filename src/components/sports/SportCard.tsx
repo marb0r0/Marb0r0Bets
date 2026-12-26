@@ -17,6 +17,8 @@ import { FollowButton } from "../MatchActions";
 import { sportLeagueId } from "../../lib/avisos-regras";
 import SportFollow from "./SportFollow";
 import { LiveCredit } from "../LiveCredit";
+import { eventPlaces } from "../../lib/lugares";
+import Lugar, { usePlaces } from "../Lugar";
 import { TeamCrest } from "../MatchInsights";
 
 const number = (value: string) => Number(value.replace(",", ".").replace(/[^0-9.-]/g, ""));
@@ -122,7 +124,7 @@ export default function SportCard({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
-  const cardRef = useRef<HTMLElement>(null);
+  const cardRef = useRef<HTMLElement>(null), places = eventPlaces(usePlaces(), event);
   const { phase, analysis } = event;
   const official = Boolean(event.sport !== "mma" && event.espnSport && event.espnSlug && /^\d+$/.test(event.id));
   const bank = useBank();
@@ -201,6 +203,7 @@ export default function SportCard({
             <span className="coupon-team" key={side}>
               <TeamCrest name={event[side]} logo={side === "home" ? event.homeLogo : event.awayLogo} />
               <span>{event[side]}</span>
+              <Lugar place={places[side === "home" ? 0 : 1]} />
               {phase !== "pre" && <Pontos value={side === "home" ? event.homeScore : event.awayScore} />}
             </span>
           ))}

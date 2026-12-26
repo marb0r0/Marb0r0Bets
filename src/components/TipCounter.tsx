@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { periods, SPANS, type CountFile, type CountSport, type Span } from "../lib/contagem";
-import { fetchCounts } from "../lib/dados-client";
+import { useRegisto } from "../hooks/useRegisto";
+import { periods, SPANS, updateCounts, type CountSport, type Span } from "../lib/contagem";
 
 const SPORTS: ReadonlyArray<{ id: CountSport; name: string }> = [{ id: "tudo", name: "Tudo" }, { id: "f", name: "Futebol" }, { id: "m", name: "Outras modalidades" }];
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
@@ -11,24 +11,19 @@ const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "
 /** Etiqueta curta por baixo de cada anel pequeno. */
 const tick = (key: string, span: Span) => (span === "ano" ? key : span === "mes" ? MONTHS[Number(key.slice(5)) - 1] : `${Number(key.slice(8))}/${Number(key.slice(5, 7))}`);
 
-/** Tips lançadas, certas e erradas em cada dia, semana, mês e ano. */
-export default function TipCounter() {
-  const [file, setFile] = useState<CountFile | null>(null);
-  const [span, setSpan] = useState<Span>("dia");
-  const [sport, setSport] = useState<CountSport>("tudo");
-  const [key, setKey] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    const read = () => void fetchCounts().then((value) => { if (active && value) setFile(value); });
-    read();
-    const timer = window.setInterval(read, 5 * 60_000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, []);
-  const now = today(), list = useMemo(() => periods(file, span, sport, now), [file, span, sport, now]);
+/** Tips lançadas, certas e erradas em cada dia, semana, mês e ano. O dia é o que está escolhido na página. */
+export default function TipCounter({ day, onDay }: { day: string; onDay: (day: string) => void }) {
+  const registry = useRegisto(), now = today();
+  const [span, setSpan] = useState<Span>("dia"), [sport, setSport] = useState<CountSport>("tudo"), [key, setKey] = useState<string | null>(null);
+  // O ficheiro guarda os dias antigos; os que ainda têm jogos contam-se com o marcador de agora.
+  const file = useMemo(() => (registry.pronto && (registry.contagem || registry.futebol.length || registry.outras.length) ? updateCounts(registry.contagem, registry.futebol, registry.outras, Date.now()) : null), [registry]);
+  // Semana, mês e ano não mudam com o dia escolhido.
+  const list = useMemo(() => periods(file, span, sport, now, span === "dia" ? day : now), [file, span, sport, now, day]);
   if (!file) return null;
-  const own = periods(file, span, sport, now), present = own.findIndex((p) => /^(Hoje|Est[ea])/.test(p.label));
-  const found = key ? list.findIndex((p) => p.key === key) : present, index = found < 0 ? present : found, period = list[index];
-  const decided = period.won + period.lost, move = (step: number) => setKey(list[index + step]?.key ?? null);
+  const present = list.findIndex((p) => /^(Hoje|Est[ea])/.test(p.label)), wanted = span === "dia" ? day : key;
+  const found = wanted ? list.findIndex((p) => p.key === wanted) : present, index = found < 0 ? present : found, period = list[index];
+  const choose = (next: string | undefined) => { if (!next) return; if (span === "dia") onDay(next); else setKey(next); };
+  const decided = period.won + period.lost, move = (step: number) => choose(list[index + step]?.key);
   // Os sete períodos à volta do escolhido, do mais antigo para o mais recente.
   const first = Math.max(0, Math.min(index - 3, list.length - 7)), strip = list.slice(first, first + 7).reverse();
   return (
@@ -68,7 +63,7 @@ export default function TipCounter() {
               const total = p.won + p.lost;
               return (
                 <li key={p.key}>
-                  <button type="button" aria-pressed={p.key === period.key} onClick={() => setKey(p.key)} aria-label={`${p.label}: ${p.won} certas, ${p.lost} erradas`}>
+                  <button type="button" aria-pressed={p.key === period.key} onClick={() => choose(p.key)} aria-label={`${p.label}: ${p.won} certas, ${p.lost} erradas`}>
                     <svg viewBox="0 0 62 62" aria-hidden="true"><circle className="is-track" cx="31" cy="31" r="24" />{total > 0 && <circle className="is-fill" cx="31" cy="31" r="24" strokeDasharray={`${(150.8 * p.won) / total} 150.8`} transform="rotate(-90 31 31)" />}</svg>
                     <small>{tick(p.key, span)}</small>
                   </button>

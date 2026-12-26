@@ -40,7 +40,7 @@ export function sportTipOutcome(tip: Pick<TipJournalEntry, "market" | "selection
   return back && margin === -Number(back) ? "void" : margin > -by ? "won" : "lost";
 }
 
-const AFTER_START = 2 * 3_600_000;
+const AFTER_START = 80 * 60_000;
 
 /** Fecha as apostas de basquetebol, ténis, hóquei… cujos jogos já acabaram. Devolve quantas fechou. */
 export async function settlePendingSportTips(

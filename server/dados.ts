@@ -19,6 +19,7 @@ import { groupOfLeague, leaguesOf } from "../src/lib/ligas-modalidades.ts";
 import type { DayBets } from "../src/lib/apostas-dia.ts";
 import type { ArchiveIndex, ArchiveMonth } from "../src/lib/arquivo.ts";
 import type { Evolution } from "../src/lib/evolucao.ts";
+import type { PlacesFile } from "../src/lib/lugares.ts";
 import type { CountFile } from "../src/lib/contagem.ts";
 import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
@@ -83,6 +84,7 @@ export const loadDayBets = (fetcher?: typeof fetch) => readData<DayBets>("aposta
 export const loadArchiveIndex = (fetcher?: typeof fetch) => readData<ArchiveIndex>("arquivo/indice.json", fetcher);
 export const loadArchiveMonth = async (month: string, fetcher?: typeof fetch) => (/^20\d{2}-(0[1-9]|1[0-2])$/.test(month) ? readData<ArchiveMonth>(`arquivo/${month}.json`, fetcher) : null);
 export const loadEvolution = (fetcher?: typeof fetch) => readData<Evolution>("evolucao.json", fetcher);
+export const loadPlaces = (fetcher?: typeof fetch) => readData<PlacesFile>("lugares.json", fetcher);
 export const loadCounts = (fetcher?: typeof fetch) => readData<CountFile>("contagem.json", fetcher);
 export const loadCouncil = (fetcher?: typeof fetch) => readData<CouncilFile>("conselho.json", fetcher);
 export const loadMarket = (fetcher?: typeof fetch) => readData<MarketFile>("mercado.json", fetcher);
