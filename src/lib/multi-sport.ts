@@ -512,7 +512,7 @@ async function fetchProvider(
   url: string,
   name: string
 ): Promise<ProviderResult> {
-  const cacheKey = url.split("?")[0];
+  const cacheKey = url.replace(/&date=.*/, "");
   const negExp = missingKeyNegativeCache.get(cacheKey);
   if (negExp && negExp > Date.now()) {
     return { events: [], ok: false, name };
@@ -581,6 +581,7 @@ export async function loadMultiSportBoard(
         "/api/multi-sport?sport=handball&date=" + date,
         "Andebol · chave gratuita"
       ),
+      fetchProvider("/api/multi-sport?sport=volleyball&date=" + date, "Voleibol · chave gratuita"),
       fetchProvider(
         "/api/multi-sport?sport=futsal&date=" + date,
         "Futsal · chave gratuita"

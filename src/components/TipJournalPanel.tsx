@@ -102,9 +102,9 @@ export default function TipJournalPanel() {
       <div className="panel-head">
         <div>
           <span className="eyebrow">Processo · Ciclo de feedback</span>
-          <h2>Diário de tips</h2>
+          <h2>Diário das apostas</h2>
           <p>
-            Liquida com odd de fecho (CLV), marca o tipo de erro e regista a análise pós-jogo nas tips perdidas. Fecha também a stake na banca.
+            Diz como acabou cada aposta e que odd tinha mesmo antes do jogo. Nas que perdeste, escreve o que aprendeste: a banca atualiza-se sozinha.
           </p>
         </div>
       </div>
@@ -132,13 +132,13 @@ export default function TipJournalPanel() {
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>A+ / A / B</span>
+            <span>Notas A+, A e B</span>
             <BookOpen size={17} />
           </div>
           <strong>
             {review.byGrade["A+"]} / {review.byGrade.A} / {review.byGrade.B}
           </strong>
-          <small>Distribuição</small>
+          <small>Quantas de cada</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
@@ -146,17 +146,15 @@ export default function TipJournalPanel() {
             <CheckCircle2 size={17} />
           </div>
           <strong>{review.hitRate === null ? "—" : (review.hitRate * 100).toFixed(0) + "%"}</strong>
-          <small className="mono-num">
-            {review.won}V · {review.lost}D
-          </small>
+          <small>{review.won} certas, {review.lost} erradas</small>
         </div>
         <div className="kpi-card">
           <div className="kpi-head">
-            <span>CLV médio</span>
+            <span>Preço face à odd final</span>
             <CheckCircle2 size={17} />
           </div>
           <strong>{review.avgClv === null ? "—" : (review.avgClv * 100).toFixed(1) + "%"}</strong>
-          <small>vs odd de fecho</small>
+          <small>Acima de zero é bom sinal</small>
         </div>
       </div>
 
@@ -175,21 +173,20 @@ export default function TipJournalPanel() {
         <div className="subpanel-head">
           <div>
             <h3>Registos recentes</h3>
-            <p>V/D + odd de fecho + etiqueta de erro + análise pós-jogo.</p>
           </div>
         </div>
         {!ordered.length ? (
-          <div className="empty-box">Ainda não há tips. Usa o scanner em modo tipster.</div>
+          <div className="empty-box">Ainda não há apostas no diário.</div>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Grau</th>
+                  <th>Nota</th>
                   <th>Jogo</th>
                   <th className="num-col">Odd</th>
-                  <th className="num-col">Edge</th>
-                  <th className="num-col">Fecho / CLV</th>
+                  <th className="num-col">Vantagem</th>
+                  <th className="num-col">Odd final</th>
                   <th>Resultado</th>
                 </tr>
               </thead>
@@ -215,7 +212,7 @@ export default function TipJournalPanel() {
                         <input
                           type="text"
                           inputMode="decimal"
-                          placeholder="Odd fecho"
+                          placeholder="Odd final"
                           className="closing-odd-input"
                           value={closingDraft[e.id] ?? ""}
                           onChange={(ev) =>
@@ -234,10 +231,10 @@ export default function TipJournalPanel() {
                         <div className="stack-md">
                           <div className="bet-settle-actions">
                             <button type="button" disabled={settlingId !== null} onClick={() => void settle(e.id, "won")}>
-                              V
+                              Certa
                             </button>
                             <button type="button" disabled={settlingId !== null} onClick={() => void settle(e.id, "lost")}>
-                              D
+                              Errada
                             </button>
                             <button type="button" disabled={settlingId !== null} onClick={() => void settle(e.id, "void")}>
                               Nula
@@ -252,7 +249,7 @@ export default function TipJournalPanel() {
                               }))
                             }
                           >
-                            <option value="">Etiqueta de erro (se D)</option>
+                            <option value="">O que correu mal</option>
                             {ERROR_OPTIONS.map((o) => (
                               <option key={o.id} value={o.id}>
                                 {o.label}

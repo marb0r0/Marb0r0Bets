@@ -49,7 +49,7 @@ test("reports unavailable when every scoreboard provider fails",async()=>{
  try{
   const board=await loadMultiSportBoard(3,true);
   assert.equal(board.status,"unavailable");
-  assert.equal(board.failedCompetitions.length,10);
+  assert.equal(board.failedCompetitions.length,11);
   assert.equal(board.events.length,0);
  }finally{globalThis.fetch=original;}
 });

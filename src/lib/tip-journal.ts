@@ -222,25 +222,25 @@ export function buildWeeklyReview(entries: TipJournalEntry[], now = Date.now()):
     }
   }
   const notes: string[] = [];
-  if (recent.length === 0) notes.push("Sem tips nesta semana.");
+  if (recent.length === 0) notes.push("Sem apostas nesta semana.");
   if (byGrade["A+"] + byGrade.A === 0 && recent.length > 0) {
-    notes.push("Nenhuma tip A+/A — filtros a trabalhar (volume baixo é positivo).");
+    notes.push("Nenhuma aposta com nota A ou A+. Apostar pouco também é bom.");
   }
   if (settled.length >= 5 && won / settled.length < 0.45) {
-    notes.push("Taxa de acerto semanal abaixo de 45% — rever ligas e mercados.");
+    notes.push("Taxa de acerto semanal abaixo de 45%: vê em que ligas e apostas estás a falhar.");
   }
   if (clvs.length >= 5) {
     const avg = clvs.reduce((s, x) => s + x, 0) / clvs.length;
     notes.push(
       avg > 0
-        ? `CLV médio positivo (${(avg * 100).toFixed(1)}%) — a bater a closing line.`
-        : `CLV médio negativo (${(avg * 100).toFixed(1)}%) — mercado a fechar contra as tips.`
+        ? `Estás a apanhar odds melhores do que a final (${(avg * 100).toFixed(1)}% em média).`
+        : `As odds têm subido depois de apostares (${(avg * 100).toFixed(1)}% em média): talvez compense esperar.`
     );
   }
   const topError = Object.entries(errorBreakdown).sort((a, b) => b[1] - a[1])[0];
-  if (topError) notes.push(`Erro mais frequente em tips perdidas: ${topError[0]} (${topError[1]}x).`);
+  if (topError) notes.push(`Erro mais frequente nas que perdeste: ${topError[0]} (${topError[1]}x).`);
   const missingPm = settled.filter((e) => e.outcome === "lost" && !e.postMortem).length;
-  if (missingPm > 0) notes.push(`${missingPm} tip(s) perdida(s) sem post-mortem — preenche para aprender.`);
+  if (missingPm > 0) notes.push(missingPm === 1 ? "Falta escrever o que correu mal numa das apostas perdidas." : `Falta escrever o que correu mal em ${missingPm} apostas perdidas.`);
   const start = new Date(now - weekMs);
   return {
     weekLabel: `${start.toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })} – ${new Date(now).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon" })}`,

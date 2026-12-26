@@ -32,13 +32,13 @@ export function runClosingCaptureTick(
 
 /** Aviso do telemóvel ou do computador quando muda o marcador. O mesmo jogo ocupa sempre o mesmo aviso. */
 export function notifyScoreEvent(storage: Storage | null | undefined, alert: ScoreAlert): boolean {
-  if (!storage || (!alert.fim && !worthNotifying(alert))) return false;
+  if (!storage || (!alert.fim && !alert.aposta && !worthNotifying(alert))) return false;
   try {
     return sendLocalNotification({
       ...scoreText(alert),
-      tag: `marcador-${alert.sport}-${alert.matchId}`,
+      tag: alert.aposta ? alert.id : `marcador-${alert.sport}-${alert.matchId}`,
       dedupKey: `marcador:${alert.id}`,
-      icon: alert[alert.side].logo,
+      icon: alert.aposta ? null : alert[alert.side].logo,
       url: alert.start ? scoreUrl(alert) : undefined,
       storage,
     });

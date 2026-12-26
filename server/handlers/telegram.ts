@@ -21,7 +21,8 @@ import { canSendToChat, computeAlertDedupeKey, escapeTelegramMarkdownV2, evaluat
 import { hasValidSession, isAuthConfigured, requireSameOrigin } from "../auth.ts";
 import { checkRateLimit, getClientAddress, parseJsonBody, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 import { type TelegramStore, IS_SERVERLESS_VERCEL, CHAT_ID_REGEX, TELEGRAM_MIN_EDGE, TELEGRAM_MIN_EV, TELEGRAM_MIN_HISTORY, DAILY_SLATE_BATCH_SIZE, LIVE_CARDS_BATCH_SIZE, LIVE_MAX_PER_MATCH, AUTO_CHAT_MAX_PER_HOUR, type PersistenceMode, getPersistenceMode, startRunClock, hasTime, PREPARE_BUDGET_MS, SEND_BUDGET_MS, hydrateStoreAsync, persistStoreAsync, memoryUnknown, readHeader, withCarriedState } from "./telegram/store.ts";
-import { type CandidateScanDiagnostics, type CandidateScanResult, lastDecisionScanDiagnostics, todayUtcYyyymmdd, apiFootballKey, refreshApiFootballOdds, backfillHistoricalResults, loadWorkspaceHistoricalResults, loadFootballCandidatesAsync } from "./telegram/scan.ts";
+import { apiFootballKey } from "../env.ts";
+import { type CandidateScanDiagnostics, type CandidateScanResult, lastDecisionScanDiagnostics, todayUtcYyyymmdd, refreshApiFootballOdds, backfillHistoricalResults, loadWorkspaceHistoricalResults, loadFootballCandidatesAsync } from "./telegram/scan.ts";
 import { fetchTelegramRichContext, inferMarketCodeFromReading, buildPreLiveReadings, computeLiveForecastSafe, parseRedCardsFromContext, parseShotsOnTargetTotal, buildLiveReading } from "./telegram/reading.ts";
 import { computeQuarterKellyForTracking, pushTrackedPickUnique, settleTrackedPicks } from "./telegram/tracking.ts";
 

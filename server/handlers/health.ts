@@ -29,6 +29,11 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     dados: { horas: collectionHours, atrasados: collectionHours === null || collectionHours > MAX_COLLECTION_HOURS },
   };
 
+  if (readQueryString(req, "fontes") === "1" && hasValidSession(req)) {
+    const on = (...names: string[]) => names.some((n) => Boolean(process.env[n]?.trim()));
+    return res.status(200).json({ fontes: { apisports: on("API_FOOTBALL_KEY", "APISPORTS_KEY"), odds: on("THE_ODDS_API_KEY"), reserva: on("FOOTBALL_DATA_KEY"), direto: on("SPORTSCORE_KEY"), futsal: on("SPORTS_API_KEY"), cs2: on("GGSCORE_API_KEY") } });
+  }
+
   if (readQueryString(req, "deep") === "1" && hasValidSession(req)) {
     const envReport = validateServerEnv();
     let dbLatencyMs: number | null = null;

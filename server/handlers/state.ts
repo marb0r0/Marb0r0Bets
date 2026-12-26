@@ -9,6 +9,8 @@ import {
   mergeImmutableAgentSnapshots,
   type DailyAgentPredictionRecord,
 } from "../../src/lib/agent-learning.ts";
+import { sharedMemory } from "../memoria.ts";
+import { clearReserve, readReserve, reserveEtag, writeReserve } from "../reserva.ts";
 import {
   applySecurityHeaders,
   checkRateLimit,
@@ -315,8 +317,15 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
   }
 
+  const pending = await readReserve().catch(() => null);
   try {
     const sql = getSql();
+
+    // A base de dados voltou: leva primeiro o que ficou guardado enquanto ela esteve parada.
+    if (pending) {
+      const back = await runWithSchemaEnsure(() => ensureWorkspaceTable(sql), () => persistWorkspace(createWorkspaceRepository(sql), pending.payload, mergeWorkspace, undefined, sameWorkspace));
+      if (back.ok) await clearReserve();
+    }
 
     if (req.method === "GET") {
       // Lê primeiro só a revisão: a maioria dos pedidos não traz alterações e o conteúdo tem vários MB.
@@ -373,6 +382,23 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         code: diag.code,
       })
     );
+    // As apostas, a banca e o boletim não esperam pela base de dados.
+    if (sharedMemory()) try {
+      if (req.method === "GET") {
+        // Sem nada guardado responde vazio, como numa conta nova: o aparelho junta o que tem e envia.
+        const etag = reserveEtag(pending?.rev ?? 0);
+        res.setHeader("ETag", etag);
+        if (matchesIfNoneMatch(req, etag) && typeof res.end === "function") { res.status(304); return res.end(); }
+        return res.status(200).json(pending ? mergeWorkspace({}, pending.payload) : {});
+      } else {
+        const body = parseJsonBody(req), kept = body ? await writeReserve(body, mergeWorkspace, sameWorkspace) : null;
+        if (kept) {
+          res.setHeader("ETag", reserveEtag(kept.rev));
+          res.setHeader("X-Previous-ETag", reserveEtag(kept.previous));
+          return res.status(200).json(kept.payload);
+        }
+      }
+    } catch { /* sem reserva: diz a verdade ao aparelho */ }
     return res.status(503).json({
       error: "workspace_storage_unavailable",
       reason: diag.reason,

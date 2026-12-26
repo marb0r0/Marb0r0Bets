@@ -7,7 +7,9 @@ import betclicSlotsHandler from "../server/handlers/betclic-slots.ts";
 import closingLinesHandler from "../server/handlers/closing-lines.ts";
 import oddsHandler from "../server/handlers/odds.ts";
 import dadosHandler from "../server/handlers/dados.ts";
+import copiaHandler from "../server/handlers/copia.ts";
 import cs2Handler from "../server/handlers/cs2.ts";
+import equipaHandler from "../server/handlers/equipa.ts";
 import espnHandler from "../server/handlers/espn.ts";
 import footballBoardHandler from "../server/handlers/football-board.ts";
 import healthHandler from "../server/handlers/health.ts";
@@ -117,6 +119,8 @@ function resolveDispatch(route: string, query: Record<string, string | string[]>
     query.action = route.slice("dados/".length);
     return dadosHandler;
   }
+  if (route === "equipa") return equipaHandler;
+  if (route === "copia") return copiaHandler;
   if (route === "cs2") return cs2Handler;
   if (route === "modalidades") return modalidadesHandler;
   if (route === "multi-sport") return multiSportHandler;

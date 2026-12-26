@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Bell, BellOff, Star, X } from "lucide-react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { TIERS } from "../lib/bet-tiers";
@@ -11,7 +11,8 @@ import { loadAlerts, saveAlerts } from "../lib/avisos-prefs";
 import { teamKey, type AlertPrefs } from "../lib/avisos-regras";
 import { SPORT_ORDER } from "../lib/ligas-modalidades";
 import type { AnySport } from "../lib/multi-sport-types";
-import { PUSH_CHANGED, usePushState } from "../lib/push";
+import { PUSH_CHANGED, pushSupported, usePushState } from "../lib/push";
+import { cleanCode, copySettings, newCode, stopCopy, syncCopy } from "../lib/copia";
 import { isAdmin } from "../lib/role";
 import { SPORT_NAME } from "../lib/sport-names";
 import SportIcon from "./SportIcon";
@@ -30,7 +31,7 @@ const REMINDERS: Array<{ id: Prefs["reminder"]; name: string }> = [{ id: 0, name
 const PERIOD_NAME: Record<Period, string> = { dia: "Por dia", semana: "Por semana", mes: "Por mês" };
 const PAUSES = [{ days: 1, name: "24 horas" }, { days: 7, name: "7 dias" }, { days: 30, name: "30 dias" }];
 const NEWS: Array<{ date: string; items: string[] }> = [
-  { date: "26 de dezembro", items: ["Alertas com a app fechada e em todos os desportos, à escolha por equipa e por desporto.", "Seguir equipas de basquetebol, hóquei e outros desportos.", "Evolução do acerto, mês a mês e por desporto.", "Página Apostas mais simples."] },
+  { date: "26 de dezembro", items: ["Página para cada equipa que segues: próximos jogos, forma e as nossas apostas nela.", "Resumo dos últimos 7 dias: o que correu bem, o que falhou e porquê.", "Aviso quando uma aposta do teu boletim fica ganha ou perdida.", "Guardar as tuas apostas com um código e abri-las noutro telemóvel.", "Andebol e voleibol da Europa, com resultados.", "A app abre mais depressa, mesmo com pouca rede.", "Textos mais simples na Análise das apostas.", "Alertas com a app fechada e em todos os desportos, à escolha por equipa e por desporto.", "Seguir equipas de basquetebol, hóquei e outros desportos.", "Evolução do acerto, mês a mês e por desporto.", "Página Apostas mais simples."] },
   { date: "25 de dezembro", items: ["Conselho de 20 especialistas que aprende todos os dias e corrige as previsões onde provar que melhora.", "Previsões melhores: cantos, desequilíbrio entre equipas e jogos de todas as provas entram nas contas.", "Resultados das escolhas, dia a dia e por tipo de aposta.", "Como pode acabar a época: campeão, lugares do topo e descida.", "Ranking dos clubes mais fortes e “E se jogassem?”, com dois clubes à escolha.", "Hipóteses de título semana a semana.", "Partilhar as escolhas do dia como imagem.", "Margem de erro em cada percentagem e o porquê à vista.", "As ligas principais e a ordem escolhida ficam guardadas.", "Bot do Telegram: escolhas iguais às da app, /jogo com o nome da equipa e botões.", "Registo dos prognósticos selado: se alguém mudar um número antigo, a aplicação avisa."] },
   { date: "24 de dezembro", items: ["Melhores previsões nas taças e nas provas europeias: contam os jogos de todas as competições.", "Registo público das escolhas do dia, igual para todos.", "Mais odds de golos nos campeonatos novos.", "Seguir equipas, com aviso antes do jogo e nos golos.", "Pesquisa por frases, como “jogo do Benfica amanhã”.", "Partilhar um jogo e guardá-lo no calendário.", "Limites de perda, pausas e aviso de tempo.", "Setas que mostram se a odd subiu ou desceu.", "Contas melhores nos campeonatos novos, equipa a equipa.", "Previsões de golos corrigidas nas ligas principais: contavam golos a mais.", "Cuidados a ter antes de apostar em cada jogo.", "Guardar jogos, contraste alto e pausa depois de perdas seguidas."] },
   { date: "22 de dezembro", items: ["Mais de 120 campeonatos novos, incluindo a Liga Portugal 2.", "Emblemas das equipas.", "Nova página de Prognósticos."] },
@@ -92,7 +93,7 @@ function Teams({ matches }: { matches: MatchView[] }) {
   );
 }
 
-const KINDS = [["inicio", "15 minutos antes do jogo"], ["marcador", "Golos e pontos"], ["fim", "Resultado final"], ["escolhas", "Escolhas do dia das outras modalidades"]] as const;
+const KINDS = [["inicio", "15 minutos antes do jogo"], ["marcador", "Golos e pontos"], ["fim", "Resultado final"], ["aposta", "Apostas do boletim ganhas ou perdidas"], ["escolhas", "Escolhas do dia das outras modalidades"]] as const;
 const SPORTS: AnySport[] = ["football", ...SPORT_ORDER];
 const CLOCK_URL = "/api/avisos/passagem";
 function Alerts() {
@@ -114,6 +115,9 @@ function Alerts() {
   return (
     <Block title="Alertas" hint={hint}>
       {!denied && getNotifyPermission() !== "unsupported" && <button type="button" className={on ? "secondary-btn pref-alert-switch" : "primary-btn pref-alert-switch"} onClick={() => (on ? stop() : void start())}>{on ? <BellOff size={16} /> : <Bell size={16} />} {on ? "Desligar alertas" : "Ligar alertas"}</button>}
+      {on && push.registado && <button type="button" className="secondary-btn pref-alert-switch" onClick={() => window.dispatchEvent(new CustomEvent(PUSH_CHANGED, { detail: true }))}>Enviar aviso de teste</button>}
+      {on && push.nota && <p className="fine-print" role="status">{push.nota}</p>}
+      {on && !pushSupported() && <p className="fine-print">{/iPhone|iPad/.test(navigator.userAgent) ? "No iPhone os avisos só funcionam com a app instalada: no Safari, Partilhar e Adicionar ao ecrã principal." : "Este navegador só mostra avisos com a app aberta."}</p>}
       {isAdmin() && on && push.registado && !push.relogio && (
         <p className="fine-print">Para chegarem com a app fechada, abre conta grátis em cron-job.org e manda visitar este endereço de minuto a minuto: <code className="pref-clock">{window.location.origin}{CLOCK_URL}</code></p>
       )}
@@ -126,6 +130,63 @@ function Alerts() {
       <h4>De que desportos</h4>
       <div className="pref-chips">{SPORTS.map((id) => <button key={id} type="button" className="pref-toggle" aria-pressed={!prefs.semDesportos.includes(id)} onClick={() => change({ semDesportos: flip(prefs.semDesportos, id) })}><SportIcon sport={id} size={16} /> {id === "football" ? "Futebol" : SPORT_NAME[id]}</button>)}</div>
       <p className="fine-print">No basquetebol, andebol, lacrosse e futebol australiano marca-se a toda a hora: avisamos só quando muda quem vai à frente.</p>
+    </Block>
+  );
+}
+
+const COPY_ERROR = { "sem-copia": "Não encontrámos nenhuma cópia com esse código.", "codigo-errado": "Esse código não abre a cópia.", falhou: "Não foi possível guardar agora. Tenta outra vez daqui a pouco." };
+function Copy() {
+  const [own, setOwn] = useState(() => copySettings(window.localStorage)), [show, setShow] = useState(false), [text, setText] = useState(""), [note, setNote] = useState(""), [busy, setBusy] = useState(false);
+  const run = async (code: string, ligar: boolean) => {
+    setBusy(true); setNote("");
+    const { estado, mudou } = await syncCopy(window.localStorage, code, ligar);
+    setBusy(false);
+    if (estado !== "guardada" && estado !== "igual") return setNote(COPY_ERROR[estado]);
+    // As páginas leram os dados antigos ao abrir.
+    if (mudou) return window.location.reload();
+    if (!own) setShow(!ligar);
+    setOwn(copySettings(window.localStorage)); setNote("Guardado.");
+  };
+  const connect = (event: FormEvent) => { event.preventDefault(); const code = cleanCode(text); if (code) void run(code, true); else setNote("O código tem 20 letras e números."); };
+  return (
+    <Block title="Guardar as tuas apostas" hint={own ? `Última cópia: ${when(new Date(own.em).toISOString())}. Atualiza-se sozinha.` : "Uma cópia das tuas apostas, banca e equipas, protegida por um código que só tu tens. Serve para outro telemóvel ou se perderes este."}>
+      {own ? <>
+        {show && <><code className="copia-codigo">{own.codigo}</code><p className="fine-print">Guarda este código fora da app. Sem ele ninguém abre a cópia, nem nós.</p></>}
+        <div className="pref-chips">
+          <button type="button" className="secondary-btn" aria-expanded={show} onClick={() => setShow(!show)}>{show ? "Esconder código" : "Ver código"}</button>
+          {show && <button type="button" className="secondary-btn" onClick={() => void navigator.clipboard?.writeText(own.codigo).then(() => setNote("Código copiado."), () => setNote("Não deu para copiar: toma nota dele."))}>Copiar código</button>}
+          <button type="button" className="secondary-btn" disabled={busy} onClick={() => void run(own.codigo, false)}>{busy ? "A guardar…" : "Guardar agora"}</button>
+          <button type="button" className="secondary-btn" onClick={() => { stopCopy(window.localStorage); setOwn(null); setNote(""); }}>Parar neste aparelho</button>
+        </div>
+      </> : <>
+        <button type="button" className="primary-btn copia-criar" disabled={busy} onClick={() => void run(newCode(), false)}>{busy ? "A guardar…" : "Criar o meu código"}</button>
+        <form className="pref-add" onSubmit={connect}>
+          <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Já tenho um código" aria-label="Código da cópia" autoComplete="off" autoCapitalize="characters" spellCheck={false} />
+          <button type="submit" className="secondary-btn" disabled={busy || !text.trim()}>Usar</button>
+        </form>
+      </>}
+      {note && <p className="fine-print" role="status">{note}</p>}
+    </Block>
+  );
+}
+
+const SOURCES = [
+  ["apisports", "Andebol e voleibol da Europa", "API_FOOTBALL_KEY", "https://dashboard.api-football.com/"],
+  ["odds", "Odds reais das casas nas ligas principais", "THE_ODDS_API_KEY", "https://the-odds-api.com/"],
+  ["futsal", "Jogos de futsal", "SPORTS_API_KEY", "https://sportsapi.app/"],
+  ["cs2", "Jogos de Counter-Strike 2", "GGSCORE_API_KEY", "https://ggscore.net/"],
+  ["reserva", "Jogos de futebol se a fonte principal falhar", "FOOTBALL_DATA_KEY", "https://www.football-data.org/client/register"],
+  ["direto", "Mais atualizações por minuto nos jogos em direto", "SPORTSCORE_KEY", "https://sportscore.com/developers/api/key/"],
+] as const;
+/** Só para o admin: que fontes gratuitas faltam ligar e o que cada uma acrescenta. */
+function Sources() {
+  const [on, setOn] = useState<Record<string, boolean> | null>(null);
+  useEffect(() => { let active = true; void fetch("/api/health?fontes=1", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((b: { fontes?: Record<string, boolean> } | null) => { if (active) setOn(b?.fontes ?? null); }).catch(() => undefined); return () => { active = false; }; }, []);
+  if (!on) return null;
+  const missing = SOURCES.some(([id]) => !on[id]);
+  return (
+    <Block title="Fontes de dados" hint={missing ? "Todas têm plano gratuito. Cria a conta no site, copia a chave e cola-a no Vercel, em Settings, Environment Variables, com o nome indicado. Depois carrega em Redeploy." : "Estão todas ligadas."}>
+      <ul className="fontes">{SOURCES.map(([id, what, name, url]) => <li key={id}><span className={on[id] ? "is-on" : ""}>{on[id] ? "Ligada" : "Por ligar"}</span><b>{what}</b>{!on[id] && <small><a href={url} target="_blank" rel="noreferrer">{new URL(url).hostname.replace("www.", "")}</a> <code>{name}</code></small>}</li>)}</ul>
     </Block>
   );
 }
@@ -206,6 +267,8 @@ export default function Preferencias({ matches, onClose, onTheme, onPaused }: { 
         </div>
         <Teams matches={matches} />
         <Alerts />
+        <Copy />
+        {isAdmin() && <Sources />}
         <Block title="O teu estilo" hint="A categoria que os Prognósticos mostram primeiro no telemóvel.">
           <Choice label="Estilo de aposta" options={TIERS} value={prefs.tier} onChange={(tier) => change({ tier })} />
         </Block>

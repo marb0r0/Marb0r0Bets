@@ -1,5 +1,6 @@
 import { requireSameOrigin, requireSession } from "../auth.ts";
-import { clockAlive, pushKeys, readDevice, register, runAlerts, sendTest, sharedMemory, unregister } from "../avisos.ts";
+import { lastPass, pushKeys, readDevice, register, runAlerts, sendTest, unregister } from "../avisos.ts";
+import { sharedMemory } from "../memoria.ts";
 import { applySecurityHeaders, checkRateLimit, getClientAddress, parseJsonBody, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
 /** Registo dos aparelhos (`registar`, `sair`), estado (`estado`) e a passagem do relógio (`passagem`). */
@@ -16,7 +17,7 @@ export default async function avisosHandler(req: ApiRequest, res: ApiResponse) {
   if (action === "estado") {
     if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
     if (!requireSession(req, res, "user")) return;
-    return res.status(200).json({ chave: pushKeys()?.publicKey ?? null, relogio: await clockAlive().catch(() => false) });
+    return res.status(200).json({ chave: pushKeys()?.publicKey ?? null, ...(await lastPass().then((passou) => ({ passou, relogio: Date.now() - passou < 6 * 60_000 })).catch(() => ({ passou: 0, relogio: false }))) });
   }
   if (action !== "registar" && action !== "sair") return res.status(404).json({ error: "not_found" });
   if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");

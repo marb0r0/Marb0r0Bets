@@ -4,6 +4,8 @@ import type { Server } from "node:http";
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import oddsHandler from "./server/handlers/odds.ts";
+import equipaHandler from "./server/handlers/equipa.ts";
+import copiaHandler from "./server/handlers/copia.ts";
 import avisosHandler from "./server/handlers/avisos.ts";
 import aoVivoHandler from "./server/handlers/ao-vivo.ts";
 import modalidadesHandler from "./server/handlers/modalidades.ts";
@@ -471,6 +473,12 @@ async function startServer() {
     void dadosHandler({ ...request, method: req.method, query: { ...request.query, action: String(req.params.action) } } as typeof request, res as unknown as ApiResponse);
   });
 
+  app.all("/api/equipa", (req: Request, res: Response) => {
+    void equipaHandler(toApiRequest(req), res as unknown as ApiResponse);
+  });
+  app.all("/api/copia", (req: Request, res: Response) => {
+    void copiaHandler(toApiRequest(req), res as unknown as ApiResponse);
+  });
   app.all("/api/avisos/:action", (req: Request, res: Response) => {
     const own = toApiRequest(req);
     own.query = { ...own.query, action: String(req.params.action) };
@@ -505,7 +513,7 @@ async function startServer() {
     const date = String(req.query.date ?? "");
     void runWithServerCache(
       `multi-sport:${sport}:${date}`,
-      6 * 60 * 60 * 1000,
+      sport === "futsal" ? 6 * 60 * 60 * 1000 : 2 * 60 * 1000,
       multiSportHandler,
       req,
       res

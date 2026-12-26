@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import type { ScoreAlert, ScoreSide } from "../lib/marcador";
-import { isBusySport } from "../lib/marcador";
+import { alertSlot, isBusySport } from "../lib/marcador";
 import SportIcon from "./SportIcon";
 
 const SECONDS = 10;
@@ -21,16 +21,17 @@ function Aviso({ alert, onOpen, onClose }: { alert: ScoreAlert; onOpen: () => vo
     const timer = window.setTimeout(() => onClose(false), SECONDS * 1000);
     return () => window.clearTimeout(timer);
   }, [alert.id]);
-  const team = alert[alert.side], draw = alert.fim === true && alert.home.score === alert.away.score;
+  const team = alert[alert.side], draw = alert.aposta !== undefined || (alert.fim === true && alert.home.score === alert.away.score);
   return (
-    <li className="aviso">
-      <button type="button" className="aviso-corpo" onClick={onOpen} aria-label={`${alert.title}, ${team.name}. ${alert.home.name} ${alert.home.score}, ${alert.away.name} ${alert.away.score}. Abrir o jogo`}>
+    <li className={`aviso${alert.aposta ? (alert.aposta.ganha ? " is-ganha" : " is-perdida") : ""}`}>
+      <button type="button" className="aviso-corpo" onClick={onOpen} aria-label={`${alert.title}, ${alert.aposta?.titulo ?? team.name}. ${alert.home.name} ${alert.home.score}, ${alert.away.name} ${alert.away.score}. Abrir o jogo`}>
         <span className="aviso-anel" aria-hidden="true">
           <svg viewBox="0 0 62 62"><circle className="is-track" cx="31" cy="31" r="26" /><circle key={alert.id} className="is-fill" cx="31" cy="31" r="26" transform="rotate(-90 31 31)" /></svg>
-          <SportIcon sport={alert.sport} size={28} />
+          {alert.aposta ? (alert.aposta.ganha ? <Check size={30} strokeWidth={3} /> : <X size={28} strokeWidth={3} />) : <SportIcon sport={alert.sport} size={28} />}
         </span>
         <span className="aviso-texto">
           <span className="aviso-topo"><strong>{alert.lead && isBusySport(alert.sport) ? "Passa para a frente" : alert.title}</strong><small>{[alert.league, alert.when].filter(Boolean).join(", ")}</small></span>
+          {alert.aposta && <span className="aviso-aposta">{alert.aposta.titulo}</span>}
           <Team side={alert.home} scored={alert.side === "home" && !draw} />
           <Team side={alert.away} scored={alert.side === "away" && !draw} />
         </span>
@@ -44,7 +45,7 @@ function Aviso({ alert, onOpen, onClose }: { alert: ScoreAlert; onOpen: () => vo
 export default function AvisosMarcador({ alerts, onOpen, onClose }: { alerts: ScoreAlert[]; onOpen: (alert: ScoreAlert) => void; onClose: (alert: ScoreAlert, byHand: boolean) => void }) {
   return (
     <ul className="avisos" aria-live="polite">
-      {alerts.map((alert) => <Aviso key={alert.matchId} alert={alert} onOpen={() => { onOpen(alert); onClose(alert, false); }} onClose={(byHand) => onClose(alert, byHand)} />)}
+      {alerts.map((alert) => <Aviso key={alertSlot(alert)} alert={alert} onOpen={() => { onOpen(alert); onClose(alert, false); }} onClose={(byHand) => onClose(alert, byHand)} />)}
     </ul>
   );
 }
