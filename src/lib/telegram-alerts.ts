@@ -1021,7 +1021,7 @@ export function recordChatSend(
 
 /** Interpreta comandos de subscritor recebidos no webhook do bot Telegram. */
 export function parseBotCommand(text: string): {
-  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | "jogo" | "registo" | "epoca" | "modalidades" | "duelo" | null;
+  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | "jogo" | "registo" | "epoca" | "modalidades" | "contagem" | "duelo" | null;
   value?: number;
   text?: string;
 } {
@@ -1053,7 +1053,8 @@ export function parseBotCommand(text: string): {
   }
   if (cmd === "/jogo" || cmd === "/equipa") return { command: "jogo", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 60) };
   if (cmd === "/epoca" || cmd === "/campeao") return { command: "epoca", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 60) };
-  if (cmd === "/modalidades" || cmd === "/basquete" || cmd === "/desportos") return { command: "modalidades" };
+  if (cmd === "/modalidades" || cmd === "/basquete" || cmd === "/desportos") return { command: "modalidades", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 40) };
+  if (cmd === "/contagem" || cmd === "/contador" || cmd === "/placar") return { command: "contagem" };
   if (cmd === "/duelo" || cmd === "/vs") return { command: "duelo", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 120) };
   if (cmd === "/registo" || cmd === "/prova" || cmd === "/acertos") return { command: "registo" };
   if (cmd === "/live" || cmd === "/aovivo") return { command: "live" };
@@ -1733,6 +1734,8 @@ export function formatDailySummaryAlert(params: {
     rollingBrier: number | null;
   } | null;
   appUrl?: string | null;
+  /** Contagem da app, já formatada. */
+  counts?: string[];
 }): string[] {
   const e = escapeTelegramMarkdownV2;
   const picks = params.picks;
@@ -1841,6 +1844,7 @@ export function formatDailySummaryAlert(params: {
 
   const safeUrl = isValidPublicHttpUrl(params.appUrl);
   const footerLines = [
+    ...(params.counts?.length ? ["", `🧮 *${e("Contagem da app")}*`, ...params.counts] : []),
     ...studyLines,
     "",
     `_${e("Às 00:01 recebes a lista do novo dia. Um dia bom ou mau não prova nada: olha para o acerto ao longo de muitos jogos.")}_`,

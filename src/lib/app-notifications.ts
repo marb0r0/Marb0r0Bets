@@ -1,4 +1,5 @@
 import { pt } from "../pt/texto.ts";
+import { gameUrl } from "./partilha.ts";
 /** Notificações locais do browser (sem push server). */
 
 export const NOTIFY_PREF_KEY = "marb0ro-bets:notify-enabled:v1";
@@ -148,12 +149,19 @@ export function claimNotifyKey(key: string, storage?: Storage | null): boolean {
   }
 }
 
+/** Pedido para abrir um endereço da app a partir de um aviso. */
+export const OPEN_EVENT = "marb0ro:abrir";
+
 export type LocalNotifyOptions = {
   title: string;
   body: string;
   tag?: string;
   /** Chave de deduplicação; se omitida usa tag ou title+body */
   dedupKey?: string;
+  /** Emblema da equipa; sem ele aparece o símbolo da app. */
+  icon?: string | null;
+  /** O que abre ao tocar, dentro da app. */
+  url?: string;
   storage?: Storage | null;
 };
 
@@ -172,9 +180,14 @@ export function sendLocalNotification(opts: LocalNotifyOptions): boolean {
   const content = {
     body: pt(opts.body),
     tag: opts.tag || dedupKey.slice(0, 64),
-    icon: "/pwa-192x192.png",
-    badge: "/pwa-192x192.png",
+    icon: opts.icon || "/pwa-192x192.png",
+    badge: "/aviso-96.png",
     silent: false,
+    // Um aviso que substitui outro volta a tocar.
+    renotify: true,
+    vibrate: [90, 50, 90],
+    lang: "pt-PT",
+    data: { url: opts.url ?? "/" },
   };
   // No iPhone e no Android só o service worker pode mostrar avisos.
   if (typeof navigator !== "undefined" && navigator.serviceWorker?.controller) {
@@ -186,6 +199,7 @@ export function sendLocalNotification(opts: LocalNotifyOptions): boolean {
     n.onclick = () => {
       try {
         window.focus();
+        if (opts.url) window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: opts.url }));
         n.close();
       } catch {
         /* */
@@ -208,7 +222,7 @@ export function notifyKickoffs(
   for (const m of matches) {
     const minutes = Math.ceil((Date.parse(m.kickoff) - now) / 60_000);
     if (m.phase !== "pre" || !(minutes > 0 && minutes <= 15)) continue;
-    if (sendLocalNotification({ title: `${m.home} – ${m.away}`, body: `Começa daqui a ${minutes} ${minutes === 1 ? "minuto" : "minutos"}. ${m.league}`, tag: `inicio-${m.id}`, dedupKey: `inicio:${m.id}`, storage })) sent++;
+    if (sendLocalNotification({ title: `${m.home} – ${m.away}`, body: `Começa daqui a ${minutes} ${minutes === 1 ? "minuto" : "minutos"}. ${m.league}`, tag: `inicio-${m.id}`, url: gameUrl(m, ""), dedupKey: `inicio:${m.id}`, storage })) sent++;
   }
   return sent;
 }

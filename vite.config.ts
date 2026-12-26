@@ -12,7 +12,7 @@ export default defineConfig({
     react({ jsxImportSource: "@pt" }),
     VitePWA({
       registerType: "prompt",
-      includeAssets: ["icon.svg", "apple-touch-icon.png", "pwa-192x192.png", "pwa-512x512.png"],
+      includeAssets: ["icon.svg", "aviso-96.png", "apple-touch-icon.png", "pwa-192x192.png", "pwa-512x512.png"],
       manifest: {
         id: "/",
         lang: "pt-PT",
@@ -20,7 +20,7 @@ export default defineConfig({
         short_name: "Marb0r0Bets",
         description:
           "Plataforma de inteligência desportiva com modelos Dixon-Coles, conselho de agentes e controlo da banca.",
-        theme_color: "#e0d4bf",
+        theme_color: "#231a13",
         background_color: "#ece4d6",
         display: "standalone",
         start_url: "/",
@@ -29,19 +29,19 @@ export default defineConfig({
           {
             name: "Prognósticos",
             short_name: "Prognósticos",
-            url: "/?tab=intelligence",
+            url: "/?pagina=prognosticos",
             icons: [{ src: "/pwa-192x192.png", sizes: "192x192", type: "image/png" }],
           },
           {
-            name: "Jogos do Dia",
+            name: "Jogos de hoje",
             short_name: "Jogos",
-            url: "/?tab=matches",
+            url: "/?pagina=jogos",
             icons: [{ src: "/pwa-192x192.png", sizes: "192x192", type: "image/png" }],
           },
           {
-            name: "Desempenho & Banca",
-            short_name: "Banca",
-            url: "/?tab=performance",
+            name: "As minhas apostas",
+            short_name: "Apostas",
+            url: "/?pagina=apostas",
             icons: [{ src: "/pwa-192x192.png", sizes: "192x192", type: "image/png" }],
           },
         ],

@@ -1,6 +1,9 @@
 /** Respostas do bot com as mesmas escolhas, o mesmo registo e as mesmas contas que a app mostra. */
 import { LIVE_SOURCE } from "./ao-vivo.ts";
 import { TIERS, type BetTiers, type TierId } from "./bet-tiers.ts";
+import { periods, SPANS, type CountFile, type Span } from "./contagem.ts";
+import type { OtherSport } from "./multi-sport-types.ts";
+import { SPORT_NAME } from "./sport-names.ts";
 import { hitRange, tally, type PublicPicks, type SavedPick } from "./day-picks.ts";
 import type { PublicSportPicks } from "./escolhas-modalidades.ts";
 import { duel, findClubs, plainName, type RankedClub } from "./duelo.ts";
@@ -44,17 +47,40 @@ export function formatDayPicks(file: PublicPicks | null, dayKey: string, options
   ].join("\n");
 }
 
-/** As escolhas de hoje das outras modalidades, com o que já acertaram. */
-export function formatSportPicks(file: PublicSportPicks | null, dayKey: string, appUrl?: string | null): string {
-  const picks = (file?.escolhas ?? []).filter((p) => p.day === dayKey), done = tally(file?.escolhas ?? []);
+const SPORT_EMOJI: Record<OtherSport, string> = {
+  basketball: "🏀", tennis: "🎾", hockey: "🏒", baseball: "⚾", "american-football": "🏈", mma: "🥊", rugby: "🏉", volleyball: "🏐",
+  "australian-football": "🏉", lacrosse: "🥍", handball: "🤾", futsal: "⚽", cs2: "🎮",
+};
+/** Barra de dez quadrados: a mesma leitura do anel da app, em texto. */
+const bar = (part: number) => "🟩".repeat(Math.round(part * 10)) + "⬜".repeat(10 - Math.round(part * 10));
+
+/** Quantas foram lançadas, acertadas e falhadas hoje, nesta semana, neste mês e neste ano. */
+export function countLines(file: CountFile | null, today: string, spans: Span[] = ["dia", "semana", "mes", "ano"]): string[] {
+  return SPANS.filter((s) => spans.includes(s.id)).flatMap(({ id }) => {
+    const now = periods(file, id, "tudo", today).find((p) => p.launched > 0 && p.label.match(/^(Hoje|Est[ae] )/));
+    if (!now) return [];
+    const done = now.won + now.lost;
+    return [`*${e(now.label)}*: ${e(`${now.launched} ${now.launched === 1 ? "lançada" : "lançadas"}, ${now.won} ${now.won === 1 ? "certa" : "certas"}, ${now.lost} ${now.lost === 1 ? "errada" : "erradas"}${now.open ? `, ${now.open} por decidir` : ""}`)}${done ? `\n${bar(now.won / done)} *${e(percent(now.won / done))}*` : ""}`];
+  });
+}
+export function formatCounts(file: CountFile | null, today: string, appUrl?: string | null): string {
+  const lines = countLines(file, today);
+  return [`🧮 *${e("Contagem de apostas")}*`, "", lines.length ? lines.join("\n\n") : e("Ainda não há apostas contadas."), "", `_${e("Futebol e outras modalidades juntos.")}_`, ...link(appUrl)].join("\n");
+}
+
+const plainSport = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+/** As escolhas de hoje das outras modalidades, com o que já acertaram. Com um desporto a seguir ao comando, só as dele. */
+export function formatSportPicks(file: PublicSportPicks | null, dayKey: string, appUrl?: string | null, asked = ""): string {
+  const wanted = plainSport(asked), only = wanted.length >= 3 ? (Object.keys(SPORT_NAME) as OtherSport[]).find((id) => plainSport(SPORT_NAME[id]).includes(wanted)) : undefined;
+  const mine = (file?.escolhas ?? []).filter((p) => !only || p.sport === only), picks = mine.filter((p) => p.day === dayKey), done = tally(mine);
   const blocks = TIERS.flatMap(({ id, name, range }) => {
     const list = picks.filter((p) => p.tier === id).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
-    return list.length ? [`${ICON[id]} *${e(name)}* _${e(range)}_\n${list.map((p) => `${line(p)} · ${e(p.liga)}`).join("\n")}`] : [];
+    return list.length ? [`${ICON[id]} *${e(name)}* _${e(range)}_\n${list.map((p) => `${SPORT_EMOJI[p.sport] ?? "🏅"} ${line(p)} · ${e(p.liga)}`).join("\n")}`] : [];
   });
   return [
-    `🏀 *${e("Outras modalidades")}* · ${e(day(`${dayKey}T12:00:00Z`))}`, "",
+    `${only ? SPORT_EMOJI[only] : "🏅"} *${e(only ? SPORT_NAME[only] : "Outras modalidades")}* · ${e(day(`${dayKey}T12:00:00Z`))}`, "",
     blocks.length ? blocks.join("\n\n") : e("Ainda não há escolhas para hoje. São feitas a partir das 8 da manhã, quando há jogos com dados que cheguem."), "",
-    ...(done.done ? [e(`Até agora: ${done.won} certas em ${done.done}.`)] : []), ...(blocks.length ? [`_${e(RULE)}_`] : []),
+    ...(done.done ? [e(`Até agora: ${done.won} ${done.won === 1 ? "certa" : "certas"} em ${done.done}.`)] : []), ...(blocks.length ? [`_${e(RULE)}_`] : []),
     ...(picks.some((p) => p.matchId.startsWith("bm-")) ? [`[Powered by SportScore](${LIVE_SOURCE.url})`] : []), ...link(appUrl),
   ].join("\n");
 }
@@ -66,17 +92,18 @@ export const dayPicksHeader = (file: PublicPicks | null, dayKey: string): string
   return best.length ? [...star, "", `🎯 *${e("Escolhas do dia")}* _${e("(as 15 em /picks)")}_`, ...best.map(({ id, pick }) => `${ICON[id]} ${e(time(pick.kickoff))} *${e(pick.title)}* · ${e(percent(pick.probability))}\n     ${e(pick.match)}`)] : [];
 };
 
-export function formatPublicRecord(file: PublicPicks | null, seal: SealHead | null, appUrl?: string | null): string {
+export function formatPublicRecord(file: PublicPicks | null, seal: SealHead | null, appUrl?: string | null, sports?: PublicSportPicks | null): string {
   const picks = file?.escolhas ?? [], all = tally(picks);
   const rows = TIERS.flatMap(({ id, name }) => {
     const t = tally(picks.filter((p) => p.tier === id));
     return t.done ? [`${ICON[id]} *${e(name)}*: ${e(`${t.won} ${t.won === 1 ? "certa" : "certas"} em ${t.done} (${percent(t.won / t.done)}); previsto ${percent(t.expected / t.done)}`)}`] : [];
   });
-  const [low, high] = hitRange(all.won, all.done);
+  const [low, high] = hitRange(all.won, all.done), other = tally(sports?.escolhas ?? []);
   return [
     `📊 *${e("Como têm corrido as escolhas")}*`, "",
     ...(rows.length ? rows : [e("Ainda não há resultados. Os primeiros aparecem quando acabarem os jogos já gravados.")]),
     ...(all.done ? ["", e(all.done < 50 ? "Ainda são poucas para tirar conclusões." : `Com ${all.done} apostas, a taxa de acerto real anda entre ${percent(low)} e ${percent(high)}.`)] : []),
+    ...(other.done ? ["", `🏅 *${e("Outras modalidades")}*: ${e(`${other.won} ${other.won === 1 ? "certa" : "certas"} em ${other.done} (${percent(other.won / other.done)}); previsto ${percent(other.expected / other.done)}`)}`] : []),
     ...(seal ? ["", e(seal.alterados.length ? "⚠️ O registo foi alterado: não confies nestes números até se saber porquê." : "🔒 Registo selado antes dos jogos, sem alterações.")] : []),
     ...link(appUrl),
   ].join("\n");
@@ -162,14 +189,15 @@ export function formatDuel(clubs: RankedClub[], text: string, appUrl?: string | 
 }
 
 /** Botões por baixo da caixa de texto: escrevem o comando por ti. */
-export const BUTTONS: Record<string, string> = { "🎯 Escolhas do dia": "/picks", "🔴 Ao vivo": "/live", "🗓 Jogos de hoje": "/hoje", "📊 Registo": "/registo" };
-export const KEYBOARD = { keyboard: [Object.keys(BUTTONS).slice(0, 2), Object.keys(BUTTONS).slice(2)].map((row) => row.map((text) => ({ text }))), resize_keyboard: true, is_persistent: true };
+export const BUTTONS: Record<string, string> = { "🎯 Escolhas do dia": "/picks", "🔴 Ao vivo": "/live", "🏅 Modalidades": "/modalidades", "🗓 Jogos de hoje": "/hoje", "🧮 Contagem": "/contagem", "📊 Registo": "/registo" };
+export const KEYBOARD = { keyboard: [0, 2, 4].map((at) => Object.keys(BUTTONS).slice(at, at + 2)).map((row) => row.map((text) => ({ text }))), resize_keyboard: true, is_persistent: true };
 export const BOT_MENU = [
   { command: "picks", description: "Escolhas do dia, as mesmas da app" },
   { command: "jogo", description: "Prognóstico de uma equipa: /jogo Benfica" },
   { command: "live", description: "Jogos a decorrer" },
   { command: "hoje", description: "Todos os jogos de hoje" },
-  { command: "modalidades", description: "Escolhas de basquetebol, hóquei, ténis e outras" },
+  { command: "modalidades", description: "Basquetebol, hóquei, ténis e outras: /modalidades ténis" },
+  { command: "contagem", description: "Lançadas, certas e erradas por dia, semana, mês e ano" },
   { command: "epoca", description: "Quem pode ser campeão: /epoca Espanha" },
   { command: "duelo", description: "Dois clubes quaisquer: /duelo Benfica - Real Madrid" },
   { command: "registo", description: "O que acertámos e falhámos" },
@@ -179,6 +207,6 @@ export const BOT_MENU = [
 ];
 export const helpText = (): string => [
   `*${e("O que podes pedir")}*`, "",
-  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🏀 /modalidades: as escolhas de basquetebol, hóquei e outras", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: jogos a decorrer", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
+  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🏅 /modalidades: as escolhas dos outros desportos. Só de um: /modalidades basquetebol", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: jogos a decorrer", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "🧮 /contagem: apostas lançadas, certas e erradas", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
   `_${e("A percentagem é a hipótese de acertar. Com 80%, falha 1 em cada 5.")}_`,
 ].join("\n");

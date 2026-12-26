@@ -44,6 +44,7 @@ import { collectPrices, notePrices, type PriceState } from "./mercado.ts";
 import { MARKET_VERSION, setMarketRatings, type MarketFile, type PriceRow } from "../src/lib/market-strength.ts";
 import { sealAll } from "./selar.ts";
 import { updateCounts, type CountFile } from "../src/lib/contagem.ts";
+import { archivePicks, EMPTY_MONTH, looksLost, type ArchiveIndex, type ArchiveMonth } from "../src/lib/arquivo.ts";
 import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import { collectSports } from "./recolher-modalidades.ts";
 import { addOpenGames } from "../server/open-games.ts";
@@ -89,7 +90,11 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const write = (name: string, value: unknown) => {
     const file = path.join(dir, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(`${file}.tmp`, JSON.stringify(value));
+    const text = JSON.stringify(value);
+    let size = 0;
+    try { size = fs.statSync(file).size; } catch { /* ficheiro novo */ }
+    if (looksLost(name, size, Buffer.byteLength(text))) { log(`protegido: ${name} ia passar de ${size} para ${Buffer.byteLength(text)} bytes; fica a versão anterior`); return; }
+    fs.writeFileSync(`${file}.tmp`, text);
     fs.renameSync(`${file}.tmp`, file);
   };
   const monthKey = (ms: number) => new Date(ms).toISOString().slice(0, 7);
@@ -355,6 +360,13 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     catch (error) { log(`escolhas das modalidades: ${error instanceof Error ? error.message : error}`); }
   }
   write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), read<PublicPicks | null>("escolhas.json", null)?.escolhas ?? [], read<PublicSportPicks | null>("escolhas-modalidades.json", null)?.escolhas ?? [], nowMs, PUBLIC_DAYS));
+  const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
+  const archived = archivePicks({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [], modalidades: sports?.escolhas ?? [] }, (m) => read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH), nowMs);
+  for (const [month, value] of archived) write(`arquivo/${month}.json`, value);
+  if (archived.size) {
+    write("arquivo/indice.json", { em: nowIso, meses: [...new Set([...read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses, ...archived.keys()])].sort() } satisfies ArchiveIndex);
+    log(`arquivo: ${[...archived].map(([m, v]) => `${m} com ${v.futebol.length + v.destaques.length + v.modalidades.length} escolhas`).join(", ")}`);
+  }
   await sealAll({ dir, read, write, nowMs: nowMs + (Date.now() - startedAt), log, stamps: options.sports !== false });
   state.ultima = nowIso;
   write("estado.json", state);
