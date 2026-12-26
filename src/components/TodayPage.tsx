@@ -12,6 +12,7 @@ import { isAdmin } from "../lib/role";
 import { safestLine } from "../lib/safest-line";
 import type { SlipPick } from "../types";
 import { ApostaDoDia } from "./ApostaDoDia";
+import ResumoSemana from "./ResumoSemana";
 import { SlowNotice } from "./SlowNotice";
 import { MatchCard } from "./MatchCenter";
 
@@ -23,7 +24,7 @@ const timeOf = (kickoff: string) =>
 
 export default function TodayPage({
   matches, loading, highlightedTeams, agentContexts, liveDetails, livePrevTelemetry, degradedLiveCategories,
-  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, onSeePicks, renderFullPanel,
+  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, onSeePicks, onSeeResults, renderFullPanel,
 }: {
   matches: MatchView[];
   loading: boolean;
@@ -38,6 +39,7 @@ export default function TodayPage({
   onInspectMatch: (matchId: string) => void;
   onSeeAll: () => void;
   onSeePicks: () => void;
+  onSeeResults: () => void;
   renderFullPanel: () => ReactNode;
 }) {
   const [showAll, setShowAll] = useState(false);
@@ -128,6 +130,8 @@ export default function TodayPage({
           <button type="button" className="primary-btn" onClick={() => { savePrefs({ guideSeen: true }); setGuide(false); }}>Percebi</button>
         </section>
       )}
+
+      <ResumoSemana aviso onSeeAll={onSeeResults} />
 
       {dayBets && !paused && <ApostaDoDia list={dayBets} matches={matches} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />}
 

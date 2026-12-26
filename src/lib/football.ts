@@ -1245,6 +1245,8 @@ function readBoardSnapshot(date:string,history:HistoricalMatchResult[],maxAgeMs=
     return null;
   }
 }
+/** O último quadro guardado neste aparelho para esse dia, para mostrar logo enquanto a rede responde. */
+export function storedBoard(offset:number):Board|null{return readBoardSnapshot(dateKey(offset),readHistoricalForecastResults())?.board??null;}
 export function mergeBoardWithFallback(fresh:Board,fallback:Board|null|undefined):Board{
   if(!fallback||!Array.isArray(fallback.matches)||fallback.matches.length===0){
     return fresh;

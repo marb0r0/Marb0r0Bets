@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Activity, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import {
   computeRollingBrierByFamily,
   updateCalibrationFromJournal,
@@ -34,34 +34,34 @@ export default function AgentBrierPanel() {
       <div className="panel-head">
         <div>
           <span className="eyebrow">Agentes · Calibração</span>
-          <h2>Brier rolling 30 / 90 dias</h2>
+          <h2>Acerto dos especialistas nas tuas apostas</h2>
           <p>
-            Brier mais baixo = melhor calibração. Usado nos pesos de fiabilidade (holdout + acumulado).
+            No erro, menos é melhor. Quanto menor, mais peso tem o especialista.
           </p>
         </div>
         <div className="panel-actions">
           <button type="button" className="secondary-btn" onClick={refresh}>
-            <RefreshCw size={14} /> Atualizar calibração
+            <RefreshCw size={14} /> Atualizar
           </button>
         </div>
       </div>
 
       {!rows.length ? (
         <div className="empty-box">
-          Ainda sem settles com famílias de agentes. Liquida tips no diário para popular.
+          Aparece quando fechares apostas no diário.
         </div>
       ) : (
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Família</th>
-                <th>Jogos 30d</th>
-                <th>Brier 30d</th>
-                <th>Acerto 30d</th>
-                <th>Jogos 90d</th>
-                <th>Brier 90d</th>
-                <th>Acerto 90d</th>
+                <th>Especialista</th>
+                <th>Jogos, 30 dias</th>
+                <th>Erro, 30 dias</th>
+                <th>Acerto, 30 dias</th>
+                <th>Jogos, 90 dias</th>
+                <th>Erro, 90 dias</th>
+                <th>Acerto, 90 dias</th>
                 <th>Peso</th>
               </tr>
             </thead>
@@ -92,14 +92,6 @@ export default function AgentBrierPanel() {
           </table>
         </div>
       )}
-
-      <div className="notice-box">
-        <Activity size={16} />
-        <span>
-          Holdout 14 dias nos pesos · calibração liga×mercado · blend CLV · agente de linha ·
-          correlação · supervisor TVD.
-        </span>
-      </div>
     </section>
   );
 }

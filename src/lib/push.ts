@@ -1,6 +1,7 @@
 /** Registo deste aparelho para receber avisos com a app fechada. */
 import { useEffect, useState } from "react";
 import { ALERTS_EVENT, loadAlerts } from "./avisos-prefs";
+import type { OwnBet } from "./aposta-agora";
 import { isNotifyEnabled } from "./app-notifications";
 import { getFavorites } from "./favoritos";
 import { timeoutSignal } from "./timeout-signal";
@@ -10,6 +11,10 @@ export type PushState = {
   registado: boolean;
   /** O relógio que os envia está a funcionar. */
   relogio: boolean;
+  /** Última vez que o relógio passou, em milissegundos. */
+  passou?: number;
+  /** Porque não deu para registar, ou como correu o aviso de teste. */
+  nota?: string;
 };
 let state: PushState = { registado: false, relogio: false };
 const listeners = new Set<(next: PushState) => void>();
@@ -39,14 +44,14 @@ const remember = (value: { marca: string; em: number } | null) => { try { if (va
 const last = (): { marca: string; em: number } | null => { try { return JSON.parse(window.localStorage.getItem(SENT_KEY) ?? "null"); } catch { return null; } };
 let running: Promise<void> = Promise.resolve();
 /** Põe o servidor a par do que esta pessoa quer. `teste` pede um aviso de exemplo. */
-export function syncPush(jogos: string[], teste = false): Promise<void> {
-  running = running.then(() => sync(jogos, teste)).catch(() => undefined);
+export function syncPush(jogos: string[], apostas: OwnBet[], teste = false): Promise<void> {
+  running = running.then(() => sync(jogos, apostas, teste)).catch(() => undefined);
   return running;
 }
-async function sync(jogos: string[], teste: boolean): Promise<void> {
+async function sync(jogos: string[], apostas: OwnBet[], teste: boolean): Promise<void> {
   if (!pushSupported()) return;
   const registration = await worker();
-  if (!registration) return;
+  if (!registration) { update({ nota: "A app ainda está a preparar-se. Fecha-a, volta a abrir e tenta outra vez." }); return; }
   let sub = await registration.pushManager.getSubscription();
   if (!isNotifyEnabled(window.localStorage)) {
     if (sub) { await call("sair", { endpoint: sub.endpoint }); await sub.unsubscribe().catch(() => false); }
@@ -54,34 +59,36 @@ async function sync(jogos: string[], teste: boolean): Promise<void> {
     update({ registado: false });
     return;
   }
-  const status = await call<{ chave: string | null; relogio: boolean }>("estado");
-  if (!status?.chave) { update({ relogio: false }); return; }
+  const status = await call<{ chave: string | null; relogio: boolean; passou?: number }>("estado");
+  if (!status?.chave) { update({ relogio: false, nota: "O servidor não respondeu. Tenta outra vez daqui a pouco." }); return; }
   const key = bytes(status.chave);
   if (sub && !sameKey(sub.options.applicationServerKey, key)) { await sub.unsubscribe().catch(() => false); sub = null; }
-  sub ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  try { sub ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }); }
+  catch { update({ registado: false, relogio: status.relogio, nota: "O telemóvel recusou o registo. Confirma nas definições dele que os avisos da app estão permitidos." }); return; }
   const { endpoint, keys } = sub.toJSON();
-  const body = { sub: { endpoint, keys }, prefs: loadAlerts(), favoritos: getFavorites().map(({ name, slug, country, id, match }) => ({ name, slug, country, id, match })), jogos };
+  const body = { sub: { endpoint, keys }, prefs: loadAlerts(), favoritos: getFavorites().map(({ name, slug, country, id, match }) => ({ name, slug, country, id, match })), jogos, apostas };
   const marca = JSON.stringify(body), before = last();
   // A cópia do servidor pode perder-se: volta a registar-se de seis em seis horas mesmo sem novidades.
   const fresh = before?.marca === marca && Date.now() - before.em < 6 * 3_600_000;
-  const done = fresh && !teste ? { ok: true } : await call<{ ok: boolean }>("registar", { ...body, teste });
+  const done = fresh && !teste ? { ok: true } : await call<{ ok: boolean; teste?: boolean }>("registar", { ...body, teste });
   if (done && (!fresh || teste)) remember({ marca, em: Date.now() });
-  update({ registado: Boolean(done), relogio: status.relogio });
+  const sent = done && "teste" in done ? (done as { teste?: boolean }).teste : undefined;
+  update({ registado: Boolean(done), relogio: status.relogio, passou: status.passou, nota: !done ? "Não consegui registar este aparelho. Tenta outra vez daqui a pouco." : !teste ? undefined : sent ? "Aviso de teste enviado. Deve aparecer dentro de segundos." : "O registo ficou feito, mas o aviso de teste não saiu." });
 }
 
 export const PUSH_CHANGED = "marb0ro:avisos-ligados";
 /** Mantém o registo a par das equipas, do boletim e das escolhas, e vê de vez em quando se o relógio anda. */
-export function usePushSync(ready: boolean, jogos: string[], favorites: unknown): void {
+export function usePushSync(ready: boolean, jogos: string[], apostas: OwnBet[], favorites: unknown): void {
   const key = jogos.join("|");
   useEffect(() => {
     if (!ready || !pushSupported()) return;
     let timer = 0;
-    const soon = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void syncPush(key ? key.split("|") : []), 2500); };
-    const changed = (event: Event) => { window.clearTimeout(timer); void syncPush(key ? key.split("|") : [], (event as CustomEvent<boolean>).detail === true); };
+    const soon = () => { window.clearTimeout(timer); timer = window.setTimeout(() => void syncPush(key ? key.split("|") : [], apostas), 2500); };
+    const changed = (event: Event) => { window.clearTimeout(timer); void syncPush(key ? key.split("|") : [], apostas, (event as CustomEvent<boolean>).detail === true); };
     soon();
     const every = window.setInterval(() => { if (!document.hidden) soon(); }, 5 * 60_000);
     window.addEventListener(ALERTS_EVENT, soon);
     window.addEventListener(PUSH_CHANGED, changed);
     return () => { window.clearTimeout(timer); window.clearInterval(every); window.removeEventListener(ALERTS_EVENT, soon); window.removeEventListener(PUSH_CHANGED, changed); };
-  }, [ready, key, favorites]);
+  }, [ready, key, apostas, favorites]);
 }

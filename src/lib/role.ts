@@ -45,3 +45,15 @@ export function applyRole(role: Role, storage: Storage): boolean {
     return false;
   }
 }
+
+const SESSION_KEY = "marb0ro-sessao", SESSION_DAYS = 7;
+/** Última entrada confirmada pelo servidor neste aparelho. Só serve para mostrar o que já cá está. */
+export function rememberSession(storage: Pick<Storage, "setItem" | "removeItem">, role: Role | null, now = Date.now()): void {
+  try { if (role) storage.setItem(SESSION_KEY, JSON.stringify({ role, em: now })); else storage.removeItem(SESSION_KEY); } catch { /* sem espaço */ }
+}
+export function lastSession(storage: Pick<Storage, "getItem">, now = Date.now()): Role | null {
+  try {
+    const row = JSON.parse(storage.getItem(SESSION_KEY) ?? "null") as { role?: unknown; em?: unknown } | null;
+    return (row?.role === "admin" || row?.role === "user") && typeof row.em === "number" && now - row.em < SESSION_DAYS * 86_400_000 ? row.role : null;
+  } catch { return null; }
+}

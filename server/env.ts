@@ -84,3 +84,6 @@ export function assertProductionEnv(env: NodeJS.ProcessEnv = process.env): Serve
   }
   return report;
 }
+
+/** A mesma conta gratuita da API-Sports serve o futebol, o andebol e o voleibol. */
+export const apiFootballKey = (): string => (process.env.API_FOOTBALL_KEY ?? process.env.APISPORTS_KEY ?? "").trim();

@@ -10,6 +10,7 @@ import type { HistoricalMatchResult } from "../../../src/lib/team-strength.ts";
 import { ensureClosingLinesTable, ensureWorkspaceTable, getSql } from "../../db.ts";
 import { computeAutonomousStudySnapshot, sanitizeHistoricalLedger, type AutonomousStudySnapshot } from "../../autonomous-study.ts";
 import { type TelegramAlertCandidate } from "../../../src/lib/telegram-alerts.ts";
+import { apiFootballKey } from "../../env.ts";
 import { sleep } from "../telegram.ts";
 import { type TelegramStore, DEFAULT_DATA_DIR, IS_SERVERLESS_VERCEL, LIVE_SCAN_CACHE_TTL_MS, TELEGRAM_MIN_EDGE, TELEGRAM_MIN_EV, TELEGRAM_MIN_HISTORY, TELEGRAM_MIN_ODDS, TELEGRAM_MAX_ODDS, BACKFILL_BOOTSTRAP_TARGET, BACKFILL_BOOTSTRAP_COOLDOWN_MS, BACKFILL_MATURE_COOLDOWN_MS, persistStoreAsync } from "./store.ts";
 
@@ -58,9 +59,6 @@ export function todayUtcYyyymmdd(): string {
   return utcYyyymmddOffset(0);
 }
 
-export function apiFootballKey(): string {
-  return (process.env.API_FOOTBALL_KEY ?? process.env.APISPORTS_KEY ?? "").trim();
-}
 
 function apiFootballToday(): string {
   return new Date().toISOString().slice(0, 10);

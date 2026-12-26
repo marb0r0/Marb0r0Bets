@@ -3,7 +3,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchSportPicks } from "../lib/dados-client";
 import { getFavorites, useFavorites } from "../lib/favoritos";
 import type { MatchView } from "../lib/football";
-import { gameNews, newsFor, type Seen, type WatchGame, type Watcher } from "../lib/avisos-regras";
+import { betNews, gameNews, newsFor, type Seen, type WatchGame, type Watcher } from "../lib/avisos-regras";
+import { isExtraTime, ownBets, type OwnBet } from "../lib/aposta-agora";
+import { loadBetLedger } from "../lib/bet-ledger";
 import { loadAlerts } from "../lib/avisos-prefs";
 import { sendLocalNotification } from "../lib/app-notifications";
 import { loadFollowedGames, type FollowedExtra } from "../lib/jogos-seguidos";
@@ -14,35 +16,44 @@ import { pushCovers, usePushSync } from "../lib/push";
 import { pt } from "../pt/texto";
 
 export const watchMatch = (m: MatchView): WatchGame => ({
-  id: m.id, sport: "football", leagueId: m.leagueId, league: m.league, start: m.kickoff, phase: m.phase, when: m.phase === "in" ? pt(m.detail) : "",
+  id: m.id, sport: "football", leagueId: m.leagueId, league: m.league, start: m.kickoff, phase: m.phase, when: m.phase === "in" ? pt(m.detail) : "", ...(isExtraTime(m.detail) ? { extra: true } : {}),
   home: { name: m.home, logo: m.homeTeam?.logo ?? null, score: m.homeScore, ...(m.homeTeam?.id ? { id: m.homeTeam.id } : {}) },
   away: { name: m.away, logo: m.awayTeam?.logo ?? null, score: m.awayScore, ...(m.awayTeam?.id ? { id: m.awayTeam.id } : {}) },
 });
 
-type Slip = ReadonlyArray<{ matchId: string; sport?: string; kickoff?: string }>;
+type Slip = ReadonlyArray<{ matchId: string; market: string; selection: string; sport?: string; kickoff?: string }>;
+const pendingBets = () => loadBetLedger(window.localStorage).filter((b) => b.status === "pending" && Date.parse(b.kickoff) > Date.now() - 2 * 86_400_000);
 export function useAvisos(slip: Slip, ready: boolean) {
   const [alerts, setAlerts] = useState<ScoreAlert[]>([]);
   const seen = useRef(new Map<string, Seen>()), muted = useRef(new Set<string>()), said = useRef(new Set<string>()), slipRef = useRef(slip), picks = useRef(new Set<string>()), pickSports = useRef<FollowedExtra[]>([]);
   slipRef.current = slip;
   const favorites = useFavorites();
   const jogos = useMemo(() => [...new Set(slip.map((p) => p.matchId))].sort(), [slip]);
-  usePushSync(ready, jogos, favorites);
+  const [bets, setBets] = useState<OwnBet[]>([]), betsRef = useRef(bets);
+  betsRef.current = bets;
+  useEffect(() => {
+    const read = () => setBets((old) => { const next = ownBets(slip, pendingBets()); return JSON.stringify(old) === JSON.stringify(next) ? old : next; });
+    read();
+    for (const name of ["marb0ro:state-updated", "marb0ro:hydrated"]) window.addEventListener(name, read);
+    return () => { for (const name of ["marb0ro:state-updated", "marb0ro:hydrated"]) window.removeEventListener(name, read); };
+  }, [slip]);
+  usePushSync(ready, jogos, bets, favorites);
 
-  const watcher = useCallback((): Watcher => ({ prefs: loadAlerts(), favoritos: getFavorites(), jogos: slipRef.current.map((p) => p.matchId) }), []);
+  const watcher = useCallback((): Watcher => ({ prefs: loadAlerts(), favoritos: getFavorites(), jogos: slipRef.current.map((p) => p.matchId), apostas: betsRef.current }), []);
   const watchGames = useCallback((games: WatchGame[]) => {
     const now = Date.now(), own = watcher(), news = games.flatMap((game) => {
-      const key = `${game.sport}:${game.id}`, result = gameNews(seen.current.get(key), game, now);
+      const key = `${game.sport}:${game.id}`, before = seen.current.get(key), result = gameNews(before, game, now);
       seen.current.set(key, result.seen);
-      return result.news;
+      return [...result.news, ...(own.prefs.aposta ? betNews(own.apostas ?? [], before, game) : [])];
     });
     if (!news.length) return;
     // Quem ainda não escolheu equipas vê os golos de todos os jogos de futebol dentro da app, mas sem avisos do sistema.
-    const none = !own.favoritos.length, mine = new Set(newsFor(own, news, picks.current));
+    const none = !own.favoritos.length, mine = new Set([...newsFor(own, news.filter((n) => n.kind !== "aposta"), picks.current), ...news.filter((n) => n.kind === "aposta")]);
     const loose = none && own.prefs.marcador && !own.prefs.semDesportos.includes("football") ? news.filter((n) => n.game.sport === "football" && n.kind === "marcador" && !mine.has(n)) : [];
     for (const item of [...mine, ...loose]) {
       // Duas leituras cruzadas podem trazer o mesmo golo duas vezes.
       const id = item.alert?.id ?? `inicio:${item.game.id}`;
-      if (muted.current.has(item.game.id) || said.current.has(id)) continue;
+      if ((muted.current.has(item.game.id) && item.kind !== "aposta") || said.current.has(id)) continue;
       said.current.add(id);
       if (item.alert) setAlerts((list) => addAlert(list, item.alert!));
       if (!mine.has(item) || pushCovers()) continue;
@@ -64,7 +75,7 @@ export function useAvisos(slip: Slip, ready: boolean) {
         const today = (file?.escolhas ?? []).filter((p) => p.won === undefined && near(p.kickoff));
         picks.current = new Set(today.map((p) => p.matchId));
         pickSports.current = loadAlerts().escolhas ? today.map((p) => ({ id: p.matchId, sport: p.sport })) : [];
-        const extra: FollowedExtra[] = [...pickSports.current, ...slipRef.current.filter((p) => p.sport && p.sport !== "football" && near(p.kickoff)).map((p) => ({ id: p.matchId, sport: p.sport as OtherSport }))];
+        const extra: FollowedExtra[] = [...pickSports.current, ...slipRef.current.filter((p) => p.sport && p.sport !== "football" && near(p.kickoff)).map((p) => ({ id: p.matchId, sport: p.sport as OtherSport })), ...betsRef.current.filter((b) => b.desporto !== "football").map((b) => ({ id: b.jogo, sport: b.desporto as OtherSport }))];
         const games = await loadFollowedGames(watcher(), extra).catch(() => []);
         if (!active) return;
         watchGames(games);

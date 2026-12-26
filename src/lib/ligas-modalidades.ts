@@ -53,13 +53,14 @@ export const SPORT_LEAGUES: readonly SportLeague[] = [
   { slug: "ufc", sport: "mma", espnSport: "mma", name: "UFC", grupo: "ufc", meses: ANO, quadro: true },
   { slug: "pfl", sport: "mma", espnSport: "mma", name: "PFL", grupo: "pfl", meses: ANO, quadro: true },
 ];
-/** Ordem dos separadores. Andebol, futsal e CS2 vêm de outras fontes e não têm provas aqui. */
+/** Ordem dos separadores. Andebol, futsal, CS2 e o voleibol europeu vêm de outras fontes e não têm provas aqui. */
 export const SPORT_ORDER: readonly OtherSport[] = ["basketball", "american-football", "tennis", "hockey", "baseball", "rugby", "volleyball", "handball", "futsal", "mma", "lacrosse", "australian-football", "cs2"];
 const MONTH = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 /** O que dizer num separador sem jogos: a altura do ano em que os há, ou que ainda não há fonte. */
 export function emptySport(sport: OtherSport, day: string): string {
   const own = SPORT_LEAGUES.filter((l) => l.sport === sport);
-  if (!own.length) return "Sem jogos para mostrar. Andebol, futsal e CS2 dependem de uma chave gratuita que o administrador tem de ligar.";
+  if (sport === "handball") return "Sem jogos de andebol neste dia. Mostramos ontem, hoje e amanhã.";
+  if (!own.length) return "Ainda não temos jogos desta modalidade.";
   const months = new Set(own.flatMap((l) => l.meses)), now = Number(day.slice(4, 6));
   if (months.has(now)) return "Não há jogos deste desporto neste dia. Escolhe outro dia em cima.";
   let next = now; while (!months.has(next)) next = (next % 12) + 1;

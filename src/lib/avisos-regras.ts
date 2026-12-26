@@ -1,4 +1,5 @@
 /** Quem quer ser avisado de quê. As mesmas regras valem na app aberta e no servidor, que avisa com ela fechada. */
+import { betNow, type OwnBet } from "./aposta-agora.ts";
 import { isSameTeam, type Favorite } from "./favoritos.ts";
 import { groupOfLeague } from "./ligas-modalidades.ts";
 import { scoreAlert, worthNotifying, type ScoreAlert, type ScoreNow } from "./marcador.ts";
@@ -6,22 +7,24 @@ import type { AnySport, MultiSportEvent } from "./multi-sport-types.ts";
 
 export type AlertPrefs = {
   inicio: boolean; marcador: boolean; fim: boolean;
+  /** Uma aposta do boletim, ou registada, ficou ganha ou perdida. */
+  aposta: boolean;
   /** Jogos das escolhas do dia das outras modalidades, mesmo sem seguir as equipas. */
   escolhas: boolean;
   semDesportos: AnySport[];
   /** Equipas que se seguem sem aviso: `país:nome`. */
   semEquipas: string[];
 };
-export const DEFAULT_ALERTS: AlertPrefs = { inicio: true, marcador: true, fim: false, escolhas: true, semDesportos: [], semEquipas: [] };
+export const DEFAULT_ALERTS: AlertPrefs = { inicio: true, marcador: true, fim: false, aposta: true, escolhas: true, semDesportos: [], semEquipas: [] };
 const texts = (value: unknown, max: number) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.length > 0 && v.length <= 120).slice(0, max) : []);
 export function parseAlerts(raw: unknown): AlertPrefs {
-  const row = (raw && typeof raw === "object" ? raw : {}) as Partial<AlertPrefs>, flag = (key: "inicio" | "marcador" | "fim" | "escolhas") => (typeof row[key] === "boolean" ? row[key] : DEFAULT_ALERTS[key]);
-  return { inicio: flag("inicio"), marcador: flag("marcador"), fim: flag("fim"), escolhas: flag("escolhas"), semDesportos: texts(row.semDesportos, 20) as AnySport[], semEquipas: texts(row.semEquipas, 60) };
+  const row = (raw && typeof raw === "object" ? raw : {}) as Partial<AlertPrefs>, flag = (key: "inicio" | "marcador" | "fim" | "aposta" | "escolhas") => (typeof row[key] === "boolean" ? row[key] : DEFAULT_ALERTS[key]);
+  return { inicio: flag("inicio"), marcador: flag("marcador"), fim: flag("fim"), aposta: flag("aposta"), escolhas: flag("escolhas"), semDesportos: texts(row.semDesportos, 20) as AnySport[], semEquipas: texts(row.semEquipas, 60) };
 }
 
 export type WatchSide = { name: string; id?: string; logo: string | null; score: number | null };
-export type WatchGame = { id: string; sport: AnySport; /** Campeonato do futebol, ou `m-grupo` nas outras modalidades. */ leagueId: string; league: string; start: string; phase: "pre" | "in" | "post"; when: string; home: WatchSide; away: WatchSide };
-export type Watcher = { prefs: AlertPrefs; favoritos: Favorite[]; /** Jogos do boletim. */ jogos: string[] };
+export type WatchGame = { id: string; sport: AnySport; /** Campeonato do futebol, ou `m-grupo` nas outras modalidades. */ leagueId: string; league: string; start: string; phase: "pre" | "in" | "post"; when: string; home: WatchSide; away: WatchSide; /** Acabou depois dos 90 minutos. */ extra?: boolean };
+export type Watcher = { prefs: AlertPrefs; favoritos: Favorite[]; /** Jogos do boletim. */ jogos: string[]; /** Apostas do boletim e as registadas que estão por decidir. */ apostas?: OwnBet[] };
 
 export const teamKey = (fav: Pick<Favorite, "country" | "slug">): string => `${fav.country}:${fav.slug}`;
 /** Onde uma equipa das outras modalidades fica guardada: as provas em que se cruza partilham o grupo. */
@@ -44,7 +47,7 @@ export const watchEvent = (event: MultiSportEvent, when: string): WatchGame => (
 
 /** O que já se sabia de um jogo. */
 export type Seen = { h: number | null; a: number | null; f: WatchGame["phase"]; /** Já se avisou do início. */ i?: 1 };
-export type GameNews = { game: WatchGame; kind: "inicio" | "marcador" | "fim"; alert?: ScoreAlert };
+export type GameNews = { game: WatchGame; kind: "inicio" | "marcador" | "fim" | "aposta"; alert?: ScoreAlert };
 const KICKOFF_MS = 16 * 60_000;
 
 /** O que mudou num jogo desde a última leitura. Sem leitura anterior só pode avisar do início. */
@@ -70,4 +73,18 @@ export function newsFor(watcher: Watcher, news: GameNews[], picks: ReadonlySet<s
     if (!out.has(item.game.id) || item.kind === "fim") out.set(item.game.id, item);
   }
   return [...out.values()];
+}
+
+/** Apostas desta pessoa que ficaram decididas entre as duas leituras. */
+export function betNews(bets: readonly OwnBet[], before: Seen | undefined, game: WatchGame): GameNews[] {
+  if (!before) return [];
+  const then = { ...game, phase: before.f, extra: false, home: { ...game.home, score: before.h }, away: { ...game.away, score: before.a } };
+  return bets.filter((b) => b.jogo === game.id).flatMap((bet): GameNews[] => {
+    const now = betNow(bet, game);
+    if (now === null || betNow(bet, then) !== null) return [];
+    return [{ game, kind: "aposta", alert: {
+      id: `aposta:${game.id}:${bet.mercado}:${bet.selecao}`, matchId: game.id, sport: game.sport, league: game.league, when: game.when, start: game.start, side: "home", lead: false, title: now ? "Aposta ganha" : "Aposta perdida",
+      home: { ...game.home, score: game.home.score ?? 0 }, away: { ...game.away, score: game.away.score ?? 0 }, aposta: { titulo: bet.titulo, ganha: now },
+    } }];
+  });
 }

@@ -64,13 +64,11 @@ export function buildSessionKpis(
 
 export function formatSessionLine(k: TipsterSessionKpis): string {
   const parts = [
-    `Hoje ${k.tipsToday}/${k.maxTipsPerDay}`,
-    k.paused ? "PAUSA" : `${k.remainingSlots} slots`,
+    `${k.tipsToday} de ${k.maxTipsPerDay} apostas hoje`,
+    k.paused ? "em pausa" : null,
     k.weekSettled > 0 && k.weekHitRate !== null
-      ? `Semana ${(k.weekHitRate * 100).toFixed(0)}% (${k.weekSettled})`
+      ? `${(k.weekHitRate * 100).toFixed(0)}% certas nesta semana (${k.weekSettled} decididas)`
       : null,
-    k.weekClv !== null ? `CLV ${(k.weekClv * 100).toFixed(1)}%` : null,
-    k.consensusGames > 0 ? `Consenso ${k.consensusGames}` : null,
   ].filter(Boolean);
-  return parts.join(" · ");
+  return parts.join(", ");
 }

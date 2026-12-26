@@ -28,7 +28,7 @@ import {
   removeUnplayedResults,
   extractLiveTelemetrySnapshot,
   footballDateKey,
-  loadBoard,
+  loadBoard, storedBoard,
   loadMatchDetails,
   mergeBoardWithFallback,
   parseLiveMinute,
@@ -83,7 +83,7 @@ import { DayPicker } from "./components/DayPicker";
 import { PullToRefresh } from "./components/PullToRefresh";
 import { HighlightsBar } from "./components/HighlightsBar";
 import { clampOffset, dayText, MAX_DAY_OFFSET } from "./lib/calendar-month";
-import { applyRole, isAdmin } from "./lib/role";
+import { applyRole, isAdmin, lastSession, rememberSession } from "./lib/role";
 import AccessGate from "./components/AccessGate";
 import AppErrorBoundary, { PanelSkeleton } from "./components/AppErrorBoundary";
 import type { HubTab } from "./components/IntelligenceHub";
@@ -112,15 +112,17 @@ const SportsHub = lazy(() => import("./components/SportsHub"));
 const SlotsBetclic = lazy(() => import("./components/SlotsBetclic"));
 const Challenge1to1M = lazy(() => import("./components/Challenge1to1M"));
 const Preferencias = lazy(() => import("./components/Preferencias"));
+const ResumoSemana = lazy(() => import("./components/ResumoSemana"));
+const EquipasSeguidas = lazy(() => import("./components/EquipaSeguida"));
 const TeamHub = lazy(() => import("./components/TeamHub"));
 import { DataAge } from "./components/DataAge";
 import { PauseScreen, TimeReminder, usePause } from "./components/JogoResponsavel";
 import { EscudoFundo } from "./components/EscudoFundo";
 import { LiveCredit } from "./components/LiveCredit";
 import { keepFresher, needsLive } from "./lib/ao-vivo";
-import { getFavorites, isFavoriteMatch } from "./lib/favoritos";
+import { useFavorites } from "./lib/favoritos";
 import { rememberOdds } from "./lib/odds-vistas";
-import { gameFromUrl } from "./lib/partilha";
+import { gameFromUrl, gameUrl } from "./lib/partilha";
 import { setFeedTime } from "./lib/feed-idade";
 import { applyContrast, applyTheme, followSystemTheme, loadPrefs, type Theme } from "./lib/preferencias";
 import { safeStorageSetItem } from "./lib/timeout-signal";
@@ -142,6 +144,7 @@ import { FORECAST_KEY, SLIP_KEY, STAKE_KEY, readForecasts, readSlip, readStake }
 import type { ForecastRecord, Page, SlipPick } from "./types";
 import { PAGE_LABELS } from "./types";
 import AvisosMarcador from "./components/AvisosMarcador";
+import { useCopia } from "./hooks/useCopia";
 import { useAvisos, watchMatch } from "./hooks/useAvisos";
 import { pageFromUrl, useBackButton } from "./lib/endereco";
 import { OPEN_EVENT } from "./lib/app-notifications";
@@ -170,6 +173,7 @@ export default function App() {
   const [scannerTab, setScannerTab] = useState<"scanner" | "results" | "simulator">("scanner");
   const [betsTab, setBetsTab] = useState<"performance" | "slip" | "analysis">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [teamsView, setTeamsView] = useState<"minhas" | "ligas">("minhas"), followsTeams = useFavorites().some((f) => !f.match);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [picksSport, setPicksSport] = useState<"futebol" | "outras">("futebol");
   const [sportTab, setSportTab] = useState<SportTab>("all");
@@ -310,6 +314,7 @@ export default function App() {
   const partialRetryAtRef = useRef<Record<number, number>>({});
   const autoEnrichedKeysRef = useRef<Set<string>>(new Set());
   const imminentLineupRefreshRef = useRef<Record<string, number>>({});
+  useCopia(authState === "authenticated");
   const { alerts: scoreAlerts, watchGames, closeAlert } = useAvisos(slip, authState === "authenticated");
   const [highlightedTeams, setHighlightedTeams] = useState<Record<string, string>>({});
   const [board, setBoard] = useState<Board | null>(null);
@@ -354,13 +359,23 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    // Com rede fraca ou sem rede, quem já tinha entrado neste aparelho vê o que cá está guardado. A resposta do servidor manda assim que chegar.
+    const known = lastSession(window.localStorage), enter = () => {
+      if (!active || !known) return;
+      if (applyRole(known, window.localStorage)) return window.location.reload();
+      setAuthState((state) => (state === "checking" ? "authenticated" : state));
+    };
+    const slow = window.setTimeout(enter, 2500);
     void fetch("/api/auth/session", { cache: "no-store" }).then(async (response) => {
+      window.clearTimeout(slow);
       const data = await response.json().catch(() => ({}));
       if (!active) return;
       setAuthEnabled(data.authEnabled !== false);
-      if (response.ok && data.authenticated && applyRole(data.role === "user" ? "user" : "admin", window.localStorage)) return window.location.reload();
-      setAuthState(response.ok && data.authenticated ? "authenticated" : response.status === 503 ? "unconfigured" : "locked");
-    }).catch(() => { if (active) setAuthState("unconfigured"); });
+      const role = data.role === "user" ? "user" : "admin", inside = response.ok && data.authenticated === true;
+      if (inside || response.ok || response.status === 401) rememberSession(window.localStorage, inside ? role : null);
+      if (inside && applyRole(role, window.localStorage)) return window.location.reload();
+      setAuthState(inside ? "authenticated" : response.status === 503 ? "unconfigured" : "locked");
+    }).catch(() => { window.clearTimeout(slow); if (!active) return; if (known) enter(); else setAuthState("unconfigured"); });
     return () => { active = false; };
   }, []);
 
@@ -370,6 +385,7 @@ export default function App() {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } finally {
+      rememberSession(window.localStorage, null);
       setAuthState("locked");
     }
   };
@@ -569,6 +585,10 @@ export default function App() {
       setRefreshing(true);
     }
     setError("");
+    if (!force && !silent && boardDateOffsetRef.current !== requestedOffset) {
+      const kept = storedBoard(requestedOffset);
+      if (kept) { boardDateOffsetRef.current = requestedOffset; setBoard(kept); setLoading(false); }
+    }
     try {
       const loaded = await loadBoard(requestedOffset, force);
       if (sequence !== requestSequence.current) return;
@@ -1624,6 +1644,12 @@ export default function App() {
     setInspectedMatchId(matchId);
   };
 
+  /** Abre um jogo de outro dia; fora dos dias que a app mostra não há nada para abrir. */
+  const openGameAt = (iso: string, id: string) => {
+    const wanted = gameFromUrl(gameUrl({ id, kickoff: iso }, "").slice(1), footballDateKey(0));
+    if (wanted) openGameOnDay(wanted.offset, wanted.id);
+  };
+
   const togglePick = (pick: SlipPick) =>
     setSlip((current) =>
       current.some((x) => x.id === pick.id)
@@ -1660,7 +1686,7 @@ export default function App() {
   }, [page]);
 
   if (authState !== "authenticated") {
-    return <AccessGate status={authState} onAuthenticated={(role) => { if (applyRole(role, window.localStorage)) window.location.reload(); else setAuthState("authenticated"); }} />;
+    return <AccessGate status={authState} onAuthenticated={(role) => { rememberSession(window.localStorage, role); if (applyRole(role, window.localStorage)) window.location.reload(); else setAuthState("authenticated"); }} />;
   }
 
   if (pausedUntil) return <PauseScreen until={pausedUntil} />;
@@ -1938,6 +1964,7 @@ export default function App() {
                   onInspectMatch={setInspectedMatchId}
                   onSeeAll={() => setPage("Jogos e mercados")}
                   onSeePicks={() => { setScannerTab("scanner"); setPage("Scanner e simulador"); }}
+                  onSeeResults={() => { setScannerTab("results"); setPage("Scanner e simulador"); }}
                   renderFullPanel={() => (
                     <OverviewPage
                   board={board}
@@ -2085,7 +2112,7 @@ export default function App() {
                 </AppErrorBoundary>
               ) : scannerTab === "results" ? (
                 <AppErrorBoundary resetKey={`${page}:results`} sectionLabel="Resultados">
-                  <Suspense fallback={<PanelSkeleton label="A carregar resultados…" />}><PublicResults /></Suspense>
+                  <Suspense fallback={<PanelSkeleton label="A carregar resultados…" />}><ResumoSemana /><PublicResults /></Suspense>
                 </AppErrorBoundary>
               ) : (
                 <AppErrorBoundary resetKey={`${page}:simulator`} sectionLabel="Simulador Monte Carlo">
@@ -2100,7 +2127,11 @@ export default function App() {
           {page === "Equipas e ligas" && (
             <AppErrorBoundary resetKey={page} sectionLabel="Equipas e ligas">
               <Suspense fallback={<PanelSkeleton label="A carregar equipas e ligas…" />}>
-                <TeamHub />
+                {followsTeams && <div className="segmented-tabs" role="tablist" aria-label="O que ver">
+                  <button type="button" role="tab" className={teamsView === "minhas" ? "seg-tab active" : "seg-tab"} aria-selected={teamsView === "minhas"} onClick={() => setTeamsView("minhas")}>As tuas equipas</button>
+                  <button type="button" role="tab" className={teamsView === "ligas" ? "seg-tab active" : "seg-tab"} aria-selected={teamsView === "ligas"} onClick={() => setTeamsView("ligas")}>Ligas e clubes</button>
+                </div>}
+                {followsTeams && teamsView === "minhas" ? <EquipasSeguidas matches={matches} onOpenGame={openGameAt} /> : <TeamHub />}
               </Suspense>
             </AppErrorBoundary>
           )}

@@ -23,6 +23,7 @@ import { loadTipJournal, updateTipOutcome } from "../lib/tip-journal";
 import AICopilotCard from "./AICopilotCard";
 import BankrollPanel from "./BankrollPanel";
 import TipJournalPanel from "./TipJournalPanel";
+import { isAdmin } from "../lib/role";
 import AgentBrierPanel from "./AgentBrierPanel";
 import LeagueMarketScorecards from "./LeagueMarketScorecards";
 
@@ -304,12 +305,12 @@ export default function BetPerformance({ view }: { view: "summary" | "analysis" 
               <h2>
                 {view === "summary"
                   ? "Desempenho das apostas"
-                  : "Closing Line Value e diagnóstico"}
+                  : "Apanhas bons preços?"}
               </h2>
               <p>
                 {view === "summary"
-                  ? "Resultados reais, ROI e histórico sincronizado com o scanner."
-                  : "Mede se bateste a odd de fecho do mercado, drawdown e janela holdout de 30 dias."}
+                  ? "O que ganhaste e perdeste com as apostas que registaste."
+                  : "Comparamos a odd a que apostaste com a última antes do jogo. Quem costuma apanhar melhor do que a final está a escolher bem, mesmo quando perde."}
               </p>
             </div>
           </div>
@@ -319,25 +320,25 @@ export default function BetPerformance({ view }: { view: "summary" | "analysis" 
               <div className="kpi-card">
                 <div className="kpi-head"><span>Lucro / prejuízo</span><TrendingUp size={17} /></div>
                 <strong className={metrics.profit >= 0 ? "text-positive" : "text-danger"}>{money(metrics.profit)}</strong>
-                <small>Apostas liquidadas</small>
+                <small>Apostas já decididas</small>
               </div>
               <div className="kpi-card">
-                <div className="kpi-head"><span>ROI</span><ChartNoAxesCombined size={17} /></div>
+                <div className="kpi-head"><span>Retorno</span><ChartNoAxesCombined size={17} /></div>
                 <strong>{roi}</strong>
-                <small>Lucro ÷ stake liquidada</small>
+                <small>Lucro por cada euro apostado</small>
               </div>
               <div className="kpi-card">
                 <div className="kpi-head"><span>Taxa de acerto</span><CheckCircle2 size={17} /></div>
                 <strong>{hitRate}</strong>
-                <small className="mono-num">{metrics.won}V · {metrics.lost}D</small>
+                <small>{metrics.won} certas, {metrics.lost} erradas</small>
               </div>
               <div className="kpi-card">
-                <div className="kpi-head"><span>CLV médio</span><Clock3 size={17} /></div>
+                <div className="kpi-head"><span>Preço face à odd final</span><Clock3 size={17} /></div>
                 <strong>{clv}</strong>
                 <small>
                   {clvReport.totalWithClv > 0
-                    ? `${clvReport.totalWithClv} com fecho · +CLV ${positiveClv}`
-                    : "Sem odds de fecho ainda"}
+                    ? `${positiveClv} das ${clvReport.totalWithClv} apanharam melhor preço`
+                    : "Ainda sem odds finais para comparar"}
                 </small>
               </div>
             </div>
@@ -347,36 +348,32 @@ export default function BetPerformance({ view }: { view: "summary" | "analysis" 
             <div className="stack-lg">
               <div className="kpi-grid">
                 <div className="kpi-card">
-                  <div className="kpi-head"><span>Holdout 30d</span><ChartNoAxesCombined size={17} /></div>
+                  <div className="kpi-head"><span>Retorno nos últimos 30 dias</span><ChartNoAxesCombined size={17} /></div>
                   <strong className={(backtest.holdout.roi ?? 0) >= 0 ? "text-positive" : "text-danger"}>
                     {backtest.holdout.roi === null ? "—" : (backtest.holdout.roi * 100).toFixed(1) + "%"}
                   </strong>
-                  <small className="mono-num">
-                    {backtest.holdout.n} liquidadas · {backtest.holdout.won}V {backtest.holdout.lost}D
-                  </small>
+                  <small>{backtest.holdout.won} certas, {backtest.holdout.lost} erradas</small>
                 </div>
                 <div className="kpi-card">
-                  <div className="kpi-head"><span>Drawdown máximo</span><Activity size={17} /></div>
+                  <div className="kpi-head"><span>Maior queda da banca</span><Activity size={17} /></div>
                   <strong className="text-danger">{money(metrics.maxDrawdown)}</strong>
                   <small>
-                    {metrics.sampleSufficient
-                      ? `${metrics.won + metrics.lost} liquidadas válidas · amostra mínima atingida`
-                      : `${metrics.won + metrics.lost}/30 liquidadas válidas · amostra ainda curta`}
+                    {metrics.sampleSufficient ? `Em ${metrics.won + metrics.lost} apostas decididas` : `Com ${metrics.won + metrics.lost} apostas ainda diz pouco: espera por 30`}
                   </small>
                 </div>
                 <div className="kpi-card">
-                  <div className="kpi-head"><span>Taxa +CLV</span><Clock3 size={17} /></div>
+                  <div className="kpi-head"><span>Apostas com melhor preço</span><Clock3 size={17} /></div>
                   <strong>{positiveClv}</strong>
-                  <small>Apostas com preço melhor que o fecho</small>
+                  <small>Do que a odd final</small>
                 </div>
                 <div className="kpi-card">
-                  <div className="kpi-head"><span>Últimas 20 (CLV)</span><TrendingUp size={17} /></div>
+                  <div className="kpi-head"><span>Preço nas últimas 20</span><TrendingUp size={17} /></div>
                   <strong>
                     {clvReport.recent20.averageClv === null
                       ? "—"
                       : (clvReport.recent20.averageClv * 100).toFixed(1) + "%"}
                   </strong>
-                  <small>{clvReport.recent20.count} com CLV</small>
+                  <small>Diferença média para a odd final</small>
                 </div>
               </div>
 
@@ -384,15 +381,14 @@ export default function BetPerformance({ view }: { view: "summary" | "analysis" 
                 <div className="two-col-grid">
                   {clvReport.byGrade.length > 0 && (
                     <div className="stack-sm">
-                      <h4 className="subhead-sm">CLV por grau tipster</h4>
+                      <h4 className="subhead-sm">Por nota da aposta</h4>
                       <div className="table-wrap">
                         <table>
                           <thead>
                             <tr>
-                              <th>Grau</th>
-                              <th className="num-col">N</th>
-                              <th className="num-col">CLV médio</th>
-                              <th className="num-col">% +CLV</th>
+                              <th>Nota</th>
+                              <th className="num-col">Quantas</th>
+                              <th className="num-col">Preço face à final</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -402,9 +398,6 @@ export default function BetPerformance({ view }: { view: "summary" | "analysis" 
                                 <td className="mono-num num-col">{row.count}</td>
                                 <td className={`mono-num num-col ${(row.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}`}>
                                   {row.averageClv === null ? "—" : (row.averageClv * 100).toFixed(1) + "%"}
-                                </td>
-                                <td className="mono-num num-col">
-                                  {row.positiveRate === null ? "—" : (row.positiveRate * 100).toFixed(0) + "%"}
                                 </td>
                               </tr>
                             ))}
@@ -416,15 +409,14 @@ export default function BetPerformance({ view }: { view: "summary" | "analysis" 
 
                   {clvReport.byMarket.length > 0 && (
                     <div className="stack-sm">
-                      <h4 className="subhead-sm">CLV por mercado</h4>
+                      <h4 className="subhead-sm">Por tipo de aposta</h4>
                       <div className="table-wrap">
                         <table>
                           <thead>
                             <tr>
-                              <th>Mercado</th>
-                              <th className="num-col">N</th>
-                              <th className="num-col">CLV médio</th>
-                              <th className="num-col">% +CLV</th>
+                              <th>Aposta</th>
+                              <th className="num-col">Quantas</th>
+                              <th className="num-col">Preço face à final</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -434,9 +426,6 @@ export default function BetPerformance({ view }: { view: "summary" | "analysis" 
                                 <td className="mono-num num-col">{row.count}</td>
                                 <td className={`mono-num num-col ${(row.averageClv ?? 0) >= 0 ? "text-positive" : "text-danger"}`}>
                                   {row.averageClv === null ? "—" : (row.averageClv * 100).toFixed(1) + "%"}
-                                </td>
-                                <td className="mono-num num-col">
-                                  {row.positiveRate === null ? "—" : (row.positiveRate * 100).toFixed(0) + "%"}
                                 </td>
                               </tr>
                             ))}
@@ -451,9 +440,9 @@ export default function BetPerformance({ view }: { view: "summary" | "analysis" 
               <AICopilotCard
                 task="performance_calibration"
                 cacheKey={`perf:${metrics.total}:${metrics.won}:${metrics.lost}:${clvReport.totalWithClv}`}
-                title="Diagnóstico IA de Desempenho & CLV"
-                subtitle="Avalia ROI, capacidade de bater o fecho (CLV), drawdown e gestão de banca."
-                ctaLabel="Diagnosticar Desempenho"
+                title="Perguntar à inteligência artificial"
+                subtitle="Lê os teus resultados e diz-te em que estás a acertar e onde podes melhorar."
+                ctaLabel="Analisar as minhas apostas"
                 buildContext={() =>
                   buildPerformanceAiContext({
                     scope: "betting_performance",
@@ -614,7 +603,7 @@ export default function BetPerformance({ view }: { view: "summary" | "analysis" 
                     <th>Mercado</th>
                     <th className="num-col">Prob.</th>
                     <th className="num-col">Odd</th>
-                    <th className="num-col">CLV</th>
+                    <th className="num-col">Face à final</th>
                     <th className="num-col">Stake</th>
                     <th>Estado</th>
                     <th className="num-col">Resultado</th>
@@ -681,7 +670,7 @@ export default function BetPerformance({ view }: { view: "summary" | "analysis" 
       {view === "analysis" && (
         <div className="stack-lg">
           <TipJournalPanel />
-          <AgentBrierPanel />
+          {isAdmin() && <AgentBrierPanel />}
           <LeagueMarketScorecards records={enrichedRecords} />
         </div>
       )}

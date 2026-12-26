@@ -76,12 +76,24 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
+            // A página vem sempre da rede; se ela demorar ou faltar, abre a última que funcionou.
+            urlPattern: ({ request, url, sameOrigin }) => sameOrigin && request.mode === "navigate" && !url.pathname.startsWith("/api/"),
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "app-pagina",
+              networkTimeoutSeconds: 3,
+              plugins: [{ cacheKeyWillBeUsed: async () => "/" }],
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            // Os ficheiros trazem o conteúdo no nome: uma vez guardados não mudam.
             urlPattern: /\/assets\/.*\.js$/i,
-            handler: "StaleWhileRevalidate",
+            handler: "CacheFirst",
             options: {
               cacheName: "app-js-runtime-cache",
               expiration: {
-                maxEntries: 60,
+                maxEntries: 120,
                 maxAgeSeconds: 60 * 60 * 24 * 30,
               },
               cacheableResponse: { statuses: [0, 200] },
@@ -138,9 +150,6 @@ export default defineConfig({
         manualChunks(id) {
           if (id.includes("node_modules/react-dom") || id.includes("node_modules/react/")) {
             return "vendor-react";
-          }
-          if (id.includes("node_modules/recharts") || id.includes("node_modules/d3-")) {
-            return "vendor-charts";
           }
           if (id.includes("node_modules/lucide-react")) {
             return "vendor-icons";
