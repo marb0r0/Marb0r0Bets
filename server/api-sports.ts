@@ -18,6 +18,8 @@ const OFF: Record<string, string> = { POST: "Adiado", CANC: "Cancelado", INTR: "
 const LIVE: Record<string, string> = { "1H": "1.ª parte", HT: "Intervalo", "2H": "2.ª parte", ET: "Prolongamento", BT: "Intervalo", PT: "Penáltis", S1: "1.º set", S2: "2.º set", S3: "3.º set", S4: "4.º set", S5: "5.º set" };
 const DONE = new Set(["FT", "AET", "AP", "AWD", "WO"]);
 const logo = (url: string | undefined) => (/^https:\/\/media[\w-]*\.api-sports\.io\//.test(url ?? "") ? url! : null);
+const team = (name: string) => name.replace(/ W$/, " (F)");
+const league = (name: string) => name.replace(/\bWomen\b/, "feminino").replace(/\bMen\b/, "masculino");
 const text = (v: number | null | undefined) => (typeof v === "number" ? String(v) : null);
 
 export function readApiSports(rows: Row[], sport: ApiSport): MultiSportEvent[] {
@@ -27,7 +29,7 @@ export function readApiSports(rows: Row[], sport: ApiSport): MultiSportEvent[] {
     const phase = OFF[code] || DONE.has(code) ? "post" : LIVE[code] ? "in" : "pre", known = phase !== "pre" && !OFF[code];
     const sets = known ? Object.values(row.periods ?? {}).filter((p): p is Pair<number> => typeof p?.home === "number" && typeof p?.away === "number") : [];
     return [{
-      id: `as-${sport}-${row.id}`, sport, competition: `${row.league?.name ?? "Campeonato"}, ${country}`, home: home.name, away: away.name, start: new Date(at).toISOString(), phase,
+      id: `as-${sport}-${row.id}`, sport, competition: `${league(row.league?.name ?? "Campeonato")}, ${country}`, home: team(home.name), away: team(away.name), start: new Date(at).toISOString(), phase,
       detail: OFF[code] ?? LIVE[code] ?? (phase === "post" ? "FT" : ""), homeScore: known ? text(row.scores?.home) : null, awayScore: known ? text(row.scores?.away) : null,
       homeLogo: logo(home.logo), awayLogo: logo(away.logo), linescores: sets.length ? { home: sets.map((p) => String(p.home)), away: sets.map((p) => String(p.away)) } : null,
     }];
@@ -46,7 +48,7 @@ export function refreshEvery(saved: Saved, day: string, now: number): number {
 export type ApiSportsDay = { events: MultiSportEvent[]; em: number } | { error: "sem_chave" | "fora_do_plano" | "limite" | "indisponivel" };
 export async function apiSportsDay(sport: ApiSport, day: string, key: string, options: { fetcher?: typeof fetch; now?: number; store?: Store } = {}): Promise<ApiSportsDay> {
   if (!key) return { error: "sem_chave" };
-  const now = options.now ?? Date.now(), store = options.store ?? sharedStore("api-sports-v1"), at = `${sport}|${day}`, count = `n|${sport}|${new Date(now).toISOString().slice(0, 10)}`;
+  const now = options.now ?? Date.now(), store = options.store ?? sharedStore("api-sports-v2"), at = `${sport}|${day}`, count = `n|${sport}|${new Date(now).toISOString().slice(0, 10)}`;
   // O plano gratuito só dá ontem, hoje e amanhã: fora disso nem se gasta um pedido.
   if (Math.abs(Date.parse(day) - Date.parse(lisbon(now))) > 86_400_000) return { error: "fora_do_plano" };
   const [saved, used] = await Promise.all([store.get<Saved>(at).catch(() => null), store.get<number>(count).catch(() => null)]);

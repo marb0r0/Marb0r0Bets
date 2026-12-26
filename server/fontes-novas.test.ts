@@ -13,6 +13,8 @@ test("lê os jogos da API-Sports e deixa de fora o que não interessa", () => {
   assert.deepEqual(g.linescores, { home: ["12"], away: ["9"] });
   const [off] = readApiSports([row({ status: { short: "POST" } })], "handball");
   assert.deepEqual([off.phase, off.detail, off.homeScore], ["post", "Adiado", null]);
+  const [f] = readApiSports([row({ league: { name: "Serie A1 Women" }, country: { name: "Italy" }, teams: { home: { id: 1, name: "Novara W" }, away: { id: 2, name: "Macerata W" } } })], "volleyball");
+  assert.deepEqual([f.home, f.competition], ["Novara (F)", "Serie A1 feminino, Itália"]);
   assert.equal(readApiSports([row({ country: { name: "Iceland" } })], "handball").length, 0);
 });
 test("gasta poucos pedidos e nunca passa do travão", async () => {
