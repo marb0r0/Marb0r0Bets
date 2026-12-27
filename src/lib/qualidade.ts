@@ -2,7 +2,9 @@
 import { TIERS, type TierId } from "./bet-tiers.ts";
 import { betKind, type SavedPick } from "./day-picks.ts";
 import { probabilityError, teamSample } from "./kelly.ts";
-import type { MatchView } from "./football.ts";
+import { MARKET_RHO, type MatchView } from "./football.ts";
+import type { PriceRow } from "./market-strength.ts";
+import { calculateMarketProbabilities, scoreMatrix } from "./matriz-golos.ts";
 
 /** Metade da largura do intervalo de 95%: depende dos jogos que conhecemos da equipa com menos histórico. Com odds conta o mercado. */
 export function probabilityMargin(probability: number, match: Pick<MatchView, "odds" | "historicalMatches" | "historicalHomeMatches" | "historicalAwayMatches">): number {
@@ -15,6 +17,13 @@ export function closingChance(market: string, fair: readonly [number, number, nu
   if (!fair) return null;
   const [h, d, a] = fair;
   return ({ "1": h, X: d, "2": a, "1X": h + d, X2: d + a, "12": h + a } as Record<string, number>)[market] ?? null;
+}
+
+/** A mesma conta nos mercados de golos, com a diferença e o total de golos que as odds de fecho implicavam. */
+export function closingGoalsChance(market: string, row: PriceRow | undefined): number | null {
+  if (!row || row[5] !== 1 || row[3] === null || row[4] === null) return null;
+  const home = Math.max(0.05, (row[4] + row[3]) / 2), away = Math.max(0.05, (row[4] - row[3]) / 2), p = calculateMarketProbabilities(scoreMatrix(home, away, MARKET_RHO)).find((m) => m.name === market)?.probability;
+  return p !== undefined && p > 0 && p < 1 ? p : null;
 }
 
 export type PickQuality = {

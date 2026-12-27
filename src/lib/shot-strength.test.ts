@@ -81,7 +81,7 @@ test("without odds the forecast is the team model", () => {
 
 test("agents that repeat the favourite count as one family", () => {
   assert.equal(votingFamily({ id: "fair-market", family: "Mercado" }), votingFamily({ id: "hist-strength", family: "Força" }));
-  assert.equal(votingFamily({ id: "xg-diff", family: "Força" }), "força");
+  assert.equal(votingFamily({ id: "auto-formation-tempo-bias", family: "Tática" }), "tática");
 });
 
 test("o total recua para a média de golos da liga quando os remates prometem mais do que os golos", () => {

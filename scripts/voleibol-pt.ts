@@ -12,14 +12,24 @@ import { findPlace, type Row } from "./tabelas-pavilhao.ts";
 const DAY = 86_400_000, K = 0.12, CARRY = 0.6, MIN_TESTED = 20, MAX_LOSS = 0.62;
 export type VolleyGroup = keyof typeof VOLLEY_PT;
 
+const word = (t: string) => /\p{L}{2}/u.test(t);
+/** Junta o que a página parte aos bocados: "3", "-", "1" é um resultado e a data também pode vir separada da hora. */
+function whole(raw: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const [a, b, c] = [raw[i], raw[i + 1], raw[i + 2]];
+    if (b === "-" && c && ((/^[0-3]$/.test(a) && /^[0-3]$/.test(c)) || (/^\d{2}\/\d{2}\/\d{4}$/.test(a) && /^\d{2}:\d{2}/.test(c)))) { out.push(`${a} - ${c}`); i += 2; } else out.push(a);
+  }
+  return out;
+}
 /** Os jogos acabados, dos textos da página: data e hora, pavilhão, visitada, sets e visitante. */
-export function volleyGames(list: readonly string[], group: string): SportRow[] {
-  const out = new Map<string, SportRow>();
+export function volleyGames(raw: readonly string[], group: string): SportRow[] {
+  const list = whole(raw), out = new Map<string, SportRow>();
   for (let i = 2; i + 1 < list.length; i++) {
     const score = /^([0-3])\s*-\s*([0-3])$/.exec(list[i]), hs = Number(score?.[1]), as = Number(score?.[2]);
     if (!score || Math.max(hs, as) !== 3 || hs === as) continue;
-    const when = list.slice(Math.max(0, i - 7), i).map((t) => /^(\d{2})\/(\d{2})\/(\d{4})\s*-\s*(\d{2}):(\d{2})/.exec(t)).filter(Boolean).at(-1), home = list[i - 1].trim(), away = list[i + 1].trim();
-    if (!when || !/\p{L}{2}/u.test(home) || !/\p{L}{2}/u.test(away) || home === away) continue;
+    const when = list.slice(Math.max(0, i - 12), i).map((t) => /^(\d{2})\/(\d{2})\/(\d{4})\s*-\s*(\d{2}):(\d{2})/.exec(t)).filter(Boolean).at(-1), home = (list.slice(Math.max(0, i - 3), i).filter(word).at(-1) ?? "").trim(), away = (list.slice(i + 1, i + 4).find(word) ?? "").trim();
+    if (!when || !home || !away || home === away) continue;
     const [day, month, year, hour, minute] = when.slice(1).map(Number), id = `fpv-${group}-${year}${when[2]}${when[1]}-${eloKey(home)}-${eloKey(away)}`.replace(/\s+/g, "-");
     out.set(id, [id, Date.UTC(year, month - 1, day, hour, minute), home, away, hs, as, String(month < 7 ? year - 1 : year), 0]);
   }

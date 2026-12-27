@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { addOpenGames } from "../../server/open-games.ts";
 import { accepts } from "../../server/telegram-inscritos.ts";
-import { advance, EMPTY_FEED, HIGH_MAX_P, HIGH_MIN_P, isTip, liveGroupOf, type Feed, type LiveTip } from "./conversa.ts";
+import { advance, EMPTY_FEED, HIGH_MAX_P, HIGH_MIN_P, isTip, liveGroupOf, TIP_GAP, type Feed, type LiveTip } from "./conversa.ts";
 import { advanceSports } from "./conversa-outras.ts";
 import { totalFromDraw, type Board, type MatchView } from "./football.ts";
 import { parseOdd, sendsOdd, showsOdd } from "./odd-vivo.ts";
@@ -63,4 +63,13 @@ test("o futebol passa à frente: na volta em que envia, as outras modalidades es
   const before = EMPTY_FEED, after = { ...EMPTY_FEED, apostas: [tip(1.34)] };
   const feed = advanceSports(after, { events: [], before, measure: null, now: T0 });
   assert.equal(feed.apostas.length, 1);
+});
+
+test("as apostas de futebol saem uma a uma, com intervalo entre elas", () => {
+  const many = (minute: number) => Array.from({ length: 6 }, (_, i) => game({ id: String(i), home: `Casa ${i}`, detail: `${30 + minute}'` }));
+  let feed: Feed = EMPTY_FEED;
+  for (let minute = 0; minute <= 14; minute++) feed = advance(feed, { matches: many(minute), now: T0 + minute * MIN });
+  const at = feed.apostas.map((t) => Date.parse(t.em));
+  assert.equal(at.length, 3);
+  assert.ok(at.slice(1).every((t, i) => t - at[i] >= TIP_GAP));
 });

@@ -4,7 +4,7 @@ import test from "node:test";
 import { loadPublicPicks, resetDadosForTests } from "../../server/dados.ts";
 import { buildOpsAlerts } from "../../server/feed-resilience.ts";
 import type { SavedPick } from "./day-picks.ts";
-import { closingChance, measure, probabilityMargin, qualityReport, tiersUnderWatch } from "./qualidade.ts";
+import { closingChance, closingGoalsChance, measure, probabilityMargin, qualityReport, tiersUnderWatch } from "./qualidade.ts";
 import { checkSeals, sealBlock } from "./selo.ts";
 
 const pick = (i: number, over: Partial<SavedPick> = {}): SavedPick => ({ day: "2026-12-26", tier: "normais", matchId: `m${i}`, match: "A – B", kickoff: "2026-12-26T15:00:00Z", market: "1X", title: "A ou empate", probability: 0.7, odds: 1.5, won: i % 10 < 7, ...over });
@@ -61,4 +61,14 @@ test("travão: esconde as escolhas por jogar e mantém os resultados", async () 
 test("saúde: avisa quando a recolha está parada, não por saltar umas horas", () => {
   const codes = (collectionHours?: number | null) => buildOpsAlerts({ dbOk: true, envEnvironment: "test", productionReady: true, feeds: {} as never, collectionHours }).map((a) => a.code);
   assert.deepEqual([codes(4), codes(20), codes(null), codes()], [[], ["collection_late"], ["collection_late"], []]);
+});
+
+test("a odd de fecho também dá a hipótese dos mercados de golos", () => {
+  const row = ["2026-12-26T15:00Z", "A", "B", 0.6, 3.1, 1] as Parameters<typeof closingGoalsChance>[1];
+  const over = closingGoalsChance("Over 2,5", row)!, under = closingGoalsChance("Under 2,5", row)!;
+  assert.ok(over > 0.55 && over < 0.62 && Math.abs(over + under - 1) < 0.01, String(over));
+  assert.ok(closingGoalsChance("Casa over 0,5", row)! > closingGoalsChance("Fora over 0,5", row)!);
+  assert.equal(closingGoalsChance("Over 2,5", ["x", "A", "B", 0.6, null, 1]), null);
+  assert.equal(closingGoalsChance("Over 2,5", ["x", "A", "B", 0.6, 3.1, 0]), null, "ainda não é a odd de fecho");
+  assert.equal(closingGoalsChance("Cantos Over 7,5", row), null);
 });

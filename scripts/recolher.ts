@@ -37,7 +37,7 @@ import { OPEN_LEAGUE_IDS, type OpenFile } from "../src/lib/open-leagues.ts";
 import { dayBetCandidates, updateDayBets, type DayPrices } from "../src/lib/aposta-dia.ts";
 import { learn } from "../src/lib/learning.ts";
 import { suspended } from "../src/lib/experiencia.ts";
-import { closingChance } from "../src/lib/qualidade.ts";
+import { closingChance, closingGoalsChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame, type TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
@@ -324,13 +324,17 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   for (const [month, book] of evidence) if (Object.keys(book.jogos).length) write(`previsoes/${month}.json`, book);
   log(`jogos fechados: ${settled}`);
   const closing = new Map([...evidence.values()].flatMap((book) => Object.entries(book.jogos).map(([id, game]) => [id, fairFromOdds(game.resultado?.fecho)] as const)));
+  const closingGoals = new Map<string, PriceRow>([...prices.values()].flatMap((league) => [...league.values()].map((r): [string, PriceRow] => [`${r[0]}|${r[1]} – ${r[2]}`, r])));
+  const withClose = <T extends SavedPick>(p: T): T => {
+    const fechoP = p.won === undefined ? null : p.fechoP ?? closingChance(p.market, closing.get(p.matchId) ?? null) ?? closingGoalsChance(p.market, closingGoals.get(`${p.kickoff}|${p.match}`));
+    return fechoP === null ? p : { ...p, fechoP: Number(fechoP.toFixed(4)) };
+  };
   const signed = escolhas.map((p): SavedPick => {
     if (p.won === undefined) return Date.parse(p.kickoff) > nowMs ? { ...p, v: options.version ?? "local" } : p;
-    const fechoP = p.fechoP ?? closingChance(p.market, closing.get(p.matchId) ?? null);
-    return fechoP === null ? p : { ...p, fechoP: Number(fechoP.toFixed(4)) };
+    return withClose(p);
   });
   const bestOdds = await readAppPrices().catch((): DayPrices => ({}));
-  const destaques = updateDayBets(before?.destaques ?? [], [...pickMatches, ...ended], voided, nowMs, PUBLIC_DAYS, bestOdds);
+  const destaques = updateDayBets(before?.destaques ?? [], [...pickMatches, ...ended], voided, nowMs, PUBLIC_DAYS, bestOdds).map(withClose);
   const candidatas = dayBetCandidates(pickMatches, dayOf(nowIso), nowMs);
   const latest = destaques[destaques.length - 1];
   log(`aposta do dia: ${latest ? `${latest.day} ${latest.title} (${latest.odds})` : "nenhuma"}`);
