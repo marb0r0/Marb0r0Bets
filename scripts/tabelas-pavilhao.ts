@@ -52,25 +52,17 @@ const tokens = (html: string): string[] => html.replace(/<(style|script|noscript
 /** "PÓVOA AC /BODEGÃO/CCR": o patrocinador não é nome. */
 const club = (raw: string) => raw.split("/")[0].trim().replace(/^GINÁSIOCSTIRSO$/i, "Ginásio Clube de Santo Tirso");
 const FPA = "https://portal.fpa.pt/prova/10016/", FPV = "https://fpv-web.dataproject.com/";
-/** Classificação do campeonato de andebol: lida da tabela oficial ou, se ela não vier na página, somada dos resultados. */
+/** Classificação do campeonato de andebol. A página traz a tabela oficial em dados e desenha-a depois. */
 export function handballTable(html: string, season: string): Row[] | string {
   const list = tokens(html);
   if (!list.some((t) => /^PO01\b/.test(t))) return "a página já não é a do campeonato";
   if (!list.includes(season.replace("–", "/"))) return "a página é de outra época";
   const out: Row[] = [];
-  for (let i = 0; i + 9 < list.length; i++) {
-    if (list[i] !== String(out.length + 1) || !/\p{L}{2}/u.test(list[i + 1])) continue;
-    const [pts, jg, v, e, d, gm, gs, gd] = list.slice(i + 2, i + 10).map((t) => (/^-?\d+$/.test(t) ? Number(t) : NaN));
-    if (v + e + d === jg && pts === 3 * v + 2 * e + d && gm - gs === gd) { out.push([out.length + 1, club(list[i + 1])]); i += 9; }
+  for (const [, lugar, name] of html.matchAll(/"PEQ_CLASS_CLASSIFICACAO":"(\d+)","CLU_NOME":("(?:[^"\\]|\\.)*")/g)) {
+    if (Number(lugar) !== out.length + 1) break;
+    out.push([out.length + 1, club(JSON.parse(name) as string)]);
   }
-  if (out.length >= 8) return out;
-  const sums = new Map<string, { p: number; g: number; n: number }>(), add = (name: string, own: number, other: number) => { const t = sums.get(name) ?? { p: 0, g: 0, n: 0 }; t.p += own > other ? 3 : own === other ? 2 : 1; t.g += own - other; t.n += 1; sums.set(name, t); };
-  for (let i = 1; i + 1 < list.length; i++) {
-    const score = /^(\d{1,2}) - (\d{1,2})$/.exec(list[i]);
-    if (!score || !/\p{L}{2}/u.test(list[i - 1]) || !/\p{L}{2}/u.test(list[i + 1])) continue;
-    add(club(list[i - 1]), Number(score[1]), Number(score[2])); add(club(list[i + 1]), Number(score[2]), Number(score[1]));
-  }
-  return sums.size >= 8 && sums.size <= 16 ? [...sums].sort((a, b) => b[1].p - a[1].p || b[1].g - a[1].g).map(([name], i): Row => [i + 1, name]) : "sem tabela nem resultados";
+  return out.length >= 6 ? out : "tabela não encontrada";
 }
 async function readHandball(season: string, page: (url: string) => Promise<string>): Promise<Official> {
   const linhas = handballTable(await page(FPA), season);
@@ -95,7 +87,7 @@ async function readVolley(grupo: Group, name: RegExp, year: number, page: (url: 
 }
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; events: readonly MultiSportEvent[]; fetcher?: typeof fetch; pause: () => Promise<unknown> };
 /** Muda quando muda a lista de provas, para reler logo. */
-const EDITION = 3;
+const EDITION = 5;
 type Saved = { em: string; v?: number; provas: Record<string, { ate: number; artigo: string; linhas: Row[] }> };
 export async function collectHallTables({ read, write, now, log, events, fetcher = fetch, pause }: Tools): Promise<void> {
   const nowMs = now.getTime(), before = read<Saved | null>("tabelas-pavilhao.json", null);

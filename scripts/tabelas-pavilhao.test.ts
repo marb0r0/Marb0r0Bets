@@ -37,20 +37,16 @@ test("a recolha põe os lugares dos jogos de agora e larga uma tabela antiga", a
   assert.deepEqual(await run("26 November 2026"), { "360": [2, 20, "eng.1"] });
 });
 
-test("andebol português: tabela oficial e, sem ela, a soma dos resultados", () => {
-  const head = "<h3>PO01 - Campeonato Betclic Masculino</h3><td>2026/27</td>", names = ["SPORTING CP", "FC PORTO", "MARÍTIMO MADEIRA ANDEBOL SAD", "PÓVOA AC /BODEGÃO/CCR", "SL BENFICA", "ÁGUAS SANTAS MILANEZA", "ABC DE BRAGA", "VITÓRIA SC"];
-  const row = (cells: Array<string | number>) => `<div>${cells.map((c) => `<span>${c}</span>`).join("")}</div>`;
-  const table = head + names.map((n, i) => row([i + 1, n, 3 * (10 - i) + i, 10, 10 - i, 0, i, 300, 280, 20])).join("");
-  const rows = handballTable(table, "2026–27");
+test("andebol português: lê a tabela oficial da época certa", () => {
+  const names = ["SPORTING CP", "FC PORTO ", "MAR\\u00cdTIMO MADEIRA ANDEBOL SAD", "P\\u00d3VOA AC /BODEG\\u00c3O/CCR", "SL BENFICA", "\\u00c1GUAS SANTAS MILANEZA", "GIN\\u00c1SIOCSTIRSO / RETROTARGET"];
+  const page = `<h3>PO01 - Campeonato Betclic Masculino</h3><td>2026/27</td><script>var x={"rows":[${names.map((n, i) => `{"PEQ_CLASS_CLASSIFICACAO":"${i + 1}","CLU_NOME":"${n}","PEQ_CLASS_PONTOS":"9"}`).join(",")}]}</script>`;
+  const rows = handballTable(page, "2026–27");
   assert.ok(Array.isArray(rows));
-  assert.equal(findPlace("Aguas Santas", rows), 6);
-  assert.equal(findPlace("Povoa", rows), 4);
   assert.equal(findPlace("Sporting", rows), 1);
-  assert.equal(handballTable(table, "2027–28"), "a página é de outra época");
-  const games = head + names.flatMap((h, i) => names.slice(i + 1).map((a) => row(["29-AGO-26", "16:00", 3, h, "30 - 25", a, "PAV"]))).join("") + row(["10-JAN-27", "16:00", 9, "FC PORTO", "_ - _", "SL BENFICA"]);
-  const summed = handballTable(games, "2026–27");
-  assert.ok(Array.isArray(summed));
-  assert.deepEqual(summed.map(([, n]) => n).slice(0, 4), ["SPORTING CP", "FC PORTO", "MARÍTIMO MADEIRA ANDEBOL SAD", "PÓVOA AC"]);
+  assert.equal(findPlace("Povoa", rows), 4);
+  assert.equal(findPlace("Aguas Santas", rows), 6);
+  assert.equal(findPlace("Santo Tirso", rows), 7);
+  assert.equal(handballTable(page, "2027–28"), "a página é de outra época");
 });
 test("voleibol português: segue a ordem oficial e só a 1.ª fase", () => {
   const line = (cells: Array<string | number>) => `<tr><td><table><tr><td><p>${cells[0]}</p></td></tr></table></td>${cells.slice(1).map((c) => `<td><p>${c}</p></td>`).join("")}</tr>`;
