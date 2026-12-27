@@ -5,7 +5,7 @@ import { liveNow, sportsOf } from "./jogos-ao-vivo.ts";
 import { rugbyDetail } from "./multi-sport.ts";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
 import { readSetLines } from "../../scripts/recolher-modalidades.ts";
-import { measureSets } from "../../scripts/medir-vivo.ts";
+import { measureSets, rugbyHalves } from "../../scripts/medir-vivo.ts";
 import { livePlays, learnScoreRhythm, type ScoreSample } from "./distribuicoes.ts";
 import { keepSame } from "./ao-vivo.ts";
 import { lisbonDay, lisbonTime } from "./hora.ts";
@@ -53,4 +53,10 @@ test("um quadro igual não obriga a app a desenhar tudo outra vez", () => {
   assert.notEqual(keepSame([{ ...list[0], homeScore: 2 }], list), list);
   assert.equal(lisbonTime("2026-07-01T18:05:00Z"), "19:05");
   assert.equal(lisbonDay("2026-07-01T23:30:00Z"), "2026-07-02");
+});
+
+test("râguebi: só contam as partes que batem certo com o resultado", () => {
+  const row = (id: string, hs: number, as: number) => [id, 1, "A", "B", hs, as, "2026", 0] as [string, number, string, string, number, number, string, number];
+  const periods = new Map([["soma", ["soma", [14, 16], [9, 17]]], ["seguido", ["seguido", [13, 16], [7, 17]]], ["zeros", ["zeros", [0, 30], [0, 12]]], ["errado", ["errado", [3, 3], [3, 3]]]] as Array<[string, [string, number[], number[]]]>);
+  assert.deepEqual([...rugbyHalves(periods, [row("soma", 30, 26), row("seguido", 16, 17), row("zeros", 30, 12), row("errado", 20, 20)]).values()], [["soma", [14, 16], [9, 17]], ["seguido", [13, 3], [7, 10]]]);
 });

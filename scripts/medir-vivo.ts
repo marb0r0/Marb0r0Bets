@@ -22,7 +22,7 @@ type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, 
 export type MinuteRow = [kickoff: string, home: string, away: string, goals: Array<[number, 0 | 1]>, reds: Array<[number, 0 | 1]>];
 type PeriodRow = [id: string, home: number[], away: number[]];
 /** Muda quando muda a conta, para se medir logo de novo. */
-const EDITION = 4;
+const EDITION = 5;
 type State = { meses: Record<string, string>; medido?: string; v?: number };
 
 export const MOMENTS = [20, 30, 45, 55, 65, 75] as const;
@@ -72,7 +72,7 @@ export function measureSport(sport: SportMoment["sport"], league: string, rows: 
     const usable = own && own[1].length >= count && own[2].length >= count ? own : null;
     const after = (done: number): [number, number] => { const sum = (list: number[]) => list.slice(0, done).reduce((s, v) => s + v, 0); return [sum(usable![1]), sum(usable![2])]; };
     if (byScore && scores.length - learnedAt >= 600) { pace = learnScoreRhythm(scores, unit); learnedAt = scores.length; }
-    if (!byScore && samples.length - learnedAt >= 600) { rhythm = learnRhythm(samples); learnedAt = samples.length; }
+    if (!byScore && samples.length - learnedAt >= (count === 2 ? 300 : 600)) { rhythm = learnRhythm(samples); learnedAt = samples.length; }
     if (usable && (!only || only.has(id)) && i >= start && past.length > 150 && (pace || rhythm)) for (let done = 1; done < count; done++) {
       const now = after(done), left = 1 - done / count;
       const view = liveGrid(sport, seen, { total: sd.total, margem: sd.margem }, now, left, { forma: shape, ritmo: rhythm ?? undefined, golos: pace ?? undefined });
@@ -182,7 +182,8 @@ export async function measureLive({ read, write, now, log, pause, leagues, budge
       // As equipas que se cruzam em várias provas aprendem com todas; só se medem os jogos desta.
       const rows = leaguesOf(group).flatMap((l) => read<SportRow[]>(`modalidades/${l.slug}.json`, [])).sort((a, b) => a[1] - b[1]);
       // Aprende-se com os parciais de todo o grupo; medem-se só os jogos desta prova.
-      const pooled = new Map(leaguesOf(group).flatMap((l) => (l.slug === s.slug ? [...periods.values()] : read<PeriodRow[]>(`periodos/${l.slug}.json`, []))).map((r) => [r[0], r]));
+      const together = new Map(leaguesOf(group).flatMap((l) => (l.slug === s.slug ? [...periods.values()] : read<PeriodRow[]>(`periodos/${l.slug}.json`, []))).map((r) => [r[0], r]));
+      const pooled = s.sport === "rugby" ? rugbyHalves(together, rows) : together;
       const { celulas, ritmo, golos } = measureSport(s.sport, s.slug, rows, pooled, s.periodos, points, new Set(periods.keys()));
       file.desportos[s.slug] = closed(celulas);
       if (ritmo || golos) rhythms[group] = { ...(ritmo ? { ritmo } : {}), ...(golos ? { golos } : {}) };
@@ -198,6 +199,21 @@ export async function measureLive({ read, write, now, log, pause, leagues, budge
     log(`apostas ao vivo medidas: ${Object.entries(file.jogos).map(([k, n]) => `${k} ${n} jogos`).join(", ")}`);
   }
   write("minutos/estado.json", state);
+}
+
+/**
+ * No râguebi a fonte ora dá os pontos de cada parte, ora o marcador ao intervalo e no fim, ora deixa a 1.ª parte a zeros.
+ * Só ficam os jogos em que as partes batem certo com o resultado.
+ */
+export function rugbyHalves(rows: ReadonlyMap<string, PeriodRow>, results: readonly SportRow[]): Map<string, PeriodRow> {
+  const out = new Map<string, PeriodRow>();
+  for (const [id, , , , hs, as] of results) {
+    const own = rows.get(id);
+    if (!own || own[1].length !== 2 || own[1][0] + own[2][0] === 0) continue;
+    if (own[1][0] + own[1][1] === hs && own[2][0] + own[2][1] === as) out.set(id, own);
+    else if (own[1][1] === hs && own[2][1] === as && own[1][0] <= hs && own[2][0] <= as) out.set(id, [id, [own[1][0], hs - own[1][0]], [own[2][0], as - own[2][0]]]);
+  }
+  return out;
 }
 
 type Competitor = { homeAway?: string; linescores?: Array<{ value?: number }> };

@@ -15,18 +15,18 @@ const FILE = "modalidades/andebol-pt.json", DAY = 86_400_000;
 /** O ritmo que menos errou numa época em que as equipas ainda se estavam a conhecer. */
 const K = 0.12, CARRY = 0.6, MIN_GAMES = 60;
 
-const MONTHS = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"];
-/** Os jogos acabados, dos textos da página: data, hora, número, visitada, resultado e visitante. */
-export function handballGames(list: readonly string[], club: (raw: string) => string): SportRow[] {
+/** Os jogos acabados, dos dados que a página traz para se desenhar. */
+export function handballGames(html: string, club: (raw: string) => string): SportRow[] {
+  type Raw = { ID_PROVA_JOGO?: string; JOG_DATA?: string; JOG_HORA?: string; EQUIPA_CASA?: string; EQUIPA_FORA?: string; JOG_GOLOS_CASA?: string | null; JOG_GOLOS_FORA?: string | null; PRO_DESCRICAO?: string };
   const out = new Map<string, SportRow>();
-  for (let i = 0; i + 6 < list.length; i++) {
-    const date = /^(\d{2})-([A-Z]{3})-(\d{2})$/.exec(list[i]), time = /^(\d{2}):(\d{2})$/.exec(list[i + 1]), score = /^(\d{1,2}) - (\d{1,2})$/.exec(list[i + 4]), month = date ? MONTHS.indexOf(date[2]) : -1;
-    if (!date || !time || !score || month < 0) continue;
-    const hs = Number(score[1]), as = Number(score[2]), home = club(list[i + 3]), away = club(list[i + 5]), year = 2000 + Number(date[3]);
-    // 0-0 e 10-0 são marcadores por preencher e faltas de comparência.
-    if (Math.min(hs, as) < 8 || home === away) continue;
-    const id = `fpa-${date[0]}-${eloKey(home)}-${eloKey(away)}`.replace(/\s+/g, "-");
-    out.set(id, [id, Date.UTC(year, month, Number(date[1]), Number(time[1]), Number(time[2])), home, away, hs, as, String(month < 6 ? year - 1 : year), 0]);
+  for (const [text] of html.matchAll(/\{"PJO_NUM_JORNADA"[^{}]*\}/g)) {
+    let raw: Raw;
+    try { raw = JSON.parse(text) as Raw; } catch { continue; }
+    const at = Date.parse(`${raw.JOG_DATA}T${raw.JOG_HORA || "15:00"}:00Z`), hs = Number(raw.JOG_GOLOS_CASA ?? NaN), as = Number(raw.JOG_GOLOS_FORA ?? NaN), home = club(raw.EQUIPA_CASA ?? ""), away = club(raw.EQUIPA_FORA ?? "");
+    // 0-0 é um jogo por disputar e 10-0 uma falta de comparência.
+    if (!raw.ID_PROVA_JOGO || !/^PO01\b/.test(raw.PRO_DESCRICAO ?? "") || !Number.isFinite(at) || !Number.isInteger(hs) || !Number.isInteger(as) || Math.min(hs, as) < 8 || !home || !away || home === away) continue;
+    const date = new Date(at);
+    out.set(raw.ID_PROVA_JOGO, [`fpa-${raw.ID_PROVA_JOGO}`, at, home, away, hs, as, String(date.getUTCMonth() < 6 ? date.getUTCFullYear() - 1 : date.getUTCFullYear()), 0]);
   }
   return [...out.values()];
 }
