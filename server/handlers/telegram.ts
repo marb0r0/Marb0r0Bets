@@ -93,10 +93,10 @@ export function getTargetSubscribers(store: TelegramStore, kind: "pre" | "live")
   return [...map.values()];
 }
 
-/** `null` quando não se consegue saber quem está inscrito. */
-export async function liveTargets(): Promise<string[] | null> {
+/** Com a base de dados parada só se conhece a conversa que o dono configurou; `certo` diz se a lista é a completa. */
+export async function liveTargets(): Promise<{ ids: string[]; certo: boolean }> {
   const store = await hydrateStoreAsync();
-  return memoryUnknown() ? null : getTargetSubscribers(store, "live").map((s) => s.chatId);
+  return memoryUnknown() ? { ids: getDefaultChatIds(), certo: false } : { ids: getTargetSubscribers(store, "live").map((s) => s.chatId), certo: true };
 }
 
 export function sleep(ms: number): Promise<void> {

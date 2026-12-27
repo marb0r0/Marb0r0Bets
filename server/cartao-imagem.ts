@@ -41,14 +41,14 @@ export function cardSvg(tip: LiveTip, crests: [string | null, string | null] = [
   const line = 374 + (nameLines - 1) * 44 + 44, betY = line + 60, titleEnd = betY + 46 + (title.length - 1) * 68, whyY = titleEnd + 54, bodyEnd = Math.max(betY + 176, whyY + (why.length - 1) * 39 + 14), dataY = bodyEnd + 62, foot = dataY + 96, H = foot + 116;
   const cx = PAD + 82, cy = betY + 86, r = 68, round = 2 * Math.PI * r;
   const sent = `${detail(tip.minuto)}, ${tip.ao[0]}–${tip.ao[1]}`, sentSize = widthOf(sent, 42) <= W / 2 - PAD - 40 ? 42 : 32;
-  const minimum = Math.ceil(100 / tip.probability - 1e-6) / 100;
+  const league = wrap(pt(tip.liga), 32, 400, 2), minimum = Math.ceil(100 / tip.probability - 1e-6) / 100;
   const verdict = state === "certa" ? `Certa, ${tip.score}` : state === "errada" ? `Errada, ${tip.score}` : state === "nula" ? "Não conta" : "Aposta ao vivo";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
 <rect width="${W}" height="${H}" fill="${CREAM}"/>
 <rect width="${W}" height="128" fill="${tone}"/>
 <g transform="translate(${PAD} 28)"><circle cx="36" cy="36" r="25" fill="none" stroke="#ffffff" stroke-opacity=".28" stroke-width="10"/><circle cx="36" cy="36" r="25" fill="none" stroke="${CREAM}" stroke-width="10" stroke-linecap="round" stroke-dasharray="129 157" transform="rotate(-90 36 36)"/><circle cx="36" cy="36" r="8" fill="${GOLD}"/></g>
 ${text(PAD + 96, 80, verdict, { size: 44, bold: true, fill: CREAM })}
-${text(W - PAD, 78, wrap(pt(tip.liga), 32, 380, 1), { size: 32, fill: CREAM, anchor: "end" })}
+${text(W - PAD, league.length > 1 ? 58 : 78, league, { size: 32, fill: CREAM, anchor: "end" })}
 ${team(0)}${team(1)}
 ${text(W / 2, 290, score, { size: 96, bold: true, anchor: "middle" })}
 ${text(W / 2, 344, state === "aberta" ? detail(tip.minuto) : tip.fimMinuto ? detail(tip.fimMinuto) : "Fim", { size: 32, fill: state === "aberta" ? RED : SOFT, bold: true, anchor: "middle" })}

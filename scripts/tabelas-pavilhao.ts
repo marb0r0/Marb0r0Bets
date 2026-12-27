@@ -15,11 +15,11 @@ export const TABLES: ReadonlyArray<[Group, string, string[]]> = [
   ["andebol", "Dinamarca", ["Danish Handball League", "Håndboldligaen", "Herrehåndboldligaen"]], ["andebol", "Suécia", ["Handbollsligan"]],
   ["andebol", "Hungria", ["Nemzeti Bajnokság I (men's handball)"]], ["andebol", "Polónia", ["Polish Superliga (men's handball)", "Ekstraklasa Mężczyzn", "Superliga"]],
   ["andebol", "Noruega", ["REMA 1000-ligaen", "Eliteserien (men's handball)"]], ["andebol", "Roménia", ["Liga Națională (men's handball)"]],
-  ["voleibol", "Itália", ["Italian Volleyball League", "SuperLega", "SuperLega (volleyball)"]], ["voleibol", "Polónia", ["PlusLiga"]],
+  ["voleibol", "Itália", ["Italian Volleyball League", "SuperLega", "SuperLega (volleyball)"]], ["voleibol", "Polónia", ["PlusLiga", "Tauron Liga"]],
   ["voleibol", "Turquia", ["Turkish Men's Volleyball League", "Efeler Ligi"]], ["voleibol", "Alemanha", ["Deutsche Volleyball-Bundesliga", "German Men's Volleyball Bundesliga"]],
   ["voleibol", "França", ["LNV Ligue A Masculine", "Ligue A (men's volleyball)"]], ["voleibol", "Portugal", ["Portuguese Volleyball First Division", "Campeonato Português de Voleibol A1"]],
   ["voleibol", "Brasil", ["Brazilian Men's Volleyball Superliga", "Superliga Brasileira de Voleibol"]], ["voleibol", "Grécia", ["A1 Ethniki Volleyball", "Volley League (Greece)"]],
-  ["voleibol-f", "Itália", ["Serie A1 (women's volleyball)", "Italian Women's Volleyball League"]], ["voleibol-f", "Polónia", ["TAURON Liga", "Tauron Liga"]],
+  ["voleibol-f", "Itália", ["Serie A1 (women's volleyball)", "Italian Women's Volleyball League"]],
   ["voleibol-f", "Turquia", ["Turkish Women's Volleyball League", "Sultanlar Ligi", "Turkish Women's Volleyball Sultans League"]], ["voleibol-f", "Alemanha", ["German Women's Volleyball League", "Frauen-Volleyball-Bundesliga"]],
 ];
 const plain = (html: string) => html.replace(/<(style|script|sup)\b[\s\S]*?<\/\1>/gi, "").replace(/<[^>]+>/g, " ").replace(/&(?:nbsp|#160);/g, " ").replace(/&amp;/g, "&").replace(/&#0?39;|&apos;/g, "'").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
@@ -47,7 +47,9 @@ export function findPlace(name: string, linhas: readonly Row[]): number | null {
   return hits.length === 1 ? hits[0][0] : null;
 }
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; events: readonly MultiSportEvent[]; fetcher?: typeof fetch; pause: () => Promise<unknown> };
-type Saved = { em: string; provas: Record<string, { ate: number; artigo: string; linhas: Row[] }> };
+/** Muda quando muda a lista de provas, para reler logo. */
+const EDITION = 2;
+type Saved = { em: string; v?: number; provas: Record<string, { ate: number; artigo: string; linhas: Row[] }> };
 export async function collectHallTables({ read, write, now, log, events, fetcher = fetch, pause }: Tools): Promise<void> {
   const nowMs = now.getTime(), before = read<Saved | null>("tabelas-pavilhao.json", null);
   let saved: Saved = before ?? { em: "", provas: {} };
@@ -56,7 +58,7 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
   };
-  if (!(nowMs - Date.parse(saved.em) < 6 * 3_600_000)) {
+  if (saved.v !== EDITION || !(nowMs - Date.parse(saved.em) < 6 * 3_600_000)) {
     const year = new Date(nowMs - 7 * 30.4 * DAY).getUTCFullYear(), season = `${year}–${String(year + 1).slice(2)}`, titles = TABLES.flatMap(([, , names]) => names.map((n) => `${season} ${n}`)), exist = new Set<string>();
     for (let at = 0; at < titles.length; at += 40) {
       const { query } = (await ask(`action=query&titles=${encodeURIComponent(titles.slice(at, at + 40).join("|"))}`)) as { query?: { normalized?: Array<{ from: string; to: string }>; redirects?: Array<{ from: string; to: string }>; pages?: Array<{ title: string; missing?: boolean }> } };
@@ -64,7 +66,7 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
       for (const title of titles.slice(at, at + 40)) { let end = title; for (let i = 0; i < 3 && to.has(end); i++) end = to.get(end)!; if (real.has(end) && end.includes(season)) exist.add(title); }
       await pause();
     }
-    const next: Saved = { em: now.toISOString(), provas: {} }, notes: string[] = [];
+    const next: Saved = { em: now.toISOString(), v: EDITION, provas: {} }, notes: string[] = [];
     for (const [group, country, names] of TABLES) {
       const title = names.map((n) => `${season} ${n}`).find((t) => exist.has(t));
       if (!title) { notes.push(`${group} ${country}: sem artigo`); continue; }
