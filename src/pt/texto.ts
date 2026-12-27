@@ -17,6 +17,7 @@ const ordinal = (n: string) => `${n}.º`;
 const RULES: Rule[] = [
   // Horas e estados que a ESPN escreve em inglês
   [/^\d{1,2}\/\d{1,2} - \d{1,2}:\d{2} [AP]M [A-Z]{2,4}$/, ""],
+  [/^OT$/g, "Prolongamento"],
   [/\bHT\b|\b[Hh]alf-?[Tt]ime\b/g, "Intervalo"],
   [/\bFT\b/g, "Final"],
   [/^(?:Full-?time|Final)$/i, "Terminado"],

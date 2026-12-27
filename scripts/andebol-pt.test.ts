@@ -12,8 +12,8 @@ const SEASON = "2608SN4623 2908SG3725 2908CM2131 2908BV2724 2908AP3231 2908NF204
   .split(" ").map((x): SportRow => [x, Date.UTC(2026, Number(x.slice(2, 4)) - 1, Number(x.slice(0, 2)), 17), NAMES[x[4]], NAMES[x[5]], Number(x.slice(6, 8)), Number(x.slice(8)), "2026", 0]);
 
 test("andebol português: lê os jogos acabados e deixa os que faltam", () => {
-  const list = ["Jornada 1", "29-AGO-26", "16:00", "3", "SPORTING CP", "37 - 25", "ABC DE BRAGA /X", "PAV.", "Relatório", "30-JAN-27", "15:00", "78", "CF OS BELENENSES", "_ - _", "AVANCA", "PAV.", "06-FEV-27", "15:00", "79", "AVANCA", "10 - 0", "FC PORTO", "PAV."];
-  const rows = handballGames(list, (raw) => raw.split("/")[0].trim());
+  const game = (id: string, date: string, home: string, away: string, goals: [string | null, string | null], prova = "PO01 - Campeonato Betclic Masculino") => JSON.stringify({ PJO_NUM_JORNADA: "1", ID_PROVA_JOGO: id, JOG_DATA: date, JOG_HORA: "16:00", EQUIPA_CASA: home, JOG_GOLOS_CASA: goals[0], JOG_GOLOS_FORA: goals[1], EQUIPA_FORA: away, PRO_DESCRICAO: prova });
+  const page = `<script>var x=[${[game("1", "2026-08-29", "SPORTING CP ", "ABC DE BRAGA /X", ["37", "25"]), game("2", "2027-01-30", "A", "B", [null, null]), game("3", "2027-02-06", "A", "B", ["10", "0"]), game("4", "2026-09-06", "A", "B", ["20", "21"], "PO09 - Feminino")].join(",")}]</script>`, rows = handballGames(page, (raw) => raw.split("/")[0].trim());
   assert.deepEqual(rows.map(([, , ...r]) => r), [["SPORTING CP", "ABC DE BRAGA", 37, 25, "2026", 0]]);
   assert.equal(new Date(rows[0][1]).toISOString(), "2026-08-29T16:00:00.000Z");
 });

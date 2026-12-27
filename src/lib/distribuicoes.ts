@@ -306,7 +306,7 @@ export const PLAIN_RHYTHM: Rhythm = { volta: 0, margem: [1, 0], total: [1, 0], n
 export type RhythmSample = { left: number; lead: number; pre: { margin: number; total: number }; sd: { total: number; margem: number }; rest: { margin: number; total: number } };
 /** Aprende o ritmo de uma prova com jogos acabados, vistos no fim de cada período. */
 export function learnRhythm(samples: readonly RhythmSample[]): Rhythm | null {
-  if (samples.length < 600) return null;
+  if (samples.length < 300) return null;
   let xy = 0, xx = 0;
   for (const s of samples) { const x = s.lead * s.left; xy += x * (s.rest.margin - s.pre.margin * s.left); xx += x * x; }
   const volta = Math.min(0.6, Math.max(0, -xy / Math.max(1, xx)));
@@ -314,6 +314,8 @@ export function learnRhythm(samples: readonly RhythmSample[]): Rhythm | null {
     // Reta entre o tempo que falta e o erro ao quadrado, em proporção do desvio de um jogo inteiro.
     let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
     for (const s of samples) { const y = value(s); n += 1; sx += s.left; sy += y; sxx += s.left ** 2; sxy += s.left * y; }
+    // Só com um momento por jogo não há reta: a incerteza cresce com o tempo que falta.
+    if (n * sxx - sx * sx < 1e-6) return [Number(Math.min(1.8, Math.max(0.4, sy / Math.max(1e-9, sx))).toFixed(4)), 0];
     const a = (n * sxy - sx * sy) / Math.max(1e-9, n * sxx - sx * sx), b = (sy - a * sx) / n, keep = (v: number, low: number, high: number) => Number(Math.min(high, Math.max(low, v)).toFixed(4));
     return [keep(a, 0.6, 1.8), keep(b, 0, 0.25)];
   };
