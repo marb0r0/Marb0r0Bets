@@ -168,7 +168,9 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
   return { em, apostas, eventos, jogos, seguidos };
 }
 /** Quando se conhece o preço de agora e ele não chega ao mínimo, a aposta não se envia. */
-const pays = (match: MatchView, c: LiveChoice, price?: LivePrice) => { const book = bookNow(match, c.market, price); return book === null || book * c.probability >= 1; };
+/** Uma casa a pagar muito acima da nossa conta sabe alguma coisa que nós não sabemos, ou tem a odd atrasada: não se envia. */
+const TOO_GOOD = 1.15;
+const pays = (match: MatchView, c: LiveChoice, price?: LivePrice) => { const book = bookNow(match, c.market, price); return book === null || (book * c.probability >= 1 && book * c.probability <= TOO_GOOD); };
 const idea = (market: string) => (/^Over/.test(market) ? "golos" : /^Under/.test(market) ? "poucos" : /over/.test(market) ? market.slice(0, 4) : market);
 const sameIdea = (a: string, b: string) => idea(a) === idea(b);
 
