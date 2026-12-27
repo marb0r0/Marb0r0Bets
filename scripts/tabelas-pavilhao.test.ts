@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectHallTables, findPlace, readTable } from "./tabelas-pavilhao.ts";
+import { collectHallTables, findPlace, handballTable, readTable, volleyTable } from "./tabelas-pavilhao.ts";
 import type { PlacesFile } from "../src/lib/lugares.ts";
 import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
 
@@ -35,4 +35,26 @@ test("a recolha põe os lugares dos jogos de agora e larga uma tabela antiga", a
   };
   assert.deepEqual(await run("26 December 2026"), { "360": [2, 20, "eng.1"], "voleibol|Perugia": [2, 6, "voleibol"], "voleibol|Milano": [5, 6, "voleibol"] });
   assert.deepEqual(await run("26 November 2026"), { "360": [2, 20, "eng.1"] });
+});
+
+test("andebol português: tabela oficial e, sem ela, a soma dos resultados", () => {
+  const head = "<h3>PO01 - Campeonato Betclic Masculino</h3><td>2026/27</td>", names = ["SPORTING CP", "FC PORTO", "MARÍTIMO MADEIRA ANDEBOL SAD", "PÓVOA AC /BODEGÃO/CCR", "SL BENFICA", "ÁGUAS SANTAS MILANEZA", "ABC DE BRAGA", "VITÓRIA SC"];
+  const row = (cells: Array<string | number>) => `<div>${cells.map((c) => `<span>${c}</span>`).join("")}</div>`;
+  const table = head + names.map((n, i) => row([i + 1, n, 3 * (10 - i) + i, 10, 10 - i, 0, i, 300, 280, 20])).join("");
+  const rows = handballTable(table, "2026–27");
+  assert.ok(Array.isArray(rows));
+  assert.equal(findPlace("Aguas Santas", rows), 6);
+  assert.equal(findPlace("Povoa", rows), 4);
+  assert.equal(findPlace("Sporting", rows), 1);
+  assert.equal(handballTable(table, "2027–28"), "a página é de outra época");
+  const games = head + names.flatMap((h, i) => names.slice(i + 1).map((a) => row(["29-AGO-26", "16:00", 3, h, "30 - 25", a, "PAV"]))).join("") + row(["10-JAN-27", "16:00", 9, "FC PORTO", "_ - _", "SL BENFICA"]);
+  const summed = handballTable(games, "2026–27");
+  assert.ok(Array.isArray(summed));
+  assert.deepEqual(summed.map(([, n]) => n).slice(0, 4), ["SPORTING CP", "FC PORTO", "MARÍTIMO MADEIRA ANDEBOL SAD", "PÓVOA AC"]);
+});
+test("voleibol português: segue a ordem oficial e só a 1.ª fase", () => {
+  const line = (cells: Array<string | number>) => `<tr><td><table><tr><td><p>${cells[0]}</p></td></tr></table></td>${cells.slice(1).map((c) => `<td><p>${c}</p></td>`).join("")}</tr>`;
+  const list = [["Sporting CP", 33, 12, 11, 1, 35, 11, 1105, 950], ["SL Benfica", 31, 12, 10, 2, 34, 10, 1043, 843], ["Ala N'Alvares Gondomar", 16, 13, 6, 7, 24, 29, 1145, 1203], ["AAS Mamede", 17, 12, 5, 7, 22, 24, 1032, 1040]];
+  const rows = volleyTable(`<table>${list.map(line).join("")}</table><table>${line(list[1])}</table>`);
+  assert.deepEqual(rows.map(([, n]) => n), ["Sporting CP", "SL Benfica", "Ala N'Alvares Gondomar", "AAS Mamede"]);
 });

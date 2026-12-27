@@ -2,16 +2,16 @@
  * Leva os cartões da página Ao vivo ao Telegram: a mesma aposta, à mesma hora, uma só vez por conversa.
  * Quando a aposta fecha, o cartão passa a mostrar o resultado e segue uma resposta curta.
  */
-import type { Feed, LiveTip } from "../src/lib/conversa.ts";
-import { tipKey } from "../src/lib/conversa.ts";
+import { counted, summaryLines, tipKey, type DaySummary, type Feed, type LiveTip } from "../src/lib/conversa.ts";
+import { dayOf } from "../src/lib/day-picks.ts";
 import { pt } from "../src/pt/texto.ts";
-import { cardPng } from "./cartao-imagem.ts";
-import { DAY, sharedStore, type Store } from "./memoria.ts";
+import { cardPng, summaryPng } from "./cartao-imagem.ts";
+import { DAY, type Store } from "./memoria.ts";
+import { accepts, cardStore, readTargets, type Target } from "./telegram-inscritos.ts";
 
-const AGE = 8 * 60_000, KEEP = 3 * DAY, CHAT = /^-?\d{4,20}$/;
+const AGE = 8 * 60_000, KEEP = 3 * DAY, SUMMARY_FROM = 22;
 type Sent = { em: number; foto: boolean; chats: Record<string, number | null>; fechada?: true };
 type Ledger = Record<string, Sent>;
-export const cardStore = (): Store => sharedStore("telegram-cartoes-v1");
 type Reply = { ok: boolean; id: number | null };
 export type Bot = (method: string, fields: Record<string, unknown>, photo?: Buffer) => Promise<Reply>;
 const bot: Bot = async (method, fields, photo) => {
@@ -46,16 +46,9 @@ const buttons = () => {
   const base = (process.env.APP_PUBLIC_URL ?? "").trim().replace(/\/$/, "");
   return base.startsWith("https://") ? { reply_markup: { inline_keyboard: [[{ text: "Abrir na app", url: `${base}/?pagina=vivo` }]] } } : {};
 };
-/** Quem recebe as apostas ao vivo. A lista fica só na memória do servidor. */
-export const rememberTargets = (ids: string[], store: Store = cardStore()): Promise<void> => store.set("alvos", ids.filter((id) => CHAT.test(id)), KEEP);
-
-const readTargets = async (): Promise<string[] | null> => {
-  const { ids, certo } = await (await import("./handlers/telegram.ts")).liveTargets();
-  // A lista incompleta não se guarda: a próxima passagem do bot traz a verdadeira.
-  if (certo) await rememberTargets(ids).catch(() => undefined);
-  return ids;
-};
-type Options = { targets?: () => Promise<string[] | null>; now?: number; store?: Store; send?: Bot; draw?: (tip: LiveTip) => Promise<Buffer | null>; wait?: (ms: number) => Promise<unknown> };
+type Fallback = () => Promise<{ lista: Target[]; certo: boolean } | null>;
+const fromBot: Fallback = async () => (await import("./handlers/telegram.ts")).liveTargets();
+type Options = { targets?: Fallback; drawDay?: typeof summaryPng; now?: number; store?: Store; send?: Bot; draw?: (tip: LiveTip) => Promise<Buffer | null>; wait?: (ms: number) => Promise<unknown> };
 const active = () => Boolean((process.env.TELEGRAM_BOT_TOKEN ?? "").trim());
 /** Envia um cartão a uma conversa; sem imagem vai o texto. */
 export async function sendCard(chat: string, tip: LiveTip, { send = bot, draw = cardPng }: Options = {}, art?: Buffer | null): Promise<Reply & { foto: boolean }> {
@@ -66,26 +59,29 @@ export async function sendCard(chat: string, tip: LiveTip, { send = bot, draw = 
   }
   return { ...(await send("sendMessage", { chat_id: chat, text: captionOf(tip), disable_web_page_preview: true, ...buttons() })), foto: false };
 }
-export async function deliverCards(feed: Feed, options: Options = {}): Promise<{ enviados: number; fechados: number }> {
-  const none = { enviados: 0, fechados: 0 };
+export async function deliverCards(feed: Feed, options: Options = {}): Promise<{ enviados: number; fechados: number; resumos: number }> {
+  const none = { enviados: 0, fechados: 0, resumos: 0 };
   if (!options.send && !active()) return none;
   const now = options.now ?? Date.now(), store = options.store ?? cardStore(), send = options.send ?? bot, draw = options.draw ?? cardPng, wait = options.wait ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
   const ledger = Object.fromEntries(Object.entries((await store.get<Ledger>("enviados").catch(() => null)) ?? {}).filter(([, s]) => now - s.em < KEEP * 1000));
   const save = () => store.set("enviados", ledger, KEEP);
   const fresh = feed.apostas.filter((t) => !t.bot && isOpen(t) && now - Date.parse(t.em) < AGE && !ledger[tipKey(t)]), ended = feed.apostas.filter((t) => { const s = ledger[tipKey(t)]; return s && !s.fechada && !isOpen(t); });
-  if (!fresh.length && !ended.length) return none;
+  const today = dayOf(new Date(now).toISOString()), hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" }).format(now)), yesterday = dayOf(new Date(now - DAY * 1000).toISOString());
+  // O resumo segue à noite, quando já não há nada por decidir. Se os jogos acabarem de madrugada, espera pela manhã.
+  const over = [hour >= 9 && hour < 13 ? yesterday : "", hour >= SUMMARY_FROM && !feed.seguidos ? today : ""].filter((day) => day && !ledger[`resumo|${day}`] && summaryLines(feed.apostas.filter((t) => t.day === day), today, true).length);
+  if (!fresh.length && !ended.length && !over.length) return none;
   // Sem a lista guardada, lê-se da base de dados; se ela não responder, vale a conversa configurada pelo dono.
-  const targets = (await store.get<string[]>("alvos").catch(() => null)) ?? (await (options.targets ?? readTargets)().catch(() => null));
-  if (!targets || (!targets.length && !ended.length)) return none;
+  const targets = await readTargets(store, options.targets ?? fromBot);
+  if (!targets?.length) return none;
   // Marca antes de enviar: dois servidores ao mesmo tempo não mandam a dobrar.
-  for (const t of targets.length ? fresh : []) ledger[tipKey(t)] = { em: now, foto: false, chats: {} };
+  for (const t of fresh) ledger[tipKey(t)] = { em: now, foto: false, chats: {} };
   for (const t of ended) ledger[tipKey(t)].fechada = true;
+  for (const day of over) ledger[`resumo|${day}`] = { em: now, foto: false, chats: {}, fechada: true };
   await save();
   const out = { ...none };
   for (const tip of fresh) {
-    if (!targets.length) break;
-    const own = ledger[tipKey(tip)], art = await draw(tip).catch(() => null);
-    for (const chat of targets) {
+    const own = ledger[tipKey(tip)], wanted = targets.filter((t) => accepts(t, tip)), art = wanted.length ? await draw(tip).catch(() => null) : null;
+    for (const { chatId: chat } of wanted) {
       const reply = await sendCard(chat, tip, { send, draw }, art);
       if (reply.ok) { own.chats[chat] = reply.id; own.foto = reply.foto; out.enviados += 1; }
       await wait(1100);
@@ -94,20 +90,34 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
   for (const tip of ended) {
     const own = ledger[tipKey(tip)], art = own.foto ? await draw(tip).catch(() => null) : null;
     for (const [chat, id] of Object.entries(own.chats)) {
-      if (!targets.includes(chat)) continue;
+      if (!targets.some((t) => t.chatId === chat)) continue;
       if (id !== null && own.foto && art) await send("editMessageMedia", { chat_id: chat, message_id: id, media: { type: "photo", media: "attach://cartao", caption: captionOf(tip) }, ...buttons() }, art);
       const reply = await send("sendMessage", { chat_id: chat, text: `${tip.nula ? "⚪" : tip.won ? "✅" : "❌"} ${pt(tip.title)}\n${closing(tip)}`, ...(id !== null ? { reply_parameters: { message_id: id, allow_sending_without_reply: true } } : { }) });
       if (reply.ok) out.fechados += 1;
       await wait(1100);
     }
   }
+  for (const day of over) for (const target of targets.filter((t) => t.resumo !== false)) {
+    // Cada conversa recebe a conta das apostas que quis receber.
+    const tips = counted(feed.apostas).filter((t) => t.day === day && accepts(target, t)), line = summaryLines(tips, today, true)[0];
+    if (line?.tipo !== "resumo") continue;
+    const art = await (options.drawDay ?? summaryPng)(day, line.resumo, tips).catch(() => null), caption = summaryCaption(day, line.resumo);
+    const sent = art ? await send("sendPhoto", { chat_id: target.chatId, photo: "attach://cartao", caption, ...buttons() }, art) : null;
+    const reply = sent?.ok ? sent : await send("sendMessage", { chat_id: target.chatId, text: caption, ...buttons() });
+    if (reply.ok) { ledger[`resumo|${day}`].chats[target.chatId] = reply.id; out.resumos += 1; }
+    await wait(1100);
+  }
   await save();
   return out;
 }
+export const summaryCaption = (day: string, { certas, erradas, melhor }: DaySummary): string => {
+  const name = new Date(`${day}T12:00:00Z`).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", weekday: "long", day: "numeric", month: "long" });
+  return `📋 Ao vivo, ${name}\n${certas} ${certas === 1 ? "certa" : "certas"} em ${certas + erradas}${melhor ? `\nA melhor: ${pt(melhor.title)}, odd ${two(melhor.odds)}` : ""}`;
+};
 /** O que já seguiu para cada conversa, para o bot contar estas apostas nos resumos e aprender com elas. */
 export const deliveredCards = async (store: Store = cardStore()): Promise<Ledger> => (await store.get<Ledger>("enviados").catch(() => null)) ?? {};
 /** Só números, para conferir que os cartões estão a seguir. Nunca diz para quem. */
-export async function cardStatus(store: Store = cardStore()): Promise<{ conversas: number | null; enviados: number; fechados: number; comImagem: number }> {
-  const targets = await store.get<string[]>("alvos").catch(() => null), all = Object.values(await deliveredCards(store)).filter((s) => Object.keys(s.chats).length);
-  return { conversas: targets?.length ?? null, enviados: all.length, fechados: all.filter((s) => s.fechada).length, comImagem: all.filter((s) => s.foto).length };
+export async function cardStatus(store: Store = cardStore()): Promise<{ conversas: number | null; enviados: number; fechados: number; comImagem: number; resumos: number }> {
+  const [targets, ledger] = await Promise.all([readTargets(store), deliveredCards(store)]), all = Object.entries(ledger).filter(([, s]) => Object.keys(s.chats).length), cards = all.filter(([key]) => !key.startsWith("resumo|")).map(([, s]) => s);
+  return { conversas: targets?.length ?? null, enviados: cards.length, fechados: cards.filter((s) => s.fechada).length, comImagem: cards.filter((s) => s.foto).length, resumos: all.length - cards.length };
 }

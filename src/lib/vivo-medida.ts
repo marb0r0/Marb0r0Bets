@@ -25,8 +25,10 @@ export function allowed(file: LiveMeasure | null, league: string, at: number, gr
   const key = `${bucketOf(league, at)}|${group}`, cell = cellOf(file, league, `tudo|${key}`), first = cellOf(file, league, key);
   if (!cell || cell.n < MIN_CASES) return league === "football";
   // Conta o tipo no geral e também só quando foi a primeira escolha, que é como se envia.
-  return kept(cell) && (!first || first.n < MIN_CASES || kept(first));
+  return kept(cell) && (!first || (first.n < MIN_CASES ? !clearlyWorse(first) : kept(first)));
 }
+/** Com poucos casos só conta uma falha grande demais para ser azar. */
+const clearlyWorse = (c: MeasureCell): boolean => c.n >= 40 && c.previsto - c.certo > 2.2 * Math.sqrt((c.previsto * (1 - c.previsto)) / c.n);
 function kept(cell: MeasureCell): boolean {
   const noise = 1.3 * Math.sqrt((cell.previsto * (1 - cell.previsto)) / cell.n);
   return cell.previsto - cell.certo <= Math.max(MAX_GAP, Math.min(0.04, noise));

@@ -8,18 +8,20 @@ import { liveChoices } from "../src/lib/conversa.ts";
 import { sportChoices, type SportMoment } from "../src/lib/conversa-outras.ts";
 import { betOutcome } from "../src/lib/apostas-modalidades.ts";
 import { bucketOf, type LiveMeasure, type MeasureCell } from "../src/lib/vivo-medida.ts";
-import { liveGoals, livePoints, learnShape, PLAIN_SHAPE } from "../src/lib/distribuicoes.ts";
+import { liveGoals, livePoints, learnRhythm, learnShape, PLAIN_SHAPE, type Rhythm, type RhythmSample } from "../src/lib/distribuicoes.ts";
 import { parseMonth } from "../src/lib/espn-month.ts";
 import { calculateLiveForecast, type MatchView } from "../src/lib/football.ts";
 import type { PriceRow } from "../src/lib/market-strength.ts";
-import { deviations, learnGame, MIN_TEAM_GAMES, newPointsModel } from "../src/lib/pontos.ts";
+import { deviations, learnGame, MIN_TEAM_GAMES, newPointsModel, type PointsFile } from "../src/lib/pontos.ts";
 import type { SportRow } from "./recolher-modalidades.ts";
 
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; pause: () => Promise<unknown>; leagues: string[]; budget?: number; fetcher?: typeof fetch };
 /** Um jogo: início, casa, fora, golos e expulsões como [minuto, lado]. */
 export type MinuteRow = [kickoff: string, home: string, away: string, goals: Array<[number, 0 | 1]>, reds: Array<[number, 0 | 1]>];
 type PeriodRow = [id: string, home: number[], away: number[]];
-type State = { meses: Record<string, string>; medido?: string };
+/** Muda quando muda a conta, para se medir logo de novo. */
+const EDITION = 2;
+type State = { meses: Record<string, string>; medido?: string; v?: number };
 
 export const MOMENTS = [20, 30, 45, 55, 65, 75] as const;
 /** Provas com relógio certo e pontos por período na ESPN. */
@@ -61,18 +63,24 @@ export function measureFootball(games: ReadonlyArray<{ league: string; row: Minu
   return cells;
 }
 
-/** Cada previsão só conhece os jogos anteriores; mede-se depois do primeiro quarto dos jogos. */
-export function measureSport(sport: SportMoment["sport"], league: string, rows: readonly SportRow[], periods: ReadonlyMap<string, PeriodRow>, count: number, params: { k: number; carry: number }): Record<string, MeasureCell> {
-  const cells: Record<string, MeasureCell> = {}, model = newPointsModel(params.k, params.carry), past: Array<{ home: number; away: number; hs: number; as: number }> = [], start = Math.floor(rows.length / 4);
-  let shape = PLAIN_SHAPE;
+/**
+ * Cada previsão só conhece os jogos anteriores. O ritmo que se usa a medir um jogo também só foi aprendido em jogos mais
+ * antigos; o que se publica aprende com todos.
+ */
+export function measureSport(sport: SportMoment["sport"], league: string, rows: readonly SportRow[], periods: ReadonlyMap<string, PeriodRow>, count: number, params: { k: number; carry: number }): { celulas: Record<string, MeasureCell>; ritmo: Rhythm | null } {
+  const cells: Record<string, MeasureCell> = {}, model = newPointsModel(params.k, params.carry), past: Array<{ home: number; away: number; hs: number; as: number }> = [], samples: RhythmSample[] = [], start = Math.floor(rows.length / 4);
+  let shape = PLAIN_SHAPE, rhythm: Rhythm | null = null, learnedAt = 0;
   rows.forEach(([id, at, home, away, hs, as, season, extra], i) => {
     const mean = (model.ligas[league]?.media ?? 0) * 2, seen = learnGame(model, { league, at, home, away, hs, as, season, ...(extra === 1 ? { neutral: true } : {}) });
     if (!seen || seen.games < MIN_TEAM_GAMES) return;
-    const own = periods.get(id), sd = deviations(model);
-    if (own && i >= start && past.length > 150 && own[1].length >= count && own[2].length >= count) for (let done = 1; done < count; done++) {
-      const sum = (list: number[]) => list.slice(0, done).reduce((s, v) => s + v, 0), now: [number, number] = [sum(own[1]), sum(own[2])], left = 1 - done / count;
-      const view = sport === "hockey" ? liveGoals(seen.home, seen.away, shape, now, left) : livePoints({ margin: seen.home - seen.away, total: seen.home + seen.away }, { total: sd.total, margem: sd.margem }, now, left);
-      const choices = sportChoices({ sport, home, away, cells: view, mean: mean || seen.home + seen.away });
+    const own = periods.get(id), sd = deviations(model), pre = { margin: seen.home - seen.away, total: seen.home + seen.away };
+    const usable = own && own[1].length >= count && own[2].length >= count ? own : null;
+    const after = (done: number): [number, number] => { const sum = (list: number[]) => list.slice(0, done).reduce((s, v) => s + v, 0); return [sum(usable![1]), sum(usable![2])]; };
+    if (sport !== "hockey" && samples.length - learnedAt >= 600) { rhythm = learnRhythm(samples); learnedAt = samples.length; }
+    if (usable && i >= start && past.length > 150 && (sport === "hockey" || rhythm)) for (let done = 1; done < count; done++) {
+      const now = after(done), left = 1 - done / count;
+      const view = sport === "hockey" ? liveGoals(seen.home, seen.away, shape, now, left) : livePoints(pre, { total: sd.total, margem: sd.margem }, now, left, rhythm!);
+      const choices = sportChoices({ sport, home, away, cells: view, mean: mean || pre.total });
       choices.forEach((bet, order) => {
         const won = betOutcome(bet, { home, away, hs, as });
         if (won === null) return;
@@ -81,10 +89,11 @@ export function measureSport(sport: SportMoment["sport"], league: string, rows: 
         add(cells, `tudo|${where}|${bet.group}`, bet.probability, won);
       });
     }
+    if (usable && past.length > 60) for (let done = 1; done < count; done++) { const now = after(done), left = 1 - done / count; samples.push({ left, lead: now[0] - now[1], pre, sd: { total: sd.total, margem: sd.margem }, rest: { margin: hs - as - (now[0] - now[1]), total: hs + as - now[0] - now[1] } }); }
     past.push({ home: seen.home, away: seen.away, hs, as });
     if (sport === "hockey" && past.length % 400 === 0) shape = learnShape(past);
   });
-  return cells;
+  return { celulas: cells, ritmo: sport === "hockey" ? null : learnRhythm(samples) };
 }
 
 export async function measureLive({ read, write, now, log, pause, leagues, budget = 260, fetcher = fetch }: Tools): Promise<void> {
@@ -127,7 +136,7 @@ export async function measureLive({ read, write, now, log, pause, leagues, budge
   }
   for (const id of touched) write(`minutos/${id}.json`, [...minutes.get(id)!.values()].sort((a, b) => a[0].localeCompare(b[0])));
   log(`minutos dos golos: ${asked} pedidos, ${failed} falhas`);
-  if (fresh || !state.medido || nowMs - Date.parse(state.medido) > 7 * 86_400_000) {
+  if (fresh || state.v !== EDITION || !state.medido || nowMs - Date.parse(state.medido) > 7 * 86_400_000) {
     const games = priced.flatMap(([league, rows]) => {
       const results = new Map(read<Array<[string, string, string, number, number]>>(`historico/${league}.json`, []).map((r) => [`${r[0]}|${r[1]}|${r[2]}`, r]));
       return rows.flatMap((r) => {
@@ -136,15 +145,24 @@ export async function measureLive({ read, write, now, log, pause, leagues, budge
       });
     });
     const file: LiveMeasure = { em: now.toISOString(), jogos: { football: games.length }, desportos: { football: closed(measureFootball(games)) } };
+    const rhythms: Record<string, Rhythm> = {};
     for (const s of LIVE_SPORTS) {
       const periods = new Map(read<PeriodRow[]>(`periodos/${s.slug}.json`, []).map((r) => [r[0], r])), points = read<{ ligas?: Record<string, { k: number; carry: number }> }>("pontos.json", {}).ligas?.[s.slug];
       if (!points || periods.size < 200) continue;
       const rows = [...read<SportRow[]>(`modalidades/${s.slug}.json`, [])].sort((a, b) => a[1] - b[1]);
       file.jogos[s.slug] = periods.size;
-      file.desportos[s.slug] = closed(measureSport(s.sport, s.slug, rows, periods, s.periods, points));
+      const { celulas, ritmo } = measureSport(s.sport, s.slug, rows, periods, s.periods, points);
+      file.desportos[s.slug] = closed(celulas);
+      if (ritmo) rhythms[s.slug] = ritmo;
+    }
+    const published = read<PointsFile | null>("pontos.json", null);
+    if (published && Object.keys(rhythms).length) {
+      for (const [id, ritmo] of Object.entries(rhythms)) if (published.ligas[id]) published.ligas[id] = { ...published.ligas[id], ritmo };
+      write("pontos.json", published);
+      log(`ritmo ao vivo: ${Object.entries(rhythms).map(([id, r]) => `${id} volta ${r.volta} em ${r.n}`).join(", ")}`);
     }
     write("vivo-medida.json", file);
-    state.medido = now.toISOString();
+    state.medido = now.toISOString(); state.v = EDITION;
     log(`apostas ao vivo medidas: ${Object.entries(file.jogos).map(([k, n]) => `${k} ${n} jogos`).join(", ")}`);
   }
   write("minutos/estado.json", state);

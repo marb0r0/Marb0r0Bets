@@ -18,7 +18,7 @@ function problems(text: string): string[] {
   return found;
 }
 
-const COMMANDS = ["/start", "/status", "/ev 3", "/ev", "/picks", "/live", "/hoje", "/resumo", "/stats", "/estudo", "/auditoria", "/grupo", "/ajuda", "/stop", "/jogo Köln", "/jogo Inexistente", "/jogo", "/registo", "/contagem", "🧮 Contagem", "/modalidades", "/modalidades tenis", "/epoca", "/epoca Marte", "/duelo Benfica - St. Pauli", "/duelo", "/duelo Nada", "🎯 Escolhas do dia"];
+const COMMANDS = ["/start", "/status", "/ev 3", "/ev", "/picks", "/live", "/alertas", "/hoje", "/resumo", "/stats", "/estudo", "/auditoria", "/grupo", "/ajuda", "/stop", "/jogo Köln", "/jogo Inexistente", "/jogo", "/registo", "/contagem", "🧮 Contagem", "/modalidades", "/modalidades tenis", "/epoca", "/epoca Marte", "/duelo Benfica - St. Pauli", "/duelo", "/duelo Nada", "🎯 Escolhas do dia"];
 
 test("todos os comandos respondem com uma mensagem que o Telegram aceita", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-"));
