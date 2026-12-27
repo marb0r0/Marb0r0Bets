@@ -35,4 +35,8 @@ test("voleibol português: o resultado repetido para telemóvel não conta como 
   assert.deepEqual(volleyGames(page, "voleibol").map((r) => r.slice(2, 6)), [["SC Espinho", "AA Espinho", 3, 1], ["Sporting CP", "SL Benfica", 3, 0]]);
   const at = 1, row = (id: string, home: string, away: string, hs: number, as: number): SportRow => [id, at, home, away, hs, as, "2026", 0];
   assert.deepEqual(onlyReal([row("a", "A um", "B dois", 0, 3), row("b", "B dois", "A um", 0, 3), row("c", "REIS (# 12) Rui", "A um", 0, 3)]).map((r) => r[0]), ["a"]);
+  // Ao limpar o ficheiro guardado, a proteção recebe os jogos verdadeiros que lá estavam.
+  const seen: unknown[][] = [];
+  updateVolleyPt({ read: <T,>(name: string, fallback: T) => (name === "modalidades/voleibol-pt.json" ? [row("a", "A um", "B dois", 0, 3), row("c", "REIS (# 12) Rui", "A um", 0, 3)] : fallback) as T, write: (...args) => void seen.push(args), log: () => undefined, events: [] }, {});
+  assert.deepEqual(seen.map(([name, value, kept]) => [name, (value as SportRow[]).length, (kept as SportRow[]).length]), [["modalidades/voleibol-pt.json", 1, 1]]);
 });

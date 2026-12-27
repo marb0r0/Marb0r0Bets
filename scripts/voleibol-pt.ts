@@ -63,12 +63,12 @@ export function buildVolleyPt(rows: readonly SportRow[], league: string, sets: P
   return { liga: { ...liga, sets, nomes: names }, prova };
 }
 
-type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; log: (line: string) => void; events: readonly MultiSportEvent[] };
+type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown, kept?: unknown) => void; log: (line: string) => void; events: readonly MultiSportEvent[] };
 export function updateVolleyPt({ read, write, log, events }: Tools, fresh: Readonly<Partial<Record<VolleyGroup, readonly SportRow[]>>>): void {
   for (const group of Object.keys(VOLLEY_PT) as VolleyGroup[]) {
     const { liga: league, irma } = VOLLEY_PT[group], file = `modalidades/${league}.json`, stored = read<SportRow[]>(file, []), saved = onlyReal(stored), rows = new Map(saved.map((r) => [r[0], r]));
     for (const row of fresh[group] ?? []) rows.set(row[0], row);
-    if (rows.size !== stored.length) write(file, [...rows.values()].sort((a, b) => a[1] - b[1]));
+    if (rows.size !== stored.length) write(file, [...rows.values()].sort((a, b) => a[1] - b[1]), saved);
     const points = read<PointsFile | null>("pontos.json", null), before = points?.ligas[league], shape = points?.ligas[irma]?.sets;
     if (!points || !shape || !rows.size) continue;
     const teams = [...new Set([...rows.values()].flatMap((r) => [r[2], r[3]]))], table = teams.map((name, i): Row => [i + 1, name]), names = { ...before?.nomes };
