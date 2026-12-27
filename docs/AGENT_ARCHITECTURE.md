@@ -297,3 +297,15 @@ O centro das faixas passou de 1,16/1,42/2,00 para 1,13/1,35/1,75. Em 511 dias (2
 **Voleibol português.** `scripts/voleibol-pt.ts` lê os resultados da federação e só publica as previsões com 20 jogos testados e perda até 0,62.
 
 **Neon.** Com a memória cifrada do agendador recente (menos de uma hora), o bot não abre a base de dados e acerta-se com ela de seis em seis horas.
+
+## Vozes, ritmo e odd de fecho (27 de dezembro de 2026)
+
+**Vozes.** Nos 109 jogos gravados pela app, os agentes sem ligação ao favorito que leem os mesmos dados deram o mesmo voto em 95% a 100% das vezes. `VOICES` em `agent-evidence.ts` junta-os: últimos resultados, golos recentes, classificação, movimento da odd, onze inicial e finalização. Mais onze agentes passaram para o grupo dos que seguem o favorito. As percentagens do jogo não mudam; muda o acordo entre agentes, que deixa de contar ecos.
+
+**Ritmo ao vivo.** `TIP_GAP`: pelo menos 6 minutos entre duas apostas de futebol, começando pela mais forte. As outras modalidades esperam pelo futebol e pelo mesmo intervalo entre si.
+
+**Odd de fecho nos golos.** `closingGoalsChance` tira a hipótese dos mercados de golos da diferença e do total que as odds de fecho implicavam. Até aqui só se comparavam os mercados 1X2, 12 das 78 escolhas decididas. Os campeonatos abertos continuam sem comparação: não há odd de fecho.
+
+**Prognósticos entre 50% e 60%.** Tinham acertado 50,2% contra 54,8% previstos em 227 casos dos mesmos 92 jogos. Em 15 406 jogos desde julho de 2024, com a correção que já existia, a diferença por mercado fica entre 0 e 1,8 pontos nos tipos com mais de mil casos (ambas marcam 54,6 previsto e 54,5 real; mais de 2,5 golos 54,5 e 54,0). Não se mexeu: a série curta não chega para contrariar esta.
+
+**Ficheiros.** `evolution-agents`, `football` e `agent-prematch` foram partidos em `evolucao-modelos`, `matriz-golos`, `previsao-ao-vivo` e `estudo-pre-jogo`. O resultado de 80 jogos simulados ficou igual ao de antes, carácter a carácter.

@@ -50,7 +50,9 @@ export const FEED_HOURS = 60;
 const FIRST_MINUTE = 15, LAST_MINUTE = 76, MIN_P = 0.68, MAX_P = 0.88, IDEAL = 0.77;
 /** Enquanto não houver resultados que cheguem, envia-se pouco e só o mais seguro. */
 const TRIAL_MIN_P = 0.72, TRIAL_PER_HOUR = 5, TRIAL_PER_DAY = 16, HALF_TIME_PER_HOUR = 2;
-const PER_GAME = 2, GAME_GAP = 20 * MINUTE, PER_TURN = 2, PER_HOUR = 8, PER_DAY = 30;
+/** Entre duas apostas de futebol: saem uma a uma, começando pela mais forte, e não todas ao intervalo. */
+export const TIP_GAP = 6 * MINUTE;
+const PER_GAME = 2, GAME_GAP = 20 * MINUTE, PER_HOUR = 8, PER_DAY = 30;
 /** Um golo muda tudo e pode ser anulado: espera-se antes de propor ou de dar uma aposta como decidida. */
 const CALM = 3 * MINUTE, CONFIRM = 80_000;
 
@@ -175,9 +177,10 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
   for (const [id, state] of Object.entries(before.jogos)) if (!jogos[id] && apostas.some((t) => t.matchId === id && !settled(t))) jogos[id] = state;
 
   if (!paused) {
+    const spoke = (list: readonly LiveTip[]) => list.some((t) => !t.bot && !t.sport && now - Date.parse(t.em) < TIP_GAP);
     const known = new Set(apostas.map(tipKey)), today = dayOf(em), auto = apostas.filter((t) => !t.bot && !t.sport && !t.alta), lastHour = auto.filter((t) => now - Date.parse(t.em) < HOUR).length, day = auto.filter((t) => t.day === today).length;
     const trial = experience?.trial === true, least = trial ? TRIAL_MIN_P : MIN_P;
-    const room = Math.min(trial ? 1 : PER_TURN, (trial ? TRIAL_PER_HOUR : PER_HOUR) - lastHour, (trial ? TRIAL_PER_DAY : PER_DAY) - day);
+    const room = Math.min(spoke(apostas) ? 0 : 1, (trial ? TRIAL_PER_HOUR : PER_HOUR) - lastHour, (trial ? TRIAL_PER_DAY : PER_DAY) - day);
     // Ao intervalo há muitos jogos parados ao mesmo tempo: sem isto quase todas as apostas saíam nessa altura.
     const breaks = auto.filter((t) => isBreak(t.minuto) && now - Date.parse(t.em) < HOUR).length;
     const options = ready.flatMap(({ match, forecast }) => {
@@ -196,7 +199,7 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
 
     // Odds mais altas, à parte: uma por jogo, só com tipos já medidos nessa altura do jogo.
     const high = apostas.filter((t) => t.alta && !t.sport), highDay = high.filter((t) => t.day === today).length, highHour = high.filter((t) => now - Date.parse(t.em) < HOUR);
-    if (highDay < HIGH_PER_DAY && highHour.length < HIGH_PER_HOUR && !highHour.some((t) => now - Date.parse(t.em) < 6 * MINUTE)) {
+    if (highDay < HIGH_PER_DAY && highHour.length < HIGH_PER_HOUR && !spoke(apostas)) {
       // Vai variando a odd, para haver escolha a 1,60, a 1,90 e a 2,10.
       const ideal = HIGH_IDEALS[highDay % HIGH_IDEALS.length], sure = (minute: number) => (group: LiveChoice["group"]) => isMeasuredCell(measure, "football", minute, group) && allowed(measure, "football", minute, group);
       const found = ready.flatMap(({ match, forecast }) => {

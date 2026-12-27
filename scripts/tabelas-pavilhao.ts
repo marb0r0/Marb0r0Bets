@@ -64,7 +64,7 @@ export function findPlace(name: string, linhas: readonly Row[]): number | null {
   const same = linhas.filter(([, team]) => nameLikeness(clean, team) === 1), hits = same.length ? same : linhas.filter(([, team]) => shortNameOf(clean, team));
   return hits.length === 1 ? hits[0][0] : null;
 }
-type Official = { grupo: Group; artigo: string; linhas: Row[]; jogos?: SportRow[] } | { grupo: Group; falta: string };
+type Official = { grupo: Group; artigo: string; linhas: Row[]; jogos?: SportRow[]; nota?: string } | { grupo: Group; falta: string };
 /** Os textos de uma página, um por elemento, sem código nem estilos. */
 const tokens = (html: string): string[] => html.replace(/<(style|script|noscript)\b[\s\S]*?<\/\1>/gi, "").split(/<[^>]+>/).map((t) => plain(t)).filter(Boolean);
 /** "PÓVOA AC /BODEGÃO/CCR": o patrocinador não é nome. */
@@ -101,11 +101,14 @@ async function readVolley(grupo: Group, name: RegExp, year: number, page: (url: 
   const home = await page(FPV), season = `${year}/${String(year + 1).slice(2)}`, link = [...home.matchAll(/<a\b[^>]*href="[^"]*CompetitionHome\.aspx\?ID=(\d+)[^"]*"[^>]*>([\s\S]*?)<\/a>/gi)].map(([, id, text]) => ({ id, text: plain(text) })).find((l) => name.test(l.text) && l.text.includes(season));
   if (!link) return { grupo, falta: "prova não encontrada" };
   const linhas = volleyTable(await page(`${FPV}CompetitionStandings.aspx?ID=${link.id}`));
-  return linhas.length >= 8 ? { grupo, artigo: "Federação Portuguesa de Voleibol", linhas, jogos: volleyGames(tokens(await page(`${FPV}CompetitionMatches.aspx?ID=${link.id}`).catch(() => "")), grupo) } : { grupo, falta: `só ${linhas.length} equipas lidas` };
+  const parts = linhas.length >= 8 ? tokens(await page(`${FPV}CompetitionMatches.aspx?ID=${link.id}`).catch((error) => String(error))) : [], jogos = volleyGames(parts, grupo);
+  // Sem jogos lidos, fica no registo o que a página trazia, para se perceber o que mudou.
+  const first = parts.findIndex((t) => /\d{2}\/\d{2}\/\d{4}/.test(t));
+  return linhas.length >= 8 ? { grupo, artigo: "Federação Portuguesa de Voleibol", linhas, jogos, nota: jogos.length ? `${jogos.length} jogos` : `sem jogos em ${parts.length} textos: ${parts.slice(Math.max(0, first - 2), first + 16).join(" | ").slice(0, 400)}` } : { grupo, falta: `só ${linhas.length} equipas lidas` };
 }
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; events: readonly MultiSportEvent[]; fetcher?: typeof fetch; pause: () => Promise<unknown> };
 /** Muda quando muda a lista de provas, para reler logo. */
-const EDITION = 10;
+const EDITION = 11;
 type Saved = { em: string; v?: number; provas: Record<string, { ate: number; artigo: string; linhas: Row[] }> };
 export async function collectHallTables({ read, write, now, log, events, fetcher = fetch, pause }: Tools): Promise<void> {
   const nowMs = now.getTime(), before = read<Saved | null>("tabelas-pavilhao.json", null);
@@ -142,7 +145,7 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
       try {
         const got = await read();
         if ("falta" in got) notes.push(`${got.grupo} Portugal: ${got.falta}`);
-        else { if (got.jogos && got.grupo === "andebol") games.push(...got.jogos); else if (got.jogos) sets[got.grupo as VolleyGroup] = got.jogos; next.provas[`${got.grupo}|Portugal`] = { ate: nowMs, artigo: got.artigo, linhas: got.linhas }; notes.push(`${got.grupo} Portugal: ${got.linhas.length} equipas`); }
+        else { if (got.jogos && got.grupo === "andebol") games.push(...got.jogos); else if (got.jogos) sets[got.grupo as VolleyGroup] = got.jogos; next.provas[`${got.grupo}|Portugal`] = { ate: nowMs, artigo: got.artigo, linhas: got.linhas }; notes.push(`${got.grupo} Portugal: ${got.linhas.length} equipas${got.nota ? `, ${got.nota}` : ""}`); }
       } catch (error) { notes.push(`Portugal: ${error instanceof Error ? error.message : error}`); }
       await pause();
     }

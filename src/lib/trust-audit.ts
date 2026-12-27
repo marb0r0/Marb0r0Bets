@@ -2,7 +2,7 @@
  * Integridade de feeds, proveniência imutável de previsões, reconciliação de banca,
  * guarda estatística contra múltiplas comparações e recursos de jogo responsável.
  *
- * Alinhado com docs/ROADMAP_500_MELHORIAS.md (pontos 301–500).
+ * Alinhado com docs/arquivo/ROADMAP_500_MELHORIAS.md (pontos 301–500).
  */
 
 export type FeedFreshnessStatus = "fresh" | "aging" | "stale" | "missing";

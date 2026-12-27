@@ -2,7 +2,7 @@
 import { betNow } from "./aposta-agora.ts";
 import { buildSportTiers, tierOf, type SportTierBet } from "./apostas-modalidades.ts";
 import { TIERS } from "./bet-tiers.ts";
-import { HIGH_MAX_P, HIGH_MIN_P, tipKey, type Feed, type GameState, type LiveTip } from "./conversa.ts";
+import { HIGH_MAX_P, HIGH_MIN_P, tipKey, TIP_GAP, type Feed, type GameState, type LiveTip } from "./conversa.ts";
 import { dayOf } from "./day-picks.ts";
 import { gridView, type Cell } from "./distribuicoes.ts";
 import { settleSportPick, type SavedSportPick } from "./escolhas-modalidades.ts";
@@ -75,8 +75,8 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     // No início ainda não se viu nada; perto do fim já não há mercado.
     if (cells && at >= 0.2 && at <= 0.86) ready.push({ event: e, cells, at });
   }
-  const had = new Set(before.apostas.map(tipKey)), footballSpoke = feed.apostas.some((t) => !t.sport && !had.has(tipKey(t)));
-  if (!paused && !footballSpoke) for (const high of [false, true]) {
+  const had = new Set(before.apostas.map(tipKey)), footballSpoke = feed.apostas.some((t) => !t.sport && !had.has(tipKey(t))), wait = feed.apostas.some((t) => t.sport && !t.bot && now - Date.parse(t.em) < TIP_GAP);
+  if (!paused && !footballSpoke && !wait) for (const high of [false, true]) {
     const today = dayOf(em), own = apostas.filter((t) => t.sport && Boolean(t.alta) === high), [perHour, perDay] = high ? [HIGH_PER_HOUR, HIGH_PER_DAY] : [PER_HOUR, PER_DAY], ideal = high ? 0.55 : IDEAL;
     if (own.filter((t) => now - Date.parse(t.em) < 3_600_000).length >= perHour || own.filter((t) => t.day === today).length >= perDay) continue;
     const least = high ? HIGH_MIN_P : experience?.trial ? TRIAL_MIN_P : MIN_P;
