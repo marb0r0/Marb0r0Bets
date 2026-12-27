@@ -40,7 +40,7 @@ export function readApiSports(rows: Row[], sport: ApiSport): MultiSportEvent[] {
 type Saved = { em: number; events: MultiSportEvent[]; /** Campeonatos nacionais com jogos neste dia. */ ligas?: Array<[id: number, season: number, chave: string]> };
 export const MAX_DAY = 85;
 const lisbon = (now: number) => new Date(now).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
-const BASE: Record<PriceSport, string> = { football: "https://v3.football.api-sports.io", handball: "https://v1.handball.api-sports.io", volleyball: "https://v1.volleyball.api-sports.io" };
+const BASE: Record<PriceSport, string> = { football: "https://v3.football.api-sports.io", handball: "https://v1.handball.api-sports.io", volleyball: "https://v1.volleyball.api-sports.io", basketball: "https://v1.basketball.api-sports.io", hockey: "https://v1.hockey.api-sports.io", "american-football": "https://v1.american-football.api-sports.io", baseball: "https://v1.baseball.api-sports.io", rugby: "https://v1.rugby.api-sports.io" };
 export type ApiError = "sem_chave" | "fora_do_plano" | "limite" | "indisponivel";
 export type Reach = { key: string; fetcher?: typeof fetch; now?: number; store?: Store };
 const storeOf = (o: Reach) => o.store ?? sharedStore("api-sports-v4");

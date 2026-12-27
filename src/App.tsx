@@ -2174,6 +2174,7 @@ export default function App() {
                   slip={slip}
                   togglePick={togglePick}
                   onOpenGame={(id, kickoff) => openGameAt(kickoff, id)}
+                  onOpenSport={(home) => { setSportTab("all"); setSportsSearch(home); setPage("Outras modalidades"); }}
                   onPicks={() => { setScannerTab("scanner"); setPage("Scanner e simulador"); }}
                   onResults={() => { setResultsView("geral"); setScannerTab("results"); setPage("Scanner e simulador"); }}
                 />

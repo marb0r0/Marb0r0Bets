@@ -10,6 +10,8 @@ import { followBet, type BetState } from "../../lib/apostas-dia";
 import { liveCells, sportReasons, startLabel } from "../../lib/sport-card";
 import { pt } from "../../pt/texto";
 import { similarBets } from "../../lib/parecidas";
+import { useMelhores } from "../../hooks/useMelhores";
+import { PRICE_SPORTS, type PriceSport } from "../../lib/casas";
 import { useBank } from "../Banca";
 import { eventPlaces, NO_PLACES } from "../../lib/lugares";
 import Casas from "../Casas";
@@ -33,7 +35,7 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
   whole?: boolean;
   head?: ReactNode;
 }) {
-  const bank = useBank(), file = usePlaces();
+  const bank = useBank(), file = usePlaces(), melhores = useMelhores();
   const [shared, setShared] = useState<PublicSportPicks | null>(null);
   const [tier, setTier] = useState<TierId>(() => loadPrefs().tier);
   useEffect(() => {
@@ -66,14 +68,14 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
           <Escolha
             key={`${p.matchId}:${p.market}`} jogo={<><SportIcon sport={p.sport} size={20} /><span>{home} <Lugar place={lugares[0]} /> – {away} <Lugar place={lugares[1]} /><small>{p.liga}</small></span></>}
             quando={event?.phase === "in" ? <b className="coupon-live">{event.homeScore ?? 0}–{event.awayScore ?? 0}, {pt(event.detail) || "em direto"}</b> : <time dateTime={p.kickoff}>{p.score ?? startLabel(p.kickoff, day)}</time>}
-            titulo={p.title} probability={p.probability} odds={p.odds} casa={p.casa === true} active={active} bank={open ? bank : null} parecidas={started ? null : similarBets(shared?.escolhas ?? [], p)}
+            titulo={p.title} probability={p.probability} odds={p.odds} casa={p.casa === true} active={active} bank={open ? bank : null} melhor={open ? melhores[`${p.matchId}|${p.market}|${p.title}`] : undefined} parecidas={started ? null : similarBets(shared?.escolhas ?? [], p)}
             estado={started ? <BetStateTag state={state} done={p.won !== undefined} /> : undefined}
             label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, odd ${p.casa ? "" : "mínima "}${two(p.odds)}`}
             onToggle={togglePick && open ? () => togglePick({ id: key, matchId: p.matchId, match: p.match.replace(" – ", " vs "), league: p.liga, market: p.market, selection: p.selection, odds: p.odds, oddsSource: p.casa ? "book" : "fair", probability: p.probability, sport: p.sport, kickoff: p.kickoff }) : undefined}
           >
             {event && <>
               {open && sportReasons(event).length > 0 && <ul>{sportReasons(event).map((r) => <li key={r}>{r}</li>)}</ul>}
-              {open && (p.sport === "handball" || p.sport === "volleyball") && <Casas game={{ id: p.matchId, desporto: p.sport, casa: home, fora: away, inicio: p.kickoff }} bet={p} minimum={1 / p.probability} />}
+              {open && (PRICE_SPORTS as readonly string[]).includes(p.sport) && <Casas game={{ id: p.matchId, desporto: p.sport as PriceSport, casa: home, fora: away, inicio: p.kickoff }} bet={p} minimum={1 / p.probability} />}
               <div className="day-pick-more"><button type="button" className="link-btn" onClick={() => onOpen(p.matchId)}>Ver o jogo <ChevronRight size={15} /></button></div>
             </>}
           </Escolha>

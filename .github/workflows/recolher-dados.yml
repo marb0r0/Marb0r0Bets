@@ -19,6 +19,8 @@ on:
       - "scripts/mercado.ts"
       - "scripts/finais.ts"
       - "scripts/lugares.ts"
+      - "scripts/tabelas-pavilhao.ts"
+      - "scripts/medir-vivo.ts"
       - "scripts/pontos-modalidades.ts"
 
 permissions:

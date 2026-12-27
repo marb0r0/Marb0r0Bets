@@ -21,6 +21,7 @@ import type { ArchiveIndex, ArchiveMonth } from "../src/lib/arquivo.ts";
 import type { Evolution } from "../src/lib/evolucao.ts";
 import type { PlacesFile } from "../src/lib/lugares.ts";
 import type { LiveFile } from "../src/lib/conversa.ts";
+import type { LiveMeasure } from "../src/lib/vivo-medida.ts";
 import type { CountFile } from "../src/lib/contagem.ts";
 import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
@@ -89,6 +90,8 @@ export const loadPlaces = (fetcher?: typeof fetch) => readData<PlacesFile>("luga
 export const loadCounts = (fetcher?: typeof fetch) => readData<CountFile>("contagem.json", fetcher);
 /** Apostas ao vivo já guardadas pela recolha. */
 export const loadLiveTips = (fetcher?: typeof fetch) => readData<LiveFile>("vivo.json", fetcher);
+/** O acerto das apostas ao vivo em cada altura do jogo, medido em jogos acabados. */
+export const loadLiveMeasure = (fetcher?: typeof fetch) => readData<LiveMeasure>("vivo-medida.json", fetcher);
 export const loadCouncil = (fetcher?: typeof fetch) => readData<CouncilFile>("conselho.json", fetcher);
 export const loadMarket = (fetcher?: typeof fetch) => readData<MarketFile>("mercado.json", fetcher);
 /** Carrega o Elo de clubes, as odds dos jogos anteriores e o conselho para os jogos lidos a seguir. Sem eles a previsão fica com o modelo base. */

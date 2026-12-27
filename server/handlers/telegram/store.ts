@@ -12,7 +12,8 @@ import { createEmptyProAgentsState, normalizeProAgentsState, type ProAgentsMetaS
 import { createEmptyStudySnapshot, type AutonomousStudySnapshot } from "../../autonomous-study.ts";
 import { createEmptyLearningState, normalizeLearningState, type TelegramLearningState, type TelegramSubscriberPrefs, type TelegramTrackedPick } from "../../../src/lib/telegram-alerts.ts";
 import { parseJsonBody, type ApiRequest } from "../../http-utils.ts";
-import { isAuthorizedCron } from "../telegram.ts";
+import { getTargetSubscribers, isAuthorizedCron } from "../telegram.ts";
+import { rememberTargets } from "../../telegram-cartoes.ts";
 
 export type TelegramStore = {
   sentKeys: Record<string, number>;
@@ -379,6 +380,8 @@ function persistStore(store: TelegramStore): void {
 
 export async function persistStoreAsync(store: TelegramStore): Promise<void> {
   pruneStore(store);
+  // Quem entra, sai ou se cala passa logo a contar para os cartões ao vivo.
+  if (!memoryUnknown()) await rememberTargets(getTargetSubscribers(store, "live").map((s) => s.chatId)).catch(() => undefined);
   memoryStore = store;
   storeInDatabase = false;
   if (process.env.DATABASE_URL?.trim() && databaseReadable) {

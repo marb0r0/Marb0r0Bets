@@ -8,6 +8,7 @@ import type { EvidenceSummary } from "./evidence.ts";
 import type { DayBets } from "./apostas-dia.ts";
 import type { ArchiveMonth } from "./arquivo.ts";
 import type { Evolution } from "./evolucao.ts";
+import type { LiveMeasure } from "./vivo-medida.ts";
 import type { LiveFile } from "./conversa.ts";
 import type { CountFile } from "./contagem.ts";
 import type { PlacesFile } from "./lugares.ts";
@@ -122,6 +123,7 @@ export const fetchArchive = (month: string) => get<{ arquivo: ArchiveMonth | nul
 export const fetchEvolution = kept<Evolution>(() => get<{ evolucao: Evolution | null }>("evolucao").then((r) => r?.evolucao ?? null));
 export const fetchCounts = kept<CountFile>(() => get<{ contagem: CountFile | null }>("contagem").then((r) => r?.contagem ?? null));
 
+export const fetchLiveMeasure = kept<LiveMeasure>(() => get<{ medida: LiveMeasure | null }>("vivo-medida").then((r) => r?.medida ?? null), 30 * 60_000);
 export const fetchLiveFile = kept<LiveFile>(() => get<{ vivo: LiveFile | null }>("vivo").then((r) => (Array.isArray(r?.vivo?.apostas) ? r.vivo : null)));
 
 const profiles = new Map<string, Promise<Record<string, TeamProfile>>>();

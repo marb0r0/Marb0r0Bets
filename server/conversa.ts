@@ -1,14 +1,23 @@
 /** O relógio da conversa das apostas ao vivo. Avança quando alguém tem a app aberta ou quando passa o relógio dos avisos. */
-import { advance, EMPTY_FEED, isTip, makeTip, mergeTips, tipKey, type Feed } from "../src/lib/conversa.ts";
+import { priceKey, readLivePrices } from "../src/lib/casas.ts";
+import { advanceSports } from "../src/lib/conversa-outras.ts";
+import { advance, EMPTY_FEED, isTip, makeTip, mergeTips, tipKey, type Feed, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
+import { setElo } from "../src/lib/elo.ts";
+import { leaguesOnDay } from "../src/lib/ligas-modalidades.ts";
+import { loadMultiSportEventsForDateStr } from "../src/lib/multi-sport.ts";
+import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
+import { setPoints } from "../src/lib/pontos.ts";
+import { askApi } from "./api-sports.ts";
+import { apiFootballKey } from "./env.ts";
 import { MARKET_TITLES } from "../src/lib/bet-tiers.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
-import { loadLiveTips, loadPublicPicks } from "./dados.ts";
+import { loadElo, loadLiveMeasure, loadLiveTips, loadPoints, loadPublicPicks } from "./dados.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, KEEP = 10 * DAY, HOUR = 3_600_000;
 export const conversaStore = (): Store => sharedStore("conversa-v1");
-type Options = { now?: number; store?: Store; board?: (date: string) => Promise<Board | null> };
+type Options = { now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
 /** Só se carrega quando é preciso: o quadro puxa metade do servidor. */
 const liveBoard = async (date: string) => (await import("./handlers/football-board.ts")).currentBoard(date);
 
@@ -38,14 +47,54 @@ async function turn(options: Options): Promise<Feed> {
   const byId = new Map<string, MatchView>();
   for (const b of boards) for (const m of b?.matches ?? []) if (!byId.has(m.id) || byId.get(m.id)!.phase === "pre") byId.set(m.id, m);
   const picks = await loadPublicPicks().catch(() => null), paused = process.env.RECOMMENDATIONS_PAUSED === "1";
-  const next = advance(feed, { matches: [...byId.values()], picks: picks?.escolhas ?? [], now, paused });
+  const measure = await loadLiveMeasure().catch(() => null), turnOf = { matches: [...byId.values()], picks: picks?.escolhas ?? [], now, paused, measure };
+  let next = advance(feed, turnOf);
+  const had = new Set(feed.apostas.map(tipKey)), born = next.apostas.filter((t) => !had.has(tipKey(t)));
+  if (born.length) {
+    // Só se gasta um pedido de odds quando há mesmo uma aposta para enviar; com os preços à vista volta-se a escolher.
+    const price = await (options.prices ?? livePrices)(turnOf.matches.filter((m) => m.phase === "in"), now).catch(() => null);
+    if (price) next = advance(feed, { ...turnOf, price });
+  }
+  if (measure && Object.keys(measure.desportos).length > 1) next = advanceSports(next, { events: await (options.events ?? sportEvents)(now).catch(() => []), before: feed, measure, now, paused });
   // Uma aposta do bot pode ter entrado enquanto se liam os jogos.
   const latest = await store.get<Feed>("conversa").catch(() => null), known = new Set(next.apostas.map(tipKey));
   const late = (latest?.apostas ?? []).filter((t) => !known.has(tipKey(t)) && now - Date.parse(t.em) < HOUR);
   const saved = late.length ? { ...next, apostas: mergeTips(next.apostas, late) } : next;
   await store.set("conversa", saved, KEEP);
+  const fresh = saved.apostas.filter((t) => !had.has(tipKey(t)) && !t.bot && now - Date.parse(t.em) < 60_000);
+  if (fresh.length) await (options.push ?? (async (tips) => (await import("./avisos.ts")).pushTips(tips, { now })))(fresh).catch(() => 0);
+  await (options.cards ?? (async (value) => (await import("./telegram-cartoes.ts")).deliverCards(value)))(saved).catch(() => null);
   return saved;
 }
+const DATE = (day: string) => `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
+/** Jogos de hoje das provas com medição ao vivo. De madrugada ainda decorrem os americanos do dia anterior. */
+async function sportEvents(now: number): Promise<MultiSportEvent[]> {
+  const [elo, points] = await Promise.all([loadElo(), loadPoints()]);
+  setElo(elo); setPoints(points);
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" }).format(now)), days = hour < 10 ? [footballDateKey(-1), footballDateKey(0)] : [footballDateKey(0)];
+  return (await Promise.all(days.map((day) => { const names = leaguesOnDay(DATE(day)).filter((l) => LIVE_SLUGS.has(l.slug)).map((l) => l.name); return names.length ? loadMultiSportEventsForDateStr(DATE(day), true, new Set(names)) : []; }))).flat();
+}
+const LIVE_SLUGS = new Set(["nba", "wnba", "nhl", "nfl"]);
+const PRICES_CAP = 92;
+/** Que mercados trouxe a última leitura, para se poder conferir. */
+export type PriceNote = { em: number; jogos: number; mercados: string[]; erro?: string };
+/** As odds ao vivo de todos os jogos vêm num só pedido. */
+async function livePrices(matches: readonly MatchView[], now: number): Promise<LivePrice | null> {
+  const reach = { key: apiFootballKey() }, store = conversaStore();
+  type Row = Parameters<typeof readLivePrices>[0] & { fixture?: { id?: number } };
+  const reply = await askApi<Row>("football", "odds/live", PRICES_CAP, reach), note = (value: PriceNote) => store.set("odds", value, 3 * DAY).catch(() => undefined);
+  if ("error" in reply) { await note({ em: now, jogos: 0, mercados: [], erro: reply.error }); return null; }
+  await note({ em: now, jogos: reply.rows.length, mercados: [...new Set(reply.rows.flatMap((r) => (r.odds ?? []).map((o) => o.name ?? "")))].slice(0, 60) });
+  const byId = new Map(reply.rows.map((r) => [r.fixture?.id, r])), { findFixture } = await import("./handlers/casas.ts"), tables = new Map<string, ReturnType<typeof readLivePrices>>();
+  for (const m of matches) { const id = await findFixture(m.home, m.away, Date.parse(m.kickoff), reach), row = id ? byId.get(id) : undefined; if (row) tables.set(m.id, readLivePrices(row)); }
+  return (match, market) => {
+    const table = tables.get(match.id), key = table && priceKey({ market, title: "" }, match.home, match.away);
+    // Um golo que uma das fontes ainda não viu torna o preço errado.
+    if (!table || !key || !table.golos || table.golos[0] !== match.homeScore || table.golos[1] !== match.awayScore) return null;
+    return table.precos[key] ?? null;
+  };
+}
+export const lastPrices = (): Promise<PriceNote | null> => conversaStore().get<PriceNote>("odds");
 
 /** As jogadas ao vivo que o bot envia entram na mesma conversa e contam nos mesmos resultados. */
 export async function noteBotTip(match: MatchView, market: string, probability: number, reason: string, options: { now?: number; store?: Store } = {}): Promise<boolean> {

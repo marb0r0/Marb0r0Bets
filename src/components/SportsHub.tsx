@@ -20,7 +20,7 @@ import type { SlipPick } from "../types";
 import { fetchElo, fetchPoints } from "../lib/dados-client";
 import { setPoints } from "../lib/pontos";
 import { WORLD_LEAGUES } from "../lib/basquete-mundo";
-import { LiveCredit } from "./LiveCredit";
+import { LiveCredit, TableCredit } from "./LiveCredit";
 import { setElo } from "../lib/elo";
 import { emptySport, SPORT_ORDER } from "../lib/ligas-modalidades";
 import { pushStateToServer } from "../lib/server-sync";
@@ -596,6 +596,7 @@ export default function SportsHub({
         )}
       </section>
       {enrichedEvents.some((event) => event.slugs) && <LiveCredit />}
+      {enrichedEvents.some((event) => event.sport === "handball" || event.sport === "volleyball") && <TableCredit />}
     </div>
   );
 }
