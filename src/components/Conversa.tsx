@@ -228,7 +228,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
           <h2>Acerto ao vivo</h2>
           {all.length ? <div className="conversa-acerto"><Anel real value={allWon / all.length} size={74} /><p><b>{allWon} certas em {all.length}</b>{TIERS.map(({ id, name }) => { const own = all.filter((t) => t.tier === id); return own.length ? <span key={id}>{name}: {own.filter((t) => t.won).length} em {own.length}</span> : null; })}</p></div> : <p className="muted-inline">Aparece com a primeira aposta decidida.</p>}
           {all.length > 0 && all.length < FEW && <p className="muted-inline">Ainda é cedo para tirar conclusões.</p>}
-          {all.length > 0 && all.length < TRIAL_CASES && <p className="muted-inline">Em prova até {TRIAL_CASES} apostas fechadas: enviamos menos e só as mais seguras.</p>}
+          {all.length > 0 && all.length < TRIAL_CASES && <p className="muted-inline">Em prova até {TRIAL_CASES} apostas fechadas: enviamos menos.</p>}
           <button type="button" className="link-btn" onClick={onResults}>Ver todos os resultados <ChevronRight size={15} /></button>
         </section>
       </aside>
