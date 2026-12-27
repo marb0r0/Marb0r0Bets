@@ -237,9 +237,36 @@ export function liveGoals(home: number, away: number, shape: GoalShape, now: rea
   const sum = [...map.values()].reduce((s, v) => s + v, 0);
   return [...map].filter(([, p]) => p > 0).map(([key, p]) => ({ h: Math.floor(key / 1000), a: key % 1000, p: p / sum }));
 }
+/**
+ * O que os jogos acabados mostram para lá da conta simples: `volta` é a parte da vantagem que costuma perder-se até ao
+ * fim, e a incerteza que falta é `sd² × (a × tempo que falta + b)`, para a margem e para o total.
+ */
+export type Rhythm = { volta: number; margem: [a: number, b: number]; total: [a: number, b: number]; n: number };
+export const PLAIN_RHYTHM: Rhythm = { volta: 0, margem: [1, 0], total: [1, 0], n: 0 };
+export type RhythmSample = { left: number; lead: number; pre: { margin: number; total: number }; sd: { total: number; margem: number }; rest: { margin: number; total: number } };
+/** Aprende o ritmo de uma prova com jogos acabados, vistos no fim de cada período. */
+export function learnRhythm(samples: readonly RhythmSample[]): Rhythm | null {
+  if (samples.length < 600) return null;
+  let xy = 0, xx = 0;
+  for (const s of samples) { const x = s.lead * s.left; xy += x * (s.rest.margin - s.pre.margin * s.left); xx += x * x; }
+  const volta = Math.min(0.6, Math.max(0, -xy / Math.max(1, xx)));
+  const spread = (value: (s: RhythmSample) => number): [number, number] => {
+    // Reta entre o tempo que falta e o erro ao quadrado, em proporção do desvio de um jogo inteiro.
+    let n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const s of samples) { const y = value(s); n += 1; sx += s.left; sy += y; sxx += s.left ** 2; sxy += s.left * y; }
+    const a = (n * sxy - sx * sy) / Math.max(1e-9, n * sxx - sx * sx), b = (sy - a * sx) / n, keep = (v: number, low: number, high: number) => Number(Math.min(high, Math.max(low, v)).toFixed(4));
+    return [keep(a, 0.6, 1.8), keep(b, 0, 0.25)];
+  };
+  return {
+    volta: Number(volta.toFixed(4)), n: samples.length,
+    margem: spread((s) => (s.rest.margin - s.pre.margin * s.left + volta * s.lead * s.left) ** 2 / s.sd.margem ** 2), total: spread((s) => (s.rest.total - s.pre.total * s.left) ** 2 / s.sd.total ** 2),
+  };
+}
 /** O que falta de um jogo de muitos pontos: a incerteza encolhe com o tempo (Stern, 1994). */
-export function livePoints(pre: { margin: number; total: number }, sd: { total: number; margem: number }, now: readonly [number, number], left: number): Cell[] {
-  const root = Math.sqrt(Math.max(0.002, left)), m0 = now[0] - now[1] + pre.margin * left, t0 = now[0] + now[1] + pre.total * left, sm = Math.max(0.6, sd.margem * root), st = Math.max(0.6, sd.total * root);
+export function livePoints(pre: { margin: number; total: number }, sd: { total: number; margem: number }, now: readonly [number, number], left: number, rhythm: Rhythm = PLAIN_RHYTHM): Cell[] {
+  // No último instante já não há margem para mais nada: a parte fixa também se apaga.
+  const wide = ([a, b]: readonly [number, number]) => Math.sqrt(Math.max(0.002, a * left + b * Math.min(1, left / 0.08)));
+  const m0 = now[0] - now[1] + pre.margin * left - rhythm.volta * (now[0] - now[1]) * left, t0 = now[0] + now[1] + pre.total * left, sm = Math.max(0.6, sd.margem * wide(rhythm.margem)), st = Math.max(0.6, sd.total * wide(rhythm.total));
   const cells: Cell[] = [], low = Math.max(now[0] + now[1], Math.floor(t0 - 3.6 * st)), high = Math.ceil(t0 + 3.6 * st), from = Math.floor(m0 - 3.6 * sm), to = Math.ceil(m0 + 3.6 * sm);
   const step = Math.max(1, Math.floor((high - low) / 70));
   for (let t = low; t <= high; t += step) for (let m = from; m <= to; m++) {

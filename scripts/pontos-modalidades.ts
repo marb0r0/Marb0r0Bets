@@ -216,6 +216,8 @@ export async function collectPoints(tools: Tools): Promise<void> {
     file.ligas[WORLD] = { ...publishModel(best, shares(world.medido), now.getTime() - 200 * DAY), conselho: publishCouncil("basketball", conselho, world.conselho, WORLD_BASE, now.getTime() - 60 * DAY) };
     log(`especialistas basquetebol europeu: margem ${conselho.margem.ganho}% [${conselho.margem.intervalo.join(" a ")}] em ${conselho.margem.n}; total ${conselho.total.ganho}% [${conselho.total.intervalo.join(" a ")}]`);
   }
+  // O ritmo ao vivo mede-se noutro passo (medir-vivo.ts); aqui só não se perde.
+  for (const [id, league] of Object.entries(before?.ligas ?? {})) if (league.ritmo && file.ligas[id] && !file.ligas[id].ritmo) file.ligas[id] = { ...file.ligas[id], ritmo: league.ritmo };
   write("pontos.json", file);
 }
 

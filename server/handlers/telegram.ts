@@ -8,10 +8,12 @@ import { loadClubs, loadLeagueHistory, loadCounts, loadPublicPicks, loadSeal, lo
 import { addOpenGames, openDay } from "../open-games.ts";
 import { buildBetTiers } from "../../src/lib/bet-tiers.ts";
 import { rankClubs } from "../../src/lib/duelo.ts";
-import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, countLines, formatCounts, formatDuel, formatPublicRecord, formatSeason, formatSportPicks, formatTeamMatch, helpText, KEYBOARD, viewButtons, type View } from "../../src/lib/telegram-escolhas.ts";
-import { ensureButtons, handleCallback, UPDATES, viewText, type Callback } from "./telegram/botoes.ts";
+import { alertsButtons, alertsText, BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, countLines, formatCounts, formatDuel, formatPublicRecord, formatSeason, formatSportPicks, formatTeamMatch, helpText, KEYBOARD, viewButtons, type View } from "../../src/lib/telegram-escolhas.ts";
+import { ensureButtons, handleCallback, prefsOf, UPDATES, viewText, type Callback } from "./telegram/botoes.ts";
 import { conversaTurn } from "../conversa.ts";
-import { deliveredCards, rememberTargets, sendCard } from "../telegram-cartoes.ts";
+import { sharedMemory } from "../memoria.ts";
+import { deliveredCards, sendCard } from "../telegram-cartoes.ts";
+import { noteChange, rememberTargets, type Target } from "../telegram-inscritos.ts";
 import { trackLiveCards } from "./telegram/tracking.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
 import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
@@ -94,9 +96,9 @@ export function getTargetSubscribers(store: TelegramStore, kind: "pre" | "live")
 }
 
 /** Com a base de dados parada só se conhece a conversa que o dono configurou; `certo` diz se a lista é a completa. */
-export async function liveTargets(): Promise<{ ids: string[]; certo: boolean }> {
+export async function liveTargets(): Promise<{ lista: Target[]; certo: boolean }> {
   const store = await hydrateStoreAsync();
-  return memoryUnknown() ? { ids: getDefaultChatIds(), certo: false } : { ids: getTargetSubscribers(store, "live").map((s) => s.chatId), certo: true };
+  return { lista: getTargetSubscribers(store, "live"), certo: !memoryUnknown() };
 }
 
 export function sleep(ms: number): Promise<void> {
@@ -1035,7 +1037,7 @@ export async function runScheduledLiveScan() {
 
   const live = board.matches.filter(m => m.phase === "in");
   // As apostas ao vivo são as da página da app: a conversa avança aqui também e é ela que envia os cartões.
-  await rememberTargets(targets.map((t) => t.chatId)).catch(() => undefined);
+  await rememberTargets(targets).catch(() => undefined);
   const before = await deliveredCards(), feed = await conversaTurn().catch(() => null), after = await deliveredCards();
   const cards = Object.entries(after).filter(([key]) => !before[key]).reduce((n, [, s]) => n + Object.keys(s.chats).length, 0);
   sent += cards;
@@ -1198,15 +1200,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
   if (!parsed.command) return res.status(200).json({ ok: true, ignored: true });
 
   const store = await hydrateStoreAsync();
-  const prev: TelegramSubscriberPrefs = store.subscribers[chatIdRaw] ?? {
-    chatId: chatIdRaw,
-    active: true,
-    preMatch: true,
-    live: true,
-    minEv: 0.02,
-    leagues: [],
-    updatedAt: new Date().toISOString(),
-  };
+  const prev: TelegramSubscriberPrefs = { ...prefsOf(store, chatIdRaw) };
 
   const e = escapeTelegramMarkdownV2;
   const siteUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
@@ -1217,7 +1211,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     prev.active = true;
     prev.updatedAt = new Date().toISOString();
     store.subscribers[chatIdRaw] = prev;
-    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Recebes a lista de jogos às 00:01, um prognóstico por jogo antes de começar, outro ao vivo só se algum lhe passar à frente, e o resumo às 23:59.")}\n\n${helpText()}`;
+    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Recebes a lista de jogos às 00:01, um prognóstico por jogo antes de começar, as apostas ao vivo da app em cartão e o resumo às 23:59. Com /alertas escolhes os desportos e campeonatos.")}\n\n${helpText()}`;
     withButtons = true;
     await setBotMenu();
   } else if (parsed.command === "stop") {
@@ -1225,6 +1219,8 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     prev.updatedAt = new Date().toISOString();
     store.subscribers[chatIdRaw] = prev;
     reply = e("Alertas silenciados. Envia /start quando quiseres reativar.");
+  } else if (parsed.command === "alertas") {
+    reply = alertsText(prev);
   } else if (parsed.command === "ev") {
     if (typeof parsed.value === "number") {
       prev.minEv = parsed.value;
@@ -1440,12 +1436,15 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     withButtons = true;
   }
 
-  if (memoryUnknown() && (parsed.command === "start" || parsed.command === "stop" || (parsed.command === "ev" && typeof parsed.value === "number"))) {
+  const changed = parsed.command === "start" || parsed.command === "stop" || (parsed.command === "ev" && typeof parsed.value === "number");
+  if (changed) await noteChange(prev).catch(() => undefined);
+  // Sem base de dados, a memória partilhada guarda a escolha até o bot a poder passar para lá.
+  if (changed && memoryUnknown() && !sharedMemory()) {
     reply = e("A base de dados está em pausa e não consigo guardar a tua escolha. Repete o comando quando ela voltar.");
   }
   await persistStoreAsync(store);
   if (canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: 20, minIntervalMs: 800 }).allowed) {
-    const r = await sendTelegramMessage(chatIdRaw, reply, withButtons && privateChat ? { replyMarkup: KEYBOARD } : view ? { replyMarkup: viewButtons(view) } : {});
+    const r = await sendTelegramMessage(chatIdRaw, reply, withButtons && privateChat ? { replyMarkup: KEYBOARD } : parsed.command === "alertas" ? { replyMarkup: alertsButtons(prev) } : view ? { replyMarkup: viewButtons(view) } : {});
     if (r.ok) recordChatSend(store.rateLimits, chatIdRaw);
     await persistStoreAsync(store);
   }

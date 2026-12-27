@@ -10,7 +10,7 @@ import { duel, findClubs, plainName, type RankedClub } from "./duelo.ts";
 import { SEASON_LEAGUES, type SeasonFile } from "./epoca.ts";
 import { forecastProbabilities, type MatchView } from "./football.ts";
 import type { SealHead } from "./selo.ts";
-import { escapeTelegramMarkdownV2 as e } from "./telegram-alerts.ts";
+import { escapeTelegramMarkdownV2 as e, type TelegramSubscriberPrefs } from "./telegram-alerts.ts";
 
 const ICON: Record<TierId, string> = { cautelosas: "🟢", normais: "🟡", arriscadas: "🔴" };
 const PER_TIER = 8;
@@ -206,13 +206,42 @@ export function viewButtons(view: View): { inline_keyboard: Array<Array<{ text: 
   ] };
 }
 
+/** O que uma conversa quer receber ao vivo. */
+export type LiveChoiceOf = Pick<TelegramSubscriberPrefs, "active" | "live" | "semDesportos" | "ligas" | "resumo">;
+const LIVE_CHOICES = [["football", "⚽ Futebol"], ["basketball", "🏀 Basquetebol"], ["hockey", "🏒 Hóquei no gelo"], ["american-football", "🏈 Futebol americano"]] as const;
+const LIVE_LEAGUES = [["todas", "Todos os campeonatos"], ["grandes", "Só os grandes"], ["portugal", "Só Portugal"]] as const;
+export const alertsText = (prefs: LiveChoiceOf): string => [
+  `⚙️ *${e("O que recebes ao vivo")}*`, "",
+  e(!prefs.active ? "Os alertas estão silenciados. Envia /start para voltares a receber." : "Carrega para ligar ou desligar. O que escolhes aqui só muda as apostas ao vivo desta conversa."),
+  e(`Futebol: ${LIVE_LEAGUES.find(([id]) => id === (prefs.ligas ?? "todas"))![1].toLowerCase()}.`),
+].join("\n");
+export const alertsButtons = (prefs: LiveChoiceOf) => {
+  const off = prefs.semDesportos ?? [], mark = (on: boolean) => (on ? "✅" : "⬜"), sports = LIVE_CHOICES.map(([id, name]) => ({ text: `${mark(!off.includes(id))} ${name}`, callback_data: `a:d:${id}` }));
+  return { inline_keyboard: [
+    sports.slice(0, 2), sports.slice(2),
+    ...LIVE_LEAGUES.map(([id, name]) => [{ text: `${(prefs.ligas ?? "todas") === id ? "🔘" : "⚪"} ${name}`, callback_data: `a:l:${id}` }]),
+    [{ text: `${mark(prefs.resumo !== false)} Resumo no fim do dia`, callback_data: "a:r" }],
+  ] };
+};
+/** Aplica um toque num botão; `null` se não for um botão dos alertas. */
+export function toggleAlert(prefs: TelegramSubscriberPrefs, data: string, now: string): TelegramSubscriberPrefs | null {
+  const [kind, what, value] = data.split(":");
+  if (kind !== "a") return null;
+  if (what === "r") return { ...prefs, resumo: prefs.resumo === false, updatedAt: now };
+  if (what === "l") { const found = LIVE_LEAGUES.find(([id]) => id === value); return found ? { ...prefs, ligas: found[0], updatedAt: now } : null; }
+  if (what !== "d" || !LIVE_CHOICES.some(([id]) => id === value)) return null;
+  const off = prefs.semDesportos ?? [];
+  return { ...prefs, semDesportos: off.includes(value) ? off.filter((s) => s !== value) : [...off, value], updatedAt: now };
+}
+
 /** Botões por baixo da caixa de texto: escrevem o comando por ti. */
-export const BUTTONS: Record<string, string> = { "🎯 Escolhas do dia": "/picks", "🔴 Ao vivo": "/live", "🏅 Modalidades": "/modalidades", "🗓 Jogos de hoje": "/hoje", "🧮 Contagem": "/contagem", "📊 Registo": "/registo" };
-export const KEYBOARD = { keyboard: [0, 2, 4].map((at) => Object.keys(BUTTONS).slice(at, at + 2)).map((row) => row.map((text) => ({ text }))), resize_keyboard: true, is_persistent: true };
+export const BUTTONS: Record<string, string> = { "🎯 Escolhas do dia": "/picks", "🔴 Ao vivo": "/live", "🏅 Modalidades": "/modalidades", "🗓 Jogos de hoje": "/hoje", "🧮 Contagem": "/contagem", "📊 Registo": "/registo", "⚙️ Alertas": "/alertas" };
+export const KEYBOARD = { keyboard: [0, 2, 4, 6].map((at) => Object.keys(BUTTONS).slice(at, at + 2)).map((row) => row.map((text) => ({ text }))), resize_keyboard: true, is_persistent: true };
 export const BOT_MENU = [
   { command: "picks", description: "Escolhas do dia, as mesmas da app" },
   { command: "jogo", description: "Prognóstico de uma equipa: /jogo Benfica" },
-  { command: "live", description: "Jogos a decorrer" },
+  { command: "live", description: "Apostas ao vivo abertas" },
+  { command: "alertas", description: "Escolher os desportos e campeonatos ao vivo" },
   { command: "hoje", description: "Todos os jogos de hoje" },
   { command: "modalidades", description: "Basquetebol, hóquei, ténis e outras: /modalidades ténis" },
   { command: "contagem", description: "Lançadas, certas e erradas por dia, semana, mês e ano" },
@@ -225,6 +254,6 @@ export const BOT_MENU = [
 ];
 export const helpText = (): string => [
   `*${e("O que podes pedir")}*`, "",
-  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🏅 /modalidades: as escolhas dos outros desportos. Só de um: /modalidades basquetebol", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: as apostas ao vivo abertas", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "🧮 /contagem: apostas lançadas, certas e erradas", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
+  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🏅 /modalidades: as escolhas dos outros desportos. Só de um: /modalidades basquetebol", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: as apostas ao vivo abertas", "⚙️ /alertas: escolher os desportos e campeonatos que recebes ao vivo", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "🧮 /contagem: apostas lançadas, certas e erradas", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
   `_${e("A percentagem é a hipótese de acertar. Com 80%, falha 1 em cada 5.")}_`,
 ].join("\n");

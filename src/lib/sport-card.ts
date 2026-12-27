@@ -235,7 +235,9 @@ function readLive(event: MultiSportEvent): Cell[] | null {
   if (elapsed === null || !view) return null;
   const left = Math.max(0.002, 1 - elapsed);
   if (isGoalSport(event.sport)) return liveGoals(view.mean.home, view.mean.away, eventPoints(event)?.forma ?? leagueData(leagueKeyOf(event))?.forma ?? PLAIN_SHAPE, [h, a], left);
-  return livePoints(view.mean, { total: view.sd.total, margem: view.sd.margin }, [h, a], left);
+  // O basquetebol sem medição própria segue o da NBA.
+  const rhythm = leagueData(leagueKeyOf(event))?.ritmo ?? (event.sport === "basketball" ? pointsFile()?.ligas.nba?.ritmo : undefined);
+  return livePoints(view.mean, { total: view.sd.total, margem: view.sd.margin }, [h, a], left, rhythm);
 }
 /** Quatro apostas por nível com o marcador de agora. */
 export function liveSportTiers(event: MultiSportEvent): SportTiers | null {

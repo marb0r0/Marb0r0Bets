@@ -1,0 +1,50 @@
+/**
+ * Quem recebe as apostas ao vivo e o que cada conversa escolheu. Fica também na memória do servidor, para uma inscrição
+ * ou um /stop contarem mesmo com a base de dados parada. Nunca sai daqui para dados públicos.
+ */
+import type { LiveTip } from "../src/lib/conversa.ts";
+import type { TelegramSubscriberPrefs } from "../src/lib/telegram-alerts.ts";
+import { DAY, sharedStore, type Store } from "./memoria.ts";
+
+const KEEP = 30 * DAY, CHAT = /^-?\d{4,20}$/;
+export const cardStore = (): Store => sharedStore("telegram-cartoes-v1");
+export type Target = Pick<TelegramSubscriberPrefs, "chatId" | "semDesportos" | "ligas" | "resumo">;
+type Changes = Record<string, TelegramSubscriberPrefs>;
+const slim = ({ chatId, semDesportos, ligas, resumo }: Target): Target => ({ chatId, ...(semDesportos?.length ? { semDesportos } : {}), ...(ligas && ligas !== "todas" ? { ligas } : {}), ...(resumo === false ? { resumo } : {}) });
+
+export const rememberTargets = (list: readonly Target[], store: Store = cardStore()): Promise<void> => store.set("inscritos", list.filter((t) => CHAT.test(t.chatId)).map(slim), KEEP);
+export const readChanges = async (store: Store = cardStore()): Promise<Changes> => (await store.get<Changes>("mudancas").catch(() => null)) ?? {};
+/** Guarda a última escolha de uma conversa até a base de dados ou a memória do bot a receberem. */
+export async function noteChange(prefs: TelegramSubscriberPrefs, store: Store = cardStore()): Promise<void> {
+  if (CHAT.test(prefs.chatId)) await store.set("mudancas", { ...(await readChanges(store)), [prefs.chatId]: prefs }, KEEP);
+}
+/** Junta as mudanças mais recentes às inscrições guardadas. */
+export function withChanges(saved: Record<string, TelegramSubscriberPrefs>, changes: Changes): Record<string, TelegramSubscriberPrefs> {
+  const out = { ...saved };
+  for (const [id, prefs] of Object.entries(changes)) if (!(out[id]?.updatedAt >= prefs.updatedAt)) out[id] = prefs;
+  return out;
+}
+/** A lista conhecida com as mudanças por cima. `null` quando ainda não se conhece lista nenhuma. */
+export async function readTargets(store: Store = cardStore(), fallback?: () => Promise<{ lista: Target[]; certo: boolean } | null>): Promise<Target[] | null> {
+  let list = await store.get<Target[]>("inscritos").catch(() => null);
+  if (!list && fallback) {
+    const found = await fallback().catch(() => null);
+    // A lista incompleta não se guarda: a próxima passagem do bot traz a verdadeira.
+    if (found?.certo) await rememberTargets(found.lista, store).catch(() => undefined);
+    list = found?.lista ?? null;
+  }
+  const changes = Object.values(await readChanges(store));
+  if (!list && !changes.length) return null;
+  const by = new Map((list ?? []).map((t) => [t.chatId, t]));
+  for (const c of changes) if (c.active && c.live) by.set(c.chatId, slim(c)); else by.delete(c.chatId);
+  return [...by.values()];
+}
+
+const BIG = /^(por\.1|eng\.1|esp\.1|ita\.1|ger\.1|fra\.1|uefa\.|fifa\.)/, PORTUGAL = /^por\./;
+const leagueOf = (tip: LiveTip) => tip.ligaId ?? (tip.matchId.startsWith("om-por-") ? "por.x" : "");
+/** Os campeonatos só filtram o futebol: nas outras modalidades só há uma prova por desporto. */
+export function accepts(target: Target, tip: LiveTip): boolean {
+  if (target.semDesportos?.includes(tip.sport ?? "football")) return false;
+  if (tip.sport || !target.ligas || target.ligas === "todas") return true;
+  return (target.ligas === "portugal" ? PORTUGAL : BIG).test(leagueOf(tip));
+}

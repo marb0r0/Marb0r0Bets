@@ -13,7 +13,7 @@ import { createEmptyStudySnapshot, type AutonomousStudySnapshot } from "../../au
 import { createEmptyLearningState, normalizeLearningState, type TelegramLearningState, type TelegramSubscriberPrefs, type TelegramTrackedPick } from "../../../src/lib/telegram-alerts.ts";
 import { parseJsonBody, type ApiRequest } from "../../http-utils.ts";
 import { getTargetSubscribers, isAuthorizedCron } from "../telegram.ts";
-import { rememberTargets } from "../../telegram-cartoes.ts";
+import { readChanges, rememberTargets, withChanges } from "../../telegram-inscritos.ts";
 
 export type TelegramStore = {
   sentKeys: Record<string, number>;
@@ -279,6 +279,8 @@ let hydratedThisRun = false;
 
 export async function hydrateStoreAsync(): Promise<TelegramStore> {
   const store = await readStoreAsync();
+  // O que mudou enquanto a base de dados esteve parada.
+  store.subscribers = withChanges(store.subscribers, await readChanges());
   try {
     const [summary, learning] = await Promise.all([loadSummary(), loadLearning()]);
     setLearned(learning);
@@ -381,7 +383,7 @@ function persistStore(store: TelegramStore): void {
 export async function persistStoreAsync(store: TelegramStore): Promise<void> {
   pruneStore(store);
   // Quem entra, sai ou se cala passa logo a contar para os cartões ao vivo.
-  if (!memoryUnknown()) await rememberTargets(getTargetSubscribers(store, "live").map((s) => s.chatId)).catch(() => undefined);
+  if (!memoryUnknown()) await rememberTargets(getTargetSubscribers(store, "live")).catch(() => undefined);
   memoryStore = store;
   storeInDatabase = false;
   if (process.env.DATABASE_URL?.trim() && databaseReadable) {

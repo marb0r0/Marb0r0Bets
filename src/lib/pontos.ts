@@ -5,7 +5,7 @@
  */
 import { councilOpinions, councilValues, type PublishedCouncil, type SportOpinion } from "./conselho-modalidades.ts";
 import type { PublishedTennis } from "./conselho-tenis.ts";
-import type { GoalShape, SetShape } from "./distribuicoes.ts";
+import type { GoalShape, Rhythm, SetShape } from "./distribuicoes.ts";
 import { eloKey } from "./elo.ts";
 import { sportLeague } from "./ligas-modalidades.ts";
 
@@ -77,6 +77,8 @@ export type PointsLeague = Pick<PointsModel, "k" | "carry" | "casa" | "ligas" | 
   conselho?: PublishedCouncil;
   /** Desportos de poucos golos: como se distribuem os resultados. */
   forma?: GoalShape;
+  /** Como costuma acabar um jogo que já vai a meio. */
+  ritmo?: Rhythm;
   /** Ténis e voleibol: como se joga um set, por piso. */
   sets?: Partial<Record<string, SetShape>>;
 };

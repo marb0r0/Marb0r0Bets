@@ -29,6 +29,9 @@ export type LiveTip = SavedPick & {
   bot?: true;
   /** Só nas outras modalidades. */
   sport?: OtherSport; selection?: string;
+  /** Hipótese que a casa dava nesse momento, sem a margem dela: serve para medir quem acerta mais. */
+  mercado?: number;
+  ligaId?: string;
 };
 /** Golos e expulsões nos jogos com apostas, e avisos do que está quase a começar. */
 export type FeedEvent =
@@ -85,10 +88,10 @@ function reason(match: MatchView, f: LiveForecast, choice: LiveChoice): string {
 const side = (nome: string, team: MatchView["homeTeam"]): Side => ({ nome, logo: team?.logo ?? null });
 
 export function makeTip(match: MatchView, market: string, probability: number, porque: string, now: number, bot = false, price?: LivePrice): LiveTip {
-  const title = MARKET_TITLES[market](match.home, match.away), minimum = Math.ceil(100 / probability - 1e-6) / 100, book = bookNow(match, market, price), odds = book ?? minimum;
+  const title = MARKET_TITLES[market](match.home, match.away), house = price ? bookChance(match, market, price) : null, minimum = Math.ceil(100 / probability - 1e-6) / 100, book = bookNow(match, market, price), odds = book ?? minimum;
   return {
     day: dayOf(new Date(now).toISOString()), tier: tierOf(odds), matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market, title,
-    probability: Number(probability.toFixed(4)), odds: Number(odds.toFixed(2)), ...(book ? { casa: true as const } : {}), vivo: true, em: new Date(now).toISOString(), minuto: match.detail, ao: [match.homeScore ?? 0, match.awayScore ?? 0],
+    probability: Number(probability.toFixed(4)), odds: Number(odds.toFixed(2)), ...(book ? { casa: true as const } : {}), ...(house ? { mercado: Number(house.toFixed(4)) } : {}), ligaId: match.leagueId, vivo: true, em: new Date(now).toISOString(), minuto: match.detail, ao: [match.homeScore ?? 0, match.awayScore ?? 0],
     liga: match.league, casa_: side(match.home, match.homeTeam), fora_: side(match.away, match.awayTeam), porque, ...(bot ? { bot: true as const } : {}),
   };
 }
@@ -152,7 +155,7 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
       if (forecast.minute < FIRST_MINUTE || forecast.minute > LAST_MINUTE || forecast.varFreezeAlert) return [];
       const mine = apostas.filter((t) => t.matchId === match.id);
       if (mine.length >= PER_GAME || mine.some((t) => now - Date.parse(t.em) < GAME_GAP)) return [];
-      const choice = liveChoices(forecast, (group) => allowed(measure, "football", forecast.minute, group)).find((c) => !known.has(`${match.id}|${c.market}`) && !mine.some((t) => sameIdea(t.market, c.market)) && pays(match, c, price));
+      const choice = careful(match, liveChoices(forecast, (group) => allowed(measure, "football", forecast.minute, group)), price).find((c) => !known.has(`${match.id}|${c.market}`) && !mine.some((t) => sameIdea(t.market, c.market)) && pays(match, c, price));
       if (!choice) return [];
       const data = (match.priorSource === "odds" ? 0.06 : 0) + (PRIORITY_LEAGUE_IDS.includes(match.leagueId) || match.leagueId.startsWith("por.") ? 0.05 : 0);
       return [{ match, forecast, choice, rank: data - Math.abs(choice.probability - IDEAL) }];
@@ -170,6 +173,29 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
 /** Quando se conhece o preço de agora e ele não chega ao mínimo, a aposta não se envia. */
 /** Uma casa a pagar muito acima da nossa conta sabe alguma coisa que nós não sabemos, ou tem a odd atrasada: não se envia. */
 const TOO_GOOD = 1.15;
+/** Sem odds antes do jogo, as contas partem só do histórico das equipas: é o caso dos campeonatos mais pequenos. */
+const blind = (match: MatchView): boolean => match.priorSource !== "odds";
+const OPPOSITE: Array<[RegExp, (m: RegExpExecArray) => string]> = [[/^(Casa |Fora )?(over|under) (.+)$/i, (m) => `${m[1] ?? ""}${m[2][0] === m[2][0].toUpperCase() ? (/^over$/i.test(m[2]) ? "Under" : "Over") : /^over$/i.test(m[2]) ? "under" : "over"} ${m[3]}`], [/^1X$/, () => "2"], [/^X2$/, () => "1"], [/^12$/, () => "X"]];
+/** A hipótese que a casa dá, já sem a margem. Sem o outro lado do mercado tira-se uma margem normal. */
+export function bookChance(match: MatchView, market: string, price: LivePrice): number | null {
+  const odd = price(match, market);
+  if (!odd) return null;
+  const rule = OPPOSITE.find(([re]) => re.test(market)), other = rule ? price(match, rule[1](rule[0].exec(market)!)) : null;
+  const sum = other ? 1 / odd + 1 / other : 0;
+  return sum > 1 && sum < 1.25 ? 1 / odd / sum : 1 / odd / 1.06;
+}
+/**
+ * Nos campeonatos sem odds antes do jogo: com a casa à vista, metade da conta é dela; sem ela, desconta-se o que os
+ * testes mostraram a mais quando não se conhece bem a força das equipas.
+ */
+const SHY = 0.02;
+function careful(match: MatchView, choices: LiveChoice[], price?: LivePrice): LiveChoice[] {
+  if (!blind(match)) return choices;
+  return choices.map((c) => {
+    const house = price ? bookChance(match, c.market, price) : null, less = c.group === "dupla" || c.group === "equipa" ? SHY : 0;
+    return { ...c, probability: house ? (c.probability + house) / 2 : c.probability - less };
+  }).filter((c) => c.probability >= MIN_P && c.probability <= MAX_P).sort((a, b) => Math.abs(a.probability - IDEAL) - Math.abs(b.probability - IDEAL));
+}
 const pays = (match: MatchView, c: LiveChoice, price?: LivePrice) => { const book = bookNow(match, c.market, price); return book === null || (book * c.probability >= 1 && book * c.probability <= TOO_GOOD); };
 const idea = (market: string) => (/^Over/.test(market) ? "golos" : /^Under/.test(market) ? "poucos" : /over/.test(market) ? market.slice(0, 4) : market);
 const sameIdea = (a: string, b: string) => idea(a) === idea(b);
