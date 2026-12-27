@@ -7,18 +7,21 @@ import type { AgentLearningState } from "../lib/agent-learning";
 import { TIERS } from "../lib/bet-tiers";
 import { fetchPublicPicks } from "../lib/dados-client";
 import type { DayBet } from "../lib/aposta-dia";
-import { currentNumbers, type SavedPick } from "../lib/day-picks";
+import { currentNumbers, dayOf, type SavedPick } from "../lib/day-picks";
 import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
 import { isAdmin } from "../lib/role";
 import { percentText, calledOff } from "../lib/percentagem";
 import { safestLine } from "../lib/safest-line";
 import type { SlipPick } from "../types";
+import { useMultiplas } from "../hooks/useConversa";
+import { isOpenMulti } from "../lib/multiplas";
 import { ApostaDoDia } from "./ApostaDoDia";
+import Multipla from "./Multipla";
 import ResumoSemana from "./ResumoSemana";
 import { SlowNotice } from "./SlowNotice";
 import { MatchCard } from "./CartaoJogo";
 
-const TOP_PICKS = 5;
+const TOP_PICKS = 5, MULTIS_SHOWN = 2;
 const GAMES_SHOWN = 10, DONE_SHOWN = 5;
 
 const timeOf = (kickoff: string) =>
@@ -26,7 +29,7 @@ const timeOf = (kickoff: string) =>
 
 export default function TodayPage({
   matches, loading, highlightedTeams, agentContexts, liveDetails, livePrevTelemetry, degradedLiveCategories,
-  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, onSeePicks, onSeeResults, renderFullPanel,
+  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, onSeePicks, onSeeMultis, onSeeResults, renderFullPanel,
 }: {
   matches: MatchView[];
   loading: boolean;
@@ -41,6 +44,7 @@ export default function TodayPage({
   onInspectMatch: (matchId: string) => void;
   onSeeAll: () => void;
   onSeePicks: () => void;
+  onSeeMultis: () => void;
   onSeeResults: () => void;
   renderFullPanel: () => ReactNode;
 }) {
@@ -52,6 +56,7 @@ export default function TodayPage({
     return matches.filter((m) => isFavoriteMatch(favorites, m)).sort((a, b) => order[a.phase] - order[b.phase] || Date.parse(a.kickoff) - Date.parse(b.kickoff));
   }, [matches, favorites]);
   const others = useMemo(() => (mine.length ? matches.filter((m) => !mine.includes(m)) : matches), [matches, mine]);
+  const all = useMultiplas(), day = dayOf(new Date().toISOString()), multis = all.filter((m) => m.day === day || isOpenMulti(m)).sort((a, b) => Number(isOpenMulti(b)) - Number(isOpenMulti(a)) || a.id.localeCompare(b.id));
   const [guide, setGuide] = useState(false);
   const live = useMemo(() => others.filter((m) => m.phase === "in"), [others]);
   const upcoming = useMemo(
@@ -143,6 +148,14 @@ export default function TodayPage({
       <ResumoSemana aviso onSeeAll={onSeeResults} />
 
       {dayBets && !paused && <ApostaDoDia list={dayBets} matches={matches} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />}
+
+      {multis.length > 0 && !paused && (
+        <section className="today-multis" aria-labelledby="today-multis">
+          <h2 id="today-multis">Múltiplas</h2>
+          <div className="multiplas-lista">{multis.slice(0, MULTIS_SHOWN).map((m) => <Multipla key={m.id} multi={m} slip={slip} togglePick={togglePick} />)}</div>
+          {multis.length > MULTIS_SHOWN && <button type="button" className="link-btn" onClick={onSeeMultis}>Ver as {multis.length} múltiplas</button>}
+        </section>
+      )}
 
       {mine.length > 0 && (
         <section aria-labelledby="today-mine">

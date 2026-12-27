@@ -4,7 +4,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useRegisto } from "../hooks/useRegisto";
 import { periods, SPANS, updateCounts, type CountSport, type Span } from "../lib/contagem";
 
-const SPORTS: ReadonlyArray<{ id: CountSport; name: string }> = [{ id: "tudo", name: "Tudo" }, { id: "f", name: "Futebol" }, { id: "m", name: "Outras modalidades" }, { id: "v", name: "Ao vivo" }];
+const SPORTS: ReadonlyArray<{ id: CountSport; name: string }> = [{ id: "tudo", name: "Tudo" }, { id: "f", name: "Futebol" }, { id: "m", name: "Outras modalidades" }, { id: "v", name: "Ao vivo" }, { id: "x", name: "Múltiplas" }];
 const today = () => lisbonDay(Date.now());
 
 const AROUND = 2 * Math.PI * 74;

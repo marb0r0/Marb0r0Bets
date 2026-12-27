@@ -1,32 +1,59 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { collectMultis } from "../../scripts/multiplas.ts";
-import type { SavedPick } from "./day-picks.ts";
 import type { MatchView } from "./football.ts";
 import { followMultis } from "./multiplas-vivo.ts";
-import { buildMultis, closeMulti, countMultis, mergeMultis, multiChance, multiOdds, settleMultis, type Multi } from "./multiplas.ts";
+import { braked, buildMultis, closeMulti, countMultis, FLOOR, mergeMultis, multiChance, multiName, multiOdds, oneToGo, settleMultis, type Multi, type MultiPick } from "./multiplas.ts";
 
 const now = Date.parse("2026-12-28T09:00:00Z");
-const pick = (n: number, probability: number, more: Partial<SavedPick> = {}): SavedPick => ({ day: "2026-12-28", tier: "normais", matchId: `4${n}`, match: `Casa${n} – Fora${n}`, kickoff: new Date(now + n * 3_600_000).toISOString(), market: "Over 1,5", title: "Mais de 1,5 golos", probability, odds: 1.3, ...more });
-const nine = [0.84, 0.86, 0.82, 0.72, 0.74, 0.71, 0.75, 0.73, 0.7].map((p, i) => pick(i + 1, p));
+const pick = (n: number, probability: number, more: Partial<MultiPick> = {}): MultiPick => ({ day: "2026-12-28", tier: "cautelosas", matchId: `4${n}`, match: `Casa${n} – Fora${n}`, kickoff: new Date(now + n * 3_600_000).toISOString(), market: "Over 1,5", title: "Mais de 1,5 golos", probability, odds: 1.2, firme: true, ...more });
+const nine = [0.84, 0.86, 0.82, 0.88, 0.85, 0.81, 0.9, 0.93, 0.83].map((p, i) => pick(i + 1, p));
 
-test("faz a dupla, a tripla e a quádrupla com jogos diferentes e sem repetir apostas", () => {
+test("nenhuma múltipla sai com menos de 65% de hipótese e um jogo só entra numa", () => {
   const list = buildMultis(nine, [], now);
-  assert.deepEqual(list.map((m) => [m.tipo, m.pernas.length]), [["dupla", 2], ["tripla", 3], ["quadrupla", 4]]);
-  assert.equal(new Set(list.flatMap((m) => m.pernas.map((l) => l.matchId))).size, 9);
-  assert.ok(multiChance(list[0]) > 0.5 && multiChance(list[2]) < 0.38);
-  // A odd mínima paga exatamente o risco: nunca se arredonda para baixo.
-  for (const m of list) assert.ok(multiOdds(m) * multiChance(m) >= 1 - 1e-9);
-  assert.deepEqual(buildMultis(nine, list, now), [], "uma múltipla feita não muda nem se repete");
+  assert.equal(list.length, 3);
+  assert.deepEqual(list.map(multiName), ["Múltipla 1", "Múltipla 2", "Múltipla 3"]);
+  const games = list.flatMap((m) => m.pernas.map((l) => l.matchId));
+  assert.equal(new Set(games).size, games.length);
+  for (const m of list) {
+    assert.ok(m.pernas.length >= 2 && multiChance(m) >= FLOOR && multiChance(m) <= 0.8, String(multiChance(m)));
+    // A odd mínima paga exatamente o risco: nunca se arredonda para baixo.
+    assert.ok(multiOdds(m) * multiChance(m) >= 1 - 1e-9);
+  }
+  assert.deepEqual(buildMultis(nine, list, now + 3_600_000), [], "as seguintes só horas depois");
+  const later = buildMultis([...nine, pick(12, 0.85), pick(13, 0.86)], list, now + 3 * 3_600_000);
+  assert.equal(later[0]?.id, "2026-12-28|4");
+  assert.ok(later.every((m) => m.pernas.every((l) => !games.includes(l.matchId))));
+});
+test("junta mais jogos quando são quase certos e prefere o que os agentes também escolheram", () => {
+  const [many] = buildMultis([1, 2, 3, 4, 5, 6].map((n) => pick(n, 0.93)), [], now);
+  assert.equal(many.pernas.length, 5);
+  const [first] = buildMultis([pick(1, 0.85), pick(2, 0.84), pick(3, 0.83, { agentes: true }), pick(4, 0.84, { agentes: true })], [], now);
+  assert.ok(first.pernas.every((l) => l.agentes));
+  const weak = buildMultis([1, 2, 3].map((n) => pick(n, 0.85, { firme: false })), [], now);
+  assert.deepEqual(weak, [], "dois jogos sem odds publicadas não se juntam");
+});
+test("se as múltiplas falharem mais do que o azar explica, a regra aperta", () => {
+  const past = (won: boolean, n: number): Multi => ({ id: `2026-12-2${n % 7}|${n}`, day: "2026-12-20", em: "2026-12-20T09:00:00Z", pernas: [pick(n, 0.83), pick(n + 50, 0.83)], won });
+  const bad = Array.from({ length: 10 }, (_, i) => past(i < 3, i)), good = Array.from({ length: 10 }, (_, i) => past(i < 8, i));
+  assert.equal(braked(bad), true);
+  assert.equal(braked(good), false);
+  const tight = buildMultis(nine, bad, now);
+  assert.equal(tight.length, 1);
+  assert.ok(multiChance(tight[0]) >= 0.72);
 });
 test("não faz múltiplas antes das 8, com o mesmo jogo, com tipos em pausa ou com jogos quase a começar", () => {
   assert.deepEqual(buildMultis(nine, [], Date.parse("2026-12-28T06:00:00Z")), []);
-  assert.deepEqual(buildMultis([pick(1, 0.8), pick(1, 0.75, { market: "1X", title: "Casa1 ou empate" })], [], now), []);
-  assert.deepEqual(buildMultis([pick(1, 0.8), pick(2, 0.75)], [], now, () => false), []);
-  assert.deepEqual(buildMultis([pick(1, 0.8, { kickoff: new Date(now + 60_000).toISOString() }), pick(2, 0.75)], [], now), []);
-  assert.deepEqual(buildMultis([pick(1, 0.55), pick(2, 0.95)], [], now), []);
+  assert.deepEqual(buildMultis([pick(1, 0.85), pick(1, 0.84, { market: "1X", title: "Casa1 ou empate" })], [], now), []);
+  assert.deepEqual(buildMultis([pick(1, 0.85), pick(2, 0.84)], [], now, () => false), []);
+  assert.deepEqual(buildMultis([pick(1, 0.85, { kickoff: new Date(now + 60_000).toISOString() }), pick(2, 0.84)], [], now), []);
+  assert.deepEqual(buildMultis([pick(1, 0.7), pick(2, 0.97)], [], now), []);
 });
-const multi = (): Multi => buildMultis(nine, [], now)[1];
+const multi = (): Multi => ({ id: "2026-12-28|1", day: "2026-12-28", em: new Date(now).toISOString(), pernas: [pick(1, 0.88), pick(2, 0.87), pick(3, 0.86)].map(({ matchId, match, kickoff, market, title, probability }) => ({ matchId, match, kickoff, market, title, probability })) });
+test("avisa só quando falta um jogo e os outros estão certos", () => {
+  const m = multi(), set = (...won: Array<boolean | undefined>): Multi => ({ ...m, pernas: m.pernas.map((l, i) => (won[i] === undefined ? l : { ...l, won: won[i] })) });
+  assert.deepEqual([set(), set(true), set(true, true), set(true, false), set(true, true, true)].map((x) => oneToGo([x]).length), [0, 0, 1, 0, 0]);
+});
 test("uma errada perde a múltipla logo e um jogo adiado só sai da conta", () => {
   const m = multi(), set = (at: number, more: object): Multi => ({ ...m, pernas: m.pernas.map((l, i) => (i === at ? { ...l, ...more } : l)) });
   assert.equal(closeMulti(set(0, { won: true }), now).won, undefined);
@@ -57,16 +84,16 @@ test("um prolongamento nunca dá uma múltipla certa e um resultado vale mais do
   assert.deepEqual([joined.won, joined.nula, joined.pernas[0].incerta], [false, undefined, undefined]);
 });
 test("a recolha faz, fecha e conta as múltiplas", () => {
-  const files = new Map<string, unknown>([["escolhas.json", { escolhas: nine }]]), tools = { read: <T,>(name: string, fallback: T) => (files.get(name) as T) ?? fallback, write: (name: string, value: unknown) => void files.set(name, value), log: () => undefined, paused: new Set<string>() };
+  const files = new Map<string, unknown>(), tools = { read: <T,>(name: string, fallback: T) => (files.get(name) as T) ?? fallback, write: (name: string, value: unknown) => void files.set(name, value), log: () => undefined, paused: new Set<string>(), pool: nine, ended: [] as MatchView[], voided: new Set<string>() };
+  const saved = () => (files.get("multiplas.json") as { lista: Multi[] }).lista;
   collectMultis({ ...tools, now });
-  const first = files.get("multiplas.json") as { lista: Multi[] };
-  assert.equal(first.lista.length, 3);
-  files.set("escolhas.json", { escolhas: nine.map((p) => ({ ...p, won: true, score: "2–1" })) });
-  collectMultis({ ...tools, now: now + 86_400_000 });
-  const done = (files.get("multiplas.json") as { lista: Multi[] }).lista;
-  assert.deepEqual([countMultis(done)!.n, countMultis(done)!.certas], [3, 3]);
-  files.delete("escolhas.json");
-  collectMultis({ ...tools, now: now + 86_400_000 });
-  assert.equal((files.get("multiplas.json") as { lista: Multi[] }).lista, done, "sem o registo não mexe em nada");
-  assert.equal(settleMultis(first.lista, [], now)[0].nula, true);
+  assert.equal(saved().length, 3);
+  const first = saved()[0], ended = nine.map((p) => ({ id: p.matchId, phase: "post", homeScore: 2, awayScore: 1, detail: "FT" }) as unknown as MatchView);
+  collectMultis({ ...tools, pool: [], ended, now: now + 86_400_000 });
+  assert.deepEqual([countMultis(saved())!.n, countMultis(saved())!.certas], [3, 3]);
+  const known = { football: () => ({}), voided: new Set([first.pernas[0].matchId]), sports: null };
+  assert.equal(settleMultis([first], known, now)[0].pernas[0].nula, true, "adiado sai da conta");
+  assert.equal(settleMultis([first], { ...known, voided: new Set() }, now + 5 * 86_400_000)[0].nula, true, "sem resultado aos 90 não conta");
+  const sport: Multi = { ...first, pernas: first.pernas.map((l) => ({ ...l, sport: "basketball" as const })) };
+  assert.ok(settleMultis([sport], known, now + 5 * 86_400_000)[0].pernas.every((l) => !l.nula && !l.incerta), "sem o registo das modalidades não mexe");
 });

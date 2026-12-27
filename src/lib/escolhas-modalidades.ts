@@ -48,7 +48,7 @@ export function pickSports(events: MultiSportEvent[], options: { now?: number; t
 export const toSavedSportPick = ({ event, bet, tier }: SportPick, day: string): SavedSportPick => ({
   day, tier, matchId: event.id, match: `${event.home} – ${event.away}`, kickoff: event.start, market: bet.market, title: bet.title, selection: bet.selection,
   probability: Number(bet.probability.toFixed(4)), odds: Number((bet.bookOdds ?? bet.fairOdds).toFixed(2)), ...(bet.bookOdds !== null ? { casa: true as const } : {}), ...(bet.base ? { base: Number(bet.base.toFixed(4)) } : {}),
-  sport: event.sport, liga: event.competition,
+  sport: event.sport, liga: event.competition, ...(event.homeLogo || event.awayLogo ? { logos: [event.homeLogo ?? null, event.awayLogo ?? null] as [string | null, string | null] } : {}),
 });
 
 export function settleSportPick(pick: SavedSportPick, event: MultiSportEvent | undefined): SavedSportPick {

@@ -129,7 +129,7 @@ export function multiSvg(multi: Multi, crests: ReadonlyArray<[string | null, str
 ${text(PAD + 140, low ? y + 26 : y + 44, title, { size: 36, bold: true, fill: leg.nula ? SOFT : INK, lead: 1.14 })}${text(PAD + 140, low ? y + 108 : y + 88, wrap(pt(leg.match), 28, room, 1), { size: 28, fill: SOFT })}
 ${text(decided ? W - PAD - 70 : W - PAD, y + 63, side, { size: 36, bold: true, anchor: "end", fill: leg.nula ? SOFT : INK })}${decided ? sign(W - PAD - 26, y + 50, 26, leg.won!, leg.won ? GREEN : RED, CREAM) : ""}`;
   };
-  const real = multi.pernas.filter((l) => !l.nula), hit = real.filter((l) => l.won).length, head = open ? `${multiName(multi)} do dia` : multi.nula ? "Não conta" : multi.won ? `${multiName(multi)} certa` : `${multiName(multi)} errada`;
+  const real = multi.pernas.filter((l) => !l.nula), hit = real.filter((l) => l.won).length, head = open ? multiName(multi) : multi.nula ? "Não conta" : multi.won ? `${multiName(multi)} certa` : `${multiName(multi)} errada`;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
 <rect width="${W}" height="${H}" fill="${CREAM}"/><rect width="${W}" height="128" fill="${tone}"/>${MARK}
 ${text(PAD + 96, 80, head, { size: 44, bold: true, fill: CREAM })}${text(W - PAD, 78, `${multi.pernas.length} jogos`, { size: 32, fill: CREAM, anchor: "end" })}

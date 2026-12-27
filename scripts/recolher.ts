@@ -28,7 +28,7 @@ import { RACE_VERSION, raceDates, SEASON_LEAGUES, simulateSeason, titleRace, typ
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
 import { buildSnapshot, fairFromOdds, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
-import { dayOf, allFootball, buildDayPicks, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
+import { dayOf, allFootball, buildDayPicks, toSavedPick, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
 import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds, type MatchView } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
 import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
@@ -38,6 +38,7 @@ import { dayBetCandidates, updateDayBets, type DayPrices } from "../src/lib/apos
 import { learn } from "../src/lib/learning.ts";
 import { resolveBinaryMarketOutcome } from "../src/lib/calibration.ts";
 import { collectMultis } from "./multiplas.ts";
+import type { MultiFile, MultiPick } from "../src/lib/multiplas.ts";
 import { pausedTypes, typeStates, type TypeRow } from "../src/lib/tipos.ts";
 import { closingChance, closingGoalsChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
@@ -266,6 +267,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   })));
   const tipos = typeStates<Tried>(pastPicks, tried, (r) => r.market), pausados = pausedTypes(tipos);
   if (pausados.size) log(`tipos de aposta em pausa: ${tipos.flatMap((t) => (t.pausa ? [`${t.tipo} (${t.pausa.antes.certas} em ${t.pausa.antes.n}; no teste ${t.pausa.teste.certas} em ${t.pausa.teste.n}, previstas ${t.pausa.teste.previstas})`] : [])).join(", ")}`);
+  const multiPool: MultiPick[] = [];
   const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [], learned = read<Learning | null>("aprendizagem.json", null);
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
@@ -298,6 +300,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     setLearned(learned);
     const day = buildDayPicks({ matches: open, reports, past: pastPicks, pausados });
     setLearned(null);
+    // Um jogo pode entrar nas múltiplas com a aposta mais segura que lhe encontrámos.
+    multiPool.push(...[...day.cautelosas, ...day.normais].map(({ match, bet, tier }): MultiPick => ({ ...toSavedPick(match, bet, tier), agentes: bet.fromAgents, firme: Boolean(match.odds), logos: [match.homeTeam?.logo ?? null, match.awayTeam?.logo ?? null] })));
     shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)));
     pickMatches.push(...open.filter((m) => m.phase === "pre"));
   }
@@ -444,11 +448,11 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     try { await collectHallTables({ read, write, now, log, events: halls, pause: () => pause(wait) }); }
     catch (error) { log(`tabelas de pavilhão: ${error instanceof Error ? error.message : error}`); }
   }
-  try { collectMultis({ read, write, log, now: nowMs, paused: pausados }); }
+  try { collectMultis({ read, write, log, now: nowMs, paused: pausados, pool: multiPool, ended, voided }); }
   catch (error) { log(`múltiplas: ${error instanceof Error ? error.message : error}`); }
   const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
   const live = counted(await collectLive({ read, write, now, log, ended, offline: options.sports === false }));
-  write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }), sports?.escolhas ?? [], nowMs, PUBLIC_DAYS, live));
+  write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }), sports?.escolhas ?? [], nowMs, PUBLIC_DAYS, live, read<MultiFile | null>("multiplas.json", null)?.lista ?? []));
   const archived = archivePicks({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [], modalidades: sports?.escolhas ?? [], vivo: live }, (m) => read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH), nowMs);
   for (const [month, value] of archived) write(`arquivo/${month}.json`, value);
   const past = read<Evolution | null>("evolucao.json", null), unread = past ? [] : read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses.filter((m) => !archived.has(m));

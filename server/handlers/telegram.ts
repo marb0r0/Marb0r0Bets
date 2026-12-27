@@ -1321,7 +1321,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
       if ((await sendMulti(chatIdRaw, multi)).ok) { recordChatSend(store.rateLimits, chatIdRaw); sentNow += 1; }
     }
     if (sentNow) { await persistStoreAsync(store); return res.status(200).json({ ok: true, command: parsed.command, sent: sentNow }); }
-    reply = e("Hoje ainda não há múltiplas. São feitas a partir das 8 da manhã, quando há jogos que cheguem.");
+    reply = e("Hoje ainda não há múltiplas. São feitas a partir das 8 da manhã, quando há jogos seguros que cheguem.");
   } else if (parsed.command === "hoje") {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
     const scanResult = await loadFootballCandidatesAsync(store);

@@ -22,7 +22,7 @@ type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, 
 export type MinuteRow = [kickoff: string, home: string, away: string, goals: Array<[number, 0 | 1]>, reds: Array<[number, 0 | 1]>];
 type PeriodRow = [id: string, home: number[], away: number[]];
 /** Muda quando muda a conta, para se medir logo de novo. */
-const EDITION = 6;
+const EDITION = 7;
 type State = { meses: Record<string, string>; medido?: string; v?: number };
 
 /** Encontros por sets a medir: os mais recentes chegam e a conta de cada um é pesada. */

@@ -2,9 +2,10 @@ import { lisbonDay } from "../lib/hora";
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { loadBetLedger } from "../lib/bet-ledger";
-import { fetchArchive, fetchPublicPicks, fetchSportPicks } from "../lib/dados-client";
+import { fetchArchive, fetchCounts, fetchPublicPicks, fetchSportPicks } from "../lib/dados-client";
 import { missReason, monthBefore, monthReport, READING, weekReport, type GroupLine } from "../lib/resumo-semanal";
 import { SPORT_NAME } from "../lib/sport-names";
+import type { CountFile } from "../lib/contagem";
 import type { SavedPick } from "../lib/day-picks";
 import Anel from "./Anel";
 import SportIcon from "./SportIcon";
@@ -32,6 +33,8 @@ export default function ResumoSemana({ aviso = false, onSeeAll }: { aviso?: bool
     });
     return () => { active = false; };
   }, [shown, span]);
+  const [counts, setCounts] = useState<CountFile | null>(null);
+  useEffect(() => { let on = true; if (!aviso) void fetchCounts().then((file) => { if (on) setCounts(file); }); return () => { on = false; }; }, [aviso]);
   const report = useMemo(() => (picks ? (span === "semana" ? weekReport(picks, today) : monthReport(picks, span === "mes" ? today.slice(0, 7) : last, today)) : null), [picks, today, span]);
   const title = span === "semana" ? "Os últimos 7 dias" : monthName(span === "mes" ? today.slice(0, 7) : last);
   const own = useMemo(() => {
@@ -39,6 +42,7 @@ export default function ResumoSemana({ aviso = false, onSeeAll }: { aviso?: bool
     const list = loadBetLedger(window.localStorage).filter((b) => (b.status === "won" || b.status === "lost") && (b.settledAt ?? b.kickoff).slice(0, 10) >= report.de && (b.settledAt ?? b.kickoff).slice(0, 10) <= report.ate);
     return list.length ? { total: list.length, won: list.filter((b) => b.status === "won").length, profit: list.reduce((s, b) => s + (b.status === "won" ? b.stake * (b.odds - 1) : -b.stake), 0) } : null;
   }, [report]);
+  const multis = useMemo(() => (report ? Object.entries(counts?.dias ?? {}).filter(([d]) => d >= report.de && d <= report.ate).reduce((s, [, c]) => ({ certas: s.certas + (c.x?.[1] ?? 0), total: s.total + (c.x ? c.x[1] + c.x[2] : 0) }), { certas: 0, total: 0 }) : null), [counts, report]);
   // À terça ainda é o mesmo resumo de segunda.
   const mark = fresh ? `mes ${last}` : new Date(Date.parse(`${today}T12:00:00Z`) - ((weekday + 6) % 7) * 86_400_000).toISOString().slice(0, 10);
   const spans = !aviso && <div className="sport-chips" role="tablist" aria-label="Período">{([["semana", "7 dias"], ["mes", "Este mês"], ["passado", "Mês passado"]] as const).map(([id, name]) => <button key={id} type="button" role="tab" aria-selected={span === id} onClick={() => setSpan(id)}>{name}</button>)}</div>;
@@ -59,6 +63,7 @@ export default function ResumoSemana({ aviso = false, onSeeAll }: { aviso?: bool
           <div><h3>O que falhou</h3><p>{report.pior ? <><b>{report.pior.nome}</b>: {against(report.pior)}.</> : "Nenhum tipo de aposta ficou claramente abaixo do previsto."}{report.porPouco > 0 && ` ${report.porPouco === 1 ? "Uma falhou" : `${report.porPouco} falharam`} por um só golo, ponto ou set.`}</p></div>
         </div>
         {report.porDesporto.length > 1 && <ul className="semana-desportos">{report.porDesporto.map((s) => <li key={s.sport}><SportIcon sport={s.sport} size={18} /> {s.sport === "football" ? "Futebol" : SPORT_NAME[s.sport]} <b>{s.certas} em {s.total}</b></li>)}</ul>}
+        {multis !== null && multis.total > 0 && <p>Múltiplas: <b>{multis.certas} {multis.certas === 1 ? "certa" : "certas"} em {multis.total}</b>.</p>}
         {own && <p>As apostas que registaste: {own.won} certas em {own.total}, {own.profit >= 0 ? "ganhaste" : "perdeste"} {euro(own.profit)}.</p>}
         {report.falhas.length > 0 && (
           <details><summary>Porque falharam as {report.falhas.length === 1 ? "que falharam" : `${report.falhas.length} erradas`}</summary>

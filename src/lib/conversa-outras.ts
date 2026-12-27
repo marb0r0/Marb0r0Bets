@@ -14,7 +14,7 @@ import { allowed, isMeasured, LIVE_LEAGUES, type LiveLeague, type LiveMeasure } 
 
 export type SportMoment = { sport: LiveLeague["sport"]; home: string; away: string; cells: Cell[]; /** Total habitual, para saber para que lado cai o jogo. */ mean: number; /** Sets que é preciso ganhar, no ténis e no voleibol. */ sets?: 2 | 3 };
 export type SportChoice = Pick<SportTierBet, "market" | "title" | "selection" | "probability"> & { group: string };
-const TRIAL_MIN_P = 0.72, MIN_P = 0.68, MAX_P = 0.88, IDEAL = 0.77;
+const TRIAL_MIN_P = 0.76, MIN_P = 0.7, MAX_P = 0.88, IDEAL = 0.8;
 /** As apostas possíveis com o marcador de agora, da que fica mais perto do ideal para a mais longe. */
 export function sportChoices({ sport, home, away, cells, mean, sets }: SportMoment, high = false): SportChoice[] {
   const [low, top, ideal] = high ? [HIGH_MIN_P, HIGH_MAX_P, 0.55] : [MIN_P, MAX_P, IDEAL];
