@@ -54,3 +54,6 @@ jobs:
 
       - name: Bundle budget check
         run: npm run check:bundle
+
+      - name: Abrir todas as páginas
+        run: npm run test:paginas

@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 import {
   evaluateMultiSportEvent,
   loadMultiSportBoard,
+  savedMultiSportBoard,
   loadMultiSportEventsForDateStr,
   loadMultiSportEventSummary,
   loadMultiSportStandings,
@@ -51,8 +52,12 @@ type Phase = MultiSportEvent["phase"];
 const PHASES: Array<{ id: "all" | Phase; label: string }> = [
   { id: "all", label: "Todos" }, { id: "in", label: "Em direto" }, { id: "pre", label: "Por começar" }, { id: "post", label: "Terminados" },
 ];
-const SECTIONS: Array<{ id: Phase; title: string }> = [
-  { id: "in", title: "Em direto" }, { id: "pre", title: "Próximos jogos" }, { id: "post", title: "Terminados" },
+/** Já devia ter começado e a fonte ainda não deu marcador. */
+const LATE = 25 * 60_000;
+const isLate = (e: MultiSportEvent) => e.phase === "pre" && Date.now() - Date.parse(e.start) > LATE;
+type Section = Phase | "late";
+const SECTIONS: Array<{ id: Section; title: string }> = [
+  { id: "in", title: "Em direto" }, { id: "pre", title: "Próximos jogos" }, { id: "post", title: "Terminados" }, { id: "late", title: "Sem marcador" },
 ];
 const GAMES_SHOWN = 12;
 
@@ -107,12 +112,18 @@ export default function SportsHub({
     const requestedOffset = dateOffset;
     if (!force) setLoading(true);
     try {
-      const [elo, points] = await Promise.all([fetchElo(), fetchPoints()]);
-      setElo(elo);
-      setPoints(points);
+      if (!force) {
+        // Os últimos jogos vistos aparecem logo; os de agora entram à medida que cada fonte responde.
+        const kept = savedMultiSportBoard(requestedOffset);
+        if (kept) { boardDateOffsetRef.current = requestedOffset; setBoard({ ...kept, status: "partial" }); }
+      }
+      const ratings = Promise.all([fetchElo(), fetchPoints()]).then(([elo, points]) => { setElo(elo); setPoints(points); });
+      const showing = boardDateOffsetRef.current === requestedOffset;
       const next = await loadMultiSportBoard(requestedOffset, force, {
         includeExpandedSports: true,
+        ...(showing ? {} : { onPartial: (part: MultiSportBoard) => { void ratings.then(() => { if (seq === requestSeqRef.current && boardDateOffsetRef.current !== requestedOffset) setBoard(part); }); } }),
       });
+      await ratings;
       if (seq !== requestSeqRef.current) return;
       setBoard((prev) => {
         if (
@@ -436,7 +447,7 @@ export default function SportsHub({
 
   const [phase, setPhase] = useState<"all" | Phase>("all");
   const [search, setSearch] = useState(initialSearch);
-  const [showAll, setShowAll] = useState<Partial<Record<Phase, boolean>>>({});
+  const [showAll, setShowAll] = useState<Partial<Record<Section, boolean>>>({});
   const [openId, setOpenId] = useState<string | null>(null);
   const [extra, setExtra] = useState<"standings" | "accuracy" | null>(null);
   const day = footballDateKey(dateOffset);
@@ -537,13 +548,14 @@ export default function SportsHub({
       </div>
 
       {SECTIONS.map(({ id, title }) => {
-        const list = found.filter((event) => event.phase === id && (phase === "all" || phase === id));
+        const list = found.filter((event) => (id === "late" ? isLate(event) : event.phase === id && !isLate(event)) && (phase === "all" || event.phase === phase));
         if (id === "post") list.reverse();
         if (list.length === 0) return null;
         const visible = showAll[id] ? list : list.slice(0, GAMES_SHOWN);
         return (
           <section key={id} aria-labelledby={`sports-${id}`}>
             <h2 id={`sports-${id}`}>{title}</h2>
+            {id === "late" && <p className="muted-inline">Já deviam ter começado, mas a fonte ainda não deu o marcador.</p>}
             <div className="match-list">
               {visible.map((event) => (
                 <SportCard

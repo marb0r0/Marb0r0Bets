@@ -7,6 +7,7 @@ import { opinionsOf } from "./conselho.ts";
 import type { DayBet } from "./aposta-dia.ts";
 import type { BetclicOdds } from "./betclic-odds.ts";
 import { resolveBinaryMarketOutcome } from "./calibration.ts";
+import { marketCuts, suspended } from "./experiencia.ts";
 import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
 import { forecastProbabilities, type MatchView } from "./football.ts";
 
@@ -21,10 +22,20 @@ const SAME_MARKET = 2;
 /** Jogos sem odds nem histórico ficam de fora: as percentagens deles valem pouco. */
 export const hasSolidData = (match: MatchView) => Boolean(match.odds) || match.modelSource === "historical-strength";
 
-type Input = { matches: MatchView[]; reports?: Map<string, MatchAgentReport>; betclic?: (matchId: string) => BetclicOdds | null; now?: number };
+type Input = { matches: MatchView[]; reports?: Map<string, MatchAgentReport>; betclic?: (matchId: string) => BetclicOdds | null; now?: number; /** Escolhas já fechadas: o que falhou a mais perde confiança ou fica de fora. */ past?: readonly SavedPick[] };
+/** As apostas de resultado têm de bater certo com as percentagens do cartão: essas não se descontam. */
+const RESULT = new Set(["1", "X", "2", "1X", "12", "X2"]);
 
 /** Uma aposta por jogo em cada nível, da que assenta em melhores dados para a pior. */
-export function buildDayPicks({ matches, reports, betclic, now = Date.now() }: Input): DayPicks {
+export function buildDayPicks({ matches, reports, betclic, now = Date.now(), past = [] }: Input): DayPicks {
+  const out = suspended(past), cuts = marketCuts(past);
+  const after = (bet: TierBet, tier: TierId): TierBet | null => {
+    const cut = RESULT.has(bet.market) ? 0 : cuts.get(bet.market) ?? 0;
+    if (out.has(bet.market)) return null;
+    if (!cut) return bet;
+    const probability = bet.probability - cut, fairOdds = 1 / probability;
+    return probability > 0.05 && tierOf(bet.bookOdds ?? fairOdds) === tier ? { ...bet, probability, fairOdds, base: bet.base ?? bet.probability } : null;
+  };
   const tiers = matches.flatMap((match) => {
     if (match.phase !== "pre" || !hasSolidData(match) || !(Date.parse(match.kickoff) > now)) return [];
     const built = buildBetTiers({ match, report: reports?.get(match.id) ?? null, betclic: betclic?.(match.id) ?? null });
@@ -32,7 +43,9 @@ export function buildDayPicks({ matches, reports, betclic, now = Date.now() }: I
   });
   const pick = (id: TierId) => {
     const ranked = tiers.flatMap(({ match, built }: { match: MatchView; built: BetTiers }) =>
-      built[id].flatMap((bet) => {
+      built[id].flatMap((raw) => {
+        const bet = after(raw, id);
+        if (!bet) return [];
         // Quase certezas são quase sempre excesso de confiança, e a casa não as paga.
         if (bet.probability > MAX_CHANCE) return [];
         // Só apostas que o resultado final decide, para se poder dizer depois se acertaram.
@@ -208,6 +221,19 @@ export const PUBLIC_DAYS = 60;
 /** `destaques`: a aposta de cada dia. `pausa`: o administrador desligou as recomendações. */
 export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[]; destaques?: DayBet[]; pausa?: true };
 
+/**
+ * Os números a mostrar de uma escolha que ainda não começou, iguais em todas as páginas: nas apostas de resultado vale a
+ * percentagem do cartão neste momento; nas outras, a que ficou gravada.
+ */
+export function currentNumbers(p: SavedPick, match: MatchView | undefined): { probability: number; odds: number } {
+  // Sem odds nem histórico neste momento, a percentagem do cartão é fraca: fica a gravada.
+  if (!match || match.phase !== "pre" || !RESULT.has(p.market) || !hasSolidData(match) || (p.casa && !match.odds)) return { probability: p.probability, odds: p.odds };
+  const f = forecastProbabilities(match), probability = ({ "1": f.home, X: f.draw, "2": f.away, "1X": f.home + f.draw, X2: f.draw + f.away, "12": f.home + f.away } as Record<string, number>)[p.market];
+  if (!(probability > 0 && probability < 1)) return { probability: p.probability, odds: p.odds };
+  const book = match.odds ? ({ "1": match.odds.home, X: match.odds.draw, "2": match.odds.away } as Record<string, number | undefined>)[p.market] : undefined;
+  return { probability, odds: p.casa ? book ?? p.odds : 1 / probability };
+}
+
 /** Põe à frente as escolhas já gravadas no registo público: a página, o bot e a prova mostram as mesmas. */
 export function pinPublicPicks(live: DayPicks, saved: SavedPick[], matches: MatchView[], betsOf: (match: MatchView) => BetTiers | null, now = Date.now()): DayPicks {
   const byId = new Map(matches.map((m) => [m.id, m])), days = new Set(matches.map((m) => dayOf(m.kickoff)));
@@ -218,9 +244,9 @@ export function pinPublicPicks(live: DayPicks, saved: SavedPick[], matches: Matc
       const same = live[id].find((x) => x.match.id === match.id && x.bet.market === p.market)?.bet ?? Object.values(betsOf(match) ?? {}).flat().find((b) => b.market === p.market);
       // Se entretanto mudou de categoria, mostram-se os números com que foi gravada.
       const found = same && tierOf(same.bookOdds ?? same.fairOdds) === id ? same : undefined;
-      const fairOdds = 1 / p.probability;
+      const { probability } = currentNumbers(p, match), fairOdds = 1 / probability;
       // As contas deste momento podem já preferir outra aposta no mesmo jogo: vale a que ficou gravada.
-      const bet: TierBet = found ?? { id: p.market, market: p.market, title: p.title, selection: p.title, probability: p.probability, fairOdds, bookOdds: null, fromAgents: false, score: 0 };
+      const bet: TierBet = { ...(found ?? { id: p.market, market: p.market, title: p.title, selection: p.title, bookOdds: null, fromAgents: false, score: 0 }), probability, fairOdds };
       return [{ match, bet, tier: id }];
     });
     // Só se mostra o que conta nos resultados: havendo registo deste dia, vale ele e mais nada.
@@ -242,6 +268,25 @@ export function mergePicks(shared: SavedPick[], own: SavedPick[]): SavedPick[] {
  * Ver "Elo de clubes" em docs/AGENT_ARCHITECTURE.md.
  */
 export const MEASURED_HITS: Record<TierId, number> = { cautelosas: 87, normais: 74, arriscadas: 57 };
+
+/** Abaixo disto uma percentagem de acerto diz pouco. */
+export const FEW = 30;
+/** Desde quando há registo, para não dizer "60 dias" quando só há três. */
+export function sinceText(picks: readonly { day: string }[], today: string): string {
+  const first = picks.reduce((a, p) => (p.day < a ? p.day : a), today), days = (Date.parse(today) - Date.parse(first)) / 86_400_000;
+  return days >= PUBLIC_DAYS - 2 ? `Últimos ${PUBLIC_DAYS} dias` : `Desde ${new Date(`${first}T12:00:00Z`).toLocaleDateString("pt-PT", { day: "numeric", month: "long", timeZone: "UTC" })}`;
+}
+/** Quanto se tinha ganho por euro apostado, só nas que tinham odd de uma casa: a odd mínima não é um preço a sério. */
+export function realReturn(picks: readonly SavedPick[]): { casos: number; semOdd: number; porEuro: number } {
+  const done = picks.filter((p) => p.won !== undefined), booked = done.filter((p) => p.casa);
+  return { casos: booked.length, semOdd: done.length - booked.length, porEuro: booked.length ? booked.reduce((s, p) => s + (p.won ? p.odds - 1 : -1), 0) / booked.length : 0 };
+}
+/** Quem dava percentagens mais certas, nós ou as casas, nas apostas em que se conhecem as duas. Menos erro é melhor. */
+export function againstBooks(picks: ReadonlyArray<SavedPick & { mercado?: number }>): { casos: number; nosso: number; casas: number } {
+  const both = picks.flatMap((p) => { const house = p.mercado ?? p.fechoP; return p.won === undefined || house === undefined ? [] : [{ hit: p.won ? 1 : 0, own: p.probability, house }]; });
+  const mean = (key: "own" | "house") => (both.length ? both.reduce((s, r) => s + (r[key] - r.hit) ** 2, 0) / both.length : 0);
+  return { casos: both.length, nosso: mean("own"), casas: mean("house") };
+}
 
 export function tally(picks: SavedPick[]) {
   const done = picks.filter((p) => p.won !== undefined);

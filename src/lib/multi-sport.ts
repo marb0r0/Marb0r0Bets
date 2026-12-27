@@ -508,6 +508,9 @@ function readMultiSportSnapshot(cacheKey: string, maxAgeMs = 12 * 60 * 60_000): 
   }
 }
 
+/** O último quadro deste dia guardado no aparelho, para a página não abrir vazia. */
+export const savedMultiSportBoard = (offset: number): MultiSportBoard | null => readMultiSportSnapshot(`${dateKey(offset)}:expanded`, 6 * 60 * 60_000);
+
 async function fetchProvider(
   url: string,
   name: string
@@ -560,7 +563,7 @@ async function fetchWorld(date: string): Promise<ProviderResult> {
 export async function loadMultiSportBoard(
   offset = 0,
   force = false,
-  options?: { includeExpandedSports?: boolean }
+  options?: { includeExpandedSports?: boolean; /** Chamado a cada fonte que responde, para mostrar já o que há. */ onPartial?: (board: MultiSportBoard) => void }
 ): Promise<MultiSportBoard> {
   const expanded = Boolean(options?.includeExpandedSports);
   const date = dateKey(offset);
@@ -574,7 +577,14 @@ export async function loadMultiSportBoard(
   const task = (async (): Promise<MultiSportBoard> => {
     const espnList = competitionsOn(date, expanded);
 
-    const results = await Promise.all([
+    const early = new Map<string, MultiSportEvent>();
+    let told = 0;
+    const seen = <T extends { events: MultiSportEvent[] }>(task: Promise<T>): Promise<T> => !options?.onPartial ? task : task.then((result) => {
+      for (const event of result.events) early.set(event.id, event);
+      if (result.events.length && Date.now() - told > 400) { told = Date.now(); options.onPartial!({ events: [...early.values()], failedCompetitions: [], status: "partial", generatedAt: new Date().toISOString() }); }
+      return result;
+    });
+    const results = await Promise.all(([
       ...espnList.map((config) => fetchCompetition(config, date, force)),
       ...(typeof window === "undefined" ? [] : [fetchWorld(date)]),
       fetchProvider(
@@ -591,7 +601,7 @@ export async function loadMultiSportBoard(
         "Resultados em direto · chave gratuita"
       ),
       fetchProvider("/api/cs2", "CS2 · chave gratuita"),
-    ]);
+    ]).map(seen));
 
     const byId = new Map<string, MultiSportEvent>();
     for (const result of results) {

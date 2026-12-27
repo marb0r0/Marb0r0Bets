@@ -36,6 +36,7 @@ import { setCouncil, type CouncilFile } from "../src/lib/conselho.ts";
 import { OPEN_LEAGUE_IDS, type OpenFile } from "../src/lib/open-leagues.ts";
 import { updateDayBets } from "../src/lib/aposta-dia.ts";
 import { learn } from "../src/lib/learning.ts";
+import { suspended } from "../src/lib/experiencia.ts";
 import { closingChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame, type TeamProfile } from "../src/lib/team-profile.ts";
@@ -242,6 +243,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const allSheets = [2, 1, 0].flatMap((n) => Object.values(read<SheetFile>(`fichas/${monthBack(n)}.json`, {}))), weight = measureAbsences(allSheets), profilesNow = read<Record<string, TeamProfile>>("equipas.json", {});
   write("baixas.json", { em: nowIso, ...weight });
   log(`peso das ausências: ataque ${weight.ataque}, defesa ${weight.defesa}, medido em ${weight.jogos} equipas`);
+  const pastPicks = read<PublicPicks | null>("escolhas.json", null)?.escolhas ?? [], out = suspended(pastPicks);
+  if (out.size) log(`tipos de aposta suspensos: ${[...out].join(", ")}`);
   const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [], learned = read<Learning | null>("aprendizagem.json", null);
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
@@ -272,7 +275,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     const open = addOpenGames({ ...board, feedStatus: "available" }, openFresh ? openGames : [], footballDateKey(offset)).matches;
     // O que se aprendeu só entra nas escolhas: a prova continua a gravar os números de origem, senão aprendia consigo mesma.
     setLearned(learned);
-    const day = buildDayPicks({ matches: open, reports });
+    const day = buildDayPicks({ matches: open, reports, past: pastPicks });
     setLearned(null);
     shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)));
     pickMatches.push(...open.filter((m) => m.phase === "pre"));

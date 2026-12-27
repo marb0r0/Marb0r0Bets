@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { TIERS, type TierId } from "../lib/bet-tiers";
 import type { ArchiveMonth } from "../lib/arquivo";
 import { fetchArchive, fetchArchiveMonths } from "../lib/dados-client";
-import { allFootball, groupResults, tally, type SavedPick } from "../lib/day-picks";
+import { againstBooks, allFootball, dayOf, FEW, groupResults, realReturn, sinceText, tally, type SavedPick } from "../lib/day-picks";
 import { useRegisto } from "../hooks/useRegisto";
 import Evolucao from "./Evolucao";
 import { SeloRegisto } from "./SeloRegisto";
@@ -41,6 +41,8 @@ export default function PublicResults() {
     ...(sport === "tudo" || sport === "futebol" ? (month ? (old ? allFootball(old) : []) : registry.futebol) : []), ...(sport === "tudo" || sport === "outras" ? (month ? old?.modalidades : registry.outras) ?? [] : []),
     ...(sport === "tudo" || sport === "vivo" ? (month ? old?.vivo : registry.vivo) ?? [] : []),
   ], [registry, sport, month, old]);
+  const since = useMemo(() => sinceText([...registry.futebol, ...registry.outras, ...registry.vivo], dayOf(new Date().toISOString())), [registry]);
+  const done = useMemo(() => tally(picks).done, [picks]), money = useMemo(() => realReturn(picks), [picks]), duel = useMemo(() => againstBooks(picks), [picks]);
   const { byDay, byBet } = useMemo(() => groupResults(picks), [picks]);
   if (!registry.pronto) return <div className="empty-box">A carregar…</div>;
   if (!registry.futebol.length && !registry.outras.length) return <div className="empty-box">Não consegui ler o registo. Tenta outra vez daqui a uns minutos.</div>;
@@ -51,7 +53,7 @@ export default function PublicResults() {
           <h2 id="results-total">Quanto acertámos</h2>
           <div className="results-filters">
           {months.length > 1 && <select value={month} onChange={(e) => { setMonth(e.target.value); }} aria-label="Período">
-            <option value="">Últimos 60 dias</option>
+            <option value="">{since}</option>
             {months.map((m) => <option key={m} value={m}>{new Date(`${m}-15T12:00:00Z`).toLocaleDateString("pt-PT", { month: "long", year: "numeric", timeZone: "UTC" })}</option>)}
           </select>}
           <select value={sport} onChange={(e) => { setSport(e.target.value as typeof sport); }} aria-label="Desporto">
@@ -63,7 +65,15 @@ export default function PublicResults() {
         {byDay.length === 0 ? (
           <div className="empty-box">{month ? (reading ? "A carregar…" : old ? "Sem resultados neste mês." : "Não consegui ler este mês. Tenta outra vez daqui a uns minutos.") : "Os primeiros resultados aparecem quando acabarem os jogos já gravados."}</div>
         ) : (
+          <>
+            {done < FEW && <p className="muted-inline">Ainda é cedo: com {done} apostas fechadas, estas percentagens mudam muito.</p>}
             <ul className="hit-bars">{TIERS.map(({ id, name }) => <TierBar key={id} id={id} name={name} picks={picks.filter((p) => p.tier === id)} />)}</ul>
+            <dl className="results-money">
+              <div><dt>Com odd de uma casa</dt><dd>{money.casos ? <><b className={money.porEuro >= 0 ? "text-positive" : "text-danger"}>{money.porEuro >= 0 ? "+" : "−"}{Math.abs(money.porEuro * 10).toFixed(2).replace(".", ",")} €</b> por cada 10 € apostados, em {money.casos} {money.casos === 1 ? "aposta" : "apostas"}{money.casos < FEW ? ". Ainda são poucas" : ""}.</> : "Ainda sem apostas fechadas."}</dd></div>
+              {money.semOdd > 0 && <div><dt>Só com odd mínima</dt><dd>{money.semOdd} {money.semOdd === 1 ? "aposta conta" : "apostas contam"} para o acerto, mas não para o ganho: ninguém pagou esse preço.</dd></div>}
+              <div><dt>Nós contra as casas</dt><dd>{duel.casos < FEW ? `Precisa de ${FEW} apostas com a odd das casas; há ${duel.casos}.` : Math.abs(duel.nosso - duel.casas) < 0.003 ? `Empate em ${duel.casos} apostas: as nossas percentagens valem o mesmo que as delas.` : `${duel.nosso < duel.casas ? "As nossas percentagens têm acertado mais" : "As percentagens das casas têm acertado mais"}, em ${duel.casos} apostas.`}</dd></div>
+            </dl>
+          </>
         )}
       </section>
       {!month && <Evolucao />}

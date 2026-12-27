@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import { Check, Clock, X } from "lucide-react";
 import { TIERS, type TierId } from "../lib/bet-tiers";
+import type { MatchView } from "../lib/football";
+import { currentNumbers } from "../lib/day-picks";
 import type { LivePick } from "../lib/registo-vivo";
 import { useRegisto } from "../hooks/useRegisto";
 import SportIcon from "./SportIcon";
@@ -33,15 +35,16 @@ const SHOWN = 12;
 const plural = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
 
 /** Todas as apostas de um dia, com o estado deste minuto. `so`: só um desporto, sem filtros. */
-export default function ApostasDoDia({ day, so, own = [] }: { day: string; so?: "futebol"; /** Guardadas neste aparelho: só servem enquanto não há registo do dia, porque é o registo que conta. */ own?: LivePick[] }) {
+export default function ApostasDoDia({ day, so, own = [], matches }: { day: string; so?: "futebol"; /** Jogos do quadro, para as que faltam jogar mostrarem os números de agora. */ matches?: readonly MatchView[]; /** Guardadas neste aparelho: só servem enquanto não há registo do dia, porque é o registo que conta. */ own?: LivePick[] }) {
   const registry = useRegisto();
   const [sport, setSport] = useState<"tudo" | "futebol" | "outras" | "vivo">("tudo"), [tier, setTier] = useState<TierId | "all">("all"), [openDay, setOpenDay] = useState("");
   const picks = useMemo(() => {
     const only = so ?? sport, mine = registry.futebol.some((p) => p.day === day) ? [] : own;
     return [...(only === "tudo" || only === "vivo" ? registry.vivo : []), ...(only === "outras" || only === "vivo" ? [] : [...registry.futebol, ...mine]), ...(only === "tudo" || only === "outras" ? registry.outras : [])]
       .filter((p) => p.day === day && (tier === "all" || p.tier === tier))
+      .map((p) => (matches && kindOf(p) === "porJogar" ? { ...p, ...currentNumbers(p, matches.find((m) => m.id === p.matchId)) } : p))
       .sort((a, b) => ORDER[kindOf(a)] - ORDER[kindOf(b)] || (kindOf(a) === "fechada" ? Date.parse(b.kickoff) - Date.parse(a.kickoff) : Date.parse(a.kickoff) - Date.parse(b.kickoff)));
-  }, [registry, day, sport, tier, so, own]);
+  }, [registry, day, sport, tier, so, own, matches]);
   if (!registry.pronto) return <div className="empty-box">A carregar…</div>;
   if (so && !picks.length) return null;
   const count = (k: Kind) => picks.filter((p) => kindOf(p) === k).length, won = picks.filter((p) => p.won).length, lost = picks.filter((p) => p.won === false).length;

@@ -162,19 +162,13 @@ h1, h2, h3, .page-header h1 { letter-spacing: -0.02em; }
 .coupon-detail > details { width: 100%; }
 @media (max-width: 600px) { .coupon-boxes.is-two { grid-template-columns: repeat(2, 60px); } }
 
-/* Jogo a decorrer: sombra vermelha que pulsa à volta do cartão */
+/* Jogo a decorrer: um traço vermelho de lado e o ponto a pulsar junto do minuto */
 .match-card.is-in, .clean-card.is-live, .mural-tile.is-live, .league-match-row.is-live, .timeline-match-row.is-live {
-  --glow: var(--live);
-  border-color: color-mix(in srgb, var(--glow) 80%, transparent);
-  box-shadow: 0 0 16px 4px color-mix(in srgb, var(--glow) 60%, transparent);
-  animation: live-glow 1.8s ease-in-out infinite;
+  box-shadow: inset 4px 0 0 var(--live);
 }
-@keyframes live-glow {
-  50% {
-    border-color: color-mix(in srgb, var(--glow) 25%, transparent);
-    box-shadow: 0 0 3px 0 color-mix(in srgb, var(--glow) 10%, transparent);
-  }
-}
+.coupon.is-in .coupon-live::before { animation: live-dot 1.6s ease-in-out infinite; }
+@keyframes live-dot { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .coupon.is-in .coupon-live::before { animation: none; } }
 
 /* Barra de destaques: faixa cor de café em ambos os temas */
 .ticker { display: flex; align-items: center; gap: 6px; height: 54px; padding: 0 12px; background: #231a13; color: #f3ebdd; }

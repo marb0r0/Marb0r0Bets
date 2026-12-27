@@ -34,7 +34,9 @@ export function pickSports(events: MultiSportEvent[], options: { now?: number; t
       const strict = pass === "variada";
       if (out[id].length >= room || here.has(event.id) || (pass !== "repetida" && used.has(event.id))) continue;
       const sport = bySport.get(event.sport) ?? 0, kind = byKind.get(bet.kind) ?? 0;
-      if (strict && ((sports > 1 && sport >= 2) || kind >= 2)) continue;
+      // Quatro apostas com a mesma percentagem e do mesmo tipo pareciam uma só.
+      const same = out[id].some((p) => Math.abs(p.bet.probability - bet.probability) < 0.008);
+      if (strict && ((sports > 1 && sport >= 2) || kind >= 1 || same)) continue;
       out[id].push({ event, bet, tier }); used.add(event.id); here.add(event.id);
       bySport.set(event.sport, sport + 1); byKind.set(bet.kind, kind + 1);
     }

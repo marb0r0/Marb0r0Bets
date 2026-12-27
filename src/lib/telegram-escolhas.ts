@@ -207,13 +207,14 @@ export function viewButtons(view: View): { inline_keyboard: Array<Array<{ text: 
 }
 
 /** O que uma conversa quer receber ao vivo. */
-export type LiveChoiceOf = Pick<TelegramSubscriberPrefs, "active" | "live" | "semDesportos" | "ligas" | "resumo">;
+export type LiveChoiceOf = Pick<TelegramSubscriberPrefs, "active" | "live" | "semDesportos" | "ligas" | "resumo" | "equipas">;
 const LIVE_CHOICES = [["football", "⚽ Futebol"], ["basketball", "🏀 Basquetebol"], ["hockey", "🏒 Hóquei no gelo"], ["american-football", "🏈 Futebol americano"]] as const;
 const LIVE_LEAGUES = [["todas", "Todos os campeonatos"], ["grandes", "Só os grandes"], ["portugal", "Só Portugal"]] as const;
 export const alertsText = (prefs: LiveChoiceOf): string => [
   `⚙️ *${e("O que recebes ao vivo")}*`, "",
   e(!prefs.active ? "Os alertas estão silenciados. Envia /start para voltares a receber." : "Carrega para ligar ou desligar. O que escolhes aqui só muda as apostas ao vivo desta conversa."),
   e(`Futebol: ${LIVE_LEAGUES.find(([id]) => id === (prefs.ligas ?? "todas"))![1].toLowerCase()}.`),
+  e(prefs.equipas?.length ? `Só destas equipas: ${prefs.equipas.join(", ")}. Para receberes de todas: /equipas todas` : "Queres só as tuas equipas? Escreve, por exemplo: /equipas Benfica, Lakers"),
 ].join("\n");
 export const alertsButtons = (prefs: LiveChoiceOf) => {
   const off = prefs.semDesportos ?? [], mark = (on: boolean) => (on ? "✅" : "⬜"), sports = LIVE_CHOICES.map(([id, name]) => ({ text: `${mark(!off.includes(id))} ${name}`, callback_data: `a:d:${id}` }));
@@ -223,6 +224,14 @@ export const alertsButtons = (prefs: LiveChoiceOf) => {
     [{ text: `${mark(prefs.resumo !== false)} Resumo no fim do dia`, callback_data: "a:r" }],
   ] };
 };
+const MAX_TEAMS = 15;
+/** `/equipas Benfica, Porto` escolhe; `/equipas todas` volta a receber tudo; sem nada só mostra. */
+export function chooseTeams(prefs: TelegramSubscriberPrefs, text: string, now: string): TelegramSubscriberPrefs {
+  const names = [...new Set(text.split(/[,;\n]/).map((n) => n.trim().slice(0, 40)).filter((n) => n.length >= 3))].slice(0, MAX_TEAMS);
+  if (!names.length) return prefs;
+  const { equipas: _old, ...rest } = prefs;
+  return /^(todas|todos|limpar)$/i.test(names[0]) ? { ...rest, updatedAt: now } : { ...rest, equipas: names, updatedAt: now };
+}
 /** Aplica um toque num botão; `null` se não for um botão dos alertas. */
 export function toggleAlert(prefs: TelegramSubscriberPrefs, data: string, now: string): TelegramSubscriberPrefs | null {
   const [kind, what, value] = data.split(":");
@@ -242,6 +251,7 @@ export const BOT_MENU = [
   { command: "jogo", description: "Prognóstico de uma equipa: /jogo Benfica" },
   { command: "live", description: "Apostas ao vivo abertas" },
   { command: "alertas", description: "Escolher os desportos e campeonatos ao vivo" },
+  { command: "equipas", description: "Receber só as tuas equipas: /equipas Benfica, Lakers" },
   { command: "hoje", description: "Todos os jogos de hoje" },
   { command: "modalidades", description: "Basquetebol, hóquei, ténis e outras: /modalidades ténis" },
   { command: "contagem", description: "Lançadas, certas e erradas por dia, semana, mês e ano" },

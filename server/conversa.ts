@@ -1,7 +1,7 @@
 /** O relógio da conversa das apostas ao vivo. Avança quando alguém tem a app aberta ou quando passa o relógio dos avisos. */
 import { priceKey, readLivePrices } from "../src/lib/casas.ts";
 import { advanceSports } from "../src/lib/conversa-outras.ts";
-import { advance, EMPTY_FEED, isTip, makeTip, mergeTips, tipKey, type Feed, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
+import { advance, EMPTY_FEED, isTip, liveGroupOf, makeTip, mergeTips, tipKey, type Feed, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
 import { setElo } from "../src/lib/elo.ts";
 import { leaguesOnDay } from "../src/lib/ligas-modalidades.ts";
 import { loadMultiSportEventsForDateStr } from "../src/lib/multi-sport.ts";
@@ -9,6 +9,7 @@ import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
 import { setPoints } from "../src/lib/pontos.ts";
 import { askApi } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
+import { experienceOf } from "../src/lib/experiencia.ts";
 import { MARKET_TITLES } from "../src/lib/bet-tiers.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
@@ -47,7 +48,9 @@ async function turn(options: Options): Promise<Feed> {
   const byId = new Map<string, MatchView>();
   for (const b of boards) for (const m of b?.matches ?? []) if (!byId.has(m.id) || byId.get(m.id)!.phase === "pre") byId.set(m.id, m);
   const picks = await loadPublicPicks().catch(() => null), paused = process.env.RECOMMENDATIONS_PAUSED === "1";
-  const measure = await loadLiveMeasure().catch(() => null), turnOf = { matches: [...byId.values()], picks: picks?.escolhas ?? [], now, paused, measure };
+  const measure = await loadLiveMeasure().catch(() => null), past = mergeTips(((await loadLiveTips().catch(() => null))?.apostas ?? []).filter(isTip), feed.apostas).filter((t) => !t.nula);
+  // O futebol e os outros desportos aprendem em separado.
+  const experience = experienceOf(past.filter((t) => !t.sport), liveGroupOf), turnOf = { matches: [...byId.values()], picks: picks?.escolhas ?? [], now, paused, measure, experience };
   let next = advance(feed, turnOf);
   const had = new Set(feed.apostas.map(tipKey)), born = next.apostas.filter((t) => !had.has(tipKey(t)));
   if (born.length) {
@@ -55,7 +58,7 @@ async function turn(options: Options): Promise<Feed> {
     const price = await (options.prices ?? livePrices)(turnOf.matches.filter((m) => m.phase === "in"), now).catch(() => null);
     if (price) next = advance(feed, { ...turnOf, price });
   }
-  if (measure && Object.keys(measure.desportos).length > 1) next = advanceSports(next, { events: await (options.events ?? sportEvents)(now).catch(() => []), before: feed, measure, now, paused });
+  if (measure && Object.keys(measure.desportos).length > 1) next = advanceSports(next, { events: await (options.events ?? sportEvents)(now).catch(() => []), before: feed, measure, now, paused, experience: experienceOf(past.filter((t) => t.sport), liveGroupOf) });
   // Uma aposta do bot pode ter entrado enquanto se liam os jogos.
   const latest = await store.get<Feed>("conversa").catch(() => null), known = new Set(next.apostas.map(tipKey));
   const late = (latest?.apostas ?? []).filter((t) => !known.has(tipKey(t)) && now - Date.parse(t.em) < HOUR);

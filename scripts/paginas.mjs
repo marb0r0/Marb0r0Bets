@@ -1,0 +1,97 @@
+/**
+ * Abre cada página da app compilada, no computador e no telemóvel, com jogos inventados e sem tocar na rede.
+ * Falha se uma página der erro, ficar vazia ou sair para fora do ecrã. Uso: npm run build && npm run test:paginas
+ * Com SHOTS=pasta guarda também as imagens.
+ */
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { chromium } from "playwright-core";
+
+const DIST = path.resolve("dist"), TYPES = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".webp": "image/webp", ".png": "image/png", ".woff2": "font/woff2" };
+const now = Date.now(), at = (minutes) => new Date(now + minutes * 60_000).toISOString(), day = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+// Perto da meia-noite os jogos de teste mudavam de dia: ficam sempre dentro do dia de hoje.
+const today = (iso) => day(iso) === day(at(0)) ? iso : at(iso > at(0) ? 1 : -1);
+const team = (id, name, homeAway, score, state) => ({ homeAway, score: state === "pre" ? "0" : String(score), team: { id, displayName: name, abbreviation: name.slice(0, 3).toUpperCase() }, form: "WWDLW", records: [{ type: "total", summary: "8-4-3" }] });
+const close = (v) => ({ close: { odds: v > 0 ? `+${v}` : String(v) } });
+const game = (id, league, start, state, detail, home, away, odds) => ({
+  id, date: today(start), name: `${away[1]} at ${home[1]}`, season: { year: 2026 },
+  competitions: [{ id, date: today(start), status: { displayClock: detail, clock: 3480, period: 2, type: { id: state === "in" ? "2" : "1", state, completed: state === "post", detail, shortDetail: detail, description: detail } },
+    competitors: [team(home[0], home[1], "home", home[2], state), team(away[0], away[1], "away", away[2], state)],
+    odds: odds ? [{ provider: { name: "DraftKings" }, moneyline: { home: close(odds[0]), draw: close(odds[1]), away: close(odds[2]) }, overUnder: 2.5, total: { over: { close: { line: "o2.5", odds: "-140" } }, under: { close: { line: "u2.5", odds: "+115" } } } }] : [] }],
+  status: { displayClock: detail, period: 2, type: { state, completed: state === "post", detail, shortDetail: detail, description: detail } }, league,
+});
+const GAMES = {
+  "por.1": [game("9001", "por.1", at(150), "pre", "Scheduled", ["1929", "Benfica", 0], ["2994", "Braga", 0], [-250, 380, 650]), game("9002", "por.1", at(-70), "in", "58'", ["437", "FC Porto", 2], ["12216", "Estoril", 0], [-300, 420, 750]), game("9003", "por.1", at(-300), "post", "FT", ["12215", "Santa Clara", 4], ["21610", "Estrela", 0])],
+  "eng.1": [game("9004", "eng.1", at(200), "pre", "Scheduled", ["384", "Crystal Palace", 0], ["359", "Arsenal", 0], [750, 400, -260]), game("9005", "eng.1", at(-200), "post", "Postponed", ["360", "Manchester United", 0], ["393", "Nottingham Forest", 0]), game("9006", "eng.1", at(-280), "post", "FT", ["388", "Coventry City", 1], ["363", "Chelsea", 3])],
+};
+const pick = (tier, matchId, match, kickoff, market, title, probability, odds, more = {}) => ({ day: day(at(0)), tier, matchId, match, kickoff: today(kickoff), market, title, probability, odds, ...more });
+const PICKS = { em: at(-20), desde: at(-4000), escolhas: [
+  pick("normais", "9004", "Crystal Palace – Arsenal", at(200), "2", "Arsenal vence", 0.7074, 1.39, { casa: true }), pick("arriscadas", "9004", "Crystal Palace – Arsenal", at(200), "BTTS — Não", "Pelo menos uma equipa não marca", 0.49, 2.03),
+  pick("normais", "9001", "Benfica – Braga", at(150), "1", "Benfica vence", 0.69, 1.4, { casa: true }), pick("cautelosas", "9003", "Santa Clara – Estrela", at(-300), "1X", "Santa Clara ou empate", 0.84, 1.19), pick("normais", "9006", "Coventry City – Chelsea", at(-280), "Over 1,5", "Mais de 1,5 golos", 0.79, 1.26),
+], destaques: [{ ...pick("normais", "9004", "Crystal Palace – Arsenal", at(200), "2", "Arsenal vence", 0.7074, 1.38, { casa: true }), liga: "Premier League", livro: "DraftKings" }] };
+const STANDINGS = { season: { displayName: "2026-27 Portuguese Primeira Liga" }, children: [{ name: "Liga", standings: { entries: [["437", "FC Porto", "Champions League"], ["1929", "Benfica", "Champions League qualifying"], ["2250", "Sporting CP", "Europa League"], ["21610", "Estrela", ""], ["12216", "Estoril", "Relegation"]].map(([id, name, note], i) => ({ team: { id, displayName: name }, ...(note ? { note: { description: note } } : {}), stats: [["rank", i + 1], ["gamesPlayed", 15], ["wins", 12 - i], ["ties", 1], ["losses", 2 + i], ["pointsFor", 30 - i], ["pointsAgainst", 10 + i], ["pointDifferential", 20 - 2 * i], ["points", 37 - 3 * i]].map(([n, v]) => ({ name: n, displayValue: String(v) })) })) } }] };
+
+const answer = (url) => {
+  const { pathname: p, searchParams: q } = url;
+  if (p === "/api/auth/session") return { authenticated: true, role: "user", configured: true };
+  if (p === "/api/dados/escolhas") return { escolhas: PICKS };
+  if (p.endsWith("/scoreboard")) { const league = p.split("/").at(-2), date = q.get("dates"); return { events: !date || date === day(at(0)).replace(/-/g, "") ? GAMES[league] ?? [] : [] }; }
+  if (p.endsWith("/standings")) return STANDINGS;
+  return {};
+};
+const PAGES = [["hoje", "Hoje"], ["jogos", "Jogos"], ["prognosticos", "Prognósticos"], ["vivo", "Ao vivo"], ["apostas", "Apostas"], ["equipas", "Equipas"], ["modalidades", "Outras modalidades"]];
+const SCREENS = [["computador", { width: 1366, height: 900 }], ["telemovel", { width: 390, height: 844 }]];
+
+const server = http.createServer((req, res) => {
+  let file = path.join(DIST, path.normalize(new URL(req.url, "http://x").pathname));
+  if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(DIST, "index.html");
+  res.setHeader("content-type", TYPES[path.extname(file)] ?? "application/octet-stream");
+  res.end(fs.readFileSync(file));
+});
+await new Promise((done) => server.listen(0, done));
+const base = `http://localhost:${server.address().port}`, shots = process.env.SHOTS, problems = [], arsenal = new Set();
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: "chrome" });
+const check = (ok, text) => { if (!ok) problems.push(text); };
+for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
+  const context = await browser.newContext({ viewport, serviceWorkers: "block", locale: "pt-PT", timezoneId: "Europe/Lisbon", isMobile: screen === "telemovel", hasTouch: screen === "telemovel" }), page = await context.newPage(), name = `${id}, ${screen}`;
+  page.on("pageerror", (error) => problems.push(`${name}: ${error.message}`));
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin === base && !url.pathname.startsWith("/api/")) return route.continue();
+    if (route.request().resourceType() === "image") return route.abort();
+    const body = answer(url);
+    return route.fulfill({ status: body ? 200 : 503, json: body ?? {} });
+  });
+  await page.goto(`${base}/?pagina=${id}`);
+  await page.locator("h1").first().waitFor({ timeout: 20_000 }).catch(() => undefined);
+  await page.waitForTimeout(3500);
+  const seen = await page.evaluate(() => ({ h1: [...document.querySelectorAll("h1")].map((h) => h.textContent), text: document.querySelector("main")?.innerText ?? "", wide: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+  check(seen.h1.some((h) => h?.includes(title)), `${name}: falta o título (${seen.h1.join(", ")})`);
+  check(seen.wide <= 1, `${name}: sai ${seen.wide} px para fora do ecrã`);
+  check(!/undefined|NaN|\[object|Algo correu mal/.test(seen.text), `${name}: texto estragado`);
+  const has = (text) => check(seen.text.includes(text), `${name}: não mostra “${text}”`), hasNot = (text) => check(!seen.text.includes(text), `${name}: não devia mostrar “${text}”`);
+  if (id === "hoje") { has("Aposta do dia"); has("Arsenal vence"); has("Santa Clara ou empate"); hasNot("Percebi"); }
+  if (id === "jogos") { has("FC Porto"); has("Terminados"); hasNot("100%"); }
+  if (id === "prognosticos") { has("Benfica vence"); if (screen === "computador") has("Sem cautelosas"); }
+  if (id === "equipas") { has("época 2026-27"); has("Descida"); hasNot("Portuguese"); }
+  // A mesma aposta tem de ter a mesma percentagem em todas as páginas.
+  if (id === "hoje" || id === "prognosticos") for (const [, chance] of seen.text.matchAll(/(\d+)%\s+Arsenal vence/g)) { arsenal.add(chance); }
+  if (shots) await page.screenshot({ path: path.join(shots, `${id}-${screen}.png`), fullPage: true });
+  if (id === "jogos") {
+    const open = page.locator(".coupon.is-pre").first();
+    await open.locator(".coupon-more").click({ timeout: 5000 }).catch(() => check(false, `${name}: não há jogos por começar`));
+    await open.getByRole("button", { name: "Análise completa" }).click({ timeout: 5000 }).catch(() => undefined);
+    await page.getByRole("dialog").waitFor({ timeout: 10_000 }).catch(() => check(false, `${name}: a análise não abre`));
+    await page.waitForTimeout(1200);
+    const modal = await page.getByRole("dialog").innerText().catch(() => "");
+    check(!/Dixon|ρ|Quartos/.test(modal), `${name}: a análise mostra termos técnicos`);
+    if (shots) await page.screenshot({ path: path.join(shots, `analise-${screen}.png`) });
+  }
+  await context.close();
+}
+check(arsenal.size === 1, `a mesma aposta aparece com percentagens diferentes: ${[...arsenal].join(", ")}`);
+await browser.close();
+server.close();
+if (problems.length) { console.error(`Páginas com problemas:\n- ${problems.join("\n- ")}`); process.exit(1); }
+console.log(`Páginas: ${PAGES.length} abertas em ${SCREENS.length} tamanhos, sem erros.`);

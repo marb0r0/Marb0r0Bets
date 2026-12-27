@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { Check, Clock, Download, Minus, Plus, Ticket, Upload, X } from "lucide-react";
-import { Area, AreaChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useRegisto } from "../hooks/useRegisto";
 import { settleTipBankrollOnServer } from "../lib/bankroll-remote";
 import { buildPerformanceExportRows, persistLocalClvToLedger } from "../lib/bet-ledger-clv";
@@ -17,6 +16,8 @@ import BankrollPanel from "./BankrollPanel";
 import { DataAge } from "./DataAge";
 import TelegramAlertsCard from "./TelegramAlertsCard";
 
+/** A biblioteca dos gráficos é o ficheiro mais pesado: só se carrega quando há uma curva para mostrar. */
+const Curva = lazy(() => import("./Curva"));
 const money = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
 const signed = (v: number) => `${v > 0 ? "+" : ""}${money.format(v)}`, two = (v: number) => v.toFixed(2).replace(".", ","), pct = (v: number) => `${Math.round(v * 100)}%`;
 const when = (iso: string) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -165,15 +166,7 @@ export default function MinhasApostas({ onPicks, onSlip }: { onPicks: () => void
         <section aria-labelledby="minhas-curva">
           <h2 id="minhas-curva">{bank ? "A tua banca ao longo do tempo" : "Como tem corrido"}</h2>
           <div className="minhas-curva" role="img" aria-label={bank ? `De ${money.format(chart[0].total)} para ${money.format(chart[chart.length - 1].total)}` : `Do primeiro ao último dia: ${signed(line[line.length - 1].total)}`}>
-            <ResponsiveContainer width="100%" height={220} minWidth={0} debounce={80}>
-              <AreaChart data={chart} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
-                <XAxis dataKey="dia" tickFormatter={(d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`} height={28} minTickGap={36} stroke="var(--text-muted)" fontSize={13} tickLine={false} axisLine={false} />
-                <YAxis width={62} domain={bank ? ["auto", "auto"] : undefined} stroke="var(--text-muted)" fontSize={13} tickLine={false} axisLine={false} tickFormatter={(v: number) => `${v} €`} />
-                <ReferenceLine y={bank ? chart[0].total : 0} stroke="var(--line-strong)" />
-                <Tooltip labelFormatter={(d) => dayName(String(d))} formatter={(v) => [bank ? money.format(Number(v)) : signed(Number(v)), bank ? "Banca" : "Até este dia"]} contentStyle={{ background: "var(--surface-raised)", border: "1px solid var(--line-strong)", borderRadius: 10, color: "var(--text)", fontSize: 14 }} />
-                <Area type="monotone" dataKey="total" stroke="var(--accent)" strokeWidth={2} fill="color-mix(in srgb, var(--accent) 14%, transparent)" isAnimationActive={false} />
-              </AreaChart>
-            </ResponsiveContainer>
+            <Suspense fallback={<div style={{ height: 220 }} />}><Curva chart={chart} bank={bank !== null} /></Suspense>
           </div>
         </section>
       )}

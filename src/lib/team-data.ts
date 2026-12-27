@@ -29,7 +29,7 @@ export type PlayerStatistic = { /** Código da fonte e valor por arredondar. */ 
 export type PlayerStatistics = { items: PlayerStatistic[]; source: string; warning: string | null };
 export type TeamSeasonMetric = { name: string; category: string; average: number; unit: string; matches: number };
 export type TeamSeasonStatistics = { items: TeamSeasonMetric[]; matchesSampled: number; season: number; source: string; warning: string | null };
-export type CompetitionStanding = {
+export type CompetitionStanding = { zona?: Zone;
   teamId: string;
   teamName: string;
   logo: string | null;
@@ -106,6 +106,18 @@ export async function fetchCompetitionTeams(leagueId: string): Promise<TeamDataR
   return { items: unique, source: "ESPN · equipas da competição", warning: unique.length ? null : "A ESPN não disponibilizou uma lista de equipas para esta competição." };
 }
 
+/** O que dá cada lugar da tabela, pela nota da fonte. */
+export type Zone = "champions" | "europa" | "conference" | "subida" | "playoff" | "descida";
+export function zoneOf(note: string): Zone | null {
+  if (!note) return null;
+  if (/relegation play|play-?off/i.test(note) && !/champions|europa|conference/i.test(note)) return "playoff";
+  if (/relegat/i.test(note)) return "descida";
+  if (/champions league/i.test(note)) return "champions";
+  if (/europa league/i.test(note)) return "europa";
+  if (/conference league/i.test(note)) return "conference";
+  return /promot/i.test(note) ? "subida" : null;
+}
+export const ZONE_NAMES: Record<Zone, string> = { champions: "Liga dos Campeões", europa: "Liga Europa", conference: "Liga Conferência", subida: "Subida", playoff: "Play-off", descida: "Descida" };
 function parseStandingEntries(value: unknown, group: string, output: CompetitionStanding[]): void {
   const row = object(value);
   if (!row) return;
@@ -126,7 +138,8 @@ function parseStandingEntries(value: unknown, group: string, output: Competition
       if (key && value) stats[key] = value;
     }
     const logo = object(Array.isArray(team?.logos) ? team.logos[0] : null);
-    output.push({teamId,teamName,logo:firstString(logo?.href,team?.logo)||null,group,stats});
+    const zona = zoneOf(firstString(object(entry?.note)?.description));
+    output.push({teamId,teamName,logo:firstString(logo?.href,team?.logo)||null,group,stats,...(zona ? {zona} : {})});
   }
   const children = Array.isArray(row.children) ? row.children : [];
   for (const childValue of children) {

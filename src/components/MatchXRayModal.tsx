@@ -1,5 +1,6 @@
 import { LiveCredit } from "./LiveCredit";
 import { isAdmin } from "../lib/role";
+import { percentText } from "../lib/percentagem";
 import { MatchCouncil } from "./Conselho";
 import { AgentVotes } from "./AgentVotes";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -348,18 +349,10 @@ export default function MatchXRayModal({
     }
     if (lastSideMatchIdRef.current === m.id) return;
     lastSideMatchIdRef.current = m.id;
-    if (agentReport?.agentConsensus.topOutcome) {
-      setSelectedSide(agentReport.agentConsensus.topOutcome);
-    } else {
-      const probs: Array<["1" | "X" | "2", number]> = [
-        ["1", m.modelRaw.home],
-        ["X", m.modelRaw.draw],
-        ["2", m.modelRaw.away],
-      ];
-      probs.sort((a, b) => b[1] - a[1]);
-      setSelectedSide(probs[0][0]);
-    }
-  }, [m?.id, m?.modelRaw.home, m?.modelRaw.draw, m?.modelRaw.away, agentReport?.agentConsensus.topOutcome]);
+    // Abre no resultado mais provável, o mesmo que o cartão destaca.
+    const now = forecastProbabilities(m), probs: Array<["1" | "X" | "2", number]> = [["1", now.home], ["X", now.draw], ["2", now.away]];
+    setSelectedSide(probs.sort((a, b) => b[1] - a[1])[0][0]);
+  }, [m]);
 
   if (!m) return null;
 
@@ -541,7 +534,7 @@ export default function MatchXRayModal({
             className={tab === "agents" ? "seg-tab active" : "seg-tab"}
             onClick={() => setTab("agents")}
           >
-            Agentes
+            {isAdmin() ? "Agentes" : "Especialistas"}
           </button>
           <button
             type="button"
@@ -598,7 +591,8 @@ export default function MatchXRayModal({
                 })}
               </div>
 
-              {m.phase === "in" && liveReport && liveForecast && (
+              {!isAdmin() && m.phase === "in" && liveForecast && <p className="muted-inline">Com o marcador de agora: {m.home} {percentText(liveForecast.probabilities.home)}, empate {percentText(liveForecast.probabilities.draw)}, {m.away} {percentText(liveForecast.probabilities.away)}.</p>}
+              {isAdmin() && m.phase === "in" && liveReport && liveForecast && (
                 <div className="subpanel-box">
                   <h4>
                     Projeção Live Condicionada (Min. {liveForecast.minute}&apos;
@@ -744,7 +738,7 @@ export default function MatchXRayModal({
                     <div className="subpanel-head">
                       <div>
                         <h3>Probabilidade de cada resultado</h3>
-                        <p>Golos da casa na vertical, de fora na horizontal.</p>
+                        <p>Golos de {m.home} na vertical, de {m.away} na horizontal.</p>
                       </div>
                     </div>
                     <div className="score-matrix-grid">
@@ -808,7 +802,7 @@ export default function MatchXRayModal({
                 </div>
               )}
 
-              {quarterAhHomeLines.length > 0 && (
+              {isAdmin() && quarterAhHomeLines.length > 0 && (
                 <div className="subpanel-box">
                   <div className="clean-card-head">
                     <h4>Handicap Asiático de Quartos ({m.home})</h4>
@@ -853,7 +847,7 @@ export default function MatchXRayModal({
                 </div>
               )}
 
-              {m.phase === "pre" && agentReport?.preMatchStudy?.ouEvaluation && (
+              {isAdmin() && m.phase === "pre" && agentReport?.preMatchStudy?.ouEvaluation && (
                 <div className="subpanel-box">
                   <div className="clean-card-head">
                     <h4>Linha de Golos ESPN (Mais/Menos {agentReport.preMatchStudy.ouEvaluation.line})</h4>
@@ -915,7 +909,8 @@ export default function MatchXRayModal({
           )}
 
           {tab === "agents" && m.phase !== "post" && <MatchCouncil match={m} />}
-          {tab === "agents" && m.phase === "in" && liveReport && (
+          {tab === "agents" && !isAdmin() && m.phase !== "post" && agentReport && <BetTiersPanel match={m} report={agentReport} live={liveForecast} liveReport={liveReport} slip={slip} togglePick={togglePick} />}
+          {tab === "agents" && isAdmin() && m.phase === "in" && liveReport && (
             <div className="stack-lg">
               {liveForecast && !liveForecast.varFreezeAlert && liveForecast.scoreReconciled !== false && (
                 <BetTiersPanel match={m} live={liveForecast} liveReport={liveReport} slip={slip} togglePick={togglePick} />
@@ -1016,7 +1011,7 @@ export default function MatchXRayModal({
             </div>
           )}
 
-          {tab === "agents" && m.phase !== "in" && agentReport && (
+          {tab === "agents" && isAdmin() && m.phase !== "in" && agentReport && (
             <div className="stack-lg">
               <BetTiersPanel match={m} report={agentReport} slip={slip} togglePick={togglePick} />
               {preCouncil && <AgentCouncilPanel synthesis={preCouncil} />}

@@ -22,6 +22,17 @@ const FAVOURITE_FOLLOWERS: ReadonlySet<string> = new Set([
   "goals-totals-master", "hist-strength", "log-pool",
 ]);
 
+/**
+ * Agentes que deram sempre o mesmo voto de outro nos jogos já fechados. As contas deles continuam a servir de travão por
+ * dentro, mas não aparecem nem se registam como se fossem mais uma opinião. À direita, o que fica.
+ */
+const ECHO_OF: Readonly<Record<string, string>> = {
+  "auto-extreme-edge-skeptic": "fair-market", "auto-historical-sample-floor": "fair-market", "auto-market-model-convergence": "fair-market", "auto-spread-alignment": "fair-market",
+  "auto-underdog-value-guard": "fair-market", "evo-shin": "fair-market", "evo-zip-weibull": "fair-market", "log-pool": "fair-market",
+  "calibration-audit": "hist-strength", "auto-scoring-floor": "auto-home-clean-sheet-shield", "auto-sot-finishing-volume": "auto-sot-efficiency-edge",
+};
+export const isEcho = (agentId: string): boolean => Object.prototype.hasOwnProperty.call(ECHO_OF, agentId);
+
 export const FAVOURITE_FAMILY = "seguem o favorito";
 
 export const followsFavourite = (agentId: string): boolean => FAVOURITE_FOLLOWERS.has(agentId);

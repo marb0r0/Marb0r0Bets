@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { TIERS, type TierId } from "../../lib/bet-tiers";
 import { fetchSportPicks } from "../../lib/dados-client";
-import { tally } from "../../lib/day-picks";
+import { dayOf, FEW, sinceText, tally } from "../../lib/day-picks";
 import { pickSports, settleSportPick, toSavedSportPick, type PublicSportPicks, type SavedSportPick } from "../../lib/escolhas-modalidades";
 import type { MultiSportEvent } from "../../lib/multi-sport";
 import { loadPrefs, savePrefs } from "../../lib/preferencias";
@@ -52,9 +52,9 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
     const own = pickSports(events);
     return TIERS.flatMap(({ id }) => own[id].map((pick) => toSavedSportPick(pick, iso)));
   }, [shared, events, iso]);
-  const done = tally(shared?.escolhas ?? []);
+  const done = tally(shared?.escolhas ?? []), since = sinceText(shared?.escolhas ?? [], dayOf(new Date().toISOString()));
   const filled = TIERS.filter(({ id }) => picks.some((p) => p.tier === id));
-  if (!filled.length) return whole ? <div className="day-picks">{head}<div className="empty-box">Ainda não há escolhas das outras modalidades para este dia. São feitas de manhã, a partir das 8h.</div></div> : done.done ? <Record done={done} /> : null;
+  if (!filled.length) return whole ? <div className="day-picks">{head}<div className="empty-box">Ainda não há escolhas das outras modalidades para este dia. São feitas de manhã, a partir das 8h.</div></div> : done.done ? <Record done={done} since={since} /> : null;
   const current = filled.some((t) => t.id === tier) ? tier : filled[0].id;
   const list = (id: TierId) => (
     <ul>
@@ -110,9 +110,9 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
         ))}
       </div>
       <div className={`day-tier is-solto is-${current}`}>{list(current)}</div>
-      {done.done > 0 && <Record done={done} />}
+      {done.done > 0 && <Record done={done} since={since} />}
     </section>
   );
 }
 
-const Record = ({ done }: { done: ReturnType<typeof tally> }) => <p className="muted-inline">Últimos 60 dias: {done.won} certas em {done.done}.</p>;
+const Record = ({ done, since }: { done: ReturnType<typeof tally>; since: string }) => <p className="muted-inline">{since}: {done.won} certas em {done.done}.{done.done < FEW ? " Ainda é cedo para tirar conclusões." : ""}</p>;

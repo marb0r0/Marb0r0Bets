@@ -1,6 +1,7 @@
 import { Check, ChevronRight, X } from "lucide-react";
-import { dayBetView, type DayBet } from "../lib/aposta-dia";
-import { dayOf, settlePick } from "../lib/day-picks";
+import { DAY_BET_HITS, DAY_BET_RETURN, dayBetPrice, dayBetView, type DayBet } from "../lib/aposta-dia";
+import { useMelhores } from "../hooks/useMelhores";
+import { currentNumbers, dayOf, settlePick } from "../lib/day-picks";
 import type { MatchView } from "../lib/football";
 import type { SlipPick } from "../types";
 import { useBank, Valor } from "./Banca";
@@ -16,12 +17,13 @@ const Mark = ({ won }: { won: boolean }) => <span className={won ? "is-won" : "i
 
 /** A aposta do dia, a mesma para todos, e como correu a anterior. */
 export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }: { list: DayBet[]; matches: MatchView[]; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onInspectMatch: (id: string) => void }) {
-  const bank = useBank();
+  const bank = useBank(), prices = useMelhores();
   const today = dayOf(new Date().toISOString()), { bet: saved, last } = dayBetView(list, today);
   const match = saved ? matches.find((m) => m.id === saved.matchId) : undefined;
   const places = usePlaces(), [homePlace, awayPlace] = match ? matchPlaces(places, match) : NO_PLACES;
   // O resultado aparece assim que o jogo acaba, sem esperar pelo registo.
-  const bet = saved ? settlePick(saved, match) : null;
+  const bet = saved ? { ...settlePick(saved, match), ...currentNumbers(saved, match) } : null;
+  const price = bet ? dayBetPrice(bet, prices[`${bet.matchId}|${bet.market}`]) : null;
   const waiting = bet !== null && bet.won === undefined && match?.phase !== "in" && match?.phase !== "post" && Date.parse(bet.kickoff) > Date.now();
   const id = bet ? `${bet.matchId}:pre:${bet.market}` : "", active = slip.some((item) => item.id === id);
   return (
@@ -39,7 +41,7 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
           </p>
           <div className="day-bet-main">
             <strong>{bet.title}</strong>
-            <span className="day-bet-odd"><b>{two(bet.odds)}</b></span>
+            <span className="day-bet-odd"><b>{two(waiting && price ? price.odd : bet.odds)}</b></span>
           </div>
           {bet.won !== undefined ? (
             <p className="day-bet-state"><Mark won={bet.won} /> {bet.won ? "Certa" : "Errada"}: acabou {bet.score}.</p>
@@ -48,14 +50,17 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
           ) : !waiting ? (
             <p className="day-bet-state">À espera do resultado.</p>
           ) : (
-            <p className="day-bet-facts"><b>{Math.round(bet.probability * 100)}%</b> <span>odd mínima <b>{two(1 / bet.probability)}</b></span> <Valor probability={bet.probability} odds={bet.odds} casa bank={bank} /></p>
+            <>
+              <p className="day-bet-facts"><b>{Math.round(bet.probability * 100)}%</b> <span>odd mínima <b>{two(1 / bet.probability)}</b></span> <Valor probability={bet.probability} odds={price?.odd ?? bet.odds} casa bank={bank} /></p>
+              {price && <p className={`day-bet-price${price.chega ? " is-boa" : ""}`}>{price.chega ? <>Compensa na {price.casa}, a <b>{two(price.odd)}</b>.</> : <>Nenhuma casa chega ao mínimo agora. A melhor é a {price.casa}, a <b>{two(price.odd)}</b>: a este preço, espera.</>}</p>}
+            </>
           )}
           {match && (
             <div className="day-bet-actions">
               {waiting && (
-                <button type="button" className={active ? "secondary-btn" : "primary-btn"} onClick={() => togglePick({
+                <button type="button" className={active || !price?.chega ? "secondary-btn" : "primary-btn"} onClick={() => togglePick({
                   id, matchId: match.id, match: `${match.home} vs ${match.away}`, league: match.league, market: bet.market, selection: bet.title,
-                  odds: bet.odds, oddsSource: "book", probability: bet.probability, sport: "football", kickoff: match.kickoff,
+                  odds: price?.odd ?? bet.odds, oddsSource: "book", probability: bet.probability, sport: "football", kickoff: match.kickoff,
                 })}>{active ? "Tirar do boletim" : "Juntar ao boletim"}</button>
               )}
               <button type="button" className="link-btn" onClick={() => onInspectMatch(match.id)}>Ver o jogo <ChevronRight size={15} /></button>
@@ -63,6 +68,7 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
           )}
         </div>
       )}
+      {bet && <details className="coupon-why day-bet-rule"><summary>Como é escolhida</summary><p className="muted-inline">É a vitória com odd de 1,25 a 1,60 em que a casa cobra menos. Em oito anos de jogos esta regra acertou {DAY_BET_HITS} em cada 100 e perdeu {Math.abs(DAY_BET_RETURN * 100)} cêntimos por euro. Só compensa a uma odd igual ou acima da mínima.</p></details>}
       {last && <p className="day-bet-last"><Mark won={last.won === true} /> <span>{before(last.day, today)}: <b>{last.title}</b>, {last.score}</span></p>}
     </section>
   );

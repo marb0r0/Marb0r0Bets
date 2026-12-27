@@ -31,7 +31,7 @@ test("só pede odds e só avisa quando há mesmo uma aposta nova, e respeita o p
   const run = async (price: number | null) => {
     const store = memory(), sent: string[] = [];
     let asked = 0;
-    const options = { store, board, prices: async () => { asked += 1; return () => price; }, push: async (tips: Array<{ title: string }>) => { sent.push(...tips.map((t) => t.title)); return tips.length; } };
+    const options = { store, board, prices: async () => { asked += 1; return price === null ? null : () => price; }, push: async (tips: Array<{ title: string }>) => { sent.push(...tips.map((t) => t.title)); return tips.length; } };
     await conversaTurn({ now, ...options });
     const feed = await conversaTurn({ now: now + 60_000, ...options });
     return { asked, sent, tips: feed.apostas };
@@ -39,6 +39,10 @@ test("só pede odds e só avisa quando há mesmo uma aposta nova, e respeita o p
   const none = await run(null);
   assert.equal(none.sent.length, none.tips.length);
   assert.ok(none.tips.length >= 1 && none.asked >= 1);
+  // Em prova, um jogo sem preço à vista não segue quando as casas responderam.
+  const silent = memory(), quiet = { store: silent, board, prices: async () => () => null, push: async () => 0 };
+  await conversaTurn({ now, ...quiet });
+  assert.equal((await conversaTurn({ now: now + 60_000, ...quiet })).apostas.length, 0);
   const poor = await run(1.02);
   assert.equal(poor.tips.length, 0);
   assert.equal(poor.sent.length, 0);
