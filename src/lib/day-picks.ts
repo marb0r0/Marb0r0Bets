@@ -120,6 +120,8 @@ const KEEP_DAYS = 30;
 export type SavedPick = {
   day: string; tier: TierId; matchId: string; match: string; kickoff: string; market: string; title: string;
   probability: number; odds: number; score?: string; won?: boolean;
+  /** Emblemas das duas equipas, nas outras modalidades. */
+  logos?: [string | null, string | null];
   /** A odd é de uma casa; sem isto é a odd justa. */
   casa?: true;
   /** Melhor odd da primeira vez que se compararam as casas, quando a escolha não nasceu já com uma. */

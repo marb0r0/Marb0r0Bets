@@ -1,7 +1,7 @@
 /** O relógio da conversa das apostas ao vivo. Avança quando alguém tem a app aberta ou quando passa o relógio dos avisos. */
 import { priceKey, readLivePrices } from "../src/lib/casas.ts";
 import { advanceSports } from "../src/lib/conversa-outras.ts";
-import { advance, EMPTY_FEED, isTip, liveGroupOf, makeTip, mergeTips, tipKey, type Feed, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
+import { advance, EMPTY_FEED, isSmall, isTip, liveGroupOf, makeTip, mergeTips, SMALL, tipKey, type Feed, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
 import { setElo } from "../src/lib/elo.ts";
 import { leaguesOnDay } from "../src/lib/ligas-modalidades.ts";
 import { loadMultiSportEventsForDateStr } from "../src/lib/multi-sport.ts";
@@ -11,7 +11,7 @@ import { askApi } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
 import { experienceOf, TRIAL_CASES } from "../src/lib/experiencia.ts";
 import { pausedTypes, typeStates } from "../src/lib/tipos.ts";
-import { countMultis, isOpenMulti, mergeMultis, type MultiFile } from "../src/lib/multiplas.ts";
+import { countMultis, isOpenMulti, mergeMultis, oneToGo, type Multi, type MultiFile } from "../src/lib/multiplas.ts";
 import { followMultis } from "../src/lib/multiplas-vivo.ts";
 import { MARKET_TITLES } from "../src/lib/bet-tiers.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
@@ -22,7 +22,7 @@ import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, KEEP = 10 * DAY, HOUR = 3_600_000;
 export const conversaStore = (): Store => sharedStore("conversa-v1");
-type Options = { multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
+type Options = { pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
 /** Só se carrega quando é preciso: o quadro puxa metade do servidor. */
 const liveBoard = async (date: string) => (await import("./handlers/football-board.ts")).currentBoard(date);
 
@@ -61,7 +61,9 @@ async function turn(options: Options): Promise<Feed> {
   for (const b of boards) for (const m of b?.matches ?? []) if (!byId.has(m.id) || byId.get(m.id)!.phase === "pre") byId.set(m.id, m);
   const picks = await loadPublicPicks().catch(() => null), paused = process.env.RECOMMENDATIONS_PAUSED === "1";
   const measure = await loadLiveMeasure().catch(() => null), past = mergeTips(((await loadLiveTips().catch(() => null))?.apostas ?? []).filter(isTip), feed.apostas).filter((t) => !t.nula);
-  const testing = await readTest(store), tried = testing.apostas.filter((t) => !t.nula), states = typeStates(past, tried, liveGroupOf), off = pausedTypes(states), sent = (group: string) => !off.has(group);
+  // A memória só guarda dois dias e meio do teste; o resto está no registo, e sem ele um tipo libertado voltava a parar.
+  const testing = await readTest(store), tried = mergeTips(((await loadLiveTest().catch(() => null))?.apostas ?? []).filter(isTip), testing.apostas).filter((t) => !t.nula), small = (list: LiveTip[]) => list.filter((t) => isSmall(t.matchId)), states = [...typeStates(past, tried, liveGroupOf), ...typeStates(small(past), small(tried), () => SMALL)], off = pausedTypes(states);
+  const sent = (group: string, little = false) => !off.has(group) && !(little && off.has(SMALL)), secret = (group: string, little = false) => off.has(group) || (little && off.has(SMALL));
   // O futebol e os outros desportos aprendem em separado; o teste ensina quanto descontar, mas a prova só conta o que se enviou.
   const learn = (sport: boolean) => { const mine = (list: LiveTip[]) => list.filter((t) => Boolean(t.sport) === sport); return { ...experienceOf([...mine(past), ...mine(tried)], liveGroupOf), trial: mine(past).filter((t) => t.won !== undefined).length < TRIAL_CASES }; };
   const experience = learn(false), sportExperience = learn(true), turnOf = { matches: [...byId.values()], picks: picks?.escolhas ?? [], now, paused, measure, experience, tipos: sent };
@@ -81,7 +83,7 @@ async function turn(options: Options): Promise<Feed> {
   // Em pausa não se mostram as que estão por decidir.
   next = { ...next, multiplas: paused ? multis.filter((m) => !isOpenMulti(m)) : multis, multiplasConta: record };
   if (off.size || testing.apostas.some((t) => t.won === undefined && !t.nula)) {
-    const only = { now, measure, tipos: (group: string) => off.has(group), teste: true }, football = advance(testing, { ...only, matches: turnOf.matches, experience });
+    const only = { now, measure, tipos: secret, teste: true }, football = advance(testing, { ...only, matches: turnOf.matches, experience });
     const both = events ? advanceSports(football, { ...only, events, before: testing, experience: sportExperience }) : football;
     await store.set("teste", { ...both, eventos: [] }, KEEP).catch(() => undefined);
   }
@@ -92,6 +94,8 @@ async function turn(options: Options): Promise<Feed> {
   await store.set("conversa", saved, KEEP);
   const fresh = saved.apostas.filter((t) => !had.has(tipKey(t)) && !t.bot && now - Date.parse(t.em) < 60_000);
   if (fresh.length) await (options.push ?? (async (tips) => (await import("./avisos.ts")).pushTips(tips, { now })))(fresh).catch(() => 0);
+  const almost = oneToGo(saved.multiplas ?? []);
+  if (almost.length) await (options.pushMulti ?? (async (list) => (await import("./avisos.ts")).pushMultis(list, { now })))(almost).catch(() => 0);
   await (options.cards ?? (async (value) => (await import("./telegram-cartoes.ts")).deliverCards(value)))(saved).catch(() => null);
   return saved;
 }

@@ -50,7 +50,7 @@ export function resultCaption(tip: LiveTip, tally: { certas: number; total: numb
 }
 export function multiCaption(m: Multi, now = Date.now()): string {
   const started = multiStart(m) <= now, open = isOpenMulti(m), legs = m.pernas.map((l) => `${l.nula || l.incerta ? "⚪" : l.won === undefined ? "▫️" : l.won ? "✅" : "❌"} ${pt(l.title)}\n     ${pt(l.match)}${l.won !== undefined ? `, ${l.score}` : l.nula || l.incerta ? ", não conta" : `, ${lisbonTime(l.kickoff)}`}`);
-  const head = open ? `🎟 ${multiName(m)} do dia${started ? ", já a decorrer" : ""}` : m.nula ? `⚪ ${multiName(m)}: não conta` : m.won ? `✅ ${multiName(m)} certa` : `❌ ${multiName(m)} errada`;
+  const head = open ? `🎟 ${multiName(m)}, ${m.pernas.length} jogos${started ? ", já a decorrer" : ""}` : m.nula ? `⚪ ${multiName(m)}: não conta` : m.won ? `✅ ${multiName(m)} certa` : `❌ ${multiName(m)} errada`;
   return [head, ...(m.nula ? [] : [`Odd mínima ${two(multiOdds(m))}${open ? `, ${Math.round(multiChance(m) * 100)}% de hipótese` : ""}`]), "", ...legs].join("\n");
 }
 const buttons = () => {

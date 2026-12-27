@@ -360,25 +360,39 @@ Com os dados limpos (638 jogos masculinos e 648 femininos desde 2023/24), nos jo
 
 ## Múltiplas (27 de dezembro de 2026)
 
-`src/lib/multiplas.ts` junta escolhas do dia já gravadas, a partir das 8 da manhã: dupla, tripla e quádrupla. Não cria apostas novas.
+`src/lib/multiplas.ts` junta, em cada recolha a partir das 8 da manhã, as apostas mais seguras de todos os jogos do dia: futebol (a melhor cautelosa e a melhor normal de cada jogo, já com as contas dos agentes e o que se aprendeu) e as escolhas das outras modalidades.
 
-- Só jogos diferentes, cada um com hipótese de 62% a 92%. A mesma aposta nunca entra em duas e um jogo entra no máximo em duas.
-- A hipótese é o produto das hipóteses. Só se diz a odd mínima, porque odds de casas diferentes não se podem juntar.
+- **Hipótese mínima de 65%** (`FLOOR`), produto das hipóteses de cada jogo. O número de jogos, de 2 a 5, é o que couber nessa conta. Acima de 80% a odd não compensa.
+- Cada jogo tem de 78% a 94% e só entra numa múltipla. Primeiro vão as apostas que os agentes também escolheram e os jogos com odds publicadas; sem odds, só um por múltipla.
+- Até 6 por dia, em grupos de 3 com pelo menos 2 horas e meia entre eles.
+- **Travão** (`braked`): se, em pelo menos 8 das últimas 20, acertarem menos 1,2 desvios-padrão do que o previsto, passa a sair uma de cada vez, com 72% no mínimo e jogos a partir de 84%.
+- Só se diz a odd mínima, porque odds de casas diferentes não se podem juntar.
 - Uma errada perde a múltipla logo. Um jogo adiado sai da conta e a odd desce. Se um jogo for a prolongamento e não se souber o resultado aos 90 minutos, a múltipla não conta, a não ser que outra perna já tenha falhado.
-- Os tipos em pausa não entram. O acerto conta-se à parte, para não contar duas vezes a mesma aposta.
+- Os tipos em pausa não entram. O acerto conta-se à parte (`x` em `contagem.json`), para não contar duas vezes a mesma aposta.
 
-Medido em jogos desde julho de 2018, com a hipótese das odds sem margem e apostas iguais às da app (vitória, dupla hipótese, golos):
+Medido com `buildMultis` em jogos passados, com a hipótese das odds sem margem, em vitórias e dupla hipótese:
 
-| Múltipla | Quantas | Certas | Prometidas |
-|---|---|---|---|
-| 2 jogos, 74 a 84% | 17 005 | 63,1% | 61,6% (±0,7) |
-| 3 jogos, 74 a 84% | 10 899 | 49,7% | 48,4% (±0,9) |
-| 4 jogos, 68 a 80% | 12 618 | 30,5% | 29,1% (±0,8) |
+| Período | Dias | Por dia | Certas | Prometidas |
+|---|---|---|---|---|
+| jul/2018 a jun/2023 | 1 458 | 4,0 | 69,3% | 69,1% (±1,2) |
+| jul/2023 a jun/2025 | 510 | 3,9 | 70,7% | 69,1% (±2,0) |
+| desde jul/2025 | 218 | 3,8 | 72,9% | 69,1% (±3,2) |
 
-Acertam um pouco mais do que prometem. Este teste usa a hipótese das odds e não a da app; com a da app só há 50 escolhas fechadas nesta faixa: 38 certas, 38,6 previstas.
+No total, 70,0% para 69,1% (±1,0): cumprem o que prometem. A odd média justa é 1,45. Os golos e as outras modalidades dentro das múltiplas não foram medidos. Isto mede as odds e não a hipótese da app. Com a da app há 95 jogos fechados: nas apostas entre 78% e 95%, 157 certas em 182 (86,3%, previstas 84,0%); nas que os agentes também escolheram, 43 em 49 (87,8%, previstas 80,8%). São poucas e várias são do mesmo jogo.
 
-**Lucro.** Com odds reais de casas, só em vitórias, os formatos parecidos com os nossos deram 2 jogos +1,6% (±6,7), 3 jogos +0,7% (±10,0) e 4 jogos +2,2% (±16,1). Testaram-se 40 formatos, com o melhor preço do mercado. Alguns passam a margem (por exemplo 5 jogos, +26,5% ±20,7), mas são os melhores de muitos e desde julho de 2025 os resultados deles são instáveis. Não se aceita como prova e a app não promete lucro.
+**Lucro.** Não está provado. As regras anteriores (tripla a 44%, quádrupla a 28%) acertavam o que prometiam, mas o dono quer acerto alto e saíram.
 
-**Ao vivo não há múltiplas.** Juntando cada aposta ao vivo de 27 de dezembro à seguinte, acertavam 13 em 35, quando a conta prometia 20; com todos os pares de jogos diferentes, 248 em 656 para 377 prometidas. Só se fazem quando as simples ao vivo acertarem o prometido.
+**Ao vivo não há múltiplas.** Juntando cada aposta ao vivo de 27 de dezembro à seguinte, acertavam 13 em 35, quando a conta prometia 20; com todos os pares de jogos diferentes, 248 em 656 para 377 prometidas.
 
 **Cartão do resultado.** Cada aposta decidida, certa ou errada, tem um cartão próprio na página Ao vivo e no Telegram, em resposta ao cartão da aposta (`resultSvg`, `multiSvg`).
+
+**Aviso.** `pushMultis` avisa o telemóvel uma vez quando só falta um jogo para a múltipla ficar certa.
+
+## Ao vivo: o que falhou a 27 de dezembro de 2026
+
+Das primeiras 42 apostas acertaram 25, para 31 prometidas. A falha está quase toda nos campeonatos da fonte aberta: 4 em 13 para 9,2. Nos outros, 21 em 29 para 21,8.
+
+- **Causa.** Até à versão das 20:40, um jogo desses campeonatos a decorrer perdia os golos esperados do campeonato e usava a média geral. Em Bechem–Medeama contava com 2,55 golos em vez de 2,11. Nove das 13 saíram assim.
+- **Agora.** Esses campeonatos contam-se também à parte (`SMALL`). Com 4 em 13 ficam em pausa e só voltam depois de passarem o teste em segredo, já com as contas certas. O teste não tem os limites da prova (campeonato conhecido ou odd à vista) e lê também o registo guardado, para não se perder ao fim de dois dias e meio.
+- **Mais seguras.** O centro passa de 0,77 para 0,80 e o mínimo da prova de 0,72 para 0,76. Em 5 534 jogos de julho de 2026 em diante, 82,1% certas (previstas 81,4%); antes 79,2%. A odd média desce de 1,28 para 1,23: é troca de risco.
+- **Odds altas.** Deixam de se procurar as de cerca de 2,10 (48% certas); ficam entre 1,65 e 2,00.

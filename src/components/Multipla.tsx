@@ -34,7 +34,7 @@ export default function Multipla({ multi, slip, togglePick, fecho = false, id }:
     <article id={id} className={`multipla is-${state}${fecho ? " is-fecho" : ""}`} aria-label={`${name}, ${multi.pernas.length} jogos`}>
       <header>
         {open ? <Anel value={multiChance(multi)} size={62} label={`${percentText(multiChance(multi))} de hipótese`} /> : state !== "nula" && <span className="veredito-sinal">{multi.won ? <Check size={30} strokeWidth={3} aria-hidden="true" /> : <X size={30} strokeWidth={3} aria-hidden="true" />}</span>}
-        <div><h3>{open ? `${name} do dia` : state === "nula" ? `${name}: não conta` : `${name} ${multi.won ? "certa" : "errada"}`}</h3><p>{open ? "Têm de acertar todas." : `Jogos certos: ${real.filter((l) => l.won).length} em ${real.length}`}</p></div>
+        <div><h3>{open ? `${name}` : state === "nula" ? `${name}: não conta` : `${name} ${multi.won ? "certa" : "errada"}`}</h3><p>{open ? "Têm de acertar todas." : `Jogos certos: ${real.filter((l) => l.won).length} em ${real.length}`}</p></div>
         {state !== "nula" && <p className="multipla-odd"><small>Odd mínima</small><b>{two(multiOdds(multi))}</b></p>}
       </header>
       <ul>{multi.pernas.map((l) => <Perna key={`${l.matchId}|${l.market}`} leg={l} />)}</ul>

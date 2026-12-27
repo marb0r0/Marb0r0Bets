@@ -1724,6 +1724,7 @@ export default function App() {
                   togglePick={togglePick}
                   onInspectMatch={setInspectedMatchId}
                   onSeeAll={() => setPage("Jogos e mercados")}
+                  onSeeMultis={() => { setPicksSport("multiplas"); setScannerTab("scanner"); setPage("Scanner e simulador"); }}
                   onSeePicks={() => { setScannerTab("scanner"); setPage("Scanner e simulador"); }}
                   onSeeResults={() => { setResultsView("resumo"); setScannerTab("results"); setPage("Scanner e simulador"); }}
                   renderFullPanel={() => (

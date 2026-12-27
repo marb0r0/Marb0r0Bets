@@ -104,3 +104,11 @@ test("um tipo em pausa não se envia, mas continua a ser testado sem limites por
   assert.ok(real.apostas.length > 0 && real.apostas.every((t) => liveGroupOf(t) !== "golos"));
   assert.ok(test.apostas.length > 5 && test.apostas.every((t) => liveGroupOf(t) === "golos"));
 });
+test("os campeonatos pequenos em pausa não se enviam, mas são testados mesmo durante a prova", () => {
+  const small = (minute: number) => ({ matches: [game({ id: "om-gha-1-x", leagueId: "gha.1", detail: `${minute}'` })], experience: { cut: () => 0, casa: 0, trial: true } as never });
+  const off = new Set(["pequenos"]), sent = (group: string, little = false) => !off.has(group) && !(little && off.has("pequenos")), secret = (group: string, little = false) => off.has(group) || (little && off.has("pequenos"));
+  assert.equal(run(run(EMPTY_FEED, 0, { ...small(30), tipos: sent }), 1, { ...small(31), tipos: sent }).apostas.length, 0);
+  assert.ok(run(run(EMPTY_FEED, 0, { ...small(30), tipos: secret, teste: true }), 1, { ...small(31), tipos: secret, teste: true }).apostas.length > 0);
+  const known = { matches: [game()], tipos: secret, teste: true };
+  assert.equal(run(run(EMPTY_FEED, 0, known), 1, known).apostas.length, 0, "os outros campeonatos não entram neste teste");
+});

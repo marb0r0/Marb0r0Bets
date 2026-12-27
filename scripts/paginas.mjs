@@ -44,8 +44,8 @@ const answer = (url) => {
   if (p === "/api/auth/session") return { authenticated: true, role: "user", configured: true };
   if (p === "/api/conversa") {
     const tip = (matchId, match, market, title, probability, odds, more = {}) => { const [casa, fora] = match.split(" – "); return { day: day(at(0)), tier: odds > 1.6 ? "arriscadas" : "normais", matchId, match, kickoff: at(-60), market, title, probability, odds, vivo: true, em: at(-12), minuto: "HT", ao: [1, 0], liga: "Liga Portugal", casa_: { nome: casa, logo: null }, fora_: { nome: fora, logo: null }, porque: "Esperamos mais 1,5 golos até ao fim.", ...more }; };
-    const leg = (n, match, title, probability, more = {}) => ({ matchId: `77${n}`, match, kickoff: today(at(n * 60)), market: "Over 1,5", title, probability, ...more }), multi = (tipo, pernas, more = {}) => ({ id: `${day(at(0))}|${tipo}`, day: day(at(0)), tipo, em: at(-30), pernas, ...more });
-    const multiplas = [multi("dupla", [leg(1, "Benfica – Braga", "Mais de 1,5 golos", 0.84), leg(2, "Utah Jazz – Sacramento Kings", "Utah Jazz marca 106 ou mais pontos", 0.72, { sport: "basketball" })]), multi("tripla", [leg(-2, "Santa Clara – Estrela", "Santa Clara ou empate", 0.8, { won: true, score: "4–0" }), leg(-1, "Coventry City – Chelsea", "Coventry City marca pelo menos 1 golo", 0.75, { won: false, score: "0–3" }), leg(1, "FC Porto – Estoril", "FC Porto vence", 0.73, { ao: [2, 0], minuto: "58'" })], { won: false, fim: at(-10) })];
+    const leg = (n, match, title, probability, more = {}) => ({ matchId: `77${n}`, match, kickoff: today(at(n * 60)), market: "Over 1,5", title, probability, ...more }), multi = (n, pernas, more = {}) => ({ id: `${day(at(0))}|${n}`, day: day(at(0)), em: at(-30), pernas, ...more });
+    const multiplas = [multi(1, [leg(1, "Benfica – Braga", "Mais de 1,5 golos", 0.84), leg(2, "Utah Jazz – Sacramento Kings", "Utah Jazz marca 106 ou mais pontos", 0.72, { sport: "basketball" })]), multi(2, [leg(-2, "Santa Clara – Estrela", "Santa Clara ou empate", 0.8, { won: true, score: "4–0" }), leg(-1, "Coventry City – Chelsea", "Coventry City marca pelo menos 1 golo", 0.75, { won: false, score: "0–3" }), leg(1, "FC Porto – Estoril", "FC Porto vence", 0.73, { ao: [2, 0], minuto: "58'" })], { won: false, fim: at(-10) })];
     return { conversa: { em: at(0), multiplas, multiplasConta: { n: 9, certas: 4, previstas: 4.2, desde: day(at(-9000)) }, eventos: [], jogos: { 9002: { h: 2, a: 0, f: "in", d: "58'", v: [0, 0], g: 0 } }, seguidos: 3, tipos: [{ tipo: "golos", total: { n: 13, certas: 7, previstas: 9.8 }, pausa: { desde: at(-90), antes: { n: 13, certas: 7, previstas: 9.8 }, teste: { n: 6, certas: 4, previstas: 4.5 } } }, { tipo: "dupla", total: { n: 6, certas: 4, previstas: 4.7 } }], apostas: [tip("9002", "FC Porto – Estoril", "Over 2,5", "Mais de 2,5 golos", 0.76, 1.32), tip("9002", "FC Porto – Estoril", "Over 3,5", "Mais de 3,5 golos", 0.54, 1.86, { alta: true, em: at(-5) }), tip("9006", "Coventry City – Chelsea", "Over 0,5", "Mais de 0,5 golos", 0.8, 1.25, { em: at(-50), won: false, score: "0–0", fim: at(-9) })] } };
   }
   if (p === "/api/dados/escolhas") return { escolhas: PICKS };
@@ -85,18 +85,18 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
   check(seen.wide <= 1, `${name}: sai ${seen.wide} px para fora do ecrã`);
   check(!/undefined|NaN|\[object|Algo correu mal/.test(seen.text), `${name}: texto estragado`);
   const has = (text) => check(seen.text.includes(text), `${name}: não mostra “${text}”`), hasNot = (text) => check(!seen.text.includes(text), `${name}: não devia mostrar “${text}”`);
-  if (id === "hoje") { has("Aposta do dia"); has("Arsenal vence"); has("Santa Clara ou empate"); hasNot("Percebi"); }
+  if (id === "hoje") { has("Aposta do dia"); has("Múltipla 1"); has("Arsenal vence"); has("Santa Clara ou empate"); hasNot("Percebi"); }
   if (id === "jogos") { has("FC Porto"); has("Terminados"); hasNot("100%"); has("Sem o minuto do jogo"); }
   if (id === "prognosticos") { has("Benfica vence"); if (screen === "computador") has("Sem cautelosas"); }
   if (id === "prognosticos") {
     await page.getByRole("tab", { name: "Múltiplas" }).click();
     await page.waitForTimeout(1500);
     const shown = await page.evaluate(() => ({ text: document.querySelector("main").innerText, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
-    check(shown.text.includes("Dupla do dia") && shown.text.includes("4 certas em 9"), `${name}: não mostra as múltiplas`);
+    check(shown.text.includes("Múltipla 1") && shown.text.includes("4 certas em 9"), `${name}: não mostra as múltiplas`);
     check(shown.wide <= 1, `${name}, múltiplas: sai ${shown.wide} px para fora do ecrã`);
     if (shots) await page.screenshot({ path: path.join(shots, `multiplas-${screen}.png`), fullPage: true });
   }
-  if (id === "vivo") { has("jogos a decorrer"); has("FC Porto"); has("Los Angeles Lakers"); has("Boston Bruins"); has("Stade Toulousain"); hasNot("\n1'\n"); has("Mais de 2,5 golos"); has("Onde acertamos"); has("Em teste: 4 certas em 6"); has("Tripla errada"); has("Dupla do dia"); has("0 em 1");
+  if (id === "vivo") { has("jogos a decorrer"); has("FC Porto"); has("Los Angeles Lakers"); has("Boston Bruins"); has("Stade Toulousain"); hasNot("\n1'\n"); has("Mais de 2,5 golos"); has("Onde acertamos"); has("Em teste: 4 certas em 6"); has("Múltipla 2 errada"); has("Múltipla 1"); has("0 em 1");
     if (shots) await page.locator(".conversa-janela").screenshot({ path: path.join(shots, `conversa-${screen}.png`) });
     await page.getByLabel("Odd mínima").selectOption("1.65");
     await page.waitForTimeout(400);

@@ -106,6 +106,7 @@
 .multipla footer { padding: 4px 16px 16px; } .multipla footer button { width: 100%; min-height: 46px; justify-content: center; }
 .multiplas { display: grid; gap: 18px; } .multiplas > p { margin: 0; } .multiplas h2 { margin: 8px 0 12px; }
 .multiplas-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; gap: 16px; } .multiplas .multipla { border-radius: 18px; }
+.today-multis h2 { margin: 0 0 12px; } .today-multis .multipla { border-radius: 18px; } .today-multis > .link-btn { margin-top: 10px; }
 .multiplas-conta b { display: block; font-size: 19px; }
 
 .vivo-nota { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; margin: 0; padding: 7px 16px; border-radius: 999px; background: color-mix(in srgb, #e0b04c 26%, var(--surface)); font-size: 14px; }

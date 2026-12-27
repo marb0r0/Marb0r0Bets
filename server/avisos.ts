@@ -7,6 +7,7 @@
  */
 import type { DayBet } from "../src/lib/aposta-dia.ts";
 import { lisbonTime } from "../src/lib/hora.ts";
+import { isOpenLeg, multiName, type Multi } from "../src/lib/multiplas.ts";
 import { sendsOdd } from "../src/lib/odd-vivo.ts";
 import { apiSportsDay, type ApiSport } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
@@ -252,6 +253,25 @@ export async function pushDayBet(bet: DayBet | null, options: { now?: number; st
   const message = JSON.stringify(dayBetMessage(bet)), results = await Promise.all(due.map(([, device]) => send(device, message, { ttl: 4 * 3600, topic: topicOf(`dia-${bet.day}`) })));
   return results.filter((status) => status >= 200 && status < 300).length;
 }
+/** Avisa quando só falta um jogo para uma múltipla ficar certa: uma vez por múltipla e por aparelho. */
+export async function pushMultis(list: readonly Multi[], options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
+  const now = options.now ?? Date.now(), store = options.store ?? defaultStore(), send = options.send ?? sendPush;
+  if (!list.length) return 0;
+  const told = (await store.get<Record<string, string[]>>("multiplas").catch(() => null)) ?? {}, open = Object.entries(await readRegistry(store)).filter(([, d]) => d.prefs.multiplas !== false && !isQuiet(d.prefs, now));
+  // Quem está em horas de silêncio não fica marcado: recebe depois, se ainda faltar o mesmo jogo.
+  const due = list.flatMap((m) => open.filter(([id, d]) => !told[m.id]?.includes(id) && !m.pernas.some((l) => d.prefs.semDesportos.includes(l.sport ?? "football"))).map(([id, device]) => ({ m, id, device })));
+  if (!due.length) return 0;
+  // Marca antes de enviar: duas passagens ao mesmo tempo não avisam a dobrar.
+  const next = Object.fromEntries(Object.entries(told).slice(-30));
+  for (const { m, id } of due) next[m.id] = [...(next[m.id] ?? []), id];
+  await store.set("multiplas", next, 3 * DAY);
+  const results = await Promise.all(due.map(({ m, device }) => send(device, JSON.stringify(multiMessage(m)), { ttl: 3 * 3600, topic: topicOf(`multi-${m.id}`) })));
+  return results.filter((status) => status >= 200 && status < 300).length;
+}
+export const multiMessage = (m: Multi): Message => {
+  const left = m.pernas.find(isOpenLeg)!, started = left.ao ? `Está ${left.ao[0]}–${left.ao[1]}.` : `Começa às ${lisbonTime(left.kickoff)}.`;
+  return { title: pt(`🎟 ${multiName(m)}: só falta um jogo`), body: pt(`${left.title}, ${left.match}. ${started}`), tag: `multi-${m.id}`, url: "/?pagina=vivo", icon: left.logos?.[0] ?? null, desporto: left.sport ?? "football" };
+};
 export const dayBetMessage = (bet: DayBet): Message => ({
   title: pt(`⭐ Aposta do dia: ${bet.title}`), body: pt(`${bet.match}, às ${lisbonTime(bet.kickoff)}. Paga ${bet.odds.toFixed(2).replace(".", ",")} na ${bet.livro}, ${Math.round(bet.probability * 100)}% de hipótese.`),
   tag: `dia-${bet.day}`, url: "/?pagina=hoje", icon: null, desporto: "football",

@@ -23,15 +23,17 @@ export type AlertPrefs = {
   silencio: [de: number, ate: number] | null;
   /** A aposta do dia, quando é escolhida. */
   dia: boolean;
+  /** Quando só falta um jogo para uma múltipla ficar certa. */
+  multiplas: boolean;
   /** Odd mínima das apostas ao vivo; zero para as de sempre. */
   oddVivo: number;
 };
-export const DEFAULT_ALERTS: AlertPrefs = { inicio: true, marcador: true, fim: false, vermelho: true, vivo: true, aposta: true, escolhas: true, semDesportos: [], semEquipas: [], silencio: null, dia: true, oddVivo: 0 };
+export const DEFAULT_ALERTS: AlertPrefs = { inicio: true, marcador: true, fim: false, vermelho: true, vivo: true, aposta: true, escolhas: true, semDesportos: [], semEquipas: [], silencio: null, dia: true, multiplas: true, oddVivo: 0 };
 const isHour = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 24;
 const texts = (value: unknown, max: number) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.length > 0 && v.length <= 120).slice(0, max) : []);
 export function parseAlerts(raw: unknown): AlertPrefs {
-  const row = (raw && typeof raw === "object" ? raw : {}) as Partial<AlertPrefs>, flag = (key: "inicio" | "marcador" | "fim" | "vermelho" | "vivo" | "aposta" | "escolhas" | "dia") => (typeof row[key] === "boolean" ? row[key] : DEFAULT_ALERTS[key]);
-  return { dia: flag("dia"), oddVivo: parseOdd(row.oddVivo), inicio: flag("inicio"), marcador: flag("marcador"), fim: flag("fim"), vermelho: flag("vermelho"), vivo: flag("vivo"), aposta: flag("aposta"), escolhas: flag("escolhas"), semDesportos: texts(row.semDesportos, 20) as AnySport[], semEquipas: texts(row.semEquipas, 60), silencio: Array.isArray(row.silencio) && isHour(row.silencio[0]) && isHour(row.silencio[1]) && row.silencio[0] !== row.silencio[1] ? [row.silencio[0], row.silencio[1]] : null };
+  const row = (raw && typeof raw === "object" ? raw : {}) as Partial<AlertPrefs>, flag = (key: "inicio" | "marcador" | "fim" | "vermelho" | "vivo" | "aposta" | "escolhas" | "dia" | "multiplas") => (typeof row[key] === "boolean" ? row[key] : DEFAULT_ALERTS[key]);
+  return { dia: flag("dia"), multiplas: flag("multiplas"), oddVivo: parseOdd(row.oddVivo), inicio: flag("inicio"), marcador: flag("marcador"), fim: flag("fim"), vermelho: flag("vermelho"), vivo: flag("vivo"), aposta: flag("aposta"), escolhas: flag("escolhas"), semDesportos: texts(row.semDesportos, 20) as AnySport[], semEquipas: texts(row.semEquipas, 60), silencio: Array.isArray(row.silencio) && isHour(row.silencio[0]) && isHour(row.silencio[1]) && row.silencio[0] !== row.silencio[1] ? [row.silencio[0], row.silencio[1]] : null };
 }
 
 /** Diz se agora é hora de não incomodar. Pode passar da meia-noite. */

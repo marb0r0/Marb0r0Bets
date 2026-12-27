@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createECDH, randomBytes } from "node:crypto";
 import * as webpush from "web-push";
-import { pushDayBet, pushKeys, readDevice, register, runAlerts, unregister, type Device, type Message, type Sender, type Store } from "./avisos.ts";
+import { pushDayBet, pushKeys, pushMultis, readDevice, register, runAlerts, unregister, type Device, type Message, type Sender, type Store } from "./avisos.ts";
 import { DEFAULT_ALERTS, gameNews, newsFor, type WatchGame } from "../src/lib/avisos-regras.ts";
 import { favoriteFrom } from "../src/lib/favoritos.ts";
 import { resetDadosForTests } from "./dados.ts";
@@ -115,4 +115,14 @@ test("a aposta do dia avisa uma vez por aparelho e só até ao jogo começar", a
   assert.equal(await pushDayBet(bet, { now: now + 60_000, store, send }), 0);
   assert.equal(await pushDayBet({ ...bet!, day: "2026-12-29" }, { now: now + 9 * 3_600_000, store, send }), 0);
   assert.equal(await pushDayBet(null, { now, store, send }), 0);
+});
+test("o aviso de que só falta um jogo sai uma vez por aparelho e espera pelo fim do silêncio", async () => {
+  const store = memory(), now = Date.parse("2026-12-28T07:00:00Z"), sent: string[] = [], send: Sender = async (_device, text) => { sent.push(text); return 201; };
+  const leg = (n: number, more: object = {}) => ({ matchId: `${n}`, match: `Casa${n} – Fora${n}`, kickoff: "2026-12-28T20:00:00Z", market: "1X", title: `Casa${n} ou empate`, probability: 0.85, ...more });
+  const multi = { id: "2026-12-28|1", day: "2026-12-28", em: "", pernas: [leg(1, { won: true, score: "1–0" }), leg(2)] };
+  await register(readDevice(body({ prefs: { ...DEFAULT_ALERTS, silencio: [23, 8] } }), now)!, store);
+  assert.equal(await pushMultis([multi], { now, store, send }), 0);
+  assert.equal(await pushMultis([multi], { now: now + 2 * 3_600_000, store, send }), 1);
+  assert.equal(await pushMultis([multi], { now: now + 3 * 3_600_000, store, send }), 0);
+  assert.match(sent[0], /Múltipla 1: só falta um jogo/);
 });

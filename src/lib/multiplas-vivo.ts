@@ -15,6 +15,7 @@ export function followMultis(list: readonly Multi[], { matches, events = [], now
     if (leg.sport) {
       const e = byEvent.get(leg.matchId);
       if (!e) return leg;
+      if (e.homeLogo || e.awayLogo) rest.logos = [e.homeLogo ?? null, e.awayLogo ?? null];
       const h = Number(e.homeScore), a = Number(e.awayScore);
       return { ...kept(settleSportPick({ ...full, sport: leg.sport, liga: "", selection: leg.selection ?? leg.title } as SavedSportPick, e)), ...(e.phase === "in" && Number.isFinite(h) && Number.isFinite(a) ? { ao: [h, a] as [number, number], minuto: e.detail } : {}) };
     }

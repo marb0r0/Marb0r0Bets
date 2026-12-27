@@ -2,22 +2,24 @@
 import type { SavedPick } from "./day-picks.ts";
 
 export type Count = [launched: number, won: number, lost: number];
-/** `f`: futebol. `m`: outras modalidades. `v`: apostas ao vivo. */
-export type CountFile = { em: string; dias: Record<string, { f?: Count; m?: Count; v?: Count }> };
-export type CountSport = "tudo" | "f" | "m" | "v";
+/** `f`: futebol. `m`: outras modalidades. `v`: apostas ao vivo. `x`: múltiplas, que juntam apostas já contadas e por isso ficam fora do total. */
+export type CountFile = { em: string; dias: Record<string, { f?: Count; m?: Count; v?: Count; x?: Count }> };
+export type CountSport = "tudo" | "f" | "m" | "v" | "x";
 export type Span = "dia" | "semana" | "mes" | "ano";
 export const SPANS: ReadonlyArray<{ id: Span; name: string }> = [{ id: "dia", name: "Dia" }, { id: "semana", name: "Semana" }, { id: "mes", name: "Mês" }, { id: "ano", name: "Ano" }];
 
 const DAY = 86_400_000;
-const countOf = (picks: SavedPick[]): Count => [picks.length, picks.filter((p) => p.won === true).length, picks.filter((p) => p.won === false).length];
+/** `nula`: não conta, mas o dia tem de se voltar a somar sem ela. */
+type Counted = Pick<SavedPick, "day" | "won"> & { nula?: true };
+const countOf = (picks: readonly Counted[]): Count => [picks.filter((p) => !p.nula).length, picks.filter((p) => p.won === true).length, picks.filter((p) => p.won === false).length];
 /**
  * O registo das escolhas só guarda dois meses; a contagem fica para sempre. Os dias que ainda lá estão inteiros
  * contam-se de novo, os mais antigos já não mudam.
  */
-export function updateCounts(before: CountFile | null, football: SavedPick[], sports: SavedPick[], now: number, keepDays = 60, live: SavedPick[] = []): CountFile {
+export function updateCounts(before: CountFile | null, football: SavedPick[], sports: SavedPick[], now: number, keepDays = 60, live: SavedPick[] = [], multis: readonly Counted[] = []): CountFile {
   const dias: CountFile["dias"] = { ...(before?.dias ?? {}) }, oldest = new Date(now - (keepDays - 2) * DAY).toISOString().slice(0, 10);
-  for (const [key, picks] of [["f", football], ["m", sports], ["v", live]] as const) {
-    const days = new Map<string, SavedPick[]>();
+  for (const [key, picks] of [["f", football], ["m", sports], ["v", live], ["x", multis]] as const) {
+    const days = new Map<string, Counted[]>();
     for (const p of picks) days.set(p.day, [...(days.get(p.day) ?? []), p]);
     for (const [day, list] of days) if (day >= oldest || !dias[day]?.[key]) dias[day] = { ...dias[day], [key]: countOf(list) };
   }
