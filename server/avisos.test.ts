@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createECDH, randomBytes } from "node:crypto";
 import * as webpush from "web-push";
-import { pushKeys, readDevice, register, runAlerts, unregister, type Device, type Message, type Sender, type Store } from "./avisos.ts";
+import { pushDayBet, pushKeys, readDevice, register, runAlerts, unregister, type Device, type Message, type Sender, type Store } from "./avisos.ts";
 import { DEFAULT_ALERTS, gameNews, newsFor, type WatchGame } from "../src/lib/avisos-regras.ts";
 import { favoriteFrom } from "../src/lib/favoritos.ts";
 import { resetDadosForTests } from "./dados.ts";
@@ -103,4 +103,16 @@ test("uma tarde inteira: início, golo e fim chegam uma vez, sem jogos não se p
     await unregister("https://fcm.googleapis.com/fcm/send/fim", store);
     assert.equal(Object.keys(JSON.parse(store.data.get("aparelhos")!)).length, 1);
   } finally { globalThis.fetch = saved; }
+});
+
+test("a aposta do dia avisa uma vez por aparelho e só até ao jogo começar", async () => {
+  const store = memory(), sent: string[] = [], send: Sender = async (device, payload) => { sent.push(`${device.s.endpoint.slice(-3)} ${(JSON.parse(payload) as Message).title}`); return 201; };
+  const now = Date.parse("2026-12-28T12:00:00Z"), bet = { day: "2026-12-28", matchId: "1", match: "Benfica – Braga", kickoff: "2026-12-28T20:00:00Z", market: "1", title: "Benfica vence", probability: 0.7, odds: 1.45, tier: "normais", casa: true, liga: "Liga Portugal", livro: "Betano" } as Parameters<typeof pushDayBet>[0];
+  await register(readDevice(body(), now)!, store);
+  await register(readDevice(body({ sub: { endpoint: "https://fcm.googleapis.com/fcm/send/nao", keys: client() }, prefs: { dia: false } }), now)!, store);
+  assert.equal(await pushDayBet(bet, { now, store, send }), 1);
+  assert.deepEqual(sent, ["abc ⭐ Aposta do dia: Benfica vence"]);
+  assert.equal(await pushDayBet(bet, { now: now + 60_000, store, send }), 0);
+  assert.equal(await pushDayBet({ ...bet!, day: "2026-12-29" }, { now: now + 9 * 3_600_000, store, send }), 0);
+  assert.equal(await pushDayBet(null, { now, store, send }), 0);
 });

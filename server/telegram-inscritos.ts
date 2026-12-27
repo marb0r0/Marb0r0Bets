@@ -3,15 +3,16 @@
  * ou um /stop contarem mesmo com a base de dados parada. Nunca sai daqui para dados públicos.
  */
 import type { LiveTip } from "../src/lib/conversa.ts";
+import { sendsOdd } from "../src/lib/odd-vivo.ts";
 import { nameSlug } from "../src/lib/slug.ts";
 import type { TelegramSubscriberPrefs } from "../src/lib/telegram-alerts.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const KEEP = 30 * DAY, CHAT = /^-?\d{4,20}$/;
 export const cardStore = (): Store => sharedStore("telegram-cartoes-v1");
-export type Target = Pick<TelegramSubscriberPrefs, "chatId" | "semDesportos" | "ligas" | "resumo" | "equipas">;
+export type Target = Pick<TelegramSubscriberPrefs, "chatId" | "semDesportos" | "ligas" | "resumo" | "equipas" | "odd">;
 type Changes = Record<string, TelegramSubscriberPrefs>;
-const slim = ({ chatId, semDesportos, ligas, resumo, equipas }: Target): Target => ({ chatId, ...(semDesportos?.length ? { semDesportos } : {}), ...(ligas && ligas !== "todas" ? { ligas } : {}), ...(resumo === false ? { resumo } : {}), ...(equipas?.length ? { equipas } : {}) });
+const slim = ({ chatId, semDesportos, ligas, resumo, equipas, odd }: Target): Target => ({ chatId, ...(odd ? { odd } : {}), ...(semDesportos?.length ? { semDesportos } : {}), ...(ligas && ligas !== "todas" ? { ligas } : {}), ...(resumo === false ? { resumo } : {}), ...(equipas?.length ? { equipas } : {}) });
 
 export const rememberTargets = (list: readonly Target[], store: Store = cardStore()): Promise<void> => store.set("inscritos", list.filter((t) => CHAT.test(t.chatId)).map(slim), KEEP);
 export const readChanges = async (store: Store = cardStore()): Promise<Changes> => (await store.get<Changes>("mudancas").catch(() => null)) ?? {};
@@ -46,6 +47,7 @@ const leagueOf = (tip: LiveTip) => tip.ligaId ?? (tip.matchId.startsWith("om-por
 /** Os campeonatos só filtram o futebol: nas outras modalidades só há uma prova por desporto. */
 export function accepts(target: Target, tip: LiveTip): boolean {
   if (target.semDesportos?.includes(tip.sport ?? "football")) return false;
+  if (!sendsOdd(target.odd, tip)) return false;
   // Quem escolheu equipas recebe-as em qualquer campeonato, e mais nada.
   if (target.equipas?.length) { const sides = tip.match.split(" – ").map((n) => ` ${nameSlug(n).replace(/-/g, " ")} `); return target.equipas.some((name) => { const own = nameSlug(name).replace(/-/g, " "); return own.length >= 3 && sides.some((side) => side.includes(` ${own} `)); }); }
   if (tip.sport || !target.ligas || target.ligas === "todas") return true;

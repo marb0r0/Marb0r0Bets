@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { votingFamily } from "./agent-evidence.ts";
 import {
-  anchorMatchToMarket, applyHistoricalStrengthToMatch, forecastProbabilities, impliedTotalGoals, readTotal, type MatchView,
+  anchorMatchToMarket, applyHistoricalStrengthToMatch, forecastProbabilities, impliedTotalGoals, totalFromDraw, readTotal, type MatchView,
 } from "./football.ts";
 import { estimateShotStrength, performanceGoals } from "./shot-strength.ts";
 import type { HistoricalMatchResult } from "./team-strength.ts";
@@ -50,7 +50,8 @@ test("goals markets come from one distribution that matches the 1X2 price", () =
   assert.ok(Math.abs(home + draw + away - 1) < 1e-9);
   assert.ok(Math.abs(market("1") - home) < 1e-6);
   assert.ok(Math.abs(market("1X") - home - draw) < 1e-6);
-  assert.ok(Math.abs(anchored.homeXg + anchored.awayXg - 2.6) < 0.01, "sem odds de golos mantém o total do modelo");
+  const total = anchored.homeXg + anchored.awayXg, byDraw = totalFromDraw(anchored.consensus!);
+  assert.ok(Math.abs(total - (2.6 + 0.8 * (byDraw - 2.6))) < 0.01, "sem odds de golos, o empate diz quantos golos se esperam");
   assert.deepEqual(anchored.modelRaw, match.modelRaw);
   const again = anchorMatchToMarket(anchored);
   assert.ok(Math.abs(again.homeXg - anchored.homeXg) < 0.005, "aplicar duas vezes não muda a previsão");

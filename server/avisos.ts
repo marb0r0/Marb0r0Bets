@@ -5,6 +5,9 @@
  * basta abrir a app. Um relógio de fora chama `runAlerts` de minuto a minuto; quando não há jogos seguidos não se
  * pergunta nada a ninguém.
  */
+import type { DayBet } from "../src/lib/aposta-dia.ts";
+import { lisbonTime } from "../src/lib/hora.ts";
+import { sendsOdd } from "../src/lib/odd-vivo.ts";
 import { apiSportsDay, type ApiSport } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
 import { createECDH, createHash, hkdfSync } from "node:crypto";
@@ -228,7 +231,7 @@ export async function pushTips(tips: readonly LiveTip[], options: { now?: number
   if (!tips.length) return 0;
   const registry = await readRegistry(store), open = Object.entries(registry).filter(([, d]) => d.prefs.vivo !== false && !isQuiet(d.prefs, now)), gone = new Set<string>();
   let sent = 0;
-  const mail = tips.flatMap((tip) => open.filter(([, d]) => !d.prefs.semDesportos.includes(tip.sport ?? "football")).map(([id, device]) => ({ id, device, message: tipMessage(tip) })));
+  const mail = tips.flatMap((tip) => open.filter(([, d]) => !d.prefs.semDesportos.includes(tip.sport ?? "football") && sendsOdd(d.prefs.oddVivo, tip)).map(([id, device]) => ({ id, device, message: tipMessage(tip) })));
   for (let at = 0; at < mail.length; at += 20) await Promise.all(mail.slice(at, at + 20).map(async ({ id, device, message }) => {
     const status = await send(device, JSON.stringify(message), { ttl: 300, topic: topicOf(message.tag) });
     if (status >= 200 && status < 300) sent++;
@@ -237,6 +240,22 @@ export async function pushTips(tips: readonly LiveTip[], options: { now?: number
   if (gone.size) { const latest = await readRegistry(store); for (const id of gone) delete latest[id]; await saveRegistry(store, latest); }
   return sent;
 }
+/** Avisa da aposta do dia uma vez por aparelho, sem incomodar nas horas de silêncio e só até o jogo começar. */
+export async function pushDayBet(bet: DayBet | null, options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
+  const now = options.now ?? Date.now(), store = options.store ?? defaultStore(), send = options.send ?? sendPush;
+  if (!bet || bet.won !== undefined || Date.parse(bet.kickoff) <= now) return 0;
+  const told = (await store.get<{ dia: string; ids: string[] }>("aposta-dia").catch(() => null)) ?? { dia: "", ids: [] }, done = new Set(told.dia === bet.day ? told.ids : []);
+  const registry = await readRegistry(store), due = Object.entries(registry).filter(([id, d]) => !done.has(id) && d.prefs.dia !== false && !d.prefs.semDesportos.includes("football") && !isQuiet(d.prefs, now));
+  if (!due.length) return 0;
+  // Marca antes de enviar: duas passagens ao mesmo tempo não avisam a dobrar.
+  await store.set("aposta-dia", { dia: bet.day, ids: [...done, ...due.map(([id]) => id)] }, 2 * DAY);
+  const message = JSON.stringify(dayBetMessage(bet)), results = await Promise.all(due.map(([, device]) => send(device, message, { ttl: 4 * 3600, topic: topicOf(`dia-${bet.day}`) })));
+  return results.filter((status) => status >= 200 && status < 300).length;
+}
+export const dayBetMessage = (bet: DayBet): Message => ({
+  title: pt(`⭐ Aposta do dia: ${bet.title}`), body: pt(`${bet.match}, às ${lisbonTime(bet.kickoff)}. Paga ${bet.odds.toFixed(2).replace(".", ",")} na ${bet.livro}, ${Math.round(bet.probability * 100)}% de hipótese.`),
+  tag: `dia-${bet.day}`, url: "/?pagina=hoje", icon: null, desporto: "football",
+});
 export const tipMessage = (tip: LiveTip): Message => ({
   title: pt(`🔴 ${tip.title}`), body: pt(`${tip.match}, ${tip.ao[0]}–${tip.ao[1]} (${pt(tip.minuto)}). ${Math.round(tip.probability * 100)}% de hipótese, ${tip.casa ? "paga" : "odd mínima"} ${tip.odds.toFixed(2).replace(".", ",")}.`),
   tag: `vivo-${tip.matchId}-${tip.market}`.slice(0, 180), url: "/?pagina=vivo", icon: tip.casa_.logo, desporto: tip.sport ?? "football",

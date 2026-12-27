@@ -88,11 +88,13 @@ export type PointsLeague = Pick<PointsModel, "k" | "carry" | "casa" | "ligas" | 
 };
 /** Andebol português: tem modelo próprio, feito com os resultados da federação. */
 export const HANDBALL_PT = "andebol-pt";
+/** Voleibol português: força das equipas pelos resultados da federação; a forma dos sets é a da prova medida ao lado. */
+export const VOLLEY_PT = { voleibol: { liga: "voleibol-pt", irma: "mens-college-volleyball" }, "voleibol-f": { liga: "voleibol-f-pt", irma: "womens-college-volleyball" } } as const;
 export type PointsFile = { em: string; ligas: Record<string, PointsLeague>; tenis?: PublishedTennis };
 /** Todo o basquetebol fora da América partilha as mesmas equipas. */
 export const WORLD = "basquete";
 /** Provas lidas noutra fonte. O voleibol joga-se com as mesmas regras do universitário, que já foi medido. */
-const ELSEWHERE: Record<string, string> = { andebol: "andebol", [HANDBALL_PT]: HANDBALL_PT, voleibol: "mens-college-volleyball", "voleibol-f": "womens-college-volleyball" };
+const ELSEWHERE: Record<string, string> = { andebol: "andebol", [HANDBALL_PT]: HANDBALL_PT, "voleibol-pt": "voleibol-pt", "voleibol-f-pt": "voleibol-f-pt", voleibol: "mens-college-volleyball", "voleibol-f": "womens-college-volleyball" };
 export const pointsGroup = (league: string): string => own(ELSEWHERE, league) ?? sportLeague(league)?.grupo ?? WORLD;
 
 export const deviations = (model: PointsModel) => {

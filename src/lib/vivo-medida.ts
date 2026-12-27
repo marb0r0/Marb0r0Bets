@@ -23,6 +23,9 @@ export const LIVE_LEAGUES: readonly LiveLeague[] = [
   { slug: "270559", sport: "rugby", path: "rugby/270559", periodos: 2, meses: 40 },
   { slug: "267979", sport: "rugby", path: "rugby/267979", periodos: 2, meses: 40 },
   { slug: "270557", sport: "rugby", path: "rugby/270557", periodos: 2, meses: 40 },
+  { slug: "271937", sport: "rugby", path: "rugby/271937", periodos: 2, meses: 40 },
+  { slug: "272073", sport: "rugby", path: "rugby/272073", periodos: 2, meses: 40 },
+  { slug: "242041", sport: "rugby", path: "rugby/242041", periodos: 2, meses: 40 },
   { slug: "nll", sport: "lacrosse", path: "lacrosse/nll", periodos: 4, meses: 26 },
   { slug: "afl", sport: "australian-football", path: "australian-football/afl", periodos: 4, meses: 40 },
   { slug: "mlb", sport: "baseball", path: "baseball/mlb", periodos: 9, meses: 20 },
@@ -52,6 +55,8 @@ export function allowed(file: LiveMeasure | null, league: string, at: number, gr
   // Conta o tipo no geral e também só quando foi a primeira escolha, que é como se envia.
   return kept(cell) && (!first || (first.n < MIN_CASES ? !clearlyWorse(first) : kept(first)));
 }
+/** Já há jogos que cheguem para se saber quanto acerta esse tipo nessa altura. */
+export const isMeasuredCell = (file: LiveMeasure | null, league: string, at: number, group: string): boolean => (cellOf(file, league, `tudo|${bucketOf(league, at)}|${group}`)?.n ?? 0) >= MIN_CASES;
 /** Com poucos casos só conta uma falha grande demais para ser azar. */
 const clearlyWorse = (c: MeasureCell): boolean => c.n >= 40 && c.previsto - c.certo > 2.2 * Math.sqrt((c.previsto * (1 - c.previsto)) / c.n);
 function kept(cell: MeasureCell): boolean {

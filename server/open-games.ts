@@ -30,7 +30,7 @@ export function openEvent(game: OpenGame, now: number, live?: LiveState): { leag
         { homeAway: "away", form: game.formaFora, score: away === undefined ? undefined : String(away), team: { displayName: game.fora } },
       ],
       ...(game.odds && !started ? { odds: [{ provider: { name: `Mediana de ${game.casas} casas` }, moneyline: { home: line(game.odds[0]), draw: line(game.odds[1]), away: line(game.odds[2]) },
-        ...(game.golos && !playing ? { overUnder: 2.5, total: { over: line(game.golos[0]), under: line(game.golos[1]) } } : {}) }] } : {}),
+        ...(game.golos ? { overUnder: 2.5, total: { over: line(game.golos[0]), under: line(game.golos[1]) } } : {}) }] } : {}),
     }],
   } };
 }

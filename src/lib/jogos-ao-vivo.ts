@@ -18,10 +18,10 @@ export const sportLive = (e: MultiSportEvent): LiveGame => ({
   home: { name: e.home, logo: e.homeLogo ?? null, score: e.homeScore }, away: { name: e.away, logo: e.awayLogo ?? null, score: e.awayScore },
 });
 
-/** A decorrer, por ordem de início, e o que começa a seguir, para a lista nunca ficar muda. */
+/** A decorrer, o futebol primeiro e depois por ordem de início, e o que começa a seguir, para a lista nunca ficar muda. */
 export function liveNow(matches: readonly MatchView[], events: readonly MultiSportEvent[], now: number): { live: LiveGame[]; next: LiveGame[] } {
   const all = [...matches.filter((m) => m.phase !== "post").map(footballLive), ...events.filter((e) => e.phase !== "post").map(sportLive)];
-  const unique = [...new Map(all.map((g) => [`${g.sport}:${g.id}`, g])).values()].filter((g) => Number.isFinite(Date.parse(g.start))).sort((a, b) => a.start.localeCompare(b.start) || a.league.localeCompare(b.league, "pt-PT"));
+  const unique = [...new Map(all.map((g) => [`${g.sport}:${g.id}`, g])).values()].filter((g) => Number.isFinite(Date.parse(g.start))).sort((a, b) => Number(b.sport === "football") - Number(a.sport === "football") || a.start.localeCompare(b.start) || a.league.localeCompare(b.league, "pt-PT"));
   return {
     live: unique.filter((g) => g.phase === "in" && now - Date.parse(g.start) < TOO_LONG),
     next: unique.filter((g) => g.phase === "pre" && Date.parse(g.start) > now && Date.parse(g.start) - now < SOON),

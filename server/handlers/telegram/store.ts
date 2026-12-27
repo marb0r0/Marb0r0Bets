@@ -263,14 +263,12 @@ export const PREPARE_BUDGET_MS = 28_000;
 
 export const SEND_BUDGET_MS = 42_000;
 
-let carried: { savedAt: number; state: TelegramStore } | null = null;
+let carried: { savedAt: number; syncedAt?: number; state: TelegramStore } | null = null;
 
 /** A base de dados respondeu à última leitura. Sem isso não se escreve: apagava os dados bons com uma memória vazia. */
 let databaseReadable = false;
 /** Já houve uma tentativa de leitura: sem isto não se sabe se a base de dados responde. */
 let databaseTried = false;
-
-let storeInDatabase = false;
 
 let databaseWriteFailed = false;
 
@@ -290,6 +288,11 @@ export async function hydrateStoreAsync(): Promise<TelegramStore> {
   return store;
 }
 
+/** Depois de horas a trabalhar só com a memória do agendador, é ela que tem tudo mais recente, menos quem se inscreveu. */
+export function newerStore(base: TelegramStore, extra: TelegramStore): TelegramStore {
+  const merged = mergeCarriedStore(base, extra);
+  return { ...extra, sentKeys: merged.sentKeys, trackedPicks: merged.trackedPicks, predictionAudit: merged.predictionAudit, subscribers: withChanges(base.subscribers, extra.subscribers) };
+}
 /** Tudo o que evita repetir mensagens vem dos dois lados; subscrições e aprendizagem são as da base de dados. */
 export function mergeCarriedStore(base: TelegramStore, extra: TelegramStore): TelegramStore {
   const latest = (a: string | null, b: string | null) => (!a || (b && b > a) ? b : a);
@@ -308,8 +311,24 @@ export function mergeCarriedStore(base: TelegramStore, extra: TelegramStore): Te
   };
 }
 
+/**
+ * De 5 em 5 minutos a base de dados nunca chegava a adormecer e gastava sozinha o plano gratuito. Quando o agendador traz a
+ * memória do bot, é essa que vale; a base de dados só se acerta de tantas em tantas horas.
+ */
+const SYNC_EVERY_MS = 6 * 60 * 60 * 1000, CARRIED_FRESH_MS = 40 * 60 * 1000;
+let saving = false;
+/** Nesta passagem não se toca na base de dados. */
+export const savingDatabase = (): boolean => saving;
+export const restsDatabase = (state: { savedAt: number; syncedAt?: number } | null, now: number): boolean =>
+  Boolean(state && now - state.savedAt < CARRIED_FRESH_MS && state.syncedAt && now - state.syncedAt < SYNC_EVERY_MS);
+
 async function readStoreAsync(): Promise<TelegramStore> {
   hydratedThisRun = true;
+  if (saving && carried) {
+    memoryStore = normalizeStore(carried.state);
+    hydrated = true;
+    return memoryStore;
+  }
   if (process.env.DATABASE_URL?.trim()) {
     databaseReadable = false;
     databaseTried = true;
@@ -343,7 +362,7 @@ async function readStoreAsync(): Promise<TelegramStore> {
       }
       // A base de dados voltou: junta-lhe o que o bot fez enquanto ela esteve parada.
       if (carried && carried.savedAt > (Date.parse(rows[0]?.updated_at ?? "") || 0)) {
-        memoryStore = mergeCarriedStore(memoryStore, normalizeStore(carried.state));
+        memoryStore = carried.syncedAt ? newerStore(memoryStore, normalizeStore(carried.state)) : mergeCarriedStore(memoryStore, normalizeStore(carried.state));
       }
       hydrated = true;
       return memoryStore;
@@ -384,14 +403,12 @@ export async function persistStoreAsync(store: TelegramStore): Promise<void> {
   // Quem entra, sai ou se cala passa logo a contar para os cartões ao vivo.
   if (!memoryUnknown()) await rememberTargets(getTargetSubscribers(store, "live")).catch(() => undefined);
   memoryStore = store;
-  storeInDatabase = false;
-  if (process.env.DATABASE_URL?.trim() && databaseReadable) {
+  if (process.env.DATABASE_URL?.trim() && databaseReadable && !saving) {
     try {
       const sql = getSql();
       await ensureTelegramStoreTable(sql);
       const payloadJson = JSON.stringify(store);
       if (storeSnapshot?.json === payloadJson) {
-        storeInDatabase = true;
         return;
       }
       const saved = (await sql`
@@ -402,7 +419,6 @@ export async function persistStoreAsync(store: TelegramStore): Promise<void> {
         RETURNING updated_at::text AS updated_at
       `) as Array<{ updated_at?: string }>;
       storeSnapshot = saved[0]?.updated_at ? { json: payloadJson, updatedAt: saved[0].updated_at } : null;
-      storeInDatabase = true;
       return;
     } catch (err) {
       databaseWriteFailed = true;
@@ -434,12 +450,16 @@ export async function withCarriedState<T extends object>(req: ApiRequest, run: (
   const body = parseJsonBody(req);
   carriedOffered = body?.estado !== undefined;
   carried = openState<TelegramStore>(body?.estado, secret);
-  storeInDatabase = databaseWriteFailed = hydratedThisRun = false;
+  databaseWriteFailed = hydratedThisRun = false;
+  saving = restsDatabase(carried, Date.now());
+  const syncedAt = carried?.syncedAt;
   try {
     const result = await run();
-    const needed = hydratedThisRun && !storeInDatabase && (databaseWriteFailed || !databaseReadable);
-    return needed ? { ...result, estado: sealState(memoryStore, secret) } : result;
+    if (!hydratedThisRun) return result;
+    // Sempre que a base de dados ficou igual a esta memória, pode descansar umas horas.
+    return { ...result, estado: sealState(memoryStore, secret, Date.now(), saving ? syncedAt : databaseReadable && !databaseWriteFailed ? Date.now() : undefined) };
   } finally {
     carried = null;
+    saving = false;
   }
 }
