@@ -6,3 +6,11 @@ test("a meio do jogo nada é 0% nem 100%", () => assert.deepEqual([0.9991, 0.001
 test("um jogo cancelado não é um jogo terminado", () => assert.deepEqual(["Postponed", "Canceled", "Adiado", "FT", "Terminado"].map(calledOff), [true, true, true, false, false]));
 test("cantos e cartões ficam para o fim", () => assert.deepEqual([sideMarket({ category: "Cantos" }), sideMarket({ category: "Total de golos" })], [true, false]));
 test("o râguebi não é a 2.ª liga inglesa", () => assert.deepEqual([ptNames("United Rugby Championship"), ptNames("Championship")], ["United Rugby Championship", "2.ª Liga Inglesa"]));
+
+test("nomes de equipas com o nome de um país lá dentro ficam como são", () => {
+  assert.equal(ptNames("New York Jets – New England Patriots"), "New York Jets – New England Patriots");
+  assert.equal(ptNames("New South Wales Waratahs"), "New South Wales Waratahs");
+  assert.equal(ptNames("New Mexico United"), "New Mexico United");
+  assert.equal(ptNames("England – Wales"), "Inglaterra – País de Gales");
+  assert.equal(ptNames("New Zealand"), "Nova Zelândia");
+});

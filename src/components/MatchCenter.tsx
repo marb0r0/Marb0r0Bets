@@ -922,6 +922,8 @@ export function MatchCard({
   const stale = useLiveStale() && m.phase === "in";
   const livePaused = stale || Boolean(liveForecast && (liveForecast.varFreezeAlert || !liveForecast.scoreReconciled));
   const cautions = useMemo(() => (expanded ? matchCautions(m) : []), [expanded, m]);
+  // Sem o minuto não há contas ao vivo, e as de antes do jogo já não servem com o marcador a andar.
+  const blind = m.phase === "in" && !liveForecast;
   const shown = m.phase === "in" && liveForecast ? liveForecast.probabilities : forecast;
   const marked = m.phase === "in" ? favouriteOf(shown).code : reliable ? favourite.code : null;
   const result =
@@ -938,6 +940,7 @@ export function MatchCard({
   const summary =
     m.phase === "post"
       ? <NossasApostas match={m} />
+      : blind ? "Sem o minuto do jogo não fazemos contas ao vivo."
       : m.phase === "in"
         ? livePaused
           ? stale ? "Os dados deste jogo pararam. Sem sugestões até voltarem." : <>Agora: {m.homeScore ?? 0}–{m.awayScore ?? 0}, <b>à espera da confirmação de um lance</b></>
@@ -980,7 +983,7 @@ export function MatchCard({
           ))}
         </button>
 
-        {m.phase !== "post" && <div className="coupon-boxes" role="group" aria-label={`Probabilidades de ${m.home} vs ${m.away}`}>
+        {m.phase !== "post" && !blind && <div className="coupon-boxes" role="group" aria-label={`Probabilidades de ${m.home} vs ${m.away}`}>
           {boxes.map((box, side) => {
             const move = oddsMove(window.localStorage, m, side as 0 | 1 | 2);
             const isMarked = (result ?? marked) === box.key;

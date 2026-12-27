@@ -16,13 +16,13 @@ const team = (id, name, homeAway, score, state) => ({ homeAway, score: state ===
 const close = (v) => ({ close: { odds: v > 0 ? `+${v}` : String(v) } });
 const game = (id, league, start, state, detail, home, away, odds) => ({
   id, date: today(start), name: `${away[1]} at ${home[1]}`, season: { year: 2026 },
-  competitions: [{ id, date: today(start), status: { displayClock: detail, clock: 3480, period: 2, type: { id: state === "in" ? "2" : "1", state, completed: state === "post", detail, shortDetail: detail, description: detail } },
+  competitions: [{ id, date: today(start), status: { displayClock: detail, clock: /\d/.test(detail.replace("2nd", "")) ? 3480 : 0, period: 2, type: { id: state === "in" ? "2" : "1", state, completed: state === "post", detail, shortDetail: detail, description: detail } },
     competitors: [team(home[0], home[1], "home", home[2], state), team(away[0], away[1], "away", away[2], state)],
     odds: odds ? [{ provider: { name: "DraftKings" }, moneyline: { home: close(odds[0]), draw: close(odds[1]), away: close(odds[2]) }, overUnder: 2.5, total: { over: { close: { line: "o2.5", odds: "-140" } }, under: { close: { line: "u2.5", odds: "+115" } } } }] : [] }],
   status: { displayClock: detail, period: 2, type: { state, completed: state === "post", detail, shortDetail: detail, description: detail } }, league,
 });
 const GAMES = {
-  "por.1": [game("9001", "por.1", at(150), "pre", "Scheduled", ["1929", "Benfica", 0], ["2994", "Braga", 0], [-250, 380, 650]), game("9002", "por.1", at(-70), "in", "58'", ["437", "FC Porto", 2], ["12216", "Estoril", 0], [-300, 420, 750]), game("9003", "por.1", at(-300), "post", "FT", ["12215", "Santa Clara", 4], ["21610", "Estrela", 0])],
+  "por.1": [game("9001", "por.1", at(150), "pre", "Scheduled", ["1929", "Benfica", 0], ["2994", "Braga", 0], [-250, 380, 650]), game("9002", "por.1", at(-70), "in", "58'", ["437", "FC Porto", 2], ["12216", "Estoril", 0], [-300, 420, 750]), game("9007", "por.1", at(-80), "in", "2nd Half", ["2250", "Sporting CP", 5], ["21581", "Casa Pia", 1]), game("9003", "por.1", at(-300), "post", "FT", ["12215", "Santa Clara", 4], ["21610", "Estrela", 0])],
   "eng.1": [game("9004", "eng.1", at(200), "pre", "Scheduled", ["384", "Crystal Palace", 0], ["359", "Arsenal", 0], [750, 400, -260]), game("9005", "eng.1", at(-200), "post", "Postponed", ["360", "Manchester United", 0], ["393", "Nottingham Forest", 0]), game("9006", "eng.1", at(-280), "post", "FT", ["388", "Coventry City", 1], ["363", "Chelsea", 3])],
 };
 const pick = (tier, matchId, match, kickoff, market, title, probability, odds, more = {}) => ({ day: day(at(0)), tier, matchId, match, kickoff: today(kickoff), market, title, probability, odds, ...more });
@@ -72,7 +72,7 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
   check(!/undefined|NaN|\[object|Algo correu mal/.test(seen.text), `${name}: texto estragado`);
   const has = (text) => check(seen.text.includes(text), `${name}: não mostra “${text}”`), hasNot = (text) => check(!seen.text.includes(text), `${name}: não devia mostrar “${text}”`);
   if (id === "hoje") { has("Aposta do dia"); has("Arsenal vence"); has("Santa Clara ou empate"); hasNot("Percebi"); }
-  if (id === "jogos") { has("FC Porto"); has("Terminados"); hasNot("100%"); }
+  if (id === "jogos") { has("FC Porto"); has("Terminados"); hasNot("100%"); has("Sem o minuto do jogo"); }
   if (id === "prognosticos") { has("Benfica vence"); if (screen === "computador") has("Sem cautelosas"); }
   if (id === "equipas") { has("época 2026-27"); has("Descida"); hasNot("Portuguese"); }
   // A mesma aposta tem de ter a mesma percentagem em todas as páginas.
