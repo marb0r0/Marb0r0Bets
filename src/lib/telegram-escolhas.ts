@@ -126,7 +126,7 @@ export function formatTeamMatch(match: MatchView, tiers: BetTiers | null, appUrl
   return [
     `⚽ *${e(`${match.home} – ${match.away}`)}*`,
     e(live ? `${match.league} · a decorrer: ${match.homeScore ?? 0}–${match.awayScore ?? 0} (${match.detail})` : `${match.league} · ${day(match.kickoff)} às ${time(match.kickoff)}`), "",
-    ...(live ? [e(match.aoVivo ? "O jogo já começou." : "O jogo já começou. Usa /live para o prognóstico com o resultado atual.")] : [
+    ...(live ? [e(match.aoVivo ? "O jogo já começou." : "O jogo já começou. Usa /live para ver as apostas ao vivo abertas.")] : [
       `${e(match.home)} *${e(percent(p.home))}* · ${e("Empate")} *${e(percent(p.draw))}* · ${e(match.away)} *${e(percent(p.away))}*`,
       e(`Golos esperados: ${match.homeXg.toFixed(1).replace(".", ",")} – ${match.awayXg.toFixed(1).replace(".", ",")}`),
       ...(bets.length ? ["", ...bets, "", `_${e(RULE)}_`] : []),
@@ -225,6 +225,6 @@ export const BOT_MENU = [
 ];
 export const helpText = (): string => [
   `*${e("O que podes pedir")}*`, "",
-  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🏅 /modalidades: as escolhas dos outros desportos. Só de um: /modalidades basquetebol", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: jogos a decorrer", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "🧮 /contagem: apostas lançadas, certas e erradas", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
+  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🏅 /modalidades: as escolhas dos outros desportos. Só de um: /modalidades basquetebol", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: as apostas ao vivo abertas", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "🧮 /contagem: apostas lançadas, certas e erradas", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
   `_${e("A percentagem é a hipótese de acertar. Com 80%, falha 1 em cada 5.")}_`,
 ].join("\n");

@@ -12,6 +12,7 @@ import * as webpush from "web-push";
 import { worldEvent } from "../src/lib/basquete-mundo.ts";
 import { isExtraTime, type OwnBet } from "../src/lib/aposta-agora.ts";
 import { betNews, isQuiet, follows, gameNews, newsFor, parseAlerts, watchEvent, type AlertPrefs, type GameNews, type Seen, type WatchGame } from "../src/lib/avisos-regras.ts";
+import type { LiveTip } from "../src/lib/conversa.ts";
 import { parseFavorites, type Favorite } from "../src/lib/favoritos.ts";
 import { COMPETITIONS, espnLeagueSlugs, footballDateKey, type EspnEvent } from "../src/lib/football.ts";
 import { groupOfLeague, leaguesOnDay } from "../src/lib/ligas-modalidades.ts";
@@ -220,3 +221,23 @@ export async function runAlerts(options: { now?: number; store?: Store; fetcher?
   if (gone.size) { const latest = await readRegistry(store); for (const id of gone) delete latest[id]; await saveRegistry(store, latest); }
   return report({ aparelhos: devices.length, jogos: agenda.jogos.length, lidos: fresh.length, enviados: sent });
 }
+
+/** Avisa de uma aposta ao vivo acabada de enviar. Vale poucos minutos: depois disso a odd já é outra. */
+export async function pushTips(tips: readonly LiveTip[], options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
+  const now = options.now ?? Date.now(), store = options.store ?? defaultStore(), send = options.send ?? sendPush;
+  if (!tips.length) return 0;
+  const registry = await readRegistry(store), open = Object.entries(registry).filter(([, d]) => d.prefs.vivo !== false && !isQuiet(d.prefs, now)), gone = new Set<string>();
+  let sent = 0;
+  const mail = tips.flatMap((tip) => open.filter(([, d]) => !d.prefs.semDesportos.includes(tip.sport ?? "football")).map(([id, device]) => ({ id, device, message: tipMessage(tip) })));
+  for (let at = 0; at < mail.length; at += 20) await Promise.all(mail.slice(at, at + 20).map(async ({ id, device, message }) => {
+    const status = await send(device, JSON.stringify(message), { ttl: 300, topic: topicOf(message.tag) });
+    if (status >= 200 && status < 300) sent++;
+    if (status === 404 || status === 410) gone.add(id);
+  }));
+  if (gone.size) { const latest = await readRegistry(store); for (const id of gone) delete latest[id]; await saveRegistry(store, latest); }
+  return sent;
+}
+export const tipMessage = (tip: LiveTip): Message => ({
+  title: pt(`🔴 ${tip.title}`), body: pt(`${tip.match}, ${tip.ao[0]}–${tip.ao[1]} (${pt(tip.minuto)}). ${Math.round(tip.probability * 100)}% de hipótese, ${tip.casa ? "paga" : "odd mínima"} ${tip.odds.toFixed(2).replace(".", ",")}.`),
+  tag: `vivo-${tip.matchId}-${tip.market}`.slice(0, 180), url: "/?pagina=vivo", icon: tip.casa_.logo, desporto: tip.sport ?? "football",
+});

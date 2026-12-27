@@ -1,6 +1,7 @@
 /** Preços de várias casas para a mesma aposta. */
 export type PriceTable = { em: string; casas: string[]; /** Por aposta, os pares [casa, odd]. */ precos: Record<string, Array<[number, number]>> };
-export type PriceSport = "football" | "handball" | "volleyball";
+export type PriceSport = "football" | "handball" | "volleyball" | "basketball" | "hockey" | "american-football" | "baseball" | "rugby";
+export const PRICE_SPORTS: readonly PriceSport[] = ["football", "handball", "volleyball", "basketball", "hockey", "american-football", "baseball", "rugby"];
 type Bet = { name?: string; values?: Array<{ value?: string | number; odd?: string | number }> };
 export type RawBook = { name?: string | null; bets?: Bet[] };
 
@@ -11,6 +12,13 @@ const side = (value: string) => ({ home: "1", draw: "X", away: "2" } as Record<s
 
 function keyOf(sport: PriceSport, name: string, value: string): string | null {
   const n = name.toLowerCase().trim(), v = value.trim(), seen = line(v), handicap = /^(home|away)\s+([+-]?\d+(?:\.\d+)?)$/i.exec(v);
+  const mixed = sport !== "football" && sport !== "handball" && sport !== "volleyball";
+  if (mixed) {
+    // Só os mercados que contam o prolongamento, porque é assim que as nossas apostas se fecham.
+    if (n === "home/away") return side(v);
+    if (seen && (/^over\/under$/.test(n) ? sport !== "hockey" : /^over\/under.*(incl|ot|overtime)/.test(n))) return `${seen[1].toLowerCase()}:${Number(seen[2])}`;
+    return /^asian handicap$/.test(n) && sport !== "hockey" && handicap ? `h${side(handicap[1])}:${Number(handicap[2])}` : null;
+  }
   if (/^(match winner|3way result|home\/away)$/.test(n)) return sport === "football" && n === "home/away" ? (side(v) ? `dnb${side(v)}` : null) : side(v);
   if (n === "double chance") return ({ "home/draw": "1X", "home/away": "12", "draw/away": "X2" } as Record<string, string>)[v.toLowerCase()] ?? null;
   if (n === "both teams score") return /^yes$/i.test(v) ? "btts:sim" : /^no$/i.test(v) ? "btts:nao" : null;
@@ -86,3 +94,26 @@ export type BookPrice = { casa: string; odd: number; licenca: boolean };
 /** Do melhor preço para o pior. */
 export const pricesFor = (table: PriceTable, key: string): BookPrice[] =>
   (table.precos[key] ?? []).map(([at, odd]) => ({ casa: table.casas[at], odd, licenca: LICENSED.has(table.casas[at]) })).sort((a, b) => b.odd - a.odd || Number(b.licenca) - Number(a.licenca));
+
+type LiveBet = { name?: string; values?: Array<{ value?: string | number; odd?: string | number; handicap?: string | number | null; suspended?: boolean }> };
+export type LivePrices = { golos: [number, number] | null; precos: Record<string, number> };
+/** Preços com o jogo a decorrer. Aqui a linha vem à parte ("handicap") e um mercado suspenso não conta. */
+export function readLivePrices(row: { teams?: { home?: { goals?: number | null }; away?: { goals?: number | null } }; status?: { stopped?: boolean; blocked?: boolean; finished?: boolean }; odds?: LiveBet[] }): LivePrices {
+  const h = row.teams?.home?.goals, a = row.teams?.away?.goals, precos: Record<string, number> = {};
+  const golos: LivePrices["golos"] = Number.isInteger(h) && Number.isInteger(a) ? [h!, a!] : null;
+  if (row.status?.stopped || row.status?.blocked || row.status?.finished) return { golos, precos };
+  for (const bet of row.odds ?? []) {
+    const name = (bet.name ?? "").toLowerCase().trim(), total = /^(match goals|over\/under line|goals over\/under|over\/under)$/.test(name), own = /^(home|away) team (?:total )?goals$/.exec(name)?.[1];
+    const fulltime = /^(fulltime result|match winner|1x2)$/.test(name), both = name === "both teams to score", double = name === "double chance";
+    if (!total && !own && !fulltime && !both && !double) continue;
+    for (const { value, odd, handicap, suspended } of bet.values ?? []) {
+      const price = Number(odd), v = String(value ?? "").toLowerCase().trim(), seen = /^(over|under)(?:\s+(\d+(?:\.\d+)?))?$/.exec(v), at = Number(seen?.[2] ?? handicap ?? NaN);
+      if (suspended || !(price > 1.01 && price < 100)) continue;
+      const key = (total || own) && seen && Number.isFinite(at) ? `${own ? `t${own === "home" ? 1 : 2}-` : ""}${seen[1]}:${at}`
+        : fulltime ? side(v) : both ? (v === "yes" ? "btts:sim" : v === "no" ? "btts:nao" : null)
+          : double ? ({ "home or draw": "1X", "home/draw": "1X", "draw or away": "X2", "away or draw": "X2", "draw/away": "X2", "home or away": "12", "home/away": "12" } as Record<string, string>)[v] ?? null : null;
+      if (key && !precos[key]) precos[key] = price;
+    }
+  }
+  return { golos, precos };
+}

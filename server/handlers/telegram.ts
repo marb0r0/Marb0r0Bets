@@ -8,23 +8,24 @@ import { loadClubs, loadLeagueHistory, loadCounts, loadPublicPicks, loadSeal, lo
 import { addOpenGames, openDay } from "../open-games.ts";
 import { buildBetTiers } from "../../src/lib/bet-tiers.ts";
 import { rankClubs } from "../../src/lib/duelo.ts";
-import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, countLines, formatCounts, formatDayPicks, formatDuel, formatPublicRecord, formatSeason, formatSportPicks, formatTeamMatch, helpText, KEYBOARD, viewButtons, type View } from "../../src/lib/telegram-escolhas.ts";
+import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, countLines, formatCounts, formatDuel, formatPublicRecord, formatSeason, formatSportPicks, formatTeamMatch, helpText, KEYBOARD, viewButtons, type View } from "../../src/lib/telegram-escolhas.ts";
 import { ensureButtons, handleCallback, UPDATES, viewText, type Callback } from "./telegram/botoes.ts";
-import { noteBotTip } from "../conversa.ts";
-import { pickLiveCall, pickOvertaking, probabilitiesByMarket, sourceOf, type SentForecast } from "../../src/lib/telegram-forecast.ts";
+import { conversaTurn } from "../conversa.ts";
+import { deliveredCards, rememberTargets, sendCard } from "../telegram-cartoes.ts";
+import { trackLiveCards } from "./telegram/tracking.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
 import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
 import { appendAuditRecord, createPredictionAuditRecord, summarizePredictionAuditArchive } from "../../src/lib/prediction-audit.ts";
 import { ALL_AGENT_FAMILIES, shouldAbstainFromPick } from "../../src/lib/pro-agents.ts";
 import { runQuantMatrix1024Audit } from "../../src/lib/quant-matrix-1000.ts";
 import { formatAutonomousStudyReport } from "../autonomous-study.ts";
-import { canSendToChat, computeAlertDedupeKey, escapeTelegramMarkdownV2, evaluateLiveOddsMovement, filterAlertCandidates, formatAudit1024Report, formatDailySummaryAlert, formatFullDailySlateMessages, formatGroupWelcomeCard, formatLearningSummary, formatLiveEdgeAlert, formatLiveReadingAlert, formatPreLiveReadingCard, formatSinglePickCard, getLearnedMinEdgeBoost, getLearningScoreAdjustment, hasActiveTrackedPickForMatch, isValidPublicHttpUrl, parseBotCommand, recordChatSend, type TelegramAlertCandidate, type TelegramLiveEventInput, type TelegramPreLiveReading, type TelegramRichContext, type TelegramSubscriberPrefs } from "../../src/lib/telegram-alerts.ts";
+import { canSendToChat, computeAlertDedupeKey, escapeTelegramMarkdownV2, evaluateLiveOddsMovement, filterAlertCandidates, formatAudit1024Report, formatDailySummaryAlert, formatFullDailySlateMessages, formatGroupWelcomeCard, formatLearningSummary, formatLiveEdgeAlert, formatPreLiveReadingCard, formatSinglePickCard, getLearnedMinEdgeBoost, getLearningScoreAdjustment, hasActiveTrackedPickForMatch, isValidPublicHttpUrl, parseBotCommand, recordChatSend, type TelegramAlertCandidate, type TelegramLiveEventInput, type TelegramPreLiveReading, type TelegramRichContext, type TelegramSubscriberPrefs } from "../../src/lib/telegram-alerts.ts";
 import { hasValidSession, isAuthConfigured, requireSameOrigin } from "../auth.ts";
 import { checkRateLimit, getClientAddress, parseJsonBody, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
-import { type TelegramStore, IS_SERVERLESS_VERCEL, CHAT_ID_REGEX, TELEGRAM_MIN_EDGE, TELEGRAM_MIN_EV, TELEGRAM_MIN_HISTORY, DAILY_SLATE_BATCH_SIZE, LIVE_CARDS_BATCH_SIZE, LIVE_MAX_PER_MATCH, AUTO_CHAT_MAX_PER_HOUR, type PersistenceMode, getPersistenceMode, startRunClock, hasTime, PREPARE_BUDGET_MS, SEND_BUDGET_MS, hydrateStoreAsync, persistStoreAsync, memoryUnknown, readHeader, withCarriedState } from "./telegram/store.ts";
+import { type TelegramStore, IS_SERVERLESS_VERCEL, CHAT_ID_REGEX, TELEGRAM_MIN_EDGE, TELEGRAM_MIN_EV, TELEGRAM_MIN_HISTORY, DAILY_SLATE_BATCH_SIZE, AUTO_CHAT_MAX_PER_HOUR, type PersistenceMode, getPersistenceMode, startRunClock, hasTime, PREPARE_BUDGET_MS, SEND_BUDGET_MS, hydrateStoreAsync, persistStoreAsync, memoryUnknown, readHeader, withCarriedState } from "./telegram/store.ts";
 import { apiFootballKey } from "../env.ts";
-import { type CandidateScanDiagnostics, type CandidateScanResult, lastDecisionScanDiagnostics, todayUtcYyyymmdd, refreshApiFootballOdds, backfillHistoricalResults, loadWorkspaceHistoricalResults, loadFootballCandidatesAsync } from "./telegram/scan.ts";
-import { fetchTelegramRichContext, inferMarketCodeFromReading, buildPreLiveReadings, computeLiveForecastSafe, parseRedCardsFromContext, parseShotsOnTargetTotal, buildLiveReading } from "./telegram/reading.ts";
+import { type CandidateScanDiagnostics, type CandidateScanResult, lastDecisionScanDiagnostics, todayUtcYyyymmdd, backfillHistoricalResults, loadWorkspaceHistoricalResults, loadFootballCandidatesAsync } from "./telegram/scan.ts";
+import { fetchTelegramRichContext, inferMarketCodeFromReading, buildPreLiveReadings } from "./telegram/reading.ts";
 import { computeQuarterKellyForTracking, pushTrackedPickUnique, settleTrackedPicks } from "./telegram/tracking.ts";
 
 export { mergeCarriedStore } from "./telegram/store.ts";
@@ -1003,15 +1004,6 @@ async function handleStudy(req: ApiRequest, res: ApiResponse) {
 }
 
 /** Ponto de partida ao vivo: o prognóstico enviado antes do jogo ou, se não houve, o favorito. */
-function preMatchForecast(store: TelegramStore, match: MatchView): SentForecast {
-  const probabilities = probabilitiesByMarket(match.markets);
-  const pick = store.trackedPicks.find((p) => p.matchId === match.id && p.placedPhase === "pre");
-  const market = pick && probabilities[pick.market] !== undefined
-    ? pick.market
-    : (["1", "X", "2"] as const).reduce((best, code) => ((probabilities[code] ?? 0) > (probabilities[best] ?? 0) ? code : best));
-  const label = market === "1" ? `Vitória ${match.home}` : market === "2" ? `Vitória ${match.away}` : market === "X" ? "Empate" : market;
-  return { market, label, probabilities, count: 0 };
-}
 
 export async function runScheduledLiveScan() {
   startRunClock();
@@ -1029,162 +1021,33 @@ export async function runScheduledLiveScan() {
   });
   if (board.feedStatus === "unavailable" || !board.matches.length) return { ok:false, scanned:0, scoreChanges:0, sent:0, failed:0, persistenceMode, reason:"football_feed_unavailable" };
   const now = Date.now(), appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
-  let scoreChanges = 0, sent = 0, failed = 0, liveCardsSent = 0;
+  let scoreChanges = 0, sent = 0;
 
   // Settle FIRST so any newly hit GREEN/RED immediately updates learning & unlocks the match
   const settlement = await settleTrackedPicks(store, board.matches, { fetchYesterdayIfMissing: true, appUrl });
   sent += settlement.settled;
 
   const live = board.matches.filter(m => m.phase === "in");
-  const liveRefresh = live.length > 0
-    ? await refreshApiFootballOdds(store, "live")
-    : { refreshed: false, count: store.apiFootball.liveOdds.length, reason: "no_live_fixtures" };
+  // As apostas ao vivo são as da página da app: a conversa avança aqui também e é ela que envia os cartões.
+  await rememberTargets(targets.map((t) => t.chatId)).catch(() => undefined);
+  const before = await deliveredCards(), feed = await conversaTurn().catch(() => null), after = await deliveredCards();
+  const cards = Object.entries(after).filter(([key]) => !before[key]).reduce((n, [, s]) => n + Object.keys(s.chats).length, 0);
+  sent += cards;
+  if (feed) trackLiveCards(store, feed.apostas, after);
+  if (cards) { store.stats.sentCount += cards; store.stats.lastLiveAt = new Date(now).toISOString(); }
   for (const match of live) {
-    const hs = Number(match.homeScore ?? 0);
-    const as = Number(match.awayScore ?? 0);
-    const score = `${hs}-${as}`;
-    const previous = store.liveSnapshots[match.id];
-    const minuteMatch = match.detail.match(/(?:^|\D)(\d{1,3})(?:\s*(?:\+|′|')|(?:st|nd|rd|th)\s*minute)/i);
-    const minute = minuteMatch ? Math.min(130, Number(minuteMatch[1])) : 0;
-    // Only use API-Football in-play odds here. Never reuse ESPN closing prices as live odds.
-    const liveOdds = matchApiFootballOdds(match, store.apiFootball.liveOdds)?.odds ?? null;
-
-    let eventBadge = "NOVO PROGNÓSTICO NA FRENTE";
-    if (previous && previous.score !== score) {
-      scoreChanges++;
-      const scorer = hs > (previous.homeScore ?? 0) ? match.home : as > (previous.awayScore ?? 0) ? match.away : null;
-      eventBadge = scorer ? `GOLO DE ${scorer.toUpperCase()} · NOVO PROGNÓSTICO` : "RESULTADO ALTERADO · NOVO PROGNÓSTICO";
-    }
-    let sentForecast = previous?.sent;
-    let redCards = previous?.redCards ?? null;
-
-    // Só há mensagem quando outro prognóstico passa à frente do último enviado para este jogo.
-    if ((sentForecast?.count ?? 0) < LIVE_MAX_PER_MATCH && liveCardsSent < LIVE_CARDS_BATCH_SIZE && hasTime(PREPARE_BUDGET_MS)) {
-      const liveCtx = await fetchTelegramRichContext(match);
-      const parsedRed = parseRedCardsFromContext(liveCtx);
-      if (parsedRed && redCards && (parsedRed.home > redCards.home || parsedRed.away > redCards.away)) {
-        eventBadge = `EXPULSÃO · ${(parsedRed.home > redCards.home ? match.home : match.away).toUpperCase()} · NOVO PROGNÓSTICO`;
-      }
-      redCards = parsedRed ?? redCards;
-      const liveForecast = computeLiveForecastSafe(match, liveCtx);
-      const nextCall = pickOvertaking({
-        match,
-        minute,
-        homeScore: hs,
-        awayScore: as,
-        shotsOnTarget: parseShotsOnTargetTotal(liveCtx),
-        forecast: liveForecast,
-        learning: store.learning,
-        sent: sentForecast ?? preMatchForecast(store, match),
-      });
-      if (nextCall?.market && liveForecast) {
-        const text = formatLiveReadingAlert({
-          ...buildLiveReading(match, minute, score, liveOdds, {
-            eventBadge,
-            nextCallLabel: nextCall.label,
-            nextCallReason: nextCall.reason,
-            liveForecast,
-            pressureNote: liveCtx.pressure?.note,
-          }),
-          context: liveCtx,
-        }, appUrl);
-        let delivered = 0;
-        for (const sub of targets) {
-          if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
-          if (sent > 0) await sleep(1100);
-          const r = await sendTelegramMessage(sub.chatId, text);
-          if (r.ok) {
-            recordChatSend(store.rateLimits, sub.chatId);
-            store.stats.sentCount++;
-            store.stats.lastLiveAt = new Date().toISOString();
-            sent++;
-            delivered++;
-            if (nextCall.market && nextCall.probability !== null) {
-              const pickId = `livecall:${match.id}:${nextCall.market}:${sub.chatId}`;
-              const liveOdd = liveOdds ? (nextCall.market === "1" ? liveOdds.home : nextCall.market === "2" ? liveOdds.away : 1.0) : 1.0;
-              const emittedAt = new Date(now).toISOString();
-              const liveProb = nextCall.probability;
-              const liveAudit = createPredictionAuditRecord({
-                pickId,
-                matchId: match.id,
-                leagueId: match.leagueId,
-                league: match.league,
-                home: match.home,
-                away: match.away,
-                phase: "in",
-                market: nextCall.market,
-                selection: `${match.home} vs ${match.away} · ${nextCall.label}`,
-                odds: liveOdd,
-                modelProb: liveProb,
-                historicalMatches: match.historicalMatches,
-                emittedAt,
-                kickoff: match.kickoff,
-                agentSnapshot: { ao_vivo: liveProb, mercado: liveOdd > 1.01 ? 1 / liveOdd : liveProb, forca_xg: match.model.over25 },
-              });
-              store.predictionAudit = appendAuditRecord(store.predictionAudit, liveAudit);
-              pushTrackedPickUnique(store, {
-                id: pickId,
-                chatId: sub.chatId,
-                messageId: r.messageId ?? null,
-                matchId: match.id,
-                leagueId: match.leagueId,
-                league: match.league,
-                home: match.home,
-                away: match.away,
-                market: nextCall.market,
-                selection: `${match.home} vs ${match.away} · ${nextCall.label}`,
-                odds: liveOdd,
-                probability: nextCall.probability,
-                agentSnapshot: liveAudit.agentSnapshot,
-                auditId: liveAudit.auditId,
-                stakeUnits: null,
-                placedAt: emittedAt,
-                placedPhase: "in",
-                placedMinute: minute || null,
-                placedScore: score,
-                settledAt: null,
-                outcome: null,
-              });
-            }
-          } else {
-            store.stats.failedCount++;
-            store.stats.lastError = r.error ?? "Telegram HTTP " + r.status;
-            failed++;
-          }
-        }
-        if (delivered > 0) {
-          if (nextCall.probability !== null) await noteBotTip(match, sourceOf(nextCall.market), nextCall.probability, "Enviada no Telegram.").catch(() => false);
-          liveCardsSent++;
-          sentForecast = {
-            market: nextCall.market,
-            label: nextCall.label,
-            probabilities: probabilitiesByMarket(liveForecast.markets),
-            count: (sentForecast?.count ?? 0) + 1,
-          };
-        }
-      }
-    }
-
-    store.liveSnapshots[match.id] = {
-      score,
-      homeScore: hs,
-      awayScore: as,
-      phase: "in",
-      redCards,
-      odds: liveOdds,
-      ...(sentForecast ? { sent: sentForecast } : {}),
-      updatedAt: now,
-    };
+    const hs = Number(match.homeScore ?? 0), as = Number(match.awayScore ?? 0), score = `${hs}-${as}`, previous = store.liveSnapshots[match.id];
+    if (previous && previous.score !== score) scoreChanges++;
+    store.liveSnapshots[match.id] = { ...previous, score, homeScore: hs, awayScore: as, phase: "in", odds: matchApiFootballOdds(match, store.apiFootball.liveOdds)?.odds ?? null, updatedAt: now };
   }
   const active=new Set(live.map(m=>m.id));
   for (const [id,snapshot] of Object.entries(store.liveSnapshots)) if (!active.has(id) && now-snapshot.updatedAt>86400000) delete store.liveSnapshots[id];
 
   await persistStoreAsync(store);
   return {
-    ok:true,scanned:live.length,scoreChanges,sent,failed,settled:settlement.settled,persistenceMode,
+    ok:true,scanned:live.length,scoreChanges,sent,failed:0,settled:settlement.settled,persistenceMode,
     apiFootball: {
       keyConfigured: Boolean(apiFootballKey()),
-      refresh: liveRefresh.reason,
       liveOddsAvailable: live.filter((match) => Boolean(matchApiFootballOdds(match, store.apiFootball.liveOdds))).length,
       cachedOdds: store.apiFootball.liveOdds.length,
       requestsToday: store.apiFootball.requestCount,
@@ -1426,55 +1289,16 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     await persistStoreAsync(store);
     return res.status(200).json({ ok: true, command: parsed.command, sent: outMessages.length });
   } else if (parsed.command === "live") {
-    const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
-    await primeClubElo();
-    const board = await fetchFootballBoardByDateDirect(todayUtcYyyymmdd(), await loadWorkspaceHistoricalResults(), {
-      leagueIds: PRIORITY_LEAGUE_IDS,
-      workers: 2,
-      pauseMs: 50,
-    });
-    const liveMatches = board.matches.filter((m) => m.phase === "in");
-    if (liveMatches.length === 0) {
-      reply = e("Não há jogos das ligas monitorizadas ao vivo neste momento. Usa /picks para ver os próximos pré-live.");
-    } else {
-      const outLive: string[] = [];
-      for (const m of liveMatches.slice(0, 6)) {
-        const hs = Number(m.homeScore ?? 0);
-        const as = Number(m.awayScore ?? 0);
-        const score = `${hs}-${as}`;
-        const mm = m.detail.match(/(?:^|\D)(\d{1,3})(?:\s*(?:\+|′|')|(?:st|nd|rd|th)\s*minute)/i);
-        const minute = mm ? Math.min(130, Number(mm[1])) : 0;
-        const liveOdds = matchApiFootballOdds(m, store.apiFootball.liveOdds)?.odds ?? null;
-        const ctx = await fetchTelegramRichContext(m);
-        const liveForecast = computeLiveForecastSafe(m, ctx);
-        const nextCall = pickLiveCall({ match: m, minute, homeScore: hs, awayScore: as, shotsOnTarget: parseShotsOnTargetTotal(ctx), forecast: liveForecast, learning: store.learning });
-        // O que o bot envia conta nos resultados da app.
-        if (nextCall.market && nextCall.probability !== null) await noteBotTip(m, sourceOf(nextCall.market), nextCall.probability, "Enviada no Telegram.").catch(() => false);
-        outLive.push(
-          formatLiveReadingAlert(
-            {
-              ...buildLiveReading(m, minute, score, liveOdds, {
-                eventBadge: "AO VIVO · PROGNÓSTICO",
-                nextCallLabel: nextCall.label,
-                nextCallReason: nextCall.reason,
-                liveForecast,
-                pressureNote: ctx.pressure?.note,
-              }),
-              context: ctx,
-            },
-            appUrl
-          )
-        );
-      }
-      for (let idx = 0; idx < outLive.length; idx++) {
-        if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) break;
-        if (idx > 0) await sleep(1100);
-        const sentResp = await sendTelegramMessage(chatIdRaw, outLive[idx]);
-        if (sentResp.ok) recordChatSend(store.rateLimits, chatIdRaw);
-      }
-      await persistStoreAsync(store);
-      return res.status(200).json({ ok: true, command: parsed.command, sent: outLive.length });
+    // As mesmas apostas abertas que estão na página Ao vivo, com o mesmo cartão.
+    const feed = await conversaTurn().catch(() => null), open = (feed?.apostas ?? []).filter((t) => t.won === undefined && !t.nula).slice(-4);
+    let sentNow = 0;
+    for (const tip of open) {
+      if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) break;
+      if (sentNow > 0) await sleep(1100);
+      if ((await sendCard(chatIdRaw, tip)).ok) { recordChatSend(store.rateLimits, chatIdRaw); sentNow += 1; }
     }
+    if (sentNow) { await persistStoreAsync(store); return res.status(200).json({ ok: true, command: parsed.command, sent: sentNow }); }
+    reply = e(feed?.seguidos ? `Ainda não há apostas ao vivo abertas. A seguir ${feed.seguidos} ${feed.seguidos === 1 ? "jogo" : "jogos"}.` : "Não há jogos a decorrer neste momento. Usa /picks para ver os próximos.");
   } else if (parsed.command === "hoje") {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
     const scanResult = await loadFootballCandidatesAsync(store);

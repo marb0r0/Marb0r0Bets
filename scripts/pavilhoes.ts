@@ -22,8 +22,8 @@ export function hallRows(events: readonly MultiSportEvent[]): Map<string, SportR
   return out;
 }
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; fetcher?: typeof fetch };
-export async function collectHalls({ read, write, now, log, fetcher = fetch }: Tools): Promise<void> {
-  const nowMs = now.getTime(), days = [1, 0].map((n) => new Date(nowMs - n * DAY).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" })), events: MultiSportEvent[] = [];
+export async function collectHalls({ read, write, now, log, fetcher = fetch }: Tools): Promise<MultiSportEvent[]> {
+  const nowMs = now.getTime(), days = [1, 0, -1].map((n) => new Date(nowMs - n * DAY).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" })), events: MultiSportEvent[] = [];
   for (const day of days) for (const sport of ["handball", "volleyball"]) {
     try {
       const response = await fetcher(`${APP_URL}/api/multi-sport?sport=${sport}&date=${day}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(50_000) });
@@ -43,4 +43,5 @@ export async function collectHalls({ read, write, now, log, fetcher = fetch }: T
     log(`${group}: ${list.length} resultados guardados${elo.ligas[group].teste?.provado ? ", previsão própria em uso" : ", ainda a juntar"}`);
   }
   if (changed) write("elo.json", { ...elo, em: now.toISOString() });
+  return events;
 }

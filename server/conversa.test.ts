@@ -25,3 +25,23 @@ test("a conversa avança no máximo uma vez por 45 segundos e junta as jogadas d
   const kept = await conversaTurn({ now: now + 120_000, store, board: async () => null });
   assert.equal(kept.apostas.length, next.apostas.length);
 });
+
+test("só pede odds e só avisa quando há mesmo uma aposta nova, e respeita o preço da casa", async () => {
+  globalThis.fetch = (async () => new Response("", { status: 404 })) as typeof fetch;
+  const run = async (price: number | null) => {
+    const store = memory(), sent: string[] = [];
+    let asked = 0;
+    const options = { store, board, prices: async () => { asked += 1; return () => price; }, push: async (tips: Array<{ title: string }>) => { sent.push(...tips.map((t) => t.title)); return tips.length; } };
+    await conversaTurn({ now, ...options });
+    const feed = await conversaTurn({ now: now + 60_000, ...options });
+    return { asked, sent, tips: feed.apostas };
+  };
+  const none = await run(null);
+  assert.equal(none.sent.length, none.tips.length);
+  assert.ok(none.tips.length >= 1 && none.asked >= 1);
+  const poor = await run(1.02);
+  assert.equal(poor.tips.length, 0);
+  assert.equal(poor.sent.length, 0);
+  const good = await run(1.62);
+  assert.ok(good.tips.every((t) => t.casa && t.odds === 1.62));
+});

@@ -1884,7 +1884,7 @@ export function formatGroupWelcomeCard(appUrl?: string | null): string {
     `📌 *${e("MARB0R0BETS · GUIA DO CANAL")}*`,
     e(DIVIDER),
     `🗓️ *${e("00:01")}* — ${e("Lista completa dos jogos monitorizados do dia")}`,
-    `🔴 *${e("Ao vivo")}* — ${e("Só quando outro prognóstico passa à frente do que já recebeste")}`,
+    `🔴 *${e("Ao vivo")}* — ${e("Os mesmos cartões da página Ao vivo, com o resultado quando a aposta fecha")}`,
     `🟢 *${e("Fecho")}* — ${e("Liquidação automática GREEN / RED / VOID")}`,
     `🌙 *${e("23:59")}* — ${e("Resumo diário: o que acertou, o que falhou e o acerto que o bot previa")}`,
     "",

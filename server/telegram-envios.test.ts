@@ -8,7 +8,7 @@ type Side = { score: string; id: string; name: string };
 const kickoff = () => new Date(Date.now() + 2 * 3_600_000).toISOString();
 
 /** Corre o bot contra uma ESPN e um Telegram simulados. */
-test("um prognóstico por jogo antes de começar e outro ao vivo só quando passa à frente", async () => {
+test("um prognóstico por jogo antes de começar, e o apito inicial não gera mensagem", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-"));
   const saved = { cwd: process.cwd(), fetch: globalThis.fetch, env: { ...process.env } };
   process.chdir(dir);
@@ -31,7 +31,7 @@ test("um prognóstico por jogo antes de começar e outro ao vivo só quando pass
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes("api.telegram.org")) {
-      sent.push(JSON.parse(String(init?.body)).text);
+      sent.push(typeof init?.body === "string" ? JSON.parse(init.body).text : "cartão");
       return Response.json({ ok: true, result: { message_id: sent.length } });
     }
     if (url.includes("scoreboard")) return Response.json({ events: url.includes("/por.1/") ? [event()] : [] });
@@ -51,14 +51,9 @@ test("um prognóstico por jogo antes de começar e outro ao vivo só quando pass
       state = { phase: "in", detail, home, away };
       const before = sent.length;
       await runScheduledLiveScan();
-      return sent.slice(before).filter((text) => text.includes("PROGNÓSTICO"));
+      return sent.slice(before);
     };
     assert.equal((await live("2'", "0", "0")).length, 0, "o apito inicial não gera mensagem");
-    assert.equal((await live("20'", "1", "0")).length, 0, "um golo que confirma o prognóstico não gera mensagem");
-    const overtaken = await live("65'", "1", "3");
-    assert.equal(overtaken.length, 1);
-    assert.match(overtaken[0], /Passou à frente/);
-    assert.equal((await live("67'", "1", "3")).length, 0, "o novo prognóstico também só vai uma vez");
   } finally {
     process.chdir(saved.cwd);
     globalThis.fetch = saved.fetch;

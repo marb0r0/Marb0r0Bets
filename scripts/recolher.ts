@@ -1,3 +1,4 @@
+import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
 /**
  * Recolha gratuita de dados, corrida pelo GitHub Actions (.github/workflows/recolher-dados.yml).
  *
@@ -40,7 +41,9 @@ import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame, type TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { collectPoints, collectSportPicks } from "./pontos-modalidades.ts";
+import { measureLive } from "./medir-vivo.ts";
 import { collectHalls } from "./pavilhoes.ts";
+import { collectHallTables } from "./tabelas-pavilhao.ts";
 import { collectFinals } from "./finais.ts";
 import { collectOpen } from "./recolher-abertos.ts";
 import { collectLive } from "./vivo.ts";
@@ -383,10 +386,11 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   }
 
   // 6. Outras modalidades: uma falha aqui não estraga a recolha do futebol.
+  let halls: MultiSportEvent[] = [];
   if (options.sports !== false) {
     try { await collectSports({ read, write, now, wait, log }); }
     catch (error) { log(`modalidades: ${error instanceof Error ? error.message : error}`); }
-    try { await collectHalls({ read, write, now, log }); }
+    try { halls = await collectHalls({ read, write, now, log }); }
     catch (error) { log(`andebol e voleibol: ${error instanceof Error ? error.message : error}`); }
     try { await collectPoints({ read, write, now, log }); }
     catch (error) { log(`pontos das modalidades: ${error instanceof Error ? error.message : error}`); }
@@ -396,8 +400,12 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   }
   setLearned(null);
   if (options.sports !== false) {
+    try { await measureLive({ read, write, now, log, leagues, pause: () => pause(wait) }); }
+    catch (error) { log(`medir ao vivo: ${error instanceof Error ? error.message : error}`); }
     try { await collectPlaces({ read, write, now, log, leagues, ended: [...recent.values()], pause: () => pause(wait) }); }
     catch (error) { log(`lugares: ${error instanceof Error ? error.message : error}`); }
+    try { await collectHallTables({ read, write, now, log, events: halls, pause: () => pause(wait) }); }
+    catch (error) { log(`tabelas de pavilhão: ${error instanceof Error ? error.message : error}`); }
   }
   const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
   const live = counted(await collectLive({ read, write, now, log, ended, offline: options.sports === false }));

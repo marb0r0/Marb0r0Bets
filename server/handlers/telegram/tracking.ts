@@ -1,3 +1,5 @@
+import { tipKey, type LiveTip } from "../../../src/lib/conversa.ts";
+import type { deliveredCards } from "../../telegram-cartoes.ts";
 import { MODEL_EVIDENCE } from "../../../src/lib/model-evidence.ts";
 import { fetchFootballBoardByDateDirect, type MatchView } from "../../../src/lib/football.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../../src/lib/priority-leagues.ts";
@@ -33,7 +35,8 @@ export async function settleTrackedPicks(
   matches: MatchView[],
   options?: { fetchYesterdayIfMissing?: boolean; appUrl?: string | null }
 ): Promise<{ checked: number; settled: number }> {
-  const pending = (store.trackedPicks ?? []).filter((p) => !p.settledAt);
+  // As apostas da página Ao vivo já se fecham com o próprio cartão.
+  const pending = (store.trackedPicks ?? []).filter((p) => !p.settledAt && !p.id.startsWith(LIVE_ID));
   if (pending.length === 0) return { checked: 0, settled: 0 };
 
   const byId = new Map<string, MatchView>();
@@ -172,4 +175,25 @@ export async function settleTrackedPicks(
   }
 
   return { checked: pending.length, settled };
+}
+
+const LIVE_ID = "vivo:";
+/** Junta ao registo do bot as apostas ao vivo que seguiram em cartão, para contarem no resumo do dia e na aprendizagem. */
+export function trackLiveCards(store: TelegramStore, tips: readonly LiveTip[], sent: Awaited<ReturnType<typeof deliveredCards>>): void {
+  for (const tip of tips) {
+    const card = sent[tipKey(tip)];
+    if (!card || tip.sport) continue;
+    for (const [chatId, messageId] of Object.entries(card.chats)) {
+      const id = `${LIVE_ID}${tipKey(tip)}:${chatId}`;
+      pushTrackedPickUnique(store, {
+        id, chatId, messageId, matchId: tip.matchId, leagueId: "", league: tip.liga, home: tip.casa_.nome, away: tip.fora_.nome, market: tip.market, selection: `${tip.casa_.nome} vs ${tip.fora_.nome} · ${tip.title}`,
+        odds: tip.casa ? tip.odds : 1, probability: tip.probability, stakeUnits: null, placedAt: tip.em, placedPhase: "in", placedMinute: Number.parseInt(tip.minuto, 10) || null, placedScore: `${tip.ao[0]}-${tip.ao[1]}`, settledAt: null, outcome: null,
+      });
+      const pick = store.trackedPicks.find((p) => p.id === id);
+      if (!pick || pick.settledAt || (tip.won === undefined && !tip.nula)) continue;
+      pick.outcome = tip.nula ? "VOID" : tip.won ? "GREEN" : "RED";
+      pick.settledAt = tip.fim ?? new Date().toISOString();
+      recordLearningOutcome(store.learning, pick, pick.outcome, pick.settledAt);
+    }
+  }
 }
