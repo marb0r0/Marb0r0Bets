@@ -22,8 +22,12 @@ const cellOf = (file: LiveMeasure | null, league: string, key: string): MeasureC
  * sabe do intervalo; nos outros desportos só se envia o que já foi medido.
  */
 export function allowed(file: LiveMeasure | null, league: string, at: number, group: string): boolean {
-  const cell = cellOf(file, league, `tudo|${bucketOf(league, at)}|${group}`);
+  const key = `${bucketOf(league, at)}|${group}`, cell = cellOf(file, league, `tudo|${key}`), first = cellOf(file, league, key);
   if (!cell || cell.n < MIN_CASES) return league === "football";
+  // Conta o tipo no geral e também só quando foi a primeira escolha, que é como se envia.
+  return kept(cell) && (!first || first.n < MIN_CASES || kept(first));
+}
+function kept(cell: MeasureCell): boolean {
   const noise = 1.3 * Math.sqrt((cell.previsto * (1 - cell.previsto)) / cell.n);
   return cell.previsto - cell.certo <= Math.max(MAX_GAP, Math.min(0.04, noise));
 }

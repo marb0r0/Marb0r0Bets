@@ -1,5 +1,6 @@
 import { tipKey } from "../../src/lib/conversa.ts";
 import { cardPng } from "../cartao-imagem.ts";
+import { cardStatus } from "../telegram-cartoes.ts";
 import { conversaTurn, lastPrices } from "../conversa.ts";
 import { applySecurityHeaders, checkRateLimit, getClientAddress, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
@@ -7,7 +8,7 @@ import { applySecurityHeaders, checkRateLimit, getClientAddress, readQueryString
 export default async function conversaHandler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
-  if (readQueryString(req, "odds") === "1") { res.setHeader("Cache-Control", "no-store"); return res.status(200).json({ odds: await lastPrices().catch(() => null) }); }
+  if (readQueryString(req, "odds") === "1") { res.setHeader("Cache-Control", "no-store"); return res.status(200).json({ odds: await lastPrices().catch(() => null), telegram: await cardStatus().catch(() => null) }); }
   const wanted = readQueryString(req, "cartao");
   if (wanted) {
     // O mesmo cartão que segue para o Telegram; só de apostas que estão na conversa.
