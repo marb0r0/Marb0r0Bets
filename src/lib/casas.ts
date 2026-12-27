@@ -29,13 +29,33 @@ function keyOf(sport: PriceSport, name: string, value: string): string | null {
   if (n === "asian handicap" && sport !== "volleyball" || n === "asian handicap (games)") return handicap ? `h${side(handicap[1])}:${Number(handicap[2])}` : null;
   return null;
 }
+/**
+ * Há fontes que escrevem o handicap de fora com o sinal da equipa da casa ("Away -5.5" para quem recebe 5,5).
+ * Os dois lados da mesma linha somam pouco mais de 100%: é isso que diz qual das escritas está a ser usada.
+ */
+function awayAsHome(sport: PriceSport, books: RawBook[]): boolean | null {
+  let own = 0, mirrored = 0;
+  for (const book of books) {
+    const lines = new Map<string, number>();
+    for (const bet of book.bets ?? []) for (const { value, odd } of bet.values ?? []) { const key = keyOf(sport, bet.name ?? "", String(value ?? "")); if (key && /^h[12]:/.test(key) && Number(odd) > 1) lines.set(key, Number(odd)); }
+    for (const [key, odd] of lines) {
+      const at = /^h1:(.+)$/.exec(key)?.[1], fair = (other: number | undefined) => other !== undefined && Math.abs(1 / odd + 1 / other - 1.06) <= 0.08;
+      if (at === undefined || Number(at) === 0) continue;
+      if (fair(lines.get(`h2:${-Number(at)}`))) own += 1;
+      if (fair(lines.get(`h2:${Number(at)}`))) mirrored += 1;
+    }
+  }
+  return own === mirrored ? null : mirrored > own;
+}
 export function readPrices(sport: PriceSport, books: RawBook[], em: string): PriceTable {
-  const casas: string[] = [], precos: PriceTable["precos"] = {};
+  const casas: string[] = [], precos: PriceTable["precos"] = {}, mirrored = awayAsHome(sport, books);
   for (const book of books) {
     if (!book.name) continue;
     const at = casas.push(book.name) - 1, seen = new Set<string>();
     for (const bet of book.bets ?? []) for (const { value, odd } of bet.values ?? []) {
-      const key = keyOf(sport, bet.name ?? "", String(value ?? "")), price = Number(odd);
+      const raw = keyOf(sport, bet.name ?? "", String(value ?? "")), price = Number(odd), away = raw && /^h2:(.+)$/.exec(raw)?.[1];
+      // Sem se saber a escrita, o handicap de fora fica de fora: um preço trocado engana mais do que a falta dele.
+      const key = away && Number(away) !== 0 ? (mirrored === null ? null : mirrored ? `h2:${-Number(away)}` : raw) : raw;
       if (!key || seen.has(key) || !(price > 1.01 && price < 500)) continue;
       seen.add(key); (precos[key] ??= []).push([at, price]);
     }

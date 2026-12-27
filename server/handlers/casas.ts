@@ -51,7 +51,7 @@ async function publishedPicks(): Promise<AnyPick[]> {
 }
 /** As escolhas de hoje já aparecem com o melhor preço. Cada jogo pede-se poucas vezes por dia, para caber no plano gratuito. */
 export async function bestPrices(reach: Reach, picks?: AnyPick[]): Promise<BestPrices> {
-  const now = reach.now ?? Date.now(), store = reach.store ?? sharedStore("melhores-v1");
+  const now = reach.now ?? Date.now(), store = reach.store ?? sharedStore("melhores-v2");
   const saved = (await store.get<{ em: number; precos: BestPrices; lidos: Record<string, number> }>("hoje").catch(() => null)) ?? { em: 0, precos: {}, lidos: {} };
   if (now - saved.em < 60_000) return saved.precos;
   const list = (picks ?? await publishedPicks()).filter((p) => p.won === undefined && sportOf(p) !== null && Date.parse(p.kickoff) > now && Date.parse(p.kickoff) - now < SOON);
@@ -72,7 +72,8 @@ export async function bestPrices(reach: Reach, picks?: AnyPick[]): Promise<BestP
     next.lidos[id] = now;
     for (const p of own) {
       const key = priceKey({ market: p.market, title: p.title }, home, away ?? ""), best = table && key ? pricesFor(table, key)[0] : undefined;
-      if (best) next.precos[keyOf(p)] = best;
+      // Um preço muito acima da nossa conta é quase sempre outra linha ou um erro da casa.
+      if (best && best.odd * p.probability <= 1.4) next.precos[keyOf(p)] = best;
     }
   }
   if (due.length) await store.set("hoje", next, DAY).catch(() => undefined);

@@ -20,3 +20,12 @@ test("no hóquei só contam os mercados com prolongamento", () => {
   assert.ok(table("basketball").includes("over:5.5"));
   assert.ok(table("hockey").includes("1.7"));
 });
+
+test("o handicap de fora lê-se bem nas duas escritas", () => {
+  const book = (away: string, other: string) => [{ name: "Betano", bets: [{ name: "Asian Handicap", values: [{ value: "Home -5.5", odd: "1.9" }, { value: away, odd: "1.9" }, { value: "Home -11.5", odd: "3.8" }, { value: other, odd: "1.24" }] }] }];
+  const normal = readPrices("basketball", book("Away +5.5", "Away +11.5"), ""), mirrored = readPrices("basketball", book("Away -5.5", "Away -11.5"), "");
+  assert.deepEqual(normal.precos, mirrored.precos);
+  assert.equal(mirrored.precos["h2:11.5"][0][1], 1.24);
+  const lone = readPrices("basketball", [{ name: "Betano", bets: [{ name: "Asian Handicap", values: [{ value: "Away +5.5", odd: "4" }] }] }], "");
+  assert.equal(lone.precos["h2:5.5"], undefined);
+});
