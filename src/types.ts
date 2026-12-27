@@ -4,6 +4,7 @@ export type Page =
   | "Visão geral"
   | "Jogos e mercados"
   | "Scanner e simulador"
+  | "Conversa ao vivo"
   | "Equipas e ligas"
   | "Outras modalidades"
   | "Slots Betclic"
@@ -16,6 +17,7 @@ export const PAGE_LABELS: Record<Page, string> = {
   "Visão geral": "Hoje",
   "Jogos e mercados": "Jogos",
   "Scanner e simulador": "Prognósticos",
+  "Conversa ao vivo": "Ao vivo",
   "As minhas apostas": "Apostas",
   "Equipas e ligas": "Equipas",
   "Modelos e auditoria": "Análise avançada",

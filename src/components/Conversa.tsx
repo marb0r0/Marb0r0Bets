@@ -1,0 +1,177 @@
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, Check, ChevronRight, Plus, X } from "lucide-react";
+import { TIERS } from "../lib/bet-tiers";
+import { counted, linesOf, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
+import { markSeen, seenAt } from "../lib/conversa-client";
+import { fetchLiveFile } from "../lib/dados-client";
+import { dayOf } from "../lib/day-picks";
+import type { Bank } from "../lib/valor-aposta";
+import { useConversa, useConversaFalhou } from "../hooks/useConversa";
+import { pt } from "../pt/texto";
+import type { SlipPick } from "../types";
+import Anel from "./Anel";
+import { dayName } from "./ApostasDoDia";
+import { useBank, Valor } from "./Banca";
+import { BrandSymbol } from "./Brand";
+import { TeamCrest } from "./MatchInsights";
+import Vermelhos from "./Vermelhos";
+
+const two = (value: number) => value.toFixed(2).replace(".", ",");
+const hour = (iso: string) => new Date(iso).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
+const TIER_NAME = { cautelosas: "Cautelosa", normais: "Normal", arriscadas: "Arriscada" } as const;
+const domId = (tip: LiveTip) => `vivo-${tipKey(tip).replace(/[^\w-]/g, "_")}`;
+/** "2.ª parte, 63'" lê-se "63'"; o intervalo e o fim vão por extenso. */
+const clock = (detail: string) => pt(detail);
+type State = "aberta" | "ganha" | "perdida" | "nula";
+const stateOf = (t: LiveTip): State => (t.nula ? "nula" : t.won === undefined ? "aberta" : t.won ? "ganha" : "perdida");
+const jump = (tip: LiveTip) => {
+  const card = document.getElementById(domId(tip));
+  card?.scrollIntoView({ block: "center", behavior: "smooth" });
+  card?.classList.remove("is-visada");
+  window.requestAnimationFrame(() => card?.classList.add("is-visada"));
+};
+
+type CardProps = { tip: LiveTip; game: Feed["jogos"][string] | undefined; bank: Bank | null; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onOpen: (tip: LiveTip) => void };
+function Cartao({ tip, game, bank, slip, togglePick, onOpen }: CardProps) {
+  const state = stateOf(tip), live = state === "aberta" && game?.f === "in" ? game : null, id = `${tip.matchId}:live:${tip.market}`, active = slip.some((p) => p.id === id);
+  const [h, a] = live ? [live.h, live.a] : tip.ao, reds = game?.v ?? [0, 0];
+  return (
+    <article id={domId(tip)} className={`vivo-cartao is-${state}`} aria-label={`${tip.title}, ${tip.match}`}>
+      <header><span>{pt(tip.liga)}</span><span className={live ? "is-vivo" : undefined}>{live ? <><i aria-hidden="true" />{clock(live.d)}</> : state === "aberta" ? "À espera do marcador" : "Aposta fechada"}</span></header>
+      <button type="button" className="vivo-jogo" onClick={() => onOpen(tip)} aria-label={`Abrir o jogo ${tip.match}`}>
+        <span><TeamCrest name={tip.casa_.nome} logo={tip.casa_.logo} size={30} /><b>{tip.casa_.nome} <Vermelhos n={reds[0]} /></b></span>
+        <strong>{state === "aberta" || !tip.score ? `${h}–${a}` : tip.score}</strong>
+        <span><TeamCrest name={tip.fora_.nome} logo={tip.fora_.logo} size={30} /><b>{tip.fora_.nome} <Vermelhos n={reds[1]} /></b></span>
+      </button>
+      <div className="vivo-aposta">
+        <Anel value={tip.probability} size={58} tone={state === "aberta" || state === "nula" ? "aberta" : state} label={`${Math.round(tip.probability * 100)}% de hipótese`} />
+        <div><h3>{tip.title}</h3><p>{TIER_NAME[tip.tier]}. {tip.porque}</p></div>
+      </div>
+      <dl>
+        <div><dt>{tip.casa ? "Odd na casa" : "Odd mínima"}</dt><dd>{two(tip.odds)}{tip.casa ? `, mínima ${two(Math.ceil(100 / tip.probability - 1e-6) / 100)}` : ""}</dd></div>
+        <div><dt>Enviada aos</dt><dd>{clock(tip.minuto)}, {tip.ao[0]}–{tip.ao[1]}</dd></div>
+      </dl>
+      {state === "aberta" && (
+        <footer>
+          <Valor probability={tip.probability} odds={tip.odds} casa={tip.casa === true} bank={bank} />
+          <button type="button" className={active ? "secondary-btn" : "primary-btn"} aria-pressed={active} onClick={() => togglePick({ id, matchId: tip.matchId, match: tip.match.replace(" – ", " vs "), league: tip.liga, market: tip.market, selection: tip.title, odds: tip.odds, oddsSource: tip.casa ? "book" : "fair", probability: tip.probability, sport: "football", kickoff: tip.kickoff })}>
+            {active ? <><Check size={17} /> No boletim</> : <><Plus size={17} /> Juntar ao boletim</>}
+          </button>
+        </footer>
+      )}
+    </article>
+  );
+}
+
+function Fecho({ tip }: { tip: LiveTip }) {
+  const state = stateOf(tip);
+  return (
+    <button type="button" className={`vivo-fecho is-${state}`} onClick={() => jump(tip)}>
+      <span className="vivo-citado"><b>{tip.title}</b><small>{tip.match}</small></span>
+      <span className="vivo-veredito">
+        {state === "ganha" ? <Check size={20} strokeWidth={3} aria-hidden="true" /> : state === "perdida" ? <X size={20} strokeWidth={3} aria-hidden="true" /> : null}
+        <strong>{state === "ganha" ? "Certa" : state === "perdida" ? "Errada" : "Não conta"}</strong>
+        <span>{state === "nula" ? "O jogo não acabou nos 90 minutos." : `${tip.score}${tip.fimMinuto ? `, ${clock(tip.fimMinuto)}` : ", no fim"}`}</span>
+      </span>
+    </button>
+  );
+}
+
+function Evento({ event, onPicks }: { event: FeedEvent; onPicks: () => void }) {
+  if (event.tipo !== "antes") return <p className={`vivo-nota is-${event.tipo}`}>{event.tipo === "vermelho" && <Vermelhos n={1} />}<b>{event.texto}</b> <span>{event.ao[0]}–{event.ao[1]}{event.minuto === "Fim" ? "" : `, ${clock(event.minuto)}`}</span></p>;
+  return (
+    <article className="vivo-antes">
+      <h3>Começam daqui a pouco</h3>
+      <ul>{event.escolhas.map((p) => <li key={`${p.tier}:${p.matchId}:${p.market}`}><time dateTime={p.kickoff}>{hour(p.kickoff)}</time><span><b>{p.title}</b><small>{p.match}</small></span><strong>{two(p.odds)}</strong></li>)}</ul>
+      <button type="button" className="link-btn" onClick={onPicks}>Ver nos prognósticos <ChevronRight size={15} /></button>
+    </article>
+  );
+}
+
+/** Apostas com o jogo a decorrer, enviadas e fechadas como numa conversa. Iguais para toda a gente. */
+export default function Conversa({ slip, togglePick, onOpenGame, onPicks, onResults }: { slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onOpenGame: (id: string, kickoff: string) => void; onPicks: () => void; onResults: () => void }) {
+  const feed = useConversa(), failed = useConversaFalhou(), bank = useBank();
+  const [saved, setSaved] = useState<LiveTip[]>([]), [older, setOlder] = useState(false), [away, setAway] = useState(false), [fresh, setFresh] = useState(0);
+  const box = useRef<HTMLDivElement>(null), stuck = useRef(true), last = useRef(""), [firstUnread] = useState(seenAt);
+  useEffect(() => { let on = true; void fetchLiveFile().then((file) => { if (on && file) setSaved(file.apostas); }); return () => { on = false; }; }, []);
+
+  const today = dayOf(new Date().toISOString());
+  const tips = useMemo(() => mergeTips(saved, feed?.apostas ?? []), [saved, feed]);
+  const lines = useMemo(() => {
+    const all = linesOf(tips, feed?.eventos ?? []), yesterday = dayOf(new Date(Date.now() - 86_400_000).toISOString());
+    return older ? all : all.filter((l) => l.dia >= yesterday);
+  }, [tips, feed, older]);
+  const hidden = tips.some((t) => !lines.some((l) => l.id === `t:${tipKey(t)}`));
+  const mine = counted(tips).filter((t) => t.day === today), won = mine.filter((t) => t.won).length, lost = mine.filter((t) => t.won === false).length, open = tips.filter((t) => stateOf(t) === "aberta");
+  const all = counted(tips).filter((t) => t.won !== undefined), allWon = all.filter((t) => t.won).length;
+
+  const toEnd = useCallback((behavior: ScrollBehavior) => { const el = box.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior }); setFresh(0); }, []);
+  // Quem está no fim acompanha o que chega; quem está a ler acima não é arrastado.
+  useLayoutEffect(() => {
+    const end = lines[lines.length - 1]?.id ?? "";
+    if (!end) return;
+    // Os dias anteriores podem chegar depois e crescer por cima: quem está no fim continua no fim.
+    if (end === last.current) { if (stuck.current) toEnd("instant"); return; }
+    const before = lines.findIndex((l) => l.id === last.current), first = !last.current;
+    last.current = end;
+    if (first || stuck.current) toEnd(first ? "instant" : "smooth"); else setFresh((n) => n + (before < 0 ? 1 : lines.length - 1 - before));
+  }, [lines, toEnd]);
+  useEffect(() => { const end = tips.reduce((em, t) => (t.em > em ? t.em : em), feed?.em ?? ""); if (end) markSeen(end); }, [tips, feed]);
+  const onScroll = () => { const el = box.current; if (!el) return; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; setAway(!stuck.current); if (stuck.current) setFresh(0); };
+
+  const unreadId = firstUnread ? lines.find((l) => l.tipo === "aposta" && l.em > firstUnread)?.id : undefined;
+  const days = [...new Set(lines.map((l) => l.dia))].map((day) => [day, lines.filter((l) => l.dia === day)] as const);
+  const row = (l: Line) => l.tipo === "aposta"
+    ? <Cartao tip={l.aposta} game={feed?.jogos[l.aposta.matchId]} bank={bank} slip={slip} togglePick={togglePick} onOpen={(t) => onOpenGame(t.matchId, t.kickoff)} />
+    : l.tipo === "fecho" ? <Fecho tip={l.aposta} /> : <Evento event={l.evento} onPicks={onPicks} />;
+  const following = feed?.seguidos ?? 0;
+
+  return (
+    <div className="conversa">
+      <section className="conversa-janela" aria-label="Conversa das apostas ao vivo">
+        <header className="conversa-topo">
+          <BrandSymbol size={44} />
+          <div><h2>Apostas ao vivo</h2><p className={following ? "is-vivo" : undefined} aria-live="polite">{following ? <><i aria-hidden="true" />{following === 1 ? "A seguir 1 jogo" : `A seguir ${following} jogos`}</> : feed ? "Sem jogos a decorrer" : failed ? "Sem ligação" : "A ligar…"}</p></div>
+          {won + lost > 0 && <p className="conversa-dia"><b>{won} em {won + lost}</b><span>certas hoje</span></p>}
+        </header>
+        <div ref={box} className="conversa-mensagens" onScroll={onScroll} tabIndex={0} role="log" aria-label="Mensagens">
+          {hidden && !older && <button type="button" className="conversa-antes" onClick={() => { stuck.current = false; setOlder(true); }}>Ver dias anteriores</button>}
+          {!lines.length && (
+            <div className="conversa-vazia">
+              <BrandSymbol size={64} />
+              <h3>{failed && !feed ? "Não consegui ler a conversa" : "Ainda não há apostas ao vivo"}</h3>
+              <p>{failed && !feed ? "Volto a tentar daqui a pouco." : following ? "Estou a seguir os jogos. Assim que houver uma aposta com boas hipóteses, aparece aqui." : "Quando houver jogos a decorrer, as apostas aparecem aqui ao minuto."}</p>
+              <button type="button" className="secondary-btn" onClick={onPicks}>Ver prognósticos de hoje</button>
+            </div>
+          )}
+          {days.map(([day, list]) => (
+            <section key={day} aria-label={day === today ? "Hoje" : dayName(day)}>
+              <p className="conversa-data"><span>{day === today ? "Hoje" : dayName(day)}</span></p>
+              <ol>
+                {list.map((l) => (
+                  <Fragment key={l.id}>
+                    {l.id === unreadId && <li className="conversa-novas"><span>Novas</span></li>}
+                    <li className={`mensagem is-${l.tipo}${l.tipo === "evento" ? ` is-${l.evento.tipo}` : ""}`}>{row(l)}<time dateTime={l.em}>{hour(l.em)}{l.tipo === "aposta" && l.aposta.bot ? ", também no Telegram" : ""}</time></li>
+                  </Fragment>
+                ))}
+              </ol>
+            </section>
+          ))}
+        </div>
+        {away && <button type="button" className="conversa-fim" onClick={() => toEnd("smooth")} aria-label={fresh ? `${fresh} mensagens novas. Ir para o fim` : "Ir para o fim"}>{fresh > 0 && <b>{fresh}</b>}<ArrowDown size={20} /></button>}
+      </section>
+
+      <aside className="conversa-lado" aria-label="Resumo">
+        <section>
+          <h2>Por decidir</h2>
+          {open.length ? <ul>{open.map((t) => { const g = feed?.jogos[t.matchId]; return <li key={tipKey(t)}><button type="button" onClick={() => jump(t)}><span><b>{t.title}</b><small>{t.match}</small></span>{g && <span className="is-marcador"><b>{g.h}–{g.a}</b><small>{clock(g.d)}</small></span>}</button></li>; })}</ul> : <p className="muted-inline">Nenhuma aposta em aberto.</p>}
+        </section>
+        <section>
+          <h2>Acerto ao vivo</h2>
+          {all.length ? <div className="conversa-acerto"><Anel value={allWon / all.length} size={74} /><p><b>{allWon} certas em {all.length}</b>{TIERS.map(({ id, name }) => { const own = all.filter((t) => t.tier === id); return own.length ? <span key={id}>{name}: {own.filter((t) => t.won).length} em {own.length}</span> : null; })}</p></div> : <p className="muted-inline">Aparece com a primeira aposta decidida.</p>}
+          <button type="button" className="link-btn" onClick={onResults}>Ver todos os resultados <ChevronRight size={15} /></button>
+        </section>
+      </aside>
+    </div>
+  );
+}

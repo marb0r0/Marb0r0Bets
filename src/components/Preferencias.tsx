@@ -94,10 +94,10 @@ function Teams({ matches }: { matches: MatchView[] }) {
   );
 }
 
-const KINDS = [["inicio", "15 minutos antes do jogo"], ["marcador", "Golos e pontos"], ["fim", "Resultado final"], ["aposta", "Apostas do boletim ganhas ou perdidas"], ["escolhas", "Escolhas do dia das outras modalidades"]] as const;
+const KINDS = [["inicio", "15 minutos antes do jogo"], ["marcador", "Golos e pontos"], ["fim", "Resultado final"], ["vermelho", "Expulsões"], ["aposta", "Apostas do boletim ganhas ou perdidas"], ["escolhas", "Escolhas do dia das outras modalidades"]] as const;
 const SPORTS: AnySport[] = ["football", ...SPORT_ORDER];
 const QUIET = [{ id: "nunca", name: "Nunca" }, { id: "23-8", name: "23h às 8h" }, { id: "0-9", name: "0h às 9h" }, { id: "1-10", name: "1h às 10h" }];
-const KIND_NAME: Record<Notice["tipo"], string> = { inicio: "avisos antes do jogo", marcador: "golos e pontos", fim: "resultados finais", aposta: "avisos das apostas" };
+const KIND_NAME: Record<Notice["tipo"], string> = { inicio: "avisos antes do jogo", marcador: "golos e pontos", fim: "resultados finais", vermelho: "expulsões", aposta: "avisos das apostas" };
 /** O que chegou há pouco, com o que é preciso para deixar de receber cada tipo. */
 function Recent({ prefs, change }: { prefs: AlertPrefs; change: (part: Partial<AlertPrefs>) => void }) {
   const [list, setList] = useState<Notice[]>([]), [open, setOpen] = useState<number | null>(null);

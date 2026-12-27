@@ -2,6 +2,8 @@
 import { WORLD_LEAGUES, worldTeam } from "../src/lib/basquete-mundo.ts";
 import { isDomesticLeague, type Place, type PlacesFile } from "../src/lib/lugares.ts";
 import { nameLikeness, shortNameOf, tableOf, type SourceSport, type SourceTable } from "./ao-vivo.ts";
+import { apiSportsPlaces, type ApiPlace } from "./api-sports.ts";
+import { apiFootballKey } from "./env.ts";
 import { loadFinals, loadOpenGames, loadPlaces } from "./dados.ts";
 import { sharedStore, type Store } from "./memoria.ts";
 
@@ -50,6 +52,8 @@ export async function allPlaces(options: { store?: Store; fetcher?: typeof fetch
     if (w.sport === "basketball") for (const [name, pos, total] of lines) equipas[`${w.id}|${worldTeam(name)}`] = [pos, total, w.id];
     else for (const name of names.get(w.id) ?? []) { const place = placeByName(lines, name); if (place) equipas[`${w.id}|${name}`] = [...place, w.id]; }
   }
+  const halls = await Promise.all((["handball", "volleyball"] as const).map((sport) => apiSportsPlaces(sport, { key: apiFootballKey(), fetcher: options.fetcher, now, ...(options.store ? { store: options.store } : {}) }).catch((): ApiPlace[] => [])));
+  for (const [name, pos, total, key] of halls.flat()) equipas[`${key}|${name}`] = [pos, total, key];
   const file = Object.keys(equipas).length ? { em: base?.em ?? new Date(now).toISOString(), equipas, lidas: {} } : null;
   return { file, completo: old.length <= PER_CALL };
 }

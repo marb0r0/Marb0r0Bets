@@ -1,4 +1,6 @@
-import type { PriceSport } from "../../src/lib/casas.ts";
+import { priceKey, pricesFor, type PriceSport } from "../../src/lib/casas.ts";
+import { allFootball, type SavedPick } from "../../src/lib/day-picks.ts";
+import { loadPublicPicks } from "../dados.ts";
 import { apiFootballKey } from "../env.ts";
 import { askApi, gamePrices, type Reach } from "../api-sports.ts";
 import { nameLikeness } from "../ao-vivo.ts";
@@ -31,6 +33,35 @@ export async function findFixture(home: string, away: string, at: number, reach:
   return best;
 }
 
+/** Casa e odd do melhor preço para cada escolha publicada: `jogo|aposta`. */
+export type BestPrices = Record<string, { casa: string; odd: number; licenca: boolean }>;
+const AUTO_CAP = 45, AUTO_AT_ONCE = 5, AUTO_AGE = 6 * 3_600_000, SOON = 20 * 3_600_000;
+/** As escolhas de hoje já aparecem com o melhor preço. Cada jogo pede-se poucas vezes por dia, para caber no plano gratuito. */
+export async function bestPrices(reach: Reach, picks?: SavedPick[]): Promise<BestPrices> {
+  const now = reach.now ?? Date.now(), store = reach.store ?? sharedStore("melhores-v1");
+  const saved = (await store.get<{ em: number; precos: BestPrices; lidos: Record<string, number> }>("hoje").catch(() => null)) ?? { em: 0, precos: {}, lidos: {} };
+  if (now - saved.em < 60_000) return saved.precos;
+  const list = (picks ?? allFootball({ futebol: (await loadPublicPicks().catch(() => null))?.escolhas ?? [] })).filter((p) => p.won === undefined && Date.parse(p.kickoff) > now && Date.parse(p.kickoff) - now < SOON);
+  const games = new Map<string, SavedPick[]>();
+  for (const p of list) games.set(p.matchId, [...(games.get(p.matchId) ?? []), p]);
+  const open = new Set(list.map((p) => `${p.matchId}|${p.market}`)), next = { em: now, precos: Object.fromEntries(Object.entries(saved.precos).filter(([key]) => open.has(key))), lidos: Object.fromEntries(Object.entries(saved.lidos).filter(([id]) => games.has(id))) };
+  await store.set("hoje", next, DAY).catch(() => undefined);
+  const due = [...games].filter(([id]) => now - (next.lidos[id] ?? 0) > AUTO_AGE).sort((a, b) => a[1][0].kickoff.localeCompare(b[1][0].kickoff)).slice(0, AUTO_AT_ONCE);
+  // Um de cada vez, para a conta dos pedidos do dia ficar certa.
+  for (const [id, own] of due) {
+    const [home, away] = own[0].match.split(" – "), fixture = await findFixture(home, away ?? "", Date.parse(own[0].kickoff), { ...reach, store: undefined });
+    const table = fixture ? await gamePrices("football", String(fixture), AUTO_CAP, { ...reach, store: undefined }) : null;
+    if (table && "error" in table) break;
+    next.lidos[id] = now;
+    for (const p of own) {
+      const key = priceKey({ market: p.market, title: p.title }, home, away ?? ""), best = table && key ? pricesFor(table, key)[0] : undefined;
+      if (best) next.precos[`${id}|${p.market}`] = best;
+    }
+  }
+  if (due.length) await store.set("hoje", next, DAY).catch(() => undefined);
+  return next.precos;
+}
+
 /** Compara o preço das casas num jogo. Só se pede quando alguém carrega no botão. */
 export default async function casasHandler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
@@ -47,6 +78,7 @@ export default async function casasHandler(req: ApiRequest, res: ApiResponse) {
   }
   if (!requireSession(req, res, "user")) return;
   if (!checkRateLimit(`casas:${getClientAddress(req)}`, 30, 10 * 60_000).allowed) return res.status(429).json({ error: "too_many_requests" });
+  if (readQueryString(req, "melhores") === "1") return res.status(200).json({ melhores: await bestPrices(reach) });
   const sport = (readQueryString(req, "desporto") || "football") as PriceSport, jogo = readQueryString(req, "jogo");
   if (!Object.hasOwn(CAP, sport)) return res.status(400).json({ error: "invalid_parameters" });
   let id = /^as-(?:handball|volleyball)-(\d+)$/.exec(jogo)?.[1] ?? "";

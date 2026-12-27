@@ -1,0 +1,113 @@
+/* Conversa das apostas ao vivo */
+.conversa { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+.conversa-janela { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); height: clamp(460px, calc(100dvh - 236px), 900px); border-radius: 22px; overflow: hidden; background: color-mix(in srgb, #1f5a43 7%, var(--surface)); }
+.conversa-topo { display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: #1f5a43; color: #fbf8f1; }
+.conversa-topo .brand-symbol { flex: none; border-radius: 50%; box-shadow: 0 0 0 2px #4b8069; }
+.conversa-topo > div { flex: 1; min-width: 0; }
+.conversa-topo h2 { margin: 0; font-size: 18px; color: inherit; }
+.conversa-topo p { margin: 1px 0 0; font-size: 14px; color: #d5e2da; }
+.conversa-topo .conversa-dia { display: grid; justify-items: end; margin: 0; }
+.conversa-dia b { font-size: 18px; color: #e0b04c; }
+.conversa-dia span { font-size: 13px; }
+.conversa .is-vivo { display: inline-flex; align-items: center; gap: 7px; }
+.conversa .is-vivo > i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #e5484d; animation: conversa-pulso 1.6s ease-in-out infinite; }
+@keyframes conversa-pulso { 50% { opacity: 0.25; } }
+
+.conversa-mensagens { overflow-y: auto; overscroll-behavior: contain; padding: 16px 18px 22px; scrollbar-width: thin; }
+.conversa-mensagens:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.conversa-mensagens ol { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.conversa-data, .conversa-novas { display: flex; justify-content: center; }
+.conversa-mensagens > section + section { margin-top: 18px; }
+.conversa-data { position: sticky; top: -8px; z-index: 2; margin: 0 0 14px; pointer-events: none; }
+.conversa-data span, .conversa-antes { padding: 5px 14px; border: 0; border-radius: 999px; background: #1f5a43; color: #fbf8f1; font: inherit; font-size: 13px; font-weight: 600; }
+.conversa-antes { display: block; min-height: 44px; margin: 0 auto 14px; cursor: pointer; }
+.conversa-novas { align-items: center; gap: 12px; font-size: 13px; font-weight: 650; color: var(--accent); }
+.conversa-novas::before, .conversa-novas::after { content: ""; flex: 1; height: 1px; background: color-mix(in srgb, var(--accent) 35%, transparent); }
+
+.mensagem { position: relative; justify-self: start; width: min(100%, 460px); }
+.mensagem > time { display: block; margin: 4px 8px 0; text-align: right; font-size: 12px; color: var(--text-muted); }
+.mensagem.is-golo, .mensagem.is-vermelho { justify-self: center; width: auto; max-width: 100%; }
+.mensagem.is-golo > time, .mensagem.is-vermelho > time { display: none; }
+.mensagem.is-fecho { width: min(100%, 360px); }
+
+.vivo-cartao, .vivo-antes, .vivo-fecho { width: 100%; border-radius: 6px 20px 20px; background: var(--surface); color: var(--text); }
+.vivo-cartao { overflow: hidden; }
+.vivo-cartao > header { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px 0; font-size: 13px; color: var(--text-muted); }
+.vivo-cartao > header span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vivo-cartao > header span:last-child { flex: none; }
+.vivo-cartao > header .is-vivo { font-weight: 700; color: var(--danger); }
+.vivo-jogo { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; width: 100%; padding: 12px 16px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.vivo-jogo > span { display: grid; justify-items: center; align-content: start; gap: 6px; text-align: center; }
+.vivo-jogo b { font-size: 14px; font-weight: 650; line-height: 1.25; }
+.vivo-jogo strong { min-width: 72px; font-size: 30px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.vivo-jogo:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 12px; }
+.vivo-aposta { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; margin: 0 16px; padding: 14px 0; border-top: 1px solid var(--line); }
+.vivo-aposta h3 { margin: 0; font-size: 18px; line-height: 1.25; }
+.vivo-aposta p { margin: 4px 0 0; font-size: 14px; line-height: 1.4; color: var(--text-muted); }
+.vivo-cartao dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0; padding: 0 16px 14px; }
+.vivo-cartao dt { font-size: 13px; color: var(--text-muted); }
+.vivo-cartao dd { margin: 2px 0 0; font-size: 17px; font-weight: 700; }
+.vivo-cartao footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px 14px; background: color-mix(in srgb, #e0b04c 13%, transparent); }
+.vivo-cartao footer .valor { font-size: 15px; }
+.vivo-cartao footer button { flex: 1 1 190px; min-height: 46px; justify-content: center; }
+.vivo-cartao.is-perdida .vivo-aposta h3, .vivo-cartao.is-nula .vivo-aposta h3 { color: var(--text-muted); }
+.is-visada { animation: conversa-visada 1.6s ease-out; }
+@keyframes conversa-visada { 0%, 40% { box-shadow: 0 0 0 3px #e0b04c; } 100% { box-shadow: 0 0 0 3px transparent; } }
+
+.vivo-fecho { display: grid; gap: 10px; padding: 12px 16px 14px; border: 0; font: inherit; text-align: left; cursor: pointer; }
+.vivo-citado { display: grid; gap: 1px; padding: 7px 12px; border-radius: 10px; background: color-mix(in srgb, var(--text) 6%, transparent); }
+.vivo-citado b { font-size: 14px; }
+.vivo-citado small { font-size: 13px; color: var(--text-muted); }
+.vivo-veredito { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 15px; }
+.vivo-veredito strong { font-size: 18px; }
+.vivo-fecho.is-ganha strong, .vivo-fecho.is-ganha svg { color: var(--positive); }
+.vivo-fecho.is-perdida strong, .vivo-fecho.is-perdida svg { color: var(--danger); }
+.vivo-fecho:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.vivo-nota { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; margin: 0; padding: 7px 16px; border-radius: 999px; background: color-mix(in srgb, #e0b04c 26%, var(--surface)); font-size: 14px; }
+.vivo-antes { padding: 14px 16px; }
+.vivo-antes h3 { margin: 0 0 6px; font-size: 17px; }
+.vivo-antes ul { margin: 0 0 6px; padding: 0; list-style: none; }
+.vivo-antes li { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.vivo-antes li:first-child { border-top: 0; }
+.vivo-antes li span { display: grid; }
+.vivo-antes small { font-size: 13px; color: var(--text-muted); }
+.vivo-antes time { color: var(--text-muted); }
+
+.conversa-fim { position: absolute; right: 18px; bottom: 18px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 48px; height: 48px; padding: 0 13px; border: 0; border-radius: 24px; background: #1f5a43; color: #fbf8f1; font: inherit; box-shadow: 0 6px 18px rgb(20 40 30 / 0.28); cursor: pointer; }
+.conversa-fim b { color: #e0b04c; }
+.conversa-vazia { display: grid; justify-items: center; gap: 10px; max-width: 360px; margin: 12vh auto 0; text-align: center; }
+.conversa-vazia h3 { margin: 6px 0 0; font-size: 19px; }
+.conversa-vazia p { margin: 0 0 6px; color: var(--text-muted); }
+
+.conversa-lado { display: grid; gap: 26px; }
+.conversa-lado h2 { margin: 0 0 10px; font-size: 18px; }
+.conversa-lado ul { margin: 0; padding: 0; list-style: none; }
+.conversa-lado li button { display: flex; justify-content: space-between; gap: 12px; width: 100%; min-height: 56px; padding: 10px 0; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.conversa-lado li:first-child button { border-top: 0; }
+.conversa-lado li span { display: grid; align-content: center; min-width: 0; font-size: 14px; }
+.conversa-lado small { font-size: 13px; color: var(--text-muted); }
+.conversa-lado .is-marcador { flex: none; justify-items: end; }
+.conversa-acerto { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+.conversa-acerto p { display: grid; gap: 2px; margin: 0; font-size: 14px; }
+.conversa-acerto p b { font-size: 16px; }
+
+.nav-novas { margin-left: auto; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; display: inline-grid; place-items: center; border-radius: 11px; background: #e0b04c; color: #231a13; font-size: 12px; font-weight: 750; }
+.mobile-nav-btn { position: relative; }
+.mobile-nav-btn .nav-novas { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; }
+
+@media (max-width: 1100px) { .conversa { grid-template-columns: minmax(0, 1fr); } .conversa-lado { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 820px) {
+  .conversa-janela { height: calc(100dvh - 268px - var(--sab, 0px)); min-height: 420px; border-radius: 18px; }
+  .conversa-topo { padding: 11px 14px; }
+  .conversa-mensagens { padding: 14px 10px 20px; }
+  .mensagem { width: 100%; max-width: 460px; }
+  .conversa-lado { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) { .conversa .is-vivo > i, .is-visada { animation: none; } }
+
+.day-pick-melhor { display: block; margin-top: 3px; font-size: 13px; color: var(--text-muted); }
+.day-pick-melhor.is-boa, .day-pick-melhor.is-boa b { color: var(--positive); }
+.results-kinds > summary { display: flex; align-items: center; min-height: 44px; font-weight: 600; cursor: pointer; }
+@media (max-width: 350px) { .mobile-nav-btn { font-size: 11px; } }
+@media (max-width: 350px) { .lugar { display: none; } }

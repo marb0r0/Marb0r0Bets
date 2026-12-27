@@ -7,6 +7,7 @@ import betclicSlotsHandler from "../server/handlers/betclic-slots.ts";
 import closingLinesHandler from "../server/handlers/closing-lines.ts";
 import oddsHandler from "../server/handlers/odds.ts";
 import dadosHandler from "../server/handlers/dados.ts";
+import conversaHandler from "../server/handlers/conversa.ts";
 import copiaHandler from "../server/handlers/copia.ts";
 import cs2Handler from "../server/handlers/cs2.ts";
 import casasHandler from "../server/handlers/casas.ts";
@@ -103,6 +104,7 @@ function resolveDispatch(route: string, query: Record<string, string | string[]>
   }
   if (route === "football-board") return footballBoardHandler;
   if (route === "ao-vivo") return aoVivoHandler;
+  if (route === "conversa") return conversaHandler;
   if (route.startsWith("avisos/")) {
     query.action = route.slice("avisos/".length);
     return avisosHandler;

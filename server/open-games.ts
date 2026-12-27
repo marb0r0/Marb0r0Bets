@@ -95,6 +95,11 @@ export async function coverGaps<T extends Board>(board: T, now = Date.now()): Pr
 }
 
 const lisbonHour = (now: number) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" }).format(now));
+/** Perto do jogo já há onze oficial, que vale mais do que as notícias de lesões. */
+async function noteLineups(matches: Board["matches"], date: string): Promise<Board["matches"]> {
+  if (date !== footballDateKey(0)) return matches;
+  try { return await (await import("./onzes.ts")).withLineups(matches); } catch { return matches; }
+}
 const isPlaying = (m: Board["matches"][number]) => m.phase === "in" || (m.phase === "post" && m.detail === WAITING);
 
 /** Lesões e castigos só interessam hoje e amanhã. Uma falha aqui deixa o quadro como estava. */
@@ -118,7 +123,7 @@ export async function loadServerBoard(date: string): Promise<Board> {
     night ? fetchStillLive(before) : [], night ? openDay(before) : null,
   ]);
   const full = addOpenGames(board, day.games, date, Date.now(), day.live);
-  full.matches = await noteAbsentees(full.matches, date);
+  full.matches = await noteLineups(await noteAbsentees(full.matches, date), date);
   if (!night || full.feedStatus === "unavailable") return addCrests(full);
   // Um jogo que começou antes da meia-noite continua à vista até acabar.
   const empty = { ...board, feedStatus: "empty" as const, matches: [] }, seen = new Set(full.matches.map((m) => m.id));

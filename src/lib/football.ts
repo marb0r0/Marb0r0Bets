@@ -527,6 +527,17 @@ function playedMinutes(detail:string,minute:number):number {
   const clock=Number(detail.match(/(\d{1,3})\s*['\u2032]/)?.[1]);
   return clock>90?Math.max(clock,100):minute;
 }
+/**
+ * Quem perde por um empata mais vezes do que os golos sozinhos dizem: 22,9% reais contra 19,9% previstos ao intervalo.
+ * Ajustado nos jogos até meio de 2024 e confirmado nos 18 126 seguintes. Ver docs/AGENT_ARCHITECTURE.md.
+ */
+const DRAW_LIFT=0.18;
+function liftDraw(matrix:number[][],lead:number):void {
+  if(Math.abs(lead)!==1)return;
+  const {draw}=summarize(matrix); if(draw<=0.001||draw>=0.999)return;
+  const next=1/(1+Math.exp(-(Math.log(draw/(1-draw))+DRAW_LIFT))),up=next/draw,down=(1-next)/(1-draw);
+  matrix.forEach((row,h)=>row.forEach((p,a)=>{row[a]=p*(h===a?up:down);}));
+}
 /** Goals still to come from the measured live model (live-model.ts), plus match notes, VAR freeze and next-goal odds. */
 export function calculateLiveForecast(
   match:MatchView,
@@ -555,8 +566,8 @@ export function calculateLiveForecast(
     side?[...side.starters.filter(p=>!p.subbedOut),...side.substitutes.filter(p=>p.subbedIn&&!p.subbedOut)]:[];
   const redHomeLineup=lineups?.home?[...lineups.home.starters,...lineups.home.substitutes].filter(p=>p.redCard).length:0;
   const redAwayLineup=lineups?.away?[...lineups.away.starters,...lineups.away.substitutes].filter(p=>p.redCard).length:0;
-  const homeReds=Math.max(redStats?.home??0,redHomeEvents,redHomeLineup);
-  const awayReds=Math.max(redStats?.away??0,redAwayEvents,redAwayLineup);
+  const homeReds=Math.max(redStats?.home??0,redHomeEvents,redHomeLineup,match.vermelhos?.[0]??0);
+  const awayReds=Math.max(redStats?.away??0,redAwayEvents,redAwayLineup,match.vermelhos?.[1]??0);
 
   // Facts of the match shown to the user. Only red cards, the score and (without odds) the attacking pace move the forecast.
   const liveFactors:string[]=[];
@@ -731,6 +742,8 @@ export function calculateLiveForecast(
   baselineFuture.forEach((row,homeGoals)=>row.forEach((probability,awayGoals)=>{
     baselineFinalMatrix[currentHomeScore+homeGoals][currentAwayScore+awayGoals]+=probability;
   }));
+  liftDraw(finalMatrix,currentHomeScore-currentAwayScore);
+  liftDraw(baselineFinalMatrix,currentHomeScore-currentAwayScore);
   const result=summarize(finalMatrix),markets=calculateMarketProbabilities(finalMatrix);
   const baselineMarkets=calculateMarketProbabilities(baselineFinalMatrix);
   const baselineByName=new Map(baselineMarkets.map(m=>[m.name,m.probability]));

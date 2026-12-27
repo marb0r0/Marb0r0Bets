@@ -10,7 +10,8 @@ import { buildBetTiers } from "../../src/lib/bet-tiers.ts";
 import { rankClubs } from "../../src/lib/duelo.ts";
 import { BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, countLines, formatCounts, formatDayPicks, formatDuel, formatPublicRecord, formatSeason, formatSportPicks, formatTeamMatch, helpText, KEYBOARD, viewButtons, type View } from "../../src/lib/telegram-escolhas.ts";
 import { ensureButtons, handleCallback, UPDATES, viewText, type Callback } from "./telegram/botoes.ts";
-import { pickLiveCall, pickOvertaking, probabilitiesByMarket, type SentForecast } from "../../src/lib/telegram-forecast.ts";
+import { noteBotTip } from "../conversa.ts";
+import { pickLiveCall, pickOvertaking, probabilitiesByMarket, sourceOf, type SentForecast } from "../../src/lib/telegram-forecast.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
 import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
 import { appendAuditRecord, createPredictionAuditRecord, summarizePredictionAuditArchive } from "../../src/lib/prediction-audit.ts";
@@ -1152,6 +1153,7 @@ export async function runScheduledLiveScan() {
           }
         }
         if (delivered > 0) {
+          if (nextCall.probability !== null) await noteBotTip(match, sourceOf(nextCall.market), nextCall.probability, "Enviada no Telegram.").catch(() => false);
           liveCardsSent++;
           sentForecast = {
             market: nextCall.market,
@@ -1446,6 +1448,8 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
         const ctx = await fetchTelegramRichContext(m);
         const liveForecast = computeLiveForecastSafe(m, ctx);
         const nextCall = pickLiveCall({ match: m, minute, homeScore: hs, awayScore: as, shotsOnTarget: parseShotsOnTargetTotal(ctx), forecast: liveForecast, learning: store.learning });
+        // O que o bot envia conta nos resultados da app.
+        if (nextCall.market && nextCall.probability !== null) await noteBotTip(m, sourceOf(nextCall.market), nextCall.probability, "Enviada no Telegram.").catch(() => false);
         outLive.push(
           formatLiveReadingAlert(
             {

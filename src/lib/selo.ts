@@ -8,7 +8,7 @@ import type { EvidenceFile, EvidenceRecord } from "./evidence.ts";
 
 /** Chaves: `p|mês|id` prognóstico, `r|mês|id` resultado, `e|nível|id` escolha do dia (nível `dia`: a aposta do dia; `m-…`: outras modalidades), `f|nível|id` fecho da escolha. Vazio: saiu. */
 export type SealBlock = { n: number; em: string; anterior: string; itens: Record<string, string>; selo: string };
-export type SealData = { livros: Record<string, EvidenceFile>; escolhas: SavedPick[]; destaques?: SavedPick[]; modalidades?: SavedPick[] };
+export type SealData = { livros: Record<string, EvidenceFile>; escolhas: SavedPick[]; destaques?: SavedPick[]; modalidades?: SavedPick[]; vivo?: SavedPick[] };
 /** As outras modalidades passaram a ser seladas neste dia; as escolhas de antes não têm selo. */
 export const SPORTS_SEALED_FROM = "2026-12-27";
 export type SealReport = { blocos: number; registos: number; alterados: string[]; retiradas: number; n: number; selo: string; em: string };
@@ -37,8 +37,8 @@ const forecastCode = (hash: Hash, { liga, casa, fora, inicio, primeira, ultima }
   code(hash, { liga, casa, fora, inicio, primeira: { ...primeira, em: undefined }, ultima: { ...ultima, em: undefined } });
 const resultCode = (hash: Hash, { resultado, anulado }: EvidenceRecord) => (resultado || anulado ? code(hash, { resultado, anulado }) : null);
 
-type Item = { key: string; start: number; value: string; end: { key: string; value: string } | null };
-function currentItems(hash: Hash, { livros, escolhas, destaques = [], modalidades = [] }: SealData): Item[] {
+type Item = { key: string; start: number; value: string; end: { key: string; value: string } | null; /** Aposta ao vivo: sela-se quando chega e nunca mais muda. */ once?: true };
+function currentItems(hash: Hash, { livros, escolhas, destaques = [], modalidades = [], vivo = [] }: SealData): Item[] {
   const games = Object.entries(livros).flatMap(([month, book]) => Object.entries(book.jogos).map(([id, record]): Item => {
     const start = Date.parse(record.inicio), result = resultCode(hash, record);
     return { key: `p|${month}|${id}`, start, value: `${forecastCode(hash, record)}@${start}`, end: result ? { key: `r|${month}|${id}`, value: result } : null };
@@ -48,19 +48,22 @@ function currentItems(hash: Hash, { livros, escolhas, destaques = [], modalidade
     return { key: `e|${id}`, start, value: `${code(hash, pick)}@${start}`, end: won === undefined ? null : { key: `f|${id}`, value: code(hash, { won, score }) } };
   };
   return [...games, ...escolhas.map((p) => pickItem(p.tier, p)), ...destaques.map((p) => pickItem("dia", p)),
-    ...modalidades.filter((p) => p.day >= SPORTS_SEALED_FROM).map((p) => pickItem(`m-${p.tier}`, p, `|${p.market}`))];
+    ...modalidades.filter((p) => p.day >= SPORTS_SEALED_FROM).map((p) => pickItem(`m-${p.tier}`, p, `|${p.market}`)),
+    ...vivo.map((p): Item => { const item = pickItem("v", withoutEnd(p), `|${p.market}`); return { ...item, once: true }; })];
 }
 
 const pairKey = (key: string) => (key[0] === "p" ? "r" : "f") + key.slice(1);
 const startOf = (value: string) => Number(value.split("@")[1]);
+/** A hora e o minuto do fecho pertencem ao resultado, não à aposta. */
+const withoutEnd = (p: SavedPick & { fim?: string; fimMinuto?: string }): SavedPick => { const { fim: _fim, fimMinuto: _minuto, ...tip } = p; return tip; };
 type State = Map<string, { value: string; at: number; first: boolean }>;
 
 /** Bloco novo com o que mudou, ou `null`. O que mudou fora de horas não é selado: continua a acusar em `checkSeals`. */
 export function sealBlock(hash: Hash, blocks: SealBlock[], data: SealData, now: number): SealBlock | null {
   const last = blocks.length ? blocks[blocks.length - 1] : null, state = replay(blocks).state, itens: Record<string, string> = {};
   const items = currentItems(hash, data), present = new Set(items.map((i) => i.key));
-  for (const { key, start, value, end } of items) {
-    const inTime = !last || now < start + SLACK_MS;
+  for (const { key, start, value, end, once } of items) {
+    const inTime = once ? !state.has(key) : !last || now < start + SLACK_MS;
     if (state.get(key)?.value !== value && inTime) itens[key] = value;
     if (end && (!state.has(end.key) || itens[key])) itens[end.key] = end.value;
   }
@@ -81,7 +84,8 @@ function replay(blocks: SealBlock[]): { state: State; bad: Set<string>; late: nu
       if ("rf".includes(key[0])) {
         if (old && old.value !== value) bad.add(key);
       } else if (value) {
-        if (!first && at > startOf(value) + SLACK_MS) bad.add(key);
+        const live = key.startsWith("e|v|");
+        if (live ? old?.value && old.value !== value : !first && at > startOf(value) + SLACK_MS) bad.add(key);
         if (old && old.value !== value) state.delete(pairKey(key));
       } else if (old?.value) {
         const start = startOf(old.value);

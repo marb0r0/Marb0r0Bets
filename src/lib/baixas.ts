@@ -6,7 +6,7 @@ import type { GameSheet, PlayerRef, TeamProfile } from "./team-profile.ts";
 
 export type Absence = { nome: string; motivo: string; /** Pode ainda jogar. */ duvida?: true; /** Parte dos jogos recentes em que foi titular, de 0 a 1. */ titular: number; setor: "ataque" | "meio" | "defesa" | "baliza" };
 export type AbsenceSide = { lista: Absence[]; /** Parte do ataque e da defesa habituais que falta. */ ataque: number; defesa: number };
-export type Absences = { casa: AbsenceSide; fora: AbsenceSide; peso?: AbsenceWeight };
+export type Absences = { casa: AbsenceSide; fora: AbsenceSide; peso?: AbsenceWeight; /** Contas feitas com o onze oficial. */ onze?: true };
 export type AbsenceWeight = { ataque: number; defesa: number; jogos: number };
 
 /** Ponto de partida: sem os quatro da frente cria-se cerca de 15% menos; sem a defesa sofre-se cerca de 8% mais. */
@@ -52,6 +52,14 @@ export function absenceSide(profile: TeamProfile | null | undefined, missing: re
   return { lista, ataque: Number(part.ataque.toFixed(3)), defesa: Number(part.defesa.toFixed(3)) };
 }
 
+/** Com o onze oficial já não há dúvidas: falta quem costuma jogar e não está lá. É a mesma conta com que o peso foi medido. */
+export function lineupSide(profile: TeamProfile | null | undefined, starters: ReadonlySet<string>): AbsenceSide | null {
+  if (!profile || profile.onzes < 3 || starters.size !== 11) return null;
+  const lista = profile.titulares.filter((p) => !starters.has(p[0])).map((p): Absence => ({ nome: p[1], motivo: "fora do onze", titular: Number((p[3] / profile.onzes).toFixed(2)), setor: sector(p[2]) }))
+    .filter((a) => a.titular >= 0.6).sort((a, b) => b.titular - a.titular);
+  const part = shares(profile.titulares, profile.onzes, (p) => (starters.has(p[0]) ? 0 : 1));
+  return { lista, ataque: Number(part.ataque.toFixed(3)), defesa: Number(part.defesa.toFixed(3)) };
+}
 const held = (value: number) => Math.min(1 + MAX_SHIFT, Math.max(1 - MAX_SHIFT, value));
 /** Quem não tem ataque cria menos; quem não tem defesa sofre mais. */
 export function absenceFactors(b: Absences): [casa: number, fora: number] {

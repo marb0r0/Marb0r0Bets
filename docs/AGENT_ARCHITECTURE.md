@@ -270,3 +270,15 @@ O quadro do dia passa para a football-data.org (`FOOTBALL_DATA_KEY`, gratuita): 
 - **Mercados:** desvio em logit por cima da calibração de origem, com peso inicial de cerca de 150 casos e meia-vida de 600. Só entra em uso com 60 casos e se tiver reduzido o erro em jogos que ainda não conhecia. Os mercados presos ao 1X2 ficam de fora, para o cartão bater certo.
 - **Agentes:** o peso no voto (0,4 a 1,6) sobe com os acertos acima do que a odd de fecho previa. Quem repete o favorito nunca passa de 1. Os pesos não alteram as percentagens 1X2.
 - **Registo:** guarda a probabilidade antes da correção aprendida, para não aprender com os próprios ajustes.
+
+## Conversa das apostas ao vivo
+
+`src/lib/conversa.ts` escolhe, segue e fecha as apostas; `server/conversa.ts` fá-la avançar no máximo uma vez a cada 45 segundos, quando alguém tem a app aberta ou quando passa o relógio de `/api/avisos/passagem`. Sem nenhum dos dois não há apostas novas. A recolha guarda-as em `vivo.json` (`scripts/vivo.ts`), sela-as ao chegarem e junta-as à contagem, ao arquivo e à evolução.
+
+Só entram os tipos que bateram certo ao intervalo. Escolha de `liveChoices` em 22 115 jogos desde julho de 2023, com odds de partida: 75,8% previsto, 77,6% real. Mais golos 75,3/78,5; não perder 76,9/76,4; poucos golos 76,2/75,8; golo de uma equipa 76,5/80,3. "Vence" e "não há empate" prometiam 3 a 5 pontos a mais e ficaram de fora. A medição é ao intervalo; noutros minutos ainda não foi medida.
+
+Quem perde por um empata mais vezes do que os golos dizem (19,9% previsto, 22,9% real): `liftDraw` soma 0,18 em logit. Em 18 126 jogos posteriores ao ajuste a previsão 1X2 melhorou (z 3,1).
+
+## Centro de cada categoria (dezembro de 2026)
+
+O centro das faixas passou de 1,16/1,42/2,00 para 1,13/1,35/1,75. Em 511 dias (2555 apostas por categoria) o acerto subiu de 85,7/70,6/52,1% para 87,8/75,0/57,9%, com odds médias mais baixas. É troca de risco, não é vantagem sobre a casa. "Ambas marcam" acertou 52% em 994 escolhas, como previsto: a série de 2 em 10 foi azar.

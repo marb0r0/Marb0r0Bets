@@ -61,7 +61,7 @@ export function evaluateMultiSportEvent(
   const summary = enrichment?.summary ?? null;
 
   const start = Date.parse(event.start);
-  const elo = eloForecast(groupOfLeague(event.espnSlug ?? ""), {
+  const elo = eloForecast(groupOfLeague(event.leagueKey ?? event.espnSlug ?? ""), {
     home: event.home, away: event.away, at: start,
     surface: event.sport === "tennis" ? tennisSurface(event.competition.split(" · ")[1] ?? "", start) : null,
   });

@@ -3,8 +3,8 @@ import type { AnySport } from "./multi-sport-types.ts";
 import { gameUrl } from "./partilha.ts";
 
 export type ScoreSide = { name: string; logo: string | null; score: number };
-export type ScoreAlert = { id: string; matchId: string; sport: AnySport; league: string; when: string; home: ScoreSide; away: ScoreSide; side: "home" | "away"; title: string; /** Quem marcou passou para a frente. */ lead: boolean; start?: string; /** O jogo acabou. */ fim?: true; /** Não é o marcador que mudou: é uma aposta que ficou decidida. */ aposta?: { titulo: string; ganha: boolean } };
-export type ScoreNow = Omit<ScoreAlert, "id" | "side" | "title" | "lead" | "fim" | "aposta">;
+export type ScoreAlert = { id: string; matchId: string; sport: AnySport; league: string; when: string; home: ScoreSide; away: ScoreSide; side: "home" | "away"; title: string; /** Quem marcou passou para a frente. */ lead: boolean; start?: string; /** O jogo acabou. */ fim?: true; /** Não é o marcador que mudou: é uma aposta que ficou decidida. */ aposta?: { titulo: string; ganha: boolean }; /** Expulsão: `side` é a equipa que ficou com menos um. */ vermelho?: true };
+export type ScoreNow = Omit<ScoreAlert, "id" | "side" | "title" | "lead" | "fim" | "aposta" | "vermelho">;
 
 const GOALS = new Set<AnySport>(["football", "hockey", "handball", "futsal", "lacrosse"]);
 export const isGoalSport = (sport: AnySport): boolean => GOALS.has(sport);
@@ -39,10 +39,11 @@ export function scoreAlert(before: { home: number; away: number }, now: ScoreNow
 export function scoreText(alert: ScoreAlert): { title: string; body: string } {
   const { home, away } = alert, team = alert[alert.side], title = `${home.name} ${home.score}–${away.score} ${away.name}`;
   if (alert.aposta) return { title: `${alert.aposta.ganha ? "✅ Aposta ganha" : "❌ Aposta perdida"}: ${alert.aposta.titulo}`, body: `${title}. ${alert.league}` };
+  if (alert.vermelho) return { title, body: `🟥 Expulsão, ${team.name}${alert.when ? ` (${alert.when})` : ""}` };
   if (alert.fim) return { title, body: `Terminou. ${home.score === away.score ? "Empate" : `${team.name} venceu`}. ${alert.league}` };
   return { title, body: `${alert.lead && !isGoalSport(alert.sport) && !SETS.has(alert.sport) ? `${team.name} passou para a frente` : `${alert.title}, ${team.name}`}${alert.when ? ` (${alert.when})` : ""}` };
 }
 /** O marcador de um jogo ocupa um lugar; cada aposta decidida tem o seu. */
-export const alertSlot = (a: Pick<ScoreAlert, "id" | "matchId" | "aposta">): string => (a.aposta ? a.id : a.matchId);
+export const alertSlot = (a: Pick<ScoreAlert, "id" | "matchId" | "aposta" | "vermelho">): string => (a.aposta || a.vermelho ? a.id : a.matchId);
 /** Num jogo de muitos pontos o aviso novo toma o lugar do anterior, em vez de encher o ecrã. */
 export const addAlert = (list: ScoreAlert[], next: ScoreAlert): ScoreAlert[] => [...list.filter((a) => alertSlot(a) !== alertSlot(next)), next].slice(-3);

@@ -10,7 +10,7 @@ export type ApiSport = "handball" | "volleyball";
 type Pair<T> = { home?: T; away?: T };
 type Row = {
   id?: number; date?: string; status?: { short?: string; long?: string };
-  country?: { name?: string }; league?: { id?: number; name?: string };
+  country?: { name?: string }; league?: { id?: number; name?: string; season?: number };
   teams?: Pair<{ id?: number; name?: string; logo?: string }>; scores?: Pair<number | null>; periods?: Record<string, Pair<number | null> | null>;
 };
 /** Os campeonatos que interessam cá; o resto do mundo enchia a página. */
@@ -37,7 +37,7 @@ export function readApiSports(rows: Row[], sport: ApiSport): MultiSportEvent[] {
   });
 }
 
-type Saved = { em: number; events: MultiSportEvent[] };
+type Saved = { em: number; events: MultiSportEvent[]; /** Campeonatos nacionais com jogos neste dia. */ ligas?: Array<[id: number, season: number, chave: string]> };
 export const MAX_DAY = 85;
 const lisbon = (now: number) => new Date(now).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
 const BASE: Record<PriceSport, string> = { football: "https://v3.football.api-sports.io", handball: "https://v1.handball.api-sports.io", volleyball: "https://v1.volleyball.api-sports.io" };
@@ -110,7 +110,8 @@ export async function apiSportsDay(sport: ApiSport, day: string, key: string, op
   if ("error" in reply) return saved ?? reply;
   const known = new Map(saved?.events.map((e) => [e.id, e.odds]) ?? []);
   const events = await addPrices(sport, readApiSports(reply.rows, sport).map((e) => (known.get(e.id) ? { ...e, odds: known.get(e.id) } : e)), reach);
-  const fresh: Saved = { em: now, events };
+  const ligas = new Map(reply.rows.flatMap((r) => { const [event] = readApiSports([r], sport); return event && r.league?.id && r.league.season && !["Europe", "World"].includes(r.country?.name ?? "") ? [[r.league.id, [r.league.id, r.league.season, event.leagueKey!] as [number, number, string]] as const] : []; }));
+  const fresh: Saved = { em: now, events, ligas: [...ligas.values()] };
   await store.set(at, fresh, KEEP_DAYS * DAY).catch(() => undefined);
   return fresh;
 }
@@ -121,4 +122,31 @@ export async function apiSportsTeam(sport: ApiSport, team: string, options: Reac
   const old = await Promise.all(Array.from({ length: 34 }, (_, i) => store.get<Saved>(`${sport}|${dayOf(-2 - i)}`).catch(() => null)));
   const own = new RegExp(`/teams/${team}\\.png$`);
   return [...near.flatMap((d) => ("events" in d ? d.events : [])), ...old.flatMap((d) => d?.events ?? [])].filter((e) => own.test(e.homeLogo ?? "") || own.test(e.awayLogo ?? "")).sort((a, b) => a.start.localeCompare(b.start));
+}
+
+type Standing = { position?: number; team?: { name?: string }; games?: { played?: number }; group?: { name?: string } };
+export type ApiPlace = [nome: string, lugar: number, equipas: number, chave: string];
+const TABLE_CAP = 60, TABLE_AGE = 12 * 3_600_000, REFUSED = 7 * DAY;
+/**
+ * Classificações dos campeonatos nacionais com jogos hoje. O plano gratuito pode recusar a época em curso: nesse caso
+ * não se volta a perguntar durante uma semana e o lugar não aparece, porque um lugar errado é pior do que nenhum.
+ */
+export async function apiSportsPlaces(sport: ApiSport, options: Reach): Promise<ApiPlace[]> {
+  const now = options.now ?? Date.now(), store = storeOf(options), today = await store.get<Saved>(`${sport}|${lisbon(now)}`).catch(() => null), out: ApiPlace[] = [];
+  const refused = await store.get<number>(`tabela|${sport}|recusada`).catch(() => null);
+  let asked = 0;
+  for (const [id, season, key] of today?.ligas ?? []) {
+    const at = `tabela|${sport}|${id}`, kept = await store.get<{ em: number; linhas: ApiPlace[] }>(at).catch(() => null);
+    if (kept) out.push(...kept.linhas);
+    if ((kept && now - kept.em < TABLE_AGE) || refused || asked >= 2) continue;
+    asked += 1;
+    const reply = await askApi<Standing | Standing[]>(sport, `standings?league=${id}&season=${season}`, TABLE_CAP, options);
+    if ("error" in reply) { if (reply.error === "fora_do_plano") await store.set(`tabela|${sport}|recusada`, now, REFUSED).catch(() => undefined); break; }
+    const rows = reply.rows.flat(), groups = new Set(rows.map((r) => r.group?.name ?? ""));
+    // Uma prova em grupos repetia o mesmo lugar em equipas diferentes.
+    const linhas = groups.size === 1 ? rows.flatMap((r): ApiPlace[] => (r.team?.name && Number.isInteger(r.position) && (r.games?.played ?? 1) > 0 ? [[team(r.team.name), r.position!, rows.length, key]] : [])) : [];
+    if (!kept) out.push(...linhas);
+    await store.set(at, { em: now, linhas }, 4 * DAY).catch(() => undefined);
+  }
+  return out;
 }

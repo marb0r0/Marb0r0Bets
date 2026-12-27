@@ -1,5 +1,6 @@
 import { requireSameOrigin, requireSession } from "../auth.ts";
 import { lastPass, pushKeys, readDevice, register, runAlerts, sendTest, unregister } from "../avisos.ts";
+import { conversaTurn } from "../conversa.ts";
 import { sharedMemory } from "../memoria.ts";
 import { applySecurityHeaders, checkRateLimit, getClientAddress, parseJsonBody, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
@@ -11,7 +12,7 @@ export default async function avisosHandler(req: ApiRequest, res: ApiResponse) {
   if (action === "passagem") {
     // Aberta de propósito: quem a chama não recebe dados nem decide nada, e corre no máximo uma vez a cada 40 segundos.
     if (req.method !== "GET" && req.method !== "POST") return sendMethodNotAllowed(res, "GET, POST");
-    const { ok, motivo } = await runAlerts();
+    const [{ ok, motivo }] = await Promise.all([runAlerts(), conversaTurn().catch(() => null)]);
     return res.status(200).json({ ok, memoria: sharedMemory(), ...(motivo === "cedo" ? { motivo } : {}) });
   }
   if (action === "estado") {

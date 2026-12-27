@@ -5,6 +5,7 @@ import path from "node:path";
 import type { PublicPicks } from "../src/lib/day-picks.ts";
 import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import type { EvidenceFile } from "../src/lib/evidence.ts";
+import { counted, type LiveFile } from "../src/lib/conversa.ts";
 import { blockText, checkSeals, sealBlock, type SealBlock, type SealData, type SealHead } from "../src/lib/selo.ts";
 
 export const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex");
@@ -35,6 +36,7 @@ export async function sealAll(options: { dir: string; read: <T>(name: string, fa
     livros: Object.fromEntries(months("previsoes").map((m) => [m, read<EvidenceFile>(`previsoes/${m}.json`, { agentes: [], jogos: {} })])),
     escolhas: picks?.escolhas ?? [], destaques: picks?.destaques ?? [],
     modalidades: read<PublicSportPicks | null>("escolhas-modalidades.json", null)?.escolhas ?? [],
+    vivo: counted(read<LiveFile | null>("vivo.json", null)?.apostas ?? []),
   };
   const blocks = months("selos").flatMap((m) => read<SealBlock[]>(`selos/${m}.json`, []));
   const block = sealBlock(sha256, blocks, data, nowMs);

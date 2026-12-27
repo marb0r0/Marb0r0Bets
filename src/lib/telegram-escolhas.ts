@@ -65,7 +65,7 @@ export function countLines(file: CountFile | null, today: string, spans: Span[] 
 }
 export function formatCounts(file: CountFile | null, today: string, appUrl?: string | null, sport: CountSport = "tudo"): string {
   const lines = countLines(file, today, undefined, sport);
-  return [`🧮 *${e("Contagem de apostas")}*`, "", lines.length ? lines.join("\n\n") : e("Ainda não há apostas contadas."), "", `_${e({ tudo: "Futebol e outras modalidades juntos.", f: "Só futebol.", m: "Só as outras modalidades." }[sport])}_`, ...link(appUrl)].join("\n");
+  return [`🧮 *${e("Contagem de apostas")}*`, "", lines.length ? lines.join("\n\n") : e("Ainda não há apostas contadas."), "", `_${e({ tudo: "Futebol, outras modalidades e apostas ao vivo.", f: "Só futebol.", m: "Só as outras modalidades.", v: "Só as apostas ao vivo." }[sport])}_`, ...link(appUrl)].join("\n");
 }
 
 const plainSport = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
@@ -192,14 +192,14 @@ export function formatDuel(clubs: RankedClub[], text: string, appUrl?: string | 
 export type View = { kind: "p" | "m"; tier?: TierId } | { kind: "c"; sport: CountSport };
 export function parseView(data: string): View | null {
   const [kind, value = ""] = data.split(":");
-  if (kind === "c") return value === "tudo" || value === "f" || value === "m" ? { kind, sport: value } : null;
+  if (kind === "c") return value === "tudo" || value === "f" || value === "m" || value === "v" ? { kind, sport: value } : null;
   if (kind !== "p" && kind !== "m") return null;
   if (value === "") return { kind };
   return TIERS.some((t) => t.id === value) ? { kind, tier: value as TierId } : null;
 }
 export function viewButtons(view: View): { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> } {
   const button = (text: string, data: string, on: boolean) => ({ text: on ? `• ${text}` : text, callback_data: data });
-  if (view.kind === "c") return { inline_keyboard: [[button("Tudo", "c:tudo", view.sport === "tudo"), button("⚽ Futebol", "c:f", view.sport === "f"), button("🏅 Outras", "c:m", view.sport === "m")]] };
+  if (view.kind === "c") return { inline_keyboard: [[button("Tudo", "c:tudo", view.sport === "tudo"), button("⚽ Futebol", "c:f", view.sport === "f"), button("🏅 Outras", "c:m", view.sport === "m"), button("🔴 Ao vivo", "c:v", view.sport === "v")]] };
   return { inline_keyboard: [
     TIERS.map(({ id, name }) => button(`${ICON[id]} ${name}`, `${view.kind}:${id}`, view.tier === id)),
     [button("Todas", view.kind, !view.tier), view.kind === "p" ? button("🏅 Outras modalidades", "m", false) : button("⚽ Futebol", "p", false)],

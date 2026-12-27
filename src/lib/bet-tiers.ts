@@ -17,9 +17,9 @@ import { SHOT_STRENGTH_RHO } from "./shot-strength.ts";
 export type TierId = "cautelosas" | "normais" | "arriscadas";
 export const PER_TIER = 4;
 export const TIERS: ReadonlyArray<{ id: TierId; name: string; range: string; min: number; max: number; target: number }> = [
-  { id: "cautelosas", name: "Cautelosas", range: "odd até 1,25", min: 1, max: 1.25, target: 1.16 },
-  { id: "normais", name: "Normais", range: "odd de 1,25 a 1,60", min: 1.25, max: 1.6, target: 1.42 },
-  { id: "arriscadas", name: "Arriscadas", range: "odd acima de 1,60", min: 1.6, max: Infinity, target: 2 },
+  { id: "cautelosas", name: "Cautelosas", range: "odd até 1,25", min: 1, max: 1.25, target: 1.13 },
+  { id: "normais", name: "Normais", range: "odd de 1,25 a 1,60", min: 1.25, max: 1.6, target: 1.35 },
+  { id: "arriscadas", name: "Arriscadas", range: "odd acima de 1,60", min: 1.6, max: Infinity, target: 1.75 },
 ];
 
 export type TierBet = {
@@ -114,6 +114,9 @@ const MARKETS: Record<string, Market> = {
   "2–5 golos": { group: "golos", usual: 0.6, title: () => "Entre 2 e 5 golos no jogo" },
   "2–3 golos": { group: "golos", usual: 0.6, title: () => "2 ou 3 golos no jogo" },
 };
+
+/** O nome de cada aposta, como a app o escreve. */
+export const MARKET_TITLES: Record<string, (home: string, away: string) => string> = Object.fromEntries(Object.entries(MARKETS).map(([id, { title }]) => [id, title]));
 
 const PROPS = new Set(["Cantos", "Remates enquadrados", "Cartões", "Jogador a marcar"]);
 const SIDED = new Set(["resultado", "dupla", "handicap", "combinada", "baliza"]);

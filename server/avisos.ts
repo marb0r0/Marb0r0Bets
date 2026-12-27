@@ -91,7 +91,7 @@ export function footballRow(event: EspnEvent, leagueId: string, fonte: string): 
   if (/postpon|cancel|abandon|suspend/i.test(type?.name ?? "")) return null;
   const phase = type?.state === "in" ? "in" : type?.state === "post" ? "post" : "pre";
   const side = (c: typeof home) => ({ name: c.team!.displayName!, ...(c.team!.id ? { id: String(c.team!.id) } : {}), logo: typeof c.team!.logo === "string" ? c.team!.logo : null, score: phase === "pre" || c.score === undefined || c.score === "" ? null : Number(c.score) });
-  return { id: String(event.id), sport: "football", leagueId, league: NAMES.get(leagueId) ?? leagueId, start: event.date, phase, when: phase === "in" ? type?.shortDetail ?? type?.detail ?? "" : "", home: side(home), away: side(away), ...(isExtraTime(type?.shortDetail ?? type?.detail ?? "") ? { extra: true } : {}), fonte };
+  return { id: String(event.id), sport: "football", leagueId, league: NAMES.get(leagueId) ?? leagueId, start: event.date, phase, when: phase === "in" ? type?.shortDetail ?? type?.detail ?? "" : "", home: side(home), away: side(away), ...(phase === "in" ? { vermelhos: [home, away].map((c) => (comp?.details ?? []).filter((d) => d.redCard === true && d.team?.id !== undefined && String(d.team.id) === String(c.team?.id)).length) as [number, number] } : {}), ...(isExtraTime(type?.shortDetail ?? type?.detail ?? "") ? { extra: true } : {}), fonte };
 }
 const espn = async (league: string, day: string, fetcher: typeof fetch): Promise<EspnEvent[]> => {
   const response = await fetcher(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/scoreboard?dates=${day}${league === "all" ? "&limit=900" : ""}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(12_000) });
@@ -146,7 +146,7 @@ async function buildAgenda(devices: Device[], versao: string, now: number, fetch
 export type Message = { title: string; body: string; tag: string; url: string; icon: string | null; /** Para o histórico no aparelho: o que foi e de que desporto. */ tipo?: GameNews["kind"]; desporto?: string };
 export const messageOf = (item: GameNews): Message => ({ ...textOf(item), tipo: item.kind, desporto: item.game.sport });
 function textOf({ game, kind, alert }: GameNews): Message {
-  const tag = kind === "aposta" && alert ? alert.id.slice(0, 180) : `marcador-${game.sport}-${game.id}`, url = scoreUrl({ sport: game.sport, matchId: game.id, start: game.start });
+  const tag = (kind === "aposta" || kind === "vermelho") && alert ? alert.id.slice(0, 180) : `marcador-${game.sport}-${game.id}`, url = scoreUrl({ sport: game.sport, matchId: game.id, start: game.start });
   if (kind === "inicio" || !alert) {
     const minutes = Math.max(1, Math.ceil((Date.parse(game.start) - Date.now()) / 60_000));
     return { title: pt(`${game.home.name} – ${game.away.name}`), body: pt(`Começa daqui a ${minutes} ${minutes === 1 ? "minuto" : "minutos"}. ${game.league}`), tag, url, icon: game.home.logo };

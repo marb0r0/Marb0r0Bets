@@ -3,8 +3,10 @@ import { betNow, isExtraTime } from "./aposta-agora.ts";
 import { loadBetLedger } from "./bet-ledger.ts";
 import { addDays, dayOffset } from "./calendar-month.ts";
 import type { CountFile } from "./contagem.ts";
-import { fetchCounts, fetchPublicPicks, fetchSportPicks } from "./dados-client.ts";
-import { dayOf, settlePick, type SavedPick } from "./day-picks.ts";
+import { readConversa } from "./conversa-client.ts";
+import { counted, mergeTips, type LiveTip } from "./conversa.ts";
+import { fetchLiveFile, fetchCounts, fetchPublicPicks, fetchSportPicks } from "./dados-client.ts";
+import { allFootball, dayOf, settlePick, type SavedPick } from "./day-picks.ts";
 import { settleSportPick, type SavedSportPick } from "./escolhas-modalidades.ts";
 import { footballDateKey, loadBoard, refreshLiveMatches, type MatchView } from "./football.ts";
 import { COMPETITION_NAMES, loadMultiSportBoard } from "./multi-sport.ts";
@@ -13,9 +15,9 @@ import { pt } from "../pt/texto.ts";
 
 /** `decidida`: já ganha ou já perdida antes do fim. */
 export type Now = { marcador: string; detalhe: string; decidida: boolean | null };
-export type LivePick = SavedPick & { sport?: AnySport; liga?: string; selection?: string; agora?: Now };
+export type LivePick = SavedPick & { sport?: AnySport; liga?: string; selection?: string; vivo?: true; agora?: Now };
 export type LiveGame = { desporto: AnySport; fase: "pre" | "in" | "post"; marcador: string; detalhe: string; casa: string; fora: string; golos: [number, number] | null; extra: boolean };
-export type Registry = { pronto: boolean; em: string; futebol: LivePick[]; outras: LivePick[]; contagem: CountFile | null; jogos: ReadonlyMap<string, LiveGame> };
+export type Registry = { pronto: boolean; em: string; futebol: LivePick[]; outras: LivePick[]; /** Apostas enviadas com o jogo a decorrer. */ vivo: LivePick[]; contagem: CountFile | null; jogos: ReadonlyMap<string, LiveGame> };
 
 const score = (h: unknown, a: unknown): [number, number] | null => { const pair: [number, number] = [Number(h), Number(a)]; return h === null || a === null || h === undefined || a === undefined || !pair.every(Number.isFinite) ? null : pair; };
 const toGame = (g: { phase: LiveGame["fase"]; home: string; away: string; detail: string; homeScore: unknown; awayScore: unknown }, desporto: AnySport): LiveGame => {
@@ -45,15 +47,16 @@ type Due = { day: string; kickoff: string };
 export const dueOffsets = (items: readonly Due[], today: string, now: number): number[] =>
   [...new Set(items.filter((p) => Date.parse(p.kickoff) <= now).map((p) => dayOffset(compact(p.day), today)))].filter((n) => n >= OLDEST && n <= 1).sort((a, b) => b - a);
 
-let state: Registry = { pronto: false, em: "", futebol: [], outras: [], contagem: null, jogos: new Map() };
+let state: Registry = { pronto: false, em: "", futebol: [], outras: [], vivo: [], contagem: null, jogos: new Map() };
 const listeners = new Set<() => void>();
 let timer = 0, running = false;
 async function turn(): Promise<void> {
-  const [football, sports, contagem] = await Promise.all([fetchPublicPicks(), fetchSportPicks(), fetchCounts()]);
+  const [football, sports, contagem, file, feed] = await Promise.all([fetchPublicPicks(), fetchSportPicks(), fetchCounts(), fetchLiveFile(), readConversa()]);
   const now = Date.now(), today = footballDateKey(0).replace(/-/g, "");
-  const f = football?.escolhas ?? state.futebol, s = sports?.escolhas ?? (state.outras as SavedSportPick[]);
+  const f: SavedPick[] = football ? allFootball({ futebol: football.escolhas, destaques: football.destaques }) : state.futebol, s = sports?.escolhas ?? (state.outras as SavedSportPick[]);
   // As apostas que a pessoa registou também se acompanham, mesmo em jogos que não escolhemos.
   const pending = loadBetLedger(window.localStorage).filter((b) => b.status === "pending"), own = pending.map((b) => ({ day: dayOf(b.kickoff), kickoff: b.kickoff, outro: COMPETITION_NAMES.has(b.league) }));
+  const vivo = counted(mergeTips(file?.apostas ?? (state.vivo as unknown as LiveTip[]), feed?.apostas ?? []));
   const open = (p: SavedPick) => p.won === undefined;
   const nights = own.filter((b) => b.outro).flatMap((b) => [b, { ...b, day: addDays(compact(b.day), -1) }]);
   const [boards, events] = await Promise.all([
@@ -69,6 +72,7 @@ async function turn(): Promise<void> {
     pronto: true, em: new Date().toISOString(), jogos,
     futebol: overlay(f as LivePick[], (p) => settlePick(p, byMatch.get(p.matchId)), jogos),
     outras: overlay(s as LivePick[], (p) => settleSportPick(p as SavedSportPick, byEvent.get(p.matchId)), jogos),
+    vivo: vivo.map((t): LivePick => { const g = feed?.jogos[t.matchId]; return t.won !== undefined || g?.f !== "in" ? t : { ...t, agora: { marcador: `${g.h}–${g.a}`, detalhe: pt(g.d), decidida: null } }; }),
     contagem: contagem ?? state.contagem,
   };
   for (const tell of listeners) tell();

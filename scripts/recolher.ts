@@ -27,7 +27,7 @@ import { RACE_VERSION, raceDates, SEASON_LEAGUES, simulateSeason, titleRace, typ
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
 import { buildSnapshot, fairFromOdds, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
-import { buildDayPicks, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
+import { allFootball, buildDayPicks, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
 import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds, type MatchView } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
 import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
@@ -40,8 +40,11 @@ import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame, type TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 import { collectPoints, collectSportPicks } from "./pontos-modalidades.ts";
+import { collectHalls } from "./pavilhoes.ts";
 import { collectFinals } from "./finais.ts";
 import { collectOpen } from "./recolher-abertos.ts";
+import { collectLive } from "./vivo.ts";
+import { counted } from "../src/lib/conversa.ts";
 import { collectPlaces } from "./lugares.ts";
 import { learnCouncil } from "./aprender.ts";
 import { collectPrices, notePrices, type PriceState } from "./mercado.ts";
@@ -383,6 +386,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   if (options.sports !== false) {
     try { await collectSports({ read, write, now, wait, log }); }
     catch (error) { log(`modalidades: ${error instanceof Error ? error.message : error}`); }
+    try { await collectHalls({ read, write, now, log }); }
+    catch (error) { log(`andebol e voleibol: ${error instanceof Error ? error.message : error}`); }
     try { await collectPoints({ read, write, now, log }); }
     catch (error) { log(`pontos das modalidades: ${error instanceof Error ? error.message : error}`); }
     setLearned(lessons);
@@ -394,9 +399,10 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     try { await collectPlaces({ read, write, now, log, leagues, ended: [...recent.values()], pause: () => pause(wait) }); }
     catch (error) { log(`lugares: ${error instanceof Error ? error.message : error}`); }
   }
-  write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), read<PublicPicks | null>("escolhas.json", null)?.escolhas ?? [], read<PublicSportPicks | null>("escolhas-modalidades.json", null)?.escolhas ?? [], nowMs, PUBLIC_DAYS));
   const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
-  const archived = archivePicks({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [], modalidades: sports?.escolhas ?? [] }, (m) => read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH), nowMs);
+  const live = counted(await collectLive({ read, write, now, log, ended, offline: options.sports === false }));
+  write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }), sports?.escolhas ?? [], nowMs, PUBLIC_DAYS, live));
+  const archived = archivePicks({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [], modalidades: sports?.escolhas ?? [], vivo: live }, (m) => read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH), nowMs);
   for (const [month, value] of archived) write(`arquivo/${month}.json`, value);
   const past = read<Evolution | null>("evolucao.json", null), unread = past ? [] : read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses.filter((m) => !archived.has(m));
   if (archived.size || !past) write("evolucao.json", updateEvolution(past, new Map([...unread.map((m) => [m, read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH)] as const), ...archived]), nowIso));

@@ -7,6 +7,7 @@ import oddsHandler from "./server/handlers/odds.ts";
 import casasHandler from "./server/handlers/casas.ts";
 import equipaHandler from "./server/handlers/equipa.ts";
 import copiaHandler from "./server/handlers/copia.ts";
+import conversaHandler from "./server/handlers/conversa.ts";
 import avisosHandler from "./server/handlers/avisos.ts";
 import aoVivoHandler from "./server/handlers/ao-vivo.ts";
 import modalidadesHandler from "./server/handlers/modalidades.ts";
@@ -488,6 +489,7 @@ async function startServer() {
     own.query = { ...own.query, action: String(req.params.action) };
     void avisosHandler(own, res as unknown as ApiResponse);
   });
+  app.get("/api/conversa", (req: Request, res: Response) => { void conversaHandler(req as unknown as ApiRequest, res as unknown as ApiResponse); });
   app.all("/api/ao-vivo", (req: Request, res: Response) => {
     void aoVivoHandler(toApiRequest(req), res as unknown as ApiResponse);
   });

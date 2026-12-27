@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useRegisto } from "../hooks/useRegisto";
 import { periods, SPANS, updateCounts, type CountSport, type Span } from "../lib/contagem";
 
-const SPORTS: ReadonlyArray<{ id: CountSport; name: string }> = [{ id: "tudo", name: "Tudo" }, { id: "f", name: "Futebol" }, { id: "m", name: "Outras modalidades" }];
+const SPORTS: ReadonlyArray<{ id: CountSport; name: string }> = [{ id: "tudo", name: "Tudo" }, { id: "f", name: "Futebol" }, { id: "m", name: "Outras modalidades" }, { id: "v", name: "Ao vivo" }];
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
 
 const AROUND = 2 * Math.PI * 74;
@@ -16,7 +16,7 @@ export default function TipCounter({ day, onDay }: { day: string; onDay: (day: s
   const registry = useRegisto(), now = today();
   const [span, setSpan] = useState<Span>("dia"), [sport, setSport] = useState<CountSport>("tudo"), [key, setKey] = useState<string | null>(null);
   // O ficheiro guarda os dias antigos; os que ainda têm jogos contam-se com o marcador de agora.
-  const file = useMemo(() => (registry.pronto && (registry.contagem || registry.futebol.length || registry.outras.length) ? updateCounts(registry.contagem, registry.futebol, registry.outras, Date.now()) : null), [registry]);
+  const file = useMemo(() => (registry.pronto && (registry.contagem || registry.futebol.length || registry.outras.length || registry.vivo.length) ? updateCounts(registry.contagem, registry.futebol, registry.outras, Date.now(), undefined, registry.vivo) : null), [registry]);
   // Semana, mês e ano não mudam com o dia escolhido.
   const list = useMemo(() => periods(file, span, sport, now, span === "dia" ? day : now), [file, span, sport, now, day]);
   if (!file) return null;
