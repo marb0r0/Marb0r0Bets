@@ -679,7 +679,9 @@ export const API_SPORTS = { handball: "Andebol, fonte própria", volleyball: "Vo
 export async function loadMultiSportEventsForDateStr(
   dateYyyyMmDd: string,
   includeExpandedSports = true,
-  onlyCompetitions?: ReadonlySet<string>
+  onlyCompetitions?: ReadonlySet<string>,
+  /** Cada prova que chega, para não se esperar pela mais lenta. */
+  onPart?: (events: MultiSportEvent[]) => void
 ): Promise<MultiSportEvent[]> {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateYyyyMmDd)) return [];
   const espnList = competitionsOn(dateYyyyMmDd, includeExpandedSports).filter((config) => !onlyCompetitions || onlyCompetitions.has(config.name));
@@ -688,7 +690,7 @@ export async function loadMultiSportEventsForDateStr(
     ...espnList.map((config) => fetchCompetition(config, dateYyyyMmDd)),
     ...(wantsWorld ? [fetchWorld(dateYyyyMmDd)] : []),
     ...(typeof window === "undefined" ? [] : (["handball", "volleyball"] as const).filter((sport) => !onlyCompetitions || onlyCompetitions.has(API_SPORTS[sport])).map((sport) => fetchProvider(`/api/multi-sport?sport=${sport}&date=${dateYyyyMmDd}`, API_SPORTS[sport]))),
-  ]);
+  ].map((job) => (onPart ? job.then((result) => { onPart(result.events); return result; }) : job)));
   const byId = new Map<string, MultiSportEvent>();
   for (const result of results) {
     for (const event of result.events) byId.set(event.id, event);
