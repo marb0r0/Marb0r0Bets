@@ -47,8 +47,9 @@ const COMPETITIONS: Record<string, string> = {
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const ALL: Record<string, string> = { ...CLUBS, ...NATIONS, ...COMPETITIONS };
-/** Os nomes mais compridos primeiro: "AFC Champions League Elite" antes de "Champions League". */
-const PATTERN = new RegExp(`(?<![\\wÀ-ÿ/@.-])(?:${Object.keys(ALL).sort((a, b) => b.length - a.length).map(escape).join("|")})(?![\\wÀ-ÿ-])`, "g");
+/** "New England Patriots" e "New South Wales" são nomes de equipas, não países.
+ *  Os nomes mais compridos primeiro: "AFC Champions League Elite" antes de "Champions League". */
+const PATTERN = new RegExp(`(?<![\\wÀ-ÿ/@.-])(?<!\\b(?:New|New South) )(?:${Object.keys(ALL).sort((a, b) => b.length - a.length).map(escape).join("|")})(?![\\wÀ-ÿ-])`, "g");
 const own = (record: Record<string, string>, key: string) => (Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined);
 
 export function ptNames(text: string): string {
