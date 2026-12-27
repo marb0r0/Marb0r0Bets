@@ -49,7 +49,8 @@ export function remainingGoals(input: {
     const pace = (value: number) => Math.log((value + 1) / (prior * played + 1));
     let adjust: number;
     if (input.priorSource === "odds") {
-      adjust = -0.04 - 0.477 * redGap + 0.12 * losing;
+      // Reajustado em 8 300 jogos de 43 campeonatos (dez. 2025 a jul. 2026) e confirmado nos 5 500 seguintes.
+      adjust = -0.03 - 0.482 * redGap + 0.15 * losing;
     } else if (xg) {
       adjust = -0.059 - 0.472 * redGap + 0.106 * losing + 0.293 * pace(xg[own]);
     } else if (shotsOnTarget) {

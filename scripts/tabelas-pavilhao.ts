@@ -6,6 +6,7 @@
 import { nameLikeness, shortNameOf } from "../server/ao-vivo.ts";
 import type { Place, PlacesFile } from "../src/lib/lugares.ts";
 import { handballGames, updateHandballPt } from "./andebol-pt.ts";
+import { updateVolleyPt, volleyGames, type VolleyGroup } from "./voleibol-pt.ts";
 import type { SportRow } from "./recolher-modalidades.ts";
 import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
 
@@ -100,15 +101,15 @@ async function readVolley(grupo: Group, name: RegExp, year: number, page: (url: 
   const home = await page(FPV), season = `${year}/${String(year + 1).slice(2)}`, link = [...home.matchAll(/<a\b[^>]*href="[^"]*CompetitionHome\.aspx\?ID=(\d+)[^"]*"[^>]*>([\s\S]*?)<\/a>/gi)].map(([, id, text]) => ({ id, text: plain(text) })).find((l) => name.test(l.text) && l.text.includes(season));
   if (!link) return { grupo, falta: "prova não encontrada" };
   const linhas = volleyTable(await page(`${FPV}CompetitionStandings.aspx?ID=${link.id}`));
-  return linhas.length >= 8 ? { grupo, artigo: "Federação Portuguesa de Voleibol", linhas } : { grupo, falta: `só ${linhas.length} equipas lidas` };
+  return linhas.length >= 8 ? { grupo, artigo: "Federação Portuguesa de Voleibol", linhas, jogos: volleyGames(tokens(await page(`${FPV}CompetitionMatches.aspx?ID=${link.id}`).catch(() => "")), grupo) } : { grupo, falta: `só ${linhas.length} equipas lidas` };
 }
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; events: readonly MultiSportEvent[]; fetcher?: typeof fetch; pause: () => Promise<unknown> };
 /** Muda quando muda a lista de provas, para reler logo. */
-const EDITION = 9;
+const EDITION = 10;
 type Saved = { em: string; v?: number; provas: Record<string, { ate: number; artigo: string; linhas: Row[] }> };
 export async function collectHallTables({ read, write, now, log, events, fetcher = fetch, pause }: Tools): Promise<void> {
   const nowMs = now.getTime(), before = read<Saved | null>("tabelas-pavilhao.json", null);
-  const games: SportRow[] = [];
+  const games: SportRow[] = [], sets: Partial<Record<VolleyGroup, SportRow[]>> = {};
   let saved: Saved = before ?? { em: "", provas: {} };
   const ask = async (query: string) => {
     const response = await fetcher(`${API}?${query}&redirects=1&format=json&formatversion=2&maxlag=5`, { headers: { "user-agent": "Marb0r0Bets/1.0 (https://github.com/marb0r0/Marb0r0Bets)" }, signal: AbortSignal.timeout(20_000) });
@@ -141,7 +142,7 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
       try {
         const got = await read();
         if ("falta" in got) notes.push(`${got.grupo} Portugal: ${got.falta}`);
-        else { if (got.jogos) games.push(...got.jogos); next.provas[`${got.grupo}|Portugal`] = { ate: nowMs, artigo: got.artigo, linhas: got.linhas }; notes.push(`${got.grupo} Portugal: ${got.linhas.length} equipas`); }
+        else { if (got.jogos && got.grupo === "andebol") games.push(...got.jogos); else if (got.jogos) sets[got.grupo as VolleyGroup] = got.jogos; next.provas[`${got.grupo}|Portugal`] = { ate: nowMs, artigo: got.artigo, linhas: got.linhas }; notes.push(`${got.grupo} Portugal: ${got.linhas.length} equipas`); }
       } catch (error) { notes.push(`Portugal: ${error instanceof Error ? error.message : error}`); }
       await pause();
     }
@@ -150,6 +151,7 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
     log(`tabelas de pavilhão: ${notes.join("; ")}`);
   }
   updateHandballPt({ read, write, log, events }, games);
+  updateVolleyPt({ read, write, log, events }, sets);
   const file = read<PlacesFile | null>("lugares.json", null);
   if (!file) return;
   for (const [key, place] of Object.entries(file.equipas)) if (["andebol", "voleibol", "voleibol-f"].includes(place[2])) delete file.equipas[key];

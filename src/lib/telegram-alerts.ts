@@ -104,6 +104,8 @@ export type TelegramSubscriberPrefs = {
   semDesportos?: string[];
   ligas?: "todas" | "grandes" | "portugal";
   resumo?: boolean;
+  /** Odd mínima dos cartões ao vivo. */
+  odd?: number;
   /** Se tiver nomes, só chegam ao vivo os jogos destas equipas. */
   equipas?: string[];
 };

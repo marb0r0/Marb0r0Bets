@@ -7,7 +7,7 @@ import { buildSportTiers, comma, handicapTitle, innerTotals, normalCdf, normalQu
 import { PER_TIER, TIERS, type TierId } from "./bet-tiers.ts";
 import { americanOddsToDecimal, powerDeVigBinary } from "./multi-sport-odds.ts";
 import { tennisView } from "./conselho-tenis.ts";
-import { HANDBALL_PT, leagueData, measuredTiers, pointsFile, pointsView, tennisCouncil, type PointsView } from "./pontos.ts";
+import { HANDBALL_PT, VOLLEY_PT, leagueData, measuredTiers, pointsFile, pointsView, tennisCouncil, type PointsView } from "./pontos.ts";
 import type { MultiSportEvent, MultiSportEventSummary, OtherSport } from "./multi-sport-types.ts";
 
 export { handicapTitle };
@@ -100,8 +100,14 @@ export function withClosingOdds(event: MultiSportEvent, summary: MultiSportEvent
   } };
 }
 
-export const leagueKeyOf = (event: Pick<MultiSportEvent, "leagueKey" | "espnSlug" | "competition" | "home">): string =>
-  event.leagueKey === "andebol" && /, Portugal$/.test(event.competition) && !/ \(F\)$/.test(event.home) ? HANDBALL_PT : event.leagueKey ?? event.espnSlug ?? "";
+export const leagueKeyOf = (event: Pick<MultiSportEvent, "leagueKey" | "espnSlug" | "competition" | "home">): string => {
+  const key = event.leagueKey ?? event.espnSlug ?? "";
+  if (!/, Portugal$/.test(event.competition)) return key;
+  if (key === "andebol") return / \(F\)$/.test(event.home) ? key : HANDBALL_PT;
+  // Enquanto o modelo português não estiver provado, vale o de sempre.
+  const own = key === "voleibol" || key === "voleibol-f" ? VOLLEY_PT[key].liga : null;
+  return own && pointsFile()?.ligas[own] ? own : key;
+};
 export const eventPoints = (event: MultiSportEvent): PointsView | null => (event.sport === "tennis" ? null : pointsView(leagueKeyOf(event), event.home, event.away, Date.parse(event.start)));
 
 /** O que os especialistas do ténis mudam no Elo deste encontro. */

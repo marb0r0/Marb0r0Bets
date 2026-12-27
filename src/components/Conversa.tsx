@@ -4,6 +4,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { ArrowDown, Check, ChevronRight, Plus, X } from "lucide-react";
 import { TIERS } from "../lib/bet-tiers";
 import { counted, linesOf, sortLines, summaryLines, type DaySummary, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
+import { loadAlerts, saveAlerts } from "../lib/avisos-prefs";
+import { ODD_CHOICES, oddName, parseOdd, showsOdd } from "../lib/odd-vivo";
 import { markSeen, seenAt } from "../lib/conversa-client";
 import { fetchLiveFile, fetchLiveMeasure } from "../lib/dados-client";
 import { dayOf, FEW } from "../lib/day-picks";
@@ -131,12 +133,13 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
   const feed = useConversa(), failed = useConversaFalhou(), bank = useBank();
   const [saved, setSaved] = useState<LiveTip[]>([]), [older, setOlder] = useState(false), [away, setAway] = useState(false), [fresh, setFresh] = useState(0);
   const box = useRef<HTMLDivElement>(null), stuck = useRef(true), last = useRef(""), [firstUnread] = useState(seenAt);
-  const [filter, setFilter] = useState<Filter>("todas"), [league, setLeague] = useState(""), [sport, setSport] = useState<LiveSport | "">(""), [measure, setMeasure] = useState<LiveMeasure | null>(null);
+  const [filter, setFilter] = useState<Filter>("todas"), [league, setLeague] = useState(""), [sport, setSport] = useState<LiveSport | "">(""), [measure, setMeasure] = useState<LiveMeasure | null>(null), [min, setMin] = useState(() => loadAlerts().oddVivo);
   useEffect(() => { let on = true; void fetchLiveMeasure().then((file) => { if (on) setMeasure(file); }); return () => { on = false; }; }, []);
   useEffect(() => { let on = true; void fetchLiveFile().then((file) => { if (on && file) setSaved(file.apostas); }); return () => { on = false; }; }, []);
 
   const today = dayOf(new Date().toISOString());
-  const tips = useMemo(() => mergeTips(saved, feed?.apostas ?? []), [saved, feed]);
+  const every = useMemo(() => mergeTips(saved, feed?.apostas ?? []), [saved, feed]);
+  const tips = useMemo(() => (min ? every.filter((t) => showsOdd(min, t)) : every), [every, min]);
   const lines = useMemo(() => {
     const chosen = tips.filter((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport)), whole = filter === "todas" && !league && !sport;
     const all = sortLines([...linesOf(chosen, whole ? feed?.eventos ?? [] : []), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]), yesterday = dayOf(new Date(Date.now() - 86_400_000).toISOString());
@@ -179,14 +182,16 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
           <div><h2>Apostas ao vivo</h2><p className={following ? "is-vivo" : undefined} aria-live="polite">{following ? <><i aria-hidden="true" />{following === 1 ? "A seguir 1 jogo" : `A seguir ${following} jogos`}</> : feed ? "Sem jogos a decorrer" : failed ? "Sem ligação" : "A ligar…"}</p></div>
           {won + lost > 0 && <p className="conversa-dia"><b>{won} em {won + lost}</b><span>certas hoje</span></p>}
         </header>
-        {tips.length > 0 && <div className="conversa-filtros">
+        {every.length > 0 && <div className="conversa-filtros">
           <div role="group" aria-label="Mostrar">{FILTERS.map((f) => <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => { stuck.current = true; last.current = ""; setFilter(f.id); }}>{f.name}</button>)}</div>
+          <select value={min} onChange={(e) => { const next = parseOdd(e.target.value); stuck.current = true; last.current = ""; setMin(next); saveAlerts({ oddVivo: next }); }} aria-label="Odd mínima">{ODD_CHOICES.map((v) => <option key={v} value={v}>{oddName(v)}</option>)}</select>
           {leagues.length > 1 && <select value={league} onChange={(e) => { stuck.current = true; last.current = ""; setLeague(e.target.value); }} aria-label="Campeonato"><option value="">Todos os campeonatos</option>{leagues.map((l) => <option key={l} value={l}>{pt(l)}</option>)}</select>}
         </div>}
         <div ref={box} className="conversa-mensagens" onScroll={onScroll} tabIndex={0} role="log" aria-label="Mensagens">
           {hidden && !older && <button type="button" className="conversa-antes" onClick={() => { stuck.current = false; setOlder(true); }}>Ver dias anteriores</button>}
+          {!lines.length && !tips.length && every.length > 0 && <p className="conversa-nada">Ainda não saiu nenhuma aposta {oddName(min).toLowerCase()}. Quanto mais alta a odd, menos vezes acerta.</p>}
           {!lines.length && tips.length > 0 && <p className="conversa-nada">Nenhuma aposta com este filtro{hidden ? " nos últimos dois dias" : ""}.</p>}
-          {!lines.length && !tips.length && (
+          {!lines.length && !every.length && (
             <div className="conversa-vazia">
               <BrandSymbol size={64} />
               <h3>{failed && !feed ? "Não consegui ler a conversa" : "Ainda não há apostas ao vivo"}</h3>

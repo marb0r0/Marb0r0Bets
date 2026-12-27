@@ -1,3 +1,4 @@
+import { ODD_CHOICES, oddName, parseOdd } from "./odd-vivo.ts";
 import { lisbonTime } from "./hora.ts";
 /** Respostas do bot com as mesmas escolhas, o mesmo registo e as mesmas contas que a app mostra. */
 import { LIVE_SOURCE } from "./ao-vivo.ts";
@@ -208,13 +209,14 @@ export function viewButtons(view: View): { inline_keyboard: Array<Array<{ text: 
 }
 
 /** O que uma conversa quer receber ao vivo. */
-export type LiveChoiceOf = Pick<TelegramSubscriberPrefs, "active" | "live" | "semDesportos" | "ligas" | "resumo" | "equipas">;
+export type LiveChoiceOf = Pick<TelegramSubscriberPrefs, "active" | "live" | "semDesportos" | "ligas" | "resumo" | "equipas" | "odd">;
 const LIVE_CHOICES = [["football", "⚽ Futebol"], ["basketball", "🏀 Basquetebol"], ["hockey", "🏒 Hóquei no gelo"], ["american-football", "🏈 Futebol americano"]] as const;
 const LIVE_LEAGUES = [["todas", "Todos os campeonatos"], ["grandes", "Só os grandes"], ["portugal", "Só Portugal"]] as const;
 export const alertsText = (prefs: LiveChoiceOf): string => [
   `⚙️ *${e("O que recebes ao vivo")}*`, "",
   e(!prefs.active ? "Os alertas estão silenciados. Envia /start para voltares a receber." : "Carrega para ligar ou desligar. O que escolhes aqui só muda as apostas ao vivo desta conversa."),
   e(`Futebol: ${LIVE_LEAGUES.find(([id]) => id === (prefs.ligas ?? "todas"))![1].toLowerCase()}.`),
+  e(`Odd: ${prefs.odd ? oddName(prefs.odd).toLowerCase() : "as de sempre"}. Quanto mais alta, menos vezes acerta.`),
   e(prefs.equipas?.length ? `Só destas equipas: ${prefs.equipas.join(", ")}. Para receberes de todas: /equipas todas` : "Queres só as tuas equipas? Escreve, por exemplo: /equipas Benfica, Lakers"),
 ].join("\n");
 export const alertsButtons = (prefs: LiveChoiceOf) => {
@@ -222,6 +224,7 @@ export const alertsButtons = (prefs: LiveChoiceOf) => {
   return { inline_keyboard: [
     sports.slice(0, 2), sports.slice(2),
     ...LIVE_LEAGUES.map(([id, name]) => [{ text: `${(prefs.ligas ?? "todas") === id ? "🔘" : "⚪"} ${name}`, callback_data: `a:l:${id}` }]),
+    ODD_CHOICES.map((v) => ({ text: `${(prefs.odd ?? 0) === v ? "🔘" : "⚪"} ${v ? v.toFixed(2).replace(".", ",") : "Normal"}`, callback_data: `a:o:${v}` })),
     [{ text: `${mark(prefs.resumo !== false)} Resumo no fim do dia`, callback_data: "a:r" }],
   ] };
 };
@@ -239,6 +242,7 @@ export function toggleAlert(prefs: TelegramSubscriberPrefs, data: string, now: s
   if (kind !== "a") return null;
   if (what === "r") return { ...prefs, resumo: prefs.resumo === false, updatedAt: now };
   if (what === "l") { const found = LIVE_LEAGUES.find(([id]) => id === value); return found ? { ...prefs, ligas: found[0], updatedAt: now } : null; }
+  if (what === "o") return { ...prefs, odd: parseOdd(value), updatedAt: now };
   if (what !== "d" || !LIVE_CHOICES.some(([id]) => id === value)) return null;
   const off = prefs.semDesportos ?? [];
   return { ...prefs, semDesportos: off.includes(value) ? off.filter((s) => s !== value) : [...off, value], updatedAt: now };

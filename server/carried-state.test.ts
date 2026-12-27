@@ -3,6 +3,7 @@ import test from "node:test";
 import { openState, sealState } from "./carried-state.ts";
 import { loadLeagueHistory, loadProfiles, loadSummary, resetDadosForTests } from "./dados.ts";
 import { mergeCarriedStore } from "./handlers/telegram.ts";
+import { newerStore, restsDatabase } from "./handlers/telegram/store.ts";
 
 test("a memória do bot só abre com o segredo certo e sem alterações", () => {
   const state = { sentKeys: { a: 1 }, texto: "conversa 123456" };
@@ -42,4 +43,17 @@ test("os dados gratuitos falham em silêncio e ficam em cache", async () => {
   const history = (async () => new Response(JSON.stringify([["2026-12-01T20:00Z", "A", "B", 2, 1, 5, 3, null, null, null, null]]))) as unknown as typeof fetch;
   assert.deepEqual(await loadLeagueHistory("por.1", history), [{ leagueId: "por.1", kickoff: "2026-12-01T20:00Z", home: "A", away: "B", homeGoals: 2, awayGoals: 1, homeShotsOnTarget: 5, awayShotsOnTarget: 3 }]);
   resetDadosForTests();
+});
+
+test("a base de dados descansa enquanto a memória do agendador for recente, e acerta-se de seis em seis horas", () => {
+  const now = 100 * 3_600_000, hour = 3_600_000;
+  assert.equal(restsDatabase({ savedAt: now - 5 * 60_000, syncedAt: now - hour }, now), true);
+  assert.equal(restsDatabase({ savedAt: now - 5 * 60_000, syncedAt: now - 7 * hour }, now), false);
+  assert.equal(restsDatabase({ savedAt: now - 2 * hour, syncedAt: now - 3 * hour }, now), false);
+  assert.equal(restsDatabase({ savedAt: now - 5 * 60_000 }, now), false);
+  assert.equal(restsDatabase(null, now), false);
+  assert.equal(openState(sealState({ a: 1 }, "segredo", 1000, 900), "segredo")?.syncedAt, 900);
+  const base = { sentKeys: { a: 1 }, trackedPicks: [], predictionAudit: [], learning: { x: 1 }, subscribers: { "1": { chatId: "1", updatedAt: "2" }, "2": { chatId: "2", updatedAt: "1" } } }, extra = { sentKeys: { b: 2 }, trackedPicks: [], predictionAudit: [], learning: { x: 2 }, subscribers: { "1": { chatId: "1", updatedAt: "1" } } };
+  const merged = newerStore(base as never, extra as never) as unknown as typeof base;
+  assert.deepEqual([merged.learning, Object.keys(merged.sentKeys), merged.subscribers["1"].updatedAt, Object.keys(merged.subscribers)], [{ x: 2 }, ["a", "b"], "2", ["1", "2"]]);
 });

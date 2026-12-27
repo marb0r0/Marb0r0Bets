@@ -283,3 +283,17 @@ Quem perde por um empata mais vezes do que os golos dizem (19,9% previsto, 22,9%
 ## Centro de cada categoria (dezembro de 2026)
 
 O centro das faixas passou de 1,16/1,42/2,00 para 1,13/1,35/1,75. Em 511 dias (2555 apostas por categoria) o acerto subiu de 85,7/70,6/52,1% para 87,8/75,0/57,9%, com odds médias mais baixas. É troca de risco, não é vantagem sobre a casa. "Ambas marcam" acertou 52% em 994 escolhas, como previsto: a série de 2 em 10 foi azar.
+
+## Futebol ao vivo, odds altas e odd mínima (27 de dezembro de 2026)
+
+**Campeonatos abertos.** Ao começar o jogo, estes jogos perdiam a previsão e a odd de golos e passavam a contar com cerca de 2,7 golos, fosse qual fosse a liga. `open-games.ts` guarda agora ambas até ao fim.
+
+**Total de golos pela odd do empate.** Sem odd de mais/menos golos, `totalFromDraw` tira o total da probabilidade do empate e pesa 80% contra 20% do modelo. Em 64 mil jogos: 2,6736 previsto, 2,6737 real.
+
+**Odds altas.** `highChoices` propõe apostas entre 42% e 66,5%, marcadas com `alta` e contadas à parte (grupos com `+`). Só saem tipos com pelo menos 150 casos medidos e sem prometer a mais. `odd-vivo.ts` guarda a odd mínima de cada pessoa, na app e no bot (`a:o:<odd>`); quem não escolhe recebe só as habituais.
+
+**Prioridade.** O futebol vem primeiro na lista e na conversa. Na volta em que envia, as outras modalidades esperam pela seguinte.
+
+**Voleibol português.** `scripts/voleibol-pt.ts` lê os resultados da federação e só publica as previsões com 20 jogos testados e perda até 0,62.
+
+**Neon.** Com a memória cifrada do agendador recente (menos de uma hora), o bot não abre a base de dados e acerta-se com ela de seis em seis horas.

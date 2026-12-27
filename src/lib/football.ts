@@ -51,6 +51,8 @@ export type MatchView = {
   marketTotal?: MarketTotal | null;
   /** Last prices seen before kickoff: the starting point of the live forecast. */
   preMatch?: { odds: MarketOdds; total: MarketTotal | null } | null;
+  /** Golos do modelo antes de os acertar pela odd do empate, para acertar duas vezes dar o mesmo. */
+  golosModelo?: number;
   /** Número do jogo na fonte ao vivo, quando o resultado vem dela. */
   aoVivo?: string;
   /** Where `homeXg`/`awayXg` come from while the match is being played. */
@@ -131,7 +133,7 @@ export const COMPETITIONS = [...MAIN_COMPETITIONS, ...MORE_COMPETITIONS];
 type Competition = {id:string;name:string};
 type AmericanSide = { close?: { odds?: string }; open?: { odds?: string }; current?: { odds?: string } };
 type AmericanOdds = { moneyline?: { home?: AmericanSide; draw?: AmericanSide; away?: AmericanSide } };
-type EspnTotalSide = { close?: { line?: string; odds?: string }; current?: { line?: string; odds?: string } };
+type EspnTotalSide = { open?: { line?: string; odds?: string }; close?: { line?: string; odds?: string }; current?: { line?: string; odds?: string } };
 type EspnTotal = { over?: EspnTotalSide; under?: EspnTotalSide };
 type EspnStatusType = {name?:string;state?:string;completed?:boolean;shortDetail?:string;detail?:string};
 export type EspnEvent = {
@@ -1030,6 +1032,26 @@ export function impliedTotalGoals(total: MarketTotal | null | undefined): number
   return bisect(0.6, 7, (goals) => overShare(goals, total.line) < target);
 }
 
+/** Peso da odd do empate no total de golos, escolhido em jogos até junho de 2023 e confirmado nos seguintes. */
+const DRAW_WEIGHT = 0.8;
+const drawTotals = new Map<string, number>();
+/**
+ * Golos esperados que a odd do empate dá a entender: quanto mais provável o empate, menos golos. Serve quando a casa não
+ * publica a odd de golos. Ver "Total de golos pela odd do empate" em docs/AGENT_ARCHITECTURE.md.
+ */
+export function totalFromDraw(fair: { home: number; draw: number; away: number }): number {
+  const target = fair.home - fair.away, id = `${fair.draw.toFixed(3)}|${Math.abs(target).toFixed(3)}`, known = drawTotals.get(id);
+  if (known !== undefined) return known;
+  const lead = Math.abs(target);
+  const total = bisect(1, 5.5, (goals) => {
+    const gap = bisect(0, goals - 0.2, (value) => { const fit = summarize(scoreMatrix((goals + value) / 2, (goals - value) / 2, MARKET_RHO)); return fit.home - fit.away < lead; });
+    return summarize(scoreMatrix((goals + gap) / 2, (goals - gap) / 2, MARKET_RHO)).draw > fair.draw;
+  });
+  if (drawTotals.size > 2000) drawTotals.clear();
+  drawTotals.set(id, total);
+  return total;
+}
+
 /**
  * Ties the goal model to the price: the total comes from the over/under odds (or the team model when missing)
  * and is split between the teams so that the 1X2 matches the market. Every goals market then derives from the
@@ -1045,7 +1067,8 @@ export function anchorMatchToMarket(match: MatchView): MatchView {
   }
   const consensus = computeMarketConsensus(match);
   if (!consensus) return { ...match, consensus };
-  const total = Math.min(6.5, Math.max(0.8, impliedTotalGoals(match.marketTotal) ?? match.homeXg + match.awayXg));
+  const own = match.golosModelo ?? match.homeXg + match.awayXg, priced = impliedTotalGoals(match.marketTotal);
+  const total = Math.min(6.5, Math.max(0.8, priced ?? own + DRAW_WEIGHT * (totalFromDraw(consensus) - own)));
   const target = consensus.home - consensus.away;
   const split = (gap: number) => scoreMatrix((total + gap) / 2, (total - gap) / 2, MARKET_RHO);
   const limit = total - 0.2;
@@ -1059,6 +1082,7 @@ export function anchorMatchToMarket(match: MatchView): MatchView {
     p * (h > a ? consensus.home / fit.home : h === a ? consensus.draw / fit.draw : consensus.away / fit.away)));
   return {
     ...match,
+    ...(priced === null ? { golosModelo: own } : {}),
     consensus,
     homeXg: Number(((total + gap) / 2).toFixed(3)),
     awayXg: Number(((total - gap) / 2).toFixed(3)),
@@ -1079,13 +1103,13 @@ const heard = (match: MatchView, solid: boolean, xg: [number, number]): [number,
 };
 
 export function applyHistoricalStrengthToMatch(match: MatchView, records: HistoricalMatchResult[]): MatchView {
-  if (match.season && match.phase === "pre") {
+  if (match.season && (match.phase === "pre" || match.phase === "in")) {
     const { xg, base: [league, home, away] } = match.season;
     const solid = league >= 8 && home >= 3 && away >= 3;
     const [homeXg, awayXg] = withAbsences(heard(match, solid, stretchTotal(...xg)), match.baixas).map((value) => Number(value.toFixed(3)));
     const matrix = scoreMatrix(homeXg, awayXg, SHOT_STRENGTH_RHO), result = summarize(matrix);
     return anchorMatchToMarket({
-      ...match, homeXg, awayXg, model: { ...result }, modelRaw: { home: result.home, draw: result.draw, away: result.away }, markets: calculateMarketProbabilities(matrix),
+      ...match, golosModelo: undefined, homeXg, awayXg, model: { ...result }, modelRaw: { home: result.home, draw: result.draw, away: result.away }, markets: calculateMarketProbabilities(matrix),
       modelSource: solid ? "historical-strength" : "recent-form",
       historicalMatches: league, historicalHomeMatches: home, historicalAwayMatches: away,
     });
@@ -1112,7 +1136,7 @@ export function applyHistoricalStrengthToMatch(match: MatchView, records: Histor
   const matrix = scoreMatrix(homeXg, awayXg, SHOT_STRENGTH_RHO);
   const result = summarize(matrix);
   return anchorMatchToMarket({
-    ...match,
+    ...match, golosModelo: undefined,
     homeXg,
     awayXg,
     modelRaw: { home: result.home, draw: result.draw, away: result.away },
@@ -1202,8 +1226,8 @@ export function preMatchPrices(id:string,phase:Phase,odds:NonNullable<NonNullabl
   if(seen)return seen;
   const closing=liveOdds(odds)?readOdds(odds):null;
   if(closing)return {odds:closing,total:readTotal(odds?.total)};
-  const opening=pricesOf("open",odds);
-  return opening?{odds:opening,total:null}:null;
+  const opening=pricesOf("open",odds),over=odds?.total?.over?.open,under=odds?.total?.under?.open;
+  return opening?{odds:opening,total:over&&under?readTotal({over:{close:over},under:{close:under}},odds?.overUnder):null}:null;
 }
 function teamIdentity(team:{id?:string;logo?:string}|undefined):TeamIdentity|null{
   if(!team?.id||!/^\d+$/.test(team.id))return null;

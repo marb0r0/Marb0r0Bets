@@ -4,7 +4,7 @@
  * que decide sozinho que tipos de aposta a app pode enviar em cada altura do jogo.
  */
 import { resolveBinaryMarketOutcome } from "../src/lib/calibration.ts";
-import { liveChoices } from "../src/lib/conversa.ts";
+import { highChoices, liveChoices } from "../src/lib/conversa.ts";
 import { groupOfLeague, leaguesOf } from "../src/lib/ligas-modalidades.ts";
 import { sportChoices, type SportMoment } from "../src/lib/conversa-outras.ts";
 import { betOutcome } from "../src/lib/apostas-modalidades.ts";
@@ -15,16 +15,18 @@ import { calculateLiveForecast, type MatchView } from "../src/lib/football.ts";
 import type { PriceRow } from "../src/lib/market-strength.ts";
 import { deviations, learnGame, MIN_TEAM_GAMES, newPointsModel, type PointsFile, type PointsLeague } from "../src/lib/pontos.ts";
 import { readSetLines, type SportRow } from "./recolher-modalidades.ts";
-import { ELO_START, runElo, tennisSurface, type EloGame } from "../src/lib/elo.ts";
+import { ELO_START, runElo, tennisSurface, type EloFile, type EloGame, type EloParams } from "../src/lib/elo.ts";
 
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; pause: () => Promise<unknown>; leagues: string[]; budget?: number; fetcher?: typeof fetch };
 /** Um jogo: início, casa, fora, golos e expulsões como [minuto, lado]. */
 export type MinuteRow = [kickoff: string, home: string, away: string, goals: Array<[number, 0 | 1]>, reds: Array<[number, 0 | 1]>];
 type PeriodRow = [id: string, home: number[], away: number[]];
 /** Muda quando muda a conta, para se medir logo de novo. */
-const EDITION = 5;
+const EDITION = 6;
 type State = { meses: Record<string, string>; medido?: string; v?: number };
 
+/** Encontros por sets a medir: os mais recentes chegam e a conta de cada um é pesada. */
+const RECENT = 5000;
 export const MOMENTS = [20, 30, 45, 55, 65, 75] as const;
 const monthsOf = (rows: readonly PriceRow[]) => [...new Set(rows.map((r) => r[0].slice(0, 7)))].sort().reverse();
 
@@ -53,6 +55,7 @@ export function measureFootball(games: ReadonlyArray<{ league: string; row: Minu
       if (!forecast) continue;
       for (const c of liveChoices(forecast)) { const won = resolveBinaryMarketOutcome(c.market, g.final[0], g.final[1]); if (won !== null) { add(cells, `${bucketOf("football", minute)}|${c.group}`, c.probability, won); break; } }
       for (const c of liveChoices(forecast)) { const won = resolveBinaryMarketOutcome(c.market, g.final[0], g.final[1]); if (won !== null) add(cells, `tudo|${bucketOf("football", minute)}|${c.group}`, c.probability, won); }
+      for (const c of highChoices(forecast)) { const won = resolveBinaryMarketOutcome(c.market, g.final[0], g.final[1]); if (won !== null) add(cells, `tudo|${bucketOf("football", minute)}|${c.group}`, c.probability, won); }
     }
   }
   return cells;
@@ -76,8 +79,8 @@ export function measureSport(sport: SportMoment["sport"], league: string, rows: 
     if (usable && (!only || only.has(id)) && i >= start && past.length > 150 && (pace || rhythm)) for (let done = 1; done < count; done++) {
       const now = after(done), left = 1 - done / count;
       const view = liveGrid(sport, seen, { total: sd.total, margem: sd.margem }, now, left, { forma: shape, ritmo: rhythm ?? undefined, golos: pace ?? undefined });
-      const choices = sportChoices({ sport, home, away, cells: view, mean: mean || pre.total });
-      choices.forEach((bet, order) => {
+      const moment = { sport, home, away, cells: view, mean: mean || pre.total };
+      for (const high of [false, true]) sportChoices(moment, high).forEach((bet, order) => {
         const won = betOutcome(bet, { home, away, hs, as });
         if (won === null) return;
         const where = bucketOf(sport, (done / count) * 100);
@@ -94,13 +97,13 @@ export function measureSport(sport: SportMoment["sport"], league: string, rows: 
 }
 
 /** Ténis e voleibol: depois de cada set, com a hipótese que o Elo dava antes do encontro. */
-export function measureSets(sport: "tennis" | "volleyball", league: string, rows: readonly SportRow[], periods: ReadonlyMap<string, PeriodRow>, shapes: PointsLeague["sets"]): Record<string, MeasureCell> {
+export function measureSets(sport: "tennis" | "volleyball", league: string, rows: readonly SportRow[], periods: ReadonlyMap<string, PeriodRow>, shapes: PointsLeague["sets"], params: EloParams = ELO_START[league]): Record<string, MeasureCell> {
   const cells: Record<string, MeasureCell> = {}, tennis = sport === "tennis";
   const games = rows.map(([, at, home, away, homeScore, awayScore, season, extra]): EloGame => ({ at, home, away, homeScore, awayScore, season, ...(typeof extra === "string" ? { surface: tennisSurface(extra, at) } : extra ? { neutral: true } : {}) }));
-  const seen = runElo(league, games, ELO_START[league]).previsoes;
+  const seen = runElo(league, games, params).previsoes;
   rows.forEach((row, i) => {
     const [id, at, home, away] = row, before = seen[i], own = periods.get(id);
-    if (!own || !before || before.matches < 15) return;
+    if (!own || !before || before.matches < 15 || i < rows.length - RECENT) return;
     const won = own[1].map((h, k) => (h > own[2][k] ? 1 : 0)), hs = won.reduce<number>((s, w) => s + w, 0), as = won.length - hs, need = Math.max(hs, as) >= 3 ? 3 : 2;
     if (Math.max(hs, as) !== need || (!tennis && need !== 3)) return;
     const place = tennis && typeof row[7] === "string" ? tennisSurface(row[7], at) : "todos", shape = shapes?.[place] ?? shapes?.todos;
@@ -109,12 +112,12 @@ export function measureSets(sport: "tennis" | "volleyball", league: string, rows
       const h = won.slice(0, done).reduce<number>((s, w) => s + w, 0), sum = (list: number[]) => list.slice(0, done).reduce((s, v) => s + v, 0);
       const grid = setGrid(tennis ? "tenis" : "voleibol", Math.min(0.97, Math.max(0.03, before.p)), need, shape, { sets: [h, done - h], inner: [sum(own[1]), sum(own[2])], current: [0, 0] });
       const where = bucketOf(sport, (done / (need * 2 - 1)) * 100);
-      sportChoices({ sport, home, away, cells: grid, mean: 0, sets: need }).forEach((bet, order) => {
+      [false, true].forEach((high) => sportChoices({ sport, home, away, cells: grid, mean: 0, sets: need }, high).forEach((bet, order) => {
         const right = betOutcome(bet, { home, away, hs, as });
         if (right === null) return;
         if (order === 0) add(cells, `${where}|${bet.group}`, bet.probability, right);
         add(cells, `tudo|${where}|${bet.group}`, bet.probability, right);
-      });
+      }));
     }
   });
   return cells;
@@ -176,7 +179,7 @@ export async function measureLive({ read, write, now, log, pause, leagues, budge
       file.jogos[s.slug] = periods.size;
       if (s.sets) {
         const rows = [...read<SportRow[]>(`modalidades/${s.slug}.json`, [])].sort((a, b) => a[1] - b[1]);
-        file.desportos[s.slug] = closed(measureSets(s.sport as "tennis" | "volleyball", s.slug, rows, periods, points.sets));
+        file.desportos[s.slug] = closed(measureSets(s.sport as "tennis" | "volleyball", s.slug, rows, periods, points.sets, read<EloFile | null>("elo.json", null)?.ligas[s.slug]?.parametros));
         continue;
       }
       // As equipas que se cruzam em várias provas aprendem com todas; só se medem os jogos desta.

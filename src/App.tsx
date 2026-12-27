@@ -1376,7 +1376,7 @@ export default function App() {
           saveAgentLearningState(window.localStorage, recomputed);
           startTransition(() => { setAgentAuditRecords(result.audit!); setAgentLearningState(recomputed); });
         }
-        if ((result.live || result.audit) && syncTimerRef.current === null) scheduleServerPush(5 * 60_000);
+        if ((result.live || result.audit) && syncTimerRef.current === null) scheduleServerPush(30 * 60_000);
       } catch (error) {
         console.error("Marb0r0Bets: falha no registo dos agentes.", error);
       } finally {

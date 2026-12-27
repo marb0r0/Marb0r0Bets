@@ -12,7 +12,7 @@ import { computeAutonomousStudySnapshot, sanitizeHistoricalLedger, type Autonomo
 import { type TelegramAlertCandidate } from "../../../src/lib/telegram-alerts.ts";
 import { apiFootballKey } from "../../env.ts";
 import { sleep } from "../telegram.ts";
-import { type TelegramStore, DEFAULT_DATA_DIR, IS_SERVERLESS_VERCEL, LIVE_SCAN_CACHE_TTL_MS, TELEGRAM_MIN_EDGE, TELEGRAM_MIN_EV, TELEGRAM_MIN_HISTORY, TELEGRAM_MIN_ODDS, TELEGRAM_MAX_ODDS, BACKFILL_BOOTSTRAP_TARGET, BACKFILL_BOOTSTRAP_COOLDOWN_MS, BACKFILL_MATURE_COOLDOWN_MS, persistStoreAsync } from "./store.ts";
+import { type TelegramStore, DEFAULT_DATA_DIR, IS_SERVERLESS_VERCEL, LIVE_SCAN_CACHE_TTL_MS, TELEGRAM_MIN_EDGE, TELEGRAM_MIN_EV, TELEGRAM_MIN_HISTORY, TELEGRAM_MIN_ODDS, TELEGRAM_MAX_ODDS, BACKFILL_BOOTSTRAP_TARGET, BACKFILL_BOOTSTRAP_COOLDOWN_MS, BACKFILL_MATURE_COOLDOWN_MS, persistStoreAsync, savingDatabase } from "./store.ts";
 
 export type CandidateScanDiagnostics = Pick<
   ReturnType<typeof buildDecisionScan>,
@@ -256,7 +256,8 @@ export async function backfillHistoricalResults(
   const isBootstrapping = lastCount < BACKFILL_BOOTSTRAP_TARGET;
   const cooldown = isBootstrapping ? BACKFILL_BOOTSTRAP_COOLDOWN_MS : BACKFILL_MATURE_COOLDOWN_MS;
   const lastBackfill = Date.parse(store.lastHistoryBackfillAt ?? "");
-  if (!options.force && Number.isFinite(lastBackfill) && Date.now() - lastBackfill < cooldown) {
+  // Com a base de dados a descansar o histórico espera pelo próximo acerto.
+  if (!options.force && (savingDatabase() || (Number.isFinite(lastBackfill) && Date.now() - lastBackfill < cooldown))) {
     return { date: "", fetched: 0, total: lastCount, persisted: false, study: store.studyState };
   }
 
@@ -373,7 +374,7 @@ export async function backfillHistoricalResults(
 }
 
 async function applyStoredOddsFallback(matches: MatchView[]): Promise<{ matches: MatchView[]; recovered: number }> {
-  if (!process.env.DATABASE_URL?.trim()) return { matches, recovered: 0 };
+  if (!process.env.DATABASE_URL?.trim() || savingDatabase()) return { matches, recovered: 0 };
   const missingIds = matches.filter((match) => match.phase === "pre" && !match.odds).map((match) => match.id);
   if (!missingIds.length) return { matches, recovered: 0 };
   const now = Date.now();
@@ -422,6 +423,12 @@ const HISTORY_CACHE_TTL_MS = 60 * 60 * 1000;
 let historyCache: { at: number; results: HistoricalMatchResult[] } | null = null;
 
 export async function loadWorkspaceHistoricalResults(): Promise<HistoricalMatchResult[]> {
+  if (savingDatabase()) {
+    if (historyCache && Date.now() - historyCache.at < HISTORY_CACHE_TTL_MS) return historyCache.results;
+    const results = await loadAllHistory();
+    if (results.length) historyCache = { at: Date.now(), results };
+    return results;
+  }
   if (process.env.DATABASE_URL?.trim()) {
     if (historyCache && Date.now() - historyCache.at < HISTORY_CACHE_TTL_MS) return historyCache.results;
     try {

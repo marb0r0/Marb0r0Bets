@@ -1,3 +1,4 @@
+import { ODD_CHOICES, oddName, parseOdd } from "../lib/odd-vivo";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Bell, BellOff, Star, X } from "lucide-react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
@@ -94,7 +95,7 @@ function Teams({ matches }: { matches: MatchView[] }) {
   );
 }
 
-const KINDS = [["inicio", "15 minutos antes do jogo"], ["marcador", "Golos e pontos"], ["fim", "Resultado final"], ["vermelho", "Expulsões"], ["vivo", "Apostas ao vivo novas"], ["aposta", "Apostas do boletim ganhas ou perdidas"], ["escolhas", "Escolhas do dia das outras modalidades"]] as const;
+const KINDS = [["inicio", "15 minutos antes do jogo"], ["marcador", "Golos e pontos"], ["fim", "Resultado final"], ["vermelho", "Expulsões"], ["dia", "Aposta do dia"], ["vivo", "Apostas ao vivo novas"], ["aposta", "Apostas do boletim ganhas ou perdidas"], ["escolhas", "Escolhas do dia das outras modalidades"]] as const;
 const SPORTS: AnySport[] = ["football", ...SPORT_ORDER];
 const QUIET = [{ id: "nunca", name: "Nunca" }, { id: "23-8", name: "23h às 8h" }, { id: "0-9", name: "0h às 9h" }, { id: "1-10", name: "1h às 10h" }];
 const KIND_NAME: Record<Notice["tipo"], string> = { inicio: "avisos antes do jogo", marcador: "golos e pontos", fim: "resultados finais", vermelho: "expulsões", aposta: "avisos das apostas" };
@@ -148,6 +149,7 @@ function Alerts() {
       )}
       <h4>O que avisar</h4>
       {KINDS.map(([id, name]) => <label key={id} className="pref-check"><input type="checkbox" checked={prefs[id]} onChange={(e) => change({ [id]: e.target.checked })} /> {name}</label>)}
+      {prefs.vivo && <><h4>Odd das apostas ao vivo</h4><Choice label="Odd mínima ao vivo" options={ODD_CHOICES.map((v) => ({ id: String(v), name: v ? oddName(v) : "As de sempre" }))} value={String(prefs.oddVivo)} onChange={(id) => change({ oddVivo: parseOdd(id) })} /></>}
       {favorites.length > 0 && <>
         <h4>De que equipas</h4>
         <div className="pref-chips">{favorites.map((f) => { const active = !prefs.semEquipas.includes(teamKey(f)); return <button key={teamKey(f)} type="button" className="pref-toggle" aria-pressed={active} onClick={() => change({ semEquipas: flip(prefs.semEquipas, teamKey(f)) })}>{active ? <Bell size={15} /> : <BellOff size={15} />} {f.name}</button>; })}</div>

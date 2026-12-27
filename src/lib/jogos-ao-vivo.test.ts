@@ -16,7 +16,7 @@ const event = (id: string, over: Partial<MultiSportEvent>) => ({ id, sport: "rug
 test("ao vivo: junta o futebol e todas as modalidades, sem jogos presos nem acabados", () => {
   const football = { id: "f", league: "Liga Portugal", home: "Braga", away: "Porto", kickoff: "2026-12-27T17:30Z", phase: "in", detail: "30'", homeScore: 1, awayScore: 0, vermelhos: [0, 1] } as unknown as MatchView;
   const { live, next } = liveNow([football], [event("r", {}), event("r", {}), event("velho", { start: "2026-12-27T08:00Z" }), event("fim", { phase: "post" }), event("t", { sport: "tennis", phase: "pre", start: "2026-12-27T20:00Z" })], NOW);
-  assert.deepEqual(live.map((g) => [g.sport, g.home.score, g.away.reds]), [["rugby", "17", undefined], ["football", "1", 1]]);
+  assert.deepEqual(live.map((g) => [g.sport, g.home.score, g.away.reds]), [["football", "1", 1], ["rugby", "17", undefined]]);
   assert.deepEqual(next.map((g) => g.id), ["t"]);
   assert.deepEqual(sportsOf(live), [["football", 1], ["rugby", 1]]);
 });
