@@ -49,7 +49,7 @@ function Cartao({ tip, game, bank, slip, togglePick, onOpen }: CardProps) {
       </div>
       <dl>
         <div><dt>{tip.casa ? "Odd na casa" : "Odd mínima"}</dt><dd>{two(tip.odds)}{tip.casa ? `, mínima ${two(Math.ceil(100 / tip.probability - 1e-6) / 100)}` : ""}</dd></div>
-        <div><dt>Enviada aos</dt><dd>{clock(tip.minuto)}, {tip.ao[0]}–{tip.ao[1]}</dd></div>
+        <div><dt>Quando foi enviada</dt><dd>{clock(tip.minuto)}, {tip.ao[0]}–{tip.ao[1]}</dd></div>
       </dl>
       {state === "aberta" && (
         <footer>
