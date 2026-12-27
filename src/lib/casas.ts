@@ -77,6 +77,19 @@ export function fairOf(table: PriceTable, keys: string[]): number[] | null {
   const full = [...byBook.values()].filter((r) => keys.every((_, i) => r[i] > 0)).map(withoutMargin);
   return full.length ? keys.map((_, i) => full.reduce((s, r) => s + r[i], 0) / full.length) : null;
 }
+/** A hipótese que as casas dão a uma aposta, já sem a margem delas. `null` quando falta o outro lado do mercado. */
+export function fairChance(table: PriceTable, key: string, draws = true): number | null {
+  const three = () => fairOf(table, ["1", "X", "2"]), sum = (...at: number[]) => { const fair = three(); return fair ? at.reduce((s, i) => s + fair[i], 0) : null; };
+  if (key === "1" || key === "2") { const at = key === "1" ? 0 : 2; return draws ? sum(at) : fairOf(table, ["1", "2"])?.[at / 2] ?? null; }
+  if (key === "X") return sum(1);
+  if (key === "1X") return sum(0, 1);
+  if (key === "X2") return sum(1, 2);
+  if (key === "12") return sum(0, 2);
+  const line = /^h([12]):(.+)$/.exec(key), other = line ? `h${line[1] === "1" ? 2 : 1}:${-Number(line[2])}`
+    : key.startsWith("btts:") ? (key === "btts:sim" ? "btts:nao" : "btts:sim")
+      : /over:/.test(key) ? key.replace("over:", "under:") : /under:/.test(key) ? key.replace("under:", "over:") : null;
+  return other ? fairOf(table, [key, other])?.[0] ?? null : null;
+}
 export const averageOdds = (table: PriceTable, key: string): number | null => { const list = table.precos[key]; return list?.length ? Number((list.reduce((s, [, o]) => s + o, 0) / list.length).toFixed(2)) : null; };
 /** A linha em que os dois lados estão mais perto de meio por meio. */
 export function mainLine(table: PriceTable): number | null {

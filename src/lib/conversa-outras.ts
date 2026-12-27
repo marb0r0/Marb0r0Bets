@@ -27,7 +27,7 @@ export function sportChoices({ sport, home, away, cells, mean, sets }: SportMome
     .sort((a, b) => Math.abs(a.probability - ideal) - Math.abs(b.probability - ideal));
 }
 
-const MINUTE = 60_000, PER_GAME = 2, GAME_GAP = 25 * MINUTE, PER_DAY = 10, PER_HOUR = 3, HIGH_PER_DAY = 4, HIGH_PER_HOUR = 1, CONFIRM = 80_000;
+const MINUTE = 60_000, PER_GAME = 2, GAME_GAP = 25 * MINUTE, PER_DAY = 10, PER_HOUR = 3, HIGH_PER_DAY = 7, HIGH_PER_HOUR = 2, CONFIRM = 80_000;
 const comma = (v: number) => String(Math.round(v)).replace(".", ",");
 const done = (t: LiveTip) => t.won !== undefined || t.nula === true;
 const usualTotal = (league: string): number | null => { const media = leagueData(league)?.ligas[league]?.media; return media ? media * 2 : null; };
@@ -44,12 +44,12 @@ export function playedShare(e: MultiSportEvent): number | null {
   return Number.isInteger(sets) && sets >= 0 ? Math.min(1, sets / (need * 2 - 1)) : null;
 }
 
-type Turn = { events: readonly MultiSportEvent[]; before: Feed; measure: LiveMeasure | null; now: number; paused?: boolean; experience?: Experience | null };
+type Turn = { events: readonly MultiSportEvent[]; before: Feed; measure: LiveMeasure | null; now: number; paused?: boolean; experience?: Experience | null; /** Só estes tipos se propõem. */ tipos?: (group: string) => boolean; /** Teste em segredo dos tipos em pausa, sem limites por hora. */ teste?: boolean };
 /**
  * Segue, fecha e propõe nas outras modalidades, em cima do que o futebol já fez nesta volta. O futebol passa à frente:
  * quando ele envia uma aposta, as outras esperam pela volta seguinte.
  */
-export function advanceSports(feed: Feed, { events, before, measure, now, paused, experience = null }: Turn): Feed {
+export function advanceSports(feed: Feed, { events, before, measure, now, paused, experience = null, tipos = () => true, teste = false }: Turn): Feed {
   const em = new Date(now).toISOString(), jogos: Feed["jogos"] = { ...feed.jogos }, ready: Array<{ event: MultiSportEvent; cells: Cell[]; at: number }> = [];
   let apostas = feed.apostas, seguidos = feed.seguidos;
   for (const e of events) {
@@ -75,14 +75,17 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     // No início ainda não se viu nada; perto do fim já não há mercado.
     if (cells && at >= 0.2 && at <= 0.86) ready.push({ event: e, cells, at });
   }
-  const had = new Set(before.apostas.map(tipKey)), footballSpoke = feed.apostas.some((t) => !t.sport && !had.has(tipKey(t))), wait = feed.apostas.some((t) => t.sport && !t.bot && now - Date.parse(t.em) < TIP_GAP);
-  if (!paused && !footballSpoke && !wait) for (const high of [false, true]) {
+  const had = new Set(before.apostas.map(tipKey)), footballSpoke = feed.apostas.some((t) => !t.sport && !had.has(tipKey(t))), wait = !teste && feed.apostas.some((t) => t.sport && !t.bot && now - Date.parse(t.em) < TIP_GAP);
+  const lastOne = feed.apostas.filter((t) => t.sport).sort((a, b) => b.em.localeCompare(a.em))[0];
+  // Alternam: depois de uma habitual, procura-se primeiro uma de odd alta.
+  if (!paused && (teste || !footballSpoke) && !wait) for (const high of lastOne && !lastOne.alta ? [true, false] : [false, true]) {
     const today = dayOf(em), own = apostas.filter((t) => t.sport && Boolean(t.alta) === high), [perHour, perDay] = high ? [HIGH_PER_HOUR, HIGH_PER_DAY] : [PER_HOUR, PER_DAY], ideal = high ? 0.55 : IDEAL;
-    if (own.filter((t) => now - Date.parse(t.em) < 3_600_000).length >= perHour || own.filter((t) => t.day === today).length >= perDay) continue;
+    if (!teste && (own.filter((t) => now - Date.parse(t.em) < 3_600_000).length >= perHour || own.filter((t) => t.day === today).length >= perDay)) continue;
     const least = high ? HIGH_MIN_P : experience?.trial ? TRIAL_MIN_P : MIN_P;
     const [best] = ready.flatMap(({ event, cells, at }) => {
       const mine = apostas.filter((t) => t.matchId === event.id), alike = mine.filter((t) => Boolean(t.alta) === high);
       if (alike.length >= (high ? 1 : PER_GAME) || mine.some((t) => now - Date.parse(t.em) < GAME_GAP)) return [];
+      if (!tipos(high ? `${event.sport}+` : event.sport)) return [];
       const cut = experience?.cut(high ? `${event.sport}+` : event.sport) ?? 0, view = gridView(cells), league = leagueKeyOf(event);
       const choice = sportChoices({ sport: event.sport as SportMoment["sport"], home: event.home, away: event.away, cells, mean: usualTotal(league) ?? view.mean.total, sets: setsToWin(event) }, high)
         .map((c) => ({ ...c, probability: c.probability - cut })).find((c) => c.probability >= least && allowed(measure, league, at * 100, c.group) && !mine.some((t) => t.market.split(" ")[0] === c.market.split(" ")[0]));

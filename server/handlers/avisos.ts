@@ -3,6 +3,7 @@ import { dayOf } from "../../src/lib/day-picks.ts";
 import { loadPublicPicks } from "../dados.ts";
 import { lastPass, pushDayBet, pushKeys, readDevice, register, runAlerts, sendTest, unregister } from "../avisos.ts";
 import { conversaTurn } from "../conversa.ts";
+import { apiFootballKey } from "../env.ts";
 import { sharedMemory } from "../memoria.ts";
 import { applySecurityHeaders, checkRateLimit, getClientAddress, parseJsonBody, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
@@ -12,6 +13,8 @@ async function dayBet(): Promise<number> {
   const today = dayOf(new Date().toISOString()), file = await loadPublicPicks();
   return pushDayBet(file?.destaques?.find((p) => p.day === today) ?? null);
 }
+/** O relógio também lê as odds das escolhas, para haver preço de casa e odd de fecho sem ninguém ter a app aberta. */
+const bookPrices = async () => (await import("./casas.ts")).bestPrices({ key: apiFootballKey() }, undefined, 2);
 /** Registo dos aparelhos (`registar`, `sair`), estado (`estado`) e a passagem do relógio (`passagem`). */
 export default async function avisosHandler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
@@ -20,7 +23,7 @@ export default async function avisosHandler(req: ApiRequest, res: ApiResponse) {
   if (action === "passagem") {
     // Aberta de propósito: quem a chama não recebe dados nem decide nada, e corre no máximo uma vez a cada 40 segundos.
     if (req.method !== "GET" && req.method !== "POST") return sendMethodNotAllowed(res, "GET, POST");
-    const [{ ok, motivo }] = await Promise.all([runAlerts(), conversaTurn().catch(() => null), dayBet().catch(() => 0)]);
+    const [{ ok, motivo }] = await Promise.all([runAlerts(), conversaTurn().catch(() => null), dayBet().catch(() => 0), bookPrices().catch(() => null)]);
     return res.status(200).json({ ok, memoria: sharedMemory(), ...(motivo === "cedo" ? { motivo } : {}) });
   }
   if (action === "estado") {

@@ -9,11 +9,12 @@ import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
 import { setPoints } from "../src/lib/pontos.ts";
 import { askApi } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
-import { experienceOf } from "../src/lib/experiencia.ts";
+import { experienceOf, TRIAL_CASES } from "../src/lib/experiencia.ts";
+import { pausedTypes, typeStates } from "../src/lib/tipos.ts";
 import { MARKET_TITLES } from "../src/lib/bet-tiers.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
-import { loadElo, loadLiveMeasure, loadLiveTips, loadPoints, loadPublicPicks } from "./dados.ts";
+import { loadElo, loadLiveMeasure, loadLiveTest, loadLiveTips, loadPoints, loadPublicPicks } from "./dados.ts";
 import { isMeasured, LIVE_LEAGUES, type LiveMeasure } from "../src/lib/vivo-medida.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
@@ -28,6 +29,14 @@ async function readFeed(store: Store): Promise<Feed> {
   const kept = await store.get<Feed>("conversa");
   if (kept && Array.isArray(kept.apostas)) return kept;
   const saved = await loadLiveTips().catch(() => null);
+  return { ...EMPTY_FEED, apostas: (saved?.apostas ?? []).filter(isTip) };
+}
+
+/** As apostas do teste em segredo dos tipos em pausa. Não se mostram, não se enviam e não contam nos resultados. */
+export async function readTest(store: Store = conversaStore()): Promise<Feed> {
+  const kept = await store.get<Feed>("teste").catch(() => null);
+  if (kept && Array.isArray(kept.apostas)) return kept;
+  const saved = await loadLiveTest().catch(() => null);
   return { ...EMPTY_FEED, apostas: (saved?.apostas ?? []).filter(isTip) };
 }
 
@@ -50,8 +59,10 @@ async function turn(options: Options): Promise<Feed> {
   for (const b of boards) for (const m of b?.matches ?? []) if (!byId.has(m.id) || byId.get(m.id)!.phase === "pre") byId.set(m.id, m);
   const picks = await loadPublicPicks().catch(() => null), paused = process.env.RECOMMENDATIONS_PAUSED === "1";
   const measure = await loadLiveMeasure().catch(() => null), past = mergeTips(((await loadLiveTips().catch(() => null))?.apostas ?? []).filter(isTip), feed.apostas).filter((t) => !t.nula);
-  // O futebol e os outros desportos aprendem em separado.
-  const experience = experienceOf(past.filter((t) => !t.sport), liveGroupOf), turnOf = { matches: [...byId.values()], picks: picks?.escolhas ?? [], now, paused, measure, experience };
+  const testing = await readTest(store), tried = testing.apostas.filter((t) => !t.nula), states = typeStates(past, tried, liveGroupOf), off = pausedTypes(states), sent = (group: string) => !off.has(group);
+  // O futebol e os outros desportos aprendem em separado; o teste ensina quanto descontar, mas a prova só conta o que se enviou.
+  const learn = (sport: boolean) => { const mine = (list: LiveTip[]) => list.filter((t) => Boolean(t.sport) === sport); return { ...experienceOf([...mine(past), ...mine(tried)], liveGroupOf), trial: mine(past).filter((t) => t.won !== undefined).length < TRIAL_CASES }; };
+  const experience = learn(false), sportExperience = learn(true), turnOf = { matches: [...byId.values()], picks: picks?.escolhas ?? [], now, paused, measure, experience, tipos: sent };
   let next = advance(feed, turnOf);
   const had = new Set(feed.apostas.map(tipKey)), born = next.apostas.filter((t) => !had.has(tipKey(t)));
   if (born.length) {
@@ -59,7 +70,14 @@ async function turn(options: Options): Promise<Feed> {
     const price = await (options.prices ?? livePrices)(turnOf.matches.filter((m) => m.phase === "in"), now).catch(() => null);
     if (price) next = advance(feed, { ...turnOf, price });
   }
-  if (measure && Object.keys(measure.desportos).length > 1) next = advanceSports(next, { events: await (options.events ?? sportEvents)(now, measure).catch(() => []), before: feed, measure, now, paused, experience: experienceOf(past.filter((t) => t.sport), liveGroupOf) });
+  const events = measure && Object.keys(measure.desportos).length > 1 ? await (options.events ?? sportEvents)(now, measure).catch(() => []) : null;
+  if (events) next = advanceSports(next, { events, before: feed, measure, now, paused, experience: sportExperience, tipos: sent });
+  next = { ...next, tipos: states };
+  if (off.size || testing.apostas.some((t) => t.won === undefined && !t.nula)) {
+    const only = { now, measure, tipos: (group: string) => off.has(group), teste: true }, football = advance(testing, { ...only, matches: turnOf.matches, experience });
+    const both = events ? advanceSports(football, { ...only, events, before: testing, experience: sportExperience }) : football;
+    await store.set("teste", { ...both, eventos: [] }, KEEP).catch(() => undefined);
+  }
   // Uma aposta do bot pode ter entrado enquanto se liam os jogos.
   const latest = await store.get<Feed>("conversa").catch(() => null), known = new Set(next.apostas.map(tipKey));
   const late = (latest?.apostas ?? []).filter((t) => !known.has(tipKey(t)) && now - Date.parse(t.em) < HOUR);

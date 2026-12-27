@@ -19,6 +19,7 @@ import { dayName } from "./ApostasDoDia";
 import { useBank, Valor } from "./Banca";
 import { BrandSymbol } from "./Brand";
 import SportIcon from "./SportIcon";
+import TiposAposta from "./TiposAposta";
 import JogosAoVivo from "./JogosAoVivo";
 import type { LiveSport } from "../lib/jogos-ao-vivo";
 import type { MatchView } from "../lib/football";
@@ -221,6 +222,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
           <h2>Por decidir</h2>
           {open.length ? <ul>{open.map((t) => { const g = feed?.jogos[t.matchId]; return <li key={tipKey(t)}><button type="button" onClick={() => jump(t)}><span><b>{t.title}</b><small>{t.match}</small></span>{g && <span className="is-marcador"><b>{g.h}–{g.a}</b><small>{clock(g.d)}</small></span>}</button></li>; })}</ul> : <p className="muted-inline">Nenhuma aposta em aberto.</p>}
         </section>
+        <TiposAposta tipos={feed?.tipos ?? []} />
         {measure && <PorAltura file={measure} />}
         <section>
           <h2>Acerto ao vivo</h2>

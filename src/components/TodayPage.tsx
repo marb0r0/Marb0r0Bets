@@ -16,7 +16,7 @@ import type { SlipPick } from "../types";
 import { ApostaDoDia } from "./ApostaDoDia";
 import ResumoSemana from "./ResumoSemana";
 import { SlowNotice } from "./SlowNotice";
-import { MatchCard } from "./MatchCenter";
+import { MatchCard } from "./CartaoJogo";
 
 const TOP_PICKS = 5;
 const GAMES_SHOWN = 10, DONE_SHOWN = 5;

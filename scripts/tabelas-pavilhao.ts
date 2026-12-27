@@ -6,6 +6,7 @@
 import { nameLikeness, shortNameOf } from "../server/ao-vivo.ts";
 import type { Place, PlacesFile } from "../src/lib/lugares.ts";
 import { handballGames, updateHandballPt } from "./andebol-pt.ts";
+import { VOLLEY_PT } from "../src/lib/pontos.ts";
 import { updateVolleyPt, volleyGames, type VolleyGroup } from "./voleibol-pt.ts";
 import type { SportRow } from "./recolher-modalidades.ts";
 import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
@@ -106,9 +107,28 @@ async function readVolley(grupo: Group, name: RegExp, year: number, page: (url: 
   const first = parts.findIndex((t) => /\d{2}\/\d{2}\/\d{4}/.test(t));
   return linhas.length >= 8 ? { grupo, artigo: "Federação Portuguesa de Voleibol", linhas, jogos, nota: jogos.length ? `${jogos.length} jogos` : `sem jogos em ${parts.length} textos: ${parts.slice(Math.max(0, first - 2), first + 16).join(" | ").slice(0, 400)}` } : { grupo, falta: `só ${linhas.length} equipas lidas` };
 }
+/** Épocas já acabadas no mesmo portal: dão ao modelo jogos de prova que uma só época não tem. O nome confirma-se na página. */
+const PAST_VOLLEY: Record<VolleyGroup, ReadonlyArray<readonly [season: string, id: number, title: string]>> = {
+  voleibol: [["2023", 90, "Liga UNA Seguros 2023/24"], ["2024", 108, "Liga UNA Seguros 2024/25"], ["2025", 128, "Liga UNA Seguros 2025/26"]],
+  "voleibol-f": [["2023", 89, "Liga SOLVERDE.PT 2023/24"], ["2024", 107, "Liga SOLVERDE.PT 2024/25"], ["2025", 127, "Liga SOLVERDE.PT 2025/26"]],
+};
+/** Lê uma vez cada época que ainda não está guardada. */
+async function readPastVolley(group: VolleyGroup, saved: readonly SportRow[], page: (url: string) => Promise<string>, pause: () => Promise<unknown>, note: (line: string) => void): Promise<SportRow[]> {
+  const known = new Set(saved.map((r) => r[6])), out: SportRow[] = [];
+  for (const [season, id, title] of PAST_VOLLEY[group]) {
+    if (known.has(season)) continue;
+    try {
+      const html = await page(`${FPV}CompetitionMatches.aspx?ID=${id}`), games = plain(html).includes(title) ? volleyGames(tokens(html), group).filter((r) => r[6] === season) : [];
+      note(`${title}: ${games.length} jogos`);
+      if (games.length >= 60) out.push(...games);
+    } catch (error) { note(`${title}: ${error instanceof Error ? error.message : error}`); }
+    await pause();
+  }
+  return out;
+}
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; events: readonly MultiSportEvent[]; fetcher?: typeof fetch; pause: () => Promise<unknown> };
 /** Muda quando muda a lista de provas, para reler logo. */
-const EDITION = 11;
+const EDITION = 12;
 type Saved = { em: string; v?: number; provas: Record<string, { ate: number; artigo: string; linhas: Row[] }> };
 export async function collectHallTables({ read, write, now, log, events, fetcher = fetch, pause }: Tools): Promise<void> {
   const nowMs = now.getTime(), before = read<Saved | null>("tabelas-pavilhao.json", null);
@@ -149,6 +169,7 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
       } catch (error) { notes.push(`Portugal: ${error instanceof Error ? error.message : error}`); }
       await pause();
     }
+    for (const group of Object.keys(PAST_VOLLEY) as VolleyGroup[]) sets[group] = [...await readPastVolley(group, read<SportRow[]>(`modalidades/${VOLLEY_PT[group].liga}.json`, []), page, pause, (line) => notes.push(line)), ...(sets[group] ?? [])];
     saved = next;
     write("tabelas-pavilhao.json", saved);
     log(`tabelas de pavilhão: ${notes.join("; ")}`);

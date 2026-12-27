@@ -50,3 +50,14 @@ test("só pede odds e só avisa quando há mesmo uma aposta nova, e respeita o p
   assert.ok(good.tips.length >= 1 && good.tips.every((t) => t.casa && t.odds === 1.36));
   assert.equal((await run(2.4)).tips.length, 0, "uma odd boa demais também não se envia");
 });
+
+test("um tipo que falhou demais deixa de sair e é testado à parte", async () => {
+  const { readTest } = await import("./conversa.ts"), { typeStates } = await import("../src/lib/tipos.ts"), { liveGroupOf } = await import("../src/lib/conversa.ts");
+  const bad = Array.from({ length: 10 }, (_, i) => ({ day: "2026-12-27", tier: "normais", matchId: `x${i}`, match: "A – B", kickoff: new Date(now - 20 * 3_600_000 + i * 60_000).toISOString(), market: "Over 1,5", title: "Mais de 1,5 golos", probability: 0.76, odds: 1.32, vivo: true, em: new Date(now - 19 * 3_600_000 + i * 60_000).toISOString(), fim: new Date(now - 18 * 3_600_000 + i * 60_000).toISOString(), minuto: "HT", ao: [0, 0], liga: "x", casa_: { nome: "A", logo: null }, fora_: { nome: "B", logo: null }, porque: "x", won: i < 4 }));
+  const store = memory();
+  await store.set("conversa", { em: "", apostas: bad, eventos: [], jogos: {}, seguidos: 0 }, 60);
+  const feed = await conversaTurn({ now, store, board, push: async () => 0, cards: async () => null, events: async () => [] } as Parameters<typeof conversaTurn>[0]);
+  assert.ok(feed.tipos?.find((t) => t.tipo === "golos")?.pausa);
+  assert.equal(typeStates(bad as never, [], liveGroupOf as never).length, 1);
+  assert.deepEqual((await readTest(store)).eventos, []);
+});

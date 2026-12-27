@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { loadPublicPicks, resetDadosForTests } from "../../server/dados.ts";
 import { buildOpsAlerts } from "../../server/feed-resilience.ts";
-import type { SavedPick } from "./day-picks.ts";
+import { realOdd, realReturn, type SavedPick } from "./day-picks.ts";
 import { closingChance, closingGoalsChance, measure, probabilityMargin, qualityReport, tiersUnderWatch } from "./qualidade.ts";
 import { checkSeals, sealBlock } from "./selo.ts";
 
@@ -71,4 +71,12 @@ test("a odd de fecho também dá a hipótese dos mercados de golos", () => {
   assert.equal(closingGoalsChance("Over 2,5", ["x", "A", "B", 0.6, null, 1]), null);
   assert.equal(closingGoalsChance("Over 2,5", ["x", "A", "B", 0.6, 3.1, 0]), null, "ainda não é a odd de fecho");
   assert.equal(closingGoalsChance("Cantos Over 7,5", row), null);
+});
+
+test("a melhor odd vista numa casa conta como preço real", () => {
+  const base = { day: "2026-12-26", tier: "normais", matchId: "1", match: "A – B", kickoff: "2026-12-26T15:00Z", market: "Over 1,5", title: "x", probability: 0.75, odds: 1.34, won: true, fechoP: 0.72 } as SavedPick;
+  assert.equal(realOdd(base), null);
+  assert.equal(realOdd({ ...base, melhor: { casa: "Betano", odd: 1.42 } }), 1.42);
+  const back = realReturn([base, { ...base, melhor: { casa: "Betano", odd: 1.42 } }]);
+  assert.deepEqual([back.casos, back.semOdd, Number(back.porEuro.toFixed(2))], [1, 1, 0.42]);
 });

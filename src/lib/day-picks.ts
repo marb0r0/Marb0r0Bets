@@ -9,6 +9,7 @@ import type { DayBet } from "./aposta-dia.ts";
 import type { BetclicOdds } from "./betclic-odds.ts";
 import { resolveBinaryMarketOutcome } from "./calibration.ts";
 import { marketCuts, suspended } from "./experiencia.ts";
+import type { TypeState } from "./tipos.ts";
 import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
 import { forecastProbabilities, type MatchView } from "./football.ts";
 
@@ -23,13 +24,13 @@ const SAME_MARKET = 2;
 /** Jogos sem odds nem histórico ficam de fora: as percentagens deles valem pouco. */
 export const hasSolidData = (match: MatchView) => Boolean(match.odds) || match.modelSource === "historical-strength";
 
-type Input = { matches: MatchView[]; reports?: Map<string, MatchAgentReport>; betclic?: (matchId: string) => BetclicOdds | null; now?: number; /** Escolhas já fechadas: o que falhou a mais perde confiança ou fica de fora. */ past?: readonly SavedPick[] };
+type Input = { matches: MatchView[]; reports?: Map<string, MatchAgentReport>; betclic?: (matchId: string) => BetclicOdds | null; now?: number; /** Escolhas já fechadas: o que falhou a mais perde confiança ou fica de fora. */ past?: readonly SavedPick[]; /** Tipos em pausa, quando já se sabe quais são. */ pausados?: ReadonlySet<string> };
 /** As apostas de resultado têm de bater certo com as percentagens do cartão: essas não se descontam. */
 const RESULT = new Set(["1", "X", "2", "1X", "12", "X2"]);
 
 /** Uma aposta por jogo em cada nível, da que assenta em melhores dados para a pior. */
-export function buildDayPicks({ matches, reports, betclic, now = Date.now(), past = [] }: Input): DayPicks {
-  const out = suspended(past), cuts = marketCuts(past);
+export function buildDayPicks({ matches, reports, betclic, now = Date.now(), past = [], pausados }: Input): DayPicks {
+  const out = pausados ?? suspended(past), cuts = marketCuts(past);
   const after = (bet: TierBet, tier: TierId): TierBet | null => {
     const cut = RESULT.has(bet.market) ? 0 : cuts.get(bet.market) ?? 0;
     if (out.has(bet.market)) return null;
@@ -121,6 +122,8 @@ export type SavedPick = {
   probability: number; odds: number; score?: string; won?: boolean;
   /** A odd é de uma casa; sem isto é a odd justa. */
   casa?: true;
+  /** Melhor odd da primeira vez que se compararam as casas, quando a escolha não nasceu já com uma. */
+  melhor?: { casa: string; odd: number };
   /** Versão do modelo que fez a escolha. */
   v?: string;
   /** Hipótese antes da revisão da categoria, quando houve uma. */
@@ -220,7 +223,7 @@ export function hitRange(won: number, done: number): [number, number] {
 /** Registo público, igual para todos: a recolha grava antes dos jogos o que a página mostra. */
 export const PUBLIC_DAYS = 60;
 /** `destaques`: a aposta de cada dia. `candidatas`: as que se comparam entre casas antes de a escolher. `pausa`: o administrador desligou as recomendações. */
-export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[]; destaques?: DayBet[]; candidatas?: DayBet[]; pausa?: true };
+export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[]; destaques?: DayBet[]; candidatas?: DayBet[]; pausa?: true; /** Acerto por tipo de aposta e o que está em pausa. */ tipos?: TypeState[] };
 
 /**
  * Os números a mostrar de uma escolha que ainda não começou, iguais em todas as páginas: nas apostas de resultado vale a
@@ -277,10 +280,12 @@ export function sinceText(picks: readonly { day: string }[], today: string): str
   const first = picks.reduce((a, p) => (p.day < a ? p.day : a), today), days = (Date.parse(today) - Date.parse(first)) / 86_400_000;
   return days >= PUBLIC_DAYS - 2 ? `Últimos ${PUBLIC_DAYS} dias` : `Desde ${new Date(`${first}T12:00:00Z`).toLocaleDateString("pt-PT", { day: "numeric", month: "long", timeZone: "UTC" })}`;
 }
+/** A odd de casa a que a escolha se podia fazer; `null` quando nunca se viu nenhuma. */
+export const realOdd = (p: SavedPick): number | null => p.melhor?.odd ?? (p.casa ? p.odds : null);
 /** Quanto se tinha ganho por euro apostado, só nas que tinham odd de uma casa: a odd mínima não é um preço a sério. */
 export function realReturn(picks: readonly SavedPick[]): { casos: number; semOdd: number; porEuro: number } {
-  const done = picks.filter((p) => p.won !== undefined), booked = done.filter((p) => p.casa);
-  return { casos: booked.length, semOdd: done.length - booked.length, porEuro: booked.length ? booked.reduce((s, p) => s + (p.won ? p.odds - 1 : -1), 0) / booked.length : 0 };
+  const done = picks.filter((p) => p.won !== undefined), booked = done.filter((p) => realOdd(p) !== null);
+  return { casos: booked.length, semOdd: done.length - booked.length, porEuro: booked.length ? booked.reduce((s, p) => s + (p.won ? realOdd(p)! - 1 : -1), 0) / booked.length : 0 };
 }
 /** Quem dava percentagens mais certas, nós ou as casas, nas apostas em que se conhecem as duas. Menos erro é melhor. */
 export function againstBooks(picks: ReadonlyArray<SavedPick & { mercado?: number }>): { casos: number; nosso: number; casas: number } {

@@ -135,18 +135,18 @@ Limites: nada acima de 95%; campeonatos abertos com dados parados há 4 dias nã
 
 ## Aposta do dia
 
-`aposta-dia.ts`, gravada em `escolhas.json` (`destaques`) e selada como as outras escolhas. Uma por dia, só de 15 campeonatos e provas conhecidos: vitória de uma equipa com odd real entre 1,25 e 1,60, só quando alguma casa paga pelo menos o preço justo (`probabilidade × melhor odd ≥ 1`, com a melhor odd até 6% acima da referência). O servidor compara as casas nas quatro candidatas e a recolha escolhe a que paga melhor. Sem comparação possível até 90 minutos do primeiro jogo, vale a regra antiga. Depois de escolhida não muda; só um jogo adiado dá lugar a outra. Sem jogo que cumpra a regra, não há aposta.
+`aposta-dia.ts`, gravada em `escolhas.json` (`destaques`) e selada como as outras escolhas. Uma por dia, só de 15 campeonatos e provas conhecidos: vitória de uma equipa com odd real entre 1,20 e 1,60 (primeiro até 1,40), só quando alguma casa paga pelo menos o preço justo (`probabilidade × melhor odd ≥ 1`, com a melhor odd até 6% acima da referência). O servidor compara as casas em até seis candidatas e a recolha escolhe a que paga melhor. Sem comparação possível até 90 minutos do primeiro jogo, vale a regra antiga. Depois de escolhida não muda; só um jogo adiado dá lugar a outra. Sem jogo que cumpra a regra, não há aposta.
 
 Uma aposta por dia, julho de 2018 a setembro de 2026, odds reais (não inclui as provas europeias, que a base não tem):
 
 | Regra (odd de 1,25 a 1,60) | Dias | Certas | Retorno |
 |---|---|---|---|
-| **Vitória, uma casa paga o justo** | 1215 | 71,8% | +1,9% (±3,6) |
+| Vitória, uma casa paga o justo (regra de 27/12/2026, ver a mais recente em baixo) | 1215 | 71,8% | +1,9% (±3,6) |
 | Vitória, preço de uma casa só (regra até 27/12/2026) | 1473 | 70,0% | −2,1% (±3,3) |
 | Maior probabilidade, com golos | 1823 | 70,1% | −4,9% |
 | Golos, só nos dias sem vitória | 350 | 62,0% | −9,0% |
 
-Nenhuma regra dá lucro garantido, e a página diz isso.
+Nesta tabela a margem foi tirada pela potência; na mais recente é tirada como na app (Shin), e por isso os dias não são os mesmos. Nenhuma regra dá lucro garantido, e a página diz isso.
 
 ## Testado e deixado de fora (dezembro de 2026)
 
@@ -309,3 +309,38 @@ O centro das faixas passou de 1,16/1,42/2,00 para 1,13/1,35/1,75. Em 511 dias (2
 **Prognósticos entre 50% e 60%.** Tinham acertado 50,2% contra 54,8% previstos em 227 casos dos mesmos 92 jogos. Em 15 406 jogos desde julho de 2024, com a correção que já existia, a diferença por mercado fica entre 0 e 1,8 pontos nos tipos com mais de mil casos (ambas marcam 54,6 previsto e 54,5 real; mais de 2,5 golos 54,5 e 54,0). Não se mexeu: a série curta não chega para contrariar esta.
 
 **Ficheiros.** `evolution-agents`, `football` e `agent-prematch` foram partidos em `evolucao-modelos`, `matriz-golos`, `previsao-ao-vivo` e `estudo-pre-jogo`. O resultado de 80 jogos simulados ficou igual ao de antes, carácter a carácter.
+
+## Preços reais, odd de fecho e Aposta do dia (27 de dezembro de 2026, segunda parte)
+
+**Odd real e de fecho.** `bestPrices` lê as casas de cada escolha publicada e volta a ler uma vez nos 45 minutos antes do início. A melhor odd fica em `melhor`; a hipótese das casas sem margem fica em `fechoP` quando não há outra odd de fecho. Assim também os campeonatos pequenos e as outras modalidades passam a ter as duas. O relógio de `/api/avisos/passagem` faz a leitura sem ninguém ter a app aberta, dentro do limite gratuito.
+
+**Aposta do dia.** 877 a 900 dias desde julho de 2018, 12 campeonatos, vitória com uma casa a pagar o justo:
+
+| Regra | Dias | Certas | Retorno | Certas até jul/2023, 2023–25, 2025–26 |
+|---|---|---|---|---|
+| 1,25 a 1,60, a que paga melhor (anterior) | 877 | 70,2% | +0,9% (±4,4) | 69,6 / 70,6 / 75,4 |
+| **1,20 a 1,40; sem nenhuma, até 1,60** | 900 | 73,8% | +2,2% (±4,0) | 73,1 / 74,0 / 79,7 |
+| Só 1,20 a 1,40 | 531 | 78,5% | +3,4% | 78,4 / 79,0 / 78,6 |
+| Com mais/menos 2,5 golos | 944 | 70,8% | +2,1% | 69,9 / 73,3 / 71,2 |
+
+A nova acerta mais 3,5 pontos (±2,0) nos mesmos dias. É em boa parte troca de risco: a odd média desce de 1,45 para 1,39. O retorno não se distingue de zero (a diferença é +1,7 ± 2,8 pontos), depende da forma de tirar a margem, e a regra foi escolhida entre várias nos mesmos jogos. Só escolhe depois de comparadas todas as candidatas, ou a 90 minutos do primeiro jogo.
+
+**Golos ao vivo por campeonato.** Em 26 410 jogos até 2024 mediu-se quanto cada campeonato marca a mais ou a menos na 2.ª parte e aplicou-se aos 11 926 seguintes: perda 0,87823 contra 0,87801 sem isso. Fica de fora.
+
+**A casa nas contas ao vivo.** `bookWeight` começa em zero e passa a metade quando, em pelo menos 60 apostas decididas com preço, a média das duas contas errar menos do que a nossa sozinha.
+
+**Voleibol português.** A recolha junta as épocas de 2023/24 a 2025/26 da federação aos jogos desta época.
+
+**Odds de 1,65 para cima, ao vivo.** As apostas de odd alta passam a ter pelo menos 1,65 (hipótese entre 42% e 60,6%): até 4 por hora e 14 por dia no futebol, 2 e 7 nas outras modalidades, alternadas com as habituais. Em 25 tipos e momentos medidos no futebol, só um prometia mais 2,7 pontos do que cumpria; os que passam o limite não saem.
+
+**Páginas.** O cartão de um jogo ficou em `CartaoJogo`, o que se vê ao abri-lo em `DetalheJogo` e o motor dos agentes só se carrega quando é preciso (`useMotor`). A página Hoje passou de 120 para 24 KB e a Jogos de 112 para 21 KB.
+
+## Tipos em pausa e teste em segredo (27 de dezembro de 2026)
+
+`src/lib/tipos.ts` refaz a história de cada tipo de aposta pela ordem em que as apostas se decidiram:
+
+- **Para** quando, em pelo menos 8 das últimas 25, acertou menos 1,2 desvios-padrão do que o previsto. É um limite curto de propósito: um tipo bom também pode parar por azar, e então o teste devolve-o depressa.
+- **Em pausa** não se envia, não se mostra e não conta nos resultados. Continua a ser proposto à parte, sem limite por hora (`teste` em `advance` e `advanceSports`), e fecha-se com os resultados reais. Guarda-se em `vivo-teste.json`.
+- **Volta** com pelo menos 10 apostas de teste, tantas certas como as prometidas e uma percentagem melhor do que quando parou. Depois recomeça do zero.
+
+Antes dos jogos vale a mesma regra; o teste usa a hipótese gravada em `previsoes` para todos os jogos posteriores à pausa. O estado sai sempre dos registos, por isso não se perde se a memória do servidor falhar. A página Ao vivo mostra-o em "Onde acertamos"; o Acerto mostra-o em "Acerto por tipo de aposta".

@@ -113,6 +113,11 @@
 .conversa-lado li span { display: grid; align-content: center; min-width: 0; font-size: 14px; }
 .conversa-lado small { font-size: 13px; color: var(--text-muted); }
 .conversa-lado .is-marcador { flex: none; justify-items: end; }
+.conversa-tipos li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.conversa-tipos li:first-child { border-top: 0; }
+.conversa-tipos strong { flex: none; font-variant-numeric: tabular-nums; }
+.conversa-tipos .is-pausa > strong, .conversa-tipos .is-pausa > span { color: var(--text-muted); }
+.tipo-pausa { display: block; color: var(--text-muted); }
 .conversa-acerto { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
 .conversa-acerto p { display: grid; gap: 2px; margin: 0; font-size: 14px; }
 .conversa-acerto p b { font-size: 16px; }

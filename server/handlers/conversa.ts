@@ -1,7 +1,7 @@
 import { tipKey } from "../../src/lib/conversa.ts";
 import { cardPng } from "../cartao-imagem.ts";
 import { cardStatus } from "../telegram-cartoes.ts";
-import { conversaTurn, lastPrices } from "../conversa.ts";
+import { conversaTurn, lastPrices, readTest } from "../conversa.ts";
 import { applySecurityHeaders, checkRateLimit, getClientAddress, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
 /** A conversa das apostas ao vivo, igual para todos. Ler também a faz avançar, no máximo uma vez a cada 45 segundos. */
@@ -9,6 +9,8 @@ export default async function conversaHandler(req: ApiRequest, res: ApiResponse)
   applySecurityHeaders(res);
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
   if (readQueryString(req, "odds") === "1") { res.setHeader("Cache-Control", "no-store"); return res.status(200).json({ odds: await lastPrices().catch(() => null), telegram: await cardStatus().catch(() => null) }); }
+  // Para a recolha guardar o teste dos tipos em pausa, caso a memória do servidor se perca.
+  if (readQueryString(req, "teste") === "1") { res.setHeader("Cache-Control", "public, s-maxage=60"); return res.status(200).json({ apostas: (await readTest().catch(() => null))?.apostas ?? [] }); }
   const wanted = readQueryString(req, "cartao");
   if (wanted) {
     // O mesmo cartão que segue para o Telegram; só de apostas que estão na conversa.

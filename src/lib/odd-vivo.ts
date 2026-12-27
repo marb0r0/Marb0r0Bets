@@ -1,6 +1,6 @@
 /** A partir de que odd cada pessoa quer as apostas ao vivo. Vale para a conversa, para os avisos do telemóvel e para o bot. */
-export const ODD_CHOICES = [0, 1.3, 1.5, 1.75, 2] as const;
-export const parseOdd = (raw: unknown): number => { const value = Number(raw); return (ODD_CHOICES as readonly number[]).includes(value) ? value : 0; };
+export const ODD_CHOICES = [0, 1.3, 1.65, 1.8, 2] as const;
+export const parseOdd = (raw: unknown): number => { const value = Number(raw); return value > 0 ? ODD_CHOICES.find((v) => v >= value - 1e-9) ?? 0 : 0; };
 export const oddName = (min: number): string => (min ? `A partir de ${min.toFixed(2).replace(".", ",")}` : "Todas as odds");
 type Odd = { odds: number; alta?: true };
 /** O que se mostra na conversa. */

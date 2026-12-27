@@ -202,7 +202,7 @@ export default function App() {
   // Com a primeira página já no ecrã, traz as duas seguintes para abrirem sem espera.
   useEffect(() => {
     if (authState !== "authenticated") return;
-    const timer = window.setTimeout(() => { void import("./components/DayPicksPage"); void import("./components/MatchCenter"); }, 4000);
+    const timer = window.setTimeout(() => { void import("./components/DayPicksPage"); void import("./components/MatchCenter"); void import("./components/DetalheJogo"); }, 4000);
     return () => window.clearTimeout(timer);
   }, [authState]);
   const handleClosePreferences = useCallback(() => setPrefsOpen(false), []);
