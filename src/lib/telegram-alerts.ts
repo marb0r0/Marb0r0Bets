@@ -104,6 +104,8 @@ export type TelegramSubscriberPrefs = {
   semDesportos?: string[];
   ligas?: "todas" | "grandes" | "portugal";
   resumo?: boolean;
+  /** As múltiplas do dia. */
+  multiplas?: boolean;
   /** Odd mínima dos cartões ao vivo. */
   odd?: number;
   /** Se tiver nomes, só chegam ao vivo os jogos destas equipas. */
@@ -971,7 +973,7 @@ export function recordChatSend(
 
 /** Interpreta comandos de subscritor recebidos no webhook do bot Telegram. */
 export function parseBotCommand(text: string): {
-  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | "jogo" | "registo" | "epoca" | "modalidades" | "contagem" | "duelo" | "alertas" | "equipas" | null;
+  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | "jogo" | "registo" | "epoca" | "modalidades" | "contagem" | "duelo" | "alertas" | "equipas" | "multiplas" | null;
   value?: number;
   text?: string;
 } {
@@ -1009,6 +1011,7 @@ export function parseBotCommand(text: string): {
   if (cmd === "/registo" || cmd === "/prova" || cmd === "/acertos") return { command: "registo" };
   if (cmd === "/equipas" || cmd === "/seguir") return { command: "equipas", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 200) };
   if (cmd === "/alertas" || cmd === "/preferencias") return { command: "alertas" };
+  if (cmd === "/multiplas" || cmd === "/multipla") return { command: "multiplas" };
   if (cmd === "/live" || cmd === "/aovivo") return { command: "live" };
   if (cmd === "/stats" || cmd === "/aprender" || cmd === "/resultados" || cmd === "/aprendizagem") {
     return { command: "stats" };

@@ -357,3 +357,28 @@ Com os dados limpos (638 jogos masculinos e 648 femininos desde 2023/24), nos jo
 | Feminino | 248 | 78,6% | 0,444 |
 
 **Simulador.** Já não carrega odds sozinho: só diz se compensa a odd que a pessoa escreve. Retirou-se a simulação por sorteio, que repetia as contas exatas com menos rigor.
+
+## Múltiplas (27 de dezembro de 2026)
+
+`src/lib/multiplas.ts` junta escolhas do dia já gravadas, a partir das 8 da manhã: dupla, tripla e quádrupla. Não cria apostas novas.
+
+- Só jogos diferentes, cada um com hipótese de 62% a 92%. A mesma aposta nunca entra em duas e um jogo entra no máximo em duas.
+- A hipótese é o produto das hipóteses. Só se diz a odd mínima, porque odds de casas diferentes não se podem juntar.
+- Uma errada perde a múltipla logo. Um jogo adiado sai da conta e a odd desce. Se um jogo for a prolongamento e não se souber o resultado aos 90 minutos, a múltipla não conta, a não ser que outra perna já tenha falhado.
+- Os tipos em pausa não entram. O acerto conta-se à parte, para não contar duas vezes a mesma aposta.
+
+Medido em jogos desde julho de 2018, com a hipótese das odds sem margem e apostas iguais às da app (vitória, dupla hipótese, golos):
+
+| Múltipla | Quantas | Certas | Prometidas |
+|---|---|---|---|
+| 2 jogos, 74 a 84% | 17 005 | 63,1% | 61,6% (±0,7) |
+| 3 jogos, 74 a 84% | 10 899 | 49,7% | 48,4% (±0,9) |
+| 4 jogos, 68 a 80% | 12 618 | 30,5% | 29,1% (±0,8) |
+
+Acertam um pouco mais do que prometem. Este teste usa a hipótese das odds e não a da app; com a da app só há 50 escolhas fechadas nesta faixa: 38 certas, 38,6 previstas.
+
+**Lucro.** Com odds reais de casas, só em vitórias, os formatos parecidos com os nossos deram 2 jogos +1,6% (±6,7), 3 jogos +0,7% (±10,0) e 4 jogos +2,2% (±16,1). Testaram-se 40 formatos, com o melhor preço do mercado. Alguns passam a margem (por exemplo 5 jogos, +26,5% ±20,7), mas são os melhores de muitos e desde julho de 2025 os resultados deles são instáveis. Não se aceita como prova e a app não promete lucro.
+
+**Ao vivo não há múltiplas.** Juntando cada aposta ao vivo de 27 de dezembro à seguinte, acertavam 13 em 35, quando a conta prometia 20; com todos os pares de jogos diferentes, 248 em 656 para 377 prometidas. Só se fazem quando as simples ao vivo acertarem o prometido.
+
+**Cartão do resultado.** Cada aposta decidida, certa ou errada, tem um cartão próprio na página Ao vivo e no Telegram, em resposta ao cartão da aposta (`resultSvg`, `multiSvg`).

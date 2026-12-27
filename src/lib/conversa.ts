@@ -7,6 +7,7 @@ import { betOutcome, betTest } from "./apostas-modalidades.ts";
 import { MARKET_TITLES, tierOf } from "./bet-tiers.ts";
 import { dayOf, hasSolidData, settlePick, type SavedPick } from "./day-picks.ts";
 import { calculateLiveForecast, type LiveForecast, type MatchView } from "./football.ts";
+import { isOpenMulti, type Multi, type MultiCount } from "./multiplas.ts";
 import type { OtherSport } from "./multi-sport-types.ts";
 import type { TypeState } from "./tipos.ts";
 import type { Experience } from "./experiencia.ts";
@@ -44,7 +45,7 @@ export type FeedEvent =
   | { id: string; em: string; tipo: "golo" | "vermelho"; jogo: string; equipa: string; texto: string; minuto: string; ao: [number, number] }
   | { id: string; em: string; tipo: "antes"; escolhas: SavedPick[] };
 export type GameState = { h: number; a: number; f: "pre" | "in" | "post"; d: string; v: [number, number]; /** Quando mudou o resultado. */ g: number; /** Decisão vista uma vez, à espera de confirmação. */ x?: Record<string, [won: 0 | 1, at: number]> };
-export type Feed = { em: string; apostas: LiveTip[]; eventos: FeedEvent[]; jogos: Record<string, GameState>; /** Jogos com previsão ao vivo neste momento. */ seguidos: number; /** Acerto por tipo de aposta e o que está em pausa. */ tipos?: TypeState[] };
+export type Feed = { em: string; apostas: LiveTip[]; eventos: FeedEvent[]; jogos: Record<string, GameState>; /** Jogos com previsão ao vivo neste momento. */ seguidos: number; /** Acerto por tipo de aposta e o que está em pausa. */ tipos?: TypeState[]; /** As múltiplas dos últimos dias e o que já acertaram. */ multiplas?: Multi[]; multiplasConta?: MultiCount | null };
 export const EMPTY_FEED: Feed = { em: "", apostas: [], eventos: [], jogos: {}, seguidos: 0 };
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -307,7 +308,7 @@ export const isTip = (raw: unknown): raw is LiveTip => {
 };
 
 /** Uma linha da conversa, da mais antiga para a mais recente. */
-export type Line = { id: string; em: string; dia: string } & ({ tipo: "aposta"; aposta: LiveTip } | { tipo: "fecho"; aposta: LiveTip } | { tipo: "evento"; evento: FeedEvent } | { tipo: "resumo"; resumo: DaySummary });
+export type Line = { id: string; em: string; dia: string } & ({ tipo: "aposta"; aposta: LiveTip } | { tipo: "fecho"; aposta: LiveTip } | { tipo: "evento"; evento: FeedEvent } | { tipo: "resumo"; resumo: DaySummary } | { tipo: "multipla"; multipla: Multi } | { tipo: "fecho-multipla"; multipla: Multi });
 export type DaySummary = { certas: number; erradas: number; previstas: number; /** A certa com a odd mais alta. */ melhor: LiveTip | null };
 /** Uma linha a fechar cada dia, quando já não falta decidir nada desse dia. `quiet`: hoje já não há jogos a decorrer. */
 export function summaryLines(tips: readonly LiveTip[], today: string, quiet: boolean): Line[] {
@@ -319,6 +320,17 @@ export function summaryLines(tips: readonly LiveTip[], today: string, quiet: boo
     return [{ id: `r:${dia}`, em, dia, tipo: "resumo", resumo: { certas: won.length, erradas: list.length - won.length, previstas: list.reduce((s, t) => s + t.probability, 0), melhor: [...won].sort((a, b) => b.odds - a.odds)[0] ?? null } }];
   });
 }
+/** Quantas estavam certas nesse dia quando esta se decidiu, contando com ela. */
+export function dayTally(tips: readonly LiveTip[], tip: LiveTip): { certas: number; total: number } {
+  const done = counted(tips).filter((t) => t.day === tip.day && t.won !== undefined && (t.fim ?? "") <= (tip.fim ?? "9"));
+  return { certas: done.filter((t) => t.won).length, total: done.length };
+}
+export function multiLines(list: readonly Multi[]): Line[] {
+  return list.flatMap((multipla): Line[] => [
+    { id: `m:${multipla.id}`, em: multipla.em, dia: dayOf(multipla.em), tipo: "multipla", multipla },
+    ...(!isOpenMulti(multipla) && multipla.fim ? [{ id: `n:${multipla.id}`, em: multipla.fim, dia: dayOf(multipla.fim), tipo: "fecho-multipla" as const, multipla }] : []),
+  ]);
+}
 export function linesOf(tips: readonly LiveTip[], events: readonly FeedEvent[]): Line[] {
   const line = (id: string, em: string) => ({ id, em, dia: dayOf(em) });
   return [
@@ -327,5 +339,5 @@ export function linesOf(tips: readonly LiveTip[], events: readonly FeedEvent[]):
     ...events.map((evento): Line => ({ ...line(evento.id, evento.em), tipo: "evento", evento })),
   ].sort((a, b) => a.em.localeCompare(b.em) || order(a) - order(b));
 }
-const order = (l: Line) => (l.tipo === "resumo" ? 2 : l.tipo === "fecho" ? 1 : 0);
+const order = (l: Line) => (l.tipo === "resumo" ? 2 : l.tipo === "fecho" || l.tipo === "fecho-multipla" ? 1 : 0);
 export const sortLines = (lines: Line[]): Line[] => lines.sort((a, b) => a.dia.localeCompare(b.dia) || a.em.localeCompare(b.em) || order(a) - order(b));

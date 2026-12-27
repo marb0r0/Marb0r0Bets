@@ -42,6 +42,6 @@ export function archivePicks(now: ArchiveMonth, read: (month: string) => Archive
 }
 
 /** Ficheiros que só crescem ou perdem aos poucos o que é antigo: um encolhimento grande é uma leitura falhada. */
-const GROWING = /^(historico|modalidades|previsoes|arquivo|selos|fichas|mercado)\/|^(escolhas|escolhas-modalidades|vivo|contagem|elo|equipas|clubes)\.json$/;
+const GROWING = /^(historico|modalidades|previsoes|arquivo|selos|fichas|mercado)\/|^(escolhas|escolhas-modalidades|multiplas|vivo|contagem|elo|equipas|clubes)\.json$/;
 export const looksLost = (name: string, before: number, after: number): boolean =>
   GROWING.test(name) && name !== "modalidades/estado.json" && before > 4000 && after < before * 0.5;

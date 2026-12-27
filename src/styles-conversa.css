@@ -53,9 +53,8 @@
 .mensagem > time { display: block; margin: 4px 8px 0; text-align: right; font-size: 12px; color: var(--text-muted); }
 .mensagem.is-golo, .mensagem.is-vermelho { justify-self: center; width: auto; max-width: 100%; }
 .mensagem.is-golo > time, .mensagem.is-vermelho > time { display: none; }
-.mensagem.is-fecho { width: min(100%, 360px); }
 
-.vivo-cartao, .vivo-antes, .vivo-fecho { width: 100%; border-radius: 6px 20px 20px; background: var(--surface); color: var(--text); }
+.vivo-cartao, .vivo-antes { width: 100%; border-radius: 6px 20px 20px; background: var(--surface); color: var(--text); }
 .vivo-cartao { overflow: hidden; }
 .vivo-cartao > header { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px 0; font-size: 13px; color: var(--text-muted); }
 .vivo-cartao > header span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -79,15 +78,35 @@
 .is-visada { animation: conversa-visada 1.6s ease-out; }
 @keyframes conversa-visada { 0%, 40% { box-shadow: 0 0 0 3px #e0b04c; } 100% { box-shadow: 0 0 0 3px transparent; } }
 
-.vivo-fecho { display: grid; gap: 10px; padding: 12px 16px 14px; border: 0; font: inherit; text-align: left; cursor: pointer; }
-.vivo-citado { display: grid; gap: 1px; padding: 7px 12px; border-radius: 10px; background: color-mix(in srgb, var(--text) 6%, transparent); }
-.vivo-citado b { font-size: 14px; }
-.vivo-citado small { font-size: 13px; color: var(--text-muted); }
-.vivo-veredito { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 15px; }
-.vivo-veredito strong { font-size: 18px; }
-.vivo-fecho.is-ganha strong, .vivo-fecho.is-ganha svg { color: var(--positive); }
-.vivo-fecho.is-perdida strong, .vivo-fecho.is-perdida svg { color: var(--danger); }
-.vivo-fecho:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* O resultado, certo ou errado, e as múltiplas */
+.veredito-sinal { flex: none; display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; }
+.vivo-resultado { overflow: hidden; border-radius: 6px 20px 20px; background: var(--surface); --tom: #1f5a43; }
+.vivo-resultado.is-perdida { --tom: #a8322a; } .vivo-resultado.is-nula { --tom: #6f6455; }
+.vivo-resultado > header { display: flex; align-items: center; gap: 14px; padding: 14px 16px; background: var(--tom); color: #fbf8f1; }
+.vivo-resultado > header > strong { flex: 1; font-size: 30px; font-weight: 800; letter-spacing: -0.02em; }
+.vivo-resultado > header > p { display: grid; justify-items: end; margin: 0; } .vivo-resultado > header b { font-size: 18px; color: #f0c667; } .vivo-resultado > header small { font-size: 13px; }
+.vivo-resultado .veredito-sinal { background: #fbf8f1; color: var(--tom); }
+.vivo-resultado .vivo-jogo { box-sizing: border-box; cursor: default; }
+.vivo-resultado h3 { margin: 0 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 18px; line-height: 1.3; }
+.vivo-resultado dl { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 12px; margin: 0; padding: 12px 16px 4px; }
+.vivo-resultado dt { font-size: 13px; color: var(--text-muted); } .vivo-resultado dd { margin: 2px 0 0; font-size: 16px; font-weight: 700; }
+.vivo-resultado .link-btn { min-height: 44px; margin: 0 16px 4px; }
+.multipla { overflow: hidden; border-radius: 6px 20px 20px; background: var(--surface); color: var(--text); --tom: #1f5a43; }
+.multipla.is-perdida { --tom: #a8322a; } .multipla.is-nula { --tom: #6f6455; }
+.multipla > header { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.multipla > header > div { flex: 1; min-width: 0; } .multipla h3 { margin: 0; font-size: 19px; line-height: 1.2; } .multipla > header p { margin: 3px 0 0; font-size: 14px; color: var(--text-muted); }
+.multipla .multipla-odd { display: grid; justify-items: end; margin: 0; } .multipla-odd small { font-size: 13px; } .multipla-odd b { font-size: 24px; font-weight: 800; color: var(--text); }
+.multipla .veredito-sinal { background: var(--tom); color: #fbf8f1; }
+.multipla.is-fecho > header { background: var(--tom); color: #fbf8f1; border: 0; } .multipla.is-fecho > header :is(h3, p, .multipla-odd b) { color: #fbf8f1; } .multipla.is-fecho .veredito-sinal { background: #fbf8f1; color: var(--tom); }
+.multipla ul { margin: 0; padding: 0 16px; list-style: none; }
+.multipla li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 66px; padding: 8px 0; box-sizing: border-box; border-top: 1px solid var(--line); } .multipla li:first-child { border-top: 0; }
+.multipla-escudos { display: flex; gap: 4px; } .multipla-aposta { display: grid; gap: 2px; min-width: 0; } .multipla-aposta b { font-size: 15px; line-height: 1.3; } .multipla-aposta small { font-size: 13px; color: var(--text-muted); }
+.multipla-estado { display: flex; align-items: center; gap: 8px; font-size: 15px; white-space: nowrap; } .multipla-estado small { font-size: 13px; color: var(--text-muted); } .multipla-estado .is-agora { display: grid; justify-items: end; } .multipla-estado .is-agora b { color: var(--danger); }
+.multipla-estado i { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #1f5a43; color: #fbf8f1; } .multipla li.is-perdida i { background: #a8322a; } .multipla li.is-nula .multipla-aposta b { color: var(--text-muted); }
+.multipla footer { padding: 4px 16px 16px; } .multipla footer button { width: 100%; min-height: 46px; justify-content: center; }
+.multiplas { display: grid; gap: 18px; } .multiplas > p { margin: 0; } .multiplas h2 { margin: 8px 0 12px; }
+.multiplas-lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; gap: 16px; } .multiplas .multipla { border-radius: 18px; }
+.multiplas-conta b { display: block; font-size: 19px; }
 
 .vivo-nota { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; margin: 0; padding: 7px 16px; border-radius: 999px; background: color-mix(in srgb, #e0b04c 26%, var(--surface)); font-size: 14px; }
 .vivo-antes { padding: 14px 16px; }

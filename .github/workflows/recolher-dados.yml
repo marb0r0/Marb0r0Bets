@@ -22,6 +22,7 @@ on:
       - "scripts/tabelas-pavilhao.ts"
       - "scripts/medir-vivo.ts"
       - "scripts/pontos-modalidades.ts"
+      - "scripts/multiplas.ts"
 
 permissions:
   contents: write
