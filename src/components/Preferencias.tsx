@@ -198,31 +198,6 @@ function Copy() {
   );
 }
 
-const SOURCES = [
-  ["apisports", "Andebol e voleibol da Europa", "API_FOOTBALL_KEY", "https://dashboard.api-football.com/"],
-  ["odds", "Odds reais das casas nas ligas principais", "THE_ODDS_API_KEY", "https://the-odds-api.com/"],
-  ["futsal", "Jogos de futsal", "SPORTS_API_KEY", "https://sportsapi.app/"],
-  ["cs2", "Jogos de Counter-Strike 2", "GGSCORE_API_KEY", "https://ggscore.net/"],
-  ["reserva", "Jogos de futebol se a fonte principal falhar", "FOOTBALL_DATA_KEY", "https://www.football-data.org/client/register"],
-  ["direto", "Mais atualizações por minuto nos jogos em direto", "SPORTSCORE_KEY", "https://sportscore.com/developers/api/key/"],
-] as const;
-const DB_WHY: Record<string, string> = { quota: "Está parada porque gastou o limite gratuito deste mês. Volta sozinha no início do próximo, ou muda já para uma nova.", falta: "Ainda não há nenhuma ligada." };
-/** Só para o admin: que fontes gratuitas faltam ligar e o que cada uma acrescenta. */
-function Sources() {
-  const [on, setOn] = useState<Record<string, boolean> | null>(null), [db, setDb] = useState<{ ok: boolean; motivo?: string } | null>(null);
-  useEffect(() => { let active = true; void fetch("/api/health?fontes=1", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((b: { fontes?: Record<string, boolean>; base?: { ok: boolean; motivo?: string } } | null) => { if (active) { setOn(b?.fontes ?? null); setDb(b?.base ?? null); } }).catch(() => undefined); return () => { active = false; }; }, []);
-  if (!on) return null;
-  const missing = SOURCES.some(([id]) => !on[id]);
-  return (<>
-    {db && <Block title="Base de dados" hint={db.ok ? "Está a funcionar." : DB_WHY[db.motivo ?? ""] ?? "Não responde neste momento."}>
-      {!db.ok && <ol className="passos"><li>Entra em <a href="https://console.neon.tech" target="_blank" rel="noreferrer">console.neon.tech</a> e cria um projeto novo, gratuito.</li><li>Copia a ligação que começa por <code>postgresql://</code>.</li><li>No Vercel, em Settings, Environment Variables, troca o valor de <code>DATABASE_URL</code> por essa ligação.</li><li>Carrega em Redeploy. A app cria as tabelas sozinha e leva para lá as apostas que tem guardadas de reserva.</li></ol>}
-    </Block>}
-    <Block title="Fontes de dados" hint={missing ? "Todas têm plano gratuito. Cria a conta no site, copia a chave e cola-a no Vercel, em Settings, Environment Variables, com o nome indicado. Depois carrega em Redeploy." : "Estão todas ligadas."}>
-      <ul className="fontes">{SOURCES.map(([id, what, name, url]) => <li key={id}><span className={on[id] ? "is-on" : ""}>{on[id] ? "Ligada" : "Por ligar"}</span><b>{what}</b>{!on[id] && <small><a href={url} target="_blank" rel="noreferrer">{new URL(url).hostname.replace("www.", "")}</a> <code>{name}</code></small>}</li>)}</ul>
-    </Block>
-  </>);
-}
-
 const STREAKS = [{ id: 0, name: "Nunca" }, { id: 3, name: "3 perdas" }, { id: 5, name: "5 perdas" }];
 function Limits({ onPaused }: { onPaused: () => void }) {
   const [saved, setSaved] = useState(() => loadLimits(window.localStorage));
@@ -300,7 +275,6 @@ export default function Preferencias({ matches, onClose, onTheme, onPaused }: { 
         <Teams matches={matches} />
         <Alerts />
         <Copy />
-        {isAdmin() && <Sources />}
         <Block title="O teu estilo" hint="A categoria que os Prognósticos mostram primeiro no telemóvel.">
           <Choice label="Estilo de aposta" options={TIERS} value={prefs.tier} onChange={(tier) => change({ tier })} />
         </Block>

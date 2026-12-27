@@ -62,27 +62,6 @@ const RULES: Rule[] = [
 
   [/\brem\. enquadrados\b/gi, "remates à baliza"],
 
-  // Slots: os nomes dos jogos ficam no original, a explicação não
-  [/\bBonus Pick\b/g, "escolha de bónus"],
-  [/\bJackpot Pick\b/g, "escolha de jackpot"],
-  [/\bJackpot Bonus Game\b/g, "jogo de bónus com jackpot"],
-  [/\bBonus Buy\b/gi, "compra de bónus"],
-  [/\bFree Spins?\b/g, "rodadas grátis"],
-  [/\bMoney Respin\b/g, "rodada extra de moedas"],
-  [/\bRespins\b/gi, "rodadas extra"],
-  [/\bRespin\b(?! of)/gi, "rodada extra"],
-  [/ \(Max Win\)/g, ""],
-  [/\bMax Win\b/g, "ganho máximo"],
-  [/(?<![\wÀ-ÿ])(o|os|do|dos|no|nos|ao|aos|pelos|um|uns|os meus|os teus|meus|teus|todos os|muitos|poucos|primeiros|últimos) (spins?)\b(?: (registados|reais|acumulados|jogados|seguidos|grátis|restantes))?/g, (_m, a, w, adj) =>
-    `${a.replace("os meus", "as minhas").replace("os teus", "as tuas").replace("meus", "minhas").replace("teus", "tuas").replace(/^todos os$/, "todas as").replace(/^ao(s?)$/, "à$1").replace(/^uns$/, "umas").replace(/^um$/, "uma").replace(/o(s?)$/, "a$1")} ${w === "spins" ? "rodadas" : "rodada"}${adj ? ` ${adj.replace(/ados$/, "adas").replace(/idos$/, "idas")}` : ""}`],
-  [/\bMeus spins registados\b/g, "As minhas rodadas registadas"],
-  [/\bteus spins reais\b/g, "tuas rodadas reais"],
-  [/(?<![\w])spins\b/g, "rodadas"],
-  [/(?<![\w])spin\b/g, "rodada"],
-  [/(\d) sp\b/g, "$1 rodadas"],
-  [/\bAmostra agregada de trackers\b/g, "Amostra recolhida por jogadores"],
-  [/\bTrackers\b/gi, "registos de jogadores"],
-
   // Termos que sobravam em inglês
   [/\bconfirmed-lineups?\b/g, "onze confirmado"],
   [/\bplayer-availability\b/g, "jogadores disponíveis"],
@@ -275,8 +254,11 @@ const RULES: Rule[] = [
   [/\bmulti-mercado\b/gi, "de vários mercados"],
 ];
 
+/** Numa só passagem se sabe se alguma regra se aplica: a maior parte dos textos já está em português. */
+const ANY_RULE = new RegExp(RULES.map(([pattern]) => `(?:${pattern.source})`).join("|"), "i");
+
 const cache = new Map<string, string>();
-const MAX_CACHE = 4000;
+const MAX_CACHE = 6000;
 
 /** Maiúscula só onde começa uma frase: "Estudo Live" passa a "Estudo ao vivo". */
 const withCase = (from: string, to: string, before: string) => {
@@ -292,7 +274,7 @@ export function pt(text: string): string {
   const known = cache.get(text);
   if (known !== undefined) return known;
   let result = text;
-  if (/[a-zA-Z]/.test(text)) {
+  if (ANY_RULE.test(text)) {
     for (const [pattern, replacement] of RULES) {
       result = result.replace(pattern, (match: string, ...rest: unknown[]) => {
         const at = rest.findIndex((item) => typeof item === "number");
@@ -306,7 +288,7 @@ export function pt(text: string): string {
   }
   if (/[A-Z]/.test(result)) result = ptNames(result);
   result = decimalComma(result);
-  if (cache.size >= MAX_CACHE) cache.clear();
+  if (cache.size >= MAX_CACHE) for (const key of [...cache.keys()].slice(0, MAX_CACHE / 2)) cache.delete(key);
   cache.set(text, result);
   return result;
 }

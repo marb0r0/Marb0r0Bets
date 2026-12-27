@@ -1,3 +1,5 @@
+import { lisbonDay, lisbonTime } from "./hora.ts";
+export { lisbonTime };
 /** Jogos da barra de destaques: futebol do quadro de hoje e as grandes ligas de outras modalidades. */
 import { fetchCachedEspnJson } from "./espn-cache.ts";
 import { addDays } from "./calendar-month.ts";
@@ -23,9 +25,7 @@ const LEAGUES: Array<{ sport: TickerSport; espn: string; slug: string; name: str
   { sport: "american-football", espn: "football", slug: "nfl", name: "NFL", period: "Q" },
 ];
 
-export const lisbonTime = (iso: string) =>
-  new Date(iso).toLocaleTimeString("pt-PT", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Lisbon" });
-const lisbonDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" }).replace(/-/g, "");
+const dayKeyOf = (iso: string) => lisbonDay(iso).replace(/-/g, "");
 
 const liveFootball = (detail: string) => (/^(HT|half)/i.test(detail) ? "Intervalo" : /^\d/.test(detail) ? detail : "Em direto");
 
@@ -48,7 +48,7 @@ export function otherSportsTicker(payload: unknown, league: (typeof LEAGUES)[num
     const comp = event.competitions?.[0], status = event.status ?? comp?.status, state = status?.type?.state;
     const home = comp?.competitors?.find((c) => c.homeAway === "home"), away = comp?.competitors?.find((c) => c.homeAway === "away");
     // Só jogos que começam hoje em Portugal, porque o quadro americano junta dois dias, e os de ontem à noite que ainda decorrem.
-    if (!event.id || !event.date || !home?.team || !away?.team || (lisbonDay(event.date) !== today && state !== "in")) return [];
+    if (!event.id || !event.date || !home?.team || !away?.team || (dayKeyOf(event.date) !== today && state !== "in")) return [];
     if (state === "post" && /postpon|cancel|suspend/i.test(status?.type?.name ?? "")) return [];
     const phase = state === "in" ? "in" : state === "post" ? "post" : "pre", period = status?.period ?? 0;
     const regular = league.period === "P" ? 3 : 4;

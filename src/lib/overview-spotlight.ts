@@ -1,3 +1,4 @@
+import { lisbonTime } from "./hora.ts";
 import type { MatchView } from "./football";
 import type {
   MatchAgentReport,
@@ -65,10 +66,7 @@ export function selectOverviewSpotlight(params: {
       matchId: m.id,
       matchLabel: bestBetVerdict.report.match,
       league: bestBetVerdict.report.league,
-      kickoffOrClock: new Date(bestBetVerdict.report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
+      kickoffOrClock: lisbonTime(bestBetVerdict.report.kickoff),
       headline: rec.headline,
       thesis: rec.reasons[0] ?? bestBetVerdict.report.agentConsensus.summary,
       probability: prob,
@@ -121,10 +119,7 @@ export function selectOverviewSpotlight(params: {
       matchId: bestPre.match.id,
       matchLabel: bestPre.report.match,
       league: bestPre.report.league,
-      kickoffOrClock: new Date(bestPre.report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
+      kickoffOrClock: lisbonTime(bestPre.report.kickoff),
       headline: `${pick.market} — ${pick.selection}`,
       thesis: pick.thesis,
       probability: pick.probability,
@@ -161,10 +156,7 @@ export function selectOverviewSpotlight(params: {
       matchId: bestCons.report.matchId,
       matchLabel: bestCons.report.match,
       league: bestCons.report.league,
-      kickoffOrClock: new Date(bestCons.report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
+      kickoffOrClock: lisbonTime(bestCons.report.kickoff),
       headline:
         ac.topOutcome === "X"
           ? "Empate (X)"

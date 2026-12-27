@@ -1,4 +1,4 @@
-import { Fragment, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, lazy, startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   BrainCircuit,
@@ -42,7 +42,6 @@ import {
   forecastProbabilities,
 } from "./lib/football";
 import {
-  buildCalibrationSnapshot,
   isValidForecastDistribution,
   resolveForecastOutcome,
   resolveMarketOutcomes,
@@ -55,25 +54,19 @@ import { fetchEvidenceSummary, fetchLearning, fetchLeagueHistory } from "./lib/d
 import { OPEN_LEAGUE_IDS } from "./lib/open-leagues";
 import { COLLECTED_LEAGUE_IDS } from "./lib/priority-leagues";
 import { COLLECTED_SOURCE, loadHistoricalResults, mergeHistoricalResults, saveHistoricalResults } from "./lib/historical-ledger";
-import { bootstrapActiveLeaguesHistory, syncEspnHistoricalMatchStatistics } from "./lib/historical-sync";
 import type { MatchAgentContext } from "./lib/agent-engine";
 import {
-  captureLiveAgentPrediction,
   loadAgentAuditLedger,
   loadAgentLearningState,
   recomputeAgentLearningState,
   saveAgentAuditLedger,
   saveAgentLearningState,
-  settleAgentAuditLedger,
-  upsertPreMatchAgentPrediction,
   type AgentLearningState,
   type DailyAgentPredictionRecord,
 } from "./lib/agent-learning";
 import {
-  captureLiveSnapshot,
   loadLiveLedger,
   saveLiveLedger,
-  settleLiveSnapshots,
   summarizeLiveLedger,
   type LiveForecastSnapshot,
 } from "./lib/live-ledger";
@@ -91,7 +84,8 @@ import type { HubTab } from "./components/IntelligenceHub";
 import { NotificationToggle, OfflineIndicator, PWAInstallButton } from "./components/PWAStatus";
 
 const OverviewPage = lazy(() => import("./components/OverviewPage"));
-const TodayPage = lazy(() => import("./components/TodayPage"));
+const loadToday = () => import("./components/TodayPage");
+const TodayPage = lazy(loadToday);
 const MatchCenter = lazy(() => import("./components/MatchCenter"));
 const BetSlipPanel = lazy(() =>
   import("./components/BetSlipPanel").then((module) => ({ default: module.BetSlipPanel }))
@@ -110,8 +104,8 @@ const IntelligenceHub = lazy(() => import("./components/IntelligenceHub"));
 const SimulatorPanel = lazy(() => import("./components/SimulatorPanel"));
 const SportPicksPage = lazy(() => import("./components/sports/SportPicksPage"));
 const SportsHub = lazy(() => import("./components/SportsHub"));
-const SlotsBetclic = lazy(() => import("./components/SlotsBetclic"));
 const Challenge1to1M = lazy(() => import("./components/Challenge1to1M"));
+const BaseDados = lazy(() => import("./components/BaseDados"));
 const Preferencias = lazy(() => import("./components/Preferencias"));
 const Resultados = lazy(() => import("./components/Resultados"));
 const EquipasSeguidas = lazy(() => import("./components/EquipaSeguida"));
@@ -121,7 +115,7 @@ import { PauseScreen, TimeReminder, usePause } from "./components/JogoResponsave
 import { EscudoFundo } from "./components/EscudoFundo";
 import { LiveCredit } from "./components/LiveCredit";
 import { herePlace, takePlace } from "./lib/stale-build";
-import { keepFresher, needsLive } from "./lib/ao-vivo";
+import { keepFresher, keepSame, needsLive } from "./lib/ao-vivo";
 import { useFavorites } from "./lib/favoritos";
 import { rememberOdds } from "./lib/odds-vistas";
 import { gameFromUrl, gameUrl } from "./lib/partilha";
@@ -167,6 +161,9 @@ const NAV_ITEMS: Array<{ page: Page; icon: typeof LayoutDashboard; more?: boolea
   { page: "Modelos e auditoria", icon: BrainCircuit, more: true },
 ];
 
+// A página inicial vem ao mesmo tempo que a sessão e os jogos, e não depois deles.
+if (typeof window !== "undefined" && !/[?&]pagina=(?!hoje)/.test(window.location.search)) void loadToday().catch(() => undefined);
+
 /** Apostas ao vivo que chegaram desde a última visita. */
 function PorLer() {
   const n = usePorLer();
@@ -176,7 +173,6 @@ function PorLer() {
 export default function App() {
   const [chosenPage, setPage] = useState<Page>("Visão geral");
   const page: Page = chosenPage === "Modelos e auditoria" && !isAdmin() ? "Visão geral" : chosenPage;
-  const [selectedSlotId, setSelectedSlotId] = useState<string | null>(null);
   const [authState, setAuthState] = useState<"checking" | "locked" | "unconfigured" | "authenticated">("checking");
   const authStateRef = useRef(authState);
   authStateRef.current = authState;
@@ -199,9 +195,10 @@ export default function App() {
   );
   const toggleTheme = () => setTheme(applyTheme(theme === "dark" ? "light" : "dark"));
   useEffect(() => followSystemTheme(setTheme), []);
-  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState<false | "gostos" | "base">(false);
   const [pausedUntil, checkPause] = usePause();
-  const openPreferences = useCallback(() => { setMobileNavOpen(false); setPrefsOpen(true); }, []);
+  const openPreferences = useCallback(() => { setMobileNavOpen(false); setPrefsOpen("gostos"); }, []);
+  const openDatabase = useCallback(() => { setMobileNavOpen(false); setPrefsOpen("base"); }, []);
   // Com a primeira página já no ecrã, traz as duas seguintes para abrirem sem espera.
   useEffect(() => {
     if (authState !== "authenticated") return;
@@ -237,13 +234,14 @@ export default function App() {
   const syncTimerRef = useRef<number | null>(null);
   const lastPushAtRef = useRef(0);
   const [syncStatus, setSyncStatus] = useState<"syncing" | "synced" | "error">("syncing");
-  const scheduleServerPush = useCallback(() => {
+  /** `gap`: o tempo mínimo desde a última cópia. O registo automático dos agentes pode esperar; uma aposta tua não. */
+  const scheduleServerPush = useCallback((gap: number | Event = 60_000) => {
     if (typeof window === "undefined") return;
     if (isSyncPaused()) return;
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     // Cada gravação lê o estado completo na base de dados: no máximo uma por minuto.
     // Entretanto os dados já estão guardados neste browser.
-    const wait = Math.max(1200, lastPushAtRef.current + 60_000 - Date.now());
+    const wait = Math.max(1200, lastPushAtRef.current + (typeof gap === "number" ? gap : 60_000) - Date.now());
     syncTimerRef.current = window.setTimeout(() => {
       syncTimerRef.current = null;
       lastPushAtRef.current = Date.now();
@@ -320,7 +318,6 @@ export default function App() {
     () => (degradedLiveCategoriesKey ? degradedLiveCategoriesKey.split("|") : []),
     [degradedLiveCategoriesKey]
   );
-  const handleConsumeInitialSlot = useCallback(() => setSelectedSlotId(null), []);
   const handleCloseSlipDrawer = useCallback(() => setSlipDrawerOpen(false), []);
   const handleCloseInspectedMatch = useCallback(() => setInspectedMatchId(null), []);
   const handleCloseCommandPalette = useCallback(() => setCommandPaletteOpen(false), []);
@@ -627,10 +624,12 @@ export default function App() {
       if (sequence !== requestSequence.current) return;
       const data = loaded.matches.length ? upToDate(loaded) : loaded;
       let preservedExisting = false;
-      setBoard((existing) => {
+      const show = (update: (existing: Board | null) => Board) => (silent ? startTransition(() => setBoard(update)) : setBoard(update));
+      show((existing) => {
+        const sameDay = existing && boardDateOffsetRef.current === requestedOffset;
         if (
           existing &&
-          boardDateOffsetRef.current === requestedOffset &&
+          sameDay &&
           existing.matches.length > 0 &&
           (data.feedStatus === "unavailable" ||
             data.feedStatus === "partial" ||
@@ -640,10 +639,10 @@ export default function App() {
           if (merged.matches.length > data.matches.length) {
             preservedExisting = true;
           }
-          return merged;
+          return { ...merged, matches: keepSame(merged.matches, existing.matches) };
         }
         boardDateOffsetRef.current = requestedOffset;
-        return data;
+        return existing && sameDay ? { ...data, matches: keepSame(data.matches, existing.matches) } : data;
       });
       if (preservedExisting && data.matches.length === 0) {
         setError("ESPN temporariamente indisponível — a manter os últimos jogos reais carregados.");
@@ -807,16 +806,16 @@ export default function App() {
             20000
           );
         }
-        setBoard((existing) => {
+        startTransition(() => setBoard((existing) => {
           if (!existing) return existing;
           const byId = new Map(updates.map((match) => [match.id, match]));
           return {
             ...existing,
-            matches: existing.matches.map((old) => byId.get(old.id) ?? old),
+            matches: keepSame(existing.matches.map((old) => byId.get(old.id) ?? old), existing.matches),
             generatedAt: new Date().toISOString(),
             fromCache: false,
           };
-        });
+        }));
       } catch {
         // Polling failure does not interrupt the next interval.
       } finally {
@@ -850,45 +849,26 @@ export default function App() {
       }
       if (cancelled) return;
 
-      const prevTelemetryUpdates: Record<string, LiveTelemetrySnapshot> = {};
-      setLiveDetails((prev) => {
-        let anyUpdated = false;
-        const next = { ...prev };
-        for (const [matchItem, det] of fetched) {
-          if (det.status !== "unavailable" || !next[matchItem.id]) {
-            next[matchItem.id] = det;
-            anyUpdated = true;
-          }
-          const min = parseLiveMinute(matchItem.detail);
-          if (min !== null && det.status !== "unavailable") {
-            const snap = extractLiveTelemetrySnapshot(det, min);
-            if (snap) {
-              const existingRing = liveTelemetryRingRef.current[matchItem.id] ?? [];
-              const mergedRing = [
-                ...existingRing.filter((s) => s.minute !== min),
-                snap,
-              ]
-                .sort((a, b) => a.minute - b.minute)
-                .slice(-14);
-              liveTelemetryRingRef.current[matchItem.id] = mergedRing;
-
-              const windowCandidates = mergedRing.filter(
-                (s) => min - s.minute >= 5 && min - s.minute <= 20
-              );
-              if (windowCandidates.length > 0) {
-                windowCandidates.sort(
-                  (a, b) => Math.abs(min - a.minute - 12) - Math.abs(min - b.minute - 12)
-                );
-                prevTelemetryUpdates[matchItem.id] = windowCandidates[0];
-              }
-            }
-          }
-        }
-        return anyUpdated ? next : prev;
-      });
-      if (Object.keys(prevTelemetryUpdates).length > 0) {
-        setLivePrevTelemetry((prev) => ({ ...prev, ...prevTelemetryUpdates }));
+      const previous: Record<string, LiveTelemetrySnapshot> = {}, news: Record<string, MatchDetail> = {};
+      for (const [matchItem, det] of fetched) {
+        if (det.status !== "unavailable" || !liveDetailsRef.current[matchItem.id]) news[matchItem.id] = det;
+        const min = parseLiveMinute(matchItem.detail);
+        const snap = min !== null && det.status !== "unavailable" ? extractLiveTelemetrySnapshot(det, min) : null;
+        if (min === null || !snap) continue;
+        const ring = [...(liveTelemetryRingRef.current[matchItem.id] ?? []).filter((s) => s.minute !== min), snap]
+          .sort((a, b) => a.minute - b.minute)
+          .slice(-14);
+        liveTelemetryRingRef.current[matchItem.id] = ring;
+        const [before] = ring
+          .filter((s) => min - s.minute >= 5 && min - s.minute <= 20)
+          .sort((a, b) => Math.abs(min - a.minute - 12) - Math.abs(min - b.minute - 12));
+        if (before) previous[matchItem.id] = before;
       }
+      // As duas coisas juntas: cada cartão desenha-se uma vez, e nunca à frente de um toque.
+      startTransition(() => {
+        if (Object.keys(news).length) setLiveDetails((prev) => ({ ...prev, ...news }));
+        if (Object.keys(previous).length) setLivePrevTelemetry((prev) => ({ ...prev, ...previous }));
+      });
     };
 
     void syncLiveDetails(false);
@@ -899,7 +879,8 @@ export default function App() {
     };
   }, [matches.length]);
 
-  const opportunities = useMemo(() => buildValueRows(matches), [matches]);
+  const wantsOpportunities = page === "Scanner e simulador" || (page === "Visão geral" && isAdmin());
+  const opportunities = useMemo(() => (wantsOpportunities ? buildValueRows(matches) : []), [wantsOpportunities, matches]);
 
   const applyLocalHistoryToCurrentBoard = () => {
     if (typeof window === "undefined") return;
@@ -947,6 +928,7 @@ export default function App() {
         setHistoryCount(merged.total);
         if (merged.imported > 0) applyLocalHistoryToCurrentBoard();
       }
+      const { bootstrapActiveLeaguesHistory } = await import("./lib/historical-sync");
       const report = await bootstrapActiveLeaguesHistory(window.localStorage, matches.filter((m) => !OPEN_LEAGUE_IDS.has(m.leagueId)), {
         daysBack: force ? 28 : 21,
         targetMinMatches: 25,
@@ -970,6 +952,7 @@ export default function App() {
     setHistoryDetailSyncing(true);
     setHistoryDetailStatus("");
     try {
+      const { syncEspnHistoricalMatchStatistics } = await import("./lib/historical-sync");
       const leagueCounts = new Map<string, number>();
       for (const match of matches) {
         if (match.leagueId) leagueCounts.set(match.leagueId, (leagueCounts.get(match.leagueId) ?? 0) + 1);
@@ -1023,20 +1006,13 @@ export default function App() {
 
   const loadContextsInBatches = async (list: MatchView[]) => {
     const { loadMatchAgentContext } = await import("./lib/agent-engine");
+    const found: Record<string, MatchAgentContext | null> = {};
     for (let i = 0; i < list.length; i += 4) {
-      const chunk = list.slice(i, i + 4);
-      const results = await Promise.all(
-        chunk.map(async (m) => [m.id, await loadMatchAgentContext(m.leagueId, m.id)] as const)
-      );
-      setAgentContexts((prev) => {
-        const next = { ...prev };
-        for (const [id, ctx] of results) next[id] = ctx;
-        return next;
-      });
-      if (i + 4 < list.length) {
-        await new Promise((resolve) => window.setTimeout(resolve, 120));
-      }
+      const results = await Promise.all(list.slice(i, i + 4).map(async (m) => [m.id, await loadMatchAgentContext(m.leagueId, m.id)] as const));
+      for (const [id, ctx] of results) found[id] = ctx;
+      if (i + 4 < list.length) await new Promise((resolve) => window.setTimeout(resolve, 120));
     }
+    startTransition(() => setAgentContexts((prev) => ({ ...prev, ...found })));
   };
 
   const enrichTopMatches = async (force = false) => {
@@ -1373,310 +1349,43 @@ export default function App() {
     }
   }, [matches]);
 
+  // O registo dos agentes neste aparelho só serve a página de auditoria, que é do admin. É feito nas pausas, no máximo uma vez por minuto.
+  const auditInputRef = useRef({ matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, forecastRecords });
+  auditInputRef.current = { matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, forecastRecords };
   useEffect(() => {
-    if (typeof window === "undefined" || !matches.length) return;
-    let active = true;
-    void import("./lib/agent-engine")
-      .then(({ runLiveMatchAgents }) => {
-        if (!active) return;
-        let next = liveForecastRecordsRef.current;
-        let changed = false;
-
-        for (const m of matches) {
-          if (m.phase !== "in") continue;
-          const det = liveDetails[m.id] ?? null;
-          const report = runLiveMatchAgents(m, det, agentContexts[m.id] ?? null, undefined, {
-            previousTelemetry: livePrevTelemetry[m.id] ?? null,
-            degradedLiveCategories,
-            learningState: agentLearningState,
-          });
-          const fc = report.forecast;
-          const study = report.liveStudy;
-          const bestPick = study?.bestPick ?? null;
-          if (!fc || !study || study.status === "bloqueado" || !bestPick) continue;
-
-          const captured = captureLiveSnapshot(next, {
-            matchId: m.id,
-            match: `${m.home} vs ${m.away}`,
-            league: m.league,
-            kickoff: m.kickoff,
-            minute: fc.minute,
-            scoreAtForecast: fc.score,
-            market: bestPick.market,
-            selection: bestPick.selection,
-            category: bestPick.category,
-            probability: bestPick.probability,
-            fairOdds: bestPick.fairOdds,
-            studyScore: bestPick.studyScore,
-            reliabilityScore: report.reliabilityScore,
-            paceLabel: study.paceLabel,
-          });
-          if (captured.added) {
-            next = captured.records;
-            changed = true;
-          }
+    if (authState !== "authenticated" || !isAdmin()) return;
+    let active = true, busy = false;
+    const run = async () => {
+      if (busy || document.hidden || !auditInputRef.current.matches.length) return;
+      busy = true;
+      try {
+        const { recordAgents } = await import("./lib/registo-agentes");
+        const result = await recordAgents({ ...auditInputRef.current, live: liveForecastRecordsRef.current, audit: agentAuditRecordsRef.current, learning: agentLearningStateRef.current, lastPre: lastPreAuditSigRef.current }, () => active);
+        if (!active || !result) return;
+        lastPreAuditSigRef.current = result.lastPre;
+        if (result.live) {
+          liveForecastRecordsRef.current = result.live;
+          saveLiveLedger(window.localStorage, result.live);
+          startTransition(() => setLiveForecastRecords(result.live!));
         }
-
-        const pendingLive = next.filter((r) => r.status === "pending");
-        const historicalResults = loadHistoricalResults(window.localStorage);
-        const liveMatchesForSettlement =
-          historicalResults.length && pendingLive.length
-            ? resolveFinishedMatchesWithHistory(
-                matches,
-                historicalResults,
-                pendingLive.map((r) => ({
-                  matchId: r.matchId,
-                  league: r.league,
-                  match: r.match,
-                  kickoff: r.kickoff,
-                }))
-              )
-            : matches;
-
-        const settled = settleLiveSnapshots(next, liveMatchesForSettlement, liveDetails);
-        if (settled.settledCount > 0) {
-          next = settled.records;
-          changed = true;
-        }
-
-        if (changed) {
-          liveForecastRecordsRef.current = next;
-          saveLiveLedger(window.localStorage, next);
-          setLiveForecastRecords(next);
-          scheduleServerPush();
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) console.error("Marb0r0Bets: falha ao carregar o motor de agentes live.", error);
-      });
-    return () => {
-      active = false;
-    };
-  }, [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, agentLearningState]);
-
-  // Closed-loop Agent Audit & Learning Engine:
-  // 1) Auto-captures pre-match & live agent predictions (with full agent votes snapshot)
-  // 2) Auto-settles finished matches (including cross-day historical ledger matches) and classifies error root causes
-  // 3) Recomputes learned per-agent/family weights, league-market biases, and temperature scaling
-  useEffect(() => {
-    if (typeof window === "undefined" || !matches.length) return;
-    let active = true;
-    void import("./lib/agent-engine")
-      .then(({ runAgentsForBoard, runLiveMatchAgents }) => {
-        if (!active) return;
-        let next = agentAuditRecordsRef.current;
-        let changed = false;
-
-        const calibrationSnapshot = buildCalibrationSnapshot(forecastRecords);
-
-        const learningSnapshot = agentLearningStateRef.current;
-
-        // Skip full 61-agent pre-match board scan on pure 10s live score ticks when pre-match inputs are unchanged
-        const preAuditSig =
-          matches
-            .filter((m) => m.phase === "pre")
-            .map(
-              (m) =>
-                `${m.id}:${m.modelSource}:${m.historicalMatches}:${m.odds?.home ?? ""}:${m.odds?.draw ?? ""}:${m.odds?.away ?? ""}:${agentContexts[m.id]?.fetchedAt ?? ""}`
-            )
-            .join("|") +
-          `#${calibrationSnapshot.observations}:${learningSnapshot.settledCount}`;
-
-        if (preAuditSig !== lastPreAuditSigRef.current) {
-          lastPreAuditSigRef.current = preAuditSig;
-          const preReports = runAgentsForBoard(matches, agentContexts, calibrationSnapshot, {
-            liveDetails,
-            learningState: learningSnapshot,
-          });
-          const matchById = new Map(matches.map((m) => [m.id, m]));
-          for (const rep of preReports) {
-            if (!rep.forecastAvailable || !rep.probabilities) continue;
-            const m = matchById.get(rep.matchId);
-            if (!m) continue;
-            const p = rep.probabilities;
-            const raw = rep.rawModelProbabilities;
-            const fallbackCode: "1" | "X" | "2" =
-              p.home >= p.draw && p.home >= p.away ? "1" : p.draw >= p.away ? "X" : "2";
-            const targetCode: "1" | "X" | "2" =
-              rep.recommendation.targetOutcome ?? rep.agentConsensus.topOutcome ?? fallbackCode;
-            const probKey = targetCode === "1" ? "home" : targetCode === "X" ? "draw" : "away";
-            const ctx = agentContexts[m.id];
-            const injDiff = ctx?.availability
-              ? ctx.availability.awayInjuries - ctx.availability.homeInjuries
-              : 0;
-            const captured = upsertPreMatchAgentPrediction(next, {
-              match: m,
-              market: targetCode,
-              selection:
-                targetCode === "1" ? `Vitória ${m.home}` : targetCode === "X" ? "Empate" : `Vitória ${m.away}`,
-              probability: rep.recommendation.modelProbability ?? p[probKey],
-              rawProbability: raw ? raw[probKey] : undefined,
-              fairMarketProb:
-                targetCode === "1"
-                  ? rep.market.fairHome
-                  : targetCode === "X"
-                    ? rep.market.fairDraw
-                    : rep.market.fairAway,
-              odds:
-                rep.recommendation.targetOdds ??
-                (m.odds ? m.odds[probKey] : null),
-              action: rep.recommendation.action,
-              reliabilityScore: rep.reliabilityScore,
-              votes: rep.agentConsensus.votes.map((v) => ({
-                id: v.id,
-                agent: v.agent,
-                family: v.family,
-                vote: v.vote,
-                confidence: v.confidence,
-                status: v.status,
-              })),
-              specialistForecasts: (() => {
-                const baseSpecs = rep.marketSpecialists
-                  .filter((specialist) => specialist.status === "executed")
-                  .flatMap((specialist) =>
-                    specialist.markets.map((market) => ({
-                      specialist: specialist.specialist,
-                      group: specialist.group,
-                      market: market.name,
-                      probability: market.probability,
-                    }))
-                  );
-                const seen = new Set(baseSpecs.map((s) => `${s.group}:${s.market}`));
-                const mapStudyGroup = (cat: string, marketName: string) => {
-                  if (cat === "Handicap") {
-                    return /\((?:DNB|AH)\)/i.test(marketName)
-                      ? "Handicap asiático"
-                      : /\(incl\.\s*empate\)/i.test(marketName)
-                        ? "Dupla hipótese"
-                        : "Handicap europeu";
-                  }
-                  return cat;
-                };
-                for (const opp of rep.preMatchStudy?.topOpportunities ?? []) {
-                  const group = mapStudyGroup(opp.category, opp.market);
-                  const key = `${group}:${opp.market}`;
-                  if (seen.has(key)) continue;
-                  seen.add(key);
-                  baseSpecs.push({
-                    specialist: `Estudo Pré-Jogo · ${opp.category}`,
-                    group,
-                    market: opp.market,
-                    probability: opp.probability,
-                  });
-                }
-                return baseSpecs;
-              })(),
-              contextFlags: {
-                injuryDiff: injDiff,
-                shortSample: Boolean(rep.evolutionDiagnostics?.shortSample?.needsShrinkage),
-                marketGapWarning: Boolean(
-                  rep.trustDiagnostics?.activeRisks.some((r) => r.includes("Divergência"))
-                ),
-                steamAgainst: Boolean(
-                  rep.trustDiagnostics?.activeRisks.some((r) => r.includes("steam"))
-                ),
-              },
-            });
-            if (captured.changed) {
-              next = captured.records;
-              changed = true;
-            }
-          }
-        }
-
-        // Capture Live Agent Study Best Picks
-        for (const m of matches) {
-          if (m.phase !== "in") continue;
-          const det = liveDetails[m.id] ?? null;
-          const report = runLiveMatchAgents(m, det, agentContexts[m.id] ?? null, undefined, {
-            previousTelemetry: livePrevTelemetry[m.id] ?? null,
-            degradedLiveCategories,
-            learningState: learningSnapshot,
-          });
-          const fc = report.forecast;
-          const study = report.liveStudy;
-          const bestPick = study?.bestPick ?? null;
-          if (!fc || !study || study.status === "bloqueado" || !bestPick) continue;
-
-          const capturedLive = captureLiveAgentPrediction(next, {
-            match: m,
-            minute: fc.minute,
-            scoreAtForecast: fc.score,
-            market: bestPick.market,
-            selection: bestPick.selection,
-            category: bestPick.category,
-            probability: bestPick.probability,
-            fairOdds: bestPick.fairOdds,
-            reliabilityScore: report.reliabilityScore,
-            votes: report.votes.map((v) => ({
-              id: v.id,
-              agent: v.agent,
-              family: v.family,
-              vote: v.vote,
-              confidence: v.confidence,
-              status: v.status,
-            })),
-            specialistForecasts: study.topOpportunities.map((opp) => ({
-              specialist: `Estudo Live · ${opp.category}`,
-              group: opp.category,
-              market: opp.market,
-              probability: opp.probability,
-            })),
-            contextFlags: {
-              paceLabel: study.paceLabel,
-              paceRatio: study.paceRatio,
-              redCardAtCapture: Boolean(
-                fc.liveFactors?.some((f) => f.includes("Expulsão"))
-              ),
-            },
-          });
-          if (capturedLive.changed) {
-            next = capturedLive.records;
-            changed = true;
-          }
-        }
-
-        // Auto-Settle Finished Predictions (including cross-day historical ledger) & Classify Errors
-        const pendingAudit = next.filter((r) => r.status === "pending");
-        const historicalResults = loadHistoricalResults(window.localStorage);
-        const matchesForAuditSettlement =
-          historicalResults.length && pendingAudit.length
-            ? resolveFinishedMatchesWithHistory(
-                matches,
-                historicalResults,
-                pendingAudit.map((r) => ({
-                  matchId: r.matchId,
-                  league: r.league,
-                  leagueId: r.leagueId,
-                  match: r.match,
-                  kickoff: r.kickoff,
-                }))
-              )
-            : matches;
-        const settled = settleAgentAuditLedger(next, matchesForAuditSettlement, liveDetails);
-        if (settled.settledCount > 0) {
-          next = settled.records;
-          changed = true;
-        }
-
-        if (changed) {
-          agentAuditRecordsRef.current = next;
-          saveAgentAuditLedger(window.localStorage, next);
-          setAgentAuditRecords(next);
-          const recomputed = recomputeAgentLearningState(next, forecastRecordsRef.current, window.localStorage);
+        if (result.audit) {
+          agentAuditRecordsRef.current = result.audit;
+          saveAgentAuditLedger(window.localStorage, result.audit);
+          const recomputed = recomputeAgentLearningState(result.audit, forecastRecordsRef.current, window.localStorage);
           agentLearningStateRef.current = recomputed;
           saveAgentLearningState(window.localStorage, recomputed);
-          setAgentLearningState(recomputed);
-          scheduleServerPush();
+          startTransition(() => { setAgentAuditRecords(result.audit!); setAgentLearningState(recomputed); });
         }
-      })
-      .catch((error: unknown) => {
-        if (active) console.error("Marb0r0Bets: falha ao carregar o motor de auditoria.", error);
-      });
-    return () => {
-      active = false;
+        if ((result.live || result.audit) && syncTimerRef.current === null) scheduleServerPush(5 * 60_000);
+      } catch (error) {
+        console.error("Marb0r0Bets: falha no registo dos agentes.", error);
+      } finally {
+        busy = false;
+      }
     };
-  }, [matches, liveDetails, agentContexts, livePrevTelemetry, degradedLiveCategories, forecastRecords]);
+    const first = window.setTimeout(() => void run(), 20_000), timer = window.setInterval(() => void run(), 60_000);
+    return () => { active = false; window.clearTimeout(first); window.clearInterval(timer); };
+  }, [authState, scheduleServerPush]);
 
   const openGameOnDay = (offset: number, matchId: string) => {
     setDateOffset(offset);
@@ -1690,13 +1399,15 @@ export default function App() {
     if (wanted) openGameOnDay(wanted.offset, wanted.id);
   };
 
-  const togglePick = (pick: SlipPick) => {
+  const togglePick = useCallback((pick: SlipPick) => {
+    const slip = slipRef.current;
     const next = slip.some((x) => x.id === pick.id) ? slip.filter((x) => x.id !== pick.id) : [...slip.filter((x) => x.matchId !== pick.matchId), pick];
+    slipRef.current = next;
     setSlip(next);
     // Com a banca definida, o boletim já abre com o valor certo para o que lá está.
     const advice = slipStake(next, readBank(window.localStorage));
     if (advice && advice.nao === null) setStake(advice.valor);
-  };
+  }, []);
   const isoDay = footballDateKey(dateOffset).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
   const sportSwitch = (
     <div className="sport-chips" role="tablist" aria-label="Prognósticos de">
@@ -1718,7 +1429,7 @@ export default function App() {
     ? matches.find((m) => m.id === inspectedMatchId) ?? todayMatches.find((m) => m.id === inspectedMatchId) ?? null
     : null;
 
-  useBackButton(page, Boolean(inspectedMatch) || slipDrawerOpen || mobileNavOpen || commandPaletteOpen || prefsOpen, setPage, () => {
+  useBackButton(page, Boolean(inspectedMatch) || slipDrawerOpen || mobileNavOpen || commandPaletteOpen || Boolean(prefsOpen), setPage, () => {
     // Fecha só a janela de cima: o Raio-X pode estar aberto por baixo do boletim.
     if (commandPaletteOpen) setCommandPaletteOpen(false);
     else if (prefsOpen) setPrefsOpen(false);
@@ -1806,6 +1517,10 @@ export default function App() {
               <SlidersHorizontal size={16} />
               <span>Preferências</span>
             </button>
+            {isAdmin() && <button type="button" title="Base de dados" className="secondary-btn sidebar-prefs" onClick={openDatabase}>
+              <Database size={16} />
+              <span>Base de dados</span>
+            </button>}
             <div className="sidebar-tools-row">
               <NotificationToggle />
               <PWAInstallButton />
@@ -1983,8 +1698,8 @@ export default function App() {
           {isAdmin() && syncFailure?.reason === "db_quota_exceeded" && quotaNoticeOpen && (
             <div className="notice-box is-slim" role="alert">
               <span>
-                A quota gratuita da base de dados esgotou. Até renovar no Neon, as tuas apostas ficam guardadas só neste
-                dispositivo.
+                A base de dados está parada: as tuas apostas ficam guardadas só neste dispositivo.{" "}
+                <button type="button" className="link-btn" onClick={openDatabase}>Ver o que fazer</button>
               </span>
               <button type="button" className="notice-close" aria-label="Fechar aviso" onClick={() => setQuotaNoticeOpen(false)}>
                 <X size={16} />
@@ -2166,6 +1881,7 @@ export default function App() {
             <AppErrorBoundary resetKey={page} sectionLabel="Apostas ao vivo">
               <Suspense fallback={<div className="empty-box">A carregar…</div>}>
                 <Conversa
+                  matches={todayMatches}
                   slip={slip}
                   togglePick={togglePick}
                   onOpenGame={(id, kickoff) => openGameAt(kickoff, id)}
@@ -2200,18 +1916,6 @@ export default function App() {
                   dateOffset={dateOffset}
                   slip={slip}
                   togglePick={togglePick}
-                  onStateMutated={scheduleServerPush}
-                />
-              </Suspense>
-            </AppErrorBoundary>
-          )}
-
-          {page === "Slots Betclic" && (
-            <AppErrorBoundary resetKey={page} sectionLabel="Slots Betclic">
-              <Suspense fallback={<PanelSkeleton label="A carregar monitor de slots Betclic…" />}>
-                <SlotsBetclic
-                  initialSlotId={selectedSlotId}
-                  onConsumeInitialSlot={handleConsumeInitialSlot}
                   onStateMutated={scheduleServerPush}
                 />
               </Suspense>
@@ -2345,7 +2049,8 @@ export default function App() {
       )}
 
       <TimeReminder onPreferences={openPreferences} />
-      {prefsOpen && (
+      {prefsOpen === "base" && isAdmin() && <Suspense fallback={null}><BaseDados onClose={handleClosePreferences} /></Suspense>}
+      {prefsOpen === "gostos" && (
         <Suspense fallback={null}>
           <Preferencias matches={matches} onClose={handleClosePreferences} onTheme={(choice) => setTheme(applyTheme(choice))} onPaused={checkPause} />
         </Suspense>
@@ -2387,10 +2092,6 @@ export default function App() {
               setDateOffset(offset);
               setQuery(nextQuery);
               setPage("Jogos e mercados");
-            }}
-            onOpenSlot={(slotId) => {
-              setSelectedSlotId(slotId);
-              setPage("Slots Betclic");
             }}
             onFilterMatches={(nextQuery) => {
               setQuery(nextQuery);
@@ -2439,7 +2140,6 @@ export default function App() {
             mobileNavOpen ||
             page === "Equipas e ligas" ||
             page === "Outras modalidades" ||
-            page === "Slots Betclic" ||
             page === "1 a 1 milhão" ||
             page === "Modelos e auditoria"
               ? "mobile-nav-btn active"

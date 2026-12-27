@@ -224,9 +224,69 @@ export function setGrid(sport: "tenis" | "voleibol", pHome: number, toWin: 2 | 3
   return cells;
 }
 
+/**
+ * Como se marca a partir de cada altura do jogo e com cada vantagem, face a um ritmo sempre igual. No hóquei marca-se mais
+ * no último período e quem vai à frente aproveita a baliza vazia; no futebol americano quem vai à frente gasta o relógio.
+ * `fatores[i][v + 3]` vale quando falta `alturas[i]` do jogo e a equipa leva `v` de vantagem, de -3 a 3 ou mais.
+ */
+export type ScoreRhythm = { alturas: number[]; fatores: number[][]; n: number };
+export type ScoreSample = { left: number; lead: number; pre: readonly [number, number]; rest: readonly [number, number] };
+/** Vantagem em golos no hóquei; no futebol americano, em posses de bola de oito pontos. */
+const leadStep = (lead: number, unit: number) => Math.max(-3, Math.min(3, Math.sign(lead) * Math.ceil(Math.abs(lead) / unit)));
+export function learnScoreRhythm(samples: readonly ScoreSample[], unit = 1): ScoreRhythm | null {
+  if (samples.length < 600) return null;
+  const heights = [...new Set(samples.map((s) => Number(s.left.toFixed(3))))].sort((a, b) => a - b), sums = heights.map(() => Array.from({ length: 7 }, () => [0, 0]));
+  for (const s of samples) {
+    const row = sums[heights.indexOf(Number(s.left.toFixed(3)))];
+    for (const side of [0, 1] as const) { const cell = row[leadStep(side ? -s.lead : s.lead, unit) + 3]; cell[0] += s.rest[side]; cell[1] += s.pre[side] * s.left; }
+  }
+  const factors = sums.map((row) => {
+    const whole = row.reduce((t, [seen, due]) => [t[0] + seen, t[1] + due], [0, 0]), base = whole[1] > 0 ? whole[0] / whole[1] : 1;
+    // Com poucos casos fica perto do ritmo geral dessa altura do jogo.
+    return row.map(([seen, due]) => Number(((seen + base * 120 * unit) / (due + 120 * unit)).toFixed(4)));
+  });
+  return { alturas: heights, fatores: factors, n: samples.length };
+}
+/** Quanto acelera ou trava cada equipa com esta vantagem, entre as alturas medidas. */
+function pace(rhythm: ScoreRhythm | null | undefined, left: number, lead: number, unit: number): number {
+  if (!rhythm?.alturas.length) return 1;
+  const at = leadStep(lead, unit) + 3, points = [...rhythm.alturas.map((l, i) => [l, rhythm.fatores[i][at]] as const), [1, 1] as const];
+  if (left <= points[0][0]) return points[0][1];
+  const next = points.findIndex(([l]) => l >= left), [l0, f0] = points[next - 1], [l1, f1] = points[next];
+  return f0 + ((f1 - f0) * (left - l0)) / Math.max(1e-9, l1 - l0);
+}
+/** Pontos de cada jogada que marca no futebol americano: ensaio com e sem pontapé, pontapé aos postes e o resto. */
+const PLAYS: ReadonlyArray<readonly [number, number]> = [[7, 0.52], [3, 0.38], [6, 0.05], [8, 0.035], [2, 0.015]];
+const PLAY_MEAN = PLAYS.reduce((s, [v, p]) => s + v * p, 0);
+/** Posses de bola de cada equipa num jogo inteiro. */
+const DRIVES = 11.5;
+/** Hipótese de cada soma de pontos quando se esperam `mean` nas posses que ainda faltam. */
+function playRow(mean: number, left: number): number[] {
+  const drives = Math.max(1, Math.round(DRIVES * left), Math.ceil(mean / PLAY_MEAN / 0.8)), scores = mean / PLAY_MEAN / drives;
+  let row = [1];
+  for (let i = 0; i < drives; i++) {
+    const next = new Array<number>(row.length + 8).fill(0);
+    row.forEach((p, k) => { if (p < 1e-10) return; next[k] += p * (1 - scores); for (const [v, q] of PLAYS) next[k + v] += p * scores * q; });
+    row = next;
+  }
+  return row;
+}
+/** O que falta de um jogo de futebol americano, jogada a jogada. */
+export function livePlays(home: number, away: number, now: readonly [number, number], left: number, rhythm?: ScoreRhythm | null): Cell[] {
+  const lead = now[0] - now[1], h = playRow(Math.max(0.05, home * left * pace(rhythm, left, lead, 8)), left), a = playRow(Math.max(0.05, away * left * pace(rhythm, left, -lead, 8)), left), cells: Cell[] = [];
+  let sum = 0;
+  for (let i = 0; i < h.length; i++) for (let j = 0; j < a.length; j++) {
+    const p = h[i] * a[j], x = now[0] + i, y = now[1] + j;
+    if (p < 1e-7) continue;
+    sum += p;
+    if (x !== y) cells.push({ h: x, a: y, p }); else { const share = home / (home + away); cells.push({ h: x + 3, a: y, p: p * share }, { h: x, a: y + 3, p: p * (1 - share) }); }
+  }
+  return cells.map((c) => ({ ...c, p: c.p / sum }));
+}
+
 /** O que falta de um jogo de golos: marcador de agora mais os golos esperados na parte que falta. */
-export function liveGoals(home: number, away: number, shape: GoalShape, now: readonly [number, number], left: number): Cell[] {
-  const mh = Math.max(0.005, home * left), ma = Math.max(0.005, away * left), size = Math.ceil(Math.max(mh, ma) + 5 * Math.sqrt(Math.max(mh, ma)) + 3);
+export function liveGoals(home: number, away: number, shape: GoalShape, now: readonly [number, number], left: number, rhythm?: ScoreRhythm | null): Cell[] {
+  const ahead = now[0] - now[1], mh = Math.max(0.005, home * left * pace(rhythm, left, ahead, 1)), ma = Math.max(0.005, away * left * pace(rhythm, left, -ahead, 1)), size = Math.ceil(Math.max(mh, ma) + 5 * Math.sqrt(Math.max(mh, ma)) + 3);
   const h = goalRow(mh, shape.espalha, size), a = goalRow(ma, shape.espalha, size), map = new Map<number, number>(), share = home / (home + away);
   const put = (x: number, y: number, p: number) => map.set(x * 1000 + y, (map.get(x * 1000 + y) ?? 0) + p);
   for (let i = 0; i < size; i++) for (let j = 0; j < size; j++) {
@@ -279,6 +339,15 @@ export function livePoints(pre: { margin: number; total: number }, sd: { total: 
   }
   const sum = cells.reduce((s, c) => s + c.p, 0);
   return sum > 0 ? cells.map((c) => ({ ...c, p: c.p / sum })) : [{ h: now[0] + (now[0] >= now[1] ? 1 : 0), a: now[1] + (now[0] >= now[1] ? 0 : 1), p: 1 }];
+}
+
+/** Com que unidade se mede a vantagem: um golo, ou uma posse de bola no futebol americano. */
+export const leadUnit = (sport: string): number => (sport === "american-football" ? 8 : 1);
+/** O que falta de um jogo, com a conta certa para cada desporto. */
+export function liveGrid(sport: string, mean: { home: number; away: number }, sd: { total: number; margem: number }, now: readonly [number, number], left: number, own: { forma?: GoalShape; ritmo?: Rhythm; golos?: ScoreRhythm }): Cell[] {
+  if (GOAL_SPORTS.has(sport)) return liveGoals(mean.home, mean.away, own.forma ?? PLAIN_SHAPE, now, left, own.golos);
+  if (sport === "american-football") return livePlays(mean.home, mean.away, now, left, own.golos);
+  return livePoints({ margin: mean.home - mean.away, total: mean.home + mean.away }, sd, now, left, own.ritmo);
 }
 
 export type SetSample = { p: number; toWin: 2 | 3; straight: boolean; total: number };

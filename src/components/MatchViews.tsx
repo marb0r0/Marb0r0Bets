@@ -1,3 +1,4 @@
+import { lisbonTime } from "../lib/hora";
 import { Clock, Crosshair, Trophy } from "lucide-react";
 import type { LiveMatchAgentReport, MatchAgentReport } from "../lib/agent-engine";
 import type { SuperiorAgentSynthesis } from "../lib/agent-intelligence";
@@ -16,10 +17,7 @@ export type MatchBoardViewProps = {
 };
 
 function formatKickoffTime(kickoff: string): string {
-  return new Date(kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return lisbonTime(kickoff);
 }
 
 function formatRelativeCountdown(kickoff: string): string {

@@ -1,3 +1,4 @@
+import { lisbonTime } from "../lib/hora";
 import { percentText } from "../lib/percentagem";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, ChevronRight, Plus, X } from "lucide-react";
@@ -16,12 +17,15 @@ import { dayName } from "./ApostasDoDia";
 import { useBank, Valor } from "./Banca";
 import { BrandSymbol } from "./Brand";
 import SportIcon from "./SportIcon";
+import JogosAoVivo from "./JogosAoVivo";
+import type { LiveSport } from "../lib/jogos-ao-vivo";
+import type { MatchView } from "../lib/football";
 import { BUCKET_NAMES, type LiveMeasure } from "../lib/vivo-medida";
 import { TeamCrest } from "./MatchInsights";
 import Vermelhos from "./Vermelhos";
 
 const two = (value: number) => value.toFixed(2).replace(".", ",");
-const hour = (iso: string) => new Date(iso).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
+const hour = (iso: string) => lisbonTime(iso);
 const TIER_NAME = { cautelosas: "Cautelosa", normais: "Normal", arriscadas: "Arriscada" } as const;
 const domId = (tip: LiveTip) => `vivo-${tipKey(tip).replace(/[^\w-]/g, "_")}`;
 /** "2.ª parte, 63'" lê-se "63'"; o intervalo e o fim vão por extenso. */
@@ -120,24 +124,27 @@ type Filter = "todas" | "abertas" | "certas" | "erradas";
 const FILTERS: ReadonlyArray<{ id: Filter; name: string }> = [{ id: "todas", name: "Todas" }, { id: "abertas", name: "Abertas" }, { id: "certas", name: "Certas" }, { id: "erradas", name: "Erradas" }];
 const fits = (t: LiveTip, filter: Filter) => filter === "todas" || stateOf(t) === ({ abertas: "aberta", certas: "ganha", erradas: "perdida" } as const)[filter];
 
+const ofSport = (t: LiveTip, sport: LiveSport | "") => !sport || (t.sport ?? "football") === sport;
+
 /** Apostas com o jogo a decorrer, enviadas e fechadas como numa conversa. Iguais para toda a gente. */
-export default function Conversa({ slip, togglePick, onOpenGame, onOpenSport, onPicks, onResults }: { slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onOpenGame: (id: string, kickoff: string) => void; onOpenSport: (home: string) => void; onPicks: () => void; onResults: () => void }) {
+export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpenSport, onPicks, onResults }: { matches: MatchView[]; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onOpenGame: (id: string, kickoff: string) => void; onOpenSport: (home: string) => void; onPicks: () => void; onResults: () => void }) {
   const feed = useConversa(), failed = useConversaFalhou(), bank = useBank();
   const [saved, setSaved] = useState<LiveTip[]>([]), [older, setOlder] = useState(false), [away, setAway] = useState(false), [fresh, setFresh] = useState(0);
   const box = useRef<HTMLDivElement>(null), stuck = useRef(true), last = useRef(""), [firstUnread] = useState(seenAt);
-  const [filter, setFilter] = useState<Filter>("todas"), [league, setLeague] = useState(""), [measure, setMeasure] = useState<LiveMeasure | null>(null);
+  const [filter, setFilter] = useState<Filter>("todas"), [league, setLeague] = useState(""), [sport, setSport] = useState<LiveSport | "">(""), [measure, setMeasure] = useState<LiveMeasure | null>(null);
   useEffect(() => { let on = true; void fetchLiveMeasure().then((file) => { if (on) setMeasure(file); }); return () => { on = false; }; }, []);
   useEffect(() => { let on = true; void fetchLiveFile().then((file) => { if (on && file) setSaved(file.apostas); }); return () => { on = false; }; }, []);
 
   const today = dayOf(new Date().toISOString());
   const tips = useMemo(() => mergeTips(saved, feed?.apostas ?? []), [saved, feed]);
   const lines = useMemo(() => {
-    const chosen = tips.filter((t) => fits(t, filter) && (!league || t.liga === league)), whole = filter === "todas" && !league;
+    const chosen = tips.filter((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport)), whole = filter === "todas" && !league && !sport;
     const all = sortLines([...linesOf(chosen, whole ? feed?.eventos ?? [] : []), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]), yesterday = dayOf(new Date(Date.now() - 86_400_000).toISOString());
     return older ? all : all.filter((l) => l.dia >= yesterday);
-  }, [tips, feed, older, filter, league, today]);
-  const leagues = useMemo(() => [...new Set(tips.map((t) => t.liga))].sort((a, b) => a.localeCompare(b, "pt-PT")), [tips]);
-  const hidden = tips.some((t) => fits(t, filter) && (!league || t.liga === league) && !lines.some((l) => l.id === `t:${tipKey(t)}`));
+  }, [tips, feed, older, filter, league, sport, today]);
+  const betsOf = useMemo(() => { const count = new Map<string, number>(); for (const t of tips) count.set(t.matchId, (count.get(t.matchId) ?? 0) + 1); return count; }, [tips]);
+  const leagues = useMemo(() => [...new Set(tips.filter((t) => ofSport(t, sport)).map((t) => t.liga))].sort((a, b) => a.localeCompare(b, "pt-PT")), [tips, sport]);
+  const hidden = tips.some((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport) && !lines.some((l) => l.id === `t:${tipKey(t)}`));
   const mine = counted(tips).filter((t) => t.day === today), won = mine.filter((t) => t.won).length, lost = mine.filter((t) => t.won === false).length, open = tips.filter((t) => stateOf(t) === "aberta");
   const all = counted(tips).filter((t) => t.won !== undefined), allWon = all.filter((t) => t.won).length;
 
@@ -163,6 +170,8 @@ export default function Conversa({ slip, togglePick, onOpenGame, onOpenSport, on
   const following = feed?.seguidos ?? 0;
 
   return (
+    <div className="ao-vivo-pagina">
+    <JogosAoVivo matches={matches} sport={sport} onSport={(next) => { stuck.current = true; last.current = ""; setLeague(""); setSport(next); }} betsOf={betsOf} onOpenGame={onOpenGame} onOpenSport={onOpenSport} />
     <div className="conversa">
       <section className="conversa-janela" aria-label="Conversa das apostas ao vivo">
         <header className="conversa-topo">
@@ -216,6 +225,7 @@ export default function Conversa({ slip, togglePick, onOpenGame, onOpenSport, on
           <button type="button" className="link-btn" onClick={onResults}>Ver todos os resultados <ChevronRight size={15} /></button>
         </section>
       </aside>
+    </div>
     </div>
   );
 }

@@ -1,8 +1,8 @@
 /**
  * Aposta do dia: uma só, igual para todos, com odd real e de um campeonato conhecido.
  *
- * Regra: vitória de uma equipa com odd entre 1,25 e 1,60, no jogo em que a casa cobra menos margem. Entre as regras
- * medidas foi a que menos perdeu; ver "Aposta do dia" em docs/AGENT_ARCHITECTURE.md. Sem jogo que a cumpra não há aposta.
+ * Regra: vitória de uma equipa com odd entre 1,25 e 1,60, mas só quando alguma casa paga pelo menos o preço justo; entre
+ * essas, a que paga melhor. Ver "Aposta do dia" em docs/AGENT_ARCHITECTURE.md. Sem jogo que a cumpra não há aposta.
  */
 import { tierOf, type TierBet } from "./bet-tiers.ts";
 import { dayOf, settlePick, type SavedPick } from "./day-picks.ts";
@@ -14,8 +14,14 @@ export const DAY_BET_LEAGUES: ReadonlySet<string> = new Set([
 const MIN_ODDS = 1.25, MAX_ODDS = 1.6;
 /** Abaixo disto a casa cobra demais: mais vale um dia sem aposta. */
 const MIN_VALUE = 0.95;
-/** Certas em cada 100 e retorno médio por euro, em 1473 dias de julho de 2018 a setembro de 2026, com odds reais. */
-export const DAY_BET_HITS = 70, DAY_BET_RETURN = -0.02;
+/** Um preço muito acima dos outros costuma ser um erro da casa ou outra aposta. */
+const MAX_OVER = 1.06;
+/** Se até aqui ninguém conseguiu comparar casas, escolhe-se com o preço que há. */
+const LAST_CALL = 90 * 60_000;
+/** Certas em cada 100 e retorno médio por euro, em 1215 dias de julho de 2018 a setembro de 2026, com odds reais. */
+export const DAY_BET_HITS = 72, DAY_BET_RETURN = 0.02;
+/** Melhor preço de cada aposta entre as casas comparadas: `jogo|aposta`. */
+export type DayPrices = Readonly<Record<string, { casa: string; odd: number }>>;
 
 export type DayBet = SavedPick & { liga: string; livro: string };
 
@@ -29,24 +35,49 @@ const priced = (match: MatchView, market: "1" | "2"): DayBet | null => {
   };
 };
 
-export function chooseDayBet(matches: readonly MatchView[], day: string, now: number): DayBet | null {
-  const options = matches
+/** O preço mais alto em que se pode acreditar. */
+function withBest(bet: DayBet, prices: DayPrices): DayBet {
+  const best = prices[`${bet.matchId}|${bet.market}`];
+  if (!best || !(best.odd > bet.odds) || best.odd > bet.odds * MAX_OVER) return bet;
+  const odds = Number(best.odd.toFixed(2));
+  return { ...bet, odds, livro: best.casa, tier: tierOf(odds) };
+}
+const byValue = (a: DayBet, b: DayBet) => b.probability * b.odds - a.probability * a.odds || b.probability - a.probability || a.matchId.localeCompare(b.matchId);
+
+/** As vitórias mais perto do preço justo: são estas que vale a pena comparar entre casas. */
+export function dayBetCandidates(matches: readonly MatchView[], day: string, now: number, most = 4): DayBet[] {
+  return matches
     .filter((m) => m.phase === "pre" && DAY_BET_LEAGUES.has(m.leagueId) && Date.parse(m.kickoff) > now && dayOf(m.kickoff) === day)
-    .flatMap((m) => (["1", "2"] as const).flatMap((market) => { const bet = priced(m, market); return bet && bet.odds >= MIN_ODDS && bet.odds <= MAX_ODDS && bet.odds * bet.probability >= MIN_VALUE ? [bet] : []; }));
-  return options.sort((a, b) => b.probability * b.odds - a.probability * a.odds || b.probability - a.probability || a.matchId.localeCompare(b.matchId))[0] ?? null;
+    .flatMap((m) => (["1", "2"] as const).flatMap((market) => { const bet = priced(m, market); return bet && bet.odds >= MIN_ODDS / MAX_OVER && bet.odds <= MAX_ODDS && bet.odds * bet.probability >= MIN_VALUE ? [bet] : []; }))
+    .sort(byValue).slice(0, most);
+}
+
+export function chooseDayBet(matches: readonly MatchView[], day: string, now: number, prices: DayPrices = {}): DayBet | null {
+  const candidates = dayBetCandidates(matches, day, now), inside = (b: DayBet) => b.odds >= MIN_ODDS && b.odds <= MAX_ODDS;
+  const fair = candidates.map((b) => withBest(b, prices)).filter((b) => inside(b) && b.odds * b.probability >= 1).sort(byValue)[0];
+  if (fair) return fair;
+  // Comparou-se e nenhuma casa paga o justo: hoje não há aposta. Sem comparação, decide-se perto do primeiro jogo.
+  if (candidates.some((b) => prices[`${b.matchId}|${b.market}`]) || !candidates.some((b) => Date.parse(b.kickoff) - now <= LAST_CALL)) return null;
+  return candidates.filter(inside)[0] ?? null;
 }
 
 /**
  * Escolhe a de hoje uma vez e não a troca: até ao apito só acompanha a odd. Só um jogo adiado dá lugar a outra.
  */
-export function updateDayBets(saved: readonly DayBet[], matches: readonly MatchView[], voided: ReadonlySet<string>, now: number, keepDays: number): DayBet[] {
+export function updateDayBets(saved: readonly DayBet[], matches: readonly MatchView[], voided: ReadonlySet<string>, now: number, keepDays: number, prices: DayPrices = {}): DayBet[] {
   const byId = new Map(matches.map((m) => [m.id, m])), today = dayOf(new Date(now).toISOString());
   const kept = saved.filter((p) => Date.parse(p.kickoff) > now - keepDays * 86_400_000 && (p.won !== undefined || !voided.has(p.matchId))).map((p): DayBet => {
     const match = byId.get(p.matchId);
-    if (match?.phase === "pre" && Date.parse(match.kickoff) > now && dayOf(match.kickoff) === p.day) return priced(match, p.market as "1" | "2") ?? p;
+    if (match?.phase === "pre" && Date.parse(match.kickoff) > now && dayOf(match.kickoff) === p.day) {
+      const fresh = priced(match, p.market as "1" | "2");
+      if (!fresh) return p;
+      const best = withBest(fresh, prices);
+      // Sem nova comparação, fica o preço da casa onde foi escolhida.
+      return best.livro === fresh.livro && p.livro !== fresh.livro && p.odds > fresh.odds ? { ...fresh, odds: p.odds, livro: p.livro, tier: p.tier } : best;
+    }
     return settlePick(p, match);
   });
-  const fresh = kept.some((p) => p.day === today) ? null : chooseDayBet(matches, today, now);
+  const fresh = kept.some((p) => p.day === today) ? null : chooseDayBet(matches, today, now, prices);
   return fresh ? [...kept, fresh] : kept;
 }
 

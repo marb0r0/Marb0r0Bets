@@ -14,11 +14,12 @@ import { MARKET_TITLES } from "../src/lib/bet-tiers.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
 import { loadElo, loadLiveMeasure, loadLiveTips, loadPoints, loadPublicPicks } from "./dados.ts";
+import { isMeasured, LIVE_LEAGUES, type LiveMeasure } from "../src/lib/vivo-medida.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, KEEP = 10 * DAY, HOUR = 3_600_000;
 export const conversaStore = (): Store => sharedStore("conversa-v1");
-type Options = { now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
+type Options = { now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
 /** Só se carrega quando é preciso: o quadro puxa metade do servidor. */
 const liveBoard = async (date: string) => (await import("./handlers/football-board.ts")).currentBoard(date);
 
@@ -58,7 +59,7 @@ async function turn(options: Options): Promise<Feed> {
     const price = await (options.prices ?? livePrices)(turnOf.matches.filter((m) => m.phase === "in"), now).catch(() => null);
     if (price) next = advance(feed, { ...turnOf, price });
   }
-  if (measure && Object.keys(measure.desportos).length > 1) next = advanceSports(next, { events: await (options.events ?? sportEvents)(now).catch(() => []), before: feed, measure, now, paused, experience: experienceOf(past.filter((t) => t.sport), liveGroupOf) });
+  if (measure && Object.keys(measure.desportos).length > 1) next = advanceSports(next, { events: await (options.events ?? sportEvents)(now, measure).catch(() => []), before: feed, measure, now, paused, experience: experienceOf(past.filter((t) => t.sport), liveGroupOf) });
   // Uma aposta do bot pode ter entrado enquanto se liam os jogos.
   const latest = await store.get<Feed>("conversa").catch(() => null), known = new Set(next.apostas.map(tipKey));
   const late = (latest?.apostas ?? []).filter((t) => !known.has(tipKey(t)) && now - Date.parse(t.em) < HOUR);
@@ -71,13 +72,13 @@ async function turn(options: Options): Promise<Feed> {
 }
 const DATE = (day: string) => `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
 /** Jogos de hoje das provas com medição ao vivo. De madrugada ainda decorrem os americanos do dia anterior. */
-async function sportEvents(now: number): Promise<MultiSportEvent[]> {
+async function sportEvents(now: number, measure: LiveMeasure): Promise<MultiSportEvent[]> {
+  const measured = new Set(LIVE_LEAGUES.map((l) => l.slug).filter((slug) => isMeasured(measure, slug)));
   const [elo, points] = await Promise.all([loadElo(), loadPoints()]);
   setElo(elo); setPoints(points);
   const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" }).format(now)), days = hour < 10 ? [footballDateKey(-1), footballDateKey(0)] : [footballDateKey(0)];
-  return (await Promise.all(days.map((day) => { const names = leaguesOnDay(DATE(day)).filter((l) => LIVE_SLUGS.has(l.slug)).map((l) => l.name); return names.length ? loadMultiSportEventsForDateStr(DATE(day), true, new Set(names)) : []; }))).flat();
+  return (await Promise.all(days.map((day) => { const names = leaguesOnDay(DATE(day)).filter((l) => measured.has(l.slug)).map((l) => l.name); return names.length ? loadMultiSportEventsForDateStr(DATE(day), true, new Set(names)) : []; }))).flat();
 }
-const LIVE_SLUGS = new Set(["nba", "wnba", "nhl", "nfl"]);
 const PRICES_CAP = 92;
 /** Que mercados trouxe a última leitura, para se poder conferir. */
 export type PriceNote = { em: number; jogos: number; mercados: string[]; erro?: string };

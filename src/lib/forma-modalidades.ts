@@ -1,3 +1,4 @@
+import { lisbonDay } from "./hora.ts";
 /** Últimos jogos e confrontos diretos de um jogo das outras modalidades, pedidos só quando se abre o cartão. */
 import { HISTORY_LEAGUES } from "./ligas-modalidades.ts";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
@@ -27,7 +28,7 @@ export function fetchSportForm(event: MultiSportEvent): Promise<SportForm | null
   return task;
 }
 
-const day = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+const day = (iso: string) => lisbonDay(iso);
 /** "jogou ontem", "2 dias de descanso". Só interessa quando o descanso é curto. */
 export function restLabel(last: string | undefined, start: string): string | null {
   if (!last) return null;

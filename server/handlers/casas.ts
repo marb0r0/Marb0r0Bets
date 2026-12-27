@@ -8,21 +8,38 @@ import { nameLikeness } from "../ao-vivo.ts";
 import { requireSession } from "../auth.ts";
 import { absencesOf } from "../baixas.ts";
 import { applySecurityHeaders, checkRateLimit, getClientAddress, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
-import { DAY, sharedStore } from "../memoria.ts";
+import { DAY, sharedStore, type Store } from "../memoria.ts";
 
-type Fixture = { id?: number; date?: string | { timestamp?: number }; game?: { id?: number; date?: { timestamp?: number } }; fixture?: { id?: number; date?: string }; teams?: { home?: { name?: string }; away?: { name?: string } } };
-type Slim = [id: number, at: number, home: string, away: string];
+type Fixture = { id?: number; date?: string | { timestamp?: number }; game?: { id?: number; date?: { timestamp?: number } }; fixture?: { id?: number; date?: string }; teams?: { home?: { name?: string; logo?: string }; away?: { name?: string; logo?: string } } };
+type Slim = [id: number, at: number, home: string, away: string, homeLogo?: string, awayLogo?: string];
 /** Quanto do dia pode ir para comparar casas: o resto fica para o bot, para as lesões e para os jogos do dia. */
 const CAP: Record<PriceSport, number> = { football: 60, handball: 75, volleyball: 75, basketball: 90, hockey: 90, "american-football": 90, baseball: 90, rugby: 90 };
 /** Cada desporto guarda o número e a hora do jogo num sítio diferente. */
 const slimOf = (r: Fixture): Slim | null => {
   const id = r.fixture?.id ?? r.game?.id ?? r.id, raw = r.fixture?.date ?? r.game?.date ?? r.date, at = typeof raw === "string" ? Date.parse(raw) : Number(raw?.timestamp) * 1000, home = r.teams?.home?.name, away = r.teams?.away?.name;
-  return id && home && away && Number.isFinite(at) ? [id, at, home, away] : null;
+  return id && home && away && Number.isFinite(at) ? [id, at, home, away, r.teams?.home?.logo ?? "", r.teams?.away?.logo ?? ""] : null;
 };
+
+/** Que jogo da lista é este, pelo nome das equipas e pela hora. */
+function sameGame(list: readonly Slim[], home: string, away: string, at: number): Slim | null {
+  let best: Slim | null = null, top = 0;
+  for (const row of list) {
+    if (!(Math.abs(row[1] - at) <= 90 * 60_000)) continue;
+    const x = nameLikeness(home, row[2]), y = nameLikeness(away, row[3]), sure = Math.min(x, y) >= 0.5 || (Math.max(x, y) >= 0.9 && Math.min(x, y) >= 0.3);
+    if (sure && x + y > top) { top = x + y; best = row; }
+  }
+  return best;
+}
+const CREST = /^https:\/\/media[\w-]*\.api-sports\.io\//;
+/** Emblemas dos jogos do dia, da lista que já se lê para comparar as odds: não gasta pedidos. */
+export async function dayCrests(day: string, store: Store = sharedStore("jogos-api-v2")): Promise<(home: string, away: string, at: number) => [string | null, string | null]> {
+  const list = (await store.get<Slim[]>(day).catch(() => null)) ?? [];
+  return (home, away, at) => { const row = sameGame(list, home, away, at), ok = (url?: string) => (url && CREST.test(url) ? url : null); return row ? [ok(row[4]), ok(row[5])] : [null, null]; };
+}
 
 /** O número do jogo na fonte das odds, pelo nome das equipas e pela hora. */
 export async function findFixture(home: string, away: string, at: number, reach: Reach, sport: PriceSport = "football"): Promise<number | null> {
-  const store = reach.store ?? sharedStore("jogos-api-v1"), day = new Date(at).toISOString().slice(0, 10), kept = sport === "football" ? day : `${sport}|${day}`;
+  const store = reach.store ?? sharedStore("jogos-api-v2"), day = new Date(at).toISOString().slice(0, 10), kept = sport === "football" ? day : `${sport}|${day}`;
   let list = await store.get<Slim[]>(kept).catch(() => null);
   if (!list) {
     const reply = await askApi<Fixture>(sport, `${sport === "football" ? "fixtures" : "games"}?date=${day}`, CAP[sport], reach);
@@ -30,13 +47,7 @@ export async function findFixture(home: string, away: string, at: number, reach:
     list = reply.rows.map(slimOf).filter((r): r is Slim => r !== null);
     await store.set(kept, list, DAY / 2).catch(() => undefined);
   }
-  let best: number | null = null, top = 0;
-  for (const [id, start, h, a] of list) {
-    if (!(Math.abs(start - at) <= 90 * 60_000)) continue;
-    const x = nameLikeness(home, h), y = nameLikeness(away, a), sure = Math.min(x, y) >= 0.5 || (Math.max(x, y) >= 0.9 && Math.min(x, y) >= 0.3);
-    if (sure && x + y > top) { top = x + y; best = id; }
-  }
-  return best;
+  return sameGame(list, home, away, at)?.[0] ?? null;
 }
 
 /** Casa e odd do melhor preço para cada escolha publicada: `jogo|aposta`, e nas outras modalidades também o texto dela. */
@@ -47,7 +58,8 @@ const sportOf = (p: AnyPick): PriceSport | null => (!p.sport ? "football" : (PRI
 const keyOf = (p: AnyPick) => (p.sport ? `${p.matchId}|${p.market}|${p.title}` : `${p.matchId}|${p.market}`);
 async function publishedPicks(): Promise<AnyPick[]> {
   const [football, sports] = await Promise.all([loadPublicPicks().catch(() => null), loadSportPicks().catch(() => null)]);
-  return [...allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }), ...(sports?.escolhas ?? [])];
+  // As candidatas a aposta do dia vão à frente: sem o preço delas não há escolha.
+  return [...allFootball({ futebol: football?.candidatas ?? [], destaques: allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }) }), ...(sports?.escolhas ?? [])];
 }
 /** As escolhas de hoje já aparecem com o melhor preço. Cada jogo pede-se poucas vezes por dia, para caber no plano gratuito. */
 export async function bestPrices(reach: Reach, picks?: AnyPick[]): Promise<BestPrices> {
@@ -59,7 +71,8 @@ export async function bestPrices(reach: Reach, picks?: AnyPick[]): Promise<BestP
   for (const p of list) games.set(p.matchId, [...(games.get(p.matchId) ?? []), p]);
   const open = new Set(list.map(keyOf)), next = { em: now, precos: Object.fromEntries(Object.entries(saved.precos).filter(([key]) => open.has(key))), lidos: Object.fromEntries(Object.entries(saved.lidos).filter(([id]) => games.has(id))) };
   await store.set("hoje", next, DAY).catch(() => undefined);
-  const due = [...games].filter(([id]) => now - (next.lidos[id] ?? 0) > AUTO_AGE).sort((a, b) => a[1][0].kickoff.localeCompare(b[1][0].kickoff)).slice(0, AUTO_AT_ONCE);
+  const first = new Set(list.filter((p) => "livro" in p).map((p) => p.matchId));
+  const due = [...games].filter(([id]) => now - (next.lidos[id] ?? 0) > AUTO_AGE).sort((a, b) => Number(first.has(b[0])) - Number(first.has(a[0])) || a[1][0].kickoff.localeCompare(b[1][0].kickoff)).slice(0, AUTO_AT_ONCE);
   // Um de cada vez, para a conta dos pedidos do dia ficar certa.
   const spent = new Set<PriceSport>();
   for (const [id, own] of due) {
@@ -93,6 +106,12 @@ export default async function casasHandler(req: ApiRequest, res: ApiResponse) {
     if ("error" in day) return res.status(503).json({ motivo: day.error, faltas: [] });
     res.setHeader("Cache-Control", "public, s-maxage=1800, stale-while-revalidate=3600");
     return res.status(200).json(day);
+  }
+  if (readQueryString(req, "candidatas") === "1") {
+    // Só o preço de jogos que já são públicos, para a recolha escolher a aposta do dia.
+    const ids = new Set((await loadPublicPicks().catch(() => null))?.candidatas?.map(keyOf)), all = ids.size ? await bestPrices(reach) : {};
+    res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
+    return res.status(200).json({ melhores: Object.fromEntries(Object.entries(all).filter(([key]) => ids.has(key))) });
   }
   if (!requireSession(req, res, "user")) return;
   if (!checkRateLimit(`casas:${getClientAddress(req)}`, 30, 10 * 60_000).allowed) return res.status(429).json({ error: "too_many_requests" });

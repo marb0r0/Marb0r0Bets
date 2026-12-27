@@ -1,9 +1,10 @@
+import { lisbonDay } from "./hora.ts";
 /** Partilhar um jogo e guardá-lo no calendário. */
 import { clampOffset, dayOffset } from "./calendar-month.ts";
 
 type Game = { id: string; home: string; away: string; league: string; kickoff: string };
 const lisbon = (iso: string, options: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString("pt-PT", { timeZone: "Europe/Lisbon", ...options });
-const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" }).replace(/-/g, "");
+const dayOf = (iso: string) => lisbonDay(iso).replace(/-/g, "");
 
 export const gameUrl = (game: Pick<Game, "id" | "kickoff">, origin: string): string =>
   `${origin}/?${new URLSearchParams({ jogo: game.id, dia: dayOf(game.kickoff) })}`;

@@ -132,10 +132,6 @@ test("closing-lines and bankroll routes reject invalid methods via router", asyn
   const bankrollGet = createMockResponse();
   await router({ method: "GET", url: "/api/router?__route=bankroll/place", headers: {} }, bankrollGet);
   assert.equal(bankrollGet.statusCode, 405);
-
-  const slotsPost = createMockResponse();
-  await router({ method: "POST", url: "/api/router?__route=betclic-slots", headers: {} }, slotsPost);
-  assert.equal(slotsPost.statusCode, 405);
 });
 
 test("getClientAddress prefers x-vercel-forwarded-for when present", () => {
@@ -150,7 +146,7 @@ test("getClientAddress prefers x-vercel-forwarded-for when present", () => {
   );
 });
 
-test("telegram GET metadata/audit/study endpoints and slots operational endpoints require auth when configured", async () => {
+test("telegram GET metadata/audit/study endpoints require auth when configured", async () => {
   const prevPass = process.env.APP_ACCESS_PASSWORD;
   const prevSec = process.env.APP_SESSION_SECRET;
   process.env.APP_ACCESS_PASSWORD = "strong-test-password-1234";
@@ -160,13 +156,6 @@ test("telegram GET metadata/audit/study endpoints and slots operational endpoint
       const res = createMockResponse();
       await router({ method: "GET", url: `/api/router?__route=${route}`, headers: {} }, res);
       assert.equal(res.statusCode, 401, `${route} should return 401 without session`);
-      assert.equal(res.headers["Cache-Control"], "no-store");
-    }
-
-    for (const qs of ["coverage=1", "lookup=sweet-bonanza", "refresh=1"]) {
-      const res = createMockResponse();
-      await router({ method: "GET", url: `/api/router?__route=betclic-slots&${qs}`, headers: {} }, res);
-      assert.equal(res.statusCode, 401, `betclic-slots?${qs} should return 401 without session`);
       assert.equal(res.headers["Cache-Control"], "no-store");
     }
   } finally {

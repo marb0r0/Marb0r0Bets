@@ -1,7 +1,8 @@
+import { lisbonDay } from "./hora.ts";
 /** Tempo passado na app em cada dia, só neste dispositivo. */
 type Store = Pick<Storage, "getItem" | "setItem">;
 export const USAGE_KEY = "marb0ro-bets:tempo-uso:v1";
-const dayKey = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+const dayKey = (ms: number) => lisbonDay(ms);
 
 function read(storage: Store): Record<string, number> {
   try {

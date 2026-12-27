@@ -1,3 +1,4 @@
+import { lisbonDay } from "../lib/hora";
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { loadBetLedger } from "../lib/bet-ledger";
@@ -10,7 +11,7 @@ import SportIcon from "./SportIcon";
 
 const SEEN = "marb0ro-resumo-visto";
 const pct = (v: number) => `${Math.round(v * 100)}%`, day = (iso: string) => `${Number(iso.slice(8))}/${Number(iso.slice(5, 7))}`;
-const lisbon = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+const lisbon = () => lisbonDay(Date.now());
 const monthName = (m: string) => { const t = new Date(`${m}-15T12:00:00Z`).toLocaleDateString("pt-PT", { month: "long", year: "numeric", timeZone: "UTC" }); return t[0].toUpperCase() + t.slice(1); };
 const against = (g: GroupLine) => `${g.certas} em ${g.total}, esperavam-se ${Math.round(g.previsto)}`;
 const euro = (v: number) => `${Math.abs(v).toFixed(2).replace(".", ",")} €`;

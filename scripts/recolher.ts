@@ -28,13 +28,13 @@ import { RACE_VERSION, raceDates, SEASON_LEAGUES, simulateSeason, titleRace, typ
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
 import { buildSnapshot, fairFromOdds, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
-import { allFootball, buildDayPicks, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
+import { dayOf, allFootball, buildDayPicks, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
 import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds, type MatchView } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
 import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
 import { setCouncil, type CouncilFile } from "../src/lib/conselho.ts";
 import { OPEN_LEAGUE_IDS, type OpenFile } from "../src/lib/open-leagues.ts";
-import { updateDayBets } from "../src/lib/aposta-dia.ts";
+import { dayBetCandidates, updateDayBets, type DayPrices } from "../src/lib/aposta-dia.ts";
 import { learn } from "../src/lib/learning.ts";
 import { suspended } from "../src/lib/experiencia.ts";
 import { closingChance } from "../src/lib/qualidade.ts";
@@ -91,6 +91,13 @@ async function readAppAbsences(day: string): Promise<AbsenceRow[]> {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const body = (await response.json()) as { faltas?: AbsenceRow[] };
   return Array.isArray(body.faltas) ? body.faltas : [];
+}
+
+/** As casas comparam-se no servidor, que tem a chave; aqui só se lê o melhor preço das candidatas de hoje. */
+async function readAppPrices(): Promise<DayPrices> {
+  const response = await fetch(`${APP_URL}/api/casas?candidatas=1`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return ((await response.json()) as { melhores?: DayPrices }).melhores ?? {};
 }
 
 export async function collect(options: { dir: string; now?: Date; version?: string; leagues?: string[]; sports?: boolean; pauseMs?: number; prices?: number; log?: (line: string) => void }) {
@@ -322,10 +329,12 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     const fechoP = p.fechoP ?? closingChance(p.market, closing.get(p.matchId) ?? null);
     return fechoP === null ? p : { ...p, fechoP: Number(fechoP.toFixed(4)) };
   });
-  const destaques = updateDayBets(before?.destaques ?? [], [...pickMatches, ...ended], voided, nowMs, PUBLIC_DAYS);
+  const bestOdds = await readAppPrices().catch((): DayPrices => ({}));
+  const destaques = updateDayBets(before?.destaques ?? [], [...pickMatches, ...ended], voided, nowMs, PUBLIC_DAYS, bestOdds);
+  const candidatas = dayBetCandidates(pickMatches, dayOf(nowIso), nowMs);
   const latest = destaques[destaques.length - 1];
   log(`aposta do dia: ${latest ? `${latest.day} ${latest.title} (${latest.odds})` : "nenhuma"}`);
-  if (signed.length || destaques.length) write("escolhas.json", { em: nowIso, desde: before?.desde ?? nowIso, escolhas: signed, destaques } satisfies PublicPicks);
+  if (signed.length || destaques.length) write("escolhas.json", { em: nowIso, desde: before?.desde ?? nowIso, escolhas: signed, destaques, candidatas } satisfies PublicPicks);
 
   // 4. Pressão, onzes e perfis
   const sheets = new Map([0, 1, 2].map((n) => [monthBack(n), read<SheetFile>(`fichas/${monthBack(n)}.json`, {})]));

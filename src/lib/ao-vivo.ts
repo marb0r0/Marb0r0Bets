@@ -51,6 +51,18 @@ export function applyLive(match: MatchView, state: LiveState): MatchView {
   };
 }
 
+/** Um jogo que chegou igual ao que já cá estava fica o mesmo objeto: o cartão dele não se volta a desenhar. */
+export function keepSame(incoming: MatchView[], current: MatchView[]): MatchView[] {
+  const known = new Map(current.map((m) => [m.id, m]));
+  const next = incoming.map((m) => {
+    const old = known.get(m.id);
+    if (!old || old === m) return m;
+    if (old.phase !== m.phase || old.detail !== m.detail || old.homeScore !== m.homeScore || old.awayScore !== m.awayScore) return m;
+    return JSON.stringify(old) === JSON.stringify(m) ? old : m;
+  });
+  return next.length === current.length && next.every((m, i) => m === current[i]) ? current : next;
+}
+
 /**
  * O quadro completo chega com atraso (há cópias pelo caminho). Um jogo atualizado depois de ele ser feito
  * fica com o estado mais novo, para o resultado nunca andar para trás nem repetir o aviso de golo.

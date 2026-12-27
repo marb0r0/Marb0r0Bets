@@ -32,10 +32,18 @@ const PICKS = { em: at(-20), desde: at(-4000), escolhas: [
 ], destaques: [{ ...pick("normais", "9004", "Crystal Palace – Arsenal", at(200), "2", "Arsenal vence", 0.7074, 1.38, { casa: true }), liga: "Premier League", livro: "DraftKings" }] };
 const STANDINGS = { season: { displayName: "2026-27 Portuguese Primeira Liga" }, children: [{ name: "Liga", standings: { entries: [["437", "FC Porto", "Champions League"], ["1929", "Benfica", "Champions League qualifying"], ["2250", "Sporting CP", "Europa League"], ["21610", "Estrela", ""], ["12216", "Estoril", "Relegation"]].map(([id, name, note], i) => ({ team: { id, displayName: name }, ...(note ? { note: { description: note } } : {}), stats: [["rank", i + 1], ["gamesPlayed", 15], ["wins", 12 - i], ["ties", 1], ["losses", 2 + i], ["pointsFor", 30 - i], ["pointsAgainst", 10 + i], ["pointDifferential", 20 - 2 * i], ["points", 37 - 3 * i]].map(([n, v]) => ({ name: n, displayValue: String(v) })) })) } }] };
 
+/** Outras modalidades a decorrer; no râguebi a fonte deixa o relógio parado em 1'. */
+const LIVE = (id, start, detail, home, away, period) => { const g = game(id, "", start, "in", detail, home, away); for (const s of [g.status, g.competitions[0].status]) s.period = period; return g; };
+const SPORTS = {
+  nba: [LIVE("9101", at(-60), "5:12 - 3rd", ["13", "Los Angeles Lakers", 71], ["2", "Boston Celtics", 68], 3), LIVE("9102", at(-20), "3:40 - 1st", ["9", "Golden State Warriors", 18], ["7", "Denver Nuggets", 22], 1)],
+  nhl: [LIVE("9103", at(-50), "11:03 - 2nd", ["1", "Boston Bruins", 2], ["10", "Montreal Canadiens", 1], 2)],
+  270559: [LIVE("9104", at(-75), "1'", ["25922", "Stade Toulousain", 17], ["119318", "La Rochelle", 12], 2)],
+};
 const answer = (url) => {
   const { pathname: p, searchParams: q } = url;
   if (p === "/api/auth/session") return { authenticated: true, role: "user", configured: true };
   if (p === "/api/dados/escolhas") return { escolhas: PICKS };
+  if (p.includes("multi-sport/scoreboard")) return { events: (q.get("date") ?? "").replace(/-/g, "") === day(at(0)).replace(/-/g, "") ? SPORTS[q.get("slug")] ?? [] : [] };
   if (p.endsWith("/scoreboard")) { const league = p.split("/").at(-2), date = q.get("dates"); return { events: !date || date === day(at(0)).replace(/-/g, "") ? GAMES[league] ?? [] : [] }; }
   if (p.endsWith("/standings")) return STANDINGS;
   return {};
@@ -74,6 +82,7 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
   if (id === "hoje") { has("Aposta do dia"); has("Arsenal vence"); has("Santa Clara ou empate"); hasNot("Percebi"); }
   if (id === "jogos") { has("FC Porto"); has("Terminados"); hasNot("100%"); has("Sem o minuto do jogo"); }
   if (id === "prognosticos") { has("Benfica vence"); if (screen === "computador") has("Sem cautelosas"); }
+  if (id === "vivo") { has("jogos a decorrer"); has("FC Porto"); has("Los Angeles Lakers"); has("Boston Bruins"); has("Stade Toulousain"); hasNot("\n1'\n"); }
   if (id === "equipas") { has("época 2026-27"); has("Descida"); hasNot("Portuguese"); }
   // A mesma aposta tem de ter a mesma percentagem em todas as páginas.
   if (id === "hoje" || id === "prognosticos") for (const [, chance] of seen.text.matchAll(/(\d+)%\s+Arsenal vence/g)) { arsenal.add(chance); }

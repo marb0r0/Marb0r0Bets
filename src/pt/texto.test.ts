@@ -48,9 +48,3 @@ test("clubes, seleções e provas ficam como se escrevem em Portugal", () => {
   for (const name of ["Jordan Pickford", "Enner Valencia", "Paris Saint-Germain", "Premier League", "Twin Spin", "Fernando Guimaraesinho"]) assert.equal(pt(name), name);
 });
 
-test("a explicação das slots fica em português, com concordância", () => {
-  assert.equal(pt("10 Free Spins com Wilds"), "10 rodadas grátis com Wilds");
-  assert.equal(pt("Regista os teus spins reais"), "Regista as tuas rodadas reais");
-  assert.equal(pt("Cada spin em slots"), "Cada rodada em slots");
-  assert.equal(pt("1 em 43 sp"), "1 em 43 rodadas");
-});

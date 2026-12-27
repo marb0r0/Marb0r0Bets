@@ -1,3 +1,4 @@
+import { formatter } from "./hora.ts";
 import { withAbsences, type Absences } from "./baixas.ts";
 import { applyLive, needsLive, type LiveState } from "./ao-vivo.ts";
 import { OPEN_COMPETITIONS, OPEN_LEAGUE_IDS } from "./open-leagues.ts";
@@ -1242,7 +1243,7 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
   mapped.preMatch=preMatchPrices(mapped.id,phase,comp?.odds?.[0]);
   return applyHistoricalStrengthToMatch(mapped, history);
 }
-export function footballDateKey(offset:number){const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Lisbon",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));const d=new Date(Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day)+offset));return d.getUTCFullYear()+String(d.getUTCMonth()+1).padStart(2,"0")+String(d.getUTCDate()).padStart(2,"0");}
+export function footballDateKey(offset:number){const parts=formatter("en-CA",{timeZone:"Europe/Lisbon",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));const d=new Date(Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day)+offset));return d.getUTCFullYear()+String(d.getUTCMonth()+1).padStart(2,"0")+String(d.getUTCDate()).padStart(2,"0");}
 function dateKey(offset:number){return footballDateKey(offset);}
 function isBrowserHttp(){
   return typeof window!=="undefined"&&typeof window.location?.origin==="string"&&/^https?:\/\//i.test(window.location.origin);
@@ -1355,7 +1356,8 @@ async function fetchOne(
   competition:Competition,
   date:string,
   history:HistoricalMatchResult[],
-  rateState?:{rateLimitHits:number;aborted:boolean}
+  rateState?:{rateLimitHits:number;aborted:boolean},
+  only?:ReadonlySet<string>
 ):Promise<{matches:MatchView[];ok:boolean;rateLimited?:boolean;unsupported?:boolean}>{
   const skipExp=unsupportedLeagueUntil.get(competition.id);
   if(skipExp&&skipExp>Date.now())return {matches:[],ok:true,unsupported:true};
@@ -1392,7 +1394,7 @@ async function fetchOne(
         return {matches:[],ok:false};
       }
       const payload=await response.json() as EspnScoreboard;
-      return {matches:(payload.events??[]).map(e=>mapEvent(e,competition,history)).filter((m):m is MatchView=>Boolean(m)),ok:true};
+      return {matches:(payload.events??[]).filter(e=>!only||only.has(String(e.id))).map(e=>mapEvent(e,competition,history)).filter((m):m is MatchView=>Boolean(m)),ok:true};
     }catch{
       if(attempt===0&&!(rateState?.aborted)){
         await pause(150);
@@ -1536,12 +1538,14 @@ export async function refreshLiveMatches(current:MatchView[]):Promise<MatchView[
   if(isEspnRateLimited())return open;
   const history=readHistoricalForecastResults();
   // De madrugada ainda há jogos do dia anterior a decorrer.
-  const night=new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Lisbon",hour:"2-digit",hourCycle:"h23"}).format(new Date(now))<"05";
+  const night=formatter("en-GB",{timeZone:"Europe/Lisbon",hour:"2-digit",hourCycle:"h23"}).format(new Date(now))<"05";
   const dates=night?[dateKey(0),dateKey(-1)]:[dateKey(0)];
   const rateState={rateLimitHits:0,aborted:false};
+  // Só se fazem contas para os jogos que estão a ser seguidos, e não para o campeonato inteiro.
+  const ids=new Set(followed.map(match=>match.id));
   const results=await Promise.all(liveLeagueIds.flatMap(id=>{
     const competition=COMPETITIONS.find(item=>item.id===id);
-    return competition?dates.map(date=>fetchOne(competition,date,history,rateState)):[];
+    return competition?dates.map(date=>fetchOne(competition,date,history,rateState,ids)):[];
   }));
   return [...results.flatMap(result=>result.matches),...await open];
 }

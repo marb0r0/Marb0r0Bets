@@ -1,10 +1,11 @@
+import { lisbonDay } from "../lib/hora";
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useRegisto } from "../hooks/useRegisto";
 import { periods, SPANS, updateCounts, type CountSport, type Span } from "../lib/contagem";
 
 const SPORTS: ReadonlyArray<{ id: CountSport; name: string }> = [{ id: "tudo", name: "Tudo" }, { id: "f", name: "Futebol" }, { id: "m", name: "Outras modalidades" }, { id: "v", name: "Ao vivo" }];
-const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+const today = () => lisbonDay(Date.now());
 
 const AROUND = 2 * Math.PI * 74;
 const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];

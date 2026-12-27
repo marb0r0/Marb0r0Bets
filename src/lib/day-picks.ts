@@ -1,3 +1,4 @@
+import { lisbonDay } from "./hora.ts";
 /** As melhores apostas do dia, por nível de risco, e o registo de como correram. */
 import { absenceLine } from "./baixas.ts";
 import { buildBetTiers, tierOf, TIERS, type BetTiers, type TierBet, type TierId } from "./bet-tiers.ts";
@@ -144,7 +145,7 @@ export function loadSavedPicks(storage: Store): SavedPick[] {
 }
 
 /** Dia em Portugal, em AAAA-MM-DD. */
-export const dayOf = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+export const dayOf = (iso: string) => lisbonDay(iso);
 
 export const toSavedPick = (match: MatchView, bet: TierBet, tier: TierId): SavedPick => ({
   day: dayOf(match.kickoff), tier, matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market: bet.market, title: bet.title,
@@ -218,8 +219,8 @@ export function hitRange(won: number, done: number): [number, number] {
 
 /** Registo público, igual para todos: a recolha grava antes dos jogos o que a página mostra. */
 export const PUBLIC_DAYS = 60;
-/** `destaques`: a aposta de cada dia. `pausa`: o administrador desligou as recomendações. */
-export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[]; destaques?: DayBet[]; pausa?: true };
+/** `destaques`: a aposta de cada dia. `candidatas`: as que se comparam entre casas antes de a escolher. `pausa`: o administrador desligou as recomendações. */
+export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[]; destaques?: DayBet[]; candidatas?: DayBet[]; pausa?: true };
 
 /**
  * Os números a mostrar de uma escolha que ainda não começou, iguais em todas as páginas: nas apostas de resultado vale a

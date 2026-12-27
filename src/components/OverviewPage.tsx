@@ -1,3 +1,4 @@
+import { lisbonTime } from "../lib/hora";
 import { isAdmin } from "../lib/role";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -59,15 +60,6 @@ import {
   type SuperiorAgentSynthesis,
 } from "../lib/agent-intelligence";
 import type { ClosingLineItem } from "../lib/server-sync";
-import {
-  BETCLIC_PT_SLOTS,
-  formatSlotProbabilityPct,
-  loadSlotFavorites,
-  loadSlotRtpOverrides,
-  loadSlotSessions,
-  reclockSlotBonusForecast,
-} from "../lib/betclic-slots";
-import { evaluateSlotAgentCouncil } from "../lib/slot-agents";
 import AICopilotCard from "./AICopilotCard";
 import LiveValueCalculator from "./LiveValueCalculator";
 import { MatchCard } from "./MatchCenter";
@@ -253,47 +245,6 @@ export default function OverviewPage({
     [agentDecisions]
   );
 
-  const [slotSyncTick, setSlotSyncTick] = useState(0);
-  const [slotNowMs, setSlotNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const bump = () => setSlotSyncTick((t) => t + 1);
-    window.addEventListener("marb0ro:hydrated", bump);
-    window.addEventListener("marb0ro:state-updated", bump);
-    const timer = window.setInterval(() => setSlotNowMs(Date.now()), 15_000);
-    return () => {
-      window.removeEventListener("marb0ro:hydrated", bump);
-      window.removeEventListener("marb0ro:state-updated", bump);
-      window.clearInterval(timer);
-    };
-  }, []);
-
-  const slotCouncil = useMemo(
-    () =>
-      evaluateSlotAgentCouncil(BETCLIC_PT_SLOTS, {
-        strategy: "balanced",
-        betPerSpin: 0.4,
-        sessionBudget: 20,
-        nowMs: slotNowMs,
-        rtpOverrides:
-          typeof window === "undefined" ? {} : loadSlotRtpOverrides(window.localStorage),
-        sessions:
-          typeof window === "undefined" ? {} : loadSlotSessions(window.localStorage),
-        favorites:
-          typeof window === "undefined" ? [] : loadSlotFavorites(window.localStorage),
-      }),
-    [slotSyncTick, slotNowMs]
-  );
-
-  const slotTopForecast = useMemo(
-    () =>
-      slotCouncil.topPick
-        ? reclockSlotBonusForecast(slotCouncil.topPick.forecast, slotNowMs)
-        : null,
-    [slotCouncil.topPick, slotNowMs]
-  );
-
   const topPreMatchOpportunities = useMemo(
     () =>
       rankTopPreMatchMultiMarketOpportunities(
@@ -409,10 +360,7 @@ export default function OverviewPage({
   }, [matches]);
 
   const lastUpdate = board?.generatedAt
-    ? new Date(board.generatedAt).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
+    ? lisbonTime(board.generatedAt)
     : "—";
 
   const latestDailyReport = useMemo(() => {
@@ -821,7 +769,7 @@ export default function OverviewPage({
                     <div className="verdict-card-head">
                       <div>
                         <span className="muted-label">
-                          {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" })}
+                          {report.league} · {lisbonTime(report.kickoff)}
                           {report.enriched ? " · ESPN Summary" : ""}
                         </span>
                         <h4>{report.match}</h4>
@@ -1142,7 +1090,7 @@ export default function OverviewPage({
                     <div className="verdict-card-head">
                       <div>
                         <span className="muted-label">
-                          {report.league} · {new Date(report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" })}
+                          {report.league} · {lisbonTime(report.kickoff)}
                           {report.enriched ? " · ESPN Summary" : ""}
                         </span>
                         <h4>{report.match}</h4>
@@ -1240,10 +1188,7 @@ export default function OverviewPage({
                         <span className="muted-label">
                           <span className="top-live-rank">#{idx + 1}</span>
                           {item.report.league} ·{" "}
-                          {new Date(item.report.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
+                          {lisbonTime(item.report.kickoff)}
                         </span>
                         <strong>{item.report.match}</strong>
                       </div>
@@ -1399,10 +1344,7 @@ export default function OverviewPage({
                             <strong>{pick.match}</strong>
                             <small>
                               {pick.league} ·{" "}
-                              {new Date(pick.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
+                              {lisbonTime(pick.kickoff)}
                             </small>
                           </td>
                           <td>
@@ -1654,9 +1596,9 @@ export default function OverviewPage({
       <details className="essential-disclosure">
         <summary>
           <span className="essential-disclosure-meta">
-            <span>{isAdmin() ? "Briefing IA, melhor slot" : "Melhor slot"} e arquitetura do modelo</span>
+            <span>{isAdmin() ? "Briefing IA e arquitetura do modelo" : "Arquitetura do modelo"}</span>
             <small>
-              Síntese executiva, consenso de slots Betclic e transparência estatística
+              Síntese executiva e transparência estatística
             </small>
           </span>
         </summary>
@@ -1698,59 +1640,6 @@ export default function OverviewPage({
           />
 
           <div className="two-col-grid">
-            <section className="panel">
-              <div className="panel-head">
-                <div>
-                  <span className="eyebrow">Consenso Slots · Betclic Portugal</span>
-                  <h3>Melhor Slot Agora ({slotCouncil.totalAgents} Agentes)</h3>
-                </div>
-                <button type="button" className="link-btn" onClick={() => setPage("Slots Betclic")}>
-                  Abrir painel <Sparkles size={15} />
-                </button>
-              </div>
-              {slotCouncil.topPick && (
-                <div className="overview-slots-top">
-                  <div className="overview-slots-row">
-                    <div>
-                      <strong>{slotCouncil.topPick.slot.name}</strong>
-                      <div className="muted-label">
-                        {slotCouncil.topPick.slot.provider} · Vol.{" "}
-                        {slotCouncil.topPick.slot.volatility} · RTP{" "}
-                        {slotCouncil.topPick.effectiveRtp.toFixed(2).replace(".", ",")}%
-                      </div>
-                    </div>
-                    <strong className="mono-num text-positive">
-                      {slotCouncil.topPick.consensusScore.toFixed(1)}/100
-                    </strong>
-                  </div>
-                  <p className="muted-label mono-num">
-                    {slotCouncil.activeVotingAgents}/{slotCouncil.totalAgents} agentes ativos · Certeza{" "}
-                    {slotCouncil.certaintyIndexPct}% ({slotCouncil.topPick.voteCount} votos #1) ·{" "}
-                    {formatSlotProbabilityPct(
-                      slotCouncil.topPick.metrics.perSpinProbability,
-                      2
-                    )}/sp ·{" "}
-                    {formatSlotProbabilityPct(
-                      slotCouncil.topPick.metrics.budgetBonusWithBaseProbability,
-                      1
-                    )}{" "}
-                    em €20
-                  </p>
-                  {slotTopForecast && (
-                    <p className="muted-label mono-num">
-                      Hora provável: {slotTopForecast.eta.bestWindowClockLabel} (méd.{" "}
-                      {slotTopForecast.eta.meanEtaClock}) ·{" "}
-                      {slotTopForecast.cycle.statusLabel} ·{" "}
-                      {slotTopForecast.quantity.expectedBonusesInBudget
-                        .toFixed(1)
-                        .replace(".", ",")}{" "}
-                      bónus prev. (fx {slotTopForecast.quantity.likelyBonusesRangeLabel})
-                    </p>
-                  )}
-                </div>
-              )}
-            </section>
-
             <section className="panel">
               <div className="panel-head">
                 <div>

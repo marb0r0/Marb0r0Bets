@@ -1,3 +1,4 @@
+import { lisbonTime } from "../lib/hora";
 import { useMemo, useState } from "react";
 import { Check, Clock, X } from "lucide-react";
 import { TIERS, type TierId } from "../lib/bet-tiers";
@@ -8,7 +9,7 @@ import { useRegisto } from "../hooks/useRegisto";
 import SportIcon from "./SportIcon";
 
 const two = (value: number) => value.toFixed(2).replace(".", ",");
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
+const timeOf = (iso: string) => lisbonTime(iso);
 export const dayName = (day: string) => {
   const text = new Date(`${day}T12:00:00Z`).toLocaleDateString("pt-PT", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
   return text[0].toUpperCase() + text.slice(1);

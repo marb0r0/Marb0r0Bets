@@ -1,3 +1,4 @@
+import { lisbonTime } from "../lib/hora";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { CircleHelp } from "lucide-react";
 import type { LiveTelemetrySnapshot, MatchDetail, MatchView } from "../lib/football";
@@ -21,7 +22,7 @@ const TOP_PICKS = 5;
 const GAMES_SHOWN = 10, DONE_SHOWN = 5;
 
 const timeOf = (kickoff: string) =>
-  new Date(kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
+  lisbonTime(kickoff);
 
 export default function TodayPage({
   matches, loading, highlightedTeams, agentContexts, liveDetails, livePrevTelemetry, degradedLiveCategories,

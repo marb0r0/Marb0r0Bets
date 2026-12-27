@@ -1,3 +1,4 @@
+import { lisbonTime } from "../lib/hora";
 import { isAdmin } from "../lib/role";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -18,11 +19,6 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import {
-  BETCLIC_PT_SLOTS,
-  computeSlotBonusMetrics,
-  formatSlotProbabilityPct,
-} from "../lib/betclic-slots";
 import { addDays, clampOffset, dayText } from "../lib/calendar-month";
 import { loadBoard, type MatchView } from "../lib/football";
 import { matchesTerms, parseSearch } from "../lib/pesquisa";
@@ -36,14 +32,6 @@ type PaletteActionItem =
       subtitle: string;
       badge: string;
       match: MatchView;
-    }
-  | {
-      kind: "slot";
-      id: string;
-      slotId: string;
-      title: string;
-      subtitle: string;
-      stat: string;
     }
   | {
       kind: "page";
@@ -69,7 +57,6 @@ const PAGE_ENTRIES: Array<{ title: Page; subtitle: string; icon: typeof LayoutDa
   { title: "Conversa ao vivo", subtitle: "Apostas enviadas com os jogos a decorrer", icon: MessagesSquare },
   { title: "Equipas e ligas", subtitle: "Classificações, plantéis e estatísticas", icon: Trophy },
   { title: "Outras modalidades", subtitle: "NBA, Ténis, NHL, MLB, NFL, MMA, Andebol, Futsal e CS2", icon: Activity },
-  { title: "Slots Betclic", subtitle: "Catálogo Betclic Portugal, probabilidade de bónus e monitor ao segundo", icon: Sparkles },
   { title: "Modelos e auditoria", subtitle: "Agentes, calibração e histórico de acerto", icon: BrainCircuit },
   { title: "As minhas apostas", subtitle: "Banca, resultados e boletim", icon: Wallet },
   { title: "1 a 1 milhão", subtitle: "Desafio progressivo de juros compostos com disciplina", icon: Rocket },
@@ -85,7 +72,6 @@ export default function CommandPalette({
   dayOffset,
   onOpenGame,
   onOpenDay,
-  onOpenSlot,
   onFilterMatches,
   onRefreshFeed,
   onBootstrapHistory,
@@ -102,7 +88,6 @@ export default function CommandPalette({
   dayOffset: number;
   onOpenGame: (offset: number, matchId: string) => void;
   onOpenDay: (offset: number, query: string) => void;
-  onOpenSlot?: (slotId: string) => void;
   onFilterMatches: (query: string) => void;
   onRefreshFeed: () => void;
   onBootstrapHistory: () => void;
@@ -180,10 +165,7 @@ export default function CommandPalette({
           ? `${m.detail || "Direto"} · ${m.homeScore ?? 0}–${m.awayScore ?? 0}`
           : m.phase === "post"
             ? `Terminado · ${m.homeScore ?? 0}–${m.awayScore ?? 0}`
-            : new Date(m.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
-                hour: "2-digit",
-                minute: "2-digit",
-              });
+            : lisbonTime(m.kickoff);
       const oddsLabel = m.odds
         ? `1 ${m.odds.home.toFixed(2)} · X ${m.odds.draw.toFixed(2)} · 2 ${m.odds.away.toFixed(2)}`
         : `xG ${m.homeXg.toFixed(2)}–${m.awayXg.toFixed(2)}`;
@@ -195,25 +177,6 @@ export default function CommandPalette({
         badge: m.phase === "in" ? "DIRETO" : "RAIO-X",
         match: m,
       });
-    }
-
-    if (q.length >= 2) {
-      const matchedSlots = BETCLIC_PT_SLOTS.filter((slot) => {
-        const hay = `${slot.name} ${slot.provider} ${slot.bonusDescription} ${slot.volatility} ${slot.seasonalTag ?? ""} slot betclic`.toLowerCase();
-        return hay.includes(q);
-      }).slice(0, 6);
-
-      for (const slot of matchedSlots) {
-        const metrics = computeSlotBonusMetrics(slot);
-        out.push({
-          kind: "slot",
-          id: `slot:${slot.id}`,
-          slotId: slot.id,
-          title: slot.name,
-          subtitle: `${slot.provider}${slot.seasonalTag ? ` · ${slot.seasonalTag}` : ""} · RTP ${slot.rtpDefault.toFixed(2).replace(".", ",")}% · Vol. ${slot.volatility}`,
-          stat: `${formatSlotProbabilityPct(metrics.perSpinProbability, 2)}/sp`,
-        });
-      }
     }
 
     const matchedPages = PAGE_ENTRIES.filter(
@@ -288,8 +251,6 @@ export default function CommandPalette({
   const activateItem = (item: PaletteActionItem) => {
     if (item.kind === "match") {
       onOpenGame(shownDay, item.match.id);
-    } else if (item.kind === "slot") {
-      onOpenSlot?.(item.slotId);
     } else if (item.kind === "page") {
       onSelectPage(item.title);
     } else {
@@ -405,26 +366,6 @@ export default function CommandPalette({
                   </button>
                 );
               }
-              if (item.kind === "slot") {
-                return (
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={active}
-                    key={item.id}
-                    className={active ? "cmdk-row active" : "cmdk-row"}
-                    onMouseEnter={() => setSelectedIndex(idx)}
-                    onClick={() => activateItem(item)}
-                  >
-                    <Sparkles size={16} className="text-positive" />
-                    <div className="cmdk-row-main">
-                      <strong>{item.title}</strong>
-                      <span>{item.subtitle}</span>
-                    </div>
-                    <span className="muted-label mono-num">{item.stat}</span>
-                  </button>
-                );
-              }
               const Icon = item.icon;
               return (
                 <button
@@ -450,7 +391,7 @@ export default function CommandPalette({
 
         <div className="cmdk-foot mono-num">
           <span>↑↓ navegar</span>
-          <span>↵ abrir Raio-X / slot / secção</span>
+          <span>↵ abrir Raio-X / secção</span>
           <span>ESC fechar</span>
         </div>
       </div>

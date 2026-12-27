@@ -43,7 +43,8 @@
   .sidebar-quick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .sidebar .sidebar-footer { margin-top: 12px; padding-top: 14px; }
   .sidebar .secondary-btn { min-height: 46px; font-size: 15px; justify-content: center; }
-  .sidebar-backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  /* Desfocar o que está por trás obriga o telemóvel a redesenhar o ecrã todo a cada movimento. */
+  .sidebar-backdrop, .xray-backdrop, .slip-backdrop, .cmdk-overlay, .topbar, .mobile-bottom-nav { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 
   /* Alvos de toque de pelo menos 44 px */
   .seg-tab, .drawer-tab, .toggle-btn, .link-btn, .notice-close, .icon-ghost-btn, .secondary-btn, .primary-btn, .ghost-btn, .btn-sm { min-height: 44px; }

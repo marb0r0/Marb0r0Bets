@@ -1,3 +1,4 @@
+import { lisbonTime } from "../lib/hora";
 import { LiveCredit } from "./LiveCredit";
 import Pontos from "./Pontos";
 import { OPEN_LEAGUE_IDS, OPEN_SOURCE } from "../lib/open-leagues";
@@ -7,7 +8,7 @@ import { fetchTeamProfiles } from "../lib/dados-client";
 import { lineupSurprise, type TeamProfile } from "../lib/team-profile";
 import { LastGames, PressureView, TeamCrest, useMatchPressure } from "./MatchInsights";
 import { timelineLinePt } from "../lib/timeline-text";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   Clock,
@@ -56,8 +57,9 @@ import { useLiveStale } from "../lib/feed-idade";
 import { oddsMove } from "../lib/odds-vistas";
 import { matchesTerms } from "../lib/pesquisa";
 import { useKept } from "../hooks/useKept";
+import { useAosPoucos } from "../hooks/useAosPoucos";
 import { MatchActions } from "./MatchActions";
-import type { AgentLearningState } from "../lib/agent-learning";
+import { applyLearnedCalibration, type AgentLearningState } from "../lib/agent-learning";
 import { loadHistoricalResults } from "../lib/historical-ledger";
 import {
   buildMatchPropsForecast,
@@ -181,9 +183,10 @@ export default function MatchCenter({
   );
   const needsFullAnalysis =
     sortBy !== "kickoff" || onlyConsensus75 || onlyEliteConviction;
+  // Na lista normal cada cartão faz o seu estudo quando é aberto; só a ordem e as outras vistas precisam de todos.
   const matchesToAnalyze = useMemo(
-    () => (needsFullAnalysis ? filteredMatches : filteredMatches.slice(0, visibleLimit)),
-    [needsFullAnalysis, filteredMatches, visibleLimit]
+    () => (needsFullAnalysis ? filteredMatches : viewMode !== "cards" ? filteredMatches.slice(0, visibleLimit) : []),
+    [needsFullAnalysis, viewMode, filteredMatches, visibleLimit]
   );
 
   useEffect(() => {
@@ -295,6 +298,7 @@ export default function MatchCenter({
     });
   }, [filteredMatches, onlyConsensus75, onlyEliteConviction, consensus75Ids, eliteConvictionIds, sortBy, preReportById, councilById]);
 
+  const drawn = useAosPoucos(viewMode === "cards" ? Math.min(visible.length, visibleLimit) : 0);
   const counts = useMemo(
     () => ({
       all: matches.length,
@@ -399,7 +403,7 @@ export default function MatchCenter({
             aria-pressed={onlyEliteConviction}
             title="Mostrar apenas jogos com grau A+ ou A e pelo menos 4/6 portões de certeza verificados"
           >
-            Muitos sinais a favor ({eliteConvictionIds.size})
+            Muitos sinais a favor{matchesToAnalyze.length > 0 && ` (${eliteConvictionIds.size})`}
           </button>
 
           <button
@@ -409,7 +413,7 @@ export default function MatchCenter({
             aria-pressed={onlyConsensus75}
             title="Mostrar apenas jogos onde >75% dos agentes especialistas concordam"
           >
-            Agentes de acordo ({consensus75Ids.size})
+            Agentes de acordo{matchesToAnalyze.length > 0 && ` (${consensus75Ids.size})`}
           </button>
 
           <button
@@ -529,7 +533,7 @@ export default function MatchCenter({
         <>
           {viewMode === "cards" && (
             <div className="match-list">
-              {visible.slice(0, visibleLimit).map((m) => (
+              {visible.slice(0, drawn).map((m) => (
                 <MatchCard
                   key={m.id}
                   match={m}
@@ -715,7 +719,7 @@ function LineupColumn({ lineup, fallbackName }: { lineup: TeamLineup | null; fal
   );
 }
 
-export function MatchCard({
+function MatchCardView({
   match: m,
   slip,
   togglePick,
@@ -795,13 +799,16 @@ export function MatchCard({
   const agentReport = useMemo(
     () =>
       precomputedReport ??
-      (m.phase === "pre"
+      (m.phase === "pre" && expanded
         ? runMatchAgents(m, context, null, { liveDetail: activeDetail, learningState })
         : null),
-    [precomputedReport, m, context, activeDetail, learningState]
+    [precomputedReport, expanded, m, context, activeDetail, learningState]
   );
-  // Sem odds os agentes ajustam o modelo: a barra e o texto mostram o mesmo número.
-  const forecast = (m.phase === "pre" && agentReport?.probabilities) || forecastProbabilities(m);
+  // A mesma conta dos agentes, sem fazer o estudo inteiro: com odds vale o mercado; sem odds, o modelo corrigido pelo que se aprendeu.
+  const forecast = useMemo(() => {
+    const base = forecastProbabilities(m);
+    return m.phase === "pre" && !m.consensus ? applyLearnedCalibration(base, m.league, learningState).probabilities : base;
+  }, [m, learningState]);
 
   const cardPropsForecast = useMemo(() => {
     if (!expanded) return agentReport?.propsForecast ?? liveReport?.propsForecast ?? null;
@@ -893,10 +900,7 @@ export function MatchCard({
     };
   }, [expanded, detailTab, propEvidence, m.leagueId, m.home, m.away]);
 
-  const kickoffTime = new Date(m.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  const kickoffTime = lisbonTime(m.kickoff);
 
   const hasLineups = Boolean(
     activeDetail?.lineups.home?.starters.length || activeDetail?.lineups.away?.starters.length
@@ -1551,3 +1555,7 @@ export function MatchCard({
   );
 }
 
+const picksOf = (slip: SlipPick[], matchId: string) => slip.filter((p) => p.matchId === matchId).map((p) => p.id).join("|");
+/** Só se volta a desenhar o cartão do jogo que mudou, ou cuja aposta entrou ou saiu do boletim. */
+export const MatchCard = memo(MatchCardView, (a, b) =>
+  (Object.keys({ ...a, ...b }) as Array<keyof typeof a>).every((key) => (key === "slip" ? picksOf(a.slip, a.match.id) === picksOf(b.slip, b.match.id) : a[key] === b[key])));

@@ -3,7 +3,6 @@ import aoVivoHandler from "../server/handlers/ao-vivo.ts";
 import authHandler from "../server/handlers/auth.ts";
 import avisosHandler from "../server/handlers/avisos.ts";
 import bankrollHandler from "../server/handlers/bankroll.ts";
-import betclicSlotsHandler from "../server/handlers/betclic-slots.ts";
 import closingLinesHandler from "../server/handlers/closing-lines.ts";
 import oddsHandler from "../server/handlers/odds.ts";
 import dadosHandler from "../server/handlers/dados.ts";
@@ -116,7 +115,6 @@ function resolveDispatch(route: string, query: Record<string, string | string[]>
     query.route = subRoute;
     return espnHandler;
   }
-  if (route === "betclic-slots") return betclicSlotsHandler;
   if (route === "odds") return oddsHandler;
   if (route.startsWith("dados/")) {
     query.action = route.slice("dados/".length);

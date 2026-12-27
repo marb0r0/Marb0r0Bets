@@ -1,3 +1,4 @@
+import { lisbonTime } from "./hora.ts";
 /** Respostas do bot com as mesmas escolhas, o mesmo registo e as mesmas contas que a app mostra. */
 import { LIVE_SOURCE } from "./ao-vivo.ts";
 import { TIERS, type BetTiers, type TierId } from "./bet-tiers.ts";
@@ -16,7 +17,7 @@ const ICON: Record<TierId, string> = { cautelosas: "🟢", normais: "🟡", arri
 const PER_TIER = 8;
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 const two = (value: number) => value.toFixed(2).replace(".", ",");
-const time = (iso: string) => new Date(iso).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
+const time = (iso: string) => lisbonTime(iso);
 const day = (iso: string) => new Date(iso).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", weekday: "long", day: "numeric", month: "long" });
 const link = (appUrl?: string | null) => (appUrl ? [`🔗 ${e(appUrl)}`] : []);
 const RULE = "Só compensa se a tua casa pagar mais do que a odd mínima.";

@@ -1,3 +1,4 @@
+import { lisbonTime } from "../lib/hora";
 import { percentText } from "../lib/percentagem";
 import { Check, ChevronRight, X } from "lucide-react";
 import { DAY_BET_HITS, DAY_BET_RETURN, dayBetPrice, dayBetView, type DayBet } from "../lib/aposta-dia";
@@ -11,7 +12,7 @@ import Lugar, { usePlaces } from "./Lugar";
 import { TeamCrest } from "./MatchInsights";
 
 const two = (value: number) => value.toFixed(2).replace(".", ",");
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
+const timeOf = (iso: string) => lisbonTime(iso);
 const before = (day: string, today: string) =>
   Date.parse(today) - Date.parse(day) <= 86_400_000 ? "Ontem" : new Date(`${day}T12:00:00Z`).toLocaleDateString("pt-PT", { day: "numeric", month: "long", timeZone: "UTC" });
 const Mark = ({ won }: { won: boolean }) => <span className={won ? "is-won" : "is-lost"}>{won ? <Check size={16} aria-label="Certa" /> : <X size={16} aria-label="Errada" />}</span>;
@@ -23,7 +24,9 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
   const match = saved ? matches.find((m) => m.id === saved.matchId) : undefined;
   const places = usePlaces(), [homePlace, awayPlace] = match ? matchPlaces(places, match) : NO_PLACES;
   // O resultado aparece assim que o jogo acaba, sem esperar pelo registo.
-  const bet = saved ? { ...settlePick(saved, match), ...currentNumbers(saved, match) } : null;
+  const live = saved ? currentNumbers(saved, match) : null;
+  // A odd de outra casa não se troca pela da referência.
+  const bet = saved && live ? { ...settlePick(saved, match), ...live, odds: match?.book !== saved.livro ? Math.max(saved.odds, live.odds) : live.odds } : null;
   const price = bet ? dayBetPrice(bet, prices[`${bet.matchId}|${bet.market}`]) : null;
   const waiting = bet !== null && bet.won === undefined && match?.phase !== "in" && match?.phase !== "post" && Date.parse(bet.kickoff) > Date.now();
   const id = bet ? `${bet.matchId}:pre:${bet.market}` : "", active = slip.some((item) => item.id === id);
@@ -31,7 +34,7 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
     <section className="day-bet" aria-labelledby="day-bet">
       <h2 id="day-bet">Aposta do dia</h2>
       {!bet ? (
-        <p className="muted-inline">Hoje não há aposta.</p>
+        <p className="muted-inline">Ainda não há aposta para hoje. Só entra quando uma casa paga pelo menos o preço justo.</p>
       ) : (
         <div className="day-bet-card">
           <p className="day-pick-game">
@@ -69,7 +72,7 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
           )}
         </div>
       )}
-      {bet && <details className="coupon-why day-bet-rule"><summary>Como é escolhida</summary><p className="muted-inline">É a vitória com odd de 1,25 a 1,60 em que a casa cobra menos. Em oito anos de jogos esta regra acertou {DAY_BET_HITS} em cada 100 e perdeu {Math.abs(DAY_BET_RETURN * 100)} cêntimos por euro. Só compensa a uma odd igual ou acima da mínima.</p></details>}
+      {bet && <details className="coupon-why day-bet-rule"><summary>Como é escolhida</summary><p className="muted-inline">É uma vitória com odd de 1,25 a 1,60 em que uma casa paga pelo menos o preço justo. Em oito anos de jogos esta regra acertou {DAY_BET_HITS} em cada 100 e ganhou {DAY_BET_RETURN * 100} cêntimos por euro, ainda dentro do acaso. Na mesma aposta, sem escolher a casa, perdia-se. Por isso só compensa a uma odd igual ou acima da mínima.</p></details>}
       {last && <p className="day-bet-last"><Mark won={last.won === true} /> <span>{before(last.day, today)}: <b>{last.title}</b>, {last.score}</span></p>}
     </section>
   );
