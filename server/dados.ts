@@ -89,6 +89,7 @@ export const loadEvolution = (fetcher?: typeof fetch) => readData<Evolution>("ev
 export const loadPlaces = (fetcher?: typeof fetch) => readData<PlacesFile>("lugares.json", fetcher);
 export const loadCounts = (fetcher?: typeof fetch) => readData<CountFile>("contagem.json", fetcher);
 /** Apostas ao vivo já guardadas pela recolha. */
+export const loadLiveTest = (fetcher?: typeof fetch) => readData<LiveFile>("vivo-teste.json", fetcher);
 export const loadLiveTips = (fetcher?: typeof fetch) => readData<LiveFile>("vivo.json", fetcher);
 /** O acerto das apostas ao vivo em cada altura do jogo, medido em jogos acabados. */
 export const loadLiveMeasure = (fetcher?: typeof fetch) => readData<LiveMeasure>("vivo-medida.json", fetcher);

@@ -67,9 +67,9 @@ export function refreshEvery(saved: Saved, day: string, now: number): number {
 
 const PRICE_CAP = 45, PRICES_AT_ONCE = 6, PRICE_AGE = 8 * 3_600_000, OWN = /, Portugal$/;
 /** Os preços das casas de um jogo, guardados umas horas. */
-export async function gamePrices(sport: PriceSport, id: string, cap: number, options: Reach): Promise<PriceTable | { error: ApiError }> {
+export async function gamePrices(sport: PriceSport, id: string, cap: number, options: Reach, maxAge = PRICE_AGE / 2): Promise<PriceTable | { error: ApiError }> {
   const store = storeOf(options), at = `casas2|${sport}|${id}`, now = options.now ?? Date.now(), kept = await store.get<PriceTable>(at).catch(() => null);
-  if (kept && now - Date.parse(kept.em) < PRICE_AGE / 2) return kept;
+  if (kept && now - Date.parse(kept.em) < maxAge) return kept;
   const reply = await askApi<{ bookmakers?: RawBook[] }>(sport, `odds?${sport === "football" ? "fixture" : "game"}=${id}`, cap, options);
   if ("error" in reply) return kept ?? reply;
   const table = readPrices(sport, reply.rows[0]?.bookmakers ?? [], new Date(now).toISOString());

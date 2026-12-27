@@ -36,7 +36,8 @@ import { setCouncil, type CouncilFile } from "../src/lib/conselho.ts";
 import { OPEN_LEAGUE_IDS, type OpenFile } from "../src/lib/open-leagues.ts";
 import { dayBetCandidates, updateDayBets, type DayPrices } from "../src/lib/aposta-dia.ts";
 import { learn } from "../src/lib/learning.ts";
-import { suspended } from "../src/lib/experiencia.ts";
+import { resolveBinaryMarketOutcome } from "../src/lib/calibration.ts";
+import { pausedTypes, typeStates, type TypeRow } from "../src/lib/tipos.ts";
 import { closingChance, closingGoalsChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
 import { buildProfiles, type GameSheet, type PlayerRef, type SideGame, type TeamProfile } from "../src/lib/team-profile.ts";
@@ -94,10 +95,12 @@ async function readAppAbsences(day: string): Promise<AbsenceRow[]> {
 }
 
 /** As casas comparam-se no servidor, que tem a chave; aqui só se lê o melhor preço das candidatas de hoje. */
-async function readAppPrices(): Promise<DayPrices> {
+type AppPrices = { melhores: DayPrices; /** Hipótese das casas perto do início de cada escolha. */ fechos: Record<string, number> };
+async function readAppPrices(): Promise<AppPrices> {
   const response = await fetch(`${APP_URL}/api/casas?candidatas=1`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return ((await response.json()) as { melhores?: DayPrices }).melhores ?? {};
+  const body = (await response.json()) as Partial<AppPrices>;
+  return { melhores: body.melhores ?? {}, fechos: body.fechos ?? {} };
 }
 
 export async function collect(options: { dir: string; now?: Date; version?: string; leagues?: string[]; sports?: boolean; pauseMs?: number; prices?: number; log?: (line: string) => void }) {
@@ -250,8 +253,16 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const allSheets = [2, 1, 0].flatMap((n) => Object.values(read<SheetFile>(`fichas/${monthBack(n)}.json`, {}))), weight = measureAbsences(allSheets), profilesNow = read<Record<string, TeamProfile>>("equipas.json", {});
   write("baixas.json", { em: nowIso, ...weight });
   log(`peso das ausências: ataque ${weight.ataque}, defesa ${weight.defesa}, medido em ${weight.jogos} equipas`);
-  const pastPicks = read<PublicPicks | null>("escolhas.json", null)?.escolhas ?? [], out = suspended(pastPicks);
-  if (out.size) log(`tipos de aposta suspensos: ${[...out].join(", ")}`);
+  const pastPicks = read<PublicPicks | null>("escolhas.json", null)?.escolhas ?? [];
+  // Um tipo em pausa testa-se nos prognósticos gravados: a hipótese que se deu antes do jogo e o que aconteceu.
+  file(monthKey(nowMs)); file(monthBack(1));
+  type Tried = TypeRow & { market: string };
+  const tried = [...evidence.values()].flatMap((book) => Object.values(book.jogos)).flatMap((g): Tried[] => (!g.resultado || g.anulado ? [] : Object.entries({ ...g.ultima.mk, "BTTS — Não": 1 - (g.ultima.mk["BTTS — Sim"] ?? 1) }).flatMap(([market, probability]) => {
+    const won = probability >= 0.45 && probability <= 0.95 ? resolveBinaryMarketOutcome(market, g.resultado!.g[0], g.resultado!.g[1]) : null;
+    return won === null ? [] : [{ market, probability, won, kickoff: g.inicio }];
+  })));
+  const tipos = typeStates<Tried>(pastPicks, tried, (r) => r.market), pausados = pausedTypes(tipos);
+  if (pausados.size) log(`tipos de aposta em pausa: ${tipos.flatMap((t) => (t.pausa ? [`${t.tipo} (${t.pausa.antes.certas} em ${t.pausa.antes.n}; no teste ${t.pausa.teste.certas} em ${t.pausa.teste.n}, previstas ${t.pausa.teste.previstas})`] : [])).join(", ")}`);
   const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [], learned = read<Learning | null>("aprendizagem.json", null);
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
@@ -282,7 +293,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     const open = addOpenGames({ ...board, feedStatus: "available" }, openFresh ? openGames : [], footballDateKey(offset)).matches;
     // O que se aprendeu só entra nas escolhas: a prova continua a gravar os números de origem, senão aprendia consigo mesma.
     setLearned(learned);
-    const day = buildDayPicks({ matches: open, reports, past: pastPicks });
+    const day = buildDayPicks({ matches: open, reports, past: pastPicks, pausados });
     setLearned(null);
     shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)));
     pickMatches.push(...open.filter((m) => m.phase === "pre"));
@@ -324,21 +335,23 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   for (const [month, book] of evidence) if (Object.keys(book.jogos).length) write(`previsoes/${month}.json`, book);
   log(`jogos fechados: ${settled}`);
   const closing = new Map([...evidence.values()].flatMap((book) => Object.entries(book.jogos).map(([id, game]) => [id, fairFromOdds(game.resultado?.fecho)] as const)));
+  // Fica a primeira odd vista: comparar com o fecho uma odd lida à mesma hora daria sempre vantagem.
+  const bookOf = (best: { casa: string; odd: number } | undefined, p: SavedPick) => (best && !p.casa && !p.melhor ? { melhor: { casa: best.casa, odd: Number(best.odd.toFixed(2)) } } : {});
+  const app = await readAppPrices().catch((): AppPrices => ({ melhores: {}, fechos: {} })), bestOdds = app.melhores;
   const closingGoals = new Map<string, PriceRow>([...prices.values()].flatMap((league) => [...league.values()].map((r): [string, PriceRow] => [`${r[0]}|${r[1]} – ${r[2]}`, r])));
   const withClose = <T extends SavedPick>(p: T): T => {
-    const fechoP = p.won === undefined ? null : p.fechoP ?? closingChance(p.market, closing.get(p.matchId) ?? null) ?? closingGoalsChance(p.market, closingGoals.get(`${p.kickoff}|${p.match}`));
+    const fechoP = p.won === undefined ? null : p.fechoP ?? closingChance(p.market, closing.get(p.matchId) ?? null) ?? closingGoalsChance(p.market, closingGoals.get(`${p.kickoff}|${p.match}`)) ?? app.fechos[`${p.matchId}|${p.market}`] ?? null;
     return fechoP === null ? p : { ...p, fechoP: Number(fechoP.toFixed(4)) };
   };
   const signed = escolhas.map((p): SavedPick => {
-    if (p.won === undefined) return Date.parse(p.kickoff) > nowMs ? { ...p, v: options.version ?? "local" } : p;
+    if (p.won === undefined) return Date.parse(p.kickoff) > nowMs ? { ...p, ...bookOf(app.melhores[`${p.matchId}|${p.market}`], p), v: options.version ?? "local" } : p;
     return withClose(p);
   });
-  const bestOdds = await readAppPrices().catch((): DayPrices => ({}));
   const destaques = updateDayBets(before?.destaques ?? [], [...pickMatches, ...ended], voided, nowMs, PUBLIC_DAYS, bestOdds).map(withClose);
   const candidatas = dayBetCandidates(pickMatches, dayOf(nowIso), nowMs);
   const latest = destaques[destaques.length - 1];
   log(`aposta do dia: ${latest ? `${latest.day} ${latest.title} (${latest.odds})` : "nenhuma"}`);
-  if (signed.length || destaques.length) write("escolhas.json", { em: nowIso, desde: before?.desde ?? nowIso, escolhas: signed, destaques, candidatas } satisfies PublicPicks);
+  if (signed.length || destaques.length) write("escolhas.json", { em: nowIso, desde: before?.desde ?? nowIso, escolhas: signed, destaques, candidatas, tipos } satisfies PublicPicks);
 
   // 4. Pressão, onzes e perfis
   const sheets = new Map([0, 1, 2].map((n) => [monthBack(n), read<SheetFile>(`fichas/${monthBack(n)}.json`, {})]));
@@ -413,6 +426,11 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     setLearned(lessons);
     try { await collectSportPicks({ read, write, now, log }); }
     catch (error) { log(`escolhas das modalidades: ${error instanceof Error ? error.message : error}`); }
+    const file = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
+    if (file) write("escolhas-modalidades.json", { ...file, escolhas: file.escolhas.map((p) => {
+      const key = `${p.matchId}|${p.market}|${p.title}`, close = p.won !== undefined && p.fechoP === undefined ? app.fechos[key] : undefined;
+      return { ...p, ...(p.won === undefined && Date.parse(p.kickoff) > nowMs ? bookOf(app.melhores[key], p) : {}), ...(close === undefined ? {} : { fechoP: close }) };
+    }) } satisfies PublicSportPicks);
   }
   setLearned(null);
   if (options.sports !== false) {

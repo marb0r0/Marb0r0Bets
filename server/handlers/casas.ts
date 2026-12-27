@@ -1,5 +1,5 @@
 import type { OtherSport } from "../../src/lib/multi-sport-types.ts";
-import { PRICE_SPORTS, priceKey, pricesFor, type PriceSport } from "../../src/lib/casas.ts";
+import { fairChance, PRICE_SPORTS, priceKey, pricesFor, type PriceSport } from "../../src/lib/casas.ts";
 import { allFootball, type SavedPick } from "../../src/lib/day-picks.ts";
 import { loadPublicPicks, loadSportPicks } from "../dados.ts";
 import { apiFootballKey } from "../env.ts";
@@ -61,35 +61,50 @@ async function publishedPicks(): Promise<AnyPick[]> {
   // As candidatas a aposta do dia vão à frente: sem o preço delas não há escolha.
   return [...allFootball({ futebol: football?.candidatas ?? [], destaques: allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }) }), ...(sports?.escolhas ?? [])];
 }
+/** Última leitura antes do apito: serve de odd de fecho, também nos campeonatos em que mais ninguém a publica. */
+const CLOSING = 45 * 60_000, KEEP_CLOSE = 36 * 3_600_000;
+/** Por escolha, a hipótese que as casas davam perto do início, sem a margem. */
+export type Closings = Record<string, { p: number; em: number }>;
+type Saved = { em: number; precos: BestPrices; lidos: Record<string, number>; fechos?: Closings };
+const priceStore = (reach: Reach) => reach.store ?? sharedStore("melhores-v2");
+export const closings = async (reach: Reach): Promise<Closings> => (await priceStore(reach).get<Saved>("hoje").catch(() => null))?.fechos ?? {};
 /** As escolhas de hoje já aparecem com o melhor preço. Cada jogo pede-se poucas vezes por dia, para caber no plano gratuito. */
-export async function bestPrices(reach: Reach, picks?: AnyPick[]): Promise<BestPrices> {
-  const now = reach.now ?? Date.now(), store = reach.store ?? sharedStore("melhores-v2");
-  const saved = (await store.get<{ em: number; precos: BestPrices; lidos: Record<string, number> }>("hoje").catch(() => null)) ?? { em: 0, precos: {}, lidos: {} };
+export async function bestPrices(reach: Reach, picks?: AnyPick[], atOnce = AUTO_AT_ONCE): Promise<BestPrices> {
+  const now = reach.now ?? Date.now(), store = priceStore(reach);
+  const saved = (await store.get<Saved>("hoje").catch(() => null)) ?? { em: 0, precos: {}, lidos: {} };
   if (now - saved.em < 60_000) return saved.precos;
   const list = (picks ?? await publishedPicks()).filter((p) => p.won === undefined && sportOf(p) !== null && Date.parse(p.kickoff) > now && Date.parse(p.kickoff) - now < SOON);
   const games = new Map<string, AnyPick[]>();
   for (const p of list) games.set(p.matchId, [...(games.get(p.matchId) ?? []), p]);
-  const open = new Set(list.map(keyOf)), next = { em: now, precos: Object.fromEntries(Object.entries(saved.precos).filter(([key]) => open.has(key))), lidos: Object.fromEntries(Object.entries(saved.lidos).filter(([id]) => games.has(id))) };
-  await store.set("hoje", next, DAY).catch(() => undefined);
-  const first = new Set(list.filter((p) => "livro" in p).map((p) => p.matchId));
-  const due = [...games].filter(([id]) => now - (next.lidos[id] ?? 0) > AUTO_AGE).sort((a, b) => Number(first.has(b[0])) - Number(first.has(a[0])) || a[1][0].kickoff.localeCompare(b[1][0].kickoff)).slice(0, AUTO_AT_ONCE);
+  const open = new Set(list.map(keyOf)), next: Saved & { fechos: Closings } = {
+    em: now, precos: Object.fromEntries(Object.entries(saved.precos).filter(([key]) => open.has(key))), lidos: Object.fromEntries(Object.entries(saved.lidos).filter(([id]) => games.has(id))),
+    fechos: Object.fromEntries(Object.entries(saved.fechos ?? {}).filter(([, f]) => now - f.em < KEEP_CLOSE)),
+  };
+  await store.set("hoje", next, 2 * DAY).catch(() => undefined);
+  const first = new Set(list.filter((p) => "livro" in p).map((p) => p.matchId)), startOf = (own: AnyPick[]) => Date.parse(own[0].kickoff);
+  const closes = ([id, own]: [string, AnyPick[]]) => startOf(own) - now <= CLOSING && (next.lidos[id] ?? 0) < startOf(own) - CLOSING, order = (g: [string, AnyPick[]]) => Number(closes(g)) * 2 + Number(first.has(g[0]));
+  const due = [...games].filter((g) => closes(g) || now - (next.lidos[g[0]] ?? 0) > AUTO_AGE).sort((a, b) => order(b) - order(a) || a[1][0].kickoff.localeCompare(b[1][0].kickoff)).slice(0, atOnce);
   // Um de cada vez, para a conta dos pedidos do dia ficar certa.
   const spent = new Set<PriceSport>();
   for (const [id, own] of due) {
     const sport = sportOf(own[0])!;
     if (spent.has(sport)) continue;
     const [home, away] = own[0].match.split(" – "), fixture = /^as-(?:handball|volleyball)-(\d+)$/.exec(id)?.[1] ?? (await findFixture(home, away ?? "", Date.parse(own[0].kickoff), { ...reach, store: undefined }, sport));
-    const table = fixture ? await gamePrices(sport, String(fixture), sport === "football" ? AUTO_CAP : CAP[sport] - 10, { ...reach, store: undefined }) : null;
+    const table = fixture ? await gamePrices(sport, String(fixture), sport === "football" ? AUTO_CAP : CAP[sport] - 10, { ...reach, store: undefined }, closes([id, own]) ? CLOSING / 3 : undefined) : null;
     // A quota de um desporto não trava os outros.
     if (table && "error" in table) { spent.add(sport); continue; }
     next.lidos[id] = now;
+    // Uma tabela guardada de manhã não é a odd de fecho, mesmo que seja a única que há.
+    const last = startOf(own) - now <= CLOSING && Boolean(table) && now - Date.parse(table!.em) <= CLOSING / 3;
     for (const p of own) {
       const key = priceKey({ market: p.market, title: p.title }, home, away ?? ""), best = table && key ? pricesFor(table, key)[0] : undefined;
       // Um preço muito acima da nossa conta é quase sempre outra linha ou um erro da casa.
       if (best && best.odd * p.probability <= 1.4) next.precos[keyOf(p)] = best;
+      const fair = last && table && key ? fairChance(table, key, sport === "football" || sport === "handball") : null;
+      if (fair !== null && Math.abs(fair - p.probability) < 0.3) next.fechos[keyOf(p)] = { p: Number(fair.toFixed(4)), em: now };
     }
   }
-  if (due.length) await store.set("hoje", next, DAY).catch(() => undefined);
+  if (due.length) await store.set("hoje", next, 2 * DAY).catch(() => undefined);
   return next.precos;
 }
 
@@ -108,10 +123,10 @@ export default async function casasHandler(req: ApiRequest, res: ApiResponse) {
     return res.status(200).json(day);
   }
   if (readQueryString(req, "candidatas") === "1") {
-    // Só o preço de jogos que já são públicos, para a recolha escolher a aposta do dia.
-    const ids = new Set((await loadPublicPicks().catch(() => null))?.candidatas?.map(keyOf)), all = ids.size ? await bestPrices(reach) : {};
+    // Só o preço de escolhas que já são públicas: a recolha escolhe com eles a aposta do dia e guarda a odd real e a de fecho.
+    const melhores = await bestPrices(reach);
     res.setHeader("Cache-Control", "public, s-maxage=300, stale-while-revalidate=600");
-    return res.status(200).json({ melhores: Object.fromEntries(Object.entries(all).filter(([key]) => ids.has(key))) });
+    return res.status(200).json({ melhores, fechos: Object.fromEntries(Object.entries(await closings(reach)).map(([key, f]) => [key, f.p])) });
   }
   if (!requireSession(req, res, "user")) return;
   if (!checkRateLimit(`casas:${getClientAddress(req)}`, 30, 10 * 60_000).allowed) return res.status(429).json({ error: "too_many_requests" });

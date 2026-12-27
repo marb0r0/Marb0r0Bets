@@ -72,7 +72,7 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
           )}
         </div>
       )}
-      {bet && <details className="coupon-why day-bet-rule"><summary>Como é escolhida</summary><p className="muted-inline">É uma vitória com odd de 1,25 a 1,60 em que uma casa paga pelo menos o preço justo. Em oito anos de jogos esta regra acertou {DAY_BET_HITS} em cada 100 e ganhou {DAY_BET_RETURN * 100} cêntimos por euro, ainda dentro do acaso. Na mesma aposta, sem escolher a casa, perdia-se. Por isso só compensa a uma odd igual ou acima da mínima.</p></details>}
+      {bet && <details className="coupon-why day-bet-rule"><summary>Como é escolhida</summary><p className="muted-inline">É uma vitória com odd de 1,20 a 1,60 em que uma casa paga pelo menos o preço justo. Em oito anos de jogos esta regra acertou {DAY_BET_HITS} em cada 100 e ganhou {DAY_BET_RETURN * 100} cêntimos por euro, ainda dentro do acaso. Na mesma aposta, sem escolher a casa, perdia-se. Por isso só compensa a uma odd igual ou acima da mínima.</p></details>}
       {last && <p className="day-bet-last"><Mark won={last.won === true} /> <span>{before(last.day, today)}: <b>{last.title}</b>, {last.score}</span></p>}
     </section>
   );

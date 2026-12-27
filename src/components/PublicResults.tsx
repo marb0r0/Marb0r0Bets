@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { TIERS, type TierId } from "../lib/bet-tiers";
 import type { ArchiveMonth } from "../lib/arquivo";
-import { fetchArchive, fetchArchiveMonths } from "../lib/dados-client";
-import { againstBooks, allFootball, dayOf, FEW, groupResults, realReturn, sinceText, tally, type SavedPick } from "../lib/day-picks";
+import { fetchArchive, fetchArchiveMonths, fetchPublicPicks } from "../lib/dados-client";
+import { againstBooks, allFootball, betKind, dayOf, FEW, groupResults, realReturn, sinceText, tally, type SavedPick } from "../lib/day-picks";
 import { useRegisto } from "../hooks/useRegisto";
 import Evolucao from "./Evolucao";
 import { SeloRegisto } from "./SeloRegisto";
+import { pauseText } from "./TiposAposta";
 
 const pct = (value: number) => Math.round(value * 100);
 
@@ -44,6 +45,8 @@ export default function PublicResults() {
   const since = useMemo(() => sinceText([...registry.futebol, ...registry.outras, ...registry.vivo], dayOf(new Date().toISOString())), [registry]);
   const done = useMemo(() => tally(picks).done, [picks]), money = useMemo(() => realReturn(picks), [picks]), duel = useMemo(() => againstBooks(picks), [picks]);
   const { byDay, byBet } = useMemo(() => groupResults(picks), [picks]);
+  const [paused, setPaused] = useState<ReadonlyMap<string, string>>(new Map());
+  useEffect(() => { let active = true; void fetchPublicPicks().then((file) => { if (active) setPaused(new Map((file?.tipos ?? []).filter((t) => t.pausa).map((t) => [betKind(t.tipo), pauseText(t)]))); }); return () => { active = false; }; }, []);
   if (!registry.pronto) return <div className="empty-box">A carregar…</div>;
   if (!registry.futebol.length && !registry.outras.length) return <div className="empty-box">Não consegui ler o registo. Tenta outra vez daqui a uns minutos.</div>;
   return (
@@ -83,7 +86,7 @@ export default function PublicResults() {
           <div className="table-scroll">
             <table className="lesson-table">
               <thead><tr><th>Aposta</th><th>Certas</th><th>Previsto</th><th>Aconteceu</th></tr></thead>
-              <tbody>{byBet.map((b) => <tr key={b.name}><td>{b.name}</td><td>{b.won} em {b.done}</td><td>{pct(b.expected / b.done)}%</td><td>{pct(b.won / b.done)}%</td></tr>)}</tbody>
+              <tbody>{byBet.map((b) => <tr key={b.name}><td>{b.name}{paused.has(b.name) && <small className="tipo-pausa">{paused.get(b.name)}</small>}</td><td>{b.won} em {b.done}</td><td>{pct(b.expected / b.done)}%</td><td>{pct(b.won / b.done)}%</td></tr>)}</tbody>
             </table>
           </div>
         </details>

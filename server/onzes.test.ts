@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bestPrices } from "./handlers/casas.ts";
+import { bestPrices, closings } from "./handlers/casas.ts";
 import { withLineups } from "./onzes.ts";
 import type { MatchView } from "../src/lib/football.ts";
 import type { SavedPick } from "../src/lib/day-picks.ts";
@@ -41,4 +41,26 @@ test("se o plano recusa a tabela, não se volta a pedir", async () => {
   assert.deepEqual(await apiSportsPlaces("handball", { key: "k", now, store, fetcher }), []);
   await apiSportsPlaces("handball", { key: "k", now, store, fetcher });
   assert.equal(asked, 1);
+});
+
+test("perto do início lê-se outra vez e fica a hipótese das casas como odd de fecho", async () => {
+  const pick: SavedPick = { day: "2026-12-27", tier: "normais", matchId: "7", match: "Benfica – Braga", kickoff: "2026-12-27T20:00:00Z", market: "Over 1,5", title: "Mais de 1,5 golos", probability: 0.75, odds: 1.33 };
+  let asked = 0, over = "1.40";
+  const fetcher = (async (url: string) => { asked += 1; return new Response(JSON.stringify({ response: url.includes("fixtures") ? [{ fixture: { id: 5, date: pick.kickoff }, teams: { home: { name: "Benfica" }, away: { name: "Braga" } } }] : [{ bookmakers: [{ name: "Betano", bets: [{ name: "Goals Over/Under", values: [{ value: "Over 1.5", odd: over }, { value: "Under 1.5", odd: "3.00" }] }] }] }] })); }) as unknown as typeof fetch;
+  const start = Date.parse(pick.kickoff), at = (minutes: number, store: Store) => bestPrices({ key: "k", fetcher, now: start - minutes * 60_000, store }, [pick]);
+  const store = memory();
+  await at(180, store);
+  assert.deepEqual(await closings({ key: "k", store }), {}, "tão cedo ainda não é a odd de fecho");
+  over = "1.30";
+  const count = asked;
+  await at(60, store);
+  assert.equal(asked, count);
+  assert.equal((await at(30, store))["7|Over 1,5"].odd, 1.3);
+  const close = (await closings({ key: "k", store }))["7|Over 1,5"];
+  assert.ok(close.p > 0.7 && close.p < 0.75, String(close.p));
+  const after = asked;
+  await at(10, store);
+  assert.equal(asked, after, "a segunda leitura faz-se uma só vez");
+  await bestPrices({ key: "k", fetcher, now: start + 3 * 3_600_000, store }, []);
+  assert.ok((await closings({ key: "k", store }))["7|Over 1,5"], "fica guardada até a recolha a ler");
 });

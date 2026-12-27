@@ -1,6 +1,6 @@
 /** Qualidade das escolhas gravadas: erro, preço face ao fecho, deriva e avisos. Só usa o registo público. */
 import { TIERS, type TierId } from "./bet-tiers.ts";
-import { betKind, type SavedPick } from "./day-picks.ts";
+import { betKind, realOdd, type SavedPick } from "./day-picks.ts";
 import { probabilityError, teamSample } from "./kelly.ts";
 import { MARKET_RHO, type MatchView } from "./football.ts";
 import type { PriceRow } from "./market-strength.ts";
@@ -43,13 +43,13 @@ export function measure(nome: string, picks: SavedPick[]): PickQuality | null {
   const done = picks.filter((p) => p.won !== undefined);
   if (!done.length) return null;
   const hit = (p: SavedPick) => Number(p.won), won = done.reduce((s, p) => s + hit(p), 0), expected = done.reduce((s, p) => s + p.probability, 0), rate = won / done.length;
-  const booked = done.filter((p) => p.casa), closed = booked.filter((p) => typeof p.fechoP === "number");
+  const booked = done.filter((p) => realOdd(p) !== null), closed = booked.filter((p) => typeof p.fechoP === "number");
   return {
     nome, casos: done.length, certas: won, previstas: expected,
     brier: mean(done.map((p) => (hit(p) - p.probability) ** 2)), brierBase: rate * (1 - rate),
     perda: mean(done.map((p) => -Math.log(Math.max(1e-6, p.won ? p.probability : 1 - p.probability)))),
-    retorno: booked.length ? { casos: booked.length, valor: mean(booked.map((p) => (p.won ? p.odds - 1 : -1))) } : null,
-    fecho: closed.length ? { casos: closed.length, valor: mean(closed.map((p) => p.odds * p.fechoP! - 1)) } : null,
+    retorno: booked.length ? { casos: booked.length, valor: mean(booked.map((p) => (p.won ? realOdd(p)! - 1 : -1))) } : null,
+    fecho: closed.length ? { casos: closed.length, valor: mean(closed.map((p) => realOdd(p)! * p.fechoP! - 1)) } : null,
     desvio: (won - expected) / Math.sqrt(Math.max(1e-9, done.reduce((s, p) => s + p.probability * (1 - p.probability), 0))),
   };
 }

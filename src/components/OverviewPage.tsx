@@ -62,7 +62,7 @@ import {
 import type { ClosingLineItem } from "../lib/server-sync";
 import AICopilotCard from "./AICopilotCard";
 import LiveValueCalculator from "./LiveValueCalculator";
-import { MatchCard } from "./MatchCenter";
+import { MatchCard } from "./CartaoJogo";
 import { pct, type ForecastRecord, type Page, type SlipPick } from "../types";
 
 type DeskTab = "verdicts" | "live" | "consensus75" | "multimarket" | "core";

@@ -5,6 +5,7 @@ import { accepts } from "../../server/telegram-inscritos.ts";
 import { advance, EMPTY_FEED, HIGH_MAX_P, HIGH_MIN_P, isTip, liveGroupOf, TIP_GAP, type Feed, type LiveTip } from "./conversa.ts";
 import { advanceSports } from "./conversa-outras.ts";
 import { totalFromDraw, type Board, type MatchView } from "./football.ts";
+import { bookWeight } from "./experiencia.ts";
 import { parseOdd, sendsOdd, showsOdd } from "./odd-vivo.ts";
 import type { LiveMeasure } from "./vivo-medida.ts";
 import { parseAlerts } from "./avisos-regras.ts";
@@ -26,19 +27,19 @@ test("odds altas: saem à parte das normais, só com tipos medidos e uma por jog
   for (let minute = 1; minute < 35; minute++) feed = advance(feed, { matches: [game({ detail: `${Math.min(39, 30 + minute)}'` })], now: T0 + minute * MIN, measure });
   const high = feed.apostas.filter((t) => t.alta);
   assert.equal(high.length, 1);
-  assert.ok(isTip(high[0]) && high[0].probability >= HIGH_MIN_P && high[0].probability <= HIGH_MAX_P && high[0].odds >= 1.5, String(high[0].odds));
+  assert.ok(isTip(high[0]) && high[0].probability >= HIGH_MIN_P && high[0].probability <= HIGH_MAX_P && high[0].odds >= 1.65, String(high[0].odds));
   assert.match(liveGroupOf(high[0]), /\+$/);
   assert.ok(feed.apostas.some((t) => !t.alta));
 });
 
 const tip = (odds: number, alta = false) => ({ odds, matchId: "1", match: "Benfica – Braga", ligaId: "por.1", ...(alta ? { alta: true } : {}) }) as unknown as LiveTip;
 test("cada pessoa escolhe a partir de que odd recebe", () => {
-  assert.deepEqual([parseOdd("1.5"), parseOdd("7"), parseOdd(undefined), parseAlerts({ oddVivo: 2 }).oddVivo, parseAlerts({}).oddVivo], [1.5, 0, 0, 2, 0]);
+  assert.deepEqual([parseOdd("1.65"), parseOdd("1.5"), parseOdd("7"), parseOdd(undefined), parseAlerts({ oddVivo: 2 }).oddVivo, parseAlerts({}).oddVivo], [1.65, 1.65, 0, 0, 2, 0]);
   assert.deepEqual([showsOdd(0, tip(1.9, true)), showsOdd(1.5, tip(1.34)), showsOdd(1.5, tip(1.5, true))], [true, false, true]);
   assert.deepEqual([sendsOdd(0, tip(1.34)), sendsOdd(0, tip(1.9, true)), sendsOdd(1.75, tip(1.9, true)), sendsOdd(1.75, tip(1.6, true))], [true, false, true, false]);
   assert.deepEqual([accepts({ chatId: "1" }, tip(1.9, true)), accepts({ chatId: "1", odd: 1.5 }, tip(1.9, true)), accepts({ chatId: "1", odd: 1.5 }, tip(1.34))], [false, true, false]);
   const prefs = { chatId: "1", active: true, preMatch: true, live: true, minEv: 0, leagues: [], updatedAt: "" } as TelegramSubscriberPrefs;
-  assert.equal(toggleAlert(prefs, "a:o:1.75", "x")?.odd, 1.75);
+  assert.equal(toggleAlert(prefs, "a:o:1.65", "x")?.odd, 1.65);
   assert.equal(toggleAlert(prefs, "a:o:0", "x")?.odd, 0);
 });
 
@@ -72,4 +73,34 @@ test("as apostas de futebol saem uma a uma, com intervalo entre elas", () => {
   const at = feed.apostas.map((t) => Date.parse(t.em));
   assert.equal(at.length, 3);
   assert.ok(at.slice(1).every((t, i) => t - at[i] >= TIP_GAP));
+});
+
+test("a casa só entra nas contas ao vivo depois de provar que acerta mais", () => {
+  const rows = (n: number, house: number) => Array.from({ length: n }, (_, i) => ({ market: "Over 1,5", probability: 0.78, mercado: house, won: i % 20 < 13 }));
+  assert.equal(bookWeight(rows(40, 0.65)), 0, "poucas apostas");
+  assert.equal(bookWeight(rows(400, 0.65)), 0.5);
+  assert.equal(bookWeight(rows(400, 0.85)), 0);
+});
+
+test("ao vivo saem apostas com odd de 1,65 para cima, alternadas com as habituais", () => {
+  const all: LiveMeasure = { em: "", jogos: {}, desportos: { football: Object.fromEntries(["1", "2", "3"].flatMap((at) => ["golos+", "equipa+", "poucos+", "ambas+", "vence+"].map((g) => [`tudo|${at}|${g}`, good]))) } };
+  const many = (minute: number) => Array.from({ length: 10 }, (_, i) => game({ id: String(i), home: `Casa ${i}`, detail: `${18 + minute}'` }));
+  let feed: Feed = EMPTY_FEED;
+  for (let minute = 0; minute <= 44; minute++) feed = advance(feed, { matches: many(minute), now: T0 + minute * MIN, measure: all });
+  const high = feed.apostas.filter((t) => t.alta), usual = feed.apostas.filter((t) => !t.alta);
+  assert.ok(high.length >= 2 && usual.length >= 2, `${high.length} altas, ${usual.length} habituais`);
+  assert.ok(high.every((t) => t.odds >= 1.65 && t.odds * t.probability >= 0.99));
+  assert.ok(high.every((t) => showsOdd(1.65, t)) && usual.every((t) => !showsOdd(1.65, t)));
+});
+
+test("um tipo em pausa não se envia, mas continua a ser testado sem limites por hora", () => {
+  const many = (minute: number) => Array.from({ length: 12 }, (_, i) => game({ id: String(i), home: `Casa ${i}`, detail: `${30 + minute}'` }));
+  let real: Feed = EMPTY_FEED, test: Feed = EMPTY_FEED;
+  for (let minute = 0; minute <= 6; minute++) {
+    const turn = { matches: many(minute), now: T0 + minute * MIN };
+    real = advance(real, { ...turn, tipos: (g) => g !== "golos" });
+    test = advance(test, { ...turn, tipos: (g) => g === "golos", teste: true });
+  }
+  assert.ok(real.apostas.length > 0 && real.apostas.every((t) => liveGroupOf(t) !== "golos"));
+  assert.ok(test.apostas.length > 5 && test.apostas.every((t) => liveGroupOf(t) === "golos"));
 });

@@ -44,7 +44,7 @@ const answer = (url) => {
   if (p === "/api/auth/session") return { authenticated: true, role: "user", configured: true };
   if (p === "/api/conversa") {
     const tip = (matchId, match, market, title, probability, odds, more = {}) => { const [casa, fora] = match.split(" – "); return { day: day(at(0)), tier: odds > 1.6 ? "arriscadas" : "normais", matchId, match, kickoff: at(-60), market, title, probability, odds, vivo: true, em: at(-12), minuto: "HT", ao: [1, 0], liga: "Liga Portugal", casa_: { nome: casa, logo: null }, fora_: { nome: fora, logo: null }, porque: "Esperamos mais 1,5 golos até ao fim.", ...more }; };
-    return { conversa: { em: at(0), eventos: [], jogos: { 9002: { h: 2, a: 0, f: "in", d: "58'", v: [0, 0], g: 0 } }, seguidos: 3, apostas: [tip("9002", "FC Porto – Estoril", "Over 2,5", "Mais de 2,5 golos", 0.76, 1.32), tip("9002", "FC Porto – Estoril", "Over 3,5", "Mais de 3,5 golos", 0.54, 1.86, { alta: true, em: at(-5) })] } };
+    return { conversa: { em: at(0), eventos: [], jogos: { 9002: { h: 2, a: 0, f: "in", d: "58'", v: [0, 0], g: 0 } }, seguidos: 3, tipos: [{ tipo: "golos", total: { n: 13, certas: 7, previstas: 9.8 }, pausa: { desde: at(-90), antes: { n: 13, certas: 7, previstas: 9.8 }, teste: { n: 6, certas: 4, previstas: 4.5 } } }, { tipo: "dupla", total: { n: 6, certas: 4, previstas: 4.7 } }], apostas: [tip("9002", "FC Porto – Estoril", "Over 2,5", "Mais de 2,5 golos", 0.76, 1.32), tip("9002", "FC Porto – Estoril", "Over 3,5", "Mais de 3,5 golos", 0.54, 1.86, { alta: true, em: at(-5) })] } };
   }
   if (p === "/api/dados/escolhas") return { escolhas: PICKS };
   if (p.includes("multi-sport/scoreboard")) return { events: (q.get("date") ?? "").replace(/-/g, "") === day(at(0)).replace(/-/g, "") ? SPORTS[q.get("slug")] ?? [] : [] };
@@ -86,8 +86,8 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
   if (id === "hoje") { has("Aposta do dia"); has("Arsenal vence"); has("Santa Clara ou empate"); hasNot("Percebi"); }
   if (id === "jogos") { has("FC Porto"); has("Terminados"); hasNot("100%"); has("Sem o minuto do jogo"); }
   if (id === "prognosticos") { has("Benfica vence"); if (screen === "computador") has("Sem cautelosas"); }
-  if (id === "vivo") { has("jogos a decorrer"); has("FC Porto"); has("Los Angeles Lakers"); has("Boston Bruins"); has("Stade Toulousain"); hasNot("\n1'\n"); has("Mais de 2,5 golos");
-    await page.getByLabel("Odd mínima").selectOption("1.5");
+  if (id === "vivo") { has("jogos a decorrer"); has("FC Porto"); has("Los Angeles Lakers"); has("Boston Bruins"); has("Stade Toulousain"); hasNot("\n1'\n"); has("Mais de 2,5 golos"); has("Onde acertamos"); has("Em teste: 4 certas em 6");
+    await page.getByLabel("Odd mínima").selectOption("1.65");
     await page.waitForTimeout(400);
     const chosen = await page.locator(".conversa-mensagens").innerText();
     check(chosen.includes("Mais de 3,5 golos") && !chosen.includes("Mais de 2,5 golos"), `${name}: a odd mínima não filtra a conversa`);

@@ -75,3 +75,16 @@ test("aposta do dia: entra no selo e no bot", () => {
   assert.equal(paysOff({ odds: 1.5, probability: 0.7 }), true);
   assert.equal(paysOff({ odds: 1.5, probability: 0.65 }), false);
 });
+
+test("aposta do dia: procura primeiro até 1,40 e só depois as de odd mais alta", () => {
+  const safe = game("a", [1.3, 5.8, 10]), other = game("b", [1.5, 4.6, 7.2]);
+  assert.deepEqual(dayBetCandidates([other, safe], DAY, NOW).map((b) => b.matchId), ["a", "b"]);
+  assert.equal(chooseDayBet([other, safe], DAY, NOW, pays({ "a|1": 1.35, "b|1": 1.58 }))?.matchId, "a");
+  assert.equal(chooseDayBet([other, safe], DAY, NOW, pays({ "a|1": 1.3, "b|1": 1.58 }))?.matchId, "b", "a mais segura não paga o justo");
+});
+
+test("aposta do dia: com casas por comparar espera, para não trocar a melhor pela primeira", () => {
+  const safe = game("a", [1.3, 5.8, 10]), other = game("b", [1.5, 4.6, 7.2]), list = [other, safe], start = Date.parse(safe.kickoff);
+  assert.equal(chooseDayBet(list, DAY, NOW, pays({ "b|1": 1.58 })), null);
+  assert.equal(chooseDayBet(list, DAY, start - 3_600_000, pays({ "b|1": 1.58 }))?.matchId, "b");
+});
