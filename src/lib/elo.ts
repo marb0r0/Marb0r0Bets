@@ -53,6 +53,9 @@ export const ELO_START: Record<string, EloParams> = {
   pll: { k: 14, home: 0, carry: 0.6, rest: 0 },
   "womens-college-volleyball": { k: 40, home: 45, carry: 0.6, rest: 0 },
   "mens-college-volleyball": { k: 40, home: 45, carry: 0.6, rest: 0 },
+  andebol: { k: 14, home: 60, carry: 0.75, rest: 0 },
+  voleibol: { k: 28, home: 40, carry: 0.7, rest: 0 },
+  "voleibol-f": { k: 28, home: 40, carry: 0.7, rest: 0 },
   atp: { k: 250, home: 0, carry: 1, rest: 0 },
   wta: { k: 250, home: 0, carry: 1, rest: 0 },
 };

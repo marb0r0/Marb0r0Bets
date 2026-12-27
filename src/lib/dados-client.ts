@@ -8,6 +8,7 @@ import type { EvidenceSummary } from "./evidence.ts";
 import type { DayBets } from "./apostas-dia.ts";
 import type { ArchiveMonth } from "./arquivo.ts";
 import type { Evolution } from "./evolucao.ts";
+import type { LiveFile } from "./conversa.ts";
 import type { CountFile } from "./contagem.ts";
 import type { PlacesFile } from "./lugares.ts";
 import type { PublicSportPicks } from "./escolhas-modalidades.ts";
@@ -120,6 +121,8 @@ export const fetchArchiveMonths = kept<string[]>(() => get<{ meses: string[] }>(
 export const fetchArchive = (month: string) => get<{ arquivo: ArchiveMonth | null }>(`arquivo?mes=${month}`).then((r) => r?.arquivo ?? null);
 export const fetchEvolution = kept<Evolution>(() => get<{ evolucao: Evolution | null }>("evolucao").then((r) => r?.evolucao ?? null));
 export const fetchCounts = kept<CountFile>(() => get<{ contagem: CountFile | null }>("contagem").then((r) => r?.contagem ?? null));
+
+export const fetchLiveFile = kept<LiveFile>(() => get<{ vivo: LiveFile | null }>("vivo").then((r) => (Array.isArray(r?.vivo?.apostas) ? r.vivo : null)));
 
 const profiles = new Map<string, Promise<Record<string, TeamProfile>>>();
 export function fetchTeamProfiles(homeId: string, awayId: string): Promise<Record<string, TeamProfile>> {

@@ -45,9 +45,10 @@ test("o registo congela no apito inicial e fecha com o resultado", () => {
   const [a, b] = shown;
   let saved = updateSavedPicks([], shown, day, NOW);
   assert.equal(saved.length, 2);
-  // Antes do jogo a aposta mostrada pode mudar e substitui a anterior.
-  saved = updateSavedPicks(saved, [a], day, NOW);
-  assert.deepEqual(saved.map((p) => p.matchId), [a.match.id]);
+  // No próprio dia o que foi mostrado já não sai, mesmo que as contas de agora prefiram outra coisa.
+  assert.deepEqual(updateSavedPicks(saved, [a], day, NOW).map((p) => p.matchId), saved.map((p) => p.matchId));
+  // De véspera ainda se pode trocar.
+  assert.deepEqual(updateSavedPicks(saved, [a], day, NOW - 86_400_000).map((p) => p.matchId), [a.match.id]);
   saved = updateSavedPicks([], shown, day, NOW);
   const after = NOW + 10 * 3_600_000;
   const over = day.map((m) => ({ ...m, phase: "post", homeScore: 3, awayScore: 0, detail: m.id === b.match.id ? "AET" : "FT" }) as MatchView);

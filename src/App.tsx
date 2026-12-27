@@ -9,6 +9,7 @@ import {
   Database,
   LayoutDashboard,
   LogOut,
+  MessagesSquare,
   Menu,
   Moon,
   RefreshCw,
@@ -103,6 +104,7 @@ const DayPicksPage = lazy(() => import("./components/DayPicksPage"));
 const DecisionScannerConnected = lazy(() => import("./components/DecisionScannerConnected"));
 const MatchXRayModal = lazy(() => import("./components/MatchXRayModal"));
 const MinhasApostas = lazy(() => import("./components/MinhasApostas"));
+const Conversa = lazy(() => import("./components/Conversa"));
 const BetPerformance = lazy(() => import("./components/BetPerformance"));
 const IntelligenceHub = lazy(() => import("./components/IntelligenceHub"));
 const SimulatorPanel = lazy(() => import("./components/SimulatorPanel"));
@@ -118,6 +120,7 @@ import { DataAge } from "./components/DataAge";
 import { PauseScreen, TimeReminder, usePause } from "./components/JogoResponsavel";
 import { EscudoFundo } from "./components/EscudoFundo";
 import { LiveCredit } from "./components/LiveCredit";
+import { herePlace, takePlace } from "./lib/stale-build";
 import { keepFresher, needsLive } from "./lib/ao-vivo";
 import { useFavorites } from "./lib/favoritos";
 import { rememberOdds } from "./lib/odds-vistas";
@@ -146,6 +149,7 @@ import AvisosMarcador from "./components/AvisosMarcador";
 import Banca from "./components/Banca";
 import type { ResultsView } from "./components/Resultados";
 import { readBank, slipStake } from "./lib/valor-aposta";
+import { usePorLer } from "./hooks/useConversa";
 import { useCopia } from "./hooks/useCopia";
 import { useAvisos, watchMatch } from "./hooks/useAvisos";
 import { pageFromUrl, useBackButton } from "./lib/endereco";
@@ -157,11 +161,18 @@ const NAV_ITEMS: Array<{ page: Page; icon: typeof LayoutDashboard; more?: boolea
   { page: "Visão geral", icon: CalendarDays },
   { page: "Jogos e mercados", icon: Crosshair },
   { page: "Scanner e simulador", icon: Target },
+  { page: "Conversa ao vivo", icon: MessagesSquare },
   { page: "As minhas apostas", icon: Wallet },
   { page: "Equipas e ligas", icon: Trophy, more: true },
   { page: "Outras modalidades", icon: Activity, more: true },
   { page: "Modelos e auditoria", icon: BrainCircuit, more: true },
 ];
+
+/** Apostas ao vivo que chegaram desde a última visita. */
+function PorLer() {
+  const n = usePorLer();
+  return n ? <b className="nav-novas" role="img" aria-label={n === 1 ? "1 aposta nova" : `${n} apostas novas`}>{n > 9 ? "9+" : n}</b> : null;
+}
 
 export default function App() {
   const [chosenPage, setPage] = useState<Page>("Visão geral");
@@ -207,6 +218,17 @@ export default function App() {
   const [stake, setStake] = useState<number>(() =>
     typeof window === "undefined" ? 10 : readStake()
   );
+  // Uma recarga feita pela própria app volta ao sítio onde a pessoa estava.
+  useEffect(() => {
+    const place = takePlace(window.sessionStorage, footballDateKey(0), Date.now());
+    if (!place) return;
+    if (Object.prototype.hasOwnProperty.call(PAGE_LABELS, place.pagina)) setPage(place.pagina as Page);
+    if (place.separador === "scanner" || place.separador === "results" || place.separador === "simulator") setScannerTab(place.separador);
+    if (place.desporto === "futebol" || place.desporto === "outras") setPicksSport(place.desporto);
+    if (place.apostas === "performance" || place.apostas === "slip" || place.apostas === "analysis") setBetsTab(place.apostas);
+    setDateOffset(clampOffset(place.dia));
+  }, []);
+  useEffect(() => { herePlace({ pagina: page, separador: scannerTab, desporto: picksSport, apostas: betsTab, dia: dateOffset, hoje: footballDateKey(0) }); }, [page, scannerTab, picksSport, betsTab, dateOffset]);
   const slipRef = useRef(slip);
   slipRef.current = slip;
   const stakeRef = useRef(stake);
@@ -309,6 +331,15 @@ export default function App() {
   const liveMatchesRef = useRef<MatchView[]>([]);
   /** Quando cada jogo foi atualizado pelo acompanhamento ao vivo. */
   const liveAtRef = useRef<Record<string, number>>({});
+  // O último estado de cada jogo e o último quadro de cada dia: ao trocar de dia, uma cópia mais velha não faz o relógio andar para trás.
+  const freshestRef = useRef(new Map<string, MatchView>());
+  const newestRef = useRef(new Map<string, Board>());
+  const upToDate = (loaded: Board): Board => {
+    const day = footballDateKey(dateOffset), seen = newestRef.current.get(day);
+    const newest = seen && loaded.matches.length <= seen.matches.length && Date.parse(loaded.generatedAt) < Date.parse(seen.generatedAt) ? seen : loaded;
+    newestRef.current.set(day, newest);
+    return { ...newest, matches: keepFresher(newest.matches, [...freshestRef.current.values()], liveAtRef.current, Date.parse(newest.generatedAt)) };
+  };
   const lastPreAuditSigRef = useRef("");
   const lastCompletedLedgerSigRef = useRef("");
   const lastAutoSettleSigRef = useRef("");
@@ -590,14 +621,12 @@ export default function App() {
     setError("");
     if (!force && !silent && boardDateOffsetRef.current !== requestedOffset) {
       const kept = storedBoard(requestedOffset);
-      if (kept) { boardDateOffsetRef.current = requestedOffset; setBoard(kept); setLoading(false); }
+      if (kept) { boardDateOffsetRef.current = requestedOffset; setBoard(upToDate(kept)); setLoading(false); }
     }
     try {
       const loaded = await loadBoard(requestedOffset, force);
       if (sequence !== requestSequence.current) return;
-      const data = boardDateOffsetRef.current === requestedOffset
-        ? { ...loaded, matches: keepFresher(loaded.matches, liveMatchesRef.current, liveAtRef.current, Date.parse(loaded.generatedAt)) }
-        : loaded;
+      const data = loaded.matches.length ? upToDate(loaded) : loaded;
       let preservedExisting = false;
       setBoard((existing) => {
         if (
@@ -748,7 +777,7 @@ export default function App() {
         const updates = await refreshLiveMatches(current);
         if (!updates.length) return;
         const at = Date.now();
-        for (const match of updates) liveAtRef.current[match.id] = at;
+        for (const match of updates) { liveAtRef.current[match.id] = at; freshestRef.current.set(match.id, match); }
         const currentById = new Map(current.map((match) => [match.id, match]));
         watchGames(updates.map(watchMatch));
         for (const fresh of updates) {
@@ -1749,6 +1778,7 @@ export default function App() {
             >
               <Icon size={18} />
               <span>{PAGE_LABELS[target]}</span>
+              {target === "Conversa ao vivo" && <PorLer />}
             </button>
             {target === "Outras modalidades" && page === target && (
               <SportMenu value={sportTab} onChange={(next) => { setSportsSearch(""); setSportTab(next); setMobileNavOpen(false); }} />
@@ -2137,6 +2167,20 @@ export default function App() {
             </div>
           )}
 
+          {page === "Conversa ao vivo" && (
+            <AppErrorBoundary resetKey={page} sectionLabel="Apostas ao vivo">
+              <Suspense fallback={<div className="empty-box">A carregar…</div>}>
+                <Conversa
+                  slip={slip}
+                  togglePick={togglePick}
+                  onOpenGame={(id, kickoff) => openGameAt(kickoff, id)}
+                  onPicks={() => { setScannerTab("scanner"); setPage("Scanner e simulador"); }}
+                  onResults={() => { setResultsView("geral"); setScannerTab("results"); setPage("Scanner e simulador"); }}
+                />
+              </Suspense>
+            </AppErrorBoundary>
+          )}
+
           {page === "Equipas e ligas" && (
             <AppErrorBoundary resetKey={page} sectionLabel="Equipas e ligas">
               <Suspense fallback={<PanelSkeleton label="A carregar equipas e ligas…" />}>
@@ -2369,6 +2413,7 @@ export default function App() {
             { page: "Visão geral" as Page, icon: CalendarDays },
             { page: "Jogos e mercados" as Page, icon: Crosshair },
             { page: "Scanner e simulador" as Page, icon: Target },
+            { page: "Conversa ao vivo" as Page, icon: MessagesSquare },
             { page: "As minhas apostas" as Page, icon: Wallet },
           ] as const
         ).map((item) => {
@@ -2388,6 +2433,7 @@ export default function App() {
             >
               <Icon size={19} />
               <span>{PAGE_LABELS[item.page]}</span>
+              {item.page === "Conversa ao vivo" && <PorLer />}
             </button>
           );
         })}

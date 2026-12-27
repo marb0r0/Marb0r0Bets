@@ -30,6 +30,25 @@ export function reloadForNewBuild(): boolean {
   } catch {
     return false;
   }
-  if (allowed) window.location.reload();
+  if (allowed) { keepPlace(window.sessionStorage, Date.now()); window.location.reload(); }
   return allowed;
+}
+
+/** Onde a pessoa estava. Só se guarda quando a app se recarrega sozinha: abrir a app de novo começa sempre em Hoje. */
+export type Place = { pagina: string; separador: string; desporto: string; apostas: string; dia: number; /** Que dia era hoje. */ hoje: string };
+const PLACE_KEY = "marb0ro-lugar-recarga", PLACE_MS = 60_000;
+let here: Place | null = null;
+export const herePlace = (place: Place): void => { here = place; };
+export function keepPlace(storage: Pick<Storage, "setItem">, now: number): void {
+  try { if (here) storage.setItem(PLACE_KEY, JSON.stringify({ ...here, em: now })); } catch { /* sem espaço: abre em Hoje */ }
+}
+export function takePlace(storage: Pick<Storage, "getItem" | "removeItem">, today: string, now: number): Place | null {
+  try {
+    const raw = storage.getItem(PLACE_KEY);
+    storage.removeItem(PLACE_KEY);
+    const place = JSON.parse(raw ?? "null") as (Place & { em: number }) | null;
+    if (!place || typeof place.pagina !== "string" || !(now - place.em < PLACE_MS)) return null;
+    // Se entretanto passou da meia-noite, o dia escolhido já não é o mesmo.
+    return { ...place, dia: place.hoje === today && Number.isInteger(place.dia) ? place.dia : 0 };
+  } catch { return null; }
 }

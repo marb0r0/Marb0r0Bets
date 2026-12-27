@@ -33,7 +33,8 @@ test("página: as escolhas do registo público vêm primeiro e não se repetem",
   const pinned = pinPublicPicks(live, [pick({}), pick({ matchId: "9" })], [one, two], () => ({ cautelosas: [bet("Over 1,5")], normais: [], arriscadas: [] }), now);
   const moved = pinPublicPicks(live, [pick({})], [one, two], () => ({ cautelosas: [], normais: [bet("Over 1,5", 1.4)], arriscadas: [] }), now);
   assert.equal(moved.cautelosas[0].bet.probability, 0.8, "mudou de categoria: valem os números gravados");
-  assert.deepEqual(pinned.cautelosas.map((p) => [p.match.id, p.bet.market]), [["1", "Over 1,5"], ["2", "1X"]]);
+  assert.deepEqual(pinned.cautelosas.map((p) => [p.match.id, p.bet.market]), [["1", "Over 1,5"]], "só o que está no registo, porque só isso conta");
+  assert.equal(pinPublicPicks(live, [], [one, two], () => null, now).cautelosas.length, 2);
 });
 
 test("resultados: agrupam por dia e por tipo de aposta", () => {

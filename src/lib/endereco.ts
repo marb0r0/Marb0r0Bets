@@ -2,7 +2,7 @@
 import { useEffect, useRef } from "react";
 import { PAGE_LABELS, type Page } from "../types.ts";
 
-const SHORT: Record<string, Page> = { hoje: "Visão geral", jogos: "Jogos e mercados", prognosticos: "Scanner e simulador", apostas: "As minhas apostas", equipas: "Equipas e ligas", modalidades: "Outras modalidades" };
+const SHORT: Record<string, Page> = { hoje: "Visão geral", jogos: "Jogos e mercados", prognosticos: "Scanner e simulador", vivo: "Conversa ao vivo", apostas: "As minhas apostas", equipas: "Equipas e ligas", modalidades: "Outras modalidades" };
 /** Atalhos das instalações antigas. */
 const OLD: Record<string, string> = { intelligence: "prognosticos", matches: "jogos", performance: "apostas" };
 /** Página pedida no endereço, como em `/?pagina=jogos`. */

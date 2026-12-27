@@ -16,3 +16,16 @@ test("a recarga automática não entra em ciclo", () => {
   assert.equal(mayReload(storage, 1_010_000), false);
   assert.equal(mayReload(storage, 1_070_000), true);
 });
+
+test("uma recarga automática volta à mesma página; abrir de novo começa em Hoje", async () => {
+  const { herePlace, keepPlace, takePlace } = await import("./stale-build.ts"), kept = new Map<string, string>();
+  const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
+  herePlace({ pagina: "As minhas apostas", separador: "scanner", desporto: "futebol", apostas: "performance", dia: -1, hoje: "20261227" });
+  keepPlace(storage, 1000);
+  assert.equal(takePlace(storage, "20261227", 5000)?.dia, -1);
+  assert.equal(takePlace(storage, "20261227", 5000), null);
+  keepPlace(storage, 1000);
+  assert.equal(takePlace(storage, "20261228", 5000)?.dia, 0);
+  keepPlace(storage, 1000);
+  assert.equal(takePlace(storage, "20261227", 90_000), null);
+});

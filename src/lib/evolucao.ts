@@ -1,5 +1,6 @@
 /** Como tem corrido o acerto ao longo do tempo e a revisão dos agentes com as escolhas que foram mostradas. */
 import type { ArchiveMonth } from "./arquivo.ts";
+import { allFootball } from "./day-picks.ts";
 import { learnMarket, type MarketLesson } from "./learning.ts";
 import type { AnySport } from "./multi-sport-types.ts";
 import type { TierId } from "./bet-tiers.ts";
@@ -17,7 +18,7 @@ export function updateEvolution(before: Evolution | null, months: Map<string, Ar
       const own = ((dias[day] ??= {})[sport] ??= [0, 0, 0]);
       own[0] += 1; own[1] += won ? 1 : 0; own[2] = round(own[2] + p);
     };
-    for (const p of month.futebol) if (p.won !== undefined) add(p.day, "football", p.won, p.probability);
+    for (const p of [...allFootball(month), ...(month.vivo ?? [])]) if (p.won !== undefined) add(p.day, "football", p.won, p.probability);
     for (const p of month.modalidades) if (p.won !== undefined) add(p.day, p.sport, p.won, p.probability);
   }
   return { em, dias: Object.fromEntries(Object.entries(dias).sort(([a], [b]) => a.localeCompare(b))) };

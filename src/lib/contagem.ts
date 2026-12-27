@@ -2,9 +2,9 @@
 import type { SavedPick } from "./day-picks.ts";
 
 export type Count = [launched: number, won: number, lost: number];
-/** `f`: futebol. `m`: outras modalidades. */
-export type CountFile = { em: string; dias: Record<string, { f?: Count; m?: Count }> };
-export type CountSport = "tudo" | "f" | "m";
+/** `f`: futebol. `m`: outras modalidades. `v`: apostas ao vivo. */
+export type CountFile = { em: string; dias: Record<string, { f?: Count; m?: Count; v?: Count }> };
+export type CountSport = "tudo" | "f" | "m" | "v";
 export type Span = "dia" | "semana" | "mes" | "ano";
 export const SPANS: ReadonlyArray<{ id: Span; name: string }> = [{ id: "dia", name: "Dia" }, { id: "semana", name: "Semana" }, { id: "mes", name: "Mês" }, { id: "ano", name: "Ano" }];
 
@@ -14,9 +14,9 @@ const countOf = (picks: SavedPick[]): Count => [picks.length, picks.filter((p) =
  * O registo das escolhas só guarda dois meses; a contagem fica para sempre. Os dias que ainda lá estão inteiros
  * contam-se de novo, os mais antigos já não mudam.
  */
-export function updateCounts(before: CountFile | null, football: SavedPick[], sports: SavedPick[], now: number, keepDays = 60): CountFile {
+export function updateCounts(before: CountFile | null, football: SavedPick[], sports: SavedPick[], now: number, keepDays = 60, live: SavedPick[] = []): CountFile {
   const dias: CountFile["dias"] = { ...(before?.dias ?? {}) }, oldest = new Date(now - (keepDays - 2) * DAY).toISOString().slice(0, 10);
-  for (const [key, picks] of [["f", football], ["m", sports]] as const) {
+  for (const [key, picks] of [["f", football], ["m", sports], ["v", live]] as const) {
     const days = new Map<string, SavedPick[]>();
     for (const p of picks) days.set(p.day, [...(days.get(p.day) ?? []), p]);
     for (const [day, list] of days) if (day >= oldest || !dias[day]?.[key]) dias[day] = { ...dias[day], [key]: countOf(list) };
@@ -42,7 +42,7 @@ export type Period = { key: string; label: string; launched: number; won: number
 /** Do mais recente para o mais antigo; o período de hoje aparece sempre, mesmo a zeros. */
 export function periods(file: CountFile | null, span: Span, sport: CountSport, today: string, /** Dia que tem de aparecer, mesmo sem tips. */ day = today): Period[] {
   const sums = new Map<string, Count>([[spanKey(today, span), [0, 0, 0]], [spanKey(day, span), [0, 0, 0]]]);
-  for (const [day, own] of Object.entries(file?.dias ?? {})) for (const part of sport === "tudo" ? [own.f, own.m] : [own[sport]]) {
+  for (const [day, own] of Object.entries(file?.dias ?? {})) for (const part of sport === "tudo" ? [own.f, own.m, own.v] : [own[sport]]) {
     if (!part) continue;
     const key = spanKey(day, span), sum = sums.get(key) ?? [0, 0, 0];
     sums.set(key, [sum[0] + part[0], sum[1] + part[1], sum[2] + part[2]]);

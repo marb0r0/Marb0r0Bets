@@ -18,8 +18,6 @@ A base atual já é PostgreSQL através do Neon. Esta sprint não troca o fornec
 ## Entregáveis desta branch
 
 1. `db/migrations/0001_sports_intelligence_foundation.sql`: migration aditiva para schema, eventos, participantes, competições, mapeamentos de IDs de fornecedores, observações, snapshots, odds e saúde dos fornecedores.
-2. `server/sports-data-contracts.ts`: contratos canónicos e validação runtime sem dependência adicional.
-3. `server/sports-data-contracts.test.ts`: testes dos contratos de eventos e odds.
 4. Este documento: plano de rollout e critérios de aceitação.
 
 ## Modelo de dados

@@ -30,6 +30,7 @@ import "./styles-boletim.css";
 import "./styles-jogo.css";
 import "./styles-preferencias.css";
 import "./styles-marca.css";
+import "./styles-conversa.css";
 import "./styles-iphone.css";
 import "./styles-alinhamento.css";
 

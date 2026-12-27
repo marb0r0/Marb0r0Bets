@@ -12,7 +12,7 @@ import { decidedNow, type LiveGame } from "../lib/registo-vivo";
 import { isAdmin } from "../lib/role";
 import { updateTipOutcome } from "../lib/tip-journal";
 import { dayName } from "./ApostasDoDia";
-import Banca from "./Banca";
+import Banca, { useBank } from "./Banca";
 import BankrollPanel from "./BankrollPanel";
 import { DataAge } from "./DataAge";
 import TelegramAlertsCard from "./TelegramAlertsCard";
@@ -91,7 +91,9 @@ export default function MinhasApostas({ onPicks, onSlip }: { onPicks: () => void
     return bets.filter((b) => b.status === "pending").sort((a, b) => rank(a) - rank(b) || Date.parse(a.kickoff) - Date.parse(b.kickoff));
   }, [bets, registry]);
   const closed = useMemo(() => bets.filter((b) => b.status !== "pending"), [bets]), leagues = useMemo(() => [...new Set(closed.map((b) => b.league))].sort((a, b) => a.localeCompare(b, "pt-PT")), [closed]);
-  const total = useMemo(() => summarise(bets, days, Date.now()), [bets, days]), line = useMemo(() => curve(bets), [bets]);
+  const total = useMemo(() => summarise(bets, days, Date.now()), [bets, days]), line = useMemo(() => curve(bets), [bets]), bank = useBank();
+  // Com a banca definida vê-se quanto ela valia em cada dia, contando só o que se ganhou e perdeu.
+  const chart = useMemo(() => { const last = line[line.length - 1]?.total ?? 0; return bank ? line.map((p) => ({ ...p, total: Number((bank.banca - last + p.total).toFixed(2)) })) : line; }, [line, bank?.banca]);
   const found = useMemo(() => {
     const words = search.trim().toLocaleLowerCase("pt-PT");
     return closed.filter((b) => (status === "all" || b.status === status) && (league === "all" || b.league === league) && (!words || `${b.match} ${b.league} ${betTitle(b)}`.toLocaleLowerCase("pt-PT").includes(words)));
@@ -161,14 +163,14 @@ export default function MinhasApostas({ onPicks, onSlip }: { onPicks: () => void
 
       {line.length >= 2 && (
         <section aria-labelledby="minhas-curva">
-          <h2 id="minhas-curva">Como tem corrido</h2>
-          <div className="minhas-curva" role="img" aria-label={`Do primeiro ao último dia: ${signed(line[line.length - 1].total)}`}>
+          <h2 id="minhas-curva">{bank ? "A tua banca ao longo do tempo" : "Como tem corrido"}</h2>
+          <div className="minhas-curva" role="img" aria-label={bank ? `De ${money.format(chart[0].total)} para ${money.format(chart[chart.length - 1].total)}` : `Do primeiro ao último dia: ${signed(line[line.length - 1].total)}`}>
             <ResponsiveContainer width="100%" height={220} minWidth={0} debounce={80}>
-              <AreaChart data={line} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
+              <AreaChart data={chart} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
                 <XAxis dataKey="dia" tickFormatter={(d: string) => `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`} height={28} minTickGap={36} stroke="var(--text-muted)" fontSize={13} tickLine={false} axisLine={false} />
-                <YAxis width={62} stroke="var(--text-muted)" fontSize={13} tickLine={false} axisLine={false} tickFormatter={(v: number) => `${v} €`} />
-                <ReferenceLine y={0} stroke="var(--line-strong)" />
-                <Tooltip labelFormatter={(d) => dayName(String(d))} formatter={(v) => [signed(Number(v)), "Até este dia"]} contentStyle={{ background: "var(--surface-raised)", border: "1px solid var(--line-strong)", borderRadius: 10, color: "var(--text)", fontSize: 14 }} />
+                <YAxis width={62} domain={bank ? ["auto", "auto"] : undefined} stroke="var(--text-muted)" fontSize={13} tickLine={false} axisLine={false} tickFormatter={(v: number) => `${v} €`} />
+                <ReferenceLine y={bank ? chart[0].total : 0} stroke="var(--line-strong)" />
+                <Tooltip labelFormatter={(d) => dayName(String(d))} formatter={(v) => [bank ? money.format(Number(v)) : signed(Number(v)), bank ? "Banca" : "Até este dia"]} contentStyle={{ background: "var(--surface-raised)", border: "1px solid var(--line-strong)", borderRadius: 10, color: "var(--text)", fontSize: 14 }} />
                 <Area type="monotone" dataKey="total" stroke="var(--accent)" strokeWidth={2} fill="color-mix(in srgb, var(--accent) 14%, transparent)" isAnimationActive={false} />
               </AreaChart>
             </ResponsiveContainer>

@@ -27,38 +27,8 @@ const footballBoardInflight = new Map<
 export const slimBoard = <T extends Board>(board: T): T =>
   JSON.parse(JSON.stringify(board, (_key, value) => (typeof value === "number" && !Number.isInteger(value) ? Math.round(value * 1e4) / 1e4 : value))) as T;
 
-export default async function handler(req: ApiRequest, res: ApiResponse) {
-  applySecurityHeaders(res);
-  if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
-
-  const rawDate = readQueryString(req, "date");
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate.replace(/-/g, "") : rawDate;
-  const forceParam = readQueryString(req, "force");
-  const force = forceParam === "1" || forceParam === "true";
-
-  if (!isValidDateYyyymmdd(date)) {
-    res.setHeader("Cache-Control", "no-store");
-    return res.status(400).json({ error: "invalid_date" });
-  }
-
-  const now = Date.now();
-  const existing = footballBoardCache.get(date);
-  const existingIsPartial = Boolean(
-    existing && (existing.board.feedStatus === "partial" || existing.board.failedLeagues.length > 0)
-  );
-  const minForceGap = existingIsPartial ? 5_000 : 20_000;
-  if (
-    existing &&
-    ((!force && existing.expiresAt > now) || (force && now - existing.fetchedAt < minForceGap))
-  ) {
-    res.setHeader(
-      "Cache-Control",
-      force || existingIsPartial ? "no-store" : "public, s-maxage=45, stale-while-revalidate=120"
-    );
-    res.setHeader("X-Cache", "HIT");
-    return res.status(200).json({ ...existing.board, fromCache: true, stale: false });
-  }
-
+/** Lê o quadro do dia; dois pedidos ao mesmo tempo partilham a mesma leitura. */
+async function freshBoard(date: string): Promise<{ status: number; payload: Board & { stale?: boolean } }> {
   let pending = footballBoardInflight.get(date);
   if (!pending) {
     pending = (async () => {
@@ -114,8 +84,49 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     });
     footballBoardInflight.set(date, pending);
   }
+  return pending;
+}
+/** O quadro que a app mostra agora, para o servidor trabalhar com os mesmos números. */
+export async function currentBoard(date: string): Promise<Board | null> {
+  const kept = footballBoardCache.get(date);
+  if (kept && kept.expiresAt > Date.now()) return kept.board;
+  const { status, payload } = await freshBoard(date);
+  return status === 200 ? payload : null;
+}
 
-  const result = await pending;
+export default async function handler(req: ApiRequest, res: ApiResponse) {
+  applySecurityHeaders(res);
+  if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
+
+  const rawDate = readQueryString(req, "date");
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate.replace(/-/g, "") : rawDate;
+  const forceParam = readQueryString(req, "force");
+  const force = forceParam === "1" || forceParam === "true";
+
+  if (!isValidDateYyyymmdd(date)) {
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(400).json({ error: "invalid_date" });
+  }
+
+  const now = Date.now();
+  const existing = footballBoardCache.get(date);
+  const existingIsPartial = Boolean(
+    existing && (existing.board.feedStatus === "partial" || existing.board.failedLeagues.length > 0)
+  );
+  const minForceGap = existingIsPartial ? 5_000 : 20_000;
+  if (
+    existing &&
+    ((!force && existing.expiresAt > now) || (force && now - existing.fetchedAt < minForceGap))
+  ) {
+    res.setHeader(
+      "Cache-Control",
+      force || existingIsPartial ? "no-store" : "public, s-maxage=45, stale-while-revalidate=120"
+    );
+    res.setHeader("X-Cache", "HIT");
+    return res.status(200).json({ ...existing.board, fromCache: true, stale: false });
+  }
+
+  const result = await freshBoard(date);
   const isClean200 =
     result.status === 200 &&
     !result.payload.stale &&

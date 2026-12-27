@@ -65,7 +65,8 @@ function liveOptions(match: MatchView, homeScore: number, awayScore: number) {
   ];
 }
 
-const sourceOf = (market: string): string =>
+/** Nome do mercado na app. */
+export const sourceOf = (market: string): string =>
   market === "BTTS Yes" ? "BTTS — Sim" : market === "BTTS No" ? "BTTS — Não" : market.replace(/^(Over|Under) (\d+)\.5$/, "$1 $2,5");
 
 /**

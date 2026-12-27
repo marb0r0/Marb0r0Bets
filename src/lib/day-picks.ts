@@ -78,6 +78,7 @@ export function pickReasons({ match, bet }: Pick<DayPick, "match" | "bet">): str
   if (home) reasons.push(`${match.home}: ${home}.`);
   if (away) reasons.push(`${match.away}: ${away}.`);
   for (const [name, side] of [[match.home, match.baixas?.casa], [match.away, match.baixas?.fora]] as const) { const line = absenceLine(side); if (line) reasons.push(`${name}: ${line[0].toLowerCase()}${line.slice(1)}. A previsão já conta com isso.`); }
+  if (match.baixas?.onze) reasons.push("Contas feitas já com os onzes oficiais.");
   if (match.clubElo && isClubCup(match.leagueId)) {
     const { gap } = match.clubElo;
     reasons.push(Math.abs(gap) < 0.35 ? "Contando todas as provas, as duas equipas estão ao mesmo nível." : `Contando todas as provas, ${gap > 0 ? match.home : match.away} é a equipa mais forte, já com o fator casa.`);
@@ -113,6 +114,11 @@ export type SavedPick = {
   /** Hipótese que as odds de fecho davam a esta aposta. */
   fechoP?: number;
 };
+/** Todas as apostas de futebol lançadas antes dos jogos: as três categorias e a aposta do dia, sem contar duas vezes a mesma. */
+export function allFootball({ futebol, destaques = [] }: { futebol: readonly SavedPick[]; destaques?: readonly SavedPick[] }): SavedPick[] {
+  const known = new Set(futebol.map((p) => `${p.matchId}|${p.market}`));
+  return [...futebol, ...destaques.filter((p) => !known.has(`${p.matchId}|${p.market}`))];
+}
 type Store = { getItem(key: string): string | null; setItem(key: string, value: string): void };
 
 export function loadSavedPicks(storage: Store): SavedPick[] {
@@ -142,15 +148,22 @@ export function settlePick<T extends SavedPick>(p: T, match: MatchView | undefin
 }
 
 /**
- * Guarda o que a página mostrou antes de cada jogo e fecha os que acabaram. Depois do apito inicial a aposta já não
- * muda, por isso o registo não se escolhe com o resultado à vista.
+ * Guarda o que a página mostrou e fecha os jogos que acabaram. No próprio dia uma escolha gravada já não muda nem sai:
+ * só se completam os lugares vazios. As de amanhã ainda se podem trocar, porque falta saber quem joga.
  */
 export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: MatchView[], now = Date.now(), keepDays = KEEP_DAYS): SavedPick[] {
-  const byId = new Map(matches.map((m) => [m.id, m]));
+  const byId = new Map(matches.map((m) => [m.id, m])), today = dayOf(new Date(now).toISOString());
   const open = new Set(matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > now).map((m) => m.id));
-  const kept = saved.filter((p) => !open.has(p.matchId) && Date.parse(p.kickoff) > now - keepDays * 86_400_000).map((p) => settlePick(p, byId.get(p.matchId)));
-  const fresh = shown.filter(({ match }) => open.has(match.id)).map(({ match, bet, tier }) => toSavedPick(match, bet, tier));
-  return [...kept, ...fresh];
+  // Um jogo adiado sai do registo em vez de ficar por fechar para sempre.
+  const off = (p: SavedPick) => { const m = byId.get(p.matchId); return p.won === undefined && m?.phase === "post" && /postp|canc|adiad/i.test(m.detail); };
+  const kept = saved.filter((p) => Date.parse(p.kickoff) > now - keepDays * 86_400_000 && !off(p) && (p.day <= today || !open.has(p.matchId))).map((p) => settlePick(p, byId.get(p.matchId)));
+  const out = [...kept];
+  for (const { match, bet, tier } of shown) {
+    if (!open.has(match.id)) continue;
+    const pick = toSavedPick(match, bet, tier), own = out.filter((p) => p.day === pick.day && p.tier === tier);
+    if (own.length < PICKS_SHOWN && !own.some((p) => p.matchId === match.id)) out.push(pick);
+  }
+  return out;
 }
 
 /** Nome do tipo de aposta sem o nome das equipas, para juntar jogos diferentes. */
@@ -197,7 +210,7 @@ export type PublicPicks = { em: string; desde: string; escolhas: SavedPick[]; de
 
 /** Põe à frente as escolhas já gravadas no registo público: a página, o bot e a prova mostram as mesmas. */
 export function pinPublicPicks(live: DayPicks, saved: SavedPick[], matches: MatchView[], betsOf: (match: MatchView) => BetTiers | null, now = Date.now()): DayPicks {
-  const byId = new Map(matches.map((m) => [m.id, m]));
+  const byId = new Map(matches.map((m) => [m.id, m])), days = new Set(matches.map((m) => dayOf(m.kickoff)));
   const pin = (id: TierId): DayPick[] => {
     const fixed = saved.flatMap((p): DayPick[] => {
       const match = byId.get(p.matchId);
@@ -210,8 +223,8 @@ export function pinPublicPicks(live: DayPicks, saved: SavedPick[], matches: Matc
       const bet: TierBet = found ?? { id: p.market, market: p.market, title: p.title, selection: p.title, probability: p.probability, fairOdds, bookOdds: null, fromAgents: false, score: 0 };
       return [{ match, bet, tier: id }];
     });
-    const used = new Set(fixed.map((p) => p.match.id));
-    return [...fixed, ...live[id].filter((p) => !used.has(p.match.id))];
+    // Só se mostra o que conta nos resultados: havendo registo deste dia, vale ele e mais nada.
+    return saved.some((p) => days.has(p.day)) ? fixed : live[id].slice(0, PICKS_SHOWN);
   };
   return { cautelosas: pin("cautelosas"), normais: pin("normais"), arriscadas: pin("arriscadas") };
 }
@@ -224,11 +237,11 @@ export function mergePicks(shared: SavedPick[], own: SavedPick[]): SavedPick[] {
 }
 
 /**
- * Acertos por cada 100 nas cinco escolhas do dia, em jogos que o modelo ainda não tinha visto (437 dias, 1962 apostas por
- * categoria, outubro de 2025 a dezembro de 2026).
+ * Acertos por cada 100 nas cinco escolhas do dia, em jogos que o modelo ainda não tinha visto (511 dias, 2555 apostas por
+ * categoria, julho de 2024 a setembro de 2026).
  * Ver "Elo de clubes" em docs/AGENT_ARCHITECTURE.md.
  */
-export const MEASURED_HITS: Record<TierId, number> = { cautelosas: 85, normais: 69, arriscadas: 49 };
+export const MEASURED_HITS: Record<TierId, number> = { cautelosas: 87, normais: 74, arriscadas: 57 };
 
 export function tally(picks: SavedPick[]) {
   const done = picks.filter((p) => p.won !== undefined);

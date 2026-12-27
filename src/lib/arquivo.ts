@@ -5,10 +5,10 @@
 import type { SavedPick } from "./day-picks.ts";
 import type { SavedSportPick } from "./escolhas-modalidades.ts";
 
-export type ArchiveMonth = { futebol: SavedPick[]; destaques: SavedPick[]; modalidades: SavedSportPick[] };
+export type ArchiveMonth = { futebol: SavedPick[]; destaques: SavedPick[]; modalidades: SavedSportPick[]; /** Apostas enviadas com o jogo a decorrer. */ vivo?: SavedPick[] };
 export type ArchiveIndex = { em: string; meses: string[] };
 export const EMPTY_MONTH: ArchiveMonth = { futebol: [], destaques: [], modalidades: [] };
-const PARTS = ["futebol", "destaques", "modalidades"] as const;
+const PARTS = ["futebol", "destaques", "modalidades", "vivo"] as const;
 const keyOf = (p: SavedPick) => `${p.day}|${p.tier}|${p.matchId}|${p.market}`;
 
 function merge<T extends SavedPick>(old: T[], fresh: T[]): T[] {
@@ -24,16 +24,17 @@ function merge<T extends SavedPick>(old: T[], fresh: T[]): T[] {
 
 /** Meses que mudam com as escolhas de agora. `read` devolve o que já está arquivado. */
 export function archivePicks(now: ArchiveMonth, read: (month: string) => ArchiveMonth, nowMs: number): Map<string, ArchiveMonth> {
-  const started = { futebol: now.futebol, destaques: now.destaques, modalidades: now.modalidades }, out = new Map<string, ArchiveMonth>();
+  const started = { futebol: now.futebol, destaques: now.destaques, modalidades: now.modalidades, vivo: now.vivo ?? [] }, out = new Map<string, ArchiveMonth>();
   const months = new Set<string>();
   for (const part of PARTS) {
-    started[part] = (now[part] as SavedSportPick[]).filter((p) => Date.parse(p.kickoff) <= nowMs);
+    started[part] = ((now[part] ?? []) as SavedSportPick[]).filter((p) => Date.parse(p.kickoff) <= nowMs);
     for (const p of started[part]) months.add(p.day.slice(0, 7));
   }
   for (const month of months) {
     const before = read(month), mine = <T extends SavedPick>(list: T[]) => list.filter((p) => p.day.startsWith(month));
     const after: ArchiveMonth = {
       futebol: merge(before.futebol ?? [], mine(started.futebol)), destaques: merge(before.destaques ?? [], mine(started.destaques)), modalidades: merge(before.modalidades ?? [], mine(started.modalidades)),
+      ...(started.vivo.length || before.vivo ? { vivo: merge(before.vivo ?? [], mine(started.vivo)) } : {}),
     };
     if (JSON.stringify(after) !== JSON.stringify(before)) out.set(month, after);
   }
@@ -41,6 +42,6 @@ export function archivePicks(now: ArchiveMonth, read: (month: string) => Archive
 }
 
 /** Ficheiros que só crescem ou perdem aos poucos o que é antigo: um encolhimento grande é uma leitura falhada. */
-const GROWING = /^(historico|modalidades|previsoes|arquivo|selos|fichas|mercado)\/|^(escolhas|escolhas-modalidades|contagem|elo|equipas|clubes)\.json$/;
+const GROWING = /^(historico|modalidades|previsoes|arquivo|selos|fichas|mercado)\/|^(escolhas|escolhas-modalidades|vivo|contagem|elo|equipas|clubes)\.json$/;
 export const looksLost = (name: string, before: number, after: number): boolean =>
   GROWING.test(name) && name !== "modalidades/estado.json" && before > 4000 && after < before * 0.5;

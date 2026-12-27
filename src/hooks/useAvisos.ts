@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchSportPicks } from "../lib/dados-client";
 import { getFavorites, useFavorites } from "../lib/favoritos";
-import type { MatchView } from "../lib/football";
+import { redCards, type MatchView } from "../lib/football";
 import { noteAlert } from "../lib/avisos-recentes";
 import { betNews, isQuiet, gameNews, newsFor, type Seen, type WatchGame, type Watcher } from "../lib/avisos-regras";
 import { isExtraTime, ownBets, type OwnBet } from "../lib/aposta-agora";
@@ -17,7 +17,7 @@ import { pushCovers, usePushSync } from "../lib/push";
 import { pt } from "../pt/texto";
 
 export const watchMatch = (m: MatchView): WatchGame => ({
-  id: m.id, sport: "football", leagueId: m.leagueId, league: m.league, start: m.kickoff, phase: m.phase, when: m.phase === "in" ? pt(m.detail) : "", ...(isExtraTime(m.detail) ? { extra: true } : {}),
+  id: m.id, sport: "football", leagueId: m.leagueId, league: m.league, start: m.kickoff, phase: m.phase, when: m.phase === "in" ? pt(m.detail) : "", ...(isExtraTime(m.detail) ? { extra: true } : {}), ...(m.phase === "in" ? { vermelhos: redCards(m) } : {}),
   home: { name: m.home, logo: m.homeTeam?.logo ?? null, score: m.homeScore, ...(m.homeTeam?.id ? { id: m.homeTeam.id } : {}) },
   away: { name: m.away, logo: m.awayTeam?.logo ?? null, score: m.awayScore, ...(m.awayTeam?.id ? { id: m.awayTeam.id } : {}) },
 });

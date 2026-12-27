@@ -23,7 +23,7 @@ export function LinhaAposta({ p }: { p: LivePick }) {
       <span className={result === true ? "is-won" : result === false ? "is-lost" : "is-open"}>
         {result === true ? <Check size={16} aria-label={p.won === undefined ? "Já ganha" : "Certa"} /> : result === false ? <X size={16} aria-label={p.won === undefined ? "Já perdida" : "Errada"} /> : <Clock size={15} aria-label={kind === "vivo" ? "A decorrer" : kind === "espera" ? "À espera do resultado" : "Por jogar"} />}
       </span>
-      <span><strong>{p.title}</strong><small>{p.sport && p.sport !== "football" && <SportIcon sport={p.sport} size={14} />}{p.match}{p.score ? `, ${p.score}` : ""}</small></span>
+      <span><strong>{p.title}</strong><small>{p.sport && p.sport !== "football" && <SportIcon sport={p.sport} size={14} />}{p.match}{p.vivo ? ", ao vivo" : ""}{p.score ? `, ${p.score}` : ""}</small></span>
       {p.agora ? <span className="linha-vivo"><b>{p.agora.marcador}</b><small>{p.agora.detalhe}</small></span> : kind === "porJogar" ? <time dateTime={p.kickoff}>{timeOf(p.kickoff)}</time> : kind === "espera" ? <small>à espera</small> : null}
       <b>{two(p.odds)}</b>
     </li>
@@ -33,12 +33,12 @@ const SHOWN = 12;
 const plural = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
 
 /** Todas as apostas de um dia, com o estado deste minuto. `so`: só um desporto, sem filtros. */
-export default function ApostasDoDia({ day, so, own = [] }: { day: string; so?: "futebol"; /** Guardadas só neste aparelho. */ own?: LivePick[] }) {
+export default function ApostasDoDia({ day, so, own = [] }: { day: string; so?: "futebol"; /** Guardadas neste aparelho: só servem enquanto não há registo do dia, porque é o registo que conta. */ own?: LivePick[] }) {
   const registry = useRegisto();
-  const [sport, setSport] = useState<"tudo" | "futebol" | "outras">("tudo"), [tier, setTier] = useState<TierId | "all">("all"), [openDay, setOpenDay] = useState("");
+  const [sport, setSport] = useState<"tudo" | "futebol" | "outras" | "vivo">("tudo"), [tier, setTier] = useState<TierId | "all">("all"), [openDay, setOpenDay] = useState("");
   const picks = useMemo(() => {
-    const only = so ?? sport, known = new Set(registry.futebol.map((p) => `${p.tier}:${p.matchId}`));
-    return [...(only === "outras" ? [] : [...registry.futebol, ...own.filter((p) => !known.has(`${p.tier}:${p.matchId}`))]), ...(only === "futebol" ? [] : registry.outras)]
+    const only = so ?? sport, mine = registry.futebol.some((p) => p.day === day) ? [] : own;
+    return [...(only === "tudo" || only === "vivo" ? registry.vivo : []), ...(only === "outras" || only === "vivo" ? [] : [...registry.futebol, ...mine]), ...(only === "tudo" || only === "outras" ? registry.outras : [])]
       .filter((p) => p.day === day && (tier === "all" || p.tier === tier))
       .sort((a, b) => ORDER[kindOf(a)] - ORDER[kindOf(b)] || (kindOf(a) === "fechada" ? Date.parse(b.kickoff) - Date.parse(a.kickoff) : Date.parse(a.kickoff) - Date.parse(b.kickoff)));
   }, [registry, day, sport, tier, so, own]);
@@ -52,7 +52,7 @@ export default function ApostasDoDia({ day, so, own = [] }: { day: string; so?: 
       <div className="results-head">
         <div><h2 id="apostas-dia">{dayName(day)}</h2><p aria-live="polite">{text || "Sem apostas neste dia."}</p></div>
         {!so && <div className="results-filters">
-          <select value={sport} onChange={(e) => setSport(e.target.value as typeof sport)} aria-label="Desporto"><option value="tudo">Todos os desportos</option><option value="futebol">Futebol</option><option value="outras">Outras modalidades</option></select>
+          <select value={sport} onChange={(e) => setSport(e.target.value as typeof sport)} aria-label="Desporto"><option value="tudo">Todos os desportos</option><option value="futebol">Futebol</option><option value="outras">Outras modalidades</option><option value="vivo">Ao vivo</option></select>
           <select value={tier} onChange={(e) => setTier(e.target.value as TierId | "all")} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select>
         </div>}
       </div>
