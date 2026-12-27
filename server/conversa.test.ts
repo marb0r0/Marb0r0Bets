@@ -42,6 +42,7 @@ test("só pede odds e só avisa quando há mesmo uma aposta nova, e respeita o p
   const poor = await run(1.02);
   assert.equal(poor.tips.length, 0);
   assert.equal(poor.sent.length, 0);
-  const good = await run(1.62);
-  assert.ok(good.tips.every((t) => t.casa && t.odds === 1.62));
+  const good = await run(1.36);
+  assert.ok(good.tips.length >= 1 && good.tips.every((t) => t.casa && t.odds === 1.36));
+  assert.equal((await run(2.4)).tips.length, 0, "uma odd boa demais também não se envia");
 });
