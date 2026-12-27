@@ -36,10 +36,11 @@ export async function collectPlaces(tools: Tools): Promise<PlacesFile> {
     } catch { failed += 1; }
     await tools.pause();
   }
+  // O nome do grupo traduz-se ao mostrar: "National League" é também o nome da 5.ª divisão inglesa.
   for (const { sport, espnSport, slug } of MULTI_SPORT_STANDINGS_LEAGUES) {
     if (!due(slug) && nowMs - Date.parse(file.lidas[slug]) < 3 * HOUR) continue;
     const { groups } = await loadMultiSportStandings(sport, espnSport, slug);
-    const rows = groups.flatMap((g) => g.entries.flatMap((e, i): Array<[string, Place]> => ((e.wins ?? 0) + (e.losses ?? 0) > 0 ? [[`${slug}|${e.team}`, [e.rank && e.rank <= g.entries.length ? e.rank : i + 1, g.entries.length, slug, ...(groups.length > 1 ? [pt(g.name)] : [])] as Place]] : [])));
+    const rows = groups.flatMap((g) => g.entries.flatMap((e, i): Array<[string, Place]> => ((e.wins ?? 0) + (e.losses ?? 0) > 0 ? [[`${slug}|${e.team}`, [e.rank && e.rank <= g.entries.length ? e.rank : i + 1, g.entries.length, slug, ...(groups.length > 1 ? [g.name] : [])] as Place]] : [])));
     if (rows.length) replace(slug, rows); else failed += 1;
     await tools.pause();
   }
