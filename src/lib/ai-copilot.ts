@@ -14,7 +14,7 @@ import type {
 import type { ExposureStatus } from "./bankroll";
 import type { BetMetrics } from "./bet-ledger";
 import type { ClvReport } from "./bet-ledger-clv";
-import type { MatchDetail, MatchView, SimulationStats } from "./football";
+import type { MatchDetail, MatchView } from "./football";
 import type { HighAccuracyCorePick } from "./high-accuracy";
 import type { LiveLedgerSummary } from "./live-ledger";
 import type { MultiSportEvent, MultiSportEventSummary } from "./multi-sport";
@@ -646,48 +646,6 @@ export function buildPerformanceAiContext(params: {
           liveCategoryBias: Object.values(params.learningState.liveCategoryBias)
             .filter((c) => c.status !== "normal")
             .slice(0, 6),
-        }
-      : null,
-  };
-}
-
-export function buildSimulatorAiContext(params: {
-  homeXg: number;
-  awayXg: number;
-  runs: number;
-  simResult: SimulationStats | null;
-  matchedFixture?: MatchView | null;
-}): Record<string, unknown> {
-  const f = params.matchedFixture ?? null;
-  return {
-    parameters: {
-      homeXg: params.homeXg,
-      awayXg: params.awayXg,
-      totalXg: Number((params.homeXg + params.awayXg).toFixed(2)),
-      runs: params.runs,
-    },
-    simulation: params.simResult
-      ? {
-          simulations: params.simResult.simulations,
-          avgHomeGoals: params.simResult.avgHomeGoals,
-          avgAwayGoals: params.simResult.avgAwayGoals,
-          homeWinPct: params.simResult.homeWinPct,
-          drawPct: params.simResult.drawPct,
-          awayWinPct: params.simResult.awayWinPct,
-          over25Pct: params.simResult.over25Pct,
-          bttsPct: params.simResult.bttsPct,
-          topExactScores: params.simResult.mostFrequentScores.slice(0, 6),
-        }
-      : null,
-    matchedFixture: f
-      ? {
-          match: `${f.home} vs ${f.away}`,
-          league: f.league,
-          kickoff: f.kickoff,
-          odds1x2: f.odds,
-          modelRaw: f.modelRaw,
-          modelSource: f.modelSource,
-          historicalMatches: f.historicalMatches,
         }
       : null,
   };

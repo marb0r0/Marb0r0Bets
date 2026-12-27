@@ -53,7 +53,7 @@ const answer = (url) => {
   return {};
 };
 const PAGES = [["hoje", "Hoje"], ["jogos", "Jogos"], ["prognosticos", "Prognósticos"], ["vivo", "Ao vivo"], ["apostas", "Apostas"], ["equipas", "Equipas"], ["modalidades", "Outras modalidades"]];
-const SCREENS = [["computador", { width: 1366, height: 900 }], ["telemovel", { width: 390, height: 844 }]];
+const SCREENS = [["computador", { width: 1366, height: 900 }], ["janela", { width: 1040, height: 768 }], ["telemovel", { width: 390, height: 844 }], ["telemovel pequeno", { width: 360, height: 740 }]];
 
 const server = http.createServer((req, res) => {
   let file = path.join(DIST, path.normalize(new URL(req.url, "http://x").pathname));
@@ -66,7 +66,7 @@ const base = `http://localhost:${server.address().port}`, shots = process.env.SH
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: "chrome" });
 const check = (ok, text) => { if (!ok) problems.push(text); };
 for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
-  const context = await browser.newContext({ viewport, serviceWorkers: "block", locale: "pt-PT", timezoneId: "Europe/Lisbon", isMobile: screen === "telemovel", hasTouch: screen === "telemovel" }), page = await context.newPage(), name = `${id}, ${screen}`;
+  const context = await browser.newContext({ viewport, serviceWorkers: "block", locale: "pt-PT", timezoneId: "Europe/Lisbon", isMobile: screen.startsWith("telemovel"), hasTouch: screen.startsWith("telemovel") }), page = await context.newPage(), name = `${id}, ${screen}`;
   page.on("pageerror", (error) => problems.push(`${name}: ${error.message}`));
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());

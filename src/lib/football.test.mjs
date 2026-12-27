@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { scoreMatrix, summarize, simulateMatch, buildValueRows, calculateMarketProbabilities, statisticCategory, translateFootballStatName, estimateExpectedGoals, readOdds, applyHistoricalStrengthToMatch, computeMarketConsensus, collectCompletedMatchesForLedger, calculateLiveForecast } from "./football.ts";
+import { scoreMatrix, summarize, buildValueRows, calculateMarketProbabilities, statisticCategory, translateFootballStatName, estimateExpectedGoals, readOdds, applyHistoricalStrengthToMatch, computeMarketConsensus, collectCompletedMatchesForLedger, calculateLiveForecast } from "./football.ts";
 import { AGENT_PHASES, AGENT_REGISTRY, AGENT_COUNT, updateAgentScore, emptyAgentScore, agentScoreSummary } from "./agents.ts";
 import { runMatchAgents } from "./agent-engine.ts";
 
@@ -21,16 +21,8 @@ test("market probabilities sum to one", () => {
   assert.ok(result.btts >= 0 && result.btts <= 1);
 });
 
-test("Monte Carlo returns complete probability outputs", () => {
-  const result = simulateMatch(1.4, 1.1, 20000);
-  assert.equal(result.simulations, 20000);
-  assert.ok(Math.abs(result.homeWinPct + result.drawPct + result.awayWinPct - 1) < 1e-10);
-  assert.ok(result.mostFrequentScores.length > 0);
-});
-
-test("model rejects invalid xG and simulation sizes", () => {
+test("model rejects invalid xG", () => {
   assert.throws(() => scoreMatrix(-0.1, 1), RangeError);
-  assert.throws(() => simulateMatch(1, 1, 0), RangeError);
 });
 
 test("value scanner requires real odds, 30 historical matches, and a valid model-market ensemble", () => {

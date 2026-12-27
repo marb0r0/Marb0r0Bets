@@ -17,7 +17,7 @@ export default function Escolha({ jogo, quando, titulo, probability, odds, casa,
   return (
     <li className="day-pick">
       <p className="day-pick-game">{jogo}{quando}</p>
-      <div className="day-pick-bet">
+      <div className={estado ? "day-pick-bet is-comecada" : "day-pick-bet"}>
         {estado ? null : <Anel value={probability} size={50} />}
         <div><strong>{titulo}</strong>{casa && !estado && <span className="day-pick-chance">odd mínima {two(1 / probability)}</span>}
           {melhor && !estado && <span className={`day-pick-melhor${reaches(melhor.odd, 1 / probability) ? " is-boa" : ""}`}>Melhor odd: {melhor.casa} <b>{two(melhor.odd)}</b></span>}</div>

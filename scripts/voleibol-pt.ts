@@ -22,6 +22,18 @@ function whole(raw: readonly string[]): string[] {
   }
   return out;
 }
+/**
+ * A página repete cada resultado para os telemóveis, já sem a ordem certa: o segundo trazia o árbitro como equipa ou as
+ * equipas trocadas. Fica só o primeiro de cada jogo.
+ */
+export function onlyReal(rows: readonly SportRow[]): SportRow[] {
+  const seen = new Set<string>();
+  return rows.filter(([, at, home, away]) => {
+    if (/\(#\s*\d+\)/.test(home + away)) return false;
+    const key = `${at}|${[eloKey(home), eloKey(away)].sort().join("|")}`;
+    return !seen.has(key) && Boolean(seen.add(key));
+  });
+}
 /** Os jogos acabados, dos textos da página: data e hora, pavilhão, visitada, sets e visitante. */
 export function volleyGames(raw: readonly string[], group: string): SportRow[] {
   const list = whole(raw), out = new Map<string, SportRow>();
@@ -33,7 +45,7 @@ export function volleyGames(raw: readonly string[], group: string): SportRow[] {
     const [day, month, year, hour, minute] = when.slice(1).map(Number), id = `fpv-${group}-${year}${when[2]}${when[1]}-${eloKey(home)}-${eloKey(away)}`.replace(/\s+/g, "-");
     out.set(id, [id, Date.UTC(year, month - 1, day, hour, minute), home, away, hs, as, String(month < 7 ? year - 1 : year), 0]);
   }
-  return [...out.values()];
+  return onlyReal([...out.values()]);
 }
 
 /** O modelo e a prova dele: quantos jogos previu sem os conhecer, quantos acertou e quanto errou. */
@@ -54,14 +66,14 @@ export function buildVolleyPt(rows: readonly SportRow[], league: string, sets: P
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; log: (line: string) => void; events: readonly MultiSportEvent[] };
 export function updateVolleyPt({ read, write, log, events }: Tools, fresh: Readonly<Partial<Record<VolleyGroup, readonly SportRow[]>>>): void {
   for (const group of Object.keys(VOLLEY_PT) as VolleyGroup[]) {
-    const { liga: league, irma } = VOLLEY_PT[group], file = `modalidades/${league}.json`, saved = read<SportRow[]>(file, []), rows = new Map(saved.map((r) => [r[0], r]));
+    const { liga: league, irma } = VOLLEY_PT[group], file = `modalidades/${league}.json`, stored = read<SportRow[]>(file, []), saved = onlyReal(stored), rows = new Map(saved.map((r) => [r[0], r]));
     for (const row of fresh[group] ?? []) rows.set(row[0], row);
-    if (rows.size !== saved.length) write(file, [...rows.values()].sort((a, b) => a[1] - b[1]));
+    if (rows.size !== stored.length) write(file, [...rows.values()].sort((a, b) => a[1] - b[1]));
     const points = read<PointsFile | null>("pontos.json", null), before = points?.ligas[league], shape = points?.ligas[irma]?.sets;
     if (!points || !shape || !rows.size) continue;
     const teams = [...new Set([...rows.values()].flatMap((r) => [r[2], r[3]]))], table = teams.map((name, i): Row => [i + 1, name]), names = { ...before?.nomes };
     for (const e of events) if (e.leagueKey === group && /, Portugal$/.test(e.competition)) for (const name of [e.home, e.away]) { const at = findPlace(name, table); if (at) names[eloKey(name)] = eloKey(teams[at - 1]); }
-    if (before && rows.size === saved.length && Object.keys(names).length === Object.keys(before.nomes ?? {}).length) continue;
+    if (before && rows.size === stored.length && Object.keys(names).length === Object.keys(before.nomes ?? {}).length) continue;
     const { liga, prova } = buildVolleyPt([...rows.values()], league, shape, names), good = prova.n >= MIN_TESTED && prova.perda <= MAX_LOSS, ligas = { ...points.ligas };
     if (good) ligas[league] = liga; else delete ligas[league];
     write("pontos.json", { ...points, ligas });

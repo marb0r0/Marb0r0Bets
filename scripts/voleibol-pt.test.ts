@@ -3,7 +3,7 @@ import test from "node:test";
 import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
 import { setPoints, type PointsFile } from "../src/lib/pontos.ts";
 import { leagueKeyOf, sportForecast } from "../src/lib/sport-card.ts";
-import { buildVolleyPt, updateVolleyPt, volleyGames } from "./voleibol-pt.ts";
+import { buildVolleyPt, onlyReal, updateVolleyPt, volleyGames } from "./voleibol-pt.ts";
 import type { SportRow } from "./recolher-modalidades.ts";
 
 test("voleibol português: lê os jogos acabados da página da federação", () => {
@@ -28,4 +28,11 @@ test("voleibol português: só entra em uso depois de provado, e com os nomes da
     assert.equal(leagueKeyOf(event), "voleibol-pt");
     assert.ok(sportForecast(event)!.home > 0.85, String(sportForecast(event)?.home));
   } finally { setPoints(null); }
+});
+
+test("voleibol português: o resultado repetido para telemóvel não conta como outro jogo", () => {
+  const page = ["17/10/2026 - 15:00", "Pav. X", "SC Espinho", "3 - 1", "AA Espinho", "MEIRELES (#402) Luis", "BARBOSA (#1373) José", "SC Espinho", "3 - 1", "AA Espinho", "18/10/2026 - 15:00", "Pav. Y", "Sporting CP", "3 - 0", "SL Benfica", "Sporting CP", "3", "-", "0"];
+  assert.deepEqual(volleyGames(page, "voleibol").map((r) => r.slice(2, 6)), [["SC Espinho", "AA Espinho", 3, 1], ["Sporting CP", "SL Benfica", 3, 0]]);
+  const at = 1, row = (id: string, home: string, away: string, hs: number, as: number): SportRow => [id, at, home, away, hs, as, "2026", 0];
+  assert.deepEqual(onlyReal([row("a", "A um", "B dois", 0, 3), row("b", "B dois", "A um", 0, 3), row("c", "REIS (# 12) Rui", "A um", 0, 3)]).map((r) => r[0]), ["a"]);
 });
