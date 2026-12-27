@@ -266,3 +266,25 @@ tr.is-zona > td:first-child { box-shadow: inset 4px 0 0 var(--zona); }
   .coupon-more:has(.nossas) > span { display: block; }
   .match-list { gap: 6px; }
 }
+
+/* Revisão da disposição em todos os tamanhos (dezembro de 2026). */
+.day-pick-bet.is-comecada { grid-template-columns: minmax(0, 1fr) auto; }
+.day-pick { padding-bottom: 14px; } .day-tier > ul > .day-pick:last-child { padding-bottom: 4px; }
+.sport-picks > .muted-inline { margin: 12px 0 0; }
+.minhas-total dl { align-items: start; }
+.minhas .results-head { align-items: center; margin-bottom: 14px; }
+.season-outlook .table-scroll { margin-top: 12px; }
+.empty-box > .stack-sm { justify-items: center; align-items: center; } .empty-box > .stack-sm > .primary-btn { width: auto; min-width: 220px; }
+.results-filters select { text-overflow: ellipsis; }
+@media (pointer: coarse) { .table-link-btn { min-height: 44px; } }
+@media (max-width: 480px) {
+  .tabela-liga table { min-width: 0; width: 100%; }
+  .tabela-liga :is(th, td) { padding: 2px 4px; }
+  .tabela-liga th { height: 40px; }
+  .tabela-liga :is(th, td):first-child { padding-left: 10px; }
+  .tabela-liga :is(th, td):last-child { padding-right: 10px; font-weight: 700; }
+  .season-outlook th { font-size: 12px; }
+  .tabela-liga :is(th, td):is(:nth-child(7), :nth-child(8)) { display: none; }
+  .tabela-liga td:first-child { min-width: 0; }
+  .tabela-liga .table-link-btn { white-space: normal; }
+}

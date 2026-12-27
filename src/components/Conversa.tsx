@@ -185,8 +185,8 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
         </header>
         {every.length > 0 && <div className="conversa-filtros">
           <div role="group" aria-label="Mostrar">{FILTERS.map((f) => <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => { stuck.current = true; last.current = ""; setFilter(f.id); }}>{f.name}</button>)}</div>
-          <select value={min} onChange={(e) => { const next = parseOdd(e.target.value); stuck.current = true; last.current = ""; setMin(next); saveAlerts({ oddVivo: next }); }} aria-label="Odd mínima">{ODD_CHOICES.map((v) => <option key={v} value={v}>{oddName(v)}</option>)}</select>
-          {leagues.length > 1 && <select value={league} onChange={(e) => { stuck.current = true; last.current = ""; setLeague(e.target.value); }} aria-label="Campeonato"><option value="">Todos os campeonatos</option>{leagues.map((l) => <option key={l} value={l}>{pt(l)}</option>)}</select>}
+          <span><select value={min} onChange={(e) => { const next = parseOdd(e.target.value); stuck.current = true; last.current = ""; setMin(next); saveAlerts({ oddVivo: next }); }} aria-label="Odd mínima">{ODD_CHOICES.map((v) => <option key={v} value={v}>{oddName(v)}</option>)}</select>
+          {leagues.length > 1 && <select value={league} onChange={(e) => { stuck.current = true; last.current = ""; setLeague(e.target.value); }} aria-label="Campeonato"><option value="">Todos os campeonatos</option>{leagues.map((l) => <option key={l} value={l}>{pt(l)}</option>)}</select>}</span>
         </div>}
         <div ref={box} className="conversa-mensagens" onScroll={onScroll} tabIndex={0} role="log" aria-label="Mensagens">
           {hidden && !older && <button type="button" className="conversa-antes" onClick={() => { stuck.current = false; setOlder(true); }}>Ver dias anteriores</button>}

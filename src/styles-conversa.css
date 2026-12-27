@@ -25,7 +25,7 @@
 
 /* Conversa das apostas ao vivo */
 .conversa { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
-.conversa-janela { position: relative; display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: clamp(460px, calc(100dvh - 236px), 900px); border-radius: 22px; overflow: hidden; background: color-mix(in srgb, #1f5a43 7%, var(--surface)); }
+.conversa-janela { position: relative; display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); height: clamp(460px, calc(100dvh - 236px), 900px); border-radius: 22px; overflow: hidden; background: color-mix(in srgb, #1f5a43 7%, var(--surface)); }
 .conversa-topo { display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: #1f5a43; color: #fbf8f1; }
 .conversa-topo .brand-symbol { flex: none; border-radius: 50%; box-shadow: 0 0 0 2px #4b8069; }
 .conversa-topo > div { flex: 1; min-width: 0; }
@@ -43,7 +43,7 @@
 .conversa-mensagens ol { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
 .conversa-data, .conversa-novas { display: flex; justify-content: center; }
 .conversa-mensagens > section + section { margin-top: 18px; }
-.conversa-data { position: sticky; top: -8px; z-index: 2; margin: 0 0 14px; pointer-events: none; }
+.conversa-data { margin: 0 0 14px; }
 .conversa-data span, .conversa-antes { padding: 5px 14px; border: 0; border-radius: 999px; background: #1f5a43; color: #fbf8f1; font: inherit; font-size: 13px; font-weight: 600; }
 .conversa-antes { display: block; min-height: 44px; margin: 0 auto 14px; cursor: pointer; }
 .conversa-novas { align-items: center; gap: 12px; font-size: 13px; font-weight: 650; color: var(--accent); }
@@ -143,11 +143,12 @@
 @media (max-width: 350px) { .lugar { display: none; } }
 
 .conversa-janela > .conversa-mensagens { grid-row: 3; }
-.conversa-filtros { grid-row: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 18px; background: var(--surface); }
+.conversa-filtros { grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 18px; background: var(--surface); }
 .conversa-filtros > div { display: flex; gap: 4px; }
 .conversa-filtros button { min-height: 40px; padding: 0 13px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .conversa-filtros button[aria-pressed="true"] { background: #1f5a43; color: #fbf8f1; }
-.conversa-filtros select { flex: 0 1 230px; width: auto; min-width: 0; min-height: 40px; }
+.conversa-filtros > span { display: flex; flex: 1 1 300px; justify-content: flex-end; gap: 8px; min-width: 0; }
+.conversa-filtros select { flex: 1 1 0; max-width: 220px; text-overflow: ellipsis; width: auto; min-width: 0; min-height: 40px; }
 .conversa-nada { margin: 12vh 0 0; text-align: center; color: var(--text-muted); }
 .vivo-cartao > header span:first-child { display: inline-flex; align-items: center; gap: 6px; }
 .vivo-resumo { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 20px; background: #1f5a43; color: #fbf8f1; --accent: #e0b04c; --text: #fbf8f1; }
@@ -162,4 +163,4 @@
   .conversa-filtros { padding: 7px 8px; gap: 6px; }
   .conversa-filtros button { padding: 0 10px; }
 }
-@media (max-width: 480px) { .conversa-filtros { flex-wrap: wrap; } .conversa-filtros > div { flex: 1 0 100%; justify-content: space-between; } .conversa-filtros select { flex: 1 1 100%; } }
+@media (max-width: 480px) { .conversa-filtros > div { flex: 1 0 100%; justify-content: space-between; } .conversa-filtros > span { flex: 1 0 100%; } .conversa-filtros select { max-width: none; padding-left: 10px; font-size: 15px; } }

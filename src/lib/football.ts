@@ -11,7 +11,6 @@ import { blendMarket, marketFor, type MarketView } from "./market-strength.ts";
 import { estimateShotStrength, stretchTotal, SHOT_STRENGTH_RHO } from "./shot-strength.ts";
 import { loadHistoricalResults } from "./historical-ledger.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
-import { mulberry32 } from "./prng.ts";
 import { analysePressure, type CompactPlays, type MatchPressure } from "./match-pressure.ts";
 import { fetchSoccerSummaryRaw, isSharedEspnRateLimited, noteSharedEspnBlocked, resetSharedEspnCacheForTests } from "./espn-cache.ts";
 
@@ -81,11 +80,6 @@ export type Board = {
   generatedAt: string; matches: MatchView[]; source: string;
   feedStatus: "available" | "partial" | "unavailable" | "empty";
   failedLeagues: string[]; fromCache: boolean;
-};
-export type SimulationStats = {
-  simulations: number; homeWinPct: number; drawPct: number; awayWinPct: number;
-  avgHomeGoals: number; avgAwayGoals: number; over25Pct: number; bttsPct: number;
-  mostFrequentScores: Array<{score:string;count:number;pct:number}>;
 };
 /** Um pedido à ESPN por campeonato. */
 const MAIN_COMPETITIONS = [
@@ -968,15 +962,6 @@ export async function loadBoard(offset=0,force=false):Promise<Board>{
   })().finally(()=>{inflight.delete(cacheKey);});
   inflight.set(cacheKey,request);
   return request;
-}
-export function simulateMatch(homeXg:number,awayXg:number,runs=10000,seed?:number):SimulationStats{
-  if(!Number.isFinite(homeXg)||!Number.isFinite(awayXg)||homeXg<0||awayXg<0||homeXg>15||awayXg>15)throw new RangeError("xG deve estar entre 0 e 15.");
-  if(!Number.isInteger(runs)||runs<1||runs>500000)throw new RangeError("Número de simulações inválido.");
-  const nextRand=typeof seed==="number"&&Number.isFinite(seed)?mulberry32(seed):Math.random;
-  const sample=(lambda:number)=>{const limit=Math.exp(-lambda);let k=0,p=1;do{k++;p*=nextRand();}while(p>limit);return k-1;};
-  let home=0,draw=0,away=0,homeGoals=0,awayGoals=0,over25=0,btts=0;const counts=new Map<string,number>();
-  for(let i=0;i<runs;i++){const h=sample(homeXg),a=sample(awayXg);homeGoals+=h;awayGoals+=a;if(h>a)home++;else if(h===a)draw++;else away++;if(h+a>=3)over25++;if(h>0&&a>0)btts++;const key=h+"-"+a;counts.set(key,(counts.get(key)??0)+1);}
-  return {simulations:runs,homeWinPct:home/runs,drawPct:draw/runs,awayWinPct:away/runs,avgHomeGoals:homeGoals/runs,avgAwayGoals:awayGoals/runs,over25Pct:over25/runs,bttsPct:btts/runs,mostFrequentScores:[...counts].map(([score,count])=>({score,count,pct:count/runs})).sort((a,b)=>b.count-a.count).slice(0,8)};
 }
 export type ValueRow={match:string;league:string;market:string;prob:string;odds:string;edge:string;risk:string;rawEdge:number};
 export function buildValueRows(matches:MatchView[]):ValueRow[]{

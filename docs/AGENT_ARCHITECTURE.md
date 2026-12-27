@@ -344,3 +344,16 @@ A nova acerta mais 3,5 pontos (±2,0) nos mesmos dias. É em boa parte troca de 
 - **Volta** com pelo menos 10 apostas de teste, tantas certas como as prometidas e uma percentagem melhor do que quando parou. Depois recomeça do zero.
 
 Antes dos jogos vale a mesma regra; o teste usa a hipótese gravada em `previsoes` para todos os jogos posteriores à pausa. O estado sai sempre dos registos, por isso não se perde se a memória do servidor falhar. A página Ao vivo mostra-o em "Onde acertamos"; o Acerto mostra-o em "Acerto por tipo de aposta".
+
+## Voleibol português: jogos repetidos (27 de dezembro de 2026)
+
+A página da federação dava cada jogo duas vezes: uma linha certa e outra com um árbitro no lugar da equipa ou com as equipas trocadas. As contas anteriores ficaram inválidas. `onlyReal` retira as linhas falsas ao ler e também do que já estava guardado.
+
+Com os dados limpos (638 jogos masculinos e 648 femininos desde 2023/24), nos jogos de 2025/26 e 2026/27, previstos antes de serem conhecidos:
+
+| Prova | Jogos | Vencedor certo | Perda |
+|---|---|---|---|
+| Masculino | 235 | 77,0% | 0,474 |
+| Feminino | 248 | 78,6% | 0,444 |
+
+**Simulador.** Já não carrega odds sozinho: só diz se compensa a odd que a pessoa escreve. Retirou-se a simulação por sorteio, que repetia as contas exatas com menos rigor.

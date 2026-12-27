@@ -498,7 +498,7 @@ export default function TeamHub() {
             {loadingStandings ? (
               <div className="empty-box">A carregar classificação oficial…</div>
             ) : standings.length ? (
-              <div className="table-wrap">
+              <div className="table-wrap tabela-liga">
                 <table>
                   <thead>
                     <tr>

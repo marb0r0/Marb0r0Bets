@@ -42,44 +42,29 @@
   font-size: 14px;
   font-variant-numeric: normal;
 }
-.sim-matrix-table {
-  min-width: 0;
-  width: 100%;
-}
-.sim-matrix-table th,
-.sim-matrix-table td {
-  padding: 8px 10px;
-  font-variant-numeric: normal;
-}
-.sim-matrix-peak {
-  background: color-mix(in srgb, var(--positive) 14%, transparent);
-  font-weight: 700;
-}
-.sim-odds-inputs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-.sim-odds-inputs label {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-.sim-odds-inputs input {
-  height: 36px;
-  padding: 0 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-strong);
-  background: var(--bg);
-  color: var(--text);
-  font-variant-numeric: normal;
-}
-@media (max-width: 860px) {
-  .quant-portfolio-kpis,
-  .sim-odds-inputs {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
+@media (max-width: 860px) { .quant-portfolio-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.simulador { display: grid; gap: 28px; }
+.simulador h2, .simulador h3 { margin: 0; }
+.simulador h3 { font-size: 19px; }
+.simulador header p, .simulador section > p { margin: 4px 0 0; }
+.simulador-golos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px 24px; padding: 18px; border-radius: 18px; background: var(--surface); }
+.simulador-golos label { display: grid; align-content: start; gap: 8px; min-width: 0; font-size: 14px; }
+.simulador-golos label > span { display: flex; justify-content: space-between; gap: 12px; }
+.simulador-golos select { width: 100%; min-width: 0; min-height: 44px; text-overflow: ellipsis; }
+.simulador-golos input { width: 100%; height: 32px; margin: 0; accent-color: var(--accent); }
+.simulador-lista, .simulador-barras { margin: 12px 0 0; padding: 0; list-style: none; }
+.simulador-lista { padding: 4px 18px; border-radius: 18px; background: var(--surface); }
+.simulador-lista li { display: grid; grid-template-columns: minmax(0, 1fr) 84px 104px; align-items: center; gap: 12px; min-height: 64px; border-top: 1px solid var(--line); }
+.simulador-lista li:first-child { border-top: 0; }
+.simulador-lista span { display: grid; gap: 1px; } .simulador-lista small { font-size: 13px; color: var(--text-muted); }
+.simulador-lista input { width: 100%; box-sizing: border-box; min-height: 44px; text-align: center; font-size: 16px; }
+.simulador-lista strong { font-size: 14px; text-align: right; }
+.simulador-par { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 28px; }
+.simulador-barras { display: grid; gap: 10px; }
+.simulador-barras li { display: grid; grid-template-columns: 40px minmax(0, 1fr) 44px; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; }
+.simulador-barras i { height: 12px; border-radius: 6px; background: color-mix(in srgb, var(--text) 9%, transparent); } .simulador-barras i b { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.simulador-barras strong { text-align: right; }
+.simulador-tabela { width: 100%; min-width: 0; margin-top: 12px; table-layout: fixed; border-collapse: separate; border-spacing: 3px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.simulador-tabela :is(td, th) { padding: 9px 2px; border: 0; border-radius: 6px; background: none; text-align: center; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.simulador-tabela th { color: var(--text-muted); font-size: 13px; }
+@media (max-width: 480px) { .simulador-lista { padding: 4px 14px; } .simulador-lista li { grid-template-columns: minmax(0, 1fr) 72px; padding: 10px 0; } .simulador-lista strong { grid-column: 1 / -1; text-align: left; } .simulador-lista strong.muted-inline { display: none; } }
