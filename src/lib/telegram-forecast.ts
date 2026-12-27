@@ -1,3 +1,4 @@
+import { percentText } from "./percentagem.ts";
 /** Prognósticos que o bot envia: usam a mesma previsão que a app mostra. */
 import { computeMarketConsensus, type LiveForecast, type MatchView } from "./football.ts";
 import { safestLine } from "./safest-line.ts";
@@ -5,7 +6,7 @@ import {
   getCalibratedProbabilityBias, getLearningScoreAdjustment, type TelegramLearningState, type TelegramPreLiveReading,
 } from "./telegram-alerts.ts";
 
-const whole = (probability: number) => `${Math.round(probability * 100)}%`;
+const whole = percentText;
 
 /** Leitura pré-jogo, ou null se o jogo não tem odds 1X2 utilizáveis. */
 export function buildPreLiveReading(match: MatchView, now = Date.now()): TelegramPreLiveReading | null {

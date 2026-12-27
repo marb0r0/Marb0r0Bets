@@ -1,3 +1,4 @@
+import { percentText } from "../lib/percentagem";
 import { Check, ChevronRight, X } from "lucide-react";
 import { DAY_BET_HITS, DAY_BET_RETURN, dayBetPrice, dayBetView, type DayBet } from "../lib/aposta-dia";
 import { useMelhores } from "../hooks/useMelhores";
@@ -51,7 +52,7 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
             <p className="day-bet-state">À espera do resultado.</p>
           ) : (
             <>
-              <p className="day-bet-facts"><b>{Math.round(bet.probability * 100)}%</b> <span>odd mínima <b>{two(1 / bet.probability)}</b></span> <Valor probability={bet.probability} odds={price?.odd ?? bet.odds} casa bank={bank} /></p>
+              <p className="day-bet-facts"><b>{percentText(bet.probability)}</b> <span>odd mínima <b>{two(1 / bet.probability)}</b></span> <Valor probability={bet.probability} odds={price?.odd ?? bet.odds} casa bank={bank} /></p>
               {price && <p className={`day-bet-price${price.chega ? " is-boa" : ""}`}>{price.chega ? <>Compensa na {price.casa}, a <b>{two(price.odd)}</b>.</> : <>Nenhuma casa chega ao mínimo agora. A melhor é a {price.casa}, a <b>{two(price.odd)}</b>: a este preço, espera.</>}</p>}
             </>
           )}

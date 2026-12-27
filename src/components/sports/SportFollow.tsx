@@ -1,3 +1,4 @@
+import { percentText } from "../../lib/percentagem";
 import { useEffect, useState } from "react";
 import { betsOfGame, followBet, type DayBets } from "../../lib/apostas-dia";
 import { TIERS } from "../../lib/bet-tiers";
@@ -30,7 +31,7 @@ export default function SportFollow({ event }: { event: MultiSportEvent }) {
               {states.filter((s) => s.bet.tier === id).map(({ bet, state }) => (
                 <li key={`${bet.market}|${bet.title}`}>
                   <Anel value={state?.state === "aberta" ? state.probability : 0} tone={state?.state ?? "espera"} />
-                  <span className="bet-tier-text"><strong>{bet.title}</strong><small>{betStateText(state, done)}{!done && state?.state !== "ganha" && state?.state !== "perdida" && `, ${Math.round(bet.probability * 100)}% antes do jogo`}</small></span>
+                  <span className="bet-tier-text"><strong>{bet.title}</strong><small>{betStateText(state, done)}{!done && state?.state !== "ganha" && state?.state !== "perdida" && `, ${percentText(bet.probability)} antes do jogo`}</small></span>
                 </li>
               ))}
             </ul>

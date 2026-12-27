@@ -1,3 +1,4 @@
+import { percentText } from "../lib/percentagem";
 import { isAdmin } from "../lib/role";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Check, Copy, Ticket, Trash2, Wallet, X } from "lucide-react";
@@ -439,7 +440,7 @@ export function BetSlipPanel({
                   <strong>{p.match}</strong>
                   <span className="mono-num">
                     {p.selection || p.market}
-                    {probability !== null ? `, ${Math.round(probability * 100)}%` : ""}
+                    {probability !== null ? `, ${percentText(probability)}` : ""}
                     {p.oddsSource === "fair" ? ". Troca a odd pela da tua casa" : ""}
                   </span>
                 </div>
@@ -484,7 +485,7 @@ export function BetSlipPanel({
               />
             </div>
             <div className="mini-stat"><span>Odd total</span><strong>{two(stats.totalOdds)}</strong></div>
-            <div className="mini-stat"><span>Hipótese de acertar</span><strong>{parlay.adjustedJointProb !== null ? `${Math.round(parlay.adjustedJointProb * 100)}%` : "–"}</strong></div>
+            <div className="mini-stat"><span>Hipótese de acertar</span><strong>{parlay.adjustedJointProb !== null ? percentText(parlay.adjustedJointProb) : "–"}</strong></div>
             <div className="mini-stat"><span>Se acertares, recebes</span><strong>{valid ? euros(Number((stake * stats.totalOdds).toFixed(2))) : "–"}</strong></div>
           </div>
           <StakeHint picks={picks} stake={stake} setStake={(v) => { setStake(v); setFeedback(null); }} />
@@ -638,7 +639,7 @@ export function BetSlipDrawer({
                       <strong>{p.match}</strong>
                       <span className="mono-num">
                         {p.selection || p.market}
-                        {probability !== null ? `, ${Math.round(probability * 100)}%` : ""}
+                        {probability !== null ? `, ${percentText(probability)}` : ""}
                         {p.oddsSource === "fair" ? ". Troca a odd pela da tua casa" : ""}
                       </span>
                     </div>

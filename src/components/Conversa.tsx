@@ -1,3 +1,4 @@
+import { percentText } from "../lib/percentagem";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, ChevronRight, Plus, X } from "lucide-react";
 import { TIERS } from "../lib/bet-tiers";
@@ -47,7 +48,7 @@ function Cartao({ tip, game, bank, slip, togglePick, onOpen }: CardProps) {
         <span><TeamCrest name={tip.fora_.nome} logo={tip.fora_.logo} size={30} /><b>{tip.fora_.nome} <Vermelhos n={reds[1]} /></b></span>
       </button>
       <div className="vivo-aposta">
-        <Anel value={tip.probability} size={58} tone={state === "aberta" || state === "nula" ? "aberta" : state} label={`${Math.round(tip.probability * 100)}% de hipótese`} />
+        <Anel value={tip.probability} size={58} tone={state === "aberta" || state === "nula" ? "aberta" : state} label={`${percentText(tip.probability)} de hipótese`} />
         <div><h3>{tip.title}</h3><p>{TIER_NAME[tip.tier]}. {tip.porque}</p></div>
       </div>
       <dl>
@@ -95,7 +96,7 @@ function Resumo({ dia, resumo }: { dia: string; resumo: DaySummary }) {
   const all = resumo.certas + resumo.erradas;
   return (
     <article className="vivo-resumo">
-      <Anel value={resumo.certas / all} size={64} />
+      <Anel real value={resumo.certas / all} size={64} />
       <div><h3>{dia}: {resumo.certas} {resumo.certas === 1 ? "certa" : "certas"} em {all}</h3><p>Contávamos com {Math.round(resumo.previstas)}.{resumo.melhor ? ` A melhor: ${resumo.melhor.title}, odd ${two(resumo.melhor.odds)}.` : ""}</p></div>
     </article>
   );
@@ -209,7 +210,7 @@ export default function Conversa({ slip, togglePick, onOpenGame, onOpenSport, on
         {measure && <PorAltura file={measure} />}
         <section>
           <h2>Acerto ao vivo</h2>
-          {all.length ? <div className="conversa-acerto"><Anel value={allWon / all.length} size={74} /><p><b>{allWon} certas em {all.length}</b>{TIERS.map(({ id, name }) => { const own = all.filter((t) => t.tier === id); return own.length ? <span key={id}>{name}: {own.filter((t) => t.won).length} em {own.length}</span> : null; })}</p></div> : <p className="muted-inline">Aparece com a primeira aposta decidida.</p>}
+          {all.length ? <div className="conversa-acerto"><Anel real value={allWon / all.length} size={74} /><p><b>{allWon} certas em {all.length}</b>{TIERS.map(({ id, name }) => { const own = all.filter((t) => t.tier === id); return own.length ? <span key={id}>{name}: {own.filter((t) => t.won).length} em {own.length}</span> : null; })}</p></div> : <p className="muted-inline">Aparece com a primeira aposta decidida.</p>}
           {all.length > 0 && all.length < FEW && <p className="muted-inline">Ainda é cedo para tirar conclusões.</p>}
           {all.length > 0 && all.length < TRIAL_CASES && <p className="muted-inline">Em prova até {TRIAL_CASES} apostas fechadas: enviamos menos e só as mais seguras.</p>}
           <button type="button" className="link-btn" onClick={onResults}>Ver todos os resultados <ChevronRight size={15} /></button>

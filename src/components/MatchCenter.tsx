@@ -948,7 +948,7 @@ export function MatchCard({
             ? <>Mais provável agora: <b>{liveBest.selection}</b>, {percentText(liveBest.probability)}</>
             : liveForecast ? <>Mais provável agora: <b>{favouriteOf(shown).side === "draw" ? "Empate" : `${favouriteOf(shown).side === "home" ? m.home : m.away} vence`}</b>, {percentText(Math.max(shown.home, shown.draw, shown.away))}</> : null
         : line
-          ? <>Mais seguro: <b>{line.label}</b>, {Math.round(line.probability * 100)}%</>
+          ? <>Mais seguro: <b>{line.label}</b>, {percentText(line.probability)}</>
           : !reliable
             ? "Sem odds e com poucos jogos no histórico: estimativa fraca."
             : null;
@@ -990,7 +990,7 @@ export function MatchCard({
             const content = (
               <>
                 <span className="coupon-key">{box.key}</span>
-                <strong>{m.phase === "in" ? percentText(box.prob) : `${Math.round(box.prob * 100)}%`}</strong>
+                <strong>{percentText(box.prob)}</strong>
                 {m.phase === "pre" && box.odds && 
                   <span key={box.odds} className={`coupon-odd${move ? (move.up ? " is-up" : " is-down") : ""}`} title={move ? `Antes estava a ${move.from.toFixed(2).replace(".", ",")}` : undefined}>
                     {box.odds.toFixed(2)}{move && <span aria-hidden="true">{move.up ? " ▲" : " ▼"}</span>}
@@ -1023,7 +1023,7 @@ export function MatchCard({
                 className={`coupon-box${isMarked ? " is-marked" : ""}${active ? " is-picked" : ""}`}
                 onClick={() => togglePick(pick)}
                 aria-pressed={active}
-                aria-label={`${box.selection}, ${Math.round(box.prob * 100)}%, odd ${box.odds.toFixed(2)}${move ? `, ${move.up ? "subiu" : "desceu"} de ${move.from.toFixed(2)}` : ""}. ${active ? "Remover do boletim" : "Juntar ao boletim"}`}
+                aria-label={`${box.selection}, ${percentText(box.prob)}, odd ${box.odds.toFixed(2)}${move ? `, ${move.up ? "subiu" : "desceu"} de ${move.from.toFixed(2)}` : ""}. ${active ? "Remover do boletim" : "Juntar ao boletim"}`}
               >
                 {content}
                 {active && <span className="coupon-picked">no boletim</span>}
@@ -1068,13 +1068,13 @@ export function MatchCard({
             {m.phase === "pre" && (
               <div>
                 <dt>Mais de 2,5 golos</dt>
-                <dd>{Math.round(m.model.over25 * 100)}%</dd>
+                <dd>{percentText(m.model.over25)}</dd>
               </div>
             )}
             {m.phase === "pre" && (
               <div>
                 <dt>Ambas marcam</dt>
-                <dd>{Math.round(m.model.btts * 100)}%</dd>
+                <dd>{percentText(m.model.btts)}</dd>
               </div>
             )}
             {isAdmin() && m.consensus && m.phase === "pre" && m.modelSource === "historical-strength" && (

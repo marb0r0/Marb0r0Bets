@@ -9,7 +9,7 @@ import type { DayBet } from "../lib/aposta-dia";
 import { currentNumbers, type SavedPick } from "../lib/day-picks";
 import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
 import { isAdmin } from "../lib/role";
-import { calledOff } from "../lib/percentagem";
+import { percentText, calledOff } from "../lib/percentagem";
 import { safestLine } from "../lib/safest-line";
 import type { SlipPick } from "../types";
 import { ApostaDoDia } from "./ApostaDoDia";
@@ -157,7 +157,7 @@ export default function TodayPage({
             {best.map(({ pick, id }) => (
               <li key={pick.matchId} className={`is-${id}`}>
                 <button type="button" onClick={() => onInspectMatch(pick.matchId)}>
-                  <span className="top-pick-pct">{Math.round(pick.probability * 100)}%</span>
+                  <span className="top-pick-pct">{percentText(pick.probability)}</span>
                   <span className="top-pick-main">
                     <strong>{pick.title}</strong>
                     <span>{pick.match}, {timeOf(pick.kickoff)}</span>
@@ -178,7 +178,7 @@ export default function TodayPage({
             {top.map(({ match, line }) => (
               <li key={match.id}>
                 <button type="button" onClick={() => onInspectMatch(match.id)}>
-                  <span className="top-pick-pct">{Math.round(line.probability * 100)}%</span>
+                  <span className="top-pick-pct">{percentText(line.probability)}</span>
                   <span className="top-pick-main">
                     <strong>{line.label}</strong>
                     <span>{match.home} – {match.away}, {timeOf(match.kickoff)}</span>
