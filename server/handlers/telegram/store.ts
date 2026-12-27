@@ -105,7 +105,6 @@ export const BACKFILL_BOOTSTRAP_COOLDOWN_MS = 3 * 60 * 1000;
 
 export const BACKFILL_MATURE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
-const BACKFILL_BOOTSTRAP_DAYS_PER_RUN = 1;
 
 /** Ligas prioritárias para reduzir carga na ESPN (evita HTTP 403/429 em serverless). */
 

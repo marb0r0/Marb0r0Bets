@@ -91,12 +91,12 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
   }, []);
 
   const upcoming = useMemo(() => matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > Date.now()), [matches]);
+  const [shared, setShared] = useState<PublicPicks | null>(null);
   const live = useMemo(() => {
     const reports = new Map(runAgentsForBoard(upcoming, agentContexts, null, { learningState: agentLearningState }).map((r) => [r.matchId, r]));
-    return buildDayPicks({ matches: upcoming, reports, betclic: (id) => loadBetclicOdds(window.localStorage, id) });
-  }, [upcoming, agentContexts, agentLearningState, betclicTick]);
+    return buildDayPicks({ matches: upcoming, reports, betclic: (id) => loadBetclicOdds(window.localStorage, id), past: shared?.escolhas });
+  }, [upcoming, agentContexts, agentLearningState, betclicTick, shared]);
 
-  const [shared, setShared] = useState<PublicPicks | null>(null);
   const picks = useMemo(
     () => (shared ? pinPublicPicks(live, shared.escolhas, upcoming, (match) => buildBetTiers({ match, betclic: loadBetclicOdds(window.localStorage, match.id) })) : pinPublicPicks(live, [], upcoming, () => null)),
     [live, shared, upcoming]
@@ -129,6 +129,7 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
     if (order === "chance") return [...list].sort((a, b) => b.bet.probability - a.bet.probability);
     return list;
   };
+  const filled = TIERS.filter(({ id }) => listOf(id).length), missing = TIERS.filter((t) => !filled.includes(t)).map((t) => t.name), shownTier = filled.some((t) => t.id === tier) ? tier : filled[0]?.id ?? tier;
   const watched = useMemo(() => tiersUnderWatch(shared?.escolhas ?? []), [shared]);
   const bank = useBank(), melhores = useMelhores(), past = useMemo(() => mergePicks(shared?.escolhas ?? [], saved), [shared, saved]);
   const any = TIERS.some(({ id }) => picks[id].length > 0);
@@ -171,32 +172,33 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
           </div>
           {day > dayOf(new Date().toISOString()) && <p className="muted-inline">Ainda podem mudar até ao próprio dia. Contam nos resultados as que ficarem.</p>}
           <div className="day-tier-tabs" role="group" aria-label="Categoria">
-            {TIERS.map(({ id, name }) => <button key={id} type="button" className={`is-${id}`} aria-pressed={tier === id} onClick={() => setTier(id)}>{name}</button>)}
+            {filled.map(({ id, name }) => <button key={id} type="button" className={`is-${id}`} aria-pressed={shownTier === id} onClick={() => setTier(id)}>{name}</button>)}
           </div>
           <div
-            className="day-tiers"
+            className={`day-tiers is-${filled.length}`}
             onTouchStart={(e) => { touch.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, at: Date.now() } : null; }}
             onTouchEnd={(e) => {
               const start = touch.current, end = e.changedTouches[0];
               touch.current = null;
               if (!start || !end) return;
               const step = swipeStep(end.clientX - start.x, end.clientY - start.y, Date.now() - start.at);
-              if (step) setTier((now) => TIERS[Math.max(0, Math.min(TIERS.length - 1, TIERS.findIndex((t) => t.id === now) + step))].id);
+              if (step && filled.length) setTier(filled[Math.max(0, Math.min(filled.length - 1, filled.findIndex((t) => t.id === shownTier) + step))].id);
             }}
           >
             {TIERS.map(({ id, name }) => {
               const list = listOf(id);
+              if (!list.length) return null;
               return (
-                <section key={id} className={`day-tier is-${id}${tier === id ? " is-chosen" : ""}`} aria-labelledby={`day-tier-${id}`}>
+                <section key={id} className={`day-tier is-${id}${shownTier === id ? " is-chosen" : ""}`} aria-labelledby={`day-tier-${id}`}>
                   <header>
                     <h2 id={`day-tier-${id}`}>{name}</h2>
                   </header>
-                  {list.length === 0 && <p className="muted-inline">Sem apostas desta categoria {activeLeague === "all" ? "neste dia" : activeLeague === MAIN ? "nas ligas principais" : "nesta liga"}.</p>}
                   <ul>{list.map((pick) => <PickCard key={`${pick.match.id}:${pick.bet.id}`} melhor={melhores[`${pick.match.id}|${pick.bet.market}`]} pick={pick} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} bank={bank} past={past} />)}</ul>
                 </section>
               );
             })}
           </div>
+          {missing.length > 0 && <p className="muted-inline">Sem {missing.join(" nem ").toLowerCase()} {activeLeague === "all" ? "neste dia" : activeLeague === MAIN ? "nas ligas principais" : "nesta liga"}: nenhum jogo chegou às nossas exigências.</p>}
           <button
             type="button" className="secondary-btn share-image" disabled={sharing === "a preparar"}
             onClick={() => {
@@ -209,7 +211,7 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
           </button>
         </section>
       )}
-      <ApostasDoDia day={day} so="futebol" own={saved} />
+      <ApostasDoDia day={day} so="futebol" own={saved} matches={matches} />
     </div>
   );
 }

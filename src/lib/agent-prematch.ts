@@ -673,7 +673,6 @@ export function runMatchAgents(
     return (open - close) / open;
   })();
   const bestSteamAgainst = bestSteamMovePct <= -0.05;
-  const bestSevereSteamAgainst = bestSteamMovePct <= -0.08 && Boolean(best && best.edge < 0.06);
   const bestInjuryAgainst = Boolean(
     best &&
       context?.availability &&

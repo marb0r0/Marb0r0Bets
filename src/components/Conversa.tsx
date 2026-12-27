@@ -4,7 +4,8 @@ import { TIERS } from "../lib/bet-tiers";
 import { counted, linesOf, sortLines, summaryLines, type DaySummary, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
 import { markSeen, seenAt } from "../lib/conversa-client";
 import { fetchLiveFile, fetchLiveMeasure } from "../lib/dados-client";
-import { dayOf } from "../lib/day-picks";
+import { dayOf, FEW } from "../lib/day-picks";
+import { TRIAL_CASES } from "../lib/experiencia";
 import type { Bank } from "../lib/valor-aposta";
 import { useConversa, useConversaFalhou } from "../hooks/useConversa";
 import { pt } from "../pt/texto";
@@ -209,6 +210,8 @@ export default function Conversa({ slip, togglePick, onOpenGame, onOpenSport, on
         <section>
           <h2>Acerto ao vivo</h2>
           {all.length ? <div className="conversa-acerto"><Anel value={allWon / all.length} size={74} /><p><b>{allWon} certas em {all.length}</b>{TIERS.map(({ id, name }) => { const own = all.filter((t) => t.tier === id); return own.length ? <span key={id}>{name}: {own.filter((t) => t.won).length} em {own.length}</span> : null; })}</p></div> : <p className="muted-inline">Aparece com a primeira aposta decidida.</p>}
+          {all.length > 0 && all.length < FEW && <p className="muted-inline">Ainda é cedo para tirar conclusões.</p>}
+          {all.length > 0 && all.length < TRIAL_CASES && <p className="muted-inline">Em prova até {TRIAL_CASES} apostas fechadas: enviamos menos e só as mais seguras.</p>}
           <button type="button" className="link-btn" onClick={onResults}>Ver todos os resultados <ChevronRight size={15} /></button>
         </section>
       </aside>

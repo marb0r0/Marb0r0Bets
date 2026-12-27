@@ -230,3 +230,39 @@
 .minhas-extra { display: grid; border-top: 1px solid var(--line); } .minhas-extra details { border-bottom: 1px solid var(--line); } .minhas-extra details[open] { padding-bottom: 18px; }
 @media (max-width: 560px) { .day-results li { gap: 8px; } .day-results { padding: 4px 12px; } .resultados .data-age { margin: 0; width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .aberta-estado i { animation: none; } }
+
+/* Aposta do dia, resultados e tabelas */
+.day-tiers + .muted-inline { margin: 14px 0; }
+.guide-open { margin-block: -16px; justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; }
+.day-bet-price { margin: 6px 0 0; font-size: 15px; color: var(--text-muted); }
+.day-bet-price.is-boa { color: var(--accent); }
+.results-money { display: grid; gap: 10px; margin: 18px 0 0; }
+.results-money > div { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 4px 16px; }
+.results-money dt { font-weight: 600; }
+.results-money dd { margin: 0; color: var(--text-muted); max-width: 65ch; }
+.nossas { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.nossas > span { display: inline-flex; align-items: center; gap: 4px; }
+.nossas .is-won { color: var(--accent); }
+.nossas .is-lost { color: var(--danger); }
+.coupon-off { color: var(--text); font-weight: 600; }
+.coupon.is-post .coupon-row { grid-template-columns: minmax(0, 1fr); }
+.coupon.is-post .coupon-more:not(:has(.nossas)) { min-height: 36px; padding-block: 0 6px; }
+.day-tiers.is-1 { grid-template-columns: minmax(0, 640px); }
+.day-tiers.is-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container (max-width: 860px) { .day-tiers.is-1, .day-tiers.is-2 { grid-template-columns: minmax(0, 1fr); } }
+.table-link-btn .crest { flex: none; }
+tr.is-zona > td:first-child { box-shadow: inset 4px 0 0 var(--zona); }
+.is-champions { --zona: #2f6fb5; } .is-europa { --zona: #d08a1d; } .is-conference { --zona: #4b9a6a; } .is-subida { --zona: var(--accent); } .is-playoff { --zona: #8a6bb0; } .is-descida { --zona: var(--danger); }
+.zonas { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--text-muted); }
+.zonas li { display: inline-flex; align-items: center; gap: 7px; }
+.zonas li::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: var(--zona); }
+@media (max-width: 600px) {
+  .results-money > div { grid-template-columns: minmax(0, 1fr); }
+  .coupon-row { padding: 9px 12px 4px; }
+  .coupon-game { gap: 3px; }
+  .coupon-box { min-height: 54px; }
+  .coupon-more { min-height: 38px; padding: 2px 12px 6px; }
+  .coupon-more > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .coupon-more:has(.nossas) > span { display: block; }
+  .match-list { gap: 6px; }
+}

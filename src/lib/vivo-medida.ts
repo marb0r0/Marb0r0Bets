@@ -34,3 +34,8 @@ function kept(cell: MeasureCell): boolean {
   return cell.previsto - cell.certo <= Math.max(MAX_GAP, Math.min(0.04, noise));
 }
 export const isMeasured = (file: LiveMeasure | null, league: string): boolean => Boolean(file?.desportos && Object.prototype.hasOwnProperty.call(file.desportos, league) && Object.values(file.desportos[league]).some((c) => c.n >= MIN_CASES));
+/** Quanto esse tipo acertou acima do previsto nessa altura do jogo; zero sem casos que cheguem. */
+export function edgeOf(file: LiveMeasure | null, league: string, at: number, group: string): number {
+  const cell = cellOf(file, league, `tudo|${bucketOf(league, at)}|${group}`);
+  return cell && cell.n >= MIN_CASES ? cell.certo - cell.previsto : 0;
+}

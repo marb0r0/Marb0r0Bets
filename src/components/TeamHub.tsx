@@ -3,6 +3,8 @@ import { ClubRanking, SeasonOutlook } from "./SeasonOutlook";
 import { useEffect, useMemo, useState } from "react";
 import { Database, MapPin, ShieldCheck, Trophy, Users } from "lucide-react";
 import { COMPETITIONS } from "../lib/football";
+import { groupedCompetitions } from "../lib/provas-por-pais";
+import { TeamCrest } from "./MatchInsights";
 import { loadHistoricalResults, type StoredHistoricalResult } from "../lib/historical-ledger";
 import {
   buildHistoricalPerformanceRankings,
@@ -21,6 +23,8 @@ import {
   type SquadPlayer,
   type TeamSeasonMetric,
   standingColumns,
+  ZONE_NAMES,
+  type Zone,
 } from "../lib/team-data";
 import { playerStatView, positionName, teamStatView } from "../lib/nomes-estatisticas";
 import { buildTeamScoutAiContext } from "../lib/ai-copilot";
@@ -34,6 +38,10 @@ function feedErrorPt(error: unknown, fallback: string): string {
     : error.message;
 }
 
+const GROUPS = groupedCompetitions(COMPETITIONS);
+/** Com menos equipas ou jogos do que isto, um ranking engana. */
+const RANK_TEAMS = 10, RANK_GAMES = 5;
+const seasonOf = (text: string | null) => /\d{4}(?:[-\/]\d{2,4})?/.exec(text ?? "")?.[0] ?? "";
 type TeamTab = "standings" | "team" | "squad" | "ranking";
 
 export default function TeamHub() {
@@ -101,9 +109,10 @@ export default function TeamHub() {
     () => standingColumns(standings),
     [standings]
   );
+  const zones = useMemo(() => (Object.keys(ZONE_NAMES) as Zone[]).filter((z) => standings.some((r) => r.zona === z)), [standings]);
   const table = useMemo(() => buildHistoricalTeamTable(records, leagueId), [records, leagueId]);
   const performanceRankings = useMemo(
-    () => buildHistoricalPerformanceRankings(records, leagueId, 3),
+    () => buildHistoricalPerformanceRankings(records, leagueId, RANK_GAMES),
     [records, leagueId]
   );
   const teamEvolution = useMemo(
@@ -376,10 +385,10 @@ export default function TeamHub() {
             value={leagueId}
             onChange={(e) => setLeagueId(e.target.value)}
           >
-            {COMPETITIONS.map((league) => (
-              <option key={league.id} value={league.id}>
-                {league.name}
-              </option>
+            {GROUPS.map(([country, leagues]) => (
+              <optgroup key={country} label={country}>
+                {leagues.map((league) => <option key={league.id} value={league.id}>{league.name}</option>)}
+              </optgroup>
             ))}
           </select>
         </div>
@@ -477,7 +486,7 @@ export default function TeamHub() {
             <div className="subpanel-head">
               <div>
                 <h3>
-                  Classificação oficial {standingsSeason ? `· ${standingsSeason}` : ""}
+                  {selectedLeague?.name}{seasonOf(standingsSeason) ? `, época ${seasonOf(standingsSeason)}` : ""}
                 </h3>
                 <p>Clica numa equipa para abrir a ficha estatística e o comparador.</p>
               </div>
@@ -503,13 +512,14 @@ export default function TeamHub() {
                   </thead>
                   <tbody>
                     {standings.map((row) => (
-                      <tr key={row.group + "-" + row.teamId}>
+                      <tr key={row.group + "-" + row.teamId} className={row.zona ? `is-zona is-${row.zona}` : undefined}>
                         <td>
                           <button
                             type="button"
                             className="table-link-btn"
                             onClick={() => selectTeamFromTable(row.teamId)}
                           >
+                            <TeamCrest name={row.teamName} logo={row.logo} size={22} />
                             {row.teamName}
                           </button>
                         </td>
@@ -533,6 +543,8 @@ export default function TeamHub() {
               </div>
             )}
           </div>
+
+          {zones.length > 0 && <ul className="zonas" aria-label="O que significam as cores">{zones.map((z) => <li key={z} className={`is-${z}`}>{ZONE_NAMES[z]}</li>)}</ul>}
 
           <SeasonOutlook leagueId={leagueId} />
 
@@ -592,12 +604,12 @@ export default function TeamHub() {
             </div>
           )}
 
-          {performanceRankings.length > 0 && (
+          {performanceRankings.length >= RANK_TEAMS && (
             <div>
               <div className="subpanel-head">
                 <div>
                   <h3>Rankings de ataque, defesa e casa/fora</h3>
-                  <p>Equipas com amostra mínima de 3 jogos no histórico local.</p>
+                  <p>Nos jogos que temos guardados, com pelo menos {RANK_GAMES} por equipa.</p>
                 </div>
               </div>
               <div className="table-wrap">
@@ -677,12 +689,12 @@ export default function TeamHub() {
                         <MapPin size={13} /> {selectedTeam.location} ·{" "}
                       </>
                     ) : null}
-                    ID ESPN {selectedTeam.id} · {squad.length} jogadores no plantel
+                    {squad.length} jogadores no plantel
                   </p>
                 </div>
               </div>
 
-              <AICopilotCard
+              {isAdmin() && <AICopilotCard
                 task="team_scout"
                 cacheKey={`scout:${leagueId}:${selectedTeam.id}:${teamSeason}:${comparisonTeamId || "none"}:${teamSeasonSample}:${teamStats?.played ?? 0}`}
                 title={`Scouting IA · ${selectedTeam.name}${comparisonTeam ? ` vs ${comparisonTeam.name}` : ""}`}
@@ -702,7 +714,7 @@ export default function TeamHub() {
                     localHistory: teamStats,
                   })
                 }
-              />
+              />}
 
               {selectedOfficialStanding && (
                 <div className="mini-stat-grid">

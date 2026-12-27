@@ -50,6 +50,8 @@ import {
 } from "../lib/agent-intelligence";
 import { isFollowed, useFavorites } from "../lib/favoritos";
 import { matchCautions } from "../lib/cuidados";
+import { calledOff, percentText, sideMarket } from "../lib/percentagem";
+import NossasApostas from "./NossasApostas";
 import { useLiveStale } from "../lib/feed-idade";
 import { oddsMove } from "../lib/odds-vistas";
 import { matchesTerms } from "../lib/pesquisa";
@@ -169,7 +171,7 @@ export default function MatchCenter({
       matches
         .filter(
           (match) =>
-            (phase === "all" || match.phase === phase) &&
+            (phase === "all" || (match.phase === phase && !(phase === "post" && calledOff(match.detail)))) &&
             (league === "all" || match.league === league) &&
             (!onlyWithOdds || Boolean(match.odds)) &&
             (!onlyConfluence || Boolean(match.consensus?.highConfluence)) &&
@@ -298,7 +300,7 @@ export default function MatchCenter({
       all: matches.length,
       in: matches.filter((m) => m.phase === "in").length,
       pre: matches.filter((m) => m.phase === "pre").length,
-      post: matches.filter((m) => m.phase === "post").length,
+      post: matches.filter((m) => m.phase === "post" && !calledOff(m.detail)).length,
     }),
     [matches]
   );
@@ -916,7 +918,7 @@ export function MatchCard({
   const favourite = favouriteOf(forecast);
   const reliable = hasReliableForecast(m);
   const line = useMemo(() => safestLine(m), [m]);
-  const liveBest = liveReport?.liveStudy?.bestPick ?? null;
+  const liveBest = [liveReport?.liveStudy?.bestPick, ...(liveReport?.liveStudy?.topOpportunities ?? [])].find((o) => o && !sideMarket(o)) ?? null;
   const stale = useLiveStale() && m.phase === "in";
   const livePaused = stale || Boolean(liveForecast && (liveForecast.varFreezeAlert || !liveForecast.scoreReconciled));
   const cautions = useMemo(() => (expanded ? matchCautions(m) : []), [expanded, m]);
@@ -935,13 +937,13 @@ export function MatchCard({
 
   const summary =
     m.phase === "post"
-      ? null
+      ? <NossasApostas match={m} />
       : m.phase === "in"
         ? livePaused
-          ? stale ? "Os dados deste jogo pararam. Sem sugestões até voltarem." : "Lance ou resultado em revisão. Espera pela confirmação."
+          ? stale ? "Os dados deste jogo pararam. Sem sugestões até voltarem." : <>Agora: {m.homeScore ?? 0}–{m.awayScore ?? 0}, <b>à espera da confirmação de um lance</b></>
           : liveBest
-            ? <>Mais provável agora: <b>{liveBest.selection}</b>, {Math.round(liveBest.probability * 100)}%</>
-            : null
+            ? <>Mais provável agora: <b>{liveBest.selection}</b>, {percentText(liveBest.probability)}</>
+            : liveForecast ? <>Mais provável agora: <b>{favouriteOf(shown).side === "draw" ? "Empate" : `${favouriteOf(shown).side === "home" ? m.home : m.away} vence`}</b>, {percentText(Math.max(shown.home, shown.draw, shown.away))}</> : null
         : line
           ? <>Mais seguro: <b>{line.label}</b>, {Math.round(line.probability * 100)}%</>
           : !reliable
@@ -958,7 +960,7 @@ export function MatchCard({
           aria-expanded={expanded}
         >
           <span className="coupon-when">
-            {m.phase === "in" ? <b className="coupon-live">{m.detail || "Em direto"}</b> : m.phase === "post" ? (m.homeScore === null ? m.detail || "Sem resultado" : "Terminado") : kickoffTime}
+            {m.phase === "in" ? <b className="coupon-live">{m.detail || "Em direto"}</b> : m.phase === "post" ? (calledOff(m.detail) ? <b className="coupon-off">{m.detail}</b> : m.homeScore === null ? m.detail || "Sem resultado" : "Terminado") : kickoffTime}
             <span className="coupon-league">{m.league}</span>
           </span>
           {(
@@ -978,14 +980,14 @@ export function MatchCard({
           ))}
         </button>
 
-        <div className="coupon-boxes" role="group" aria-label={`Probabilidades de ${m.home} vs ${m.away}`}>
+        {m.phase !== "post" && <div className="coupon-boxes" role="group" aria-label={`Probabilidades de ${m.home} vs ${m.away}`}>
           {boxes.map((box, side) => {
             const move = oddsMove(window.localStorage, m, side as 0 | 1 | 2);
             const isMarked = (result ?? marked) === box.key;
             const content = (
               <>
                 <span className="coupon-key">{box.key}</span>
-                {m.phase !== "post" && <strong>{Math.round(box.prob * 100)}%</strong>}
+                <strong>{m.phase === "in" ? percentText(box.prob) : `${Math.round(box.prob * 100)}%`}</strong>
                 {m.phase === "pre" && box.odds && 
                   <span key={box.odds} className={`coupon-odd${move ? (move.up ? " is-up" : " is-down") : ""}`} title={move ? `Antes estava a ${move.from.toFixed(2).replace(".", ",")}` : undefined}>
                     {box.odds.toFixed(2)}{move && <span aria-hidden="true">{move.up ? " ▲" : " ▼"}</span>}
@@ -1025,7 +1027,7 @@ export function MatchCard({
               </button>
             );
           })}
-        </div>
+        </div>}
       </div>
 
       <button

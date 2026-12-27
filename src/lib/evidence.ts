@@ -4,6 +4,7 @@
  * O trabalho gratuito `recolher-dados` grava estes registos no ramo `dados` do GitHub. Depois do apito
  * inicial um registo não volta a mudar; o histórico do ramo prova quando foi gravado.
  */
+import { isEcho } from "./agent-evidence.ts";
 import { computeMarketConsensus, type MarketOdds } from "./football.ts";
 import { resolveMarketOutcomes } from "./calibration.ts";
 import { pairedBootstrapMeanDiff, rpsTriple } from "./forecast-metrics.ts";
@@ -102,6 +103,7 @@ export function buildSnapshot(input: {
 }, agents: string[]): ForecastSnapshot {
   const codes = new Map<string, string>();
   for (const vote of input.votes) {
+    if (isEcho(vote.id)) continue;
     if (vote.status === "waiting" || !["1", "X", "2"].includes(vote.vote)) continue;
     if (!agents.includes(vote.id)) agents.push(vote.id);
     codes.set(vote.id, vote.vote);
@@ -211,7 +213,7 @@ export function summariseEvidence(files: EvidenceFile[], now: string): EvidenceS
     [...game.ultima.votos].forEach((code, i) => {
       const pick = "1X2".indexOf(code);
       const id = agents[i];
-      if (pick < 0 || !id) return;
+      if (pick < 0 || !id || isEcho(id)) return;
       const row = agentRows.get(id) ?? { hit: [], expected: [], move: [], favourite: [] };
       row.hit.push(Number(pick === won));
       row.expected.push(reference[pick]);

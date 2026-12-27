@@ -7,6 +7,7 @@ import type { SportTierBet } from "../../lib/apostas-modalidades";
 import { TIERS } from "../../lib/bet-tiers";
 import { fetchSportForm, restLabel, type FormGame, type SportForm } from "../../lib/forma-modalidades";
 import { expectedScore, leaderLines, liveSportTiers, SPORT_UNIT, sportForecast, sportReasons, sportTiers, startLabel, winnerPick, type SportBet } from "../../lib/sport-card";
+import { percentText } from "../../lib/percentagem";
 import { pt } from "../../pt/texto";
 import type { SlipPick } from "../../types";
 import AICopilotCard from "../AICopilotCard";
@@ -209,7 +210,7 @@ export default function SportCard({
           ))}
         </button>
 
-        {(forecast || won) && (
+        {phase !== "post" && (forecast || won) && (
           <div className="coupon-boxes is-two" role="group" aria-label={`Probabilidades de ${event.home} vs ${event.away}`}>
             {(["home", "away"] as const).map((side) => {
               const pick = winnerPick(event, side);
@@ -217,7 +218,7 @@ export default function SportCard({
               const content = (
                 <>
                   <span className="coupon-key">{side === "home" ? "1" : "2"}</span>
-                  {forecast && <strong>{Math.round(forecast[side] * 100)}%</strong>}
+                  {forecast && <strong>{phase === "in" ? percentText(forecast[side]) : `${Math.round(forecast[side] * 100)}%`}</strong>}
                   {pick?.bookOdds && <span className="coupon-odd">{pick.bookOdds.toFixed(2)}</span>}
                 </>
               );
@@ -243,7 +244,7 @@ export default function SportCard({
         aria-label={`${expanded ? "Fechar" : "Ver"} detalhes de ${event.home} vs ${event.away}`}
       >
         <span>{lead && (lead.testing ? "Ainda com poucos dados." : <>Mais provável: <b>{lead.title}</b>, {Math.round(lead.probability * 100)}%</>)}
-          {phase === "in" && forecast && marked && <>Mais provável agora: <b>{event[marked]} vence</b>, {Math.round(forecast[marked] * 100)}%</>}</span>
+          {phase === "in" && forecast && marked && <>Mais provável agora: <b>{event[marked]} vence</b>, {percentText(forecast[marked])}</>}</span>
         <ChevronDown size={18} className={expanded ? "chevron-icon rotated" : "chevron-icon"} />
       </button>
 

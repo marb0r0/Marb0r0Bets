@@ -1,5 +1,5 @@
 import type { AgentConsensusVote } from "../lib/agent-engine";
-import { followsFavourite } from "../lib/agent-evidence";
+import { followsFavourite, isEcho } from "../lib/agent-evidence";
 
 const OUTCOME = { "1": 0, X: 1, "2": 2 } as const;
 
@@ -14,7 +14,9 @@ function Row({ vote }: { vote: AgentConsensusVote }) {
 }
 
 /** Votos com informação própria à vista; os que repetem o favorito e os que não têm opinião ficam recolhidos. */
-export function AgentVotes({ votes }: { votes: AgentConsensusVote[] }) {
+export function AgentVotes({ votes: every }: { votes: AgentConsensusVote[] }) {
+  // Quem dá sempre o voto de outro não é mais uma opinião.
+  const votes = every.filter((v) => !isEcho(v.id));
   const decided = votes.filter((v) => v.status === "executed" && v.vote in OUTCOME);
   const own = decided.filter((v) => !followsFavourite(v.id));
   const repeat = decided.filter((v) => followsFavourite(v.id));

@@ -8,7 +8,7 @@ import { loadClubs, loadLeagueHistory, loadCounts, loadPublicPicks, loadSeal, lo
 import { addOpenGames, openDay } from "../open-games.ts";
 import { buildBetTiers } from "../../src/lib/bet-tiers.ts";
 import { rankClubs } from "../../src/lib/duelo.ts";
-import { alertsButtons, alertsText, BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, countLines, formatCounts, formatDuel, formatPublicRecord, formatSeason, formatSportPicks, formatTeamMatch, helpText, KEYBOARD, viewButtons, type View } from "../../src/lib/telegram-escolhas.ts";
+import { alertsButtons, alertsText, chooseTeams, BOT_MENU, BUTTONS, dayPicksHeader, findTeamMatch, countLines, formatCounts, formatDuel, formatPublicRecord, formatSeason, formatSportPicks, formatTeamMatch, helpText, KEYBOARD, viewButtons, type View } from "../../src/lib/telegram-escolhas.ts";
 import { ensureButtons, handleCallback, prefsOf, UPDATES, viewText, type Callback } from "./telegram/botoes.ts";
 import { conversaTurn } from "../conversa.ts";
 import { sharedMemory } from "../memoria.ts";
@@ -1221,6 +1221,14 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     reply = e("Alertas silenciados. Envia /start quando quiseres reativar.");
   } else if (parsed.command === "alertas") {
     reply = alertsText(prev);
+  } else if (parsed.command === "equipas") {
+    // Num grupo valem os botões de /alertas, que só os administradores podem mudar.
+    if (!privateChat) reply = e("Num grupo não dá para escolher equipas. Fala comigo em privado.");
+    else {
+      const next = chooseTeams(prev, parsed.text ?? "", new Date().toISOString());
+      if (next !== prev) { store.subscribers[chatIdRaw] = next; await noteChange(next).catch(() => undefined); }
+      reply = alertsText(next);
+    }
   } else if (parsed.command === "ev") {
     if (typeof parsed.value === "number") {
       prev.minEv = parsed.value;

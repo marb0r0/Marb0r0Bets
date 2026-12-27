@@ -9,11 +9,12 @@ import { settleSportPick, type SavedSportPick } from "./escolhas-modalidades.ts"
 import type { MultiSportEvent, OtherSport } from "./multi-sport-types.ts";
 import { elapsedShare, leagueKeyOf, liveCells, SPORT_UNIT } from "./sport-card.ts";
 import { leagueData } from "./pontos.ts";
+import type { Experience } from "./experiencia.ts";
 import { allowed, isMeasured, type LiveMeasure } from "./vivo-medida.ts";
 
 export type SportMoment = { sport: Extract<OtherSport, "basketball" | "hockey" | "american-football">; home: string; away: string; cells: Cell[]; /** Total habitual, para saber para que lado cai o jogo. */ mean: number };
 export type SportChoice = Pick<SportTierBet, "market" | "title" | "selection" | "probability"> & { group: string };
-const MIN_P = 0.68, MAX_P = 0.88, IDEAL = 0.77;
+const TRIAL_MIN_P = 0.72, MIN_P = 0.68, MAX_P = 0.88, IDEAL = 0.77;
 /** As apostas possíveis com o marcador de agora, da que fica mais perto do ideal para a mais longe. */
 export function sportChoices({ sport, home, away, cells, mean }: SportMoment): SportChoice[] {
   const view = gridView(cells), won = cells.reduce((s, c) => s + (c.h > c.a ? c.p : 0), 0), lost = cells.reduce((s, c) => s + (c.h < c.a ? c.p : 0), 0);
@@ -32,9 +33,9 @@ const usualTotal = (league: string): number | null => { const media = leagueData
 const SPORTS = new Set<string>(["basketball", "hockey", "american-football"]);
 export const isLiveSport = (e: Pick<MultiSportEvent, "sport">): boolean => SPORTS.has(e.sport);
 
-type Turn = { events: readonly MultiSportEvent[]; before: Feed; measure: LiveMeasure | null; now: number; paused?: boolean };
+type Turn = { events: readonly MultiSportEvent[]; before: Feed; measure: LiveMeasure | null; now: number; paused?: boolean; experience?: Experience | null };
 /** Segue, fecha e propõe nas outras modalidades, em cima do que o futebol já fez nesta volta. */
-export function advanceSports(feed: Feed, { events, before, measure, now, paused }: Turn): Feed {
+export function advanceSports(feed: Feed, { events, before, measure, now, paused, experience = null }: Turn): Feed {
   const em = new Date(now).toISOString(), jogos: Feed["jogos"] = { ...feed.jogos }, ready: Array<{ event: MultiSportEvent; cells: Cell[]; at: number }> = [];
   let apostas = feed.apostas, seguidos = feed.seguidos;
   for (const e of events) {
@@ -65,8 +66,8 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     const options = ready.flatMap(({ event, cells, at }) => {
       const mine = apostas.filter((t) => t.matchId === event.id);
       if (mine.length >= PER_GAME || mine.some((t) => now - Date.parse(t.em) < GAME_GAP)) return [];
-      const view = gridView(cells), choice = sportChoices({ sport: event.sport as SportMoment["sport"], home: event.home, away: event.away, cells, mean: usualTotal(leagueKeyOf(event)) ?? view.mean.total })
-        .find((c) => allowed(measure, leagueKeyOf(event), at * 100, c.group) && !mine.some((t) => t.market.split(" ")[0] === c.market.split(" ")[0]));
+      const cut = experience?.cut(event.sport) ?? 0, view = gridView(cells), choice = sportChoices({ sport: event.sport as SportMoment["sport"], home: event.home, away: event.away, cells, mean: usualTotal(leagueKeyOf(event)) ?? view.mean.total })
+        .map((c) => ({ ...c, probability: c.probability - cut })).find((c) => c.probability >= (experience?.trial ? TRIAL_MIN_P : MIN_P) && allowed(measure, leagueKeyOf(event), at * 100, c.group) && !mine.some((t) => t.market.split(" ")[0] === c.market.split(" ")[0]));
       return choice ? [{ event, choice, view }] : [];
     }).sort((x, y) => Math.abs(x.choice.probability - IDEAL) - Math.abs(y.choice.probability - IDEAL));
     for (const { event, choice, view } of options.slice(0, Math.max(0, room))) {

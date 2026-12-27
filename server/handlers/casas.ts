@@ -47,7 +47,7 @@ const sportOf = (p: AnyPick): PriceSport | null => (!p.sport ? "football" : (PRI
 const keyOf = (p: AnyPick) => (p.sport ? `${p.matchId}|${p.market}|${p.title}` : `${p.matchId}|${p.market}`);
 async function publishedPicks(): Promise<AnyPick[]> {
   const [football, sports] = await Promise.all([loadPublicPicks().catch(() => null), loadSportPicks().catch(() => null)]);
-  return [...allFootball({ futebol: football?.escolhas ?? [] }), ...(sports?.escolhas ?? [])];
+  return [...allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }), ...(sports?.escolhas ?? [])];
 }
 /** As escolhas de hoje já aparecem com o melhor preço. Cada jogo pede-se poucas vezes por dia, para caber no plano gratuito. */
 export async function bestPrices(reach: Reach, picks?: AnyPick[]): Promise<BestPrices> {

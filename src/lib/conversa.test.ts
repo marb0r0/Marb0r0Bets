@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { advance, closeTip, counted, EMPTY_FEED, isTip, linesOf, mergeTips, type Feed, type LiveTip } from "./conversa.ts";
+import { experienceOf } from "./experiencia.ts";
+import { advance, closeTip, counted, EMPTY_FEED, isTip, linesOf, liveGroupOf, mergeTips, type Feed, type LiveTip } from "./conversa.ts";
 import type { MatchView } from "./football.ts";
 import { updateCounts } from "./contagem.ts";
 import { sealBlock, checkSeals, type SealBlock, type SealData } from "./selo.ts";
@@ -67,4 +68,18 @@ test("uma aposta ao vivo fica selada quando chega e não pode mudar depois", () 
   assert.deepEqual(checkSeals(hash, blocks, base([done])).alterados, []);
   assert.ok(checkSeals(hash, blocks, base([{ ...done, odds: 9 }])).alterados.length > 0);
   assert.equal(sealBlock(hash, blocks, base([{ ...done, odds: 9 }]), late + 2 * MIN), null);
+});
+test("em prova envia menos: só o que tem folga, com odd à vista e em campeonatos conhecidos", () => {
+  const bad = experienceOf([...Array(12)].map((_, i) => ({ ...tipOf("Over 0,5"), matchId: `x${i}`, won: i < 5, probability: 0.76 })), liveGroupOf), fine = experienceOf([] as LiveTip[], liveGroupOf);
+  assert.ok(bad.trial && bad.cut("golos") > 0.08);
+  const first = run(EMPTY_FEED, game(), 0), next = (extra: object, part: Partial<MatchView> = {}) => run(first, game({ detail: "31'", ...part }), 1, extra).apostas;
+  assert.ok(next({ experience: fine }).every((t) => t.probability >= 0.72));
+  assert.ok(next({ experience: bad }).every((t) => t.probability >= 0.72 && !/^Over/.test(t.market)));
+  assert.equal(next({ experience: fine, price: () => null }).length, 0, "as casas responderam e não têm este jogo");
+  assert.equal(next({ experience: fine }, { leagueId: "gha.1" }).length, 0, "liga pequena sem odd à vista");
+});
+test("ao intervalo não saem mais de duas por hora", () => {
+  const sent = [1, 2].map((n) => ({ ...tipOf("1X"), matchId: `h${n}`, minuto: "HT", em: new Date(T0 - 10 * MIN).toISOString() }));
+  const first = run({ ...EMPTY_FEED, apostas: sent }, game({ detail: "HT" }), 0);
+  assert.equal(run(first, game({ detail: "HT" }), 1).apostas.length, 2);
 });

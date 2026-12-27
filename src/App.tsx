@@ -146,7 +146,6 @@ import { FORECAST_KEY, SLIP_KEY, STAKE_KEY, readForecasts, readSlip, readStake }
 import type { ForecastRecord, Page, SlipPick } from "./types";
 import { PAGE_LABELS } from "./types";
 import AvisosMarcador from "./components/AvisosMarcador";
-import Banca from "./components/Banca";
 import type { ResultsView } from "./components/Resultados";
 import { readBank, slipStake } from "./lib/valor-aposta";
 import { usePorLer } from "./hooks/useConversa";
@@ -155,7 +154,7 @@ import { useAvisos, watchMatch } from "./hooks/useAvisos";
 import { pageFromUrl, useBackButton } from "./lib/endereco";
 import { OPEN_EVENT } from "./lib/app-notifications";
 import { pt } from "./pt/texto";
-import SportMenu, { type SportTab } from "./components/sports/SportMenu";
+import type { OtherSport } from "./lib/multi-sport-types";
 
 const NAV_ITEMS: Array<{ page: Page; icon: typeof LayoutDashboard; more?: boolean }> = [
   { page: "Visão geral", icon: CalendarDays },
@@ -190,7 +189,7 @@ export default function App() {
   const [teamsView, setTeamsView] = useState<"minhas" | "ligas">("minhas"), followsTeams = useFavorites().some((f) => !f.match);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [picksSport, setPicksSport] = useState<"futebol" | "outras">("futebol");
-  const [sportTab, setSportTab] = useState<SportTab>("all");
+  const [sportTab, setSportTab] = useState<"all" | OtherSport>("all");
   const [sportsSearch, setSportsSearch] = useState("");
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -1780,9 +1779,6 @@ export default function App() {
               <span>{PAGE_LABELS[target]}</span>
               {target === "Conversa ao vivo" && <PorLer />}
             </button>
-            {target === "Outras modalidades" && page === target && (
-              <SportMenu value={sportTab} onChange={(next) => { setSportsSearch(""); setSportTab(next); setMobileNavOpen(false); }} />
-            )}
             </Fragment>
           ))}
         </nav>
@@ -2113,7 +2109,6 @@ export default function App() {
                   Simulador
                 </button>
               </div>
-              {scannerTab === "scanner" && <Banca />}
               {scannerTab === "scanner" && picksSport === "outras" ? (
                 <AppErrorBoundary resetKey={`${page}:outras:${dateOffset}`} sectionLabel="Prognósticos das outras modalidades">
                   <Suspense fallback={<PanelSkeleton label="A carregar prognósticos…" />}>

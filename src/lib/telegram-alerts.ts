@@ -104,6 +104,8 @@ export type TelegramSubscriberPrefs = {
   semDesportos?: string[];
   ligas?: "todas" | "grandes" | "portugal";
   resumo?: boolean;
+  /** Se tiver nomes, só chegam ao vivo os jogos destas equipas. */
+  equipas?: string[];
 };
 
 export type TelegramAlertFilterOptions = {
@@ -413,64 +415,6 @@ function buildAnalysisLines(context: TelegramRichContext | undefined): string[] 
     flat.push(...sec);
   });
   return flat;
-}
-
-function buildDynamicThesisPt(params: {
-  isValue: boolean;
-  odds: number;
-  modelProbPct: number;
-  impliedProbPct: number;
-  evPct?: number;
-  context?: TelegramRichContext;
-}): string {
-  if (params.context?.thesis) return params.context.thesis;
-  const sentences: string[] = [];
-  const p = params.context?.probs;
-  if (p) {
-    const totalXg = p.homeXg + p.awayXg;
-    if (typeof p.leagueAvgGoals === "number" && p.leagueAvgGoals > 0) {
-      const cmp =
-        totalXg < p.leagueAvgGoals - 0.15
-          ? `abaixo da média da liga (${p.leagueAvgGoals.toFixed(1)})`
-          : totalXg > p.leagueAvgGoals + 0.15
-            ? `acima da média da liga (${p.leagueAvgGoals.toFixed(1)})`
-            : `em linha com a média da liga (${p.leagueAvgGoals.toFixed(1)})`;
-      sentences.push(`Esperam-se ${totalXg.toFixed(1)} golos, ${cmp}.`);
-    } else {
-      sentences.push(`Projeção total do modelo: ${totalXg.toFixed(1)} golos esperados.`);
-    }
-  }
-  const h = params.context?.homeTeam;
-  const a = params.context?.awayTeam;
-  if (
-    h &&
-    a &&
-    typeof h.shotsOnTargetAgainst === "number" &&
-    typeof a.shotsOnTargetFor === "number"
-  ) {
-    sentences.push(
-      `O ${h.name} sofre ${h.shotsOnTargetAgainst.toFixed(1)} remates à baliza por jogo e o ${a.name} cria ${a.shotsOnTargetFor.toFixed(1)}.`
-    );
-  } else if (
-    h &&
-    a &&
-    typeof h.goalsForPerGame === "number" &&
-    typeof a.goalsForPerGame === "number"
-  ) {
-    sentences.push(
-      `${h.name} marca ${h.goalsForPerGame.toFixed(1)}/j (sofre ${(h.goalsAgainstPerGame ?? 0).toFixed(1)}) e ${a.name} marca ${a.goalsForPerGame.toFixed(1)}/j (sofre ${(a.goalsAgainstPerGame ?? 0).toFixed(1)}).`
-    );
-  }
-  if (params.isValue && typeof params.evPct === "number") {
-    sentences.push(
-      `O modelo dá ${Math.round(params.modelProbPct)}% a esta aposta e a odd ${params.odds.toFixed(2)} implica só ${Math.round(params.impliedProbPct)}%, daí o valor de +${params.evPct.toFixed(1)}%.`
-    );
-  } else {
-    sentences.push(
-      `A odd ${params.odds.toFixed(2)} implica ${Math.round(params.impliedProbPct)}% sem margem; leitura informativa para acompanhar antes do pontapé de saída.`
-    );
-  }
-  return sentences.join(" ");
 }
 
 function clampTelegramLength(text: string): string {
@@ -1025,7 +969,7 @@ export function recordChatSend(
 
 /** Interpreta comandos de subscritor recebidos no webhook do bot Telegram. */
 export function parseBotCommand(text: string): {
-  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | "jogo" | "registo" | "epoca" | "modalidades" | "contagem" | "duelo" | "alertas" | null;
+  command: "start" | "stop" | "status" | "ajuda" | "ev" | "picks" | "live" | "stats" | "hoje" | "resumo" | "estudo" | "grupo" | "auditoria" | "jogo" | "registo" | "epoca" | "modalidades" | "contagem" | "duelo" | "alertas" | "equipas" | null;
   value?: number;
   text?: string;
 } {
@@ -1061,6 +1005,7 @@ export function parseBotCommand(text: string): {
   if (cmd === "/contagem" || cmd === "/contador" || cmd === "/placar") return { command: "contagem" };
   if (cmd === "/duelo" || cmd === "/vs") return { command: "duelo", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 120) };
   if (cmd === "/registo" || cmd === "/prova" || cmd === "/acertos") return { command: "registo" };
+  if (cmd === "/equipas" || cmd === "/seguir") return { command: "equipas", text: clean.split(/\s+/).slice(1).join(" ").slice(0, 200) };
   if (cmd === "/alertas" || cmd === "/preferencias") return { command: "alertas" };
   if (cmd === "/live" || cmd === "/aovivo") return { command: "live" };
   if (cmd === "/stats" || cmd === "/aprender" || cmd === "/resultados" || cmd === "/aprendizagem") {

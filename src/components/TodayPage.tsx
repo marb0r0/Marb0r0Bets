@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { CircleHelp } from "lucide-react";
 import type { LiveTelemetrySnapshot, MatchDetail, MatchView } from "../lib/football";
 import type { MatchAgentContext } from "../lib/agent-engine";
 import type { AgentLearningState } from "../lib/agent-learning";
 import { TIERS } from "../lib/bet-tiers";
 import { fetchPublicPicks } from "../lib/dados-client";
 import type { DayBet } from "../lib/aposta-dia";
-import type { SavedPick } from "../lib/day-picks";
+import { currentNumbers, type SavedPick } from "../lib/day-picks";
 import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
-import { loadPrefs, savePrefs } from "../lib/preferencias";
 import { isAdmin } from "../lib/role";
+import { calledOff } from "../lib/percentagem";
 import { safestLine } from "../lib/safest-line";
 import type { SlipPick } from "../types";
 import { ApostaDoDia } from "./ApostaDoDia";
@@ -17,7 +18,7 @@ import { SlowNotice } from "./SlowNotice";
 import { MatchCard } from "./MatchCenter";
 
 const TOP_PICKS = 5;
-const GAMES_SHOWN = 10;
+const GAMES_SHOWN = 10, DONE_SHOWN = 5;
 
 const timeOf = (kickoff: string) =>
   new Date(kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
@@ -50,16 +51,17 @@ export default function TodayPage({
     return matches.filter((m) => isFavoriteMatch(favorites, m)).sort((a, b) => order[a.phase] - order[b.phase] || Date.parse(a.kickoff) - Date.parse(b.kickoff));
   }, [matches, favorites]);
   const others = useMemo(() => (mine.length ? matches.filter((m) => !mine.includes(m)) : matches), [matches, mine]);
-  const [guide, setGuide] = useState(() => !isAdmin() && !loadPrefs().guideSeen);
+  const [guide, setGuide] = useState(false);
   const live = useMemo(() => others.filter((m) => m.phase === "in"), [others]);
   const upcoming = useMemo(
     () => others.filter((m) => m.phase === "pre").sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)),
     [others]
   );
   const finished = useMemo(
-    () => others.filter((m) => m.phase === "post").sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff)),
+    () => others.filter((m) => m.phase === "post" && !calledOff(m.detail)).sort((a, b) => Date.parse(b.kickoff) - Date.parse(a.kickoff)),
     [others]
   );
+  const off = useMemo(() => matches.filter((m) => m.phase === "post" && calledOff(m.detail)), [matches]);
   const top = useMemo(
     () =>
       matches
@@ -84,7 +86,12 @@ export default function TodayPage({
   // Uma de cada categoria, das que o registo público guarda para este dia.
   const best = useMemo(() => {
     const open = new Set(matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > Date.now()).map((m) => m.id));
-    return TIERS.flatMap(({ id }) => { const pick = chosen.find((p) => p.tier === id && open.has(p.matchId)); return pick ? [{ pick, id }] : []; });
+    const byId = new Map(matches.map((m) => [m.id, m])), used = new Set<string>(), out: Array<{ pick: SavedPick; id: SavedPick["tier"] }> = [];
+    const add = (pick: SavedPick | undefined) => { if (!pick) return; used.add(pick.matchId); out.push({ pick: { ...pick, ...currentNumbers(pick, byId.get(pick.matchId)) }, id: pick.tier }); };
+    // Uma por jogo; quando uma categoria não tem nada, entra a seguinte melhor de outro jogo.
+    for (const { id } of TIERS) add(chosen.find((p) => p.tier === id && open.has(p.matchId) && !used.has(p.matchId)));
+    while (out.length < TIERS.length) { const next = chosen.find((p) => open.has(p.matchId) && !used.has(p.matchId)); if (!next) break; add(next); }
+    return out;
   }, [chosen, matches]);
 
   const card = (m: MatchView) => (
@@ -119,6 +126,7 @@ export default function TodayPage({
 
   return (
     <div className="today">
+      {!guide && <button type="button" className="link-btn guide-open" aria-expanded={false} onClick={() => setGuide(true)}><CircleHelp size={16} /> Como ler a app</button>}
       {guide && (
         <section className="guide" aria-labelledby="today-guide">
           <h2 id="today-guide">Como ler a app</h2>
@@ -127,7 +135,7 @@ export default function TodayPage({
             <li><b>A odd mínima</b> é o preço a partir do qual compensa. Se a tua casa pagar menos, não apostes.</li>
             <li><b>As tuas equipas</b> aparecem primeiro: abre um jogo e toca em “Seguir”.</li>
           </ul>
-          <button type="button" className="primary-btn" onClick={() => { savePrefs({ guideSeen: true }); setGuide(false); }}>Percebi</button>
+          <button type="button" className="primary-btn" onClick={() => setGuide(false)}>Fechar</button>
         </section>
       )}
 
@@ -147,7 +155,7 @@ export default function TodayPage({
           <h2 id="today-best">Escolhas do dia</h2>
           <ol className="top-picks">
             {best.map(({ pick, id }) => (
-              <li key={id} className={`is-${id}`}>
+              <li key={pick.matchId} className={`is-${id}`}>
                 <button type="button" onClick={() => onInspectMatch(pick.matchId)}>
                   <span className="top-pick-pct">{Math.round(pick.probability * 100)}%</span>
                   <span className="top-pick-main">
@@ -207,12 +215,14 @@ export default function TodayPage({
       {finished.length > 0 && (
         <section aria-labelledby="today-done">
           <h2 id="today-done">Terminados</h2>
-          <div className="match-list">{finished.slice(0, GAMES_SHOWN).map(card)}</div>
-          {finished.length > GAMES_SHOWN && (
+          <div className="match-list">{finished.slice(0, DONE_SHOWN).map(card)}</div>
+          {finished.length > DONE_SHOWN && (
             <button type="button" className="secondary-btn" onClick={onSeeAll}>Ver todos em Jogos</button>
           )}
         </section>
       )}
+
+      {off.length > 0 && <p className="muted-inline today-off">Não se jogaram: {off.map((m) => `${m.home} – ${m.away}`).join("; ")}.</p>}
 
       {matches.length === 0 && (
         <div className="empty-box">

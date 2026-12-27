@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { blank } from "../../scripts/aprender.ts";
-import { chooseDayBet, dayBetView, paysOff, updateDayBets, type DayBet } from "./aposta-dia.ts";
+import { chooseDayBet, dayBetPrice, dayBetView, paysOff, updateDayBets, type DayBet } from "./aposta-dia.ts";
 import { anchorMatchToMarket, type MatchView } from "./football.ts";
 import { checkSeals, sealBlock } from "./selo.ts";
 import { dayPicksHeader, formatDayPicks } from "./telegram-escolhas.ts";
@@ -18,7 +18,14 @@ test("aposta do dia: vitória com odd real de 1,25 a 1,60, no jogo com menos mar
   const cheap = game("a", [1.5, 4.6, 7.2]), dear = game("b", [1.5, 4.1, 5.8]), away = game("c", [8, 5, 1.2]);
   const bet = chooseDayBet([dear, away, cheap], DAY, NOW)!;
   assert.deepEqual([bet.matchId, bet.market, bet.title, bet.odds, bet.livro, bet.tier], ["a", "1", "Casa a vence", 1.5, "DraftKings", "normais"]);
-  assert.equal(chooseDayBet([game("d", [6, 4.3, 1.5])], DAY, NOW)?.title, "Fora d vence");
+  assert.equal(chooseDayBet([game("d", [6.5, 4.6, 1.5])], DAY, NOW)?.title, "Fora d vence");
+});
+
+test("aposta do dia: com margem a mais não há aposta, e a melhor odd à vista diz se compensa", () => {
+  assert.equal(chooseDayBet([game("e", [6, 4.1, 1.45])], DAY, NOW), null);
+  const bet = { odds: 1.38, livro: "DraftKings", probability: 0.707 };
+  assert.deepEqual(dayBetPrice(bet), { odd: 1.38, casa: "DraftKings", chega: false });
+  assert.deepEqual(dayBetPrice(bet, { casa: "Betano", odd: 1.45 }), { odd: 1.45, casa: "Betano", chega: true });
 });
 
 test("aposta do dia: sem jogo que cumpra a regra não há aposta", () => {
