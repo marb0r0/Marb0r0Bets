@@ -1,6 +1,8 @@
+import { percentText } from "../lib/percentagem";
+
 /** O zero do logótipo, preenchido como uma percentagem: é assim que a app mostra qualquer hipótese. */
-export default function Anel({ value, tone = "aberta", size = 46, label }: { value: number; tone?: "aberta" | "ganha" | "perdida" | "espera"; size?: number; label?: string }) {
-  const around = 2 * Math.PI * 26, share = tone === "aberta" ? Math.min(1, Math.max(0, value)) : tone === "espera" ? 0 : 1, percent = `${Math.round(value * 100)}%`;
+export default function Anel({ value, tone = "aberta", size = 46, label, real = false }: { value: number; tone?: "aberta" | "ganha" | "perdida" | "espera"; size?: number; label?: string; /** Acerto já medido, e não uma previsão: aqui 100% é mesmo 100%. */ real?: boolean }) {
+  const around = 2 * Math.PI * 26, share = tone === "aberta" ? Math.min(1, Math.max(0, value)) : tone === "espera" ? 0 : 1, percent = real ? `${Math.round(value * 100)}%` : percentText(value);
   const text = label ?? (tone === "ganha" ? "Certa" : tone === "perdida" ? "Errada" : tone === "espera" ? "À espera" : percent);
   return (
     <span className={`anel is-${tone}`} style={{ width: size, height: size }} role="img" aria-label={text}>

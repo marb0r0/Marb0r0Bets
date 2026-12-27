@@ -1,8 +1,9 @@
+import { percentText } from "../lib/percentagem";
 import { useMemo, useState } from "react";
 import { ArrowLeftRight } from "lucide-react";
 import { CLUB_COUNTRIES, duel, findClubs, type RankedClub } from "../lib/duelo";
 
-const pct = (value: number) => `${Math.round(value * 100)}%`;
+const pct = percentText;
 const one = (value: number) => value.toFixed(1).replace(".", ",");
 
 function ClubPicker({ label, clubs, value, onPick }: { label: string; clubs: RankedClub[]; value: RankedClub | null; onPick: (club: RankedClub) => void }) {

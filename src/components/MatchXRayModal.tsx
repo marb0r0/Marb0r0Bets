@@ -629,7 +629,7 @@ export default function MatchXRayModal({
                 <dl className="coupon-facts">
                   <div>
                     <dt>Probabilidade</dt>
-                    <dd>{Math.round(calibrated.probability * 100)}%</dd>
+                    <dd>{percentText(calibrated.probability)}</dd>
                   </div>
                   <div>
                     <dt>Odd mínima</dt>

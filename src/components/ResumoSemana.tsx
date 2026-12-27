@@ -47,7 +47,7 @@ export default function ResumoSemana({ aviso = false, onSeeAll }: { aviso?: bool
   const card = (
     <section className="semana" aria-labelledby="semana-titulo">
       <header>
-        <Anel value={report.certas / report.total} size={74} tone="aberta" />
+        <Anel real value={report.certas / report.total} size={74} tone="aberta" />
         <div><h2 id="semana-titulo">{title}</h2><p>{day(report.de)} a {day(report.ate)}: {report.certas} certas em {report.total}. Estavam previstas {Math.round(report.previsto)}.</p></div>
         {aviso && <button type="button" className="icon-ghost-btn" onClick={close} aria-label="Fechar resumo"><X size={18} /></button>}
       </header>

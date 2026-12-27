@@ -186,7 +186,7 @@ export default function SportCard({
       : study?.projectedTotal ? [["Total que esperamos", String(study.projectedTotal)] as [string, string]] : []),
     ...rest,
     ...(isAdmin() && forecast?.source === "mercado" && analysis?.modelProbHome
-      ? [["Só o nosso modelo", `${Math.round(analysis.modelProbHome * 100)} / ${Math.round((1 - analysis.modelProbHome) * 100)}%`] as [string, string]]
+      ? [["Só o nosso modelo", `${percentText(analysis.modelProbHome)} / ${percentText(1 - analysis.modelProbHome)}`] as [string, string]]
       : []),
   ];
 
@@ -218,7 +218,7 @@ export default function SportCard({
               const content = (
                 <>
                   <span className="coupon-key">{side === "home" ? "1" : "2"}</span>
-                  {forecast && <strong>{phase === "in" ? percentText(forecast[side]) : `${Math.round(forecast[side] * 100)}%`}</strong>}
+                  {forecast && <strong>{percentText(forecast[side])}</strong>}
                   {pick?.bookOdds && <span className="coupon-odd">{pick.bookOdds.toFixed(2)}</span>}
                 </>
               );
@@ -228,7 +228,7 @@ export default function SportCard({
                 <button
                   type="button" key={side} className={`${className}${active ? " is-picked" : ""}`} aria-pressed={active}
                   onClick={() => togglePick(toPick(pick))}
-                  aria-label={`${event[side]}, ${Math.round(pick.probability * 100)}%, odd ${pick.bookOdds.toFixed(2)}. ${active ? "Remover do boletim" : "Juntar ao boletim"}`}
+                  aria-label={`${event[side]}, ${percentText(pick.probability)}, odd ${pick.bookOdds.toFixed(2)}. ${active ? "Remover do boletim" : "Juntar ao boletim"}`}
                 >
                   {content}
                   {active && <span className="coupon-picked">no boletim</span>}
@@ -243,7 +243,7 @@ export default function SportCard({
         type="button" className="coupon-more" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}
         aria-label={`${expanded ? "Fechar" : "Ver"} detalhes de ${event.home} vs ${event.away}`}
       >
-        <span>{lead && (lead.testing ? "Ainda com poucos dados." : <>Mais provável: <b>{lead.title}</b>, {Math.round(lead.probability * 100)}%</>)}
+        <span>{lead && (lead.testing ? "Ainda com poucos dados." : <>Mais provável: <b>{lead.title}</b>, {percentText(lead.probability)}</>)}
           {phase === "in" && forecast && marked && <>Mais provável agora: <b>{event[marked]} vence</b>, {percentText(forecast[marked])}</>}</span>
         <ChevronDown size={18} className={expanded ? "chevron-icon rotated" : "chevron-icon"} />
       </button>
