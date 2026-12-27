@@ -1,5 +1,5 @@
-import { tipKey } from "../../src/lib/conversa.ts";
-import { cardPng } from "../cartao-imagem.ts";
+import { dayTally, tipKey } from "../../src/lib/conversa.ts";
+import { cardPng, multiPng, resultPng } from "../cartao-imagem.ts";
 import { cardStatus } from "../telegram-cartoes.ts";
 import { conversaTurn, lastPrices, readTest } from "../conversa.ts";
 import { applySecurityHeaders, checkRateLimit, getClientAddress, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
@@ -15,7 +15,8 @@ export default async function conversaHandler(req: ApiRequest, res: ApiResponse)
   if (wanted) {
     // O mesmo cartão que segue para o Telegram; só de apostas que estão na conversa.
     if (!checkRateLimit(`cartao:${getClientAddress(req)}`, 20, 60_000).allowed) return res.status(429).json({ error: "rate_limited" });
-    const tip = ((await conversaTurn().catch(() => null))?.apostas ?? []).filter((t) => wanted === "ultima" || tipKey(t) === wanted).at(-1), png = tip ? await cardPng(tip) : null;
+    const feed = await conversaTurn().catch(() => null), multi = feed?.multiplas?.find((m) => m.id === wanted), tip = (feed?.apostas ?? []).filter((t) => wanted === "ultima" || tipKey(t) === wanted).at(-1);
+    const decided = tip && (tip.won !== undefined || tip.nula), png = multi ? await multiPng(multi) : tip ? await (decided ? resultPng(tip, dayTally(feed!.apostas, tip)) : cardPng(tip)) : null;
     if (!png) return res.status(404).json({ error: "not_found" });
     res.setHeader("Content-Type", "image/png");
     res.setHeader("Cache-Control", "public, s-maxage=30");

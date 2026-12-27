@@ -288,3 +288,4 @@ tr.is-zona > td:first-child { box-shadow: inset 4px 0 0 var(--zona); }
   .tabela-liga td:first-child { min-width: 0; }
   .tabela-liga .table-link-btn { white-space: normal; }
 }
+@media (max-width: 480px) { .sport-chips[role="tablist"] { gap: 6px; } .sport-chips[role="tablist"] button { flex: 1 0 auto; padding: 0 9px; font-size: 14px; } }

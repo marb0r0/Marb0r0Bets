@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { APP_URL } from "../src/lib/app-url.ts";
 import type { DaySummary, LiveTip } from "../src/lib/conversa.ts";
+import { lisbonTime } from "../src/lib/hora.ts";
+import { isOpenMulti, multiChance, multiName, multiOdds, type Multi, type MultiLeg } from "../src/lib/multiplas.ts";
 import { pt } from "../src/pt/texto.ts";
 import { LARGURAS, LETRA_FORTE, LETRA_NORMAL } from "./cartao-letra.ts";
 
@@ -91,6 +93,53 @@ function fonts(): string[] {
     return file;
   });
 }
+/** Certo ou errado dentro de um círculo, para qualquer tamanho. */
+const sign = (cx: number, cy: number, r: number, won: boolean, fill: string, stroke: string) =>
+  `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}"/><path d="${won ? `M${cx - r * 0.44} ${cy + r * 0.04} l${r * 0.3} ${r * 0.32} l${r * 0.6} ${-r * 0.68}` : `M${cx - r * 0.34} ${cy - r * 0.34} l${r * 0.68} ${r * 0.68} m0 ${-r * 0.68} l${-r * 0.68} ${r * 0.68}`}" fill="none" stroke="${stroke}" stroke-width="${r * 0.22}" stroke-linecap="round" stroke-linejoin="round"/>`;
+const strip = (foot: number, note = "+18. Joga com responsabilidade.") => `<rect y="${foot}" width="${W}" height="116" fill="#e9dfcc"/>${text(PAD, foot + 70, "Marb0r0Bets", { size: 36, bold: true, fill: GREEN })}${text(W - PAD, foot + 69, note, { size: 28, fill: SOFT, anchor: "end" })}`;
+const GREY = "#6f6455";
+type Tally = { certas: number; total: number };
+/** O cartão do resultado: o veredito em grande, igual quando se acerta e quando se falha. */
+export function resultSvg(tip: LiveTip, tally: Tally | null, crests: [string | null, string | null] = [null, null]): string {
+  const state = tip.nula ? "nula" : tip.won ? "certa" : "errada", tone = state === "certa" ? GREEN : state === "errada" ? RED : GREY, HEAD = 330;
+  const names = [tip.casa_.nome, tip.fora_.nome].map((n) => wrap(pt(n), 34, 300, 2)), lines = Math.max(names[0].length, names[1].length), title = wrap(pt(tip.title), 54, W - PAD * 2, 2);
+  const team = (i: 0 | 1) => { const x = i ? W - PAD - 150 : PAD + 150, art = crests[i]; return `${art ? `<image x="${x - 56}" y="${HEAD + 44}" width="112" height="112" preserveAspectRatio="xMidYMid meet" href="${art}"/>` : `<circle cx="${x}" cy="${HEAD + 100}" r="54" fill="#e9dfcc"/>${text(x, HEAD + 118, [...names[i][0]][0] ?? "", { size: 50, bold: true, fill: SOFT, anchor: "middle" })}`}${text(x, HEAD + 204, names[i], { size: 34, bold: true, anchor: "middle" })}`; };
+  const line = HEAD + 204 + (lines - 1) * 42 + 40, titleY = line + 82, dataY = titleY + (title.length - 1) * 66 + 82, foot = dataY + 100, H = foot + 116, when = tip.fimMinuto ? pt(tip.fimMinuto) : "No fim", third = (W - PAD * 2) / 3;
+  const facts: Array<[string, string]> = [["Decidida", state === "nula" ? "Não acabou" : when], [tip.casa ? "Odd na casa" : "Odd mínima", two(tip.odds)], ["Hipótese dada", `${Math.round(tip.probability * 100)}%`]];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<rect width="${W}" height="${H}" fill="${CREAM}"/><rect width="${W}" height="${HEAD}" fill="${tone}"/>${MARK}${text(PAD + 96, 78, "Aposta ao vivo", { size: 36, bold: true, fill: CREAM })}
+${text(W - PAD, 78, wrap(pt(tip.liga), 32, 400, 1), { size: 32, fill: CREAM, anchor: "end" })}
+${state === "nula" ? "" : sign(PAD + 76, 220, 74, state === "certa", CREAM, tone)}
+${text(state === "nula" ? PAD : PAD + 186, 246, { certa: "Certa", errada: "Errada", nula: "Não conta" }[state], { size: 104, bold: true, fill: CREAM })}
+${tally && state !== "nula" ? `${text(W - PAD, 226, `${tally.certas} em ${tally.total}`, { size: 52, bold: true, fill: GOLD, anchor: "end" })}${text(W - PAD, 268, "certas hoje", { size: 30, fill: CREAM, anchor: "end" })}` : ""}
+${team(0)}${team(1)}${text(W / 2, HEAD + 134, tip.score ?? `${tip.ao[0]}–${tip.ao[1]}`, { size: 96, bold: true, anchor: "middle" })}
+<rect x="${PAD}" y="${line}" width="${W - PAD * 2}" height="2" fill="#ddd0b9"/>
+${text(PAD, titleY, title, { size: 54, bold: true })}
+${facts.map(([name, value], i) => `${text(PAD + i * third, dataY, name, { size: 28, fill: SOFT })}${text(PAD + i * third, dataY + 48, wrap(value, 38, third - 16, 1), { size: 38, bold: true })}`).join("")}
+${strip(foot)}
+</svg>`;
+}
+/** A múltipla com um jogo por linha; quando fecha, cada linha diz se acertou. */
+export function multiSvg(multi: Multi, crests: ReadonlyArray<[string | null, string | null]> = []): string {
+  const open = isOpenMulti(multi), tone = open || multi.won ? GREEN : multi.nula ? GREY : RED, chance = multiChance(multi), top = 420, ROW = 152, H = top + multi.pernas.length * ROW + 8 + 116, foot = H - 116, r = 78, round = 2 * Math.PI * r, cx = PAD + 92, cy = 264;
+  const badge = (x: number, y: number, art: string | null | undefined, name: string) => (art ? `<image x="${x - 26}" y="${y - 26}" width="52" height="52" preserveAspectRatio="xMidYMid meet" href="${art}"/>` : `<circle cx="${x}" cy="${y}" r="24" fill="#e9dfcc"/>${text(x, y + 9, [...name][0] ?? "", { size: 25, bold: true, fill: SOFT, anchor: "middle" })}`);
+  const row = (leg: MultiLeg, i: number) => {
+    const y = top + i * ROW, [home = "", away = ""] = pt(leg.match).split(" – "), decided = leg.won !== undefined, side = decided ? leg.score ?? "" : leg.nula || leg.incerta ? "Não conta" : lisbonTime(leg.kickoff), room = W - PAD * 2 - 160 - widthOf(side, 36) - (decided ? 80 : 20), title = wrap(pt(leg.title), 36, room, 2), low = title.length > 1;
+    return `${i ? `<rect x="${PAD}" y="${y - 18}" width="${W - PAD * 2}" height="2" fill="#ddd0b9"/>` : ""}${badge(PAD + 26, y + 50, crests[i]?.[0], home)}${badge(PAD + 88, y + 50, crests[i]?.[1], away)}
+${text(PAD + 140, low ? y + 26 : y + 44, title, { size: 36, bold: true, fill: leg.nula ? SOFT : INK, lead: 1.14 })}${text(PAD + 140, low ? y + 108 : y + 88, wrap(pt(leg.match), 28, room, 1), { size: 28, fill: SOFT })}
+${text(decided ? W - PAD - 70 : W - PAD, y + 63, side, { size: 36, bold: true, anchor: "end", fill: leg.nula ? SOFT : INK })}${decided ? sign(W - PAD - 26, y + 50, 26, leg.won!, leg.won ? GREEN : RED, CREAM) : ""}`;
+  };
+  const real = multi.pernas.filter((l) => !l.nula), hit = real.filter((l) => l.won).length, head = open ? `${multiName(multi)} do dia` : multi.nula ? "Não conta" : multi.won ? `${multiName(multi)} certa` : `${multiName(multi)} errada`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<rect width="${W}" height="${H}" fill="${CREAM}"/><rect width="${W}" height="128" fill="${tone}"/>${MARK}
+${text(PAD + 96, 80, head, { size: 44, bold: true, fill: CREAM })}${text(W - PAD, 78, `${multi.pernas.length} jogos`, { size: 32, fill: CREAM, anchor: "end" })}
+${open ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e4dac7" stroke-width="18"/><circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${tone}" stroke-width="18" stroke-linecap="round" stroke-dasharray="${(round * chance).toFixed(1)} ${round.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"/>${text(cx, cy + 15, `${Math.round(chance * 100)}%`, { size: 44, bold: true, anchor: "middle" })}` : multi.nula ? "" : sign(cx, cy, 84, multi.won === true, tone, CREAM)}
+${text(PAD + 236, cy - 30, "Odd mínima", { size: 32, fill: SOFT })}${text(PAD + 236, cy + 46, multi.nula ? "–" : two(multiOdds(multi)), { size: 78, bold: true })}
+${open ? text(W - PAD, cy + 38, ["Têm de acertar", "todas."], { size: 30, fill: SOFT, anchor: "end" }) : `${text(W - PAD, cy - 30, "Jogos certos", { size: 32, fill: SOFT, anchor: "end" })}${text(W - PAD, cy + 46, `${hit} em ${real.length}`, { size: 62, bold: true, anchor: "end" })}`}
+<rect x="${PAD}" y="${top - 34}" width="${W - PAD * 2}" height="2" fill="#ddd0b9"/>
+${multi.pernas.map(row).join("")}${strip(foot)}
+</svg>`;
+}
 const ROWS = 9;
 /** O fecho do dia: quantas certas, quantas se esperavam e a lista. */
 export function summarySvg(day: string, resumo: DaySummary, tips: readonly LiveTip[]): string {
@@ -123,4 +172,10 @@ export const summaryPng = (day: string, resumo: DaySummary, tips: readonly LiveT
 /** `null` quando a imagem não se consegue fazer: nesse caso envia-se só o texto. */
 export async function cardPng(tip: LiveTip, fetcher: typeof fetch = fetch): Promise<Buffer | null> {
   try { return await render(cardSvg(tip, await Promise.all([crest(tip.casa_.logo, fetcher), crest(tip.fora_.logo, fetcher)]))); } catch (error) { return failed(error); }
+}
+export async function resultPng(tip: LiveTip, tally: Tally | null, fetcher: typeof fetch = fetch): Promise<Buffer | null> {
+  try { return await render(resultSvg(tip, tally, await Promise.all([crest(tip.casa_.logo, fetcher), crest(tip.fora_.logo, fetcher)]))); } catch (error) { return failed(error); }
+}
+export async function multiPng(multi: Multi, fetcher: typeof fetch = fetch): Promise<Buffer | null> {
+  try { return await render(multiSvg(multi, await Promise.all(multi.pernas.map((l) => Promise.all([crest(l.logos?.[0] ?? null, fetcher), crest(l.logos?.[1] ?? null, fetcher)]))))); } catch (error) { return failed(error); }
 }

@@ -3,6 +3,7 @@
  * ou um /stop contarem mesmo com a base de dados parada. Nunca sai daqui para dados públicos.
  */
 import type { LiveTip } from "../src/lib/conversa.ts";
+import type { Multi } from "../src/lib/multiplas.ts";
 import { sendsOdd } from "../src/lib/odd-vivo.ts";
 import { nameSlug } from "../src/lib/slug.ts";
 import type { TelegramSubscriberPrefs } from "../src/lib/telegram-alerts.ts";
@@ -10,9 +11,9 @@ import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const KEEP = 30 * DAY, CHAT = /^-?\d{4,20}$/;
 export const cardStore = (): Store => sharedStore("telegram-cartoes-v1");
-export type Target = Pick<TelegramSubscriberPrefs, "chatId" | "semDesportos" | "ligas" | "resumo" | "equipas" | "odd">;
+export type Target = Pick<TelegramSubscriberPrefs, "chatId" | "semDesportos" | "ligas" | "resumo" | "multiplas" | "equipas" | "odd">;
 type Changes = Record<string, TelegramSubscriberPrefs>;
-const slim = ({ chatId, semDesportos, ligas, resumo, equipas, odd }: Target): Target => ({ chatId, ...(odd ? { odd } : {}), ...(semDesportos?.length ? { semDesportos } : {}), ...(ligas && ligas !== "todas" ? { ligas } : {}), ...(resumo === false ? { resumo } : {}), ...(equipas?.length ? { equipas } : {}) });
+const slim = ({ chatId, semDesportos, ligas, resumo, multiplas, equipas, odd }: Target): Target => ({ chatId, ...(odd ? { odd } : {}), ...(semDesportos?.length ? { semDesportos } : {}), ...(ligas && ligas !== "todas" ? { ligas } : {}), ...(resumo === false ? { resumo } : {}), ...(multiplas === false ? { multiplas } : {}), ...(equipas?.length ? { equipas } : {}) });
 
 export const rememberTargets = (list: readonly Target[], store: Store = cardStore()): Promise<void> => store.set("inscritos", list.filter((t) => CHAT.test(t.chatId)).map(slim), KEEP);
 export const readChanges = async (store: Store = cardStore()): Promise<Changes> => (await store.get<Changes>("mudancas").catch(() => null)) ?? {};
@@ -44,6 +45,9 @@ export async function readTargets(store: Store = cardStore(), fallback?: () => P
 
 const BIG = /^(por\.1|eng\.1|esp\.1|ita\.1|ger\.1|fra\.1|uefa\.|fifa\.)/, PORTUGAL = /^por\./;
 const leagueOf = (tip: LiveTip) => tip.ligaId ?? (tip.matchId.startsWith("om-por-") ? "por.x" : "");
+/** Uma múltipla junta jogos de vários lados: só segue para quem não limitou desportos dela, campeonatos ou equipas. */
+export const acceptsMulti = (target: Target, multi: Multi): boolean =>
+  target.multiplas !== false && !target.equipas?.length && (!target.ligas || target.ligas === "todas") && !multi.pernas.some((l) => target.semDesportos?.includes(l.sport ?? "football"));
 /** Os campeonatos só filtram o futebol: nas outras modalidades só há uma prova por desporto. */
 export function accepts(target: Target, tip: LiveTip): boolean {
   if (target.semDesportos?.includes(tip.sport ?? "football")) return false;

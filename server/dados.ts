@@ -24,6 +24,7 @@ import type { LiveFile } from "../src/lib/conversa.ts";
 import type { LiveMeasure } from "../src/lib/vivo-medida.ts";
 import type { CountFile } from "../src/lib/contagem.ts";
 import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
+import { isMulti, type MultiFile } from "../src/lib/multiplas.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 
@@ -90,6 +91,10 @@ export const loadPlaces = (fetcher?: typeof fetch) => readData<PlacesFile>("luga
 export const loadCounts = (fetcher?: typeof fetch) => readData<CountFile>("contagem.json", fetcher);
 /** Apostas ao vivo já guardadas pela recolha. */
 export const loadLiveTest = (fetcher?: typeof fetch) => readData<LiveFile>("vivo-teste.json", fetcher);
+export async function loadMultis(fetcher?: typeof fetch): Promise<MultiFile | null> {
+  const file = await readData<MultiFile>("multiplas.json", fetcher);
+  return Array.isArray(file?.lista) ? { ...file, lista: file.lista.filter(isMulti) } : null;
+}
 export const loadLiveTips = (fetcher?: typeof fetch) => readData<LiveFile>("vivo.json", fetcher);
 /** O acerto das apostas ao vivo em cada altura do jogo, medido em jogos acabados. */
 export const loadLiveMeasure = (fetcher?: typeof fetch) => readData<LiveMeasure>("vivo-medida.json", fetcher);

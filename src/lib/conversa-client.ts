@@ -51,5 +51,5 @@ export function markSeen(em: string): void { try { if (em > seenAt()) window.loc
 /** Apostas que chegaram desde a última visita. Na primeira vez não há nada por ler. */
 export function unread(): number {
   const seen = seenAt();
-  return seen && feed ? feed.apostas.filter((t) => t.em > seen).length : 0;
+  return seen && feed ? [...feed.apostas, ...(feed.multiplas ?? [])].filter((t) => t.em > seen).length : 0;
 }

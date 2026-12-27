@@ -12,7 +12,7 @@ import { alertsButtons, alertsText, chooseTeams, BOT_MENU, BUTTONS, dayPicksHead
 import { ensureButtons, handleCallback, prefsOf, UPDATES, viewText, type Callback } from "./telegram/botoes.ts";
 import { conversaTurn } from "../conversa.ts";
 import { sharedMemory } from "../memoria.ts";
-import { deliveredCards, sendCard } from "../telegram-cartoes.ts";
+import { deliveredCards, sendCard, sendMulti } from "../telegram-cartoes.ts";
 import { noteChange, rememberTargets, type Target } from "../telegram-inscritos.ts";
 import { trackLiveCards } from "./telegram/tracking.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
@@ -1211,7 +1211,7 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     prev.active = true;
     prev.updatedAt = new Date().toISOString();
     store.subscribers[chatIdRaw] = prev;
-    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Recebes a lista de jogos às 00:01, um prognóstico por jogo antes de começar, as apostas ao vivo da app em cartão e o resumo às 23:59. Com /alertas escolhes os desportos e campeonatos.")}\n\n${helpText()}`;
+    reply = `*${e("Alertas Marb0r0Bets ativados")}*\n${e("Recebes a lista de jogos às 00:01, um prognóstico por jogo antes de começar, as apostas ao vivo e as múltiplas em cartão e o resumo às 23:59. Com /alertas escolhes os desportos e campeonatos.")}\n\n${helpText()}`;
     withButtons = true;
     await setBotMenu();
   } else if (parsed.command === "stop") {
@@ -1309,6 +1309,19 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     }
     if (sentNow) { await persistStoreAsync(store); return res.status(200).json({ ok: true, command: parsed.command, sent: sentNow }); }
     reply = e(feed?.seguidos ? `Ainda não há apostas ao vivo abertas. A seguir ${feed.seguidos} ${feed.seguidos === 1 ? "jogo" : "jogos"}.` : "Não há jogos a decorrer neste momento. Usa /picks para ver os próximos.");
+  } else if (parsed.command === "multiplas") {
+    const today = dayOf(new Date().toISOString()), before = await deliveredCards(), feed = await conversaTurn().catch(() => null), after = await deliveredCards(), has = (sent: typeof after, id: string) => chatIdRaw in (sent[`multi|${id}`]?.chats ?? {});
+    // As que acabaram de seguir sozinhas para esta conversa não se repetem.
+    const all = (feed?.multiplas ?? []).filter((m) => m.day === today), list = all.filter((m) => has(before, m.id) || !has(after, m.id));
+    if (all.length && !list.length) return res.status(200).json({ ok: true, command: parsed.command, sent: 0 });
+    let sentNow = 0;
+    for (const multi of list) {
+      if (!canSendToChat(store.rateLimits, chatIdRaw, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) break;
+      if (sentNow > 0) await sleep(1100);
+      if ((await sendMulti(chatIdRaw, multi)).ok) { recordChatSend(store.rateLimits, chatIdRaw); sentNow += 1; }
+    }
+    if (sentNow) { await persistStoreAsync(store); return res.status(200).json({ ok: true, command: parsed.command, sent: sentNow }); }
+    reply = e("Hoje ainda não há múltiplas. São feitas a partir das 8 da manhã, quando há jogos que cheguem.");
   } else if (parsed.command === "hoje") {
     const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
     const scanResult = await loadFootballCandidatesAsync(store);

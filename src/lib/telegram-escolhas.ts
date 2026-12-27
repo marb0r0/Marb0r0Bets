@@ -209,7 +209,7 @@ export function viewButtons(view: View): { inline_keyboard: Array<Array<{ text: 
 }
 
 /** O que uma conversa quer receber ao vivo. */
-export type LiveChoiceOf = Pick<TelegramSubscriberPrefs, "active" | "live" | "semDesportos" | "ligas" | "resumo" | "equipas" | "odd">;
+export type LiveChoiceOf = Pick<TelegramSubscriberPrefs, "active" | "live" | "semDesportos" | "ligas" | "resumo" | "multiplas" | "equipas" | "odd">;
 const LIVE_CHOICES = [["football", "⚽ Futebol"], ["basketball", "🏀 Basquetebol"], ["hockey", "🏒 Hóquei no gelo"], ["american-football", "🏈 Futebol americano"]] as const;
 const LIVE_LEAGUES = [["todas", "Todos os campeonatos"], ["grandes", "Só os grandes"], ["portugal", "Só Portugal"]] as const;
 export const alertsText = (prefs: LiveChoiceOf): string => [
@@ -225,7 +225,7 @@ export const alertsButtons = (prefs: LiveChoiceOf) => {
     sports.slice(0, 2), sports.slice(2),
     ...LIVE_LEAGUES.map(([id, name]) => [{ text: `${(prefs.ligas ?? "todas") === id ? "🔘" : "⚪"} ${name}`, callback_data: `a:l:${id}` }]),
     ODD_CHOICES.map((v) => ({ text: `${(prefs.odd ?? 0) === v ? "🔘" : "⚪"} ${v ? v.toFixed(2).replace(".", ",") : "Normal"}`, callback_data: `a:o:${v}` })),
-    [{ text: `${mark(prefs.resumo !== false)} Resumo no fim do dia`, callback_data: "a:r" }],
+    [{ text: `${mark(prefs.multiplas !== false)} Múltiplas do dia`, callback_data: "a:m" }, { text: `${mark(prefs.resumo !== false)} Resumo do dia`, callback_data: "a:r" }],
   ] };
 };
 const MAX_TEAMS = 15;
@@ -241,6 +241,7 @@ export function toggleAlert(prefs: TelegramSubscriberPrefs, data: string, now: s
   const [kind, what, value] = data.split(":");
   if (kind !== "a") return null;
   if (what === "r") return { ...prefs, resumo: prefs.resumo === false, updatedAt: now };
+  if (what === "m") return { ...prefs, multiplas: prefs.multiplas === false, updatedAt: now };
   if (what === "l") { const found = LIVE_LEAGUES.find(([id]) => id === value); return found ? { ...prefs, ligas: found[0], updatedAt: now } : null; }
   if (what === "o") return { ...prefs, odd: parseOdd(value), updatedAt: now };
   if (what !== "d" || !LIVE_CHOICES.some(([id]) => id === value)) return null;
@@ -254,6 +255,7 @@ export const KEYBOARD = { keyboard: [0, 2, 4, 6].map((at) => Object.keys(BUTTONS
 export const BOT_MENU = [
   { command: "picks", description: "Escolhas do dia, as mesmas da app" },
   { command: "jogo", description: "Prognóstico de uma equipa: /jogo Benfica" },
+  { command: "multiplas", description: "Dupla, tripla e quádrupla de hoje" },
   { command: "live", description: "Apostas ao vivo abertas" },
   { command: "alertas", description: "Escolher os desportos e campeonatos ao vivo" },
   { command: "equipas", description: "Receber só as tuas equipas: /equipas Benfica, Lakers" },
@@ -269,6 +271,6 @@ export const BOT_MENU = [
 ];
 export const helpText = (): string => [
   `*${e("O que podes pedir")}*`, "",
-  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🏅 /modalidades: as escolhas dos outros desportos. Só de um: /modalidades basquetebol", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🔴 /live: as apostas ao vivo abertas", "⚙️ /alertas: escolher os desportos e campeonatos que recebes ao vivo", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "🧮 /contagem: apostas lançadas, certas e erradas", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
+  ...["🎯 /picks: as escolhas do dia, iguais às da app", "🏅 /modalidades: as escolhas dos outros desportos. Só de um: /modalidades basquetebol", "🔎 /jogo Benfica: o prognóstico do próximo jogo de uma equipa", "🎟 /multiplas: a dupla, a tripla e a quádrupla de hoje", "🔴 /live: as apostas ao vivo abertas", "⚙️ /alertas: escolher os desportos e campeonatos que recebes ao vivo", "🗓 /hoje: todos os jogos de hoje", "🏆 /epoca Espanha: quem pode ser campeão ou descer", "⚔️ /duelo Benfica - Real Madrid: e se jogassem?", "🧮 /contagem: apostas lançadas, certas e erradas", "📊 /registo: o que acertámos e o que falhámos", "🌙 /resumo: resultados de hoje", "🔕 /stop: silenciar · /start: voltar a ligar"].map((text) => e(text)), "",
   `_${e("A percentagem é a hipótese de acertar. Com 80%, falha 1 em cada 5.")}_`,
 ].join("\n");

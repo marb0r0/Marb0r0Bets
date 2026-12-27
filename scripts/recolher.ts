@@ -37,6 +37,7 @@ import { OPEN_LEAGUE_IDS, type OpenFile } from "../src/lib/open-leagues.ts";
 import { dayBetCandidates, updateDayBets, type DayPrices } from "../src/lib/aposta-dia.ts";
 import { learn } from "../src/lib/learning.ts";
 import { resolveBinaryMarketOutcome } from "../src/lib/calibration.ts";
+import { collectMultis } from "./multiplas.ts";
 import { pausedTypes, typeStates, type TypeRow } from "../src/lib/tipos.ts";
 import { closingChance, closingGoalsChance } from "../src/lib/qualidade.ts";
 import { hasReliableForecast } from "../src/lib/safest-line.ts";
@@ -443,6 +444,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     try { await collectHallTables({ read, write, now, log, events: halls, pause: () => pause(wait) }); }
     catch (error) { log(`tabelas de pavilhão: ${error instanceof Error ? error.message : error}`); }
   }
+  try { collectMultis({ read, write, log, now: nowMs, paused: pausados }); }
+  catch (error) { log(`múltiplas: ${error instanceof Error ? error.message : error}`); }
   const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
   const live = counted(await collectLive({ read, write, now, log, ended, offline: options.sports === false }));
   write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }), sports?.escolhas ?? [], nowMs, PUBLIC_DAYS, live));

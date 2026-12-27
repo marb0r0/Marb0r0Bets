@@ -11,16 +11,18 @@ import { askApi } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
 import { experienceOf, TRIAL_CASES } from "../src/lib/experiencia.ts";
 import { pausedTypes, typeStates } from "../src/lib/tipos.ts";
+import { countMultis, isOpenMulti, mergeMultis, type MultiFile } from "../src/lib/multiplas.ts";
+import { followMultis } from "../src/lib/multiplas-vivo.ts";
 import { MARKET_TITLES } from "../src/lib/bet-tiers.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
-import { loadElo, loadLiveMeasure, loadLiveTest, loadLiveTips, loadPoints, loadPublicPicks } from "./dados.ts";
+import { loadElo, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadPoints, loadPublicPicks } from "./dados.ts";
 import { isMeasured, LIVE_LEAGUES, type LiveMeasure } from "../src/lib/vivo-medida.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, KEEP = 10 * DAY, HOUR = 3_600_000;
 export const conversaStore = (): Store => sharedStore("conversa-v1");
-type Options = { now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
+type Options = { multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
 /** Só se carrega quando é preciso: o quadro puxa metade do servidor. */
 const liveBoard = async (date: string) => (await import("./handlers/football-board.ts")).currentBoard(date);
 
@@ -52,7 +54,7 @@ async function turn(options: Options): Promise<Feed> {
   // Marca já a volta: dois servidores ao mesmo tempo não enviam a dobrar.
   await store.set("volta", now, DAY);
   const today = footballDateKey(0), open = feed.apostas.filter((t) => t.won === undefined && !t.nula);
-  const days = [...new Set([today, ...open.map((t) => dayOf(t.kickoff).replace(/-/g, "")).filter((d) => d < today)])].slice(0, 3);
+  const days = [...new Set([today, ...[...open, ...(feed.multiplas ?? []).filter(isOpenMulti).flatMap((m) => m.pernas.filter((l) => !l.sport))].map((t) => dayOf(t.kickoff).replace(/-/g, "")).filter((d) => d < today)])].slice(0, 3);
   const boards = await Promise.all(days.map((d) => board(d).catch(() => null)));
   if (boards.every((b) => !b)) return feed;
   const byId = new Map<string, MatchView>();
@@ -73,6 +75,11 @@ async function turn(options: Options): Promise<Feed> {
   const events = measure && Object.keys(measure.desportos).length > 1 ? await (options.events ?? sportEvents)(now, measure).catch(() => []) : null;
   if (events) next = advanceSports(next, { events, before: feed, measure, now, paused, experience: sportExperience, tipos: sent });
   next = { ...next, tipos: states };
+  const kept = await (options.multis ?? loadMultis)().catch(() => null), since = now - 3 * 24 * HOUR;
+  const recent = (list: Feed["multiplas"] = []) => list.filter((m) => Date.parse(m.em) > since), multis = followMultis(mergeMultis(recent(kept?.lista), recent(feed.multiplas), now), { matches: byId, events, now });
+  const byMulti = new Map(multis.map((m) => [m.id, m])), record = countMultis([...(kept?.lista ?? []).map((m) => byMulti.get(m.id) ?? m), ...multis.filter((m) => !kept?.lista.some((k) => k.id === m.id))]);
+  // Em pausa não se mostram as que estão por decidir.
+  next = { ...next, multiplas: paused ? multis.filter((m) => !isOpenMulti(m)) : multis, multiplasConta: record };
   if (off.size || testing.apostas.some((t) => t.won === undefined && !t.nula)) {
     const only = { now, measure, tipos: (group: string) => off.has(group), teste: true }, football = advance(testing, { ...only, matches: turnOf.matches, experience });
     const both = events ? advanceSports(football, { ...only, events, before: testing, experience: sportExperience }) : football;

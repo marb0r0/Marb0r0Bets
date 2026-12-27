@@ -94,6 +94,7 @@ const BetSlipDrawer = lazy(() =>
   import("./components/BetSlipPanel").then((module) => ({ default: module.BetSlipDrawer }))
 );
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
+const MultiplasPage = lazy(() => import("./components/MultiplasPage"));
 const DayPicksPage = lazy(() => import("./components/DayPicksPage"));
 const DecisionScannerConnected = lazy(() => import("./components/DecisionScannerConnected"));
 const MatchXRayModal = lazy(() => import("./components/MatchXRayModal"));
@@ -184,7 +185,7 @@ export default function App() {
   const [resultsView, setResultsView] = useState<ResultsView>("geral");
   const [teamsView, setTeamsView] = useState<"minhas" | "ligas">("minhas"), followsTeams = useFavorites().some((f) => !f.match);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [picksSport, setPicksSport] = useState<"futebol" | "outras">("futebol");
+  const [picksSport, setPicksSport] = useState<"futebol" | "outras" | "multiplas">("futebol");
   const [sportTab, setSportTab] = useState<"all" | OtherSport>("all");
   const [sportsSearch, setSportsSearch] = useState("");
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
@@ -220,7 +221,7 @@ export default function App() {
     if (!place) return;
     if (Object.prototype.hasOwnProperty.call(PAGE_LABELS, place.pagina)) setPage(place.pagina as Page);
     if (place.separador === "scanner" || place.separador === "results" || place.separador === "simulator") setScannerTab(place.separador);
-    if (place.desporto === "futebol" || place.desporto === "outras") setPicksSport(place.desporto);
+    if (place.desporto === "futebol" || place.desporto === "outras" || place.desporto === "multiplas") setPicksSport(place.desporto);
     if (place.apostas === "performance" || place.apostas === "slip" || place.apostas === "analysis") setBetsTab(place.apostas);
     setDateOffset(clampOffset(place.dia));
   }, []);
@@ -1411,7 +1412,7 @@ export default function App() {
   const isoDay = footballDateKey(dateOffset).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
   const sportSwitch = (
     <div className="sport-chips" role="tablist" aria-label="Prognósticos de">
-      {(["futebol", "outras"] as const).map((id) => <button key={id} type="button" role="tab" aria-selected={picksSport === id} onClick={() => setPicksSport(id)}>{id === "futebol" ? "Futebol" : "Outras modalidades"}</button>)}
+      {(["futebol", "outras", "multiplas"] as const).map((id) => <button key={id} type="button" role="tab" aria-selected={picksSport === id} onClick={() => setPicksSport(id)}>{{ futebol: "Futebol", outras: "Outras modalidades", multiplas: "Múltiplas" }[id]}</button>)}
     </div>
   );
 
@@ -1824,7 +1825,13 @@ export default function App() {
                   Simulador
                 </button>
               </div>
-              {scannerTab === "scanner" && picksSport === "outras" ? (
+              {scannerTab === "scanner" && picksSport === "multiplas" ? (
+                <AppErrorBoundary resetKey={`${page}:multiplas`} sectionLabel="Múltiplas">
+                  <Suspense fallback={<PanelSkeleton label="A carregar múltiplas…" />}>
+                    <MultiplasPage head={sportSwitch} slip={slip} togglePick={togglePick} />
+                  </Suspense>
+                </AppErrorBoundary>
+              ) : scannerTab === "scanner" && picksSport === "outras" ? (
                 <AppErrorBoundary resetKey={`${page}:outras:${dateOffset}`} sectionLabel="Prognósticos das outras modalidades">
                   <Suspense fallback={<PanelSkeleton label="A carregar prognósticos…" />}>
                     <SportPicksPage head={sportSwitch} dateOffset={dateOffset} slip={slip} togglePick={togglePick} onOpen={(home) => { setSportTab("all"); setSportsSearch(home); setPage("Outras modalidades"); }} />
