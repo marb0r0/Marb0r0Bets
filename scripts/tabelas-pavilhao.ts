@@ -126,7 +126,7 @@ async function readPastVolley(group: VolleyGroup, saved: readonly SportRow[], pa
   }
   return out;
 }
-type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; events: readonly MultiSportEvent[]; fetcher?: typeof fetch; pause: () => Promise<unknown> };
+type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown, kept?: unknown) => void; now: Date; log: (line: string) => void; events: readonly MultiSportEvent[]; fetcher?: typeof fetch; pause: () => Promise<unknown> };
 /** Muda quando muda a lista de provas, para reler logo. */
 const EDITION = 12;
 type Saved = { em: string; v?: number; provas: Record<string, { ate: number; artigo: string; linhas: Row[] }> };

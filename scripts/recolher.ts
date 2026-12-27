@@ -119,12 +119,14 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
       throw new Error(`Ficheiro de dados ilegível: ${name}`);
     }
   };
-  const write = (name: string, value: unknown) => {
+  /** `kept`: o que valia da versão anterior, quando se retiraram de propósito linhas falsas. A proteção compara com isso. */
+  const write = (name: string, value: unknown, kept?: unknown) => {
     const file = path.join(dir, name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const text = JSON.stringify(value);
     let size = 0;
     try { size = fs.statSync(file).size; } catch { /* ficheiro novo */ }
+    if (size && kept !== undefined) size = Buffer.byteLength(JSON.stringify(kept));
     if (looksLost(name, size, Buffer.byteLength(text))) { log(`protegido: ${name} ia passar de ${size} para ${Buffer.byteLength(text)} bytes; fica a versão anterior`); return; }
     fs.writeFileSync(`${file}.tmp`, text);
     fs.renameSync(`${file}.tmp`, file);
