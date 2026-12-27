@@ -19,4 +19,6 @@ export function eventPlaces(file: PlacesFile | null, event: Pick<MultiSportEvent
   const league = event.leagueKey ?? event.espnSlug ?? "";
   return league ? [own(file, `${league}|${event.home}`), own(file, `${league}|${event.away}`)] : NO_PLACES;
 }
-export const placeText = ([lugar, equipas, , grupo]: Place): string => `${lugar}.º lugar em ${equipas}${grupo ? `, ${grupo}` : " no campeonato"}`;
+const GROUPS: Record<string, string> = { "Eastern Conference": "Conferência Este", "Western Conference": "Conferência Oeste", "American Football Conference": "Conferência Americana", "National Football Conference": "Conferência Nacional", "American League": "Liga Americana", "National League": "Liga Nacional" };
+export const groupText = (name: string): string => (Object.prototype.hasOwnProperty.call(GROUPS, name) ? GROUPS[name] : name.replace(/^Semifinals\b/, "Meias-finais").replace(/\s+-\s+/, ", ").replace(/\bGroup\b/, "Grupo"));
+export const placeText = ([lugar, equipas, , grupo]: Place): string => `${lugar}.º lugar em ${equipas}${grupo ? `, ${groupText(grupo)}` : " no campeonato"}`;

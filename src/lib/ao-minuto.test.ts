@@ -4,7 +4,7 @@ import type { BetRecord } from "./bet-ledger.ts";
 import { periods, type CountFile } from "./contagem.ts";
 import { settlePick, type SavedPick } from "./day-picks.ts";
 import type { MatchView } from "./football.ts";
-import { eventPlaces, isDomesticLeague, matchPlaces, type PlacesFile } from "./lugares.ts";
+import { eventPlaces, groupText, isDomesticLeague, matchPlaces, placeText, type PlacesFile } from "./lugares.ts";
 import { byDay, curve, summarise } from "./minhas-apostas.ts";
 import { dueOffsets, gamesOf, overlay } from "./registo-vivo.ts";
 
@@ -30,6 +30,8 @@ test("o lugar vem pelo número da equipa, também nas taças, ou pelo nome no ca
   assert.deepEqual(matchPlaces(file, { leagueId: "por.taca.portugal", home: "Benfica", away: "X", homeTeam: { id: "1929" } as MatchView["homeTeam"], awayTeam: null }), [[2, 18, "por.1"], null]);
   assert.deepEqual(matchPlaces(file, { leagueId: "jor.1", home: "Al Ramtha", away: "toString", homeTeam: null, awayTeam: null }), [[1, 10, "jor.1"], null]);
   assert.equal(eventPlaces(file, { espnSlug: "nba", home: "New York Knicks", away: "Boston Celtics" })[0]?.[0], 3);
+  assert.equal(placeText([3, 15, "nba", "Eastern Conference"]), "3.º lugar em 15, Conferência Este");
+  assert.equal(groupText("Semifinals - Group B"), "Meias-finais, Grupo B");
   assert.ok(isDomesticLeague("eng.6n") && !isDomesticLeague("uefa.champions") && !isDomesticLeague("eng.fa"));
 });
 test("contas das apostas registadas", () => {
