@@ -50,9 +50,10 @@ const buttons = () => {
 export const rememberTargets = (ids: string[], store: Store = cardStore()): Promise<void> => store.set("alvos", ids.filter((id) => CHAT.test(id)), KEEP);
 
 const readTargets = async (): Promise<string[] | null> => {
-  const list = await (await import("./handlers/telegram.ts")).liveTargets();
-  if (list) await rememberTargets(list).catch(() => undefined);
-  return list;
+  const { ids, certo } = await (await import("./handlers/telegram.ts")).liveTargets();
+  // A lista incompleta não se guarda: a próxima passagem do bot traz a verdadeira.
+  if (certo) await rememberTargets(ids).catch(() => undefined);
+  return ids;
 };
 type Options = { targets?: () => Promise<string[] | null>; now?: number; store?: Store; send?: Bot; draw?: (tip: LiveTip) => Promise<Buffer | null>; wait?: (ms: number) => Promise<unknown> };
 const active = () => Boolean((process.env.TELEGRAM_BOT_TOKEN ?? "").trim());
@@ -73,7 +74,7 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
   const save = () => store.set("enviados", ledger, KEEP);
   const fresh = feed.apostas.filter((t) => !t.bot && isOpen(t) && now - Date.parse(t.em) < AGE && !ledger[tipKey(t)]), ended = feed.apostas.filter((t) => { const s = ledger[tipKey(t)]; return s && !s.fechada && !isOpen(t); });
   if (!fresh.length && !ended.length) return none;
-  // Sem a lista não se sabe quem pediu silêncio: lê-se da base de dados ou espera-se pela próxima passagem do bot.
+  // Sem a lista guardada, lê-se da base de dados; se ela não responder, vale a conversa configurada pelo dono.
   const targets = (await store.get<string[]>("alvos").catch(() => null)) ?? (await (options.targets ?? readTargets)().catch(() => null));
   if (!targets || (!targets.length && !ended.length)) return none;
   // Marca antes de enviar: dois servidores ao mesmo tempo não mandam a dobrar.
