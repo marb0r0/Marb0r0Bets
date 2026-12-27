@@ -61,6 +61,20 @@ export function addCrests(board: Board): Board {
   return { ...board, matches: board.matches.map((m) => ({ ...m, homeTeam: crest(m.leagueId, m.home, m.homeTeam), awayTeam: crest(m.leagueId, m.away, m.awayTeam) })) };
 }
 
+/** Os emblemas que ainda faltam vêm da lista de jogos do dia, quando já foi lida. */
+async function fillCrests(board: Board, date: string): Promise<Board> {
+  const done = addCrests(board);
+  if (done.matches.every((m) => m.homeTeam?.logo && m.awayTeam?.logo)) return done;
+  try {
+    const { dayCrests } = await import("./handlers/casas.ts"), find = await dayCrests(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}`);
+    return { ...done, matches: done.matches.map((m) => {
+      if (m.homeTeam?.logo && m.awayTeam?.logo) return m;
+      const [home, away] = find(m.home, m.away, Date.parse(m.kickoff)), fill = (team: TeamIdentity | null | undefined, logo: string | null) => (team?.logo || !logo ? team : { id: team?.id ?? "", logo });
+      return { ...m, homeTeam: fill(m.homeTeam, home), awayTeam: fill(m.awayTeam, away) };
+    }) };
+  } catch { return done; }
+}
+
 /** Junta os resultados que a recolha já fechou e a fonte principal ainda não publicou. */
 export const withFinals = (games: OpenGame[], finals: FinalsFile | null): OpenGame[] =>
   games.map((g) => {
@@ -124,9 +138,9 @@ export async function loadServerBoard(date: string): Promise<Board> {
   ]);
   const full = addOpenGames(board, day.games, date, Date.now(), day.live);
   full.matches = await noteLineups(await noteAbsentees(full.matches, date), date);
-  if (!night || full.feedStatus === "unavailable") return addCrests(full);
+  if (!night || full.feedStatus === "unavailable") return fillCrests(full, date);
   // Um jogo que começou antes da meia-noite continua à vista até acabar.
   const empty = { ...board, feedStatus: "empty" as const, matches: [] }, seen = new Set(full.matches.map((m) => m.id));
   const late = [...lateEspn, ...(lateOpen ? addOpenGames(empty, lateOpen.games, before, Date.now(), lateOpen.live).matches.filter(isPlaying) : [])].filter((m) => !seen.has(m.id));
-  return addCrests({ ...full, feedStatus: late.length && full.feedStatus === "empty" ? "available" : full.feedStatus, matches: [...late, ...full.matches] });
+  return fillCrests({ ...full, feedStatus: late.length && full.feedStatus === "empty" ? "available" : full.feedStatus, matches: [...late, ...full.matches] }, date);
 }

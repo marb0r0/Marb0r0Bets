@@ -198,6 +198,21 @@ export function flattenFights(events: RawEvent[]): RawEvent[] {
   }));
 }
 
+/**
+ * No râguebi a ESPN deixa o relógio parado em "1'". O minuto certo tira-se da parte, da hora a que começou e do último
+ * lance com minuto, que nunca pode ficar à frente do jogo.
+ */
+export function rugbyDetail(status: { period?: number; type?: { shortDetail?: string; detail?: string; description?: string } } | undefined, start: string, plays: ReadonlyArray<{ clock?: { value?: number } }>, now = Date.now()): string {
+  const said = status?.type?.shortDetail ?? status?.type?.detail ?? "", half = status?.period ?? 1;
+  if (/half-?time|\bHT\b/i.test(`${said} ${status?.type?.description ?? ""}`)) return "HT";
+  const told = Number(/^(\d{1,3})\s*'/.exec(said)?.[1] ?? NaN), last = Math.ceil(Math.max(0, ...plays.map((p) => Number(p.clock?.value) || 0)) / 60);
+  if (told > 1 && told >= last) return `${told}'`;
+  // Primeira parte de 40 minutos com paragens; a segunda começa perto de uma hora depois do início.
+  const gone = (now - Date.parse(start)) / 60_000, guess = half >= 2 ? 41 + Math.max(0, gone - 60) * 0.85 : Math.max(1, gone * 0.9);
+  const minute = Math.round(Math.min(half >= 2 ? 80 : 40, Math.max(half >= 2 ? 41 : 1, last, Number.isFinite(guess) ? guess : 0)));
+  return `${minute}'`;
+}
+
 function mapEvent(
   event: RawEvent,
   config: EspnCompetitionConfig
@@ -279,7 +294,7 @@ function mapEvent(
     away: nameOf(away, "Participante 2"),
     start: event.date ?? "",
     phase,
-    detail:
+    detail: phase === "in" && config.sport === "rugby" ? rugbyDetail(event.status ?? comp?.status, event.date ?? "", (comp as { details?: Array<{ clock?: { value?: number } }> } | undefined)?.details ?? []) :
       status?.shortDetail ??
       status?.detail ??
       (phase === "pre"

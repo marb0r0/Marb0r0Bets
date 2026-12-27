@@ -12,6 +12,25 @@ import {
   type ApiResponse,
 } from "../http-utils.ts";
 
+type BaseState = { ok: boolean; motivo?: string };
+let checked: { at: number; state: BaseState } | null = null;
+/** Estado da base de dados, em menos de 6 segundos: parada, ela não responde e deixava o pedido pendurado. */
+export async function databaseState(now = Date.now(), ask: () => Promise<unknown> = () => getSql()`SELECT 1`): Promise<BaseState> {
+  if (!process.env.DATABASE_URL?.trim()) return { ok: false, motivo: "falta" };
+  if (checked && now - checked.at < 60_000) return checked.state;
+  let timer: ReturnType<typeof setTimeout> | undefined, state: BaseState;
+  try {
+    await Promise.race([ask(), new Promise((_, fail) => { timer = setTimeout(() => fail(new Error("timeout")), 6000); })]);
+    state = { ok: true };
+  } catch (error) {
+    const { reason } = classifyDbError(error);
+    state = { ok: false, motivo: /quota/.test(reason) ? "quota" : /auth|invalid_url|not_configured/.test(reason) ? "ligacao" : /permission|read_only|schema/.test(reason) ? "permissao" : "sem_resposta" };
+  } finally { clearTimeout(timer); }
+  checked = { at: now, state };
+  return state;
+}
+export const forgetDatabaseState = () => { checked = null; };
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
   res.setHeader("Cache-Control", "no-store");
@@ -31,11 +50,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
   if (readQueryString(req, "fontes") === "1" && hasValidSession(req)) {
     const on = (...names: string[]) => names.some((n) => Boolean(process.env[n]?.trim()));
-    let base: { ok: boolean; motivo?: string } = { ok: false, motivo: "falta" };
-    if (process.env.DATABASE_URL?.trim()) {
-      try { await getSql()`SELECT 1`; base = { ok: true }; }
-      catch (error) { const { reason } = classifyDbError(error); base = { ok: false, motivo: /quota/.test(reason) ? "quota" : reason }; }
-    }
+    const base = await databaseState();
     return res.status(200).json({ base, fontes: { apisports: on("API_FOOTBALL_KEY", "APISPORTS_KEY"), odds: on("THE_ODDS_API_KEY"), reserva: on("FOOTBALL_DATA_KEY"), direto: on("SPORTSCORE_KEY"), futsal: on("SPORTS_API_KEY"), cs2: on("GGSCORE_API_KEY") } });
   }
 
@@ -89,5 +104,5 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     });
   }
 
-  return res.status(200).json(base);
+  return res.status(200).json(readQueryString(req, "base") === "1" ? { ...base, base: await databaseState() } : base);
 }

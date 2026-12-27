@@ -5,12 +5,6 @@ import { BANKROLL_KEY } from "./bankroll.ts";
 import { COLLECTED_SOURCE, mergeHistoricalResults } from "./historical-ledger.ts";
 import { CHALLENGE_1M_HISTORY_KEY, CHALLENGE_1M_KEY } from "./challenge-1m.ts";
 import { SLIP_KEY, STAKE_KEY } from "./app-storage.ts";
-import {
-  SLOT_FAVORITES_STORAGE_KEY,
-  SLOT_FAVORITES_UPDATED_AT_KEY,
-  SLOT_RTP_OVERRIDES_STORAGE_KEY,
-  SLOT_RTP_OVERRIDES_UPDATED_AT_KEY,
-} from "./betclic-slots.ts";
 
 class MemoryStorage implements Storage {
   private values = new Map<string, string>();
@@ -201,61 +195,6 @@ test("fresh browser tab adopts older remote bankroll and newer remote stake with
   }
 });
 
-test("workspace sync hydrates, pushes, and resolves timestamps for slotFavorites and slotRtpOverrides", async () => {
-  const originalFetch = globalThis.fetch;
-  const storage = new MemoryStorage();
-  storage.setItem(SLOT_FAVORITES_STORAGE_KEY, JSON.stringify(["gates-of-olympus"]));
-  storage.setItem(SLOT_FAVORITES_UPDATED_AT_KEY, "2026-12-01T10:00:00Z");
-  storage.setItem(SLOT_RTP_OVERRIDES_STORAGE_KEY, JSON.stringify({ "gates-of-olympus": 95.5 }));
-  storage.setItem(SLOT_RTP_OVERRIDES_UPDATED_AT_KEY, "2026-12-01T10:00:00Z");
-  let capturedPostBody: Record<string, unknown> | null = null;
-
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url === "/api/state" && (!init || !init.method || init.method === "GET")) {
-      return new Response(
-        JSON.stringify({
-          slotFavorites: ["sweet-bonanza-xmas", "sugar-rush"],
-          slotFavoritesUpdatedAt: "2026-12-03T09:30:00Z",
-          slotRtpOverrides: { "sweet-bonanza-xmas": 96.48, invalid: 12 },
-          slotRtpOverridesUpdatedAt: "2026-12-03T09:35:00Z",
-        }),
-        { status: 200, headers: { "content-type": "application/json" } }
-      );
-    }
-    if (url === "/api/state" && init?.method === "POST") {
-      capturedPostBody = JSON.parse(String(init.body));
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
-    }
-    return new Response(null, { status: 200 });
-  }) as typeof fetch;
-
-  try {
-    const hyd = await hydrateFromServer(storage);
-    assert.equal(hyd.synced, true);
-    assert.deepEqual(
-      JSON.parse(storage.getItem(SLOT_FAVORITES_STORAGE_KEY)!),
-      ["sweet-bonanza-xmas", "sugar-rush"]
-    );
-    assert.equal(storage.getItem(SLOT_FAVORITES_UPDATED_AT_KEY), "2026-12-03T09:30:00Z");
-    assert.deepEqual(
-      JSON.parse(storage.getItem(SLOT_RTP_OVERRIDES_STORAGE_KEY)!),
-      { "sweet-bonanza-xmas": 96.48 }
-    );
-    assert.equal(storage.getItem(SLOT_RTP_OVERRIDES_UPDATED_AT_KEY), "2026-12-03T09:35:00Z");
-
-    const pushed = await pushStateToServer(storage);
-    assert.equal(pushed, true);
-    assert.ok(capturedPostBody);
-    assert.deepEqual((capturedPostBody as any).slotFavorites, ["sweet-bonanza-xmas", "sugar-rush"]);
-    assert.equal((capturedPostBody as any).slotFavoritesUpdatedAt, "2026-12-03T09:30:00Z");
-    assert.deepEqual((capturedPostBody as any).slotRtpOverrides, { "sweet-bonanza-xmas": 96.48 });
-    assert.equal((capturedPostBody as any).slotRtpOverridesUpdatedAt, "2026-12-03T09:35:00Z");
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
 test("workspace sync handles QuotaExceededError without aborting hydration and syncs closingOdds, tipsterDiscipline, and agentFamilyStats", async () => {
   const originalFetch = globalThis.fetch;
   const backing = new Map<string, string>();
@@ -374,13 +313,9 @@ test("workspace sync handles QuotaExceededError without aborting hydration and s
   }
 });
 
-test("workspace sync preserves slot session deletions, syncs calibration/holdout/history, and skips POST when pushAfter is false", async () => {
+test("workspace sync syncs calibration/holdout/history, and skips POST when pushAfter is false", async () => {
   const originalFetch = globalThis.fetch;
   const storage = new MemoryStorage();
-  storage.setItem(
-    "marb0ro-bets:betclic-slot-sessions-deleted-at:v1",
-    JSON.stringify({ "blood-suckers": "2026-12-05T12:00:00.000Z" })
-  );
   let postCount = 0;
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -388,26 +323,6 @@ test("workspace sync preserves slot session deletions, syncs calibration/holdout
     if (url === "/api/state" && (!init || !init.method || init.method === "GET")) {
       return new Response(
         JSON.stringify({
-          slotSessions: {
-            "blood-suckers": {
-              slotId: "blood-suckers",
-              spins: 50,
-              bonuses: 1,
-              spinsSinceLastBonus: 10,
-              totalWagered: 20,
-              totalBonusReturned: 15,
-              lastUpdatedAt: "2026-12-05T10:00:00.000Z",
-            },
-            "gates-of-olympus": {
-              slotId: "gates-of-olympus",
-              spins: 25,
-              bonuses: 0,
-              spinsSinceLastBonus: 25,
-              totalWagered: 10,
-              totalBonusReturned: 0,
-              lastUpdatedAt: "2026-12-05T13:00:00.000Z",
-            },
-          },
           leagueMarketCalibration: {
             "Liga Portugal|1": {
               bins: Array.from({ length: 10 }, (_, idx) => ({
@@ -448,10 +363,6 @@ test("workspace sync preserves slot session deletions, syncs calibration/holdout
     const hyd = await hydrateFromServer(storage, { pushAfter: false });
     assert.equal(hyd.synced, true);
     assert.equal(postCount, 0);
-
-    const sessions = JSON.parse(storage.getItem("marb0ro-bets:betclic-slot-sessions:v1")!);
-    assert.equal(sessions["blood-suckers"], undefined);
-    assert.equal(sessions["gates-of-olympus"].spins, 25);
 
     const cal = JSON.parse(storage.getItem("marb0ro-bets:league-market-calibration:v1")!);
     assert.equal(cal["Liga Portugal|1"].bins[5].n, 10);

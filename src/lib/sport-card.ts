@@ -1,13 +1,13 @@
 /** O que o cartão das outras modalidades mostra: percentagens, estado do jogo e apostas, em frases simples. */
 import { reviewed } from "./learned.ts";
-import { gridView, isGoalSport, liveGoals, livePoints, PLAIN_SHAPE, setGrid, teamView, type Cell, type ScoreView } from "./distribuicoes.ts";
+import { gridView, isGoalSport, liveGrid, setGrid, teamView, type Cell, type ScoreView } from "./distribuicoes.ts";
 import { SPORT_NAME } from "./sport-names.ts";
 import { tennisSurface } from "./elo.ts";
 import { buildSportTiers, comma, handicapTitle, innerTotals, normalCdf, normalQuantile, type SportTierBet, type SportTiers, tierOf } from "./apostas-modalidades.ts";
 import { PER_TIER, TIERS, type TierId } from "./bet-tiers.ts";
 import { americanOddsToDecimal, powerDeVigBinary } from "./multi-sport-odds.ts";
 import { tennisView } from "./conselho-tenis.ts";
-import { leagueData, measuredTiers, pointsFile, pointsView, tennisCouncil, type PointsView } from "./pontos.ts";
+import { HANDBALL_PT, leagueData, measuredTiers, pointsFile, pointsView, tennisCouncil, type PointsView } from "./pontos.ts";
 import type { MultiSportEvent, MultiSportEventSummary, OtherSport } from "./multi-sport-types.ts";
 
 export { handicapTitle };
@@ -29,7 +29,7 @@ export function elapsedShare(event: Pick<MultiSportEvent, "sport" | "detail" | "
   if (event.sport === "handball") return /^1/.test(text) ? 0.25 : /interval/i.test(text) ? 0.5 : /^2/.test(text) ? 0.75 : /prolong|pen/i.test(text) ? 0.97 : null;
   if (event.sport === "rugby") { const minute = Number(/(\d{1,3})\s*'/.exec(text)?.[1] ?? NaN); return Number.isFinite(minute) ? Math.min(0.99, minute / 80) : /half-?time|\bHT\b/i.test(text) ? 0.5 : null; }
   const [periods, minutes] = event.sport === "hockey" ? [3, 20] : event.sport === "american-football" || event.sport === "lacrosse" ? [4, 15] : event.sport === "australian-football" ? [4, 20]
-    : event.sport === "baseball" ? [9, 1] : event.sport === "basketball" ? (halves ? [2, 20] : [4, event.espnSlug === "nba" ? 12 : 10]) : [0, 0];
+    : event.sport === "baseball" ? [9, 1] : event.sport === "basketball" ? (halves ? [2, 20] : [4, event.espnSlug === "nba" || event.espnSlug === "nba-development" ? 12 : 10]) : [0, 0];
   if (!periods) return null;
   if (/half-?time|\bHT\b/i.test(text)) return 0.5;
   if (/\bOT\b|overtime|shootout|\bSO\b/i.test(text)) return 0.97;
@@ -100,7 +100,8 @@ export function withClosingOdds(event: MultiSportEvent, summary: MultiSportEvent
   } };
 }
 
-export const leagueKeyOf = (event: Pick<MultiSportEvent, "leagueKey" | "espnSlug">): string => event.leagueKey ?? event.espnSlug ?? "";
+export const leagueKeyOf = (event: Pick<MultiSportEvent, "leagueKey" | "espnSlug" | "competition" | "home">): string =>
+  event.leagueKey === "andebol" && /, Portugal$/.test(event.competition) && !/ \(F\)$/.test(event.home) ? HANDBALL_PT : event.leagueKey ?? event.espnSlug ?? "";
 export const eventPoints = (event: MultiSportEvent): PointsView | null => (event.sport === "tennis" ? null : pointsView(leagueKeyOf(event), event.home, event.away, Date.parse(event.start)));
 
 /** O que os especialistas do ténis mudam no Elo deste encontro. */
@@ -149,7 +150,9 @@ export function sportForecast(event: MultiSportEvent): SportForecast | null {
   }
   // Num combate sem odds só há o registo de cada um, que não chega para uma percentagem.
   if (event.phase === "post" || before === null || (event.sport === "mma" && fair === null)) return null;
-  const decided = 1 - (event.odds?.fairDraw ?? 0);
+  // No andebol há empates: sem odds, a hipótese sai da distância esperada entre as equipas.
+  const view = event.sport === "handball" && !event.odds?.fairDraw ? eventPoints(event) : null, near = (at: number) => normalCdf((at - (view!.home - view!.away)) / view!.sd.margem);
+  const decided = 1 - (event.odds?.fairDraw ?? (view ? near(0.5) - near(-0.5) : 0));
   return { home: before * decided, away: (1 - before) * decided, source: fair !== null ? "mercado" : model?.solid ? "elo" : "modelo" };
 }
 
@@ -234,10 +237,9 @@ function readLive(event: MultiSportEvent): Cell[] | null {
   const elapsed = elapsedShare(event), view = viewOf(event, before).view;
   if (elapsed === null || !view) return null;
   const left = Math.max(0.002, 1 - elapsed);
-  if (isGoalSport(event.sport)) return liveGoals(view.mean.home, view.mean.away, eventPoints(event)?.forma ?? leagueData(leagueKeyOf(event))?.forma ?? PLAIN_SHAPE, [h, a], left);
-  // O basquetebol sem medição própria segue o da NBA.
-  const rhythm = leagueData(leagueKeyOf(event))?.ritmo ?? (event.sport === "basketball" ? pointsFile()?.ligas.nba?.ritmo : undefined);
-  return livePoints(view.mean, { total: view.sd.total, margem: view.sd.margin }, [h, a], left, rhythm);
+  // Uma prova sem medição própria segue a maior do seu desporto.
+  const league = leagueData(leagueKeyOf(event)), all = pointsFile()?.ligas, model = event.sport === "basketball" ? all?.nba : event.sport === "american-football" ? all?.nfl : event.sport === "hockey" ? all?.nhl : undefined;
+  return liveGrid(event.sport, view.mean, { total: view.sd.total, margem: view.sd.margin }, [h, a], left, { forma: eventPoints(event)?.forma ?? league?.forma, ritmo: league?.ritmo ?? model?.ritmo, golos: league?.golos ?? model?.golos });
 }
 /** Quatro apostas por nível com o marcador de agora. */
 export function liveSportTiers(event: MultiSportEvent): SportTiers | null {
@@ -270,7 +272,7 @@ function tiersFor(event: MultiSportEvent): SportTiers | null {
   const forecast = sportForecast(event);
   if (!forecast || event.phase !== "pre" || forecast.source === "modelo") return null;
   const league = leagueKeyOf(event), unit = event.sport === "tennis" ? "jogos" : event.sport === "volleyball" ? "pontos" : SPORT_UNIT[event.sport];
-  const draw = event.odds?.fairDraw ?? 0, strength = forecast.home / (forecast.home + forecast.away);
+  const draw = Math.max(0, 1 - forecast.home - forecast.away), strength = forecast.home / (forecast.home + forecast.away);
   const tiers = buildSportTiers({ home: event.home, away: event.away, unit, pHome: strength, draw, bookHome: event.odds?.homeOdds, bookAway: event.odds?.awayOdds, ...viewOf(event, strength) });
   for (const { id } of TIERS) tiers[id] = tiers[id].filter((bet) => trusted(league, bet, id));
   const out: SportTiers = { cautelosas: [], normais: [], arriscadas: [] };

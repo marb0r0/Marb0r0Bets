@@ -17,7 +17,24 @@ export type LiveAgentOptions = {
   learningState?: AgentLearningState | null;
 };
 
+/** O cartão, a análise e o registo pedem o mesmo estudo do mesmo jogo: faz-se uma vez por cada atualização. */
+const studied = new WeakMap<MatchView, { key: unknown[]; report: LiveMatchAgentReport }>();
 export function runLiveMatchAgents(
+  match: MatchView,
+  detail?: MatchDetail | null,
+  context?: MatchAgentContext | null,
+  familyWeights?: Record<string, number>,
+  options?: LiveAgentOptions
+): LiveMatchAgentReport {
+  const key = [detail ?? null, context ?? null, familyWeights ?? null, options?.previousTelemetry ?? null, options?.degradedLiveCategories?.join("|") ?? "", options?.learningState ?? null];
+  const kept = studied.get(match);
+  if (kept && kept.key.every((value, i) => value === key[i])) return kept.report;
+  const report = studyLiveMatch(match, detail, context, familyWeights, options);
+  studied.set(match, { key, report });
+  return report;
+}
+
+function studyLiveMatch(
   match: MatchView,
   detail?: MatchDetail | null,
   _context?: MatchAgentContext | null,

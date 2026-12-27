@@ -55,6 +55,16 @@ export function readSportRows(league: string, payload: unknown): SportRow[] {
   });
 }
 
+/** Jogos ou pontos de cada set, pela ordem em que se jogaram. */
+export function readSetLines(league: string, payload: unknown): Array<[id: string, home: number[], away: number[]]> {
+  const events = (payload as { events?: Event[] } | null)?.events ?? [];
+  const games = isTennis(league) ? events.flatMap((e) => (e.groupings ?? []).filter((g) => isOwnSingles(league, g.grouping?.slug)).flatMap((g) => g.competitions ?? [])) : events.map((e): Competition => ({ ...e.competitions?.[0], id: e.id, status: e.status ?? e.competitions?.[0]?.status }));
+  return games.flatMap((c) => {
+    const line = (side: string) => (c.competitors?.find((x) => x.homeAway === side)?.linescores ?? []).map((x) => Number(x.value ?? NaN)), h = line("home"), a = line("away");
+    return c.id && c.status?.type?.completed && !/retired|walkover|forfeit/i.test(c.status.type.name ?? "") && h.length >= 2 && h.length === a.length && [...h, ...a].every((v) => Number.isInteger(v) && v >= 0) ? [[c.id, h, a]] : [];
+  });
+}
+
 type Progress = Record<string, string>;
 type Tools = {
   read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void;

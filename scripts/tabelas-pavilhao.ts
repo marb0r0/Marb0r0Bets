@@ -5,6 +5,8 @@
  */
 import { nameLikeness, shortNameOf } from "../server/ao-vivo.ts";
 import type { Place, PlacesFile } from "../src/lib/lugares.ts";
+import { handballGames, updateHandballPt } from "./andebol-pt.ts";
+import type { SportRow } from "./recolher-modalidades.ts";
 import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
 
 const DAY = 86_400_000, FRESH = 10 * DAY, API = "https://en.wikipedia.org/w/api.php";
@@ -22,6 +24,21 @@ export const TABLES: ReadonlyArray<[Group, string, string[]]> = [
   ["voleibol-f", "Itália", ["Serie A1 (women's volleyball)", "Italian Women's Volleyball League"]],
   ["voleibol-f", "Turquia", ["Turkish Women's Volleyball League", "Sultanlar Ligi", "Turkish Women's Volleyball Sultans League"]], ["voleibol-f", "Alemanha", ["German Women's Volleyball League", "Frauen-Volleyball-Bundesliga"]],
 ];
+/** Campeonatos de futebol de que a ESPN não dá a tabela. */
+export const FOOTBALL_TABLES: ReadonlyArray<[string, string[]]> = [
+  ["por.2", ["Liga Portugal 2"]], ["sui.1", ["Swiss Super League"]], ["cro.1", ["Croatian Football League", "HNL"]], ["cze.1", ["Czech First League"]], ["pol.1", ["Ekstraklasa"]], ["pol.2", ["I liga"]],
+  ["ger.3", ["3. Liga"]], ["bel.2", ["Challenger Pro League"]], ["fra.3", ["Championnat National"]], ["tur.2", ["TFF 1. Lig", "TFF First League"]], ["hun.1", ["Nemzeti Bajnokság I"]], ["rou.1", ["Liga I"]],
+  ["bul.1", ["First Professional Football League (Bulgaria)", "Bulgarian First League"]], ["svk.1", ["Slovak First Football League"]], ["svn.1", ["Slovenian PrvaLiga"]], ["ukr.1", ["Ukrainian Premier League"]],
+  ["isr.1", ["Israeli Premier League"]], ["cyp.1", ["Cypriot First Division"]], ["gre.2", ["Super League Greece 2"]], ["sco.3", ["Scottish League One"]], ["sco.4", ["Scottish League Two"]], ["wal.1", ["Cymru Premier"]],
+  ["alb.1", ["Kategoria Superiore"]], ["bih.1", ["Premier League of Bosnia and Herzegovina"]], ["mkd.1", ["Macedonian First Football League"]], ["egy.1", ["Egyptian Premier League"]], ["mar.1", ["Botola", "Botola Pro"]],
+  ["alg.1", ["Algerian Ligue Professionnelle 1"]], ["uae.1", ["UAE Pro League"]], ["irq.1", ["Iraq Stars League"]], ["kuw.1", ["Kuwaiti Premier League"]], ["bhr.1", ["Bahraini Premier League"]], ["jor.1", ["Jordanian Pro League"]],
+  ["tha.1", ["Thai League 1"]], ["idn.1", ["Super League (Indonesia)", "Indonesia Super League"]], ["nga.1", ["Nigeria Premier Football League"]], ["gha.1", ["Ghana Premier League"]], ["tan.1", ["Tanzanian Premier League"]],
+];
+/** Equipas B também jogam nas segundas divisões: aí só serve o nome inteiro. */
+export function footballPlace(name: string, linhas: readonly Row[]): number | null {
+  const same = linhas.filter(([, team]) => nameLikeness(name, team) === 1);
+  return same.length === 1 ? same[0][0] : findPlace(name, linhas.filter(([, team]) => !/\s(?:B|II|2|U-?\d{2})$/.test(team)));
+}
 const plain = (html: string) => html.replace(/<(style|script|sup)\b[\s\S]*?<\/\1>/gi, "").replace(/<[^>]+>/g, " ").replace(/&(?:nbsp|#160);/g, " ").replace(/&amp;/g, "&").replace(/&#0?39;|&apos;/g, "'").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
 export type Row = [lugar: number, equipa: string];
 /** A primeira tabela com lugar, equipa e jogos, e a data até à qual conta. `null` quando falta alguma destas coisas. */
@@ -46,7 +63,7 @@ export function findPlace(name: string, linhas: readonly Row[]): number | null {
   const same = linhas.filter(([, team]) => nameLikeness(clean, team) === 1), hits = same.length ? same : linhas.filter(([, team]) => shortNameOf(clean, team));
   return hits.length === 1 ? hits[0][0] : null;
 }
-type Official = { grupo: Group; artigo: string; linhas: Row[] } | { grupo: Group; falta: string };
+type Official = { grupo: Group; artigo: string; linhas: Row[]; jogos?: SportRow[] } | { grupo: Group; falta: string };
 /** Os textos de uma página, um por elemento, sem código nem estilos. */
 const tokens = (html: string): string[] => html.replace(/<(style|script|noscript)\b[\s\S]*?<\/\1>/gi, "").split(/<[^>]+>/).map((t) => plain(t)).filter(Boolean);
 /** "PÓVOA AC /BODEGÃO/CCR": o patrocinador não é nome. */
@@ -65,8 +82,8 @@ export function handballTable(html: string, season: string): Row[] | string {
   return out.length >= 6 ? out : "tabela não encontrada";
 }
 async function readHandball(season: string, page: (url: string) => Promise<string>): Promise<Official> {
-  const linhas = handballTable(await page(FPA), season);
-  return typeof linhas === "string" ? { grupo: "andebol", falta: linhas } : { grupo: "andebol", artigo: "Federação de Andebol de Portugal", linhas };
+  const html = await page(FPA), linhas = handballTable(html, season);
+  return typeof linhas === "string" ? { grupo: "andebol", falta: linhas } : { grupo: "andebol", artigo: "Federação de Andebol de Portugal", linhas, jogos: handballGames(tokens(html), club) };
 }
 /** A tabela da 1.ª fase, pela ordem oficial: equipa, pontos, jogos, vitórias e derrotas. */
 export function volleyTable(html: string): Row[] {
@@ -87,10 +104,11 @@ async function readVolley(grupo: Group, name: RegExp, year: number, page: (url: 
 }
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; events: readonly MultiSportEvent[]; fetcher?: typeof fetch; pause: () => Promise<unknown> };
 /** Muda quando muda a lista de provas, para reler logo. */
-const EDITION = 5;
+const EDITION = 7;
 type Saved = { em: string; v?: number; provas: Record<string, { ate: number; artigo: string; linhas: Row[] }> };
 export async function collectHallTables({ read, write, now, log, events, fetcher = fetch, pause }: Tools): Promise<void> {
   const nowMs = now.getTime(), before = read<Saved | null>("tabelas-pavilhao.json", null);
+  const games: SportRow[] = [];
   let saved: Saved = before ?? { em: "", provas: {} };
   const ask = async (query: string) => {
     const response = await fetcher(`${API}?${query}&redirects=1&format=json&formatversion=2&maxlag=5`, { headers: { "user-agent": "Marb0r0Bets/1.0 (https://github.com/marb0r0/Marb0r0Bets)" }, signal: AbortSignal.timeout(20_000) });
@@ -103,7 +121,7 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
     return response.text();
   };
   if (saved.v !== EDITION || !(nowMs - Date.parse(saved.em) < 6 * 3_600_000)) {
-    const year = new Date(nowMs - 7 * 30.4 * DAY).getUTCFullYear(), season = `${year}–${String(year + 1).slice(2)}`, titles = TABLES.flatMap(([, , names]) => names.map((n) => `${season} ${n}`)), exist = new Set<string>();
+    const year = new Date(nowMs - 7 * 30.4 * DAY).getUTCFullYear(), season = `${year}–${String(year + 1).slice(2)}`, titles = [...TABLES.map(([, , names]) => names), ...FOOTBALL_TABLES.map(([, names]) => names)].flatMap((names) => names.map((n) => `${season} ${n}`)), exist = new Set<string>();
     for (let at = 0; at < titles.length; at += 40) {
       const { query } = (await ask(`action=query&titles=${encodeURIComponent(titles.slice(at, at + 40).join("|"))}`)) as { query?: { normalized?: Array<{ from: string; to: string }>; redirects?: Array<{ from: string; to: string }>; pages?: Array<{ title: string; missing?: boolean }> } };
       const real = new Set((query?.pages ?? []).filter((p) => !p.missing).map((p) => p.title)), to = new Map([...(query?.normalized ?? []), ...(query?.redirects ?? [])].map((r) => [r.from, r.to]));
@@ -111,7 +129,7 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
       await pause();
     }
     const next: Saved = { em: now.toISOString(), v: EDITION, provas: {} }, notes: string[] = [];
-    for (const [group, country, names] of TABLES) {
+    for (const [group, country, names] of [...TABLES, ...FOOTBALL_TABLES.map(([id, names]) => ["futebol", id, names] as const)]) {
       const title = names.map((n) => `${season} ${n}`).find((t) => exist.has(t));
       if (!title) { notes.push(`${group} ${country}: sem artigo`); continue; }
       const { parse } = (await ask(`action=parse&prop=text&disabletoc=1&page=${encodeURIComponent(title)}`)) as { parse?: { text?: string; title?: string } }, table = parse?.text ? readTable(parse.text) : null;
@@ -123,7 +141,7 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
       try {
         const got = await read();
         if ("falta" in got) notes.push(`${got.grupo} Portugal: ${got.falta}`);
-        else { next.provas[`${got.grupo}|Portugal`] = { ate: nowMs, artigo: got.artigo, linhas: got.linhas }; notes.push(`${got.grupo} Portugal: ${got.linhas.length} equipas`); }
+        else { if (got.jogos) games.push(...got.jogos); next.provas[`${got.grupo}|Portugal`] = { ate: nowMs, artigo: got.artigo, linhas: got.linhas }; notes.push(`${got.grupo} Portugal: ${got.linhas.length} equipas`); }
       } catch (error) { notes.push(`Portugal: ${error instanceof Error ? error.message : error}`); }
       await pause();
     }
@@ -131,10 +149,19 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
     write("tabelas-pavilhao.json", saved);
     log(`tabelas de pavilhão: ${notes.join("; ")}`);
   }
+  updateHandballPt({ read, write, log, events }, games);
   const file = read<PlacesFile | null>("lugares.json", null);
   if (!file) return;
   for (const [key, place] of Object.entries(file.equipas)) if (["andebol", "voleibol", "voleibol-f"].includes(place[2])) delete file.equipas[key];
-  let known = 0;
+  let known = 0, placed = 0;
+  for (const [id] of FOOTBALL_TABLES) {
+    const table = saved.provas[`futebol|${id}`], results = read<Array<[string, string, string]>>(`historico/${id}.json`, []);
+    for (const [key, place] of Object.entries(file.equipas)) if (place[2] === id) delete file.equipas[key];
+    // Um resultado depois da data da tabela já a mudou.
+    if (!table || results.some(([at]) => Date.parse(at) > table.ate)) continue;
+    for (const name of new Set(results.filter(([at]) => nowMs - Date.parse(at) < 60 * DAY).flatMap(([, home, away]) => [home, away]))) { const at = footballPlace(name, table.linhas); if (at) { file.equipas[`${id}|${name}`] = [at, table.linhas.length, id]; placed += 1; } }
+  }
+  log(`lugares no futebol pela Wikipédia: ${placed} equipas`);
   for (const e of events) {
     const country = e.competition.split(", ").at(-1) ?? "", table = saved.provas[`${e.leagueKey}|${country}`];
     if (!table || !(nowMs - table.ate < FRESH)) continue;

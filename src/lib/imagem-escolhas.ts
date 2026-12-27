@@ -1,3 +1,4 @@
+import { lisbonTime } from "./hora.ts";
 /** Imagem das escolhas do dia para partilhar. É desenhada no aparelho: nada sai daqui até a pessoa partilhar. */
 import { TIERS, type TierId } from "./bet-tiers";
 import type { SavedPick } from "./day-picks";
@@ -45,7 +46,7 @@ export async function drawPicks(picks: SavedPick[], day: string): Promise<Blob |
       if (i) { c.fillStyle = "#ddd2be"; c.fillRect(PAD, top, W - 2 * PAD, 2); }
       write(`${Math.round(p.probability * 100)}%`, PAD, top + 76, 52, 700, COLOR[id]);
       write(p.title, PAD + 150, top + 52, 34, 700, "#241c15", "left", 590);
-      write(`${p.match}, ${new Date(p.kickoff).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" })}`, PAD + 150, top + 92, 27, 500, "#5e5143", "left", 590);
+      write(`${p.match}, ${lisbonTime(p.kickoff)}`, PAD + 150, top + 92, 27, 500, "#5e5143", "left", 590);
       write("odd mínima", W - PAD, top + 46, 24, 500, "#5e5143", "right");
       write((1 / p.probability).toFixed(2).replace(".", ","), W - PAD, top + 90, 38, 700, "#241c15", "right");
     });

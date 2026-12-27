@@ -1,3 +1,4 @@
+import { lisbonTime } from "../lib/hora";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, ImageDown } from "lucide-react";
 import { runAgentsForBoard, type MatchAgentContext } from "../lib/agent-engine";
@@ -31,7 +32,7 @@ import { TeamCrest } from "./MatchInsights";
 const MAIN = "principais";
 /** Quanto a casa paga acima do justo; sem odd da casa vai para o fim. */
 const priceEdge = (bet: DayPick["bet"]) => (bet.bookOdds === null ? -Infinity : bet.probability * bet.bookOdds - 1);
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
+const timeOf = (iso: string) => lisbonTime(iso);
 const two = (value: number) => value.toFixed(2).replace(".", ",");
 
 function PickCard({ melhor, pick, slip, togglePick, onInspectMatch, bank, past }: { melhor?: Best; pick: DayPick; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onInspectMatch: (id: string) => void; bank: Bank | null; past: SavedPick[] }) {
@@ -91,32 +92,37 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
   }, []);
 
   const upcoming = useMemo(() => matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > Date.now()), [matches]);
-  const [shared, setShared] = useState<PublicPicks | null>(null);
+  const [shared, setShared] = useState<PublicPicks | null>(null), [asked, setAsked] = useState(false);
+  // Havendo registo público deste dia vale ele: só sem ele é que se fazem aqui as contas de todos os jogos.
+  const covered = useMemo(() => { const days = new Set(upcoming.map((m) => dayOf(m.kickoff))); return Boolean(shared?.escolhas.some((p) => days.has(p.day))); }, [shared, upcoming]);
   const live = useMemo(() => {
+    if (!asked || covered) return { cautelosas: [], normais: [], arriscadas: [] };
     const reports = new Map(runAgentsForBoard(upcoming, agentContexts, null, { learningState: agentLearningState }).map((r) => [r.matchId, r]));
     return buildDayPicks({ matches: upcoming, reports, betclic: (id) => loadBetclicOdds(window.localStorage, id), past: shared?.escolhas });
-  }, [upcoming, agentContexts, agentLearningState, betclicTick, shared]);
+  }, [asked, covered, upcoming, agentContexts, agentLearningState, betclicTick, shared]);
 
   const picks = useMemo(
-    () => (shared ? pinPublicPicks(live, shared.escolhas, upcoming, (match) => buildBetTiers({ match, betclic: loadBetclicOdds(window.localStorage, match.id) })) : pinPublicPicks(live, [], upcoming, () => null)),
-    [live, shared, upcoming]
+    () => (shared ? pinPublicPicks(live, shared.escolhas, upcoming, (match) => buildBetTiers({ match, report: runAgentsForBoard([match], agentContexts, null, { learningState: agentLearningState })[0] ?? null, betclic: loadBetclicOdds(window.localStorage, match.id) })) : pinPublicPicks(live, [], upcoming, () => null)),
+    [live, shared, upcoming, agentContexts, agentLearningState, betclicTick]
   );
   useEffect(() => {
     let active = true;
-    void fetchPublicPicks().then((value) => { if (active && value) setShared(value); });
-    return () => { active = false; };
+    // Se o registo demorar, não se fica à espera dele.
+    const late = window.setTimeout(() => { if (active) setAsked(true); }, 4000);
+    void fetchPublicPicks().then((value) => { if (!active) return; if (value) setShared(value); setAsked(true); });
+    return () => { active = false; window.clearTimeout(late); };
     // Cada atualização do quadro volta a perguntar; a resposta fica guardada uns minutos.
   }, [matches]);
   const [saved, setSaved] = useState<SavedPick[]>(() => loadSavedPicks(window.localStorage));
   useEffect(() => {
-    if (loading) return;
+    if (loading || !asked) return;
     const before = loadSavedPicks(window.localStorage);
     const next = updateSavedPicks(before, TIERS.flatMap(({ id }) => picks[id].slice(0, PICKS_SHOWN)), matches);
     if (JSON.stringify(next) !== JSON.stringify(before)) {
       try { window.localStorage.setItem(DAY_PICKS_KEY, JSON.stringify(next)); } catch { /* sem espaço: o registo é opcional */ }
     }
     setSaved(next);
-  }, [picks, matches, loading]);
+  }, [picks, matches, loading, asked]);
 
   const leagues = useMemo(() => [...new Set(TIERS.flatMap(({ id }) => picks[id].map((p) => p.match.league)))].sort((a, b) => a.localeCompare(b, "pt-PT")), [picks]);
   const isMain = (p: DayPick) => PRIORITY_LEAGUE_IDS.includes(p.match.leagueId) || p.match.leagueId.startsWith("por.");
@@ -134,7 +140,7 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
   const bank = useBank(), melhores = useMelhores(), past = useMemo(() => mergePicks(shared?.escolhas ?? [], saved), [shared, saved]);
   const any = TIERS.some(({ id }) => picks[id].length > 0);
 
-  if (loading && !matches.length) {
+  if ((loading && !matches.length) || (!asked && !shared)) {
     return <div className="day-picks">{head}<div className="skeleton-grid" aria-label="A carregar prognósticos"><SlowNotice />{[0, 1, 2].map((i) => <div className="skeleton-card" key={i}><div className="skeleton-line w-40" /><div className="skeleton-line w-85" /></div>)}</div></div>;
   }
 

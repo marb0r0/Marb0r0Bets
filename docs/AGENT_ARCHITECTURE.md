@@ -135,13 +135,14 @@ Limites: nada acima de 95%; campeonatos abertos com dados parados há 4 dias nã
 
 ## Aposta do dia
 
-`aposta-dia.ts`, gravada em `escolhas.json` (`destaques`) e selada como as outras escolhas. Uma por dia, só de 15 campeonatos e provas conhecidos: vitória de uma equipa com odd real entre 1,25 e 1,60, no jogo com `probabilidade × odd` mais alto. É escolhida na primeira recolha do dia e não muda; só um jogo adiado dá lugar a outra. Sem jogo que cumpra a regra, não há aposta.
+`aposta-dia.ts`, gravada em `escolhas.json` (`destaques`) e selada como as outras escolhas. Uma por dia, só de 15 campeonatos e provas conhecidos: vitória de uma equipa com odd real entre 1,25 e 1,60, só quando alguma casa paga pelo menos o preço justo (`probabilidade × melhor odd ≥ 1`, com a melhor odd até 6% acima da referência). O servidor compara as casas nas quatro candidatas e a recolha escolhe a que paga melhor. Sem comparação possível até 90 minutos do primeiro jogo, vale a regra antiga. Depois de escolhida não muda; só um jogo adiado dá lugar a outra. Sem jogo que cumpra a regra, não há aposta.
 
 Uma aposta por dia, julho de 2018 a setembro de 2026, odds reais (não inclui as provas europeias, que a base não tem):
 
 | Regra (odd de 1,25 a 1,60) | Dias | Certas | Retorno |
 |---|---|---|---|
-| **Vitória, melhor preço** | 1473 | 70,0% | −2,1% (±3,3) |
+| **Vitória, uma casa paga o justo** | 1215 | 71,8% | +1,9% (±3,6) |
+| Vitória, preço de uma casa só (regra até 27/12/2026) | 1473 | 70,0% | −2,1% (±3,3) |
 | Maior probabilidade, com golos | 1823 | 70,1% | −4,9% |
 | Golos, só nos dias sem vitória | 350 | 62,0% | −9,0% |
 

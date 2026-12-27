@@ -33,15 +33,7 @@ import { mergeById } from "./server/workspace.ts";
 import { AGENT_AUDIT_LEDGER_MAX_RECORDS, mergeImmutableAgentSnapshots, type DailyAgentPredictionRecord } from "./src/lib/agent-learning.ts";
 import { loadServerBoard } from "./server/open-games.ts";
 import { mergeBoardWithFallback, type Board } from "./src/lib/football.ts";
-import betclicSlotsHandler from "./server/handlers/betclic-slots.ts";
 import telegramHandler, { runScheduledPreMatchDigest } from "./server/handlers/telegram.ts";
-import {
-  mergeSlotSessionDeletes,
-  mergeSlotSessions,
-  sanitizeSlotFavorites,
-  sanitizeSlotRtpOverrides,
-  type SlotSessionStats,
-} from "./src/lib/betclic-slots.ts";
 
 function readArg(flag: string): string | undefined {
   const index = process.argv.indexOf(flag);
@@ -255,13 +247,6 @@ type WorkspaceState = {
   bankrollBets: Array<Record<string, unknown>>;
   challengeState: Record<string, unknown> | null;
   challengeHistory: Array<Record<string, unknown>>;
-  slotSessions: Record<string, SlotSessionStats>;
-  slotSessionsResetAt: string | null;
-  slotSessionsDeletedAt: Record<string, string>;
-  slotFavorites: string[];
-  slotFavoritesUpdatedAt: string | null;
-  slotRtpOverrides: Record<string, number>;
-  slotRtpOverridesUpdatedAt: string | null;
   slip: Array<Record<string, unknown>>;
   slipUpdatedAt: string | null;
   stake: number | null;
@@ -288,13 +273,6 @@ const defaultState = (): WorkspaceState => ({
   bankrollBets: [],
   challengeState: null,
   challengeHistory: [],
-  slotSessions: {},
-  slotSessionsResetAt: null,
-  slotSessionsDeletedAt: {},
-  slotFavorites: [],
-  slotFavoritesUpdatedAt: null,
-  slotRtpOverrides: {},
-  slotRtpOverridesUpdatedAt: null,
   slip: [],
   slipUpdatedAt: null,
   stake: null,
@@ -639,10 +617,6 @@ async function startServer() {
 
   registerEspnProxyRoutes(app);
 
-  app.get("/api/betclic-slots", async (req: Request, res: Response) => {
-    await betclicSlotsHandler(req as never, res as never);
-  });
-
   app.all(["/api/telegram", "/api/telegram/:action"], async (req: Request, res: Response) => {
     const action =
       typeof req.params.action === "string" && req.params.action.trim()
@@ -864,88 +838,6 @@ async function startServer() {
           : prevWorkspaceState.challengeState,
       challengeHistory: mergeById(prevWorkspaceState.challengeHistory ?? [], body.challengeHistory, "id", 500),
       ...(() => {
-        const prevResetAt =
-          typeof prevWorkspaceState.slotSessionsResetAt === "string" && Number.isFinite(Date.parse(prevWorkspaceState.slotSessionsResetAt))
-            ? prevWorkspaceState.slotSessionsResetAt
-            : null;
-        const inResetAt =
-          typeof body.slotSessionsResetAt === "string" && Number.isFinite(Date.parse(body.slotSessionsResetAt))
-            ? body.slotSessionsResetAt
-            : null;
-        const slotSessionsResetAt =
-          inResetAt && (!prevResetAt || Date.parse(inResetAt) > Date.parse(prevResetAt))
-            ? inResetAt
-            : prevResetAt;
-        const slotSessionsDeletedAt = mergeSlotSessionDeletes(
-          prevWorkspaceState.slotSessionsDeletedAt ?? {},
-          body.slotSessionsDeletedAt
-        );
-        return {
-          slotSessionsResetAt,
-          slotSessionsDeletedAt,
-          slotSessions: mergeSlotSessions(
-            prevWorkspaceState.slotSessions ?? {},
-            body.slotSessions,
-            slotSessionsResetAt,
-            slotSessionsDeletedAt
-          ),
-        };
-      })(),
-      ...(() => {
-        if (!Array.isArray(body.slotFavorites)) {
-          return {
-            slotFavorites: prevWorkspaceState.slotFavorites ?? [],
-            slotFavoritesUpdatedAt: prevWorkspaceState.slotFavoritesUpdatedAt ?? null,
-          };
-        }
-        const incomingTime = Date.parse(String(body.slotFavoritesUpdatedAt ?? ""));
-        const currentTime = Date.parse(String(prevWorkspaceState.slotFavoritesUpdatedAt ?? ""));
-        if (
-          !prevWorkspaceState.slotFavoritesUpdatedAt ||
-          !Number.isFinite(currentTime) ||
-          (Number.isFinite(incomingTime) && incomingTime >= currentTime)
-        ) {
-          return {
-            slotFavorites: sanitizeSlotFavorites(body.slotFavorites),
-            slotFavoritesUpdatedAt:
-              typeof body.slotFavoritesUpdatedAt === "string"
-                ? body.slotFavoritesUpdatedAt
-                : new Date().toISOString(),
-          };
-        }
-        return {
-          slotFavorites: prevWorkspaceState.slotFavorites ?? [],
-          slotFavoritesUpdatedAt: prevWorkspaceState.slotFavoritesUpdatedAt ?? null,
-        };
-      })(),
-      ...(() => {
-        if (!body.slotRtpOverrides || typeof body.slotRtpOverrides !== "object" || Array.isArray(body.slotRtpOverrides)) {
-          return {
-            slotRtpOverrides: prevWorkspaceState.slotRtpOverrides ?? {},
-            slotRtpOverridesUpdatedAt: prevWorkspaceState.slotRtpOverridesUpdatedAt ?? null,
-          };
-        }
-        const incomingTime = Date.parse(String(body.slotRtpOverridesUpdatedAt ?? ""));
-        const currentTime = Date.parse(String(prevWorkspaceState.slotRtpOverridesUpdatedAt ?? ""));
-        if (
-          !prevWorkspaceState.slotRtpOverridesUpdatedAt ||
-          !Number.isFinite(currentTime) ||
-          (Number.isFinite(incomingTime) && incomingTime >= currentTime)
-        ) {
-          return {
-            slotRtpOverrides: sanitizeSlotRtpOverrides(body.slotRtpOverrides),
-            slotRtpOverridesUpdatedAt:
-              typeof body.slotRtpOverridesUpdatedAt === "string"
-                ? body.slotRtpOverridesUpdatedAt
-                : new Date().toISOString(),
-          };
-        }
-        return {
-          slotRtpOverrides: prevWorkspaceState.slotRtpOverrides ?? {},
-          slotRtpOverridesUpdatedAt: prevWorkspaceState.slotRtpOverridesUpdatedAt ?? null,
-        };
-      })(),
-      ...(() => {
         if (!Array.isArray(body.slip)) {
           return {
             slip: prevWorkspaceState.slip ?? [],
@@ -1149,8 +1041,6 @@ async function startServer() {
         multiSportForecastRecords: workspaceState.multiSportForecastRecords?.length ?? 0,
         agentAuditRecords: workspaceState.agentAuditRecords?.length ?? 0,
         challengeHistory: workspaceState.challengeHistory?.length ?? 0,
-        slotSessions: Object.keys(workspaceState.slotSessions ?? {}).length,
-        slotFavorites: workspaceState.slotFavorites?.length ?? 0,
         slip: workspaceState.slip?.length ?? 0,
       },
       updatedAt: workspaceState.updatedAt,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectHallTables, findPlace, handballTable, readTable, volleyTable } from "./tabelas-pavilhao.ts";
+import { collectHallTables, findPlace, footballPlace, handballTable, readTable, volleyTable } from "./tabelas-pavilhao.ts";
 import type { PlacesFile } from "../src/lib/lugares.ts";
 import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
 
@@ -53,4 +53,10 @@ test("voleibol português: segue a ordem oficial e só a 1.ª fase", () => {
   const list = [["Sporting CP", 33, 12, 11, 1, 35, 11, 1105, 950], ["SL Benfica", 31, 12, 10, 2, 34, 10, 1043, 843], ["Ala N'Alvares Gondomar", 16, 13, 6, 7, 24, 29, 1145, 1203], ["AAS Mamede", 17, 12, 5, 7, 22, 24, 1032, 1040]];
   const rows = volleyTable(`<table>${list.map(line).join("")}</table><table>${line(list[1])}</table>`);
   assert.deepEqual(rows.map(([, n]) => n), ["Sporting CP", "SL Benfica", "Ala N'Alvares Gondomar", "AAS Mamede"]);
+});
+test("futebol: numa segunda divisão a equipa B não fica com o lugar da principal", () => {
+  const table: Array<[number, string]> = [[1, "Tondela"], [2, "Benfica B"], [3, "Portimonense"]];
+  assert.equal(footballPlace("Benfica B", table), 2);
+  assert.equal(footballPlace("Portimonense", table), 3);
+  assert.equal(footballPlace("Benfica", table), null);
 });

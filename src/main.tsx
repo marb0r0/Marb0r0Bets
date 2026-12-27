@@ -23,7 +23,7 @@ import "./estilos/08-utilitarios.css";
 import "./estilos/09-conselho.css";
 import "./estilos/10-vistas.css";
 import "./estilos/11-desafio.css";
-import "./estilos/12-slots.css";
+import "./estilos/12-simulador.css";
 import "./estilos/13-acabamentos.css";
 import "./styles-tipster.css";
 import "./styles-boletim.css";

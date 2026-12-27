@@ -1,4 +1,4 @@
-/** Apostas ao vivo do basquetebol, do hóquei e do futebol americano na mesma conversa. */
+/** Apostas ao vivo das outras modalidades na mesma conversa do futebol: todas as provas que já foram medidas ao vivo. */
 import { betNow } from "./aposta-agora.ts";
 import { buildSportTiers, tierOf, type SportTierBet } from "./apostas-modalidades.ts";
 import { TIERS } from "./bet-tiers.ts";
@@ -10,16 +10,16 @@ import type { MultiSportEvent, OtherSport } from "./multi-sport-types.ts";
 import { elapsedShare, leagueKeyOf, liveCells, SPORT_UNIT } from "./sport-card.ts";
 import { leagueData } from "./pontos.ts";
 import type { Experience } from "./experiencia.ts";
-import { allowed, isMeasured, type LiveMeasure } from "./vivo-medida.ts";
+import { allowed, isMeasured, LIVE_LEAGUES, type LiveLeague, type LiveMeasure } from "./vivo-medida.ts";
 
-export type SportMoment = { sport: Extract<OtherSport, "basketball" | "hockey" | "american-football">; home: string; away: string; cells: Cell[]; /** Total habitual, para saber para que lado cai o jogo. */ mean: number };
+export type SportMoment = { sport: LiveLeague["sport"]; home: string; away: string; cells: Cell[]; /** Total habitual, para saber para que lado cai o jogo. */ mean: number; /** Sets que é preciso ganhar, no ténis e no voleibol. */ sets?: 2 | 3 };
 export type SportChoice = Pick<SportTierBet, "market" | "title" | "selection" | "probability"> & { group: string };
 const TRIAL_MIN_P = 0.72, MIN_P = 0.68, MAX_P = 0.88, IDEAL = 0.77;
 /** As apostas possíveis com o marcador de agora, da que fica mais perto do ideal para a mais longe. */
-export function sportChoices({ sport, home, away, cells, mean }: SportMoment): SportChoice[] {
-  const view = gridView(cells), won = cells.reduce((s, c) => s + (c.h > c.a ? c.p : 0), 0), lost = cells.reduce((s, c) => s + (c.h < c.a ? c.p : 0), 0);
+export function sportChoices({ sport, home, away, cells, mean, sets }: SportMoment): SportChoice[] {
+  const view = gridView(cells), lead = (c: Cell) => (c.sh === undefined ? c.h - c.a : c.sh - (c.sa ?? 0)), won = cells.reduce((s, c) => s + (lead(c) > 0 ? c.p : 0), 0), lost = cells.reduce((s, c) => s + (lead(c) < 0 ? c.p : 0), 0);
   if (!(won + lost > 0)) return [];
-  const tiers = buildSportTiers({ home, away, unit: SPORT_UNIT[sport], pHome: won / (won + lost), view, over: view.mean.total >= mean });
+  const tiers = buildSportTiers({ home, away, unit: SPORT_UNIT[sport], pHome: won / (won + lost), ...(sets ? { view: null, sets: { toWin: sets, cells } } : { view }), over: view.mean.total >= mean });
   const seen = new Set<string>();
   return TIERS.flatMap(({ id }) => tiers[id]).filter((b) => b.probability >= MIN_P && b.probability <= MAX_P && !/^vence-/.test(b.kind) && !seen.has(`${b.market}|${b.title}`) && Boolean(seen.add(`${b.market}|${b.title}`)))
     .map(({ market, title, selection, probability, kind }) => ({ market, title, selection, probability, group: kind }))
@@ -30,8 +30,18 @@ const MINUTE = 60_000, PER_GAME = 2, GAME_GAP = 25 * MINUTE, PER_DAY = 15, PER_H
 const comma = (v: number) => String(Math.round(v)).replace(".", ",");
 const done = (t: LiveTip) => t.won !== undefined || t.nula === true;
 const usualTotal = (league: string): number | null => { const media = leagueData(league)?.ligas[league]?.media; return media ? media * 2 : null; };
-const SPORTS = new Set<string>(["basketball", "hockey", "american-football"]);
+const SPORTS = new Set<string>(LIVE_LEAGUES.map((l) => l.sport));
 export const isLiveSport = (e: Pick<MultiSportEvent, "sport">): boolean => SPORTS.has(e.sport);
+const isSets = (e: Pick<MultiSportEvent, "sport">) => e.sport === "tennis" || e.sport === "volleyball";
+/** Sets que é preciso ganhar: nos quatro maiores torneios de ténis os homens jogam à melhor de cinco. */
+const setsToWin = (e: MultiSportEvent): 2 | 3 | undefined => (e.sport === "volleyball" ? 3 : e.sport !== "tennis" ? undefined : e.espnSlug === "atp" && /australian open|roland garros|french open|wimbledon|us open/i.test(e.competition) ? 3 : 2);
+/** Parte do jogo já jogada. Nos desportos por sets só se fala entre o primeiro set e o último que pode haver. */
+export function playedShare(e: MultiSportEvent): number | null {
+  const need = setsToWin(e);
+  if (!need) return elapsedShare(e);
+  const sets = Number(e.homeScore) + Number(e.awayScore);
+  return Number.isInteger(sets) && sets >= 0 ? Math.min(1, sets / (need * 2 - 1)) : null;
+}
 
 type Turn = { events: readonly MultiSportEvent[]; before: Feed; measure: LiveMeasure | null; now: number; paused?: boolean; experience?: Experience | null };
 /** Segue, fecha e propõe nas outras modalidades, em cima do que o futebol já fez nesta volta. */
@@ -54,7 +64,7 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     });
     if (Object.keys(seen).length) state.x = seen;
     if (e.phase === "in" || apostas.some((t) => t.matchId === e.id && !done(t))) jogos[e.id] = state;
-    const league = leagueKeyOf(e), at = e.phase === "in" ? elapsedShare(e) : null;
+    const league = leagueKeyOf(e), at = e.phase === "in" ? playedShare(e) : null;
     if (at === null || !isMeasured(measure, league)) continue;
     seguidos += 1;
     const cells = old ? liveCells(e) : null;
@@ -66,16 +76,16 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     const options = ready.flatMap(({ event, cells, at }) => {
       const mine = apostas.filter((t) => t.matchId === event.id);
       if (mine.length >= PER_GAME || mine.some((t) => now - Date.parse(t.em) < GAME_GAP)) return [];
-      const cut = experience?.cut(event.sport) ?? 0, view = gridView(cells), choice = sportChoices({ sport: event.sport as SportMoment["sport"], home: event.home, away: event.away, cells, mean: usualTotal(leagueKeyOf(event)) ?? view.mean.total })
+      const cut = experience?.cut(event.sport) ?? 0, view = gridView(cells), choice = sportChoices({ sport: event.sport as SportMoment["sport"], home: event.home, away: event.away, cells, mean: usualTotal(leagueKeyOf(event)) ?? view.mean.total, sets: setsToWin(event) })
         .map((c) => ({ ...c, probability: c.probability - cut })).find((c) => c.probability >= (experience?.trial ? TRIAL_MIN_P : MIN_P) && allowed(measure, leagueKeyOf(event), at * 100, c.group) && !mine.some((t) => t.market.split(" ")[0] === c.market.split(" ")[0]));
       return choice ? [{ event, choice, view }] : [];
     }).sort((x, y) => Math.abs(x.choice.probability - IDEAL) - Math.abs(y.choice.probability - IDEAL));
     for (const { event, choice, view } of options.slice(0, Math.max(0, room))) {
-      const minimum = Math.ceil(100 / choice.probability - 1e-6) / 100, unit = SPORT_UNIT[event.sport];
+      const minimum = Math.ceil(100 / choice.probability - 1e-6) / 100, unit = SPORT_UNIT[event.sport as OtherSport];
       const tip: LiveTip = {
         day: today, tier: tierOf(1 / minimum), matchId: event.id, match: `${event.home} – ${event.away}`, kickoff: event.start, market: choice.market, title: choice.title, selection: choice.selection, sport: event.sport,
         probability: Number(choice.probability.toFixed(4)), odds: minimum, vivo: true, em, minuto: event.detail, ao: [Number(event.homeScore), Number(event.awayScore)], liga: event.competition,
-        casa_: { nome: event.home, logo: event.homeLogo ?? null }, fora_: { nome: event.away, logo: event.awayLogo ?? null }, porque: `Contamos com um final perto de ${comma(view.mean.home)}–${comma(view.mean.away)} ${unit}.`,
+        casa_: { nome: event.home, logo: event.homeLogo ?? null }, fora_: { nome: event.away, logo: event.awayLogo ?? null }, porque: isSets(event) ? `Vai em ${event.homeScore}–${event.awayScore} em sets.` : `Contamos com um final perto de ${comma(view.mean.home)}–${comma(view.mean.away)} ${unit}.`,
       };
       if (!apostas.some((t) => tipKey(t) === tipKey(tip))) apostas = [...apostas, tip];
     }

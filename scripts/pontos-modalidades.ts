@@ -16,13 +16,13 @@ import { deviations, learnGame, newPointsModel, publishModel, setPoints, WORLD, 
 import type { SportRow } from "./recolher-modalidades.ts";
 
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; fetcher?: typeof fetch };
-type Tally = Record<string, { n: number; previsto: number; certo: number }>;
+export type Tally = Record<string, { n: number; previsto: number; certo: number }>;
 const DAY = 86_400_000, VERSION = 3, WORLD_VERSION = 4;
 const APP = `${APP_URL}/api/modalidades?dia=`;
 /** Andebol e voleibol pedem uma chave que só o servidor tem. */
 const ELSEWHERE = ["handball", "volleyball"] as const;
 
-function count(tally: Tally, tiers: Record<string, SportTierBet[]>, game: { home: string; away: string; hs: number; as: number; parciais?: readonly [number, number] | null }): void {
+export function countBets(tally: Tally, tiers: Record<string, SportTierBet[]>, game: { home: string; away: string; hs: number; as: number; parciais?: readonly [number, number] | null }): void {
   for (const [tier, bets] of Object.entries(tiers)) for (const bet of bets) {
     const won = betOutcome(bet, game);
     if (won === null) continue;
@@ -30,7 +30,7 @@ function count(tally: Tally, tiers: Record<string, SportTierBet[]>, game: { home
     row.n += 1; row.previsto += bet.probability; row.certo += won ? 1 : 0;
   }
 }
-const shares = (tally: Tally): PointsLeague["medido"] =>
+export const shares = (tally: Tally): PointsLeague["medido"] =>
   Object.fromEntries(Object.entries(tally).map(([key, t]) => [key, { n: t.n, previsto: Number((t.previsto / t.n).toFixed(4)), certo: Number((t.certo / t.n).toFixed(4)) }]));
 const error = (m: PointsModel) => (m.erros.total + m.erros.margem) / Math.max(1, m.erros.n);
 
@@ -73,7 +73,7 @@ export function buildPoints(group: string, parts: Array<[league: string, rows: S
     const game = games[seen.i], total = seen.home + seen.away + shifts[at][1], byPoints = normalCdf((seen.home - seen.away + shifts[at][0]) / sd.margem);
     const p = inside(chances ? (byPoints + chances[seen.i]) / 2 : byPoints);
     const mean = { home: seen.home + (shifts[at][1] + shifts[at][0]) / 2, away: seen.away + (shifts[at][1] - shifts[at][0]) / 2 };
-    count(tally, buildSportTiers({ home: game.home, away: game.away, unit: "pontos", pHome: p, over: total >= seen.mean, view: teamView(sport, mean, p, sd, older) }), game);
+    countBets(tally, buildSportTiers({ home: game.home, away: game.away, unit: "pontos", pHome: p, over: total >= seen.mean, view: teamView(sport, mean, p, sd, older) }), game);
   });
   const oldest = games[games.length - 1].at - 400 * DAY;
   return { ...publishModel(model, shares(tally), oldest), conselho: publishCouncil(sport, conselho, council, base, games[games.length - 1].at - 300 * DAY), ...(isGoalSport(sport) ? { forma: shapeOf(Math.floor(games.length * 0.2), games.length) } : {}) };
@@ -95,7 +95,7 @@ function measureSets(sport: "tenis" | "voleibol", unit: string, matches: SetMatc
     const shape = older[m.place] ?? older.todos;
     if (!shape || !m.inner) continue;
     const cells = setGrid(sport, m.p, m.toWin, shape), view = gridView(cells);
-    count(medido, buildSportTiers({ home: m.home, away: m.away, unit, pHome: m.p, view, over: Math.abs(m.p - 0.5) < 0.15, sets: { toWin: m.toWin, cells } }), { home: m.home, away: m.away, hs: m.sets[0], as: m.sets[1], parciais: m.inner });
+    countBets(medido, buildSportTiers({ home: m.home, away: m.away, unit, pHome: m.p, view, over: Math.abs(m.p - 0.5) < 0.15, sets: { toWin: m.toWin, cells } }), { home: m.home, away: m.away, hs: m.sets[0], as: m.sets[1], parciais: m.inner });
   }
   return { medido, sets: learn(matches) };
 }
@@ -173,7 +173,7 @@ export async function learnWorld({ read, write, now, log, fetcher = fetch }: Too
       }
       if (!known || !seen || seen.games < 8) continue;
       const total = seen.home + seen.away + (x ? push(x, "total") : 0), margin = seen.home - seen.away + (x ? push(x, "margem") : 0);
-      count(state.medido, buildSportTiers({ home: g.casa, away: g.fora, unit: "pontos", pHome: inside(normalCdf(margin / sd.margem)), over: total >= mean, view: teamView("basketball", { home: total / 2, away: total / 2 }, inside(normalCdf(margin / sd.margem)), sd) }), { home: g.casa, away: g.fora, hs: game.hs, as: game.as });
+      countBets(state.medido, buildSportTiers({ home: g.casa, away: g.fora, unit: "pontos", pHome: inside(normalCdf(margin / sd.margem)), over: total >= mean, view: teamView("basketball", { home: total / 2, away: total / 2 }, inside(normalCdf(margin / sd.margem)), sd) }), { home: g.casa, away: g.fora, hs: game.hs, as: game.as });
     }
     state.dia = day; days += 1;
   }
@@ -217,7 +217,7 @@ export async function collectPoints(tools: Tools): Promise<void> {
     log(`especialistas basquetebol europeu: margem ${conselho.margem.ganho}% [${conselho.margem.intervalo.join(" a ")}] em ${conselho.margem.n}; total ${conselho.total.ganho}% [${conselho.total.intervalo.join(" a ")}]`);
   }
   // O ritmo ao vivo mede-se noutro passo (medir-vivo.ts); aqui só não se perde.
-  for (const [id, league] of Object.entries(before?.ligas ?? {})) if (league.ritmo && file.ligas[id] && !file.ligas[id].ritmo) file.ligas[id] = { ...file.ligas[id], ritmo: league.ritmo };
+  for (const [id, league] of Object.entries(before?.ligas ?? {})) if ((league.ritmo || league.golos) && file.ligas[id]) file.ligas[id] = { ...file.ligas[id], ...(league.ritmo ? { ritmo: league.ritmo } : {}), ...(league.golos ? { golos: league.golos } : {}) };
   write("pontos.json", file);
 }
 

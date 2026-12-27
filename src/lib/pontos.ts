@@ -5,7 +5,7 @@
  */
 import { councilOpinions, councilValues, type PublishedCouncil, type SportOpinion } from "./conselho-modalidades.ts";
 import type { PublishedTennis } from "./conselho-tenis.ts";
-import type { GoalShape, Rhythm, SetShape } from "./distribuicoes.ts";
+import type { GoalShape, Rhythm, ScoreRhythm, SetShape } from "./distribuicoes.ts";
 import { eloKey } from "./elo.ts";
 import { sportLeague } from "./ligas-modalidades.ts";
 
@@ -79,14 +79,20 @@ export type PointsLeague = Pick<PointsModel, "k" | "carry" | "casa" | "ligas" | 
   forma?: GoalShape;
   /** Como costuma acabar um jogo que já vai a meio. */
   ritmo?: Rhythm;
+  /** Nos desportos de golos e no futebol americano: como se marca em cada altura e com cada vantagem. */
+  golos?: ScoreRhythm;
   /** Ténis e voleibol: como se joga um set, por piso. */
   sets?: Partial<Record<string, SetShape>>;
+  /** Nome da equipa na app e o nome dela na fonte dos resultados. */
+  nomes?: Record<string, string>;
 };
+/** Andebol português: tem modelo próprio, feito com os resultados da federação. */
+export const HANDBALL_PT = "andebol-pt";
 export type PointsFile = { em: string; ligas: Record<string, PointsLeague>; tenis?: PublishedTennis };
 /** Todo o basquetebol fora da América partilha as mesmas equipas. */
 export const WORLD = "basquete";
 /** Provas lidas noutra fonte. O voleibol joga-se com as mesmas regras do universitário, que já foi medido. */
-const ELSEWHERE: Record<string, string> = { andebol: "andebol", voleibol: "mens-college-volleyball", "voleibol-f": "womens-college-volleyball" };
+const ELSEWHERE: Record<string, string> = { andebol: "andebol", [HANDBALL_PT]: HANDBALL_PT, voleibol: "mens-college-volleyball", "voleibol-f": "womens-college-volleyball" };
 export const pointsGroup = (league: string): string => own(ELSEWHERE, league) ?? sportLeague(league)?.grupo ?? WORLD;
 
 export const deviations = (model: PointsModel) => {

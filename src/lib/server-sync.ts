@@ -75,25 +75,6 @@ import {
   serializeHistoricalResults,
   type StoredHistoricalResult,
 } from "./historical-ledger.ts";
-import {
-  SLOT_FAVORITES_UPDATED_AT_KEY,
-  SLOT_RTP_OVERRIDES_UPDATED_AT_KEY,
-  loadSlotFavorites,
-  loadSlotRtpOverrides,
-  loadSlotSessions,
-  loadSlotSessionsDeletedAt,
-  loadSlotSessionsResetAt,
-  mergeSlotSessionDeletes,
-  mergeSlotSessions,
-  sanitizeSlotFavorites,
-  sanitizeSlotRtpOverrides,
-  saveSlotFavorites,
-  saveSlotRtpOverrides,
-  saveSlotSessions,
-  saveSlotSessionsDeletedAt,
-  saveSlotSessionsResetAt,
-  type SlotSessionStats,
-} from "./betclic-slots.ts";
 
 let lastStateEtag: string | null = null;
 const SYNC_CHANNEL_NAME = "marb0ro-bets-sync-v1";
@@ -191,13 +172,6 @@ type ServerWorkspaceState = {
   challengeState?: ChallengeState | null;
   challengeHistory?: ChallengeEntry[];
   betclicOdds?: Record<string, unknown>;
-  slotSessions?: Record<string, SlotSessionStats>;
-  slotSessionsResetAt?: string | null;
-  slotSessionsDeletedAt?: Record<string, string>;
-  slotFavorites?: string[];
-  slotFavoritesUpdatedAt?: string | null;
-  slotRtpOverrides?: Record<string, number>;
-  slotRtpOverridesUpdatedAt?: string | null;
   slip?: unknown[];
   slipUpdatedAt?: string | null;
   stake?: number | null;
@@ -532,69 +506,6 @@ export async function hydrateFromServer(
     ).slice(-500) as ChallengeEntry[];
     saveChallengeHistory(storage, mergedChallengeHistory);
 
-    const localResetAt = loadSlotSessionsResetAt(storage);
-    const remoteResetAt =
-      typeof remote.slotSessionsResetAt === "string" && Number.isFinite(Date.parse(remote.slotSessionsResetAt))
-        ? remote.slotSessionsResetAt
-        : null;
-    const effectiveResetAt =
-      remoteResetAt && (!localResetAt || Date.parse(remoteResetAt) > Date.parse(localResetAt))
-        ? remoteResetAt
-        : localResetAt;
-    if (effectiveResetAt !== localResetAt) {
-      saveSlotSessionsResetAt(storage, effectiveResetAt);
-    }
-    const mergedDeletedAt = mergeSlotSessionDeletes(
-      loadSlotSessionsDeletedAt(storage),
-      remote.slotSessionsDeletedAt
-    );
-    if (Object.keys(mergedDeletedAt).length > 0) {
-      saveSlotSessionsDeletedAt(storage, mergedDeletedAt);
-    }
-    const mergedSlotSessions = mergeSlotSessions(
-      loadSlotSessions(storage),
-      remote.slotSessions,
-      effectiveResetAt,
-      mergedDeletedAt
-    );
-    saveSlotSessions(storage, mergedSlotSessions);
-
-    const localSlotFavs = loadSlotFavorites(storage);
-    if (Array.isArray(remote.slotFavorites)) {
-      const sanitizedRemoteFavs = sanitizeSlotFavorites(remote.slotFavorites);
-      const localFavTime = Date.parse(storage.getItem(SLOT_FAVORITES_UPDATED_AT_KEY) ?? "");
-      const remoteFavTime = Date.parse(String(remote.slotFavoritesUpdatedAt ?? ""));
-      const shouldAdoptRemoteFavs =
-        (localSlotFavs.length === 0 && sanitizedRemoteFavs.length > 0 && !Number.isFinite(localFavTime)) ||
-        (Number.isFinite(remoteFavTime) && (!Number.isFinite(localFavTime) || remoteFavTime > localFavTime));
-      if (shouldAdoptRemoteFavs) {
-        saveSlotFavorites(
-          storage,
-          sanitizedRemoteFavs,
-          typeof remote.slotFavoritesUpdatedAt === "string" ? remote.slotFavoritesUpdatedAt : undefined
-        );
-      }
-    }
-
-    const localRtpOverrides = loadSlotRtpOverrides(storage);
-    if (remote.slotRtpOverrides && typeof remote.slotRtpOverrides === "object" && !Array.isArray(remote.slotRtpOverrides)) {
-      const sanitizedRemoteRtp = sanitizeSlotRtpOverrides(remote.slotRtpOverrides);
-      const localRtpTime = Date.parse(storage.getItem(SLOT_RTP_OVERRIDES_UPDATED_AT_KEY) ?? "");
-      const remoteRtpTime = Date.parse(String(remote.slotRtpOverridesUpdatedAt ?? ""));
-      const shouldAdoptRemoteRtp =
-        (Object.keys(localRtpOverrides).length === 0 &&
-          Object.keys(sanitizedRemoteRtp).length > 0 &&
-          !Number.isFinite(localRtpTime)) ||
-        (Number.isFinite(remoteRtpTime) && (!Number.isFinite(localRtpTime) || remoteRtpTime > localRtpTime));
-      if (shouldAdoptRemoteRtp) {
-        saveSlotRtpOverrides(
-          storage,
-          sanitizedRemoteRtp,
-          typeof remote.slotRtpOverridesUpdatedAt === "string" ? remote.slotRtpOverridesUpdatedAt : undefined
-        );
-      }
-    }
-
     // Sync Boletim slip & stake
     let localSlip: unknown[] = [];
     try {
@@ -758,13 +669,6 @@ async function pushStateToServerNow(storage: Storage): Promise<boolean> {
       challengeState,
       challengeHistory,
       betclicOdds: mergeBetclicOdds(loadAllBetclicOdds(storage), null),
-      slotSessions: loadSlotSessions(storage),
-      slotSessionsResetAt: loadSlotSessionsResetAt(storage),
-      slotSessionsDeletedAt: loadSlotSessionsDeletedAt(storage),
-      slotFavorites: loadSlotFavorites(storage),
-      slotFavoritesUpdatedAt: storage.getItem(SLOT_FAVORITES_UPDATED_AT_KEY) ?? null,
-      slotRtpOverrides: loadSlotRtpOverrides(storage),
-      slotRtpOverridesUpdatedAt: storage.getItem(SLOT_RTP_OVERRIDES_UPDATED_AT_KEY) ?? null,
       slip,
       slipUpdatedAt,
       stake,

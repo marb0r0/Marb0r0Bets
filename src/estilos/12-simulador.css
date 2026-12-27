@@ -1,0 +1,85 @@
+/* Simulador e carteira. */
+.quant-portfolio-card{
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.quant-portfolio-head{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.quant-portfolio-head strong{
+  font-size: 14px;
+  color: var(--text);
+}
+.quant-portfolio-kpis{
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.quant-portfolio-kpis > div{
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.quant-portfolio-kpis span{
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.quant-portfolio-kpis strong{
+  font-size: 14px;
+  font-variant-numeric: normal;
+}
+.sim-matrix-table {
+  min-width: 0;
+  width: 100%;
+}
+.sim-matrix-table th,
+.sim-matrix-table td {
+  padding: 8px 10px;
+  font-variant-numeric: normal;
+}
+.sim-matrix-peak {
+  background: color-mix(in srgb, var(--positive) 14%, transparent);
+  font-weight: 700;
+}
+.sim-odds-inputs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.sim-odds-inputs label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.sim-odds-inputs input {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-variant-numeric: normal;
+}
+@media (max-width: 860px) {
+  .quant-portfolio-kpis,
+  .sim-odds-inputs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

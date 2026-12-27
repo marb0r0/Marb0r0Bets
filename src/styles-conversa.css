@@ -1,3 +1,28 @@
+/* Jogos a decorrer de todos os desportos */
+.ao-vivo-pagina { display: grid; gap: 20px; }
+.agora { display: grid; gap: 10px; min-width: 0; }
+.agora h2 { margin: 0; font-size: 18px; }
+.agora .is-vivo { display: inline-flex; align-items: center; gap: 8px; }
+.agora .is-vivo > i { width: 10px; height: 10px; border-radius: 50%; background: #e5484d; animation: conversa-pulso 1.6s ease-in-out infinite; }
+.agora-desportos, .agora-jogos { display: flex; gap: 8px; margin: 0; padding: 2px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.agora-desportos::-webkit-scrollbar { display: none; }
+.agora-desportos button { display: inline-flex; flex: none; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.agora-desportos button[aria-pressed="true"] { background: #1f5a43; color: #fbf8f1; }
+.agora-desportos b { font-variant-numeric: tabular-nums; opacity: 0.75; }
+.agora-jogos { scrollbar-width: thin; padding-bottom: 8px; list-style: none; scroll-snap-type: x proximity; }
+.agora-jogos li { flex: 0 0 min(264px, 78vw); display: grid; scroll-snap-align: start; content-visibility: auto; contain-intrinsic-size: 264px 112px; }
+.agora-jogo { display: grid; align-content: start; gap: 7px; min-width: 0; padding: 11px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.agora-topo { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; color: var(--text-muted); }
+.agora-topo > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agora-topo b { flex: none; font-weight: 700; }
+.is-vivo-jogo .agora-topo b { color: var(--danger); }
+.agora-lado { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; }
+.agora-lado > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agora-lado strong { margin-left: auto; font-size: 17px; font-variant-numeric: tabular-nums; }
+.agora-apostas { font-size: 13px; font-weight: 650; color: var(--accent); }
+.agora button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .agora .is-vivo > i { animation: none; } }
+
 /* Conversa das apostas ao vivo */
 .conversa { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
 .conversa-janela { position: relative; display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: clamp(460px, calc(100dvh - 236px), 900px); border-radius: 22px; overflow: hidden; background: color-mix(in srgb, #1f5a43 7%, var(--surface)); }

@@ -1,3 +1,4 @@
+import { lisbonDay } from "./hora.ts";
 /** Limites de perda e pausas que o próprio utilizador define. Apertar é imediato; aliviar só vale passadas 24 horas. */
 import { loadBetLedger, type BetRecord } from "./bet-ledger.ts";
 
@@ -60,7 +61,7 @@ export function startPause(storage: Store, days: number, now = Date.now()): Save
   return saved;
 }
 
-const dayKey = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+const dayKey = (ms: number) => lisbonDay(ms);
 
 /** Quanto se perdeu em cada período, já descontados os ganhos. */
 export function lossesOf(bets: BetRecord[], now = Date.now()): Record<Period, number> {

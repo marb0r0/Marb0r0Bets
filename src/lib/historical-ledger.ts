@@ -104,15 +104,20 @@ export function normalizeHistoricalResults(values: unknown): { results: StoredHi
   return { results, invalid, duplicates };
 }
 
+/** O histórico é lido dezenas de vezes por minuto e raramente muda: enquanto o texto guardado for o mesmo, não se volta a interpretar. */
+let lastRead: { raw: string; results: StoredHistoricalResult[] } | null = null;
 export function loadHistoricalResults(storage: KeyValueStorage): StoredHistoricalResult[] {
   try {
     const raw = storage.getItem(HISTORICAL_RESULTS_KEY);
     if (!raw) return [];
+    if (lastRead?.raw === raw) return lastRead.results.slice();
     const parsed: unknown = JSON.parse(raw);
     const values = Array.isArray(parsed) ? parsed
       : parsed && typeof parsed === "object" && Array.isArray((parsed as Record<string, unknown>).results)
         ? (parsed as { results: unknown[] }).results : [];
-    return normalizeHistoricalResults(values).results;
+    const { results } = normalizeHistoricalResults(values);
+    lastRead = { raw, results };
+    return results.slice();
   } catch {
     return [];
   }
