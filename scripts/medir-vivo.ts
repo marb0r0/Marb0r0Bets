@@ -22,7 +22,7 @@ type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, 
 export type MinuteRow = [kickoff: string, home: string, away: string, goals: Array<[number, 0 | 1]>, reds: Array<[number, 0 | 1]>];
 type PeriodRow = [id: string, home: number[], away: number[]];
 /** Muda quando muda a conta, para se medir logo de novo. */
-const EDITION = 3;
+const EDITION = 4;
 type State = { meses: Record<string, string>; medido?: string; v?: number };
 
 export const MOMENTS = [20, 30, 45, 55, 65, 75] as const;
@@ -62,7 +62,7 @@ export function measureFootball(games: ReadonlyArray<{ league: string; row: Minu
  * Cada previsão só conhece os jogos anteriores. O ritmo que se usa a medir um jogo também só foi aprendido em jogos mais
  * antigos; o que se publica aprende com todos.
  */
-export function measureSport(sport: SportMoment["sport"], league: string, rows: readonly SportRow[], periods: ReadonlyMap<string, PeriodRow>, count: number, params: { k: number; carry: number }): { celulas: Record<string, MeasureCell>; ritmo: Rhythm | null; golos: ScoreRhythm | null } {
+export function measureSport(sport: SportMoment["sport"], league: string, rows: readonly SportRow[], periods: ReadonlyMap<string, PeriodRow>, count: number, params: { k: number; carry: number }, only: ReadonlySet<string> | null = null): { celulas: Record<string, MeasureCell>; ritmo: Rhythm | null; golos: ScoreRhythm | null } {
   const cells: Record<string, MeasureCell> = {}, model = newPointsModel(params.k, params.carry), past: Array<{ home: number; away: number; hs: number; as: number }> = [], samples: RhythmSample[] = [], scores: ScoreSample[] = [], byScore = isGoalSport(sport) || sport === "american-football", unit = leadUnit(sport), start = Math.floor(rows.length / 4);
   let shape = PLAIN_SHAPE, rhythm: Rhythm | null = null, pace: ScoreRhythm | null = null, learnedAt = 0;
   rows.forEach(([id, at, home, away, hs, as, season, extra], i) => {
@@ -73,7 +73,7 @@ export function measureSport(sport: SportMoment["sport"], league: string, rows: 
     const after = (done: number): [number, number] => { const sum = (list: number[]) => list.slice(0, done).reduce((s, v) => s + v, 0); return [sum(usable![1]), sum(usable![2])]; };
     if (byScore && scores.length - learnedAt >= 600) { pace = learnScoreRhythm(scores, unit); learnedAt = scores.length; }
     if (!byScore && samples.length - learnedAt >= 600) { rhythm = learnRhythm(samples); learnedAt = samples.length; }
-    if (usable && i >= start && past.length > 150 && (pace || rhythm)) for (let done = 1; done < count; done++) {
+    if (usable && (!only || only.has(id)) && i >= start && past.length > 150 && (pace || rhythm)) for (let done = 1; done < count; done++) {
       const now = after(done), left = 1 - done / count;
       const view = liveGrid(sport, seen, { total: sd.total, margem: sd.margem }, now, left, { forma: shape, ritmo: rhythm ?? undefined, golos: pace ?? undefined });
       const choices = sportChoices({ sport, home, away, cells: view, mean: mean || pre.total });
@@ -181,7 +181,9 @@ export async function measureLive({ read, write, now, log, pause, leagues, budge
       }
       // As equipas que se cruzam em várias provas aprendem com todas; só se medem os jogos desta.
       const rows = leaguesOf(group).flatMap((l) => read<SportRow[]>(`modalidades/${l.slug}.json`, [])).sort((a, b) => a[1] - b[1]);
-      const { celulas, ritmo, golos } = measureSport(s.sport, s.slug, rows, periods, s.periodos, points);
+      // Aprende-se com os parciais de todo o grupo; medem-se só os jogos desta prova.
+      const pooled = new Map(leaguesOf(group).flatMap((l) => (l.slug === s.slug ? [...periods.values()] : read<PeriodRow[]>(`periodos/${l.slug}.json`, []))).map((r) => [r[0], r]));
+      const { celulas, ritmo, golos } = measureSport(s.sport, s.slug, rows, pooled, s.periodos, points, new Set(periods.keys()));
       file.desportos[s.slug] = closed(celulas);
       if (ritmo || golos) rhythms[group] = { ...(ritmo ? { ritmo } : {}), ...(golos ? { golos } : {}) };
     }

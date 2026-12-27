@@ -9,7 +9,7 @@
 .agora-desportos button { display: inline-flex; flex: none; align-items: center; gap: 7px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 999px; background: var(--surface); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .agora-desportos button[aria-pressed="true"] { background: #1f5a43; color: #fbf8f1; }
 .agora-desportos b { font-variant-numeric: tabular-nums; opacity: 0.75; }
-.agora-jogos { scrollbar-width: thin; padding-bottom: 8px; list-style: none; scroll-snap-type: x proximity; }
+.agora-jogos { scrollbar-width: thin; padding-bottom: 8px; list-style: none; align-items: flex-start; scroll-snap-type: x proximity; }
 .agora-jogos li { flex: 0 0 min(264px, 78vw); display: grid; scroll-snap-align: start; content-visibility: auto; contain-intrinsic-size: 264px 112px; }
 .agora-jogo { display: grid; align-content: start; gap: 7px; min-width: 0; padding: 11px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .agora-topo { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13px; color: var(--text-muted); }

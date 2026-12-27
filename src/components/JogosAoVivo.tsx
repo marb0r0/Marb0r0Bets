@@ -19,21 +19,25 @@ export function useOtherSports(): MultiSportEvent[] | null {
   const [events, setEvents] = useState<MultiSportEvent[] | null>(null);
   const live = events?.some((e) => e.phase === "in") ?? false;
   useEffect(() => {
-    let active = true, busy = false;
+    let active = true, busy = false, first = true, timerId = 0;
+    const arrived: MultiSportEvent[] = [];
+    // Na primeira vez os jogos aparecem à medida que chegam; depois troca-se tudo de uma vez.
+    const onPart = (events: MultiSportEvent[]) => { if (!first || !events.length) return; arrived.push(...events); if (!timerId) timerId = window.setTimeout(() => { timerId = 0; if (active && first) setEvents((before) => (before && before.length >= arrived.length ? before : [...arrived])); }, 250); };
     const load = async () => {
       if (document.hidden || busy) return;
       busy = true;
       try {
         // De manhã cedo ainda decorrem jogos americanos do dia anterior.
         const today = footballDateKey(0), days = Number(lisbonTime(new Date().toISOString()).slice(0, 2)) < 10 ? [addDays(today, -1), today] : [today];
-        const lists = await Promise.all(days.map((day) => loadMultiSportEventsForDateStr(dashed(day)).catch((): MultiSportEvent[] => [])));
+        const lists = await Promise.all(days.map((day) => loadMultiSportEventsForDateStr(dashed(day), true, undefined, onPart).catch((): MultiSportEvent[] => [])));
+        first = false;
         if (active) setEvents(lists.flat());
       } finally { busy = false; }
     };
     void load();
     const timer = window.setInterval(() => void load(), live ? 25_000 : 90_000), wake = () => void load();
     document.addEventListener("visibilitychange", wake);
-    return () => { active = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", wake); };
+    return () => { active = false; window.clearInterval(timer); window.clearTimeout(timerId); document.removeEventListener("visibilitychange", wake); };
   }, [live]);
   return events;
 }

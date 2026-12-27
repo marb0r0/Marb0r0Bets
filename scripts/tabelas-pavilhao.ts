@@ -63,7 +63,7 @@ export function findPlace(name: string, linhas: readonly Row[]): number | null {
   const same = linhas.filter(([, team]) => nameLikeness(clean, team) === 1), hits = same.length ? same : linhas.filter(([, team]) => shortNameOf(clean, team));
   return hits.length === 1 ? hits[0][0] : null;
 }
-type Official = { grupo: Group; artigo: string; linhas: Row[]; jogos?: SportRow[] } | { grupo: Group; falta: string };
+type Official = { grupo: Group; artigo: string; linhas: Row[]; jogos?: SportRow[]; pista?: string } | { grupo: Group; falta: string };
 /** Os textos de uma página, um por elemento, sem código nem estilos. */
 const tokens = (html: string): string[] => html.replace(/<(style|script|noscript)\b[\s\S]*?<\/\1>/gi, "").split(/<[^>]+>/).map((t) => plain(t)).filter(Boolean);
 /** "PÓVOA AC /BODEGÃO/CCR": o patrocinador não é nome. */
@@ -83,7 +83,7 @@ export function handballTable(html: string, season: string): Row[] | string {
 }
 async function readHandball(season: string, page: (url: string) => Promise<string>): Promise<Official> {
   const html = await page(FPA), linhas = handballTable(html, season);
-  return typeof linhas === "string" ? { grupo: "andebol", falta: linhas } : { grupo: "andebol", artigo: "Federação de Andebol de Portugal", linhas, jogos: handballGames(tokens(html), club) };
+  return typeof linhas === "string" ? { grupo: "andebol", falta: linhas } : { grupo: "andebol", artigo: "Federação de Andebol de Portugal", linhas, jogos: handballGames(tokens(html), club), pista: [...html.matchAll(/\{[^{}]{40,900}\}/g)].map(([t]) => t).filter((t) => /PORTO/.test(t) && !/CLASSIFICACAO/.test(t)).slice(0, 2).join(" || ").slice(0, 1500) };
 }
 /** A tabela da 1.ª fase, pela ordem oficial: equipa, pontos, jogos, vitórias e derrotas. */
 export function volleyTable(html: string): Row[] {
@@ -104,11 +104,11 @@ async function readVolley(grupo: Group, name: RegExp, year: number, page: (url: 
 }
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; events: readonly MultiSportEvent[]; fetcher?: typeof fetch; pause: () => Promise<unknown> };
 /** Muda quando muda a lista de provas, para reler logo. */
-const EDITION = 7;
+const EDITION = 8;
 type Saved = { em: string; v?: number; provas: Record<string, { ate: number; artigo: string; linhas: Row[] }> };
 export async function collectHallTables({ read, write, now, log, events, fetcher = fetch, pause }: Tools): Promise<void> {
   const nowMs = now.getTime(), before = read<Saved | null>("tabelas-pavilhao.json", null);
-  const games: SportRow[] = [];
+  const games: SportRow[] = [], hints: string[] = [];
   let saved: Saved = before ?? { em: "", provas: {} };
   const ask = async (query: string) => {
     const response = await fetcher(`${API}?${query}&redirects=1&format=json&formatversion=2&maxlag=5`, { headers: { "user-agent": "Marb0r0Bets/1.0 (https://github.com/marb0r0/Marb0r0Bets)" }, signal: AbortSignal.timeout(20_000) });
@@ -141,12 +141,13 @@ export async function collectHallTables({ read, write, now, log, events, fetcher
       try {
         const got = await read();
         if ("falta" in got) notes.push(`${got.grupo} Portugal: ${got.falta}`);
-        else { if (got.jogos) games.push(...got.jogos); next.provas[`${got.grupo}|Portugal`] = { ate: nowMs, artigo: got.artigo, linhas: got.linhas }; notes.push(`${got.grupo} Portugal: ${got.linhas.length} equipas`); }
+        else { if (got.jogos) games.push(...got.jogos); if (got.pista) hints.push(got.pista); next.provas[`${got.grupo}|Portugal`] = { ate: nowMs, artigo: got.artigo, linhas: got.linhas }; notes.push(`${got.grupo} Portugal: ${got.linhas.length} equipas`); }
       } catch (error) { notes.push(`Portugal: ${error instanceof Error ? error.message : error}`); }
       await pause();
     }
     saved = next;
     write("tabelas-pavilhao.json", saved);
+    if (hints.length) log(`pista andebol: ${hints[0]}`);
     log(`tabelas de pavilhão: ${notes.join("; ")}`);
   }
   updateHandballPt({ read, write, log, events }, games);
