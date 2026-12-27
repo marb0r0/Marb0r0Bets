@@ -3,7 +3,7 @@ import { percentText } from "../lib/percentagem";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, ChevronRight, Plus, X } from "lucide-react";
 import { TIERS } from "../lib/bet-tiers";
-import { counted, dayTally, linesOf, multiLines, sortLines, summaryLines, type DaySummary, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
+import { counted, dayTally, linesOf, messageLines, multiLines, sortLines, summaryLines, type DaySummary, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
 import { loadAlerts, saveAlerts } from "../lib/avisos-prefs";
 import { ODD_CHOICES, oddName, parseOdd, showsOdd } from "../lib/odd-vivo";
 import { markSeen, seenAt } from "../lib/conversa-client";
@@ -20,6 +20,8 @@ import { dayName } from "./ApostasDoDia";
 import { useBank, Valor } from "./Banca";
 import { BrandSymbol } from "./Brand";
 import SportIcon from "./SportIcon";
+import { Escrever, Mensagem } from "./Mensagens";
+import { isAdmin } from "../lib/role";
 import Multipla, { multiState } from "./Multipla";
 import TiposAposta from "./TiposAposta";
 import JogosAoVivo from "./JogosAoVivo";
@@ -159,7 +161,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
   const multis = useMemo(() => (feed?.multiplas ?? []).filter((m) => !min || multiOdds(m) >= min), [feed, min]);
   const lines = useMemo(() => {
     const chosen = tips.filter((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport)), whole = filter === "todas" && !league && !sport;
-    const all = sortLines([...linesOf(chosen, whole ? feed?.eventos ?? [] : []), ...(league || sport ? [] : multiLines(multis.filter((m) => fitsState(multiState(m), filter)))), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]), yesterday = dayOf(new Date(Date.now() - 86_400_000).toISOString());
+    const all = sortLines([...linesOf(chosen, whole ? feed?.eventos ?? [] : []), ...(whole ? messageLines(feed?.mensagens ?? []) : []), ...(league || sport ? [] : multiLines(multis.filter((m) => fitsState(multiState(m), filter)))), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]), yesterday = dayOf(new Date(Date.now() - 86_400_000).toISOString());
     return older ? all : all.filter((l) => l.dia >= yesterday);
   }, [tips, multis, feed, older, filter, league, sport, today]);
   const betsOf = useMemo(() => { const count = new Map<string, number>(); for (const t of tips) count.set(t.matchId, (count.get(t.matchId) ?? 0) + 1); return count; }, [tips]);
@@ -179,21 +181,21 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
     last.current = end;
     if (first || stuck.current) toEnd(first ? "instant" : "smooth"); else setFresh((n) => n + (before < 0 ? 1 : lines.length - 1 - before));
   }, [lines, toEnd]);
-  useEffect(() => { const end = tips.reduce((em, t) => (t.em > em ? t.em : em), feed?.em ?? ""); if (end) markSeen(end); }, [tips, feed]);
+  useEffect(() => { const end = [...tips, ...(feed?.mensagens ?? [])].reduce((em, t) => (t.em > em ? t.em : em), feed?.em ?? ""); if (end) markSeen(end); }, [tips, feed]);
   const onScroll = () => { const el = box.current; if (!el) return; stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; setAway(!stuck.current); if (stuck.current) setFresh(0); };
 
-  const unreadId = firstUnread ? lines.find((l) => l.tipo === "aposta" && l.em > firstUnread)?.id : undefined;
+  const unreadId = firstUnread ? lines.find((l) => (l.tipo === "aposta" || l.tipo === "mensagem") && l.em > firstUnread)?.id : undefined;
   const days = [...new Set(lines.map((l) => l.dia))].map((day) => [day, lines.filter((l) => l.dia === day)] as const);
   const row = (l: Line) => l.tipo === "aposta"
     ? <Cartao tip={l.aposta} game={feed?.jogos[l.aposta.matchId]} bank={bank} slip={slip} togglePick={togglePick} onOpen={(t) => (t.sport ? onOpenSport(t.casa_.nome) : onOpenGame(t.matchId, t.kickoff))} />
-    : l.tipo === "resumo" ? <Resumo dia={l.dia === today ? "Hoje" : dayName(l.dia)} resumo={l.resumo} /> : l.tipo === "fecho" ? <Resultado tip={l.aposta} tally={dayTally(every, l.aposta)} /> : l.tipo === "multipla" ? <Multipla id={`multi-${l.multipla.id.replace(/[^\w-]/g, "_")}`} multi={l.multipla} slip={slip} togglePick={togglePick} /> : l.tipo === "fecho-multipla" ? <Multipla fecho multi={l.multipla} slip={slip} togglePick={togglePick} /> : <Evento event={l.evento} onPicks={onPicks} />;
+    : l.tipo === "resumo" ? <Resumo dia={l.dia === today ? "Hoje" : dayName(l.dia)} resumo={l.resumo} /> : l.tipo === "mensagem" ? <Mensagem mensagem={l.mensagem} /> : l.tipo === "fecho" ? <Resultado tip={l.aposta} tally={dayTally(every, l.aposta)} /> : l.tipo === "multipla" ? <Multipla id={`multi-${l.multipla.id.replace(/[^\w-]/g, "_")}`} multi={l.multipla} slip={slip} togglePick={togglePick} /> : l.tipo === "fecho-multipla" ? <Multipla fecho multi={l.multipla} slip={slip} togglePick={togglePick} /> : <Evento event={l.evento} onPicks={onPicks} />;
   const following = feed?.seguidos ?? 0;
 
   return (
     <div className="ao-vivo-pagina">
     <JogosAoVivo matches={matches} sport={sport} onSport={(next) => { stuck.current = true; last.current = ""; setLeague(""); setSport(next); }} betsOf={betsOf} onOpenGame={onOpenGame} onOpenSport={onOpenSport} />
     <div className="conversa">
-      <section className="conversa-janela" aria-label="Conversa das apostas ao vivo">
+      <section className={`conversa-janela${isAdmin() ? " is-dono" : ""}`} aria-label="Conversa das apostas ao vivo">
         <header className="conversa-topo">
           <BrandSymbol size={44} />
           <div><h2>Apostas ao vivo</h2><p className={following ? "is-vivo" : undefined} aria-live="polite">{following ? <><i aria-hidden="true" />{following === 1 ? "A seguir 1 jogo" : `A seguir ${following} jogos`}</> : feed ? "Sem jogos a decorrer" : failed ? "Sem ligação" : "A ligar…"}</p></div>
@@ -208,7 +210,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
           {hidden && !older && <button type="button" className="conversa-antes" onClick={() => { stuck.current = false; setOlder(true); }}>Ver dias anteriores</button>}
           {!lines.length && !tips.length && every.length > 0 && <p className="conversa-nada">Ainda não saiu nenhuma aposta {oddName(min).toLowerCase()}. Quanto mais alta a odd, menos vezes acerta.</p>}
           {!lines.length && tips.length > 0 && <p className="conversa-nada">Nenhuma aposta com este filtro{hidden ? " nos últimos dois dias" : ""}.</p>}
-          {!lines.length && !every.length && !multis.length && (
+          {!lines.length && !every.length && !multis.length && !feed?.mensagens?.length && (
             <div className="conversa-vazia">
               <BrandSymbol size={64} />
               <h3>{failed && !feed ? "Não consegui ler a conversa" : "Ainda não há apostas ao vivo"}</h3>
@@ -230,6 +232,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
             </section>
           ))}
         </div>
+        {isAdmin() && <Escrever onSent={() => { stuck.current = true; toEnd("smooth"); }} />}
         {away && <button type="button" className="conversa-fim" onClick={() => toEnd("smooth")} aria-label={fresh ? `${fresh} mensagens novas. Ir para o fim` : "Ir para o fim"}>{fresh > 0 && <b>{fresh}</b>}<ArrowDown size={20} /></button>}
       </section>
 

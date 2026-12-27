@@ -46,7 +46,7 @@ const answer = (url) => {
     const tip = (matchId, match, market, title, probability, odds, more = {}) => { const [casa, fora] = match.split(" – "); return { day: day(at(0)), tier: odds > 1.6 ? "arriscadas" : "normais", matchId, match, kickoff: at(-60), market, title, probability, odds, vivo: true, em: at(-12), minuto: "HT", ao: [1, 0], liga: "Liga Portugal", casa_: { nome: casa, logo: null }, fora_: { nome: fora, logo: null }, porque: "Esperamos mais 1,5 golos até ao fim.", ...more }; };
     const leg = (n, match, title, probability, more = {}) => ({ matchId: `77${n}`, match, kickoff: today(at(n * 60)), market: "Over 1,5", title, probability, ...more }), multi = (n, pernas, more = {}) => ({ id: `${day(at(0))}|${n}`, day: day(at(0)), em: at(-30), pernas, ...more });
     const multiplas = [multi(1, [leg(1, "Benfica – Braga", "Mais de 1,5 golos", 0.84), leg(2, "Utah Jazz – Sacramento Kings", "Utah Jazz marca 106 ou mais pontos", 0.72, { sport: "basketball" })]), multi(2, [leg(-2, "Santa Clara – Estrela", "Santa Clara ou empate", 0.8, { won: true, score: "4–0" }), leg(-1, "Coventry City – Chelsea", "Coventry City marca pelo menos 1 golo", 0.75, { won: false, score: "0–3" }), leg(1, "FC Porto – Estoril", "FC Porto vence", 0.73, { ao: [2, 0], minuto: "58'" })], { won: false, fim: at(-10) })];
-    return { conversa: { em: at(0), multiplas, multiplasConta: { n: 9, certas: 4, previstas: 4.2, desde: day(at(-9000)) }, eventos: [], jogos: { 9002: { h: 2, a: 0, f: "in", d: "58'", v: [0, 0], g: 0 } }, seguidos: 3, tipos: [{ tipo: "golos", total: { n: 13, certas: 7, previstas: 9.8 }, pausa: { desde: at(-90), antes: { n: 13, certas: 7, previstas: 9.8 }, teste: { n: 6, certas: 4, previstas: 4.5 } } }, { tipo: "dupla", total: { n: 6, certas: 4, previstas: 4.7 } }], apostas: [tip("9002", "FC Porto – Estoril", "Over 2,5", "Mais de 2,5 golos", 0.76, 1.32), tip("9002", "FC Porto – Estoril", "Over 3,5", "Mais de 3,5 golos", 0.54, 1.86, { alta: true, em: at(-5) }), tip("9006", "Coventry City – Chelsea", "Over 0,5", "Mais de 0,5 golos", 0.8, 1.25, { em: at(-50), won: false, score: "0–0", fim: at(-9) })] } };
+    return { conversa: { em: at(0), mensagens: [{ id: "msg-1", em: at(-7), texto: "Boa noite!\nHoje há jogo grande às 20:15." }], multiplas, multiplasConta: { n: 9, certas: 4, previstas: 4.2, desde: day(at(-9000)) }, eventos: [], jogos: { 9002: { h: 2, a: 0, f: "in", d: "58'", v: [0, 0], g: 0 } }, seguidos: 3, tipos: [{ tipo: "golos", total: { n: 13, certas: 7, previstas: 9.8 }, pausa: { desde: at(-90), antes: { n: 13, certas: 7, previstas: 9.8 }, teste: { n: 6, certas: 4, previstas: 4.5 } } }, { tipo: "dupla", total: { n: 6, certas: 4, previstas: 4.7 } }], apostas: [tip("9002", "FC Porto – Estoril", "Over 2,5", "Mais de 2,5 golos", 0.76, 1.32), tip("9002", "FC Porto – Estoril", "Over 3,5", "Mais de 3,5 golos", 0.54, 1.86, { alta: true, em: at(-5) }), tip("9006", "Coventry City – Chelsea", "Over 0,5", "Mais de 0,5 golos", 0.8, 1.25, { em: at(-50), won: false, score: "0–0", fim: at(-9) })] } };
   }
   if (p === "/api/dados/escolhas") return { escolhas: PICKS };
   if (p.includes("multi-sport/scoreboard")) return { events: (q.get("date") ?? "").replace(/-/g, "") === day(at(0)).replace(/-/g, "") ? SPORTS[q.get("slug")] ?? [] : [] };
@@ -96,7 +96,7 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
     check(shown.wide <= 1, `${name}, múltiplas: sai ${shown.wide} px para fora do ecrã`);
     if (shots) await page.screenshot({ path: path.join(shots, `multiplas-${screen}.png`), fullPage: true });
   }
-  if (id === "vivo") { has("jogos a decorrer"); has("FC Porto"); has("Los Angeles Lakers"); has("Boston Bruins"); has("Stade Toulousain"); hasNot("\n1'\n"); has("Mais de 2,5 golos"); has("Onde acertamos"); has("Em teste: 4 certas em 6"); has("Múltipla 2 errada"); has("Múltipla 1"); has("0 em 1");
+  if (id === "vivo") { has("jogos a decorrer"); has("FC Porto"); has("Los Angeles Lakers"); has("Boston Bruins"); has("Stade Toulousain"); hasNot("\n1'\n"); has("Mais de 2,5 golos"); has("Onde acertamos"); has("Em teste: 4 certas em 6"); has("Hoje há jogo grande"); check(!(await page.getByLabel("Mensagem para a app e para o Telegram").count()), `${name}: uma conta normal não pode ver a caixa de escrita`); has("Múltipla 2 errada"); has("Múltipla 1"); has("0 em 1");
     if (shots) await page.locator(".conversa-janela").screenshot({ path: path.join(shots, `conversa-${screen}.png`) });
     await page.getByLabel("Odd mínima").selectOption("1.65");
     await page.waitForTimeout(400);
@@ -116,6 +116,28 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
     const modal = await page.getByRole("dialog").innerText().catch(() => "");
     check(!/Dixon|ρ|Quartos/.test(modal), `${name}: a análise mostra termos técnicos`);
     if (shots) await page.screenshot({ path: path.join(shots, `analise-${screen}.png`) });
+  }
+  if (id === "vivo") {
+    // A mesma página com a conta de administrador.
+    const boss = await context.newPage(), sent = [];
+    await boss.route("**/*", (route) => {
+      const url = new URL(route.request().url());
+      if (url.origin === base && !url.pathname.startsWith("/api/")) return route.continue();
+      if (route.request().resourceType() === "image") return route.abort();
+      if (url.pathname === "/api/conversa" && route.request().method() === "POST") { const body = route.request().postDataJSON(); sent.push(body); return route.fulfill({ json: { mensagem: { id: body.id, em: at(1), texto: body.texto }, telegram: 2 } }); }
+      const body = answer(url);
+      return route.fulfill({ status: body ? 200 : 503, json: body && url.pathname.startsWith("/api/auth") ? { ...body, role: "admin" } : body ?? {} });
+    });
+    await boss.goto(`${base}/?pagina=vivo`);
+    const field = boss.getByLabel("Mensagem para a app e para o Telegram");
+    if (shots) { await field.waitFor({ timeout: 15_000 }).catch(() => undefined); await boss.waitForTimeout(800); await boss.screenshot({ path: path.join(shots, `dono-antes-${screen}.png`) }); }
+    await field.fill("Esta noite há clássico.", { timeout: 15_000 }).catch(() => check(false, `${name}: o administrador não consegue escrever`));
+    await boss.getByRole("button", { name: "Enviar mensagem" }).click({ timeout: 5000 }).catch(() => undefined);
+    await boss.waitForTimeout(900);
+    const text = await boss.locator("main").innerText();
+    check(sent.length === 1 && text.includes("Esta noite há clássico.") && text.includes("em 2 conversas do Telegram"), `${name}: a mensagem do administrador não aparece`);
+    check(await field.evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el; }), `${name}: a caixa de escrita está tapada`);
+    if (shots) await boss.screenshot({ path: path.join(shots, `dono-${screen}.png`) });
   }
   await context.close();
 }

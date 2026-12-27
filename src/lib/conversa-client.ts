@@ -1,5 +1,6 @@
 /** A conversa das apostas ao vivo no aparelho: uma só leitura para o menu, para a página e para os resultados. */
 import type { Feed } from "./conversa.ts";
+import type { OwnerMessage } from "./mensagens.ts";
 import { timeoutSignal } from "./timeout-signal.ts";
 
 const EVERY = 30_000, BACKGROUND = 60_000, FRESH = 20_000;
@@ -12,12 +13,38 @@ async function read(): Promise<Feed | null> {
     const response = await fetch("/api/conversa", { signal: timeoutSignal(25_000) });
     const next = response.ok ? ((await response.json()) as { conversa?: Feed }).conversa : null;
     // Uma cópia mais velha, vinda de uma cache pelo caminho, não substitui a que já se vê.
-    if (next && Array.isArray(next.apostas) && (!feed || next.em >= feed.em)) feed = next;
+    if (next && Array.isArray(next.apostas) && (!feed || next.em >= feed.em)) feed = withOwn(next);
     failed = !next;
   } catch { failed = true; }
   at = Date.now();
   tellAll();
   return feed;
+}
+// A resposta pode vir de uma cópia com uns segundos: o que se acabou de escrever ou apagar aqui manda.
+let written: OwnerMessage[] = [];
+const erased = new Set<string>();
+function withOwn(next: Feed): Feed {
+  const list = next.mensagens ?? [], known = new Set(list.map((m) => m.id));
+  written = written.filter((m) => !known.has(m.id) && Date.now() - Date.parse(m.em) < 120_000);
+  return { ...next, mensagens: [...list, ...written].filter((m) => !erased.has(m.id)) };
+}
+const refresh = () => { if (feed) feed = withOwn(feed); tellAll(); };
+/** Só com a conta de administrador: o servidor recusa qualquer outra. Devolve a quantas conversas do Telegram chegou. */
+export async function writeMessage(id: string, texto: string): Promise<{ telegram: number } | { erro: string }> {
+  try {
+    const response = await fetch("/api/conversa", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, texto }), signal: timeoutSignal(40_000) });
+    const data = (await response.json().catch(() => ({}))) as { mensagem?: OwnerMessage; telegram?: number };
+    if (response.ok && data.mensagem) { written = [...written, data.mensagem]; refresh(); return { telegram: data.telegram ?? 0 }; }
+    return { erro: response.status === 401 || response.status === 403 ? "Só a conta de administrador pode escrever. Volta a entrar." : response.status === 429 ? "Muitas mensagens seguidas. Espera um minuto." : "Não consegui publicar. Tenta outra vez." };
+  } catch { return { erro: "Sem resposta do servidor. Podes tentar outra vez: não sai repetida." }; }
+}
+export async function eraseMessage(id: string): Promise<boolean> {
+  try {
+    const response = await fetch(`/api/conversa?mensagem=${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin", signal: timeoutSignal(40_000) });
+    if (!response.ok && response.status !== 404) return false;
+    erased.add(id); written = written.filter((m) => m.id !== id); refresh();
+    return true;
+  } catch { return false; }
 }
 export function readConversa(): Promise<Feed | null> {
   if (feed && Date.now() - at < FRESH) return Promise.resolve(feed);
@@ -51,5 +78,5 @@ export function markSeen(em: string): void { try { if (em > seenAt()) window.loc
 /** Apostas que chegaram desde a última visita. Na primeira vez não há nada por ler. */
 export function unread(): number {
   const seen = seenAt();
-  return seen && feed ? [...feed.apostas, ...(feed.multiplas ?? [])].filter((t) => t.em > seen).length : 0;
+  return seen && feed ? [...feed.apostas, ...(feed.multiplas ?? []), ...(feed.mensagens ?? [])].filter((t) => t.em > seen).length : 0;
 }

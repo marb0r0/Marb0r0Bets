@@ -184,3 +184,25 @@
   .conversa-filtros button { padding: 0 10px; }
 }
 @media (max-width: 480px) { .conversa-filtros > div { flex: 1 0 100%; justify-content: space-between; } .conversa-filtros > span { flex: 1 0 100%; } .conversa-filtros select { max-width: none; padding-left: 10px; font-size: 15px; } }
+
+/* Mensagens do administrador */
+.conversa-janela.is-dono { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.conversa-janela.is-dono .conversa-fim { bottom: 92px; }
+.conversa-escrever { grid-row: 4; display: grid; grid-template-columns: minmax(0, 1fr) 48px; gap: 0 8px; align-items: end; padding: 10px 14px; background: var(--surface); border-top: 1px solid var(--line); }
+.conversa-escrever textarea { display: block; width: 100%; box-sizing: border-box; min-height: 48px; max-height: 132px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--bg); color: var(--text); font: inherit; font-size: 16px; line-height: 1.4; resize: none; field-sizing: content; }
+.conversa-escrever textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.conversa-escrever button { display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: #1f5a43; color: #fbf8f1; cursor: pointer; }
+.conversa-escrever button:disabled { opacity: 0.45; cursor: default; }
+.conversa-escrever p { grid-column: 1 / -1; margin: 6px 4px 0; font-size: 13px; color: var(--text-muted); } .conversa-escrever p:empty { display: none; }
+.vivo-mensagem { padding: 12px 16px 14px; border-radius: 6px 20px 20px; background: #1f5a43; color: #fbf8f1; }
+.vivo-mensagem h3 { margin: 0 0 4px; font-size: 14px; color: #e0b04c; }
+.vivo-mensagem p { margin: 0; font-size: 16px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vivo-mensagem footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 6px 0 -8px; font-size: 14px; }
+.vivo-mensagem footer button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0; border: 0; background: none; color: #d5e2da; font: inherit; text-decoration: underline; cursor: pointer; }
+/* No telemóvel a caixa vai para cima: no fundo ficava por baixo do menu. */
+@media (max-width: 820px) {
+  .conversa-janela.is-dono { grid-template-rows: auto auto auto minmax(0, 1fr); }
+  .conversa-janela.is-dono > .conversa-mensagens { grid-row: 4; }
+  .conversa-janela.is-dono .conversa-escrever { grid-row: 3; padding: 8px 10px 10px; border-top: 0; border-bottom: 1px solid var(--line); }
+  .conversa-janela.is-dono .conversa-fim { bottom: 18px; }
+}

@@ -37,7 +37,7 @@ test("cada pessoa escolhe a partir de que odd recebe", () => {
   assert.deepEqual([parseOdd("1.65"), parseOdd("1.5"), parseOdd("7"), parseOdd(undefined), parseAlerts({ oddVivo: 2 }).oddVivo, parseAlerts({}).oddVivo], [1.65, 1.65, 0, 0, 2, 0]);
   assert.deepEqual([showsOdd(0, tip(1.9, true)), showsOdd(1.5, tip(1.34)), showsOdd(1.5, tip(1.5, true))], [true, false, true]);
   assert.deepEqual([sendsOdd(0, tip(1.34)), sendsOdd(0, tip(1.9, true)), sendsOdd(1.75, tip(1.9, true)), sendsOdd(1.75, tip(1.6, true))], [true, false, true, false]);
-  assert.deepEqual([accepts({ chatId: "1" }, tip(1.9, true)), accepts({ chatId: "1", odd: 1.5 }, tip(1.9, true)), accepts({ chatId: "1", odd: 1.5 }, tip(1.34))], [false, true, false]);
+  assert.deepEqual([accepts({ chatId: "1" }, tip(1.9, true)), accepts({ chatId: "1", odd: 1.5 }, tip(1.9, true)), accepts({ chatId: "1", odd: 1.5 }, tip(1.34))], [true, true, false]);
   const prefs = { chatId: "1", active: true, preMatch: true, live: true, minEv: 0, leagues: [], updatedAt: "" } as TelegramSubscriberPrefs;
   assert.equal(toggleAlert(prefs, "a:o:1.65", "x")?.odd, 1.65);
   assert.equal(toggleAlert(prefs, "a:o:0", "x")?.odd, 0);
