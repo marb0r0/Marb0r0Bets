@@ -12,6 +12,7 @@ import { alertsButtons, alertsText, chooseTeams, BOT_MENU, BUTTONS, dayPicksHead
 import { ensureButtons, handleCallback, prefsOf, UPDATES, viewText, type Callback } from "./telegram/botoes.ts";
 import { conversaTurn } from "../conversa.ts";
 import { sharedMemory } from "../memoria.ts";
+import { postMessage } from "../mensagens.ts";
 import { deliveredCards, sendCard, sendMulti } from "../telegram-cartoes.ts";
 import { noteChange, rememberTargets, type Target } from "../telegram-inscritos.ts";
 import { trackLiveCards } from "./telegram/tracking.ts";
@@ -1309,6 +1310,10 @@ async function handleBotWebhook(req: ApiRequest, res: ApiResponse) {
     }
     if (sentNow) { await persistStoreAsync(store); return res.status(200).json({ ok: true, command: parsed.command, sent: sentNow }); }
     reply = e(feed?.seguidos ? `Ainda não há apostas ao vivo abertas. A seguir ${feed.seguidos} ${feed.seguidos === 1 ? "jogo" : "jogos"}.` : "Não há jogos a decorrer neste momento. Usa /picks para ver os próximos.");
+  } else if (parsed.command === "mensagem") {
+    // Só a conversa privada do dono, a que está nas variáveis da Vercel. Num grupo qualquer pessoa podia escrever.
+    const owner = privateChat && getDefaultChatIds().includes(chatIdRaw), sent = owner ? await postMessage({ id: `tg-${chatIdRaw.slice(-4)}-${Number(update?.update_id) || Date.now()}`, texto: parsed.text }, { from: chatIdRaw }).catch(() => null) : null;
+    reply = e(!owner ? "Só o administrador pode escrever mensagens." : sent ? "Publicada na página Ao vivo e enviada a quem segue o bot." : "Escreve o texto a seguir ao comando, até 1000 letras. Exemplo: /mensagem Hoje há jogo grande às 20:15");
   } else if (parsed.command === "multiplas") {
     const today = dayOf(new Date().toISOString()), before = await deliveredCards(), feed = await conversaTurn().catch(() => null), after = await deliveredCards(), has = (sent: typeof after, id: string) => chatIdRaw in (sent[`multi|${id}`]?.chats ?? {});
     // As que acabaram de seguir sozinhas para esta conversa não se repetem.

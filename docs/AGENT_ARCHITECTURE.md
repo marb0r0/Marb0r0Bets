@@ -396,3 +396,8 @@ Das primeiras 42 apostas acertaram 25, para 31 prometidas. A falha está quase t
 - **Agora.** Esses campeonatos contam-se também à parte (`SMALL`). Com 4 em 13 ficam em pausa e só voltam depois de passarem o teste em segredo, já com as contas certas. O teste não tem os limites da prova (campeonato conhecido ou odd à vista) e lê também o registo guardado, para não se perder ao fim de dois dias e meio.
 - **Mais seguras.** O centro passa de 0,77 para 0,80 e o mínimo da prova de 0,72 para 0,76. Em 5 534 jogos de julho de 2026 em diante, 82,1% certas (previstas 81,4%); antes 79,2%. A odd média desce de 1,28 para 1,23: é troca de risco.
 - **Odds altas.** Deixam de se procurar as de cerca de 2,10 (48% certas); ficam entre 1,65 e 2,00.
+
+## Ao vivo e Telegram iguais; mensagens do administrador (27 de dezembro de 2026)
+
+- O bot recebe tudo o que a página Ao vivo mostra: apostas (também as de odd alta), resultados, múltiplas, resumo do dia, golos, expulsões e "Começam daqui a pouco". Golos e avisos seguem sem som. `/alertas` deixa cada conversa escolher.
+- `server/mensagens.ts`: o administrador escreve na página Ao vivo (`POST /api/conversa`) ou na conversa privada do dono com o bot (`/mensagem texto`). O servidor exige a sessão de administrador e a mesma origem. Guardam-se 10 dias na memória do servidor, à parte da conversa. Apagar retira da app e do Telegram. Os identificadores das conversas nunca saem do servidor.

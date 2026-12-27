@@ -7,6 +7,7 @@ import { betOutcome, betTest } from "./apostas-modalidades.ts";
 import { MARKET_TITLES, tierOf } from "./bet-tiers.ts";
 import { dayOf, hasSolidData, settlePick, type SavedPick } from "./day-picks.ts";
 import { calculateLiveForecast, type LiveForecast, type MatchView } from "./football.ts";
+import type { OwnerMessage } from "./mensagens.ts";
 import { isOpenMulti, type Multi, type MultiCount } from "./multiplas.ts";
 import type { OtherSport } from "./multi-sport-types.ts";
 import type { TypeState } from "./tipos.ts";
@@ -45,7 +46,7 @@ export type FeedEvent =
   | { id: string; em: string; tipo: "golo" | "vermelho"; jogo: string; equipa: string; texto: string; minuto: string; ao: [number, number] }
   | { id: string; em: string; tipo: "antes"; escolhas: SavedPick[] };
 export type GameState = { h: number; a: number; f: "pre" | "in" | "post"; d: string; v: [number, number]; /** Quando mudou o resultado. */ g: number; /** Decisão vista uma vez, à espera de confirmação. */ x?: Record<string, [won: 0 | 1, at: number]> };
-export type Feed = { em: string; apostas: LiveTip[]; eventos: FeedEvent[]; jogos: Record<string, GameState>; /** Jogos com previsão ao vivo neste momento. */ seguidos: number; /** Acerto por tipo de aposta e o que está em pausa. */ tipos?: TypeState[]; /** As múltiplas dos últimos dias e o que já acertaram. */ multiplas?: Multi[]; multiplasConta?: MultiCount | null };
+export type Feed = { em: string; apostas: LiveTip[]; eventos: FeedEvent[]; jogos: Record<string, GameState>; /** Jogos com previsão ao vivo neste momento. */ seguidos: number; /** Acerto por tipo de aposta e o que está em pausa. */ tipos?: TypeState[]; /** As múltiplas dos últimos dias e o que já acertaram. */ multiplas?: Multi[]; multiplasConta?: MultiCount | null; /** O que o administrador escreveu. */ mensagens?: OwnerMessage[] };
 export const EMPTY_FEED: Feed = { em: "", apostas: [], eventos: [], jogos: {}, seguidos: 0 };
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -315,7 +316,7 @@ export const isTip = (raw: unknown): raw is LiveTip => {
 };
 
 /** Uma linha da conversa, da mais antiga para a mais recente. */
-export type Line = { id: string; em: string; dia: string } & ({ tipo: "aposta"; aposta: LiveTip } | { tipo: "fecho"; aposta: LiveTip } | { tipo: "evento"; evento: FeedEvent } | { tipo: "resumo"; resumo: DaySummary } | { tipo: "multipla"; multipla: Multi } | { tipo: "fecho-multipla"; multipla: Multi });
+export type Line = { id: string; em: string; dia: string } & ({ tipo: "aposta"; aposta: LiveTip } | { tipo: "fecho"; aposta: LiveTip } | { tipo: "evento"; evento: FeedEvent } | { tipo: "resumo"; resumo: DaySummary } | { tipo: "mensagem"; mensagem: OwnerMessage } | { tipo: "multipla"; multipla: Multi } | { tipo: "fecho-multipla"; multipla: Multi });
 export type DaySummary = { certas: number; erradas: number; previstas: number; /** A certa com a odd mais alta. */ melhor: LiveTip | null };
 /** Uma linha a fechar cada dia, quando já não falta decidir nada desse dia. `quiet`: hoje já não há jogos a decorrer. */
 export function summaryLines(tips: readonly LiveTip[], today: string, quiet: boolean): Line[] {
@@ -332,6 +333,7 @@ export function dayTally(tips: readonly LiveTip[], tip: LiveTip): { certas: numb
   const done = counted(tips).filter((t) => t.day === tip.day && t.won !== undefined && (t.fim ?? "") <= (tip.fim ?? "9"));
   return { certas: done.filter((t) => t.won).length, total: done.length };
 }
+export const messageLines = (list: readonly OwnerMessage[]): Line[] => list.map((mensagem) => ({ id: `w:${mensagem.id}`, em: mensagem.em, dia: dayOf(mensagem.em), tipo: "mensagem", mensagem }));
 export function multiLines(list: readonly Multi[]): Line[] {
   return list.flatMap((multipla): Line[] => [
     { id: `m:${multipla.id}`, em: multipla.em, dia: dayOf(multipla.em), tipo: "multipla", multipla },

@@ -1,12 +1,25 @@
 import { dayTally, tipKey } from "../../src/lib/conversa.ts";
 import { cardPng, multiPng, resultPng } from "../cartao-imagem.ts";
+import { requireSameOrigin, requireSession } from "../auth.ts";
+import { postMessage, readMessages, removeMessage } from "../mensagens.ts";
 import { cardStatus } from "../telegram-cartoes.ts";
 import { conversaTurn, lastPrices, readTest } from "../conversa.ts";
-import { applySecurityHeaders, checkRateLimit, getClientAddress, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
+import { applySecurityHeaders, checkRateLimit, getClientAddress, parseJsonBody, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
 /** A conversa das apostas ao vivo, igual para todos. Ler também a faz avançar, no máximo uma vez a cada 45 segundos. */
 export default async function conversaHandler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
+  if (req.method === "POST" || req.method === "DELETE") {
+    // Escrever e apagar é só do administrador: quem decide é a sessão, não o que a página mostra.
+    res.setHeader("Cache-Control", "no-store");
+    if (!requireSameOrigin(req, res) || !requireSession(req, res)) return;
+    if (!checkRateLimit(`mensagem:${getClientAddress(req)}`, 20, 60_000).allowed) return res.status(429).json({ error: "rate_limited" });
+    try {
+      if (req.method === "DELETE") return res.status((await removeMessage(readQueryString(req, "mensagem") ?? "")) ? 200 : 404).json({ ok: true });
+      const sent = await postMessage(parseJsonBody(req) ?? {});
+      return sent ? res.status(200).json(sent) : res.status(400).json({ error: "invalid_message" });
+    } catch { return res.status(503).json({ error: "unavailable" }); }
+  }
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
   if (readQueryString(req, "odds") === "1") { res.setHeader("Cache-Control", "no-store"); return res.status(200).json({ odds: await lastPrices().catch(() => null), telegram: await cardStatus().catch(() => null) }); }
   // Para a recolha guardar o teste dos tipos em pausa, caso a memória do servidor se perca.
@@ -23,9 +36,9 @@ export default async function conversaHandler(req: ApiRequest, res: ApiResponse)
     return res.status(200).end?.(png);
   }
   try {
-    const feed = await conversaTurn();
+    const [feed, mensagens] = await Promise.all([conversaTurn(), readMessages()]);
     res.setHeader("Cache-Control", "public, s-maxage=15, stale-while-revalidate=30");
-    return res.status(200).json({ conversa: feed });
+    return res.status(200).json({ conversa: { ...feed, mensagens } });
   } catch {
     res.setHeader("Cache-Control", "no-store");
     return res.status(503).json({ error: "unavailable" });
