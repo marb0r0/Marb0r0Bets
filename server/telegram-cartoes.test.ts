@@ -15,7 +15,7 @@ function fake() {
 }
 
 test("cada aposta ao vivo segue uma vez para cada conversa e o cartão muda quando fecha", async () => {
-  const store = memory(), { calls, send } = fake(), options = { now, store, send, wait, draw: async () => Buffer.from("png") };
+  const store = memory(), { calls, send } = fake(), options = { now, store, send, wait, draw: async () => Buffer.from("png"), targets: async () => null };
   assert.deepEqual(await deliverCards({ ...EMPTY_FEED, apostas: [tip()] }, options), { enviados: 0, fechados: 0 }, "sem saber quem recebe não envia");
   await rememberTargets(["123456", "-1009876", "não é"], store);
   assert.deepEqual(await deliverCards({ ...EMPTY_FEED, apostas: [tip()] }, options), { enviados: 2, fechados: 0 });

@@ -49,7 +49,12 @@ const buttons = () => {
 /** Quem recebe as apostas ao vivo. A lista fica só na memória do servidor. */
 export const rememberTargets = (ids: string[], store: Store = cardStore()): Promise<void> => store.set("alvos", ids.filter((id) => CHAT.test(id)), KEEP);
 
-type Options = { now?: number; store?: Store; send?: Bot; draw?: (tip: LiveTip) => Promise<Buffer | null>; wait?: (ms: number) => Promise<unknown> };
+const readTargets = async (): Promise<string[] | null> => {
+  const list = await (await import("./handlers/telegram.ts")).liveTargets();
+  if (list) await rememberTargets(list).catch(() => undefined);
+  return list;
+};
+type Options = { targets?: () => Promise<string[] | null>; now?: number; store?: Store; send?: Bot; draw?: (tip: LiveTip) => Promise<Buffer | null>; wait?: (ms: number) => Promise<unknown> };
 const active = () => Boolean((process.env.TELEGRAM_BOT_TOKEN ?? "").trim());
 /** Envia um cartão a uma conversa; sem imagem vai o texto. */
 export async function sendCard(chat: string, tip: LiveTip, { send = bot, draw = cardPng }: Options = {}, art?: Buffer | null): Promise<Reply & { foto: boolean }> {
@@ -64,14 +69,13 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
   const none = { enviados: 0, fechados: 0 };
   if (!options.send && !active()) return none;
   const now = options.now ?? Date.now(), store = options.store ?? cardStore(), send = options.send ?? bot, draw = options.draw ?? cardPng, wait = options.wait ?? ((ms: number) => new Promise((done) => setTimeout(done, ms)));
-  const targets = await store.get<string[]>("alvos").catch(() => null);
-  // Sem a lista não se sabe quem pediu silêncio: espera pela próxima passagem do bot.
-  if (!targets) return none;
   const ledger = Object.fromEntries(Object.entries((await store.get<Ledger>("enviados").catch(() => null)) ?? {}).filter(([, s]) => now - s.em < KEEP * 1000));
   const save = () => store.set("enviados", ledger, KEEP);
   const fresh = feed.apostas.filter((t) => !t.bot && isOpen(t) && now - Date.parse(t.em) < AGE && !ledger[tipKey(t)]), ended = feed.apostas.filter((t) => { const s = ledger[tipKey(t)]; return s && !s.fechada && !isOpen(t); });
-  if (!targets.length && !ended.length) return none;
   if (!fresh.length && !ended.length) return none;
+  // Sem a lista não se sabe quem pediu silêncio: lê-se da base de dados ou espera-se pela próxima passagem do bot.
+  const targets = (await store.get<string[]>("alvos").catch(() => null)) ?? (await (options.targets ?? readTargets)().catch(() => null));
+  if (!targets || (!targets.length && !ended.length)) return none;
   // Marca antes de enviar: dois servidores ao mesmo tempo não mandam a dobrar.
   for (const t of targets.length ? fresh : []) ledger[tipKey(t)] = { em: now, foto: false, chats: {} };
   for (const t of ended) ledger[tipKey(t)].fechada = true;
@@ -101,3 +105,8 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
 }
 /** O que já seguiu para cada conversa, para o bot contar estas apostas nos resumos e aprender com elas. */
 export const deliveredCards = async (store: Store = cardStore()): Promise<Ledger> => (await store.get<Ledger>("enviados").catch(() => null)) ?? {};
+/** Só números, para conferir que os cartões estão a seguir. Nunca diz para quem. */
+export async function cardStatus(store: Store = cardStore()): Promise<{ conversas: number | null; enviados: number; fechados: number; comImagem: number }> {
+  const targets = await store.get<string[]>("alvos").catch(() => null), all = Object.values(await deliveredCards(store)).filter((s) => Object.keys(s.chats).length);
+  return { conversas: targets?.length ?? null, enviados: all.length, fechados: all.filter((s) => s.fechada).length, comImagem: all.filter((s) => s.foto).length };
+}

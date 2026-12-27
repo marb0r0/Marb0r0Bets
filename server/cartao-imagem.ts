@@ -74,7 +74,10 @@ async function crest(logo: string | null, fetcher: typeof fetch): Promise<string
   try {
     const response = await fetcher(url, { signal: AbortSignal.timeout(3500) }), bytes = response.ok ? Buffer.from(await response.arrayBuffer()) : Buffer.alloc(0);
     const type = bytes.subarray(1, 4).toString() === "PNG" ? "png" : bytes[0] === 0xff && bytes[1] === 0xd8 ? "jpeg" : bytes.subarray(8, 12).toString() === "WEBP" ? "webp" : null;
-    if (type && bytes.length < 900_000) out = `data:image/${type};base64,${bytes.toString("base64")}`;
+    // O desenhador não abre WebP, e é nesse formato que estão os emblemas da app.
+    const png = type === "webp" && bytes.length < 900_000 ? await (await import("sharp")).default(bytes).resize(248, 248, { fit: "inside" }).png().toBuffer() : null;
+    if (png) out = `data:image/png;base64,${png.toString("base64")}`;
+    else if (type && type !== "webp" && bytes.length < 900_000) out = `data:image/${type};base64,${bytes.toString("base64")}`;
   } catch { return null; }
   if (crestCache.size > 80) crestCache.clear();
   crestCache.set(url, out);

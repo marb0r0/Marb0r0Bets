@@ -93,6 +93,12 @@ export function getTargetSubscribers(store: TelegramStore, kind: "pre" | "live")
   return [...map.values()];
 }
 
+/** `null` quando não se consegue saber quem está inscrito. */
+export async function liveTargets(): Promise<string[] | null> {
+  const store = await hydrateStoreAsync();
+  return memoryUnknown() ? null : getTargetSubscribers(store, "live").map((s) => s.chatId);
+}
+
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
