@@ -1,5 +1,5 @@
 /* Escolha do desporto, lista dos prognósticos por jogo e tabela da contagem. */
-.desportos { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin-bottom: 18px; }
+.desportos { position: relative; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding: 2px; margin-bottom: 18px; }
 .desportos::-webkit-scrollbar { display: none; }
 .desportos button { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
 .desportos button b { font-size: 13px; font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -79,3 +79,4 @@ section.tabela-contagem { background: var(--surface); border-radius: 16px; paddi
 .tabela-contagem thead th { border-top: 0; font-size: 13px; font-weight: 500; color: var(--text-muted); } .tabela-contagem tbody th { font-size: 15px; font-weight: 500; } .tabela-contagem .is-total > * { font-weight: 750; }
 @media (max-width: 480px) { section.tabela-contagem { padding: 14px 14px 4px; } .tabela-contagem th, .tabela-contagem td { padding: 9px 4px; font-size: 14px; } .escolha-vista { width: 100%; } .escolha-vista button { flex: 1; padding: 0 6px; } }
 .agora-desportos button, .sport-chips button, .conversa-filtros button { border-radius: 12px; }
+@media (min-width: 900px) { .desportos { flex-wrap: wrap; overflow: visible; } }
