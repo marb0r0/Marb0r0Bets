@@ -11,7 +11,7 @@ import { cardPng, multiPng, resultPng, summaryPng } from "./cartao-imagem.ts";
 import { DAY, type Store } from "./memoria.ts";
 import { accepts, acceptsAll, acceptsMulti, cardStore, readTargets, type Target } from "./telegram-inscritos.ts";
 
-const AGE = 8 * 60_000, KEEP = 3 * DAY, SUMMARY_FROM = 22, MULTI_LEFT = 5 * 60_000, MULTI_AGE = 3 * 3_600_000, EVENT_AGE = 6 * 60_000;
+const AGE = 8 * 60_000, KEEP = 3 * DAY, SUMMARY_FROM = 22, MULTI_LEFT = 5 * 60_000, MULTI_AGE = 7 * 3_600_000, EVENT_AGE = 6 * 60_000;
 type Sent = { em: number; foto: boolean; chats: Record<string, number | null>; fechada?: true };
 type Ledger = Record<string, Sent>;
 type Reply = { ok: boolean; id: number | null };
@@ -95,7 +95,7 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
   const today = dayOf(new Date(now).toISOString()), hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" }).format(now)), yesterday = dayOf(new Date(now - DAY * 1000).toISOString());
   // O resumo segue à noite, quando já não há nada por decidir. Se os jogos acabarem de madrugada, espera pela manhã.
   const over = [hour >= 9 && hour < 13 ? yesterday : "", hour >= SUMMARY_FROM && !feed.seguidos ? today : ""].filter((day) => day && !ledger[`resumo|${day}`] && summaryLines(feed.apostas.filter((t) => t.day === day), today, true).length);
-  // Só antes do primeiro jogo e pouco depois de feita: se a memória se perder, não se repete a meio do dia.
+  // Só antes do primeiro jogo e até 7 horas depois de feita: o robô gratuito chega a falhar 4 horas seguidas, e se a memória se perder não se repete à noite.
   const multis = (feed.multiplas ?? []).filter((m) => isOpenMulti(m) && !ledger[`multi|${m.id}`] && multiStart(m) - now > MULTI_LEFT && now - Date.parse(m.em) < MULTI_AGE), closed = (feed.multiplas ?? []).filter((m) => { const s = ledger[`multi|${m.id}`]; return s && !s.fechada && !isOpenMulti(m); });
   // Golos, expulsões e o que vai começar: o mesmo que a página mostra, sem tocar no telefone.
   const news = feed.eventos.filter((e) => now - Date.parse(e.em) < EVENT_AGE && !ledger[`evento|${e.id}`]);
