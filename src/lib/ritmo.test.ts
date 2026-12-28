@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildNfl, nflSeason, readCsv } from "../../scripts/nfl-jogadores.ts";
+import { buildNfl, collectNfl, nflSeason, readCsv } from "../../scripts/nfl-jogadores.ts";
 import { minuteOf, readPace } from "./ritmo.ts";
 
 const play = (id: number, type: string, team: string, value: number, period = 1) => ({ play: { id: String(id), type: { type }, period: { number: period }, clock: { value }, team: { displayName: team } } });
@@ -20,5 +20,12 @@ test("NFL: quem jogou e não fez nada conta zero, e um nome que não bate certo 
   const stat = (team: string, name: string, more = {}) => ({ game_id: "G", team, player_display_name: name, position: "WR", receiving_yards: "71", receptions: "5", receiving_tds: "1", ...more });
   const out = buildNfl([g], [stat("DET", "Amon-Ra St. Brown"), stat("NYG", "Chig Okonkwo")], [snap("DET", "Amon-Ra St. Brown"), snap("DET", "Sem Bolas"), snap("DET", "Um Defesa", "CB"), snap("NYG", "Chigoziem Okonkwo"), snap("NYG", "Outro Jogador")]);
   assert.deepEqual(out["9"].lados.map((s) => s.j.map((j) => [j[1], j[4]])), [[["Amon-Ra St. Brown", [0, 0, 71, 5, 1]], ["Sem Bolas", [0, 0, 0, 0, 0]]], [["Outro Jogador", [0, 0, 0, 0, 0]]]]);
+  assert.deepEqual(buildNfl([g], [stat("DET", "Amon-Ra St. Brown")], [snap("DET", "Amon-Ra St. Brown"), snap("NYG", "Outro Jogador")]), {}, "sem a estatística das duas equipas o jogo espera");
   assert.deepEqual([nflSeason(Date.parse("2027-01-03T00:00:00Z")), nflSeason(Date.parse("2026-09-10T00:00:00Z"))], [2026, 2026]);
+});
+test("NFL: uma resposta cortada não apaga o que já havia, e sem lista de lesões fica a anterior", async () => {
+  const now = Date.parse("2026-12-28T00:00:00Z"), before = { em: 0, jogos: { "9": { at: now - 1000, liga: "nfl", lados: [{ eq: "DET", j: [] }, { eq: "NYG", j: [] }] as never } }, fora: ["DET|x"] };
+  await assert.rejects(collectNfl(before, now, (async () => new Response("game_id,season\n")) as typeof fetch), /já havia 1/);
+  const again = await collectNfl({ ...before, jogos: {} }, now, (async (url: string) => (String(url).includes("injuries") ? new Response("", { status: 500 }) : new Response("game_id,season\n"))) as typeof fetch);
+  assert.deepEqual(again.fora, ["DET|x"]);
 });

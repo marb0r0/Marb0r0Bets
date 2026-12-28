@@ -8,6 +8,7 @@
 import type { DayBet } from "../src/lib/aposta-dia.ts";
 import { lisbonTime } from "../src/lib/hora.ts";
 import { isOpenLeg, multiName, type Multi } from "../src/lib/multiplas.ts";
+import { outText, SPECIAL_SPORT, type SpecialPick } from "../src/lib/especiais.ts";
 import { sendsOdd } from "../src/lib/odd-vivo.ts";
 import { apiSportsDay, type ApiSport } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
@@ -278,6 +279,16 @@ export async function pushMultis(list: readonly Multi[], options: { now?: number
   await store.set("multiplas", next, 3 * DAY);
   const results = await Promise.all(due.map(({ m, device }) => send(device, JSON.stringify(multiMessage(m)), { ttl: 3 * 3600, topic: topicOf(`multi-${m.id}`) })));
   return results.filter((status) => status >= 200 && status < 300).length;
+}
+/** Um jogador escolhido ficou de fora: ainda dá tempo de não apostar nele. */
+export async function pushAbsent(list: readonly SpecialPick[], options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
+  const sports = new Map<(typeof SPECIAL_SPORT)[SpecialPick["fonte"]], SpecialPick[]>();
+  for (const p of list) sports.set(SPECIAL_SPORT[p.fonte], [...(sports.get(SPECIAL_SPORT[p.fonte]) ?? []), p]);
+  let sent = 0;
+  // Um aviso por desporto, com todos os que ficaram de fora.
+  for (const [desporto, own] of sports) sent += await pushAll({ title: pt(own.length === 1 ? "🚑 Um jogador escolhido ficou de fora" : `🚑 ${own.length} jogadores escolhidos ficaram de fora`), body: pt(own.length === 1 ? `${own[0].title}, ${own[0].match}. ${outText(own[0])}` : own.map((p) => p.title.replace(/ (faz|marca) .*$/, "")).join(", ")), tag: `fora-${own[0].matchId}-${own[0].quem}`.slice(0, 180), url: "/?pagina=prognosticos", icon: own[0].logos?.[0] ?? null, desporto },
+    (d) => d.prefs.vivo !== false && !d.prefs.semDesportos.includes(desporto) && !isQuiet(d.prefs, options.now ?? Date.now()), 3600, options);
+  return sent;
 }
 export const multiMessage = (m: Multi): Message => {
   const left = m.pernas.find(isOpenLeg)!, started = left.ao ? `Está ${left.ao[0]}–${left.ao[1]}.` : `Começa às ${lisbonTime(left.kickoff)}.`;

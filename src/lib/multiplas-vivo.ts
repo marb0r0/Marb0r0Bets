@@ -3,15 +3,16 @@ import { settlePick } from "./day-picks.ts";
 import { settleSportPick, type SavedSportPick } from "./escolhas-modalidades.ts";
 import type { MatchView } from "./football.ts";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
-import { closeMulti, isOpenLeg, type Multi, type MultiLeg } from "./multiplas.ts";
+import { closeMulti, isOpenLeg, legKey, type Multi, type MultiLeg } from "./multiplas.ts";
 
 const OFF = /postp|canc|aband|adiad|susp/i, EXTRA = /aet|pen|prolong/i;
-export function followMultis(list: readonly Multi[], { matches, events = [], now }: { matches: ReadonlyMap<string, MatchView>; events?: readonly MultiSportEvent[] | null; now: number }): Multi[] {
-  const byEvent = new Map((events ?? []).map((e) => [e.id, e]));
+export function followMultis(list: readonly Multi[], { matches, events = [], specials = [], now }: { matches: ReadonlyMap<string, MatchView>; events?: readonly MultiSportEvent[] | null; /** Cantos e jogadores já decididos. */ specials?: ReadonlyArray<{ matchId: string; market: string; title: string; won?: boolean; nula?: true; score?: string }>; now: number }): Multi[] {
+  const special = new Map(specials.map((p) => [legKey(p), p])), byEvent = new Map((events ?? []).map((e) => [e.id, e]));
   const follow = (leg: MultiLeg): MultiLeg => {
     if (!isOpenLeg(leg)) return leg;
     const { ao: _ao, minuto: _minuto, ...rest } = leg, full = { ...rest, day: "", tier: "normais" as const, odds: 1 };
     const kept = (p: { won?: boolean; score?: string }): MultiLeg => ({ ...rest, ...(p.won === undefined ? {} : { won: p.won, score: p.score }) });
+    if (leg.esp) { const p = special.get(legKey(leg)); return !p ? leg : p.nula ? { ...rest, nula: true } : p.won === undefined ? leg : { ...rest, won: p.won, ...(p.score ? { score: p.score } : {}) }; }
     if (leg.sport) {
       const e = byEvent.get(leg.matchId);
       if (!e) return leg;

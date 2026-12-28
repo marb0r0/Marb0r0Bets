@@ -406,3 +406,4 @@ button.date-display:hover, button.date-display[aria-expanded="true"] { border-co
 @container (max-width: 860px) { .day-tier:not(.day-long) > header { display: none; } }
 .especiais-lista { display: grid; gap: 16px; }
 .especial-feita { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 11px 0; }
+.day-pick-aviso { display: block; color: var(--danger); font-size: 14px; font-weight: 600; }

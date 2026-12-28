@@ -1,7 +1,7 @@
 import { lisbonTime } from "../lib/hora";
 import { percentText } from "../lib/percentagem";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, Check, ChevronRight, Plus, X } from "lucide-react";
+import { ArrowDown, Check, ChevronRight, Plus, UserMinus, X } from "lucide-react";
 import { counted, dayTally, isGameEvent, linesOf, messageLines, multiLines, sortLines, splitTips, summaryLines, summaryNote, type DaySummary, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
 import { loadAlerts, saveAlerts } from "../lib/avisos-prefs";
 import { ODD_CHOICES, oddName, parseOdd, showsOdd } from "../lib/odd-vivo";
@@ -14,6 +14,7 @@ import { useConversa, useConversaFalhou } from "../hooks/useConversa";
 import { pt } from "../pt/texto";
 import type { SlipPick } from "../types";
 import { isOpenMulti, multiName, multiOdds } from "../lib/multiplas";
+import { outText } from "../lib/especiais";
 import Anel from "./Anel";
 import { dayName } from "./ApostasDoDia";
 import { useBank, Valor } from "./Banca";
@@ -110,6 +111,12 @@ function Evento({ event, onPicks }: { event: FeedEvent; onPicks: () => void }) {
     <article className="vivo-antes">
       <h3>Jogadores e cantos: {event.escolhas.filter((p) => p.won).length} {event.escolhas.filter((p) => p.won).length === 1 ? "certa" : "certas"} em {event.escolhas.length}</h3>
       <ul className="vivo-feitos">{event.escolhas.map((p) => <li key={`${p.matchId}:${p.market}`}>{p.won ? <Check size={18} strokeWidth={3} className="is-certa" aria-label="Certa" /> : <X size={18} strokeWidth={3} className="is-errada" aria-label="Errada" />}<span><b>{p.title}</b><small>{p.match}</small></span><strong>{p.fez}</strong></li>)}</ul>
+    </article>
+  );
+  if (event.tipo === "ausentes") return (
+    <article className="vivo-antes">
+      <h3>{event.escolhas.length === 1 ? "Um jogador ficou de fora" : `${event.escolhas.length} jogadores ficaram de fora`}</h3>
+      <ul className="vivo-feitos">{event.escolhas.map((p) => <li key={`${p.matchId}:${p.market}`}><UserMinus size={18} aria-hidden="true" /><span><b>{p.title}</b><small>{p.match}. {outText(p)}</small></span></li>)}</ul>
     </article>
   );
   if (isGameEvent(event)) return (

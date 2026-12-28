@@ -21,6 +21,8 @@ export type MultiLeg = Pick<SavedPick, "matchId" | "match" | "kickoff" | "market
   logos?: [string | null, string | null];
   /** Os agentes também escolheram esta aposta. */
   agentes?: true;
+  /** Cantos, remates ou números de um jogador. */
+  esp?: true;
 };
 export type Multi = { id: string; day: string; em: string; pernas: MultiLeg[]; won?: boolean; nula?: true; fim?: string };
 export type MultiFile = { em: string; desde: string; lista: Multi[] };
@@ -40,6 +42,8 @@ const BIG_SIZES = [8, 10, 7, 9], BIG_MIN_LEG = 0.82, BIG_FLOOR = 0.25, BIG_PER_D
 export const isBig = (m: Pick<Multi, "id">): boolean => /\|G\d+$/.test(m.id);
 /** Até seis por dia, em grupos de três: as da tarde já contam com o que se soube entretanto. */
 export const PER_DAY = 6;
+/** Cantos e jogadores andam à volta de 77%: entram com menos do que as outras, uma por múltipla e nunca com o travão posto. */
+const ESP_LEG = 0.74;
 const PER_TURN = 3, TURN_GAP = 150 * MINUTE;
 /** Antes das 8 ainda faltam escolhas do dia; a poucos minutos do jogo já não há tempo para apostar. */
 const FROM_HOUR = 8, MIN_LEFT = 20 * MINUTE;
@@ -65,7 +69,7 @@ export function closeMulti(m: Multi, now: number): Multi {
 }
 
 /** `firme`: o jogo tem odds publicadas, e a nossa conta parte delas. */
-export type MultiPick = SavedPick & { sport?: OtherSport; selection?: string; agentes?: boolean; firme?: boolean };
+export type MultiPick = SavedPick & { sport?: OtherSport; selection?: string; agentes?: boolean; firme?: boolean; esp?: true };
 /** Se as últimas acertarem claramente menos do que o prometido, aperta-se a regra até voltarem ao normal. */
 export function braked(saved: readonly Multi[]): boolean {
   const last = saved.filter((m) => !isBig(m) && m.won !== undefined && multiChance(m) >= 0.6).slice(-20);
@@ -73,7 +77,7 @@ export function braked(saved: readonly Multi[]): boolean {
   const chances = last.map(multiChance), hope = chances.reduce((s, p) => s + p, 0), spread = Math.sqrt(chances.reduce((s, p) => s + p * (1 - p), 0));
   return last.filter((m) => m.won).length < hope - 1.2 * spread;
 }
-const legOf = ({ matchId, match, kickoff, market, title, probability, sport, selection, agentes, logos }: MultiPick): MultiLeg => ({ matchId, match, kickoff, market, title, probability, ...(logos ? { logos } : {}), ...(agentes ? { agentes: true as const } : {}), ...(sport ? { sport, selection: selection ?? title } : {}) });
+const legOf = ({ matchId, match, kickoff, market, title, probability, sport, selection, agentes, logos, esp }: MultiPick): MultiLeg => ({ matchId, match, kickoff, market, title, probability, ...(logos ? { logos } : {}), ...(agentes ? { agentes: true as const } : {}), ...(esp ? { esp: true as const } : {}), ...(sport ? { sport, selection: selection ?? title } : {}) });
 /**
  * As de 7 a 10 jogos, com os mais seguros do dia. Em 2 318 múltiplas destas feitas com jogos passados acertaram o
  * prometido em todos os tamanhos: de 61% com 7 jogos a 51% com 10. Podem repetir jogos das normais, nunca de outra grande.
@@ -83,7 +87,7 @@ export function buildBig(picks: readonly MultiPick[], saved: readonly Multi[], n
   if (Number(lisbonTime(em).slice(0, 2)) < FROM_HOUR || mine.length >= BIG_PER_DAY || mine.some((m) => now - Date.parse(m.em) < TURN_GAP)) return [];
   const used = new Set(mine.flatMap((m) => m.pernas.map((l) => l.matchId))), pool: MultiPick[] = [];
   let weak = 0;
-  for (const p of picks.filter((p) => p.day === day && p.won === undefined && p.probability >= BIG_MIN_LEG && p.probability <= MAX_LEG && Date.parse(p.kickoff) - now >= MIN_LEFT && (p.sport || usable(p.market))).sort((a, b) => b.probability - a.probability || legKey(a).localeCompare(legKey(b)))) {
+  for (const p of picks.filter((p) => p.day === day && p.won === undefined && !p.esp && p.probability >= BIG_MIN_LEG && p.probability <= MAX_LEG && Date.parse(p.kickoff) - now >= MIN_LEFT && (p.sport || usable(p.market))).sort((a, b) => b.probability - a.probability || legKey(a).localeCompare(legKey(b)))) {
     if (used.has(p.matchId) || (!p.firme && !p.sport && ++weak > BIG_WEAK)) continue;
     used.add(p.matchId);
     pool.push(p);
@@ -102,20 +106,21 @@ export function buildMultis(picks: readonly MultiPick[], saved: readonly Multi[]
   if (Number(lisbonTime(em).slice(0, 2)) < FROM_HOUR || mine.some((m) => now - Date.parse(m.em) < TURN_GAP)) return [];
   const careful = braked(saved), floor = careful ? CAREFUL.floor : FLOOR, leg = careful ? CAREFUL.leg : MIN_LEG, used = new Set(mine.flatMap((m) => m.pernas.map((l) => l.matchId)));
   // Primeiro o que os agentes também escolheram e os jogos com odds; com isso igual, o mais provável.
+  const enough = (p: MultiPick) => (p.esp ? !careful && p.probability >= ESP_LEG : p.probability >= leg);
   const trust = (p: MultiPick) => p.probability + (p.agentes ? 0.03 : 0) + (p.firme || p.sport ? 0.02 : 0);
   const pool: MultiPick[] = [];
-  for (const p of picks.filter((p) => p.day === day && p.won === undefined && p.probability >= leg && p.probability <= MAX_LEG && Date.parse(p.kickoff) - now >= MIN_LEFT && (p.sport || usable(p.market))).sort((a, b) => trust(b) - trust(a) || legKey(a).localeCompare(legKey(b)))) {
+  for (const p of picks.filter((p) => p.day === day && p.won === undefined && enough(p) && p.probability <= MAX_LEG && Date.parse(p.kickoff) - now >= MIN_LEFT && (p.sport || p.esp || usable(p.market))).sort((a, b) => trust(b) - trust(a) || legKey(a).localeCompare(legKey(b)))) {
     if (used.has(p.matchId)) continue;
     used.add(p.matchId);
     pool.push(p);
   }
-  const out: Multi[] = [], weak = (p: MultiPick) => !p.firme && !p.sport;
+  const out: Multi[] = [], weak = (p: MultiPick) => !p.firme && !p.sport && !p.esp;
   while (pool.length > 1 && out.length < Math.min(careful ? 1 : PER_TURN, PER_DAY - mine.length)) {
     const legs = [pool.shift()!];
     let chance = legs[0].probability;
     while (legs.length < MAX_LEGS) {
       // Junta-se o jogo que deixa a conta mais perto do mínimo sem passar dele. Sem odds publicadas, só um por múltipla.
-      const fit = pool.filter((p) => chance * p.probability >= floor && !(weak(p) && legs.some(weak))).sort((a, b) => a.probability - (a.agentes ? 0.03 : 0) - (b.probability - (b.agentes ? 0.03 : 0)) || legKey(a).localeCompare(legKey(b)))[0];
+      const fit = pool.filter((p) => chance * p.probability >= floor && !(weak(p) && legs.some(weak)) && !(p.esp && legs.some((l) => l.esp))).sort((a, b) => a.probability - (a.agentes ? 0.03 : 0) - (b.probability - (b.agentes ? 0.03 : 0)) || legKey(a).localeCompare(legKey(b)))[0];
       if (!fit) break;
       pool.splice(pool.indexOf(fit), 1);
       legs.push(fit);
@@ -129,12 +134,13 @@ export function buildMultis(picks: readonly MultiPick[], saved: readonly Multi[]
 }
 
 /** O que se sabe dos jogos: resultados do futebol, jogos anulados e o registo das outras modalidades (`null` se falhou). */
-export type Known = { football: (leg: MultiLeg) => { won?: boolean; score?: string }; voided: ReadonlySet<string>; sports: readonly MultiPick[] | null };
-export function settleMultis(list: readonly Multi[], { football, voided, sports }: Known, now: number): Multi[] {
-  const known = new Map((sports ?? []).map((p) => [legKey(p), p]));
+export type Known = { football: (leg: MultiLeg) => { won?: boolean; score?: string }; voided: ReadonlySet<string>; sports: readonly MultiPick[] | null; /** Cantos e jogadores, com o que já se decidiu. */ specials?: readonly MultiPick[] };
+export function settleMultis(list: readonly Multi[], { football, voided, sports, specials = [] }: Known, now: number): Multi[] {
+  const known = new Map((sports ?? []).map((p) => [legKey(p), p])), special = new Map(specials.map((p) => [legKey(p), p]));
   return list.map((m) => (m.pernas.some(isOpenLeg) ? closeMulti({ ...m, pernas: m.pernas.map((l): MultiLeg => {
     // Sem o registo das modalidades não se sabe nada das pernas delas.
     if (!isOpenLeg(l) || (l.sport && !sports)) return l;
+    if (l.esp) { const p = special.get(legKey(l)) as (MultiPick & { nula?: true }) | undefined; return !p ? l : p.nula ? { ...l, nula: true } : p.won === undefined ? l : { ...l, won: p.won, ...(p.score ? { score: p.score } : {}) }; }
     const p = l.sport ? known.get(legKey(l)) : football(l);
     // Uma escolha que saiu do registo é um jogo adiado.
     if (!p || (!l.sport && voided.has(l.matchId))) return { ...l, nula: true };

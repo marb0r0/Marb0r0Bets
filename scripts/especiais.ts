@@ -4,8 +4,12 @@ import { packHistory, type MonthGame } from "../src/lib/espn-month.ts";
 import type { MatchView } from "../src/lib/football.ts";
 import type { PriceRow } from "../src/lib/market-strength.ts";
 import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
-import { collectNfl, plainName, teamCode, type NflSaved } from "./nfl-jogadores.ts";
+import { plainName } from "../src/lib/nome-equipa.ts";
+import { collectNfl, teamCode, type NflSaved } from "./nfl-jogadores.ts";
+import { EARLY, earlyCandidates, learnPace, meansOf, type Known } from "../src/lib/cantos-vivo.ts";
+import { PACE_PROOF, type PaceModel } from "../src/lib/conversa-cantos.ts";
 import { playKinds, readPace, type Pace } from "../src/lib/ritmo.ts";
+import { readBox, readRosters } from "../src/lib/especiais-leitura.ts";
 import type { SportRow } from "./recolher-modalidades.ts";
 
 const DAY = 86_400_000, KEEP = 60, SOON = 26 * 3_600_000;
@@ -16,43 +20,6 @@ type Tools = {
   read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: number; log: (line: string) => void; pause: () => Promise<unknown>; fetcher?: typeof fetch;
   leagues: readonly string[]; /** Jogos de futebol acabados nos últimos meses. */ ended: readonly MonthGame[]; /** Jogos de futebol por começar. */ next: readonly MatchView[]; paused?: boolean;
 };
-type Team = { team?: { id?: string }; homeAway?: string };
-type Box = { keys?: string[]; athletes?: Array<{ athlete?: { id?: string; displayName?: string }; starter?: boolean; didNotPlay?: boolean; stats?: string[] }> };
-const made = (text: string | undefined) => Number(String(text ?? "").split(/[-/]/)[0]), clock = (text: string | undefined) => { const [m, s = "0"] = String(text ?? "").split(":"); return Number(m) + Number(s) / 60; };
-const KEYS = { nba: { minutos: "minutes", stats: ["points", "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "rebounds", "assists"] }, nhl: { minutos: "timeOnIce", stats: ["shotsTotal"] } } as const;
-
-/** Basquetebol e hóquei: a tabela de cada jogador vem no resumo do jogo. */
-export function readBox(sport: "nba" | "nhl", raw: unknown, at: number): PlayerGame | null {
-  const box = (raw as { boxscore?: { teams?: Team[]; players?: Array<Team & { statistics?: Box[] }> } } | null)?.boxscore, want = KEYS[sport];
-  const side = (which: "home" | "away") => {
-    const eq = box?.teams?.find((t) => t.homeAway === which)?.team?.id, own = eq && box?.players?.find((p) => p.team?.id === eq);
-    if (!eq || !own) return null;
-    const j = (own.statistics ?? []).flatMap((g): PlayerLine[] => {
-      const keys = g.keys ?? [], min = keys.indexOf(want.minutos), cols = want.stats.map((k) => keys.indexOf(k));
-      if (min < 0 || cols.some((c) => c < 0)) return [];
-      return (g.athletes ?? []).flatMap((a): PlayerLine[] => {
-        const v = cols.map((c) => made(a.stats?.[c])), minutos = clock(a.stats?.[min]);
-        return a.athlete?.id && a.athlete.displayName && !a.didNotPlay && a.stats?.length && v.every((x) => Number.isInteger(x) && x >= 0) && minutos > 0 ? [[a.athlete.id, a.athlete.displayName, sport === "nhl" || a.starter ? 1 : 0, Math.round(minutos), v]] : [];
-      });
-    });
-    return j.length ? { eq, j } : null;
-  };
-  const home = side("home"), away = side("away");
-  return home && away ? { at, liga: sport, lados: [home, away] } : null;
-}
-/** Futebol: remates e remates à baliza de quem entrou em campo. */
-export function readRosters(raw: unknown, game: Pick<MonthGame, "homeId" | "awayId" | "leagueId">, at: number): PlayerGame | null {
-  type Player = { starter?: boolean; subbedIn?: boolean | { didSub?: boolean }; athlete?: { id?: string; displayName?: string }; stats?: Array<{ name?: string; value?: number; displayValue?: string }> };
-  const lists = (raw as { rosters?: Array<Team & { roster?: Player[] }> } | null)?.rosters ?? [];
-  let numbers = false;
-  const side = (eq: string) => ({ eq, j: (lists.find((r) => r.team?.id === eq)?.roster ?? []).flatMap((p): PlayerLine[] => {
-    const get = (name: string) => { const s = p.stats?.find((x) => x.name === name); if (s) numbers = true; return Math.round(Number(s?.value ?? s?.displayValue ?? 0)) || 0; };
-    const came = p.starter || p.subbedIn === true || (typeof p.subbedIn === "object" && p.subbedIn?.didSub === true);
-    return came && p.athlete?.id && p.athlete.displayName ? [[p.athlete.id, p.athlete.displayName, p.starter ? 1 : 0, 1, [get("totalShots"), get("shotsOnTarget")]]] : [];
-  }) });
-  const lados: PlayerGame["lados"] = [side(game.homeId), side(game.awayId)];
-  return numbers && lados.every((s) => s.j.length >= 11) ? { at, liga: game.leagueId, lados } : null;
-}
 type Event = { id?: string; date?: string; season?: { type?: number }; status?: { type?: { state?: string } }; competitions?: Array<{ competitors?: Array<{ homeAway?: string; team?: { id?: string; displayName?: string; abbreviation?: string; logo?: string } }> }> };
 export function readNext(raw: unknown, liga: string, now: number): NextGame[] {
   return ((raw as { events?: Event[] } | null)?.events ?? []).flatMap((e): NextGame[] => {
@@ -61,6 +28,7 @@ export function readNext(raw: unknown, liga: string, now: number): NextGame[] {
   });
 }
 
+type Box = { keys?: string[] };
 /** Os nomes dos campos que vieram, para se perceber no registo o que mudou. */
 function shapeOf(raw: unknown): string {
   const d = raw as { boxscore?: { players?: Array<{ statistics?: Box[] }> }; rosters?: Array<{ roster?: Array<{ stats?: Array<{ name?: string }> }> }> } | null;
@@ -90,7 +58,7 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
       await pause();
     }
     // Se nenhum jogo deu números, o formato pode ter mudado: não se risca nenhum e fica o aviso.
-    if (added) for (const g of blank) if (now - g.at > 2 * DAY) kept[g.id] = { at: g.at, vazio: true };
+    if (added) for (const g of blank) if (now - g.at > 2 * DAY && !Object.hasOwn(kept, g.id)) kept[g.id] = { at: g.at, vazio: true };
     if (!added && blank.length > 3) log(`jogadores ${name}: ${blank.length} jogos sem números. ${shape}`);
     if (added || !Object.keys(kept).length) write(`jogadores/${name}.json`, kept);
     const games = Object.fromEntries(Object.entries(kept).filter((e): e is [string, PlayerGame] => "lados" in e[1]));
@@ -107,7 +75,7 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
     pool.push(...playerCandidates(model, [...games.values()], own));
   } catch (error) { log(`jogadores ${sport}: ${error instanceof Error ? error.message : error}`); }
   try {
-    const before_ = read<NflSaved | null>("jogadores/nfl.json", null), saved = await collectNfl(before_, now, fetcher), out = new Set(saved.fora);
+    const before_ = read<NflSaved | null>("jogadores/nfl.json", null), saved = await collectNfl(before_, now, fetcher).catch((error) => { if (!before_) throw error; log(`nfl: ${error instanceof Error ? error.message : error}. Fica o que já havia.`); return before_; }), out = new Set(saved.fora);
     if (saved !== before_) write("jogadores/nfl.json", saved);
     const { model, prova: own } = learnPlayers("nfl", saved.jogos), games = new Map<string, NextGame>();
     files.nfl = saved.jogos; jogos.nfl = Object.keys(saved.jogos).length; Object.assign(prova, own);
@@ -117,8 +85,9 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
   } catch (error) { log(`jogadores nfl: ${error instanceof Error ? error.message : error}`); }
   const main = (id: string) => PRIORITY_LEAGUE_IDS.includes(id) || id.startsWith("por.");
   const soon = next.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > now && Date.parse(m.kickoff) - now < SOON).map((m): NextGame => ({
-    id: m.id, inicio: m.kickoff, casa: m.home, fora: m.away, casaId: m.homeTeam?.id ?? "", foraId: m.awayTeam?.id ?? "", liga: m.league, logos: [m.homeTeam?.logo ?? null, m.awayTeam?.logo ?? null], ...(m.odds ? { dif: m.homeXg - m.awayXg } : {}),
+    id: m.id, inicio: m.kickoff, casa: m.home, fora: m.away, casaId: m.homeTeam?.id ?? "", foraId: m.awayTeam?.id ?? "", liga: m.league, ligaId: m.leagueId, logos: [m.homeTeam?.logo ?? null, m.awayTeam?.logo ?? null], ...(m.odds ? { dif: m.homeXg - m.awayXg } : {}),
   })), leagueOf = new Map(next.map((m) => [m.id, m.leagueId]));
+  let known: Pace[] = [];
   try {
     const since = now - 400 * DAY, paces = Object.fromEntries(Object.entries(read<Record<string, Pace | { at: number; vazio: true }>>("jogadores/ritmo.json", {})).filter(([, g]) => g.at >= since)), odd: string[] = [];
     let timed = 0;
@@ -128,7 +97,8 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
       return readRosters(raw, g, at);
     } })), BUDGET.futebol, now - FOOTBALL_DAYS * DAY, (id) => !paces[id]);
     if (timed) write("jogadores/ritmo.json", paces);
-    const known = Object.values(paces).filter((p): p is Pace => "casa" in p), whole = (k: "cantos" | "remates" | "alvo") => known.filter((p) => p[k]).length;
+    known = Object.values(paces).filter((p): p is Pace => "casa" in p);
+    const whole = (k: "cantos" | "remates" | "alvo") => known.filter((p) => p[k]).length;
     log(`ritmo: ${known.length} jogos com relato, ${timed} novos; cantos certos em ${whole("cantos")}, remates em ${whole("remates")}, à baliza em ${whole("alvo")}${odd.length ? `. ${odd.join(" / ")}` : ""}`);
     const { model, prova: own } = learnPlayers("futebol", file);
     files.futebol = file; jogos.futebol = Object.keys(file).length; Object.assign(prova, own);
@@ -136,12 +106,30 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
   } catch (error) { log(`jogadores de futebol: ${error instanceof Error ? error.message : error}`); }
   const history = new Map(leagues.map((id) => [id, read<TeamRow[]>(`historico/${id}.json`, [])])), difs = new Map<string, number>();
   for (const id of leagues) for (const r of read<PriceRow[]>(`mercado/${id}.json`, [])) if (typeof r[3] === "number") difs.set(`${r[0]}|${r[1]}|${r[2]}`, r[3]);
-  const teams = learnTeams(history, difs);
+  // O ritmo dentro do jogo: junta o que se esperava antes de cada jogo ao minuto de cada lance.
+  const stamp = (at: number, casa: string, fora: string) => `${at}|${casa}|${fora}`, timedBy = new Map(known.map((p) => [stamp(p.at, p.casa, p.fora), p])), goals = new Map<string, Known["golos"]>(), seenPaces: Known[] = [];
+  for (const id of new Set(known.map((p) => p.liga))) for (const r of read<Array<[string, string, string, Array<[number, 0 | 1]>]>>(`minutos/${id}.json`, [])) goals.set(stamp(Date.parse(r[0]), r[1], r[2]), r[3]);
+  const teams = learnTeams(history, difs, (_liga, row, model, dif) => {
+    const key = stamp(Date.parse(row[0]), row[1], row[2]), pace = timedBy.get(key);
+    if (pace) {
+      const scored = goals.get(key), blank = Number(row[3]) + Number(row[4]) === 0;
+      // Sem o minuto dos golos não se sabe quem estava a perder: o jogo só ensina o ritmo, não entra na prova.
+      seenPaces.push({ pace, golos: scored ?? [], means: scored?.length || blank ? meansOf(model, row[1], row[2], dif) : {} });
+    }
+  }), pace = learnPace(seenPaces), withPace = new Set(known.map((p) => p.liga));
+  Object.assign(prova, Object.fromEntries(Object.entries(pace.prova).filter(([k]) => k.startsWith("equipas|"))));
   Object.assign(prova, teams.prova); jogos.equipas = teams.jogos;
   // Só jogos com odds: a força relativa das equipas vem delas.
   pool.push(...teamCandidates(teams.models, soon.filter((g) => g.dif !== undefined), teams.prova, (g) => leagueOf.get(g.id) ?? ""));
+  const priced = soon.filter((g) => g.dif !== undefined && withPace.has(leagueOf.get(g.id) ?? "")).flatMap((g) => { const model = teams.models.get(leagueOf.get(g.id) ?? ""), means = model ? meansOf(model, g.casa, g.fora, g.dif) : {}; return means.cantos || means.alvo || means.remates ? [{ g, means }] : []; });
+  pool.push(...priced.flatMap(({ g, means }) => (means.cantos ? earlyCandidates(g, means.cantos, pace.curvas.cantos, pace.prova) : [])));
+  // Os jogos já começados ficam com as médias de antes: a recolha corre a meio deles e não as pode perder nem refazer.
+  const older = read<PaceModel | null>("ritmo.json", null)?.medias ?? {}, going = Object.fromEntries(Object.entries(older).filter(([, m]) => m.inicio !== undefined && m.inicio <= now && now - m.inicio < 3 * 3_600_000));
+  write("ritmo.json", { em: new Date(now).toISOString(), curvas: pace.curvas, folgas: pace.folgas, prova: pace.prova, jogos: pace.jogos, medias: { ...going, ...Object.fromEntries(priced.map(({ g, means }) => [g.id, { ...means, inicio: Date.parse(g.inicio) }])) } } satisfies PaceModel);
+  log(`cantos ao vivo: ${pace.jogos} jogos de prova, ${Object.entries(pace.prova).filter(([k, c]) => k.startsWith("vivo|") && c.n >= PACE_PROOF && proven(c)).length} tipos provados, ${priced.length} jogos por vir`);
 
   const done = new Map(ended.map((g) => [g.id, g])), seen = (p: SpecialPick): number | "fora" | null => {
+    if (p.estat === "cedo") { const own = known.find((x) => x.at === Date.parse(p.kickoff) && `${x.casa} – ${x.fora}` === p.match)?.cantos; return own ? own.filter((v) => v >> 1 <= EARLY && (p.quem === "jogo" || v % 2 === (p.quem === "casa" ? 0 : 1))).length : null; }
     if (p.fonte !== "equipas") return files[p.fonte] ? playerSeen(files[p.fonte]!, p) : null;
     const g = done.get(p.matchId);
     return g && !g.prolongamento ? teamSeen(packHistory(g), p.estat, p.quem) : null;

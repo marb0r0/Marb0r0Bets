@@ -42,7 +42,7 @@ const SPORTS = {
 };
 const special = (matchId, match, kickoff, fonte, estat, title, probability, more = {}) => ({ ...pick("normais", matchId, match, kickoff, `${estat} · ${matchId}`, title, probability, Math.round(100 / probability) / 100), fonte, estat, meta: 2, lado: "mais", quem: "casa", liga: "Liga", porque: "Média de 2,8 nos últimos jogos.", ...more });
 const SPECIALS = { em: at(-20), desde: at(-4000), prova: {}, jogos: { equipas: 16000 }, escolhas: [
-  special("9001", "Benfica – Braga", at(150), "equipas", "cantos", "Mais de 8,5 cantos no jogo", 0.74), special("9001", "Benfica – Braga", at(150), "futebol", "remates", "Vangelis Pavlidis faz 2 ou mais remates", 0.71), special("9190", "Phoenix Suns – Golden State Warriors", at(300), "nba", "pontos", "Devin Booker marca 25 ou mais pontos", 0.47),
+  special("9001", "Benfica – Braga", at(150), "equipas", "cantos", "Mais de 8,5 cantos no jogo", 0.74), special("9001", "Benfica – Braga", at(150), "futebol", "remates", "Vangelis Pavlidis faz 2 ou mais remates", 0.71), special("9190", "Phoenix Suns – Golden State Warriors", at(300), "nba", "pontos", "Devin Booker marca 25 ou mais pontos", 0.47, { fora: true }),
   special("9003", "Santa Clara – Estrela", at(-300), "equipas", "alvo", "Santa Clara faz 3 ou mais remates à baliza", 0.72, { won: true, fez: 6 }), special("9006", "Coventry City – Chelsea", at(-280), "equipas", "cantos", "Mais de 9,5 cantos no jogo", 0.66, { won: false, fez: 8 }),
 ] };
 const answer = (url) => {
@@ -96,6 +96,12 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
   if (id === "jogos") { has("FC Porto"); has("Terminados"); hasNot("100%"); has("Sem o minuto do jogo"); }
   if (id === "prognosticos") { has("Odds de 2 a 4"); if (shots) await page.screenshot({ path: path.join(shots, `escolhas-${screen}.png`), fullPage: true }); has("Benfica vence"); if (screen === "computador") has("Sem cautelosas"); }
   if (id === "prognosticos") {
+    await page.getByRole("tab", { name: "Resultados" }).click();
+    await page.waitForTimeout(1800);
+    check((await page.locator("main").innerText()).includes("Cantos, equipas"), `${name}: os resultados não mostram os tipos novos`);
+    if (shots) await page.screenshot({ path: path.join(shots, `resultados-${screen}.png`), fullPage: true });
+    await page.getByRole("tab", { name: "Escolhas" }).click();
+    await page.waitForTimeout(800);
     await page.getByRole("tab", { name: "Múltiplas" }).click();
     await page.waitForTimeout(1500);
     const shown = await page.evaluate(() => ({ text: document.querySelector("main").innerText, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
@@ -105,7 +111,7 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
     await page.getByRole("tab", { name: "Jogadores e cantos" }).click();
     await page.waitForTimeout(1500);
     const props = await page.evaluate(() => ({ text: document.querySelector("main").innerText, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
-    check(props.text.includes("Devin Booker") && props.text.includes("1 certa em 2"), `${name}: não mostra jogadores e cantos`);
+    check(props.text.includes("Devin Booker") && props.text.includes("1 certa em 2") && props.text.includes("Está dado como ausente"), `${name}: não mostra jogadores e cantos`);
     check(props.wide <= 1, `${name}, jogadores e cantos: sai ${props.wide} px para fora do ecrã`);
     if (shots) await page.screenshot({ path: path.join(shots, `especiais-${screen}.png`), fullPage: true });
   }

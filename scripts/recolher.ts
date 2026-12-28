@@ -452,11 +452,11 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     try { await collectHallTables({ read, write, now, log, events: halls, pause: () => pause(wait) }); }
     catch (error) { log(`tabelas de pavilhão: ${error instanceof Error ? error.message : error}`); }
   }
-  try { collectMultis({ read, write, log, now: nowMs, paused: pausados, pool: multiPool, ended, voided }); }
-  catch (error) { log(`múltiplas: ${error instanceof Error ? error.message : error}`); }
   let specials: SpecialPick[] = read<SpecialFile | null>("especiais.json", null)?.escolhas ?? [];
   if (options.sports !== false) try { specials = await collectSpecials({ read, write, now: nowMs, log, leagues, ended: [...recent.values()], next: pickMatches, paused: process.env.RECOMMENDATIONS_PAUSED === "1", pause: () => pause(wait) }); }
   catch (error) { log(`mercados especiais: ${error instanceof Error ? error.message : error}`); }
+  try { collectMultis({ read, write, log, now: nowMs, paused: pausados, pool: multiPool, ended, voided, specials }); }
+  catch (error) { log(`múltiplas: ${error instanceof Error ? error.message : error}`); }
   const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
   const live = counted(await collectLive({ read, write, now, log, ended, offline: options.sports === false }));
   write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }), sports?.escolhas ?? [], nowMs, PUBLIC_DAYS, live, read<MultiFile | null>("multiplas.json", null)?.lista ?? [], specials));

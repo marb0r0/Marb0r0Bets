@@ -440,8 +440,33 @@ As apostas da 2.ª parte guardam o resultado ao intervalo no nome (`2P 1 @0-1`) 
 **Fechos.** Quando os números finais chegam com a recolha, a conversa e o Telegram recebem um só cartão com o que se decidiu. Contam à parte, na contagem "Jogadores e cantos".
 
 **Deixado de fora.**
-- Cantos antes do minuto 10: não há fonte gratuita com o minuto de cada canto para medir.
-- Jardas dos jogadores da NFL: a fonte não traz os zeros, e a conta ficaria enganada.
 - Baixar os golos esperados nos campeonatos de poucos golos: piorou 1,7 por mil (margem 0,5) em jogos novos.
 
 **Zeros falsos no histórico.** Os mesmos jogos contavam na força das equipas como jogos sem remates. Tirá-los não mudou o acerto (−0,14 ± 0,44 por mil em 1 589 jogos), por isso saem só para os números das equipas ficarem certos.
+
+## Cantos ao vivo, NFL, fecho rápido e ausentes (28 de dezembro de 2026)
+**Minuto de cada lance** (`src/lib/ritmo.ts`, `jogadores/ritmo.json`). O relato da ESPN traz o minuto de cada canto e remate. Só se aceita um jogo cujo relato bata certo com os totais oficiais, com folga de um: foi assim em 99% dos jogos com relato.
+
+**Cantos e remates ao vivo** (`src/lib/cantos-vivo.ts`, `src/lib/conversa-cantos.ts`). Junta o que se esperava antes do jogo, o que já houve e o resultado do momento. Os pesos foram escolhidos com 489 jogos (28 de novembro a 28 de dezembro de 2026). Prova em 241 jogos fora desse ajuste, que são mais antigos do que ele, em sete minutos de cada um:
+
+| Tipo | Previsto | Certo |
+|---|---|---|
+| cantos no jogo, mais, segura | 77,2 | 79,3 ± 2,1 |
+| cantos no jogo, menos, segura | 77,2 | 75,1 ± 2,2 |
+| à baliza no jogo, mais, segura | 77,0 | 77,3 ± 2,2 |
+| à baliza da equipa, menos, segura | 77,0 | 75,4 ± 1,4 |
+| remates da equipa, mais, segura | 76,9 | 79,8 ± 1,3 |
+
+Falta a prova em jogos posteriores a 28 de dezembro; os resultados reais dão-na. Os tipos que prometem a mais ficam bloqueados: com 934 jogos eram sete, todos de "menos". Durante o minuto 45 e os descontos não se propõe nada, porque o relato junta os descontos ao minuto 45 e aí a conta falhava 6 a 7 pontos. Não há preço destes mercados para comparar: só se pode falar em acerto, nunca em vantagem.
+
+A prova repete-se em cada recolha (`ritmo.json`). Um tipo só sai com 1 500 medições e a cumprir. Uma aposta por jogo, entre os minutos 20 e 75, sem expulsões. Um canto só conta depois de confirmado na leitura seguinte.
+
+**Cantos antes do minuto 10.** Dão-se antes do jogo, com a mesma regra dos outros tipos (250 casos). Pelo menos 1 no jogo: 61,3 previsto, 62,8 certo em 603.
+
+**NFL** (`scripts/nfl-jogadores.ts`). Dados nflverse, licença CC BY 4.0, com a ligação à vista na página. A lista de presenças dá os zeros que faltavam. Medido em 524 jogos: passe, corrida, receção e receções cumprem; touchdowns só em odd alta (35,1 previsto, 35,0 certo). Quem está dado como ausente não entra.
+
+**Fecho rápido** (`server/especiais.ts`). Quando o jogo acaba, o relógio vai buscar os números à ESPN e fecha à segunda leitura. A recolha confirma depois.
+
+**Ausentes.** Até 75 minutos antes do jogo vê-se se o jogador está no onze (futebol) ou dado como ausente (NBA, NHL e NFL). Avisa-se uma vez.
+
+**Múltiplas.** Cantos e jogadores só entram tipo a tipo, depois de 60 apostas a sério decididas desse tipo e a acertar pelo menos o prometido, uma por múltipla. Nas grandes não entram.
