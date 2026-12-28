@@ -4,13 +4,15 @@ import type { HistoricalMatchResult } from "./team-strength.ts";
 
 export type MonthGame = HistoricalMatchResult & {
   id: string; homeId: string; awayId: string;
-  golos: Array<[number, 0 | 1]>; vermelhos: Array<[number, 0 | 1]>;
+  golos: Array<[number, 0 | 1]>; vermelhos: Array<[number, 0 | 1]>; amarelos: Array<[number, 0 | 1]>;
+  /** A fonte publicou os lances deste jogo: sem isto, zero cartões pode ser falta de dados. */
+  lances: boolean;
   prolongamento?: true; jogadas: boolean;
 };
 export type MonthResult = { jogos: MonthGame[]; anulados: string[] };
 
 type Side = { homeAway?: string; score?: string; team?: { id?: string; displayName?: string }; statistics?: Array<{ name?: string; displayValue?: string }> };
-type Detail = { clock?: { value?: number }; team?: { id?: string }; scoringPlay?: boolean; redCard?: boolean; shootout?: boolean; ownGoal?: boolean };
+type Detail = { clock?: { value?: number }; team?: { id?: string }; scoringPlay?: boolean; redCard?: boolean; yellowCard?: boolean; type?: { text?: string }; shootout?: boolean; ownGoal?: boolean };
 type Event = {
   id?: string; date?: string;
   status?: { type?: { name?: string; state?: string; completed?: boolean; detail?: string } };
@@ -44,7 +46,7 @@ export function parseMonth(payload: unknown, leagueId: string): MonthResult {
       id: event.id, leagueId, kickoff: event.date, home: home.team.displayName, away: away.team.displayName,
       homeId: home.team.id, awayId: away.team.id, homeGoals: hg, awayGoals: ag,
       ...pair("ShotsOnTarget", "shotsOnTarget"), ...pair("TotalShots", "totalShots"), ...pair("Corners", "wonCorners"),
-      golos: events((d) => d.scoringPlay === true), vermelhos: events((d) => d.redCard === true),
+      golos: events((d) => d.scoringPlay === true), vermelhos: events((d) => d.redCard === true), amarelos: events((d) => d.yellowCard === true || /^yellow card$/i.test(d.type?.text ?? "")), lances: (comp.details ?? []).some((d) => d.yellowCard === true || d.redCard === true),
       ...(/AET|PEN|EXTRA|SHOOTOUT/.test(status.name ?? "") ? { prolongamento: true as const } : {}),
       jogadas: comp.playByPlayAvailable === true,
     });

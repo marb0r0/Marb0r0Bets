@@ -26,6 +26,7 @@ on:
       - "scripts/multiplas.ts"
       - "scripts/especiais.ts"
       - "scripts/nfl-jogadores.ts"
+      - "scripts/cartoes.ts"
 
 permissions:
   contents: write

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildNfl, collectNfl, nflSeason, readCsv } from "../../scripts/nfl-jogadores.ts";
+import type { PlayerGame } from "./especiais.ts";
+import { parseMonth } from "./espn-month.ts";
+import { readQuarters } from "./ritmo-nba.ts";
 import { minuteOf, readPace } from "./ritmo.ts";
 
 const play = (id: number, type: string, team: string, value: number, period = 1) => ({ play: { id: String(id), type: { type }, period: { number: period }, clock: { value }, team: { displayName: team } } });
@@ -28,4 +31,21 @@ test("NFL: uma resposta cortada não apaga o que já havia, e sem lista de lesõ
   await assert.rejects(collectNfl(before, now, (async () => new Response("game_id,season\n")) as typeof fetch), /já havia 1/);
   const again = await collectNfl({ ...before, jogos: {} }, now, (async (url: string) => (String(url).includes("injuries") ? new Response("", { status: 500 }) : new Response("game_id,season\n"))) as typeof fetch);
   assert.deepEqual(again.fora, ["DET|x"]);
+});
+
+test("NBA: soma os lances até ao fim de cada período e só aceita o que bate certo com a tabela", () => {
+  const p = (period: number, id: string, more = {}) => ({ period: { number: period }, participants: [{ athlete: { id } }], text: "", ...more });
+  const shot = (period: number, id: string, value: number, helper = "") => p(period, id, { scoringPlay: true, scoreValue: value, text: helper ? "(X assists)" : "", participants: [{ athlete: { id } }, ...(helper ? [{ athlete: { id: helper } }] : [])], homeScore: 10 * period, awayScore: 8 * period });
+  const plays = [...Array.from({ length: 200 }, () => p(1, "z", { type: { text: "Turnover" } })), shot(1, "a", 3, "b"), p(1, "b", { type: { text: "Defensive Rebound" } }), shot(2, "a", 2), shot(4, "a", 1)];
+  const box = (points: number): PlayerGame => ({ at: 1, liga: "nba", lados: [{ eq: "1", j: [["a", "A", 1, 30, [points, 1, 0, 0]], ["b", "B", 1, 30, [0, 0, 1, 1]]] }, { eq: "2", j: [] }] });
+  const game = readQuarters({ plays }, box(6))!;
+  assert.deepEqual([game.j.a, game.j.b, game.m], [[[3, 1, 0, 0], [5, 1, 0, 0], [5, 1, 0, 0]], [[0, 0, 1, 1], [0, 0, 1, 1], [0, 0, 1, 1]], [[10, 8], [20, 16], [20, 16]]]);
+  const many = { ...box(6), lados: [{ eq: "1", j: [["a", "A", 1, 30, [9, 1, 0, 0]], ["b", "B", 1, 30, [4, 0, 1, 1]]] }, { eq: "2", j: [] }] } as unknown as PlayerGame;
+  assert.equal(readQuarters({ plays }, many), null);
+  assert.equal(readQuarters({ plays: plays.slice(0, 50) }, box(6)), null);
+});
+test("cartões amarelos por minuto, e um jogo sem lances não conta como zero", () => {
+  const event = (id: string, details: unknown[]) => ({ id, date: "2026-12-20T15:00Z", status: { type: { state: "post", completed: true } }, competitions: [{ details, competitors: [{ homeAway: "home", score: "1", team: { id: "1", displayName: "A" } }, { homeAway: "away", score: "0", team: { id: "2", displayName: "B" } }] }] });
+  const [one, two] = parseMonth({ events: [event("1", [{ clock: { value: 1700 }, team: { id: "2" }, yellowCard: true }, { clock: { value: 900 }, team: { id: "1" }, scoringPlay: true }]), event("2", [{ clock: { value: 900 }, team: { id: "1" }, scoringPlay: true }])] }, "por.1").jogos;
+  assert.deepEqual([one.amarelos, one.lances, two.lances], [[[29, 1]], true, false]);
 });
