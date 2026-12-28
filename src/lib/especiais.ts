@@ -5,13 +5,15 @@
  */
 import type { SavedPick } from "./day-picks.ts";
 import { lisbonDay } from "./hora.ts";
+import type { OtherSport } from "./multi-sport-types.ts";
 
 export type SpecialSource = "equipas" | "futebol" | "nba" | "nhl" | "nfl";
 export type Stat = "cantos" | "remates" | "alvo" | "pontos" | "triplos" | "ressaltos" | "assistencias" | "passe" | "corrida" | "rececao" | "rececoes" | "td" | "cedo";
 export type SpecialPick = SavedPick & {
   fonte: SpecialSource; estat: Stat; /** Quantos tem de fazer, no mínimo (mais) ou no máximo (menos). */ meta: number; lado: "mais" | "menos";
   /** Identificador do jogador; nas equipas, "casa", "fora" ou "jogo". */ quem: string;
-  liga: string; porque: string;
+  liga: string; /** Campeonato na ESPN, para ir buscar os números logo que o jogo acaba. */ ligaId?: string; porque: string;
+  /** Soube-se antes do jogo que não joga, ou não entra de início. */ fora?: true;
   /** Quanto fez, depois de acabar. */ fez?: number;
   /** O jogador não entrou, ou não há números do jogo: não conta. */ nula?: true;
 };
@@ -43,9 +45,9 @@ export function proven(cell: Cell | undefined): boolean {
   const noise = 1.3 * Math.sqrt((cell.previsto * (1 - cell.previsto)) / cell.n);
   return cell.previsto - cell.certo <= Math.max(0.02, Math.min(0.035, noise));
 }
-type Cells = Record<string, Cell>;
-const note = (cells: Cells, key: string, p: number, won: boolean) => { const c = (cells[key] ??= { n: 0, previsto: 0, certo: 0 }); c.n += 1; c.previsto += p; c.certo += won ? 1 : 0; };
-const closed = (cells: Cells): Cells => Object.fromEntries(Object.entries(cells).map(([k, c]) => [k, { n: c.n, previsto: Number((c.previsto / c.n).toFixed(4)), certo: Number((c.certo / c.n).toFixed(4)) }]));
+export type Cells = Record<string, Cell>;
+export const note = (cells: Cells, key: string, p: number, won: boolean) => { const c = (cells[key] ??= { n: 0, previsto: 0, certo: 0 }); c.n += 1; c.previsto += p; c.certo += won ? 1 : 0; };
+export const closed = (cells: Cells): Cells => Object.fromEntries(Object.entries(cells).map(([k, c]) => [k, { n: c.n, previsto: Number((c.previsto / c.n).toFixed(4)), certo: Number((c.certo / c.n).toFixed(4)) }]));
 export const proofKey = (fonte: SpecialSource, estat: Stat, lado: "mais" | "menos", band: BandId, scope = ""): string => `${fonte}|${estat}${scope ? `|${scope}` : ""}|${lado}|${band}`;
 
 /* ---------- Jogadores ---------- */
@@ -124,10 +126,11 @@ export class PlayerModel {
     }
   }
 }
-/** A melhor meta de cada faixa para esta média, ou nenhuma. */
-export function ladder(mean: number, spread: number, metas: readonly number[]): Array<{ meta: number; p: number; band: BandId }> {
+/** A melhor meta de cada faixa para esta média, ou nenhuma. Com `under`, a meta é o máximo que pode haver. */
+export function ladder(mean: number, spread: number, metas: readonly number[], under = false): Array<{ meta: number; p: number; band: BandId }> {
+  const all = metas.map((k) => { const p = atLeast(mean, k, spread); return under ? { meta: k - 1, p: 1 - p } : { meta: k, p }; });
   return BANDS.flatMap((band) => {
-    const best = metas.map((meta) => ({ meta, p: atLeast(mean, meta, spread), band: band.id })).filter((x) => x.p >= band.low && x.p < band.high).sort((a, b) => Math.abs(a.p - band.ideal) - Math.abs(b.p - band.ideal))[0];
+    const best = all.map((x) => ({ ...x, band: band.id })).filter((x) => x.p >= band.low && x.p < band.high).sort((a, b) => Math.abs(a.p - band.ideal) - Math.abs(b.p - band.ideal))[0];
     return best ? [best] : [];
   });
 }
@@ -151,7 +154,7 @@ const comma = (v: number) => v.toFixed(1).replace(".", ",");
 const orMore = (estat: Stat, meta: number) => (meta === 1 ? `pelo menos 1 ${WHAT[estat][0]}` : `${meta} ou mais ${WHAT[estat][1]}`);
 export const playerTitle = (nome: string, estat: Stat, meta: number): string => `${nome} ${estat === "pontos" || estat === "td" ? "marca" : "faz"} ${orMore(estat, meta)}`;
 
-export type NextGame = { id: string; inicio: string; casa: string; fora: string; casaId: string; foraId: string; liga: string; logos?: [string | null, string | null]; /** Diferença de golos que as odds preveem. */ dif?: number };
+export type NextGame = { id: string; inicio: string; casa: string; fora: string; casaId: string; foraId: string; liga: string; ligaId?: string; logos?: [string | null, string | null]; /** Diferença de golos que as odds preveem. */ dif?: number };
 type Candidate = SpecialPick & { band: BandId; rank: number };
 export function playerCandidates(model: PlayerModel, games: readonly NextGame[], prova: Cells): Candidate[] {
   const { fonte } = model;
@@ -165,7 +168,7 @@ export function playerCandidates(model: PlayerModel, games: readonly NextGame[],
         if (!proven(cell)) return [];
         return [{
           day: lisbonDay(g.inicio), tier: tierFor(p), matchId: g.id, match: `${g.casa} – ${g.fora}`, kickoff: g.inicio, market: `${estat} · ${id} · ${meta}`, title: playerTitle(person.nome, estat, meta), probability: Number(p.toFixed(4)), odds: Math.ceil(100 / p - 1e-6) / 100,
-          ...(g.logos ? { logos: g.logos } : {}), fonte, estat, meta, lado: "mais", quem: id, liga: g.liga, porque: `Contamos com ${comma(mean)} ${WHAT[estat][1]}, em ${person.jogos} jogos vistos.`, band, rank: mean / meta + (cell.certo - cell.previsto),
+          ...(g.logos ? { logos: g.logos } : {}), fonte, estat, meta, lado: "mais", quem: id, liga: g.liga, ...(g.ligaId ? { ligaId: g.ligaId } : {}), porque: `Contamos com ${comma(mean)} ${WHAT[estat][1]}, em ${person.jogos} jogos vistos.`, band, rank: mean / meta + (cell.certo - cell.previsto),
         }];
       });
     });
@@ -221,7 +224,7 @@ export function teamBets(model: TeamModel, home: string, away: string, dif?: num
     if (!means) return [];
     return ([["casa", means[0], metas, "equipa"], ["fora", means[1], metas, "equipa"], ["jogo", means[0] + means[1], juntos, "jogo"]] as const).flatMap(([quem, mean, lines, scope]) => {
       const spread = model.spread(s, scope), up = ladder(mean, spread, lines).map((x): TeamBet => ({ estat, quem, lado: "mais", mean, ...x }));
-      const down = BANDS.flatMap((band): TeamBet[] => { const best = lines.map((k) => ({ meta: k - 1, p: 1 - atLeast(mean, k, spread) })).filter((x) => x.p >= band.low && x.p < band.high).sort((a, b) => Math.abs(a.p - band.ideal) - Math.abs(b.p - band.ideal))[0]; return best ? [{ estat, quem, lado: "menos", mean, band: band.id, ...best }] : []; });
+      const down = ladder(mean, spread, lines, true).map((x): TeamBet => ({ estat, quem, lado: "menos", mean, ...x }));
       return [...up, ...down];
     });
   });
@@ -236,13 +239,14 @@ export function teamSeen(row: TeamRow, estat: Stat, quem: string): number | null
   return unknown(x, y) || typeof x !== "number" || typeof y !== "number" ? null : quem === "casa" ? x : quem === "fora" ? y : x + y;
 }
 /** Um modelo por campeonato, com o acerto medido em conjunto. `difs`: diferença de golos das odds, por jogo. */
-export function learnTeams(leagues: ReadonlyMap<string, readonly TeamRow[]>, difs: ReadonlyMap<string, number> = new Map()): { models: Map<string, TeamModel>; prova: Cells; jogos: number } {
+export function learnTeams(leagues: ReadonlyMap<string, readonly TeamRow[]>, difs: ReadonlyMap<string, number> = new Map(), before: (liga: string, row: TeamRow, model: TeamModel, dif?: number) => void = () => undefined): { models: Map<string, TeamModel>; prova: Cells; jogos: number } {
   const models = new Map<string, TeamModel>(), cells: Cells = {}, shared = TEAM_STATS.map(() => ({ equipa: watch(), jogo: watch() }));
   const all = [...leagues].flatMap(([liga, rows]) => rows.map((row) => ({ liga, row }))).sort((a, b) => a.row[0].localeCompare(b.row[0]));
   let jogos = 0;
   for (const { liga, row } of all) {
     const model = models.get(liga) ?? new TeamModel(shared), dif = difs.get(`${row[0]}|${row[1]}|${row[2]}`), bets = teamBets(model, row[1], row[2], dif);
     models.set(liga, model);
+    before(liga, row, model, dif);
     if (bets.length) jogos += 1;
     for (const b of bets) { const seen = teamSeen(row, b.estat, b.quem); if (seen !== null) note(cells, proofKey("equipas", b.estat, b.lado, b.band, scopeOf(b.quem)), b.p, holds(b.lado, b.meta, seen)); }
     model.learn(row, dif);
@@ -262,7 +266,7 @@ export function teamCandidates(models: ReadonlyMap<string, TeamModel>, games: re
       if (!proven(cell)) return [];
       return [{
         day: lisbonDay(g.inicio), tier: tierFor(b.p), matchId: g.id, match: `${g.casa} – ${g.fora}`, kickoff: g.inicio, market: `${b.estat} · ${b.quem} · ${b.lado} · ${b.meta}`, title: teamTitle(g, b), probability: Number(b.p.toFixed(4)), odds: Math.ceil(100 / b.p - 1e-6) / 100,
-        ...(g.logos ? { logos: g.logos } : {}), fonte: "equipas", estat: b.estat, meta: b.meta, lado: b.lado, quem: b.quem, liga: g.liga, porque: `Contamos com ${comma(b.mean)} ${WHAT[b.estat][1]}${b.quem === "jogo" ? " no jogo" : ""}.`, band: b.band, rank: cell.certo - cell.previsto,
+        ...(g.logos ? { logos: g.logos } : {}), fonte: "equipas", estat: b.estat, meta: b.meta, lado: b.lado, quem: b.quem, liga: g.liga, ...(g.ligaId ? { ligaId: g.ligaId } : {}), porque: `Contamos com ${comma(b.mean)} ${WHAT[b.estat][1]}${b.quem === "jogo" ? " no jogo" : ""}.`, band: b.band, rank: cell.certo - cell.previsto,
       }];
     }) : [];
   });
@@ -307,3 +311,23 @@ export function playerSeen(file: PlayerFile, p: Pick<SpecialPick, "matchId" | "q
   return !line || !(line[3] > 0) ? "fora" : line[4][at] ?? 0;
 }
 export const SOURCE_NAME: Record<SpecialSource, string> = { equipas: "Cantos e remates das equipas", futebol: "Remates dos jogadores", nba: "Jogadores da NBA", nhl: "Jogadores da NHL", nfl: "Jogadores da NFL" };
+/** O que quer dizer "ficou de fora" em cada desporto. */
+export const outText = (p: { fonte?: string }): string => (p.fonte === "futebol" ? "Não está no onze inicial." : "Está dado como ausente.");
+export const SPECIAL_SPORT: Record<SpecialSource, "football" | OtherSport> = { equipas: "football", futebol: "football", nba: "basketball", nhl: "hockey", nfl: "american-football" };
+const KIND: Record<Stat, string> = { cantos: "Cantos", remates: "Remates", alvo: "Remates à baliza", cedo: "Cantos antes do minuto 10", pontos: "Pontos", triplos: "Triplos", ressaltos: "Ressaltos", assistencias: "Assistências", passe: "Jardas de passe", corrida: "Jardas de corrida", rececao: "Jardas de receção", rececoes: "Receções", td: "Touchdowns" };
+/** Como correu cada tipo de aposta, dos mais jogados para os menos. O que não contou não entra. */
+export function specialRecord(list: readonly SpecialPick[]): Array<{ id: string; nome: string; n: number; certas: number; previstas: number }> {
+  const rows = new Map<string, { id: string; nome: string; n: number; certas: number; previstas: number }>();
+  for (const p of list) if (p.won !== undefined && !p.nula) {
+    const id = `${p.fonte}|${p.estat}`, row = rows.get(id) ?? { id, nome: `${KIND[p.estat]}, ${{ equipas: "equipas", futebol: "jogadores", nba: "NBA", nhl: "NHL", nfl: "NFL" }[p.fonte]}`, n: 0, certas: 0, previstas: 0 };
+    rows.set(id, { ...row, n: row.n + 1, certas: row.certas + (p.won ? 1 : 0), previstas: row.previstas + p.probability });
+  }
+  return [...rows.values()].sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, "pt-PT"));
+}
+/** Já se jogaram apostas destas que cheguem, e acertaram o prometido: podem entrar nas múltiplas. */
+export const TRUSTED_MIN = 40;
+export function trustedSpecials(list: readonly SpecialPick[]): boolean {
+  const last = list.filter((p) => p.won !== undefined && !p.nula && p.probability >= BANDS[0].low).sort((a, b) => a.kickoff.localeCompare(b.kickoff)).slice(-120);
+  const hope = last.reduce((s, p) => s + p.probability, 0), noise = Math.sqrt(last.reduce((s, p) => s + p.probability * (1 - p.probability), 0));
+  return last.length >= TRUSTED_MIN && last.filter((p) => p.won).length >= hope - 0.5 * noise;
+}

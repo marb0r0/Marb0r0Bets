@@ -1,4 +1,5 @@
-import { loadSpecials, loadEvolution, loadArchiveIndex, loadArchiveMonth, loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadDayBets, loadCounts, loadLiveMeasure, loadLiveTips, loadSummary } from "../dados.ts";
+import { specialsNow } from "../especiais.ts";
+import { loadEvolution, loadArchiveIndex, loadArchiveMonth, loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadDayBets, loadCounts, loadLiveMeasure, loadLiveTips, loadSummary } from "../dados.ts";
 import { allPlaces } from "../lugares.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
@@ -56,7 +57,7 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
     return send({ escolhas: picks }, Boolean(picks));
   }
   if (action === "especiais") {
-    const file = await loadSpecials();
+    const file = await specialsNow();
     return send({ especiais: file }, Boolean(file));
   }
   if (action === "apostas-dia") {

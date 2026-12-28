@@ -4,8 +4,10 @@ import { packHistory, type MonthGame } from "../src/lib/espn-month.ts";
 import type { MatchView } from "../src/lib/football.ts";
 import type { PriceRow } from "../src/lib/market-strength.ts";
 import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
-import { collectNfl, plainName, teamCode, type NflSaved } from "./nfl-jogadores.ts";
+import { plainName } from "../src/lib/nome-equipa.ts";
+import { collectNfl, teamCode, type NflSaved } from "./nfl-jogadores.ts";
 import { playKinds, readPace, type Pace } from "../src/lib/ritmo.ts";
+import { readBox, readRosters } from "../src/lib/especiais-leitura.ts";
 import type { SportRow } from "./recolher-modalidades.ts";
 
 const DAY = 86_400_000, KEEP = 60, SOON = 26 * 3_600_000;
@@ -16,43 +18,6 @@ type Tools = {
   read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: number; log: (line: string) => void; pause: () => Promise<unknown>; fetcher?: typeof fetch;
   leagues: readonly string[]; /** Jogos de futebol acabados nos últimos meses. */ ended: readonly MonthGame[]; /** Jogos de futebol por começar. */ next: readonly MatchView[]; paused?: boolean;
 };
-type Team = { team?: { id?: string }; homeAway?: string };
-type Box = { keys?: string[]; athletes?: Array<{ athlete?: { id?: string; displayName?: string }; starter?: boolean; didNotPlay?: boolean; stats?: string[] }> };
-const made = (text: string | undefined) => Number(String(text ?? "").split(/[-/]/)[0]), clock = (text: string | undefined) => { const [m, s = "0"] = String(text ?? "").split(":"); return Number(m) + Number(s) / 60; };
-const KEYS = { nba: { minutos: "minutes", stats: ["points", "threePointFieldGoalsMade-threePointFieldGoalsAttempted", "rebounds", "assists"] }, nhl: { minutos: "timeOnIce", stats: ["shotsTotal"] } } as const;
-
-/** Basquetebol e hóquei: a tabela de cada jogador vem no resumo do jogo. */
-export function readBox(sport: "nba" | "nhl", raw: unknown, at: number): PlayerGame | null {
-  const box = (raw as { boxscore?: { teams?: Team[]; players?: Array<Team & { statistics?: Box[] }> } } | null)?.boxscore, want = KEYS[sport];
-  const side = (which: "home" | "away") => {
-    const eq = box?.teams?.find((t) => t.homeAway === which)?.team?.id, own = eq && box?.players?.find((p) => p.team?.id === eq);
-    if (!eq || !own) return null;
-    const j = (own.statistics ?? []).flatMap((g): PlayerLine[] => {
-      const keys = g.keys ?? [], min = keys.indexOf(want.minutos), cols = want.stats.map((k) => keys.indexOf(k));
-      if (min < 0 || cols.some((c) => c < 0)) return [];
-      return (g.athletes ?? []).flatMap((a): PlayerLine[] => {
-        const v = cols.map((c) => made(a.stats?.[c])), minutos = clock(a.stats?.[min]);
-        return a.athlete?.id && a.athlete.displayName && !a.didNotPlay && a.stats?.length && v.every((x) => Number.isInteger(x) && x >= 0) && minutos > 0 ? [[a.athlete.id, a.athlete.displayName, sport === "nhl" || a.starter ? 1 : 0, Math.round(minutos), v]] : [];
-      });
-    });
-    return j.length ? { eq, j } : null;
-  };
-  const home = side("home"), away = side("away");
-  return home && away ? { at, liga: sport, lados: [home, away] } : null;
-}
-/** Futebol: remates e remates à baliza de quem entrou em campo. */
-export function readRosters(raw: unknown, game: Pick<MonthGame, "homeId" | "awayId" | "leagueId">, at: number): PlayerGame | null {
-  type Player = { starter?: boolean; subbedIn?: boolean | { didSub?: boolean }; athlete?: { id?: string; displayName?: string }; stats?: Array<{ name?: string; value?: number; displayValue?: string }> };
-  const lists = (raw as { rosters?: Array<Team & { roster?: Player[] }> } | null)?.rosters ?? [];
-  let numbers = false;
-  const side = (eq: string) => ({ eq, j: (lists.find((r) => r.team?.id === eq)?.roster ?? []).flatMap((p): PlayerLine[] => {
-    const get = (name: string) => { const s = p.stats?.find((x) => x.name === name); if (s) numbers = true; return Math.round(Number(s?.value ?? s?.displayValue ?? 0)) || 0; };
-    const came = p.starter || p.subbedIn === true || (typeof p.subbedIn === "object" && p.subbedIn?.didSub === true);
-    return came && p.athlete?.id && p.athlete.displayName ? [[p.athlete.id, p.athlete.displayName, p.starter ? 1 : 0, 1, [get("totalShots"), get("shotsOnTarget")]]] : [];
-  }) });
-  const lados: PlayerGame["lados"] = [side(game.homeId), side(game.awayId)];
-  return numbers && lados.every((s) => s.j.length >= 11) ? { at, liga: game.leagueId, lados } : null;
-}
 type Event = { id?: string; date?: string; season?: { type?: number }; status?: { type?: { state?: string } }; competitions?: Array<{ competitors?: Array<{ homeAway?: string; team?: { id?: string; displayName?: string; abbreviation?: string; logo?: string } }> }> };
 export function readNext(raw: unknown, liga: string, now: number): NextGame[] {
   return ((raw as { events?: Event[] } | null)?.events ?? []).flatMap((e): NextGame[] => {
@@ -61,6 +26,7 @@ export function readNext(raw: unknown, liga: string, now: number): NextGame[] {
   });
 }
 
+type Box = { keys?: string[] };
 /** Os nomes dos campos que vieram, para se perceber no registo o que mudou. */
 function shapeOf(raw: unknown): string {
   const d = raw as { boxscore?: { players?: Array<{ statistics?: Box[] }> }; rosters?: Array<{ roster?: Array<{ stats?: Array<{ name?: string }> }> }> } | null;
@@ -117,7 +83,7 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
   } catch (error) { log(`jogadores nfl: ${error instanceof Error ? error.message : error}`); }
   const main = (id: string) => PRIORITY_LEAGUE_IDS.includes(id) || id.startsWith("por.");
   const soon = next.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > now && Date.parse(m.kickoff) - now < SOON).map((m): NextGame => ({
-    id: m.id, inicio: m.kickoff, casa: m.home, fora: m.away, casaId: m.homeTeam?.id ?? "", foraId: m.awayTeam?.id ?? "", liga: m.league, logos: [m.homeTeam?.logo ?? null, m.awayTeam?.logo ?? null], ...(m.odds ? { dif: m.homeXg - m.awayXg } : {}),
+    id: m.id, inicio: m.kickoff, casa: m.home, fora: m.away, casaId: m.homeTeam?.id ?? "", foraId: m.awayTeam?.id ?? "", liga: m.league, ligaId: m.leagueId, logos: [m.homeTeam?.logo ?? null, m.awayTeam?.logo ?? null], ...(m.odds ? { dif: m.homeXg - m.awayXg } : {}),
   })), leagueOf = new Map(next.map((m) => [m.id, m.leagueId]));
   try {
     const since = now - 400 * DAY, paces = Object.fromEntries(Object.entries(read<Record<string, Pace | { at: number; vazio: true }>>("jogadores/ritmo.json", {})).filter(([, g]) => g.at >= since)), odd: string[] = [];

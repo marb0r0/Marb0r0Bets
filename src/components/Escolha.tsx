@@ -7,12 +7,12 @@ import { Valor } from "./Banca";
 
 const two = (value: number) => value.toFixed(2).replace(".", ",");
 /** Uma escolha dos Prognósticos, igual em todos os desportos: jogo, aposta, odd, valor e porquê. */
-export default function Escolha({ jogo, quando, titulo, probability, odds, casa, active, onToggle, label, estado, bank, melhor, parecidas, children }: {
+export default function Escolha({ jogo, quando, titulo, probability, odds, casa, active, onToggle, label, estado, bank, melhor, parecidas, aviso = null, children }: {
   jogo: ReactNode; quando: ReactNode; titulo: string; probability: number; odds: number; casa: boolean;
   active: boolean; onToggle?: () => void; label: string;
   /** Como está ou acabou, quando já começou. */
   estado?: ReactNode;
-  bank: Bank | null; /** Melhor preço entre as casas consultadas. */ melhor?: Best; parecidas: Similar | null; children?: ReactNode;
+  bank: Bank | null; /** Melhor preço entre as casas consultadas. */ melhor?: Best; parecidas: Similar | null; /** Algo que mudou e convém saber antes de apostar. */ aviso?: string | null; children?: ReactNode;
 }) {
   return (
     <li className="day-pick">
@@ -20,6 +20,7 @@ export default function Escolha({ jogo, quando, titulo, probability, odds, casa,
       <div className={estado ? "day-pick-bet is-comecada" : "day-pick-bet"}>
         {estado ? null : <Anel value={probability} size={50} />}
         <div><strong>{titulo}</strong>{casa && !estado && <span className="day-pick-chance">odd mínima {two(1 / probability)}</span>}
+          {aviso && <span className="day-pick-aviso">{aviso}</span>}
           {melhor && !estado && <span className={`day-pick-melhor${reaches(melhor.odd, 1 / probability) ? " is-boa" : ""}`}>Melhor odd: {melhor.casa} <b>{two(melhor.odd)}</b></span>}</div>
         {estado ?? (
           <button type="button" className="secondary-btn" aria-pressed={active} disabled={!onToggle} aria-label={label} onClick={onToggle}>

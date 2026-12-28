@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { APP_URL } from "../src/lib/app-url.ts";
 import { summaryNote, type DaySummary, type FeedEvent, type GameEvent, type LiveTip } from "../src/lib/conversa.ts";
+import { outText } from "../src/lib/especiais.ts";
 import { lisbonTime } from "../src/lib/hora.ts";
 import { isOpenMulti, multiChance, multiName, multiOdds, type Multi, type MultiLeg } from "../src/lib/multiplas.ts";
 import { pt } from "../src/pt/texto.ts";
@@ -175,6 +176,15 @@ ${e.escolhas.map((p, i) => { const y = top + i * ROW; return `${i ? `<rect x="${
 ${strip(foot)}
 </svg>`;
 }
+/** Jogadores escolhidos que afinal não jogam. */
+export function outSvg(e: Extract<FeedEvent, { tipo: "ausentes" }>): string {
+  const top = 168, ROW = 104, foot = top + e.escolhas.length * ROW, H = foot + 116;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<rect width="${W}" height="${H}" fill="${CREAM}"/><rect width="${W}" height="128" fill="${RED}"/>${MARK}${text(PAD + 96, 80, e.escolhas.length === 1 ? "Ficou de fora" : "Ficaram de fora", { size: 44, bold: true, fill: CREAM })}
+${e.escolhas.map((p, i) => { const y = top + i * ROW; return `${i ? `<rect x="${PAD}" y="${y - 14}" width="${W - PAD * 2}" height="2" fill="#ddd0b9"/>` : ""}${text(PAD, y + 32, wrap(pt(p.title), 34, W - PAD * 2, 1), { size: 34, bold: true })}${text(PAD, y + 68, wrap(`${pt(p.match)}. ${outText(p)}`, 28, W - PAD * 2, 1), { size: 28, fill: SOFT })}`; }).join("")}
+${strip(foot)}
+</svg>`;
+}
 const ROWS = 9;
 /** O fecho do dia: quantas certas, quantas se esperavam e a lista. */
 export function summarySvg(day: string, resumo: DaySummary, tips: readonly LiveTip[]): string {
@@ -215,5 +225,5 @@ export async function multiPng(multi: Multi, fetcher: typeof fetch = fetch): Pro
   try { return await render(multiSvg(multi, await Promise.all(multi.pernas.map((l) => Promise.all([crest(l.logos?.[0] ?? null, fetcher), crest(l.logos?.[1] ?? null, fetcher)]))))); } catch (error) { return failed(error); }
 }
 export async function eventPng(e: FeedEvent, fetcher: typeof fetch = fetch): Promise<Buffer | null> {
-  try { return await render(e.tipo === "antes" ? soonSvg(e) : e.tipo === "feitos" ? doneSvg(e) : eventSvg(e, await Promise.all([crest(e.casa_?.logo ?? null, fetcher), crest(e.fora_?.logo ?? null, fetcher)]))); } catch (error) { return failed(error); }
+  try { return await render(e.tipo === "antes" ? soonSvg(e) : e.tipo === "feitos" ? doneSvg(e) : e.tipo === "ausentes" ? outSvg(e) : eventSvg(e, await Promise.all([crest(e.casa_?.logo ?? null, fetcher), crest(e.fora_?.logo ?? null, fetcher)]))); } catch (error) { return failed(error); }
 }

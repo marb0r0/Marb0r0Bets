@@ -58,9 +58,11 @@ export type GameEvent = {
 export type FeedEvent = GameEvent
   | { id: string; em: string; tipo: "antes"; escolhas: SavedPick[] }
   /** Cantos, remates e jogadores que acabaram de se decidir. */
-  | { id: string; em: string; tipo: "feitos"; escolhas: Array<SavedPick & { fez?: number }> };
+  | { id: string; em: string; tipo: "feitos"; escolhas: Array<SavedPick & { fez?: number }> }
+  /** Jogadores escolhidos que afinal não jogam, ou não entram de início. */
+  | { id: string; em: string; tipo: "ausentes"; escolhas: Array<SavedPick & { fonte?: string }> };
 export type GameState = { h: number; a: number; f: "pre" | "in" | "post"; d: string; v: [number, number]; /** Quando mudou o resultado. */ g: number; /** Decisão vista uma vez, à espera de confirmação. */ x?: Record<string, [won: 0 | 1 | 2, at: number]> };
-export const isGameEvent = (e: FeedEvent): e is GameEvent => e.tipo !== "antes" && e.tipo !== "feitos";
+export const isGameEvent = (e: FeedEvent): e is GameEvent => e.tipo !== "antes" && e.tipo !== "feitos" && e.tipo !== "ausentes";
 export type Feed = { em: string; apostas: LiveTip[]; eventos: FeedEvent[]; jogos: Record<string, GameState>; /** Jogos com previsão ao vivo neste momento. */ seguidos: number; /** Acerto por tipo de aposta e o que está em pausa. */ tipos?: TypeState[]; /** As múltiplas dos últimos dias e o que já acertaram. */ multiplas?: Multi[]; multiplasConta?: MultiCount | null; /** O que o administrador escreveu. */ mensagens?: OwnerMessage[] };
 export const EMPTY_FEED: Feed = { em: "", apostas: [], eventos: [], jogos: {}, seguidos: 0 };
 

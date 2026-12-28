@@ -8,6 +8,7 @@
 import type { DayBet } from "../src/lib/aposta-dia.ts";
 import { lisbonTime } from "../src/lib/hora.ts";
 import { isOpenLeg, multiName, type Multi } from "../src/lib/multiplas.ts";
+import { outText, SPECIAL_SPORT, type SpecialPick } from "../src/lib/especiais.ts";
 import { sendsOdd } from "../src/lib/odd-vivo.ts";
 import { apiSportsDay, type ApiSport } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
@@ -278,6 +279,13 @@ export async function pushMultis(list: readonly Multi[], options: { now?: number
   await store.set("multiplas", next, 3 * DAY);
   const results = await Promise.all(due.map(({ m, device }) => send(device, JSON.stringify(multiMessage(m)), { ttl: 3 * 3600, topic: topicOf(`multi-${m.id}`) })));
   return results.filter((status) => status >= 200 && status < 300).length;
+}
+/** Um jogador escolhido ficou de fora: ainda dá tempo de não apostar nele. */
+export async function pushAbsent(list: readonly SpecialPick[], options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
+  let sent = 0;
+  for (const p of list.slice(0, 4)) sent += await pushAll({ title: pt("🚑 Um jogador escolhido ficou de fora"), body: pt(`${p.title}, ${p.match}. ${outText(p)}`), tag: `fora-${p.matchId}-${p.quem}`.slice(0, 180), url: "/?pagina=prognosticos", icon: p.logos?.[0] ?? null, desporto: SPECIAL_SPORT[p.fonte] },
+    (d) => d.prefs.vivo !== false && !d.prefs.semDesportos.includes(SPECIAL_SPORT[p.fonte]) && !isQuiet(d.prefs, options.now ?? Date.now()), 3600, options);
+  return sent;
 }
 export const multiMessage = (m: Multi): Message => {
   const left = m.pernas.find(isOpenLeg)!, started = left.ao ? `Está ${left.ao[0]}–${left.ao[1]}.` : `Começa às ${lisbonTime(left.kickoff)}.`;

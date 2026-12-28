@@ -1,4 +1,5 @@
 /** Jogadores da NFL: jardas, receções e touchdowns, com quem esteve em campo. Dados nflverse (CC BY 4.0). */
+import { plainName } from "../src/lib/nome-equipa.ts";
 import type { PlayerFile, PlayerLine } from "../src/lib/especiais.ts";
 
 const BASE = "https://github.com/nflverse/nflverse-data/releases/download/", SKILL = new Set(["QB", "RB", "WR", "TE", "FB", "HB"]);
@@ -18,7 +19,6 @@ export function readCsv(text: string): Row[] {
   const [head = [], ...body] = rows;
   return body.filter((r) => r.length === head.length).map((r) => Object.fromEntries(head.map((k, i) => [k, r[i]])));
 }
-export const plainName = (name: string): string => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, "").replace(/[^a-z]/g, "");
 /** A ESPN e a nflverse só diferem em duas siglas. */
 export const teamCode = (code: string): string => ({ WSH: "WAS", LAR: "LA" })[code] ?? code;
 const num = (v: string | undefined) => Math.max(0, Math.round(Number(v) || 0));

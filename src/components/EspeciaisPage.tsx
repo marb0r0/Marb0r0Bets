@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Check, X } from "lucide-react";
 import { fetchSpecials } from "../lib/dados-client";
 import { dayOf } from "../lib/day-picks";
-import { isOpenSpecial, SOURCE_NAME, type SpecialFile, type SpecialPick, type SpecialSource } from "../lib/especiais";
+import { isOpenSpecial, outText, SOURCE_NAME, SPECIAL_SPORT, type SpecialFile, type SpecialPick, type SpecialSource } from "../lib/especiais";
 import { lisbonTime } from "../lib/hora";
 import type { SlipPick } from "../types";
 import { useBank } from "./Banca";
@@ -10,7 +10,6 @@ import Escolha from "./Escolha";
 import { TeamCrest } from "./MatchInsights";
 
 const SOURCES = Object.keys(SOURCE_NAME) as SpecialSource[], idOf = (p: SpecialPick) => `${p.matchId}:esp:${p.market}`;
-const SPORT: Record<SpecialSource, SlipPick["sport"]> = { equipas: "football", futebol: "football", nba: "basketball", nhl: "hockey", nfl: "american-football" };
 /** Cantos, remates e números dos jogadores: o que há por jogar e o que já se decidiu. */
 export default function EspeciaisPage({ head, slip, togglePick }: { head: ReactNode; slip: SlipPick[]; togglePick: (pick: SlipPick) => void }) {
   const [file, setFile] = useState<SpecialFile | null | undefined>(undefined), bank = useBank();
@@ -31,9 +30,9 @@ export default function EspeciaisPage({ head, slip, togglePick }: { head: ReactN
         <section key={source} className="day-tier is-chosen day-long" aria-labelledby={`esp-${source}`}>
           <header><h2 id={`esp-${source}`}>{SOURCE_NAME[source]}</h2></header>
           <ul>{list.map((p) => { const id = idOf(p), active = slip.some((s) => s.id === id); return (
-            <Escolha key={id} jogo={game(p)} quando={<time dateTime={p.kickoff}>{dayOf(p.kickoff) === today ? "" : "amanhã, "}{lisbonTime(p.kickoff)}</time>} titulo={p.title} probability={p.probability} odds={p.odds} casa={false} active={active} bank={bank} parecidas={null}
+            <Escolha key={id} jogo={game(p)} quando={<time dateTime={p.kickoff}>{dayOf(p.kickoff) === today ? "" : "amanhã, "}{lisbonTime(p.kickoff)}</time>} titulo={p.title} probability={p.probability} odds={p.odds} casa={false} active={active} bank={bank} parecidas={null} aviso={p.fora ? outText(p) : null}
               label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, ${p.match}`}
-              onToggle={() => togglePick({ id, matchId: p.matchId, match: p.match.replace(" – ", " vs "), league: p.liga, market: p.market, selection: p.title, odds: p.odds, oddsSource: "fair", probability: p.probability, sport: SPORT[p.fonte], kickoff: p.kickoff })}>
+              onToggle={() => togglePick({ id, matchId: p.matchId, match: p.match.replace(" – ", " vs "), league: p.liga, market: p.market, selection: p.title, odds: p.odds, oddsSource: "fair", probability: p.probability, sport: SPECIAL_SPORT[p.fonte], kickoff: p.kickoff })}>
               <p>{p.porque}</p>
             </Escolha>); })}</ul>
         </section>) : null; })}</div>

@@ -1,3 +1,4 @@
+import AcertoEspeciais from "./AcertoEspeciais";
 import ApostasDoDia from "./ApostasDoDia";
 import PublicResults from "./PublicResults";
 import ResumoSemana from "./ResumoSemana";
@@ -20,6 +21,7 @@ export default function Resultados({ view, onView, day, onDay }: { view: Results
         <TipCounter day={day} onDay={onDay} />
         <ApostasDoDia day={day} />
         <PublicResults />
+        <AcertoEspeciais />
       </>}
     </div>
   );

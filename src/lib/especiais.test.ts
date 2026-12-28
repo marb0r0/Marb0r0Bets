@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readBox, readNext, readRosters } from "../../scripts/especiais.ts";
+import { readNext } from "../../scripts/especiais.ts";
+import { readBox, readRosters } from "./especiais-leitura.ts";
 import { resolveBinaryMarketOutcome } from "./calibration.ts";
 import { canBoth, sameBet } from "./coerencia.ts";
 import { closeTip, type LiveTip } from "./conversa.ts";
