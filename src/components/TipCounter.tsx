@@ -2,6 +2,10 @@ import { lisbonDay } from "../lib/hora";
 import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useRegisto } from "../hooks/useRegisto";
+import { useEspeciais } from "../hooks/useEspeciais";
+import { useMultiplas } from "../hooks/useConversa";
+import { countsAs } from "../lib/lista-prognosticos";
+import TabelaContagem from "./TabelaContagem";
 import { periods, SPANS, updateCounts, type CountSport, type Span } from "../lib/contagem";
 
 const SPORTS: ReadonlyArray<{ id: CountSport; name: string }> = [{ id: "tudo", name: "Tudo" }, { id: "f", name: "Futebol" }, { id: "m", name: "Outras modalidades" }, { id: "v", name: "Ao vivo" }, { id: "e", name: "Jogadores e cantos" }, { id: "x", name: "Múltiplas" }];
@@ -14,10 +18,10 @@ const tick = (key: string, span: Span) => (span === "ano" ? key : span === "mes"
 
 /** Tips lançadas, certas e erradas em cada dia, semana, mês e ano. O dia é o que está escolhido na página. */
 export default function TipCounter({ day, onDay }: { day: string; onDay: (day: string) => void }) {
-  const registry = useRegisto(), now = today();
+  const registry = useRegisto(), especiais = useEspeciais(), multis = useMultiplas(), now = today();
   const [span, setSpan] = useState<Span>("dia"), [sport, setSport] = useState<CountSport>("tudo"), [key, setKey] = useState<string | null>(null);
   // O ficheiro guarda os dias antigos; os que ainda têm jogos contam-se com o marcador de agora.
-  const file = useMemo(() => (registry.pronto && (registry.contagem || registry.futebol.length || registry.outras.length || registry.vivo.length) ? updateCounts(registry.contagem, registry.futebol, registry.outras, Date.now(), undefined, registry.vivo) : null), [registry]);
+  const file = useMemo(() => (registry.pronto && (registry.contagem || registry.futebol.length || registry.outras.length || registry.vivo.length) ? updateCounts(registry.contagem, registry.futebol, registry.outras, Date.now(), undefined, registry.vivo, countsAs(multis, now), especiais) : null), [registry, especiais, multis, now]);
   // Semana, mês e ano não mudam com o dia escolhido.
   const list = useMemo(() => periods(file, span, sport, now, span === "dia" ? day : now), [file, span, sport, now, day]);
   if (!file) return null;
@@ -28,9 +32,10 @@ export default function TipCounter({ day, onDay }: { day: string; onDay: (day: s
   // Os sete períodos à volta do escolhido, do mais antigo para o mais recente.
   const first = Math.max(0, Math.min(index - 3, list.length - 7)), strip = list.slice(first, first + 7).reverse();
   return (
+    <>
     <section className="tip-counter" aria-labelledby="tip-counter">
       <div className="tip-counter-head">
-        <h2 id="tip-counter">Contagem de tips</h2>
+        <h2 id="tip-counter">Contagem</h2>
         <select value={sport} onChange={(e) => setSport(e.target.value as CountSport)} aria-label="Desporto da contagem">
           {SPORTS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
@@ -46,7 +51,7 @@ export default function TipCounter({ day, onDay }: { day: string; onDay: (day: s
         <div className="tip-counter-main">
           <p aria-live="polite">{period.label}</p>
           <dl>
-            <div><dt>Lançadas</dt><dd>{period.launched}</dd></div>
+            <div><dt>Saíram</dt><dd>{period.launched}</dd></div>
             <div><dt>Certas</dt><dd>{period.won}</dd></div>
             <div><dt>Erradas</dt><dd>{period.lost}</dd></div>
             <div><dt>Por decidir</dt><dd>{period.open}</dd></div>
@@ -76,5 +81,7 @@ export default function TipCounter({ day, onDay }: { day: string; onDay: (day: s
         </div>
       )}
     </section>
+    <TabelaContagem file={file} span={span} period={period.key} label={period.label} today={now} />
+    </>
   );
 }

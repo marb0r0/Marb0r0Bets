@@ -52,11 +52,12 @@ type PaletteActionItem =
 const ADMIN_PAGE: Page = "Modelos e auditoria";
 const PAGE_ENTRIES: Array<{ title: Page; subtitle: string; icon: typeof LayoutDashboard }> = [
   { title: "Visão geral", subtitle: "Mais prováveis, jogos em direto e próximos jogos", icon: LayoutDashboard },
-  { title: "Jogos e mercados", subtitle: "Todos os jogos do dia", icon: Crosshair },
-  { title: "Scanner e simulador", subtitle: "Os mais prováveis e simulador", icon: Target },
+  { title: "Jogos e mercados", subtitle: "Todos os jogos de cada dia, de todos os desportos", icon: Crosshair },
+  { title: "Scanner e simulador", subtitle: "Todos os prognósticos do dia, por jogo e por hora", icon: Target },
   { title: "Conversa ao vivo", subtitle: "Apostas enviadas com os jogos a decorrer", icon: MessagesSquare },
   { title: "Equipas e ligas", subtitle: "Classificações, plantéis e estatísticas", icon: Trophy },
-  { title: "Outras modalidades", subtitle: "NBA, Ténis, NHL, MLB, NFL, MMA, Andebol, Futsal e CS2", icon: Activity },
+  { title: "Resultados", subtitle: "Quantas saíram, certas e erradas", icon: Activity },
+  { title: "Múltiplas", subtitle: "As de hoje e dos últimos dias", icon: Ticket },
   { title: "Modelos e auditoria", subtitle: "Agentes, calibração e histórico de acerto", icon: BrainCircuit },
   { title: "As minhas apostas", subtitle: "Banca, resultados e boletim", icon: Wallet },
   { title: "1 a 1 milhão", subtitle: "Desafio progressivo de juros compostos com disciplina", icon: Rocket },

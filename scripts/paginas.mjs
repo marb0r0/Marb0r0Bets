@@ -62,7 +62,7 @@ const answer = (url) => {
   if (p.endsWith("/standings")) return STANDINGS;
   return {};
 };
-const PAGES = [["hoje", "Hoje"], ["jogos", "Jogos"], ["prognosticos", "Prognósticos"], ["vivo", "Ao vivo"], ["apostas", "Apostas"], ["equipas", "Equipas"], ["modalidades", "Outras modalidades"]];
+const PAGES = [["hoje", "Hoje"], ["jogos", "Jogos"], ["prognosticos", "Prognósticos"], ["vivo", "Ao vivo"], ["apostas", "Apostas"], ["equipas", "Equipas"], ["resultados", "Resultados"], ["multiplas", "Múltiplas"]];
 const SCREENS = [["computador", { width: 1366, height: 900 }], ["janela", { width: 1040, height: 768 }], ["telemovel", { width: 390, height: 844 }], ["telemovel pequeno", { width: 360, height: 740 }]];
 
 const server = http.createServer((req, res) => {
@@ -94,29 +94,33 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
   check(seen.wide <= 1, `${name}: sai ${seen.wide} px para fora do ecrã`);
   check(!/undefined|NaN|\[object|Algo correu mal/.test(seen.text), `${name}: texto estragado`);
   const has = (text) => check(seen.text.includes(text), `${name}: não mostra “${text}”`), hasNot = (text) => check(!seen.text.includes(text), `${name}: não devia mostrar “${text}”`);
-  if (id === "hoje") { has("Aposta do dia"); has("Múltipla 1"); has("Arsenal vence"); has("Santa Clara ou empate"); hasNot("Percebi"); }
-  if (id === "jogos") { has("FC Porto"); has("Terminados"); hasNot("100%"); has("Sem o minuto do jogo"); }
-  if (id === "prognosticos") { has("Odds de 2 a 4"); if (shots) await page.screenshot({ path: path.join(shots, `escolhas-${screen}.png`), fullPage: true }); has("Benfica vence"); if (screen === "computador") has("Sem cautelosas"); }
-  if (id === "prognosticos") {
-    await page.getByRole("tab", { name: "Resultados" }).click();
-    await page.waitForTimeout(1800);
-    check((await page.locator("main").innerText()).includes("Cantos, equipas"), `${name}: os resultados não mostram os tipos novos`);
-    if (shots) await page.screenshot({ path: path.join(shots, `resultados-${screen}.png`), fullPage: true });
-    await page.getByRole("tab", { name: "Escolhas" }).click();
-    await page.waitForTimeout(800);
-    await page.getByRole("tab", { name: "Múltiplas" }).click();
-    await page.waitForTimeout(1500);
-    const shown = await page.evaluate(() => ({ text: document.querySelector("main").innerText, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
-    check(shown.text.includes("Múltipla 1") && shown.text.includes("4 certas em 9"), `${name}: não mostra as múltiplas`);
-    check(shown.wide <= 1, `${name}, múltiplas: sai ${shown.wide} px para fora do ecrã`);
-    if (shots) await page.screenshot({ path: path.join(shots, `multiplas-${screen}.png`), fullPage: true });
-    await page.getByRole("tab", { name: "Jogadores e cantos" }).click();
-    await page.waitForTimeout(1500);
-    const props = await page.evaluate(() => ({ text: document.querySelector("main").innerText, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
-    check(props.text.includes("Devin Booker") && props.text.includes("1 certa em 2") && props.text.includes("Está dado como ausente"), `${name}: não mostra jogadores e cantos`);
-    check(props.wide <= 1, `${name}, jogadores e cantos: sai ${props.wide} px para fora do ecrã`);
-    if (shots) await page.screenshot({ path: path.join(shots, `especiais-${screen}.png`), fullPage: true });
+  const main = () => page.evaluate(() => ({ text: document.querySelector("main").innerText, wide: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+  const choose = async (sport) => { await page.getByRole("group", { name: "Desporto" }).getByRole("button", { name: sport }).click({ timeout: 5000 }).catch(() => check(false, `${name}: não dá para escolher ${sport}`)); await page.waitForTimeout(500); return main(); };
+  if (id === "hoje") { has("Aposta do dia"); has("Arsenal vence"); has("Em direto"); has("Terminados"); hasNot("Percebi"); }
+  // Hoje e Jogos mostram todos os desportos, e dá para ver só um.
+  if (id === "hoje" || id === "jogos") {
+    has("FC Porto"); has("Los Angeles Lakers"); has("Boston Bruins"); hasNot("100%"); has("Sem o minuto do jogo");
+    if (shots) await page.screenshot({ path: path.join(shots, `todos-${id}-${screen}.png`), fullPage: true });
+    const nba = await choose("Basquetebol");
+    check(nba.text.includes("Los Angeles Lakers") && !nba.text.includes("Estoril"), `${name}: o filtro do basquetebol não filtra`);
+    check(nba.wide <= 1, `${name}, basquetebol: sai ${nba.wide} px para fora do ecrã`);
+    await choose("Todos");
   }
+  if (id === "prognosticos") {
+    for (const text of ["A decorrer", "Terminados", "Arsenal vence", "Benfica vence", "Mais de 2,5 golos", "Ao vivo", "Vangelis Pavlidis faz 2 ou mais remates", "Está dado como ausente", "Múltipla 1", "por decidir"]) has(text);
+    if (shots) await page.screenshot({ path: path.join(shots, `escolhas-${screen}.png`), fullPage: true });
+    const nba = await choose("Basquetebol");
+    check(nba.text.includes("Devin Booker") && !nba.text.includes("Benfica vence"), `${name}: o filtro do basquetebol não filtra`);
+    await choose("Todos");
+    await page.getByLabel("Tipo de prognóstico").selectOption("vivo");
+    await page.waitForTimeout(400);
+    const only = await main();
+    check(only.text.includes("Mais de 2,5 golos") && !only.text.includes("Benfica vence"), `${name}: o filtro ao vivo não filtra`);
+    await page.getByLabel("Tipo de prognóstico").selectOption("tudo");
+    await page.waitForTimeout(400);
+  }
+  if (id === "resultados") { has("Saíram"); has("Total"); has("Jogadores e cantos"); has("Cantos, equipas"); check(await page.locator(".tabela-contagem table").evaluate((t) => t.scrollWidth <= t.parentElement.clientWidth), `${name}: a tabela da contagem não cabe`); }
+  if (id === "multiplas") { has("Múltipla 1"); has("4 certas em 9"); }
   if (id === "vivo") { has("jogos a decorrer"); has("FC Porto"); has("Los Angeles Lakers"); check((await page.locator("main").textContent()).includes("Boston Bruins"), `${name}: falta o hóquei`); has("Stade Toulousain"); hasNot("\n1'\n"); has("Mais de 2,5 golos"); has("Onde acertamos"); has("Cartão vermelho"); has("Fim do jogo"); has("Jogadores e cantos: 1 certa em 2"); has("Múltipla grande 1"); has("Em teste: 4 certas em 6"); has("Hoje há jogo grande"); check(!(await page.getByLabel("Mensagem para a app e para o Telegram").count()), `${name}: uma conta normal não pode ver a caixa de escrita`); has("Múltipla 2 errada"); has("Múltipla 1"); has("0 em 1");
     if (shots) await page.locator(".conversa-janela").screenshot({ path: path.join(shots, `conversa-${screen}.png`) });
     await page.getByLabel("Odd mínima").selectOption("1.65");

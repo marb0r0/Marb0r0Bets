@@ -6,7 +6,8 @@ export type Page =
   | "Scanner e simulador"
   | "Conversa ao vivo"
   | "Equipas e ligas"
-  | "Outras modalidades"
+  | "Múltiplas"
+  | "Resultados"
   | "Modelos e auditoria"
   | "As minhas apostas"
   | "1 a 1 milhão";
@@ -20,7 +21,8 @@ export const PAGE_LABELS: Record<Page, string> = {
   "As minhas apostas": "Apostas",
   "Equipas e ligas": "Equipas",
   "Modelos e auditoria": "Análise avançada",
-  "Outras modalidades": "Outras modalidades",
+  "Múltiplas": "Múltiplas",
+  "Resultados": "Resultados",
   "1 a 1 milhão": "1 a 1 milhão",
 };
 

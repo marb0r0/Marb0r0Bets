@@ -2,7 +2,7 @@
 import type { SavedPick } from "./day-picks.ts";
 
 export type Count = [launched: number, won: number, lost: number];
-/** `f`: futebol. `m`: outras modalidades. `v`: apostas ao vivo. `e`: mercados especiais (cantos, remates e jogadores). `x`: múltiplas, que juntam apostas já contadas e por isso ficam fora do total. */
+/** `f`: futebol. `m`: outras modalidades. `v`: apostas ao vivo. `e`: mercados especiais (cantos, remates e jogadores). `x`: múltiplas, cada uma conta como uma aposta. */
 export type CountFile = { em: string; dias: Record<string, { f?: Count; m?: Count; v?: Count; x?: Count; e?: Count }> };
 export type CountSport = "tudo" | "f" | "m" | "v" | "x" | "e";
 export type Span = "dia" | "semana" | "mes" | "ano";
@@ -44,7 +44,7 @@ export type Period = { key: string; label: string; launched: number; won: number
 /** Do mais recente para o mais antigo; o período de hoje aparece sempre, mesmo a zeros. */
 export function periods(file: CountFile | null, span: Span, sport: CountSport, today: string, /** Dia que tem de aparecer, mesmo sem tips. */ day = today): Period[] {
   const sums = new Map<string, Count>([[spanKey(today, span), [0, 0, 0]], [spanKey(day, span), [0, 0, 0]]]);
-  for (const [day, own] of Object.entries(file?.dias ?? {})) for (const part of sport === "tudo" ? [own.f, own.m, own.v, own.e] : [own[sport]]) {
+  for (const [day, own] of Object.entries(file?.dias ?? {})) for (const part of sport === "tudo" ? [own.f, own.m, own.v, own.e, own.x] : [own[sport]]) {
     if (!part) continue;
     const key = spanKey(day, span), sum = sums.get(key) ?? [0, 0, 0];
     sums.set(key, [sum[0] + part[0], sum[1] + part[1], sum[2] + part[2]]);
