@@ -19,13 +19,13 @@ import { marketTitle } from "../src/lib/bet-tiers.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
 import { loadElo, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadPoints, loadPace, loadPublicPicks } from "./dados.ts";
-import { followSpecials, markTold } from "./especiais.ts";
+import { followSpecials, markTold, type Absent } from "./especiais.ts";
 import { isMeasured, LIVE_LEAGUES, type LiveMeasure } from "../src/lib/vivo-medida.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, REFUSED = 10 * 60_000, SAME_PRICES = 3 * 60_000, KEEP = 10 * DAY, HOUR = 3_600_000;
 export const conversaStore = (): Store => sharedStore("conversa-v1");
-type Options = { pace?: () => Promise<PaceModel | null>; specials?: () => Promise<{ escolhas: SpecialPick[]; ausentes?: SpecialPick[] } | null>; pushOut?: (list: SpecialPick[]) => Promise<number>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
+type Options = { pace?: () => Promise<PaceModel | null>; specials?: () => Promise<{ escolhas: SpecialPick[]; ausentes?: Absent[] } | null>; pushOut?: (list: Absent[]) => Promise<number>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
 /** Há jogos ou apostas a decorrer? E quando começa o próximo jogo? É o que marca o passo do relógio. */
 export type Pulse = { ativo: boolean; proximo: number | null };
 let pulse: { em: number; valor: Pulse } | null = null;

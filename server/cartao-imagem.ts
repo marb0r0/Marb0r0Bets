@@ -178,10 +178,10 @@ ${strip(foot)}
 }
 /** Jogadores escolhidos que afinal não jogam. */
 export function outSvg(e: Extract<FeedEvent, { tipo: "ausentes" }>): string {
-  const top = 168, ROW = 104, foot = top + e.escolhas.length * ROW, H = foot + 116;
+  const top = 168, ROW = 146, foot = top + e.escolhas.length * ROW, H = foot + 116;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
 <rect width="${W}" height="${H}" fill="${CREAM}"/><rect width="${W}" height="128" fill="${RED}"/>${MARK}${text(PAD + 96, 80, e.escolhas.length === 1 ? "Ficou de fora" : "Ficaram de fora", { size: 44, bold: true, fill: CREAM })}
-${e.escolhas.map((p, i) => { const y = top + i * ROW; return `${i ? `<rect x="${PAD}" y="${y - 14}" width="${W - PAD * 2}" height="2" fill="#ddd0b9"/>` : ""}${text(PAD, y + 32, wrap(pt(p.title), 34, W - PAD * 2, 1), { size: 34, bold: true })}${text(PAD, y + 68, wrap(`${pt(p.match)}. ${outText(p)}`, 28, W - PAD * 2, 1), { size: 28, fill: SOFT })}`; }).join("")}
+${e.escolhas.map((p, i) => { const y = top + i * ROW; return `${i ? `<rect x="${PAD}" y="${y - 14}" width="${W - PAD * 2}" height="2" fill="#ddd0b9"/>` : ""}${text(PAD, y + 32, wrap(pt(p.title), 34, W - PAD * 2, 1), { size: 34, bold: true })}${text(PAD, y + 68, wrap(`${pt(p.match)}. ${outText(p)}`, 28, W - PAD * 2, 1), { size: 28, fill: SOFT })}${text(PAD, y + 106, wrap(p.entra ? `Entra: ${pt(p.entra)}` : "Sem troca neste jogo", 30, W - PAD * 2, 1), { size: 30, bold: Boolean(p.entra), fill: p.entra ? GREEN : SOFT })}`; }).join("")}
 ${strip(foot)}
 </svg>`;
 }

@@ -223,3 +223,6 @@
 .vivo-antes .vivo-feitos li { grid-template-columns: 22px minmax(0, 1fr) auto; }
 .vivo-feitos .is-certa { color: var(--success, #1f7a4d); }
 .vivo-feitos .is-errada { color: var(--danger); }
+.vivo-lances { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--text-muted); }
+.vivo-lances b { color: var(--text); font-variant-numeric: tabular-nums; }
+.vivo-feitos .vivo-entra { color: var(--success, #1f7a4d); font-weight: 600; }

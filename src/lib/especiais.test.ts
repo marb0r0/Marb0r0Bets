@@ -6,7 +6,7 @@ import { resolveBinaryMarketOutcome } from "./calibration.ts";
 import { canBoth, sameBet } from "./coerencia.ts";
 import { closeTip, type LiveTip } from "./conversa.ts";
 import type { MatchView } from "./football.ts";
-import { atLeast, BANDS, chooseSpecials, learnPlayers, learnTeams, playerCandidates, playerSeen, proven, settleSpecial, teamCandidates, teamSeen, teamTitle, type NextGame, type PlayerFile, type SpecialPick, type TeamRow } from "./especiais.ts";
+import { atLeast, BANDS, chooseSpecials, learnPlayers, learnTeams, playerCandidates, playerSeen, proven, reserveSpecials, settleSpecial, teamCandidates, teamSeen, teamTitle, type NextGame, type PlayerFile, type SpecialPick, type TeamRow } from "./especiais.ts";
 
 let seed = 11;
 const rand = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -35,6 +35,8 @@ test("jogadores: a prova cumpre o prometido e só saem titulares certos, de tipo
   assert.ok([...new Set(chosen.map((p) => p.matchId))].every((id) => chosen.filter((p) => p.matchId === id).length <= 2));
   assert.ok(BANDS.every((b) => chosen.some((p) => p.probability >= b.low && p.probability < b.high)), "há das três faixas de odd");
   assert.equal(chooseSpecials(chosen, list, NOW).length, 0, "o que já saiu não muda");
+  const spare = reserveSpecials(chosen, list, NOW);
+  assert.ok(spare.length > 0 && spare.every((p) => !("band" in p) && chosen.some((c) => c.matchId === p.matchId) && !chosen.some((c) => c.quem === p.quem)));
 });
 
 test("equipas: cantos e remates aprendem-se do histórico e fecham com os números do jogo", () => {

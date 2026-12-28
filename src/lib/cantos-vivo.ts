@@ -18,17 +18,22 @@ export class PaceCurve {
   learn(marks: readonly number[]): void { this.games += 1; for (const m of marks) this.at[Math.min(90, m >> 1)] += 1; }
   curve(): Curve { const sum = this.at.slice(1).reduce((s, v) => s + v, 0); let run = 0; return this.at.map((v, i) => { if (i) run += v; return Number((run / sum).toFixed(5)); }); }
 }
-export type LiveCount = { minuto: number; vistos: [number, number]; golos: [number, number] };
+/** Os jogos destas datas serviram para medir o efeito de jogar com menos um: não podem servir também de prova. */
+export const DOWN_FROM = Date.UTC(2026, 10, 1), DOWN_TO = Date.UTC(2026, 11, 29);
+/** Com menos um: quanto baixa o ritmo dessa equipa e quanto sobe o da outra. */
+export const DOWN: Record<PaceStat, readonly [short: number, full: number]> = { cantos: [0.42, 0.42], remates: [0.5, 0.39], alvo: [0.7, 0.41] };
+export type LiveCount = { minuto: number; vistos: [number, number]; golos: [number, number]; vermelhos?: [number, number] };
 /** Quanto se espera ainda de cada equipa. */
-export function remaining(stat: PaceStat, means: readonly [number, number], curve: Curve, { minuto, vistos, golos }: LiveCount, acerto = 1): [number, number] {
+export function remaining(stat: PaceStat, means: readonly [number, number], curve: Curve, { minuto, vistos, golos, vermelhos = [0, 0] }: LiveCount, acerto = 1): [number, number] {
   const share = curve[Math.max(0, Math.min(90, minuto))] ?? 1, k = TRUST[stat];
   return ([0, 1] as const).map((s) => {
-    const mean = means[s], pace = (k + vistos[s]) / (k + mean * share), behind = Math.sign(golos[1 - s] - golos[s]);
-    return mean * (1 - share) * pace * Math.exp(CHASE[stat] * behind) * acerto;
+    const mean = means[s], pace = (k + vistos[s]) / (k + mean * share), behind = Math.sign(golos[1 - s] - golos[s]), less = vermelhos[s] - vermelhos[1 - s], down = less > 0 ? -DOWN[stat][0] * less : less < 0 ? -DOWN[stat][1] * less : 0;
+    return mean * (1 - share) * pace * Math.exp(CHASE[stat] * behind + down) * acerto;
   }) as [number, number];
 }
 export type PaceBet = { estat: Stat; quem: "casa" | "fora" | "jogo"; lado: "mais" | "menos"; meta: number; p: number; band: BandId; falta: number };
-export const paceKey = (b: Pick<PaceBet, "estat" | "quem" | "lado" | "band">): string => `vivo|${b.estat}|${b.quem === "jogo" ? "jogo" : "equipa"}|${b.lado}|${b.band}`;
+/** Os jogos com expulsões têm a sua própria prova. */
+export const paceKey = (b: Pick<PaceBet, "estat" | "quem" | "lado" | "band">, dez = false): string => `${dez ? "dez" : "vivo"}|${b.estat}|${b.quem === "jogo" ? "jogo" : "equipa"}|${b.lado}|${b.band}`;
 /** Folga à volta da média e, com `x|`, a correção de quem previu sempre a menos ou a mais. */
 export type Spreads = Record<string, number>;
 export const spreadKey = (stat: PaceStat, quem: string) => `${stat}|${quem === "jogo" ? "jogo" : "equipa"}`;
@@ -42,7 +47,7 @@ export function paceBets(stat: PaceStat, means: readonly [number, number], curve
 }
 /** Minutos em que se mede: os mesmos em que se pode falar. */
 const MOMENTS = [15, 25, 35, 45, 55, 65, 75], START = 150;
-export type Known = { pace: Pace; golos: ReadonlyArray<[minute: number, side: 0 | 1]>; means: Partial<Record<PaceStat, [number, number]>> };
+export type Known = { pace: Pace; golos: ReadonlyArray<[minute: number, side: 0 | 1]>; vermelhos?: ReadonlyArray<[minute: number, side: 0 | 1]>; means: Partial<Record<PaceStat, [number, number]>> };
 const upTo = (marks: readonly number[], minute: number): [number, number] => { let h = 0, a = 0; for (const m of marks) if (m >> 1 <= minute) { if (m % 2) a += 1; else h += 1; } return [h, a]; };
 /** Vê os jogos pela ordem em que se jogaram: mede cada previsão antes de aprender com o jogo. */
 export function learnPace(games: readonly Known[]): { curvas: Record<PaceStat, Curve>; folgas: Spreads; prova: Cells; jogos: number } {
@@ -52,7 +57,7 @@ export function learnPace(games: readonly Known[]): { curvas: Record<PaceStat, C
     ...Object.fromEntries([...bias].map(([k, [seen, said]]) => [`x|${k}`, Number(Math.min(1.12, Math.max(0.9, (seen + 400) / (said + 400))).toFixed(3))])),
   });
   let jogos = 0;
-  for (const { pace, golos, means } of [...games].sort((a, b) => a.pace.at - b.pace.at)) {
+  for (const { pace, golos, vermelhos = [], means } of [...games].sort((a, b) => a.pace.at - b.pace.at)) {
     const now = spreads();
     let measured = false;
     for (const stat of PACE_STATS) {
@@ -62,10 +67,14 @@ export function learnPace(games: readonly Known[]): { curvas: Record<PaceStat, C
         const curve = line.curve(), all = upTo(marks, 90);
         measured = true;
         for (const minuto of MOMENTS) {
-          const vistos = upTo(marks, minuto), score = golos.reduce<[number, number]>((s, [m, side]) => { if (m <= minuto) s[side] += 1; return s; }, [0, 0]), count = { minuto, vistos, golos: score };
+          const vistos = upTo(marks, minuto), tally = (list: Known["golos"]) => list.reduce<[number, number]>((s, [m, side]) => { if (m <= minuto) s[side] += 1; return s; }, [0, 0]), reds = tally(vermelhos), short = reds[0] !== reds[1], count = { minuto, vistos, golos: tally(golos), vermelhos: reds };
+          const settle = (b: PaceBet) => { const end = b.quem === "casa" ? all[0] : b.quem === "fora" ? all[1] : all[0] + all[1]; note(cells, paceKey(b, short), b.p, b.lado === "mais" ? end >= b.meta : end <= b.meta); };
+          // A folga e a correção vêm só dos jogos de onze contra onze. Dez contra dez e dois a menos ficam de fora.
+          if (short ? Math.abs(reds[0] - reds[1]) !== 1 || (pace.at >= DOWN_FROM && pace.at < DOWN_TO) : reds[0] > 0) continue;
+          if (short) { for (const b of paceBets(stat, mean, curve, count, now)) settle(b); continue; }
           const [h, a] = remaining(stat, mean, curve, count, now[`x|${stat}`]), raw = remaining(stat, mean, curve, count), sum = bias.get(stat) ?? [0, 0];
           bias.set(stat, [sum[0] + all[0] + all[1] - vistos[0] - vistos[1], sum[1] + raw[0] + raw[1]]);
-          for (const b of paceBets(stat, mean, curve, count, now)) { const end = b.quem === "casa" ? all[0] : b.quem === "fora" ? all[1] : all[0] + all[1]; note(cells, paceKey(b), b.p, b.lado === "mais" ? end >= b.meta : end <= b.meta); }
+          for (const b of paceBets(stat, mean, curve, count, now)) settle(b);
           for (const [key, seen, said] of [["equipa", all[0] - vistos[0], h], ["equipa", all[1] - vistos[1], a], ["jogo", all[0] + all[1] - vistos[0] - vistos[1], h + a]] as const) { const g = gaps.get(spreadKey(stat, key)) ?? { gap: 0, said: 0 }; gaps.set(spreadKey(stat, key), { gap: g.gap + (seen - said) ** 2, said: g.said + said }); }
         }
         // Cantos antes do minuto 10: a única que se dá antes do jogo.

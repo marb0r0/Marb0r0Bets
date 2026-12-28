@@ -15,11 +15,12 @@ export type SpecialPick = SavedPick & {
   /** Identificador do jogador; nas equipas, "casa", "fora" ou "jogo". */ quem: string;
   liga: string; /** Campeonato na ESPN, para ir buscar os números logo que o jogo acaba. */ ligaId?: string; porque: string;
   /** Soube-se antes do jogo que não joga, ou não entra de início. */ fora?: true;
+  /** Entrou no lugar de um jogador que ficou de fora: a chave da aposta que substitui. */ troca?: string;
   /** Quanto fez, depois de acabar. */ fez?: number;
   /** O jogador não entrou, ou não há números do jogo: não conta. */ nula?: true;
 };
 export type Cell = { n: number; previsto: number; certo: number };
-export type SpecialFile = { em: string; desde: string; escolhas: SpecialPick[]; prova: Record<string, Cell>; jogos: Partial<Record<SpecialSource, number>> };
+export type SpecialFile = { em: string; desde: string; escolhas: SpecialPick[]; /** Outras apostas dos mesmos jogos, para trocar se um jogador ficar de fora. */ reservas?: SpecialPick[]; prova: Record<string, Cell>; jogos: Partial<Record<SpecialSource, number>> };
 
 /** Hipótese de chegar a `k` ou mais, com média `mean` e uma dispersão `spread` vezes a média. */
 export function atLeast(mean: number, k: number, spread: number): number {
@@ -329,4 +330,23 @@ export function trustedKinds(list: readonly SpecialPick[]): Set<string> {
   const rows = new Map<string, SpecialPick[]>();
   for (const p of list) if (p.won !== undefined && !p.nula && p.probability >= BANDS[0].low) rows.set(kindOf(p), [...(rows.get(kindOf(p)) ?? []), p]);
   return new Set([...rows].filter(([, own]) => { const last = own.sort((a, b) => a.kickoff.localeCompare(b.kickoff)).slice(-120); return last.length >= TRUSTED_MIN && last.filter((p) => p.won).length >= last.reduce((s, p) => s + p.probability, 0); }).map(([kind]) => kind));
+}
+export const specialKey = (p: Pick<SpecialPick, "matchId" | "market">): string => `${p.matchId}|${p.market}`;
+const RESERVES = 6;
+/** Para cada jogo com jogadores escolhidos, mais alguns do mesmo jogo, um por jogador, dos que ficam mais perto das faixas ideais. */
+export function reserveSpecials(chosen: readonly SpecialPick[], pool: readonly Candidate[], now: number): SpecialPick[] {
+  const games = new Map<string, Set<string>>();
+  for (const p of chosen) if (p.fonte !== "equipas" && isOpenSpecial(p) && Date.parse(p.kickoff) > now) games.set(p.matchId, (games.get(p.matchId) ?? new Set()).add(p.quem));
+  const far = (c: Candidate) => Math.abs(c.probability - BANDS.find((b) => b.id === c.band)!.ideal);
+  return [...games].flatMap(([id, used]) => {
+    const taken = new Set(used), out: SpecialPick[] = [];
+    for (const c of pool.filter((p) => p.matchId === id && p.fonte !== "equipas" && !used.has(p.quem)).sort((a, b) => far(a) - far(b) || b.rank - a.rank)) {
+      if (out.length >= RESERVES) break;
+      if (taken.has(c.quem)) continue;
+      taken.add(c.quem);
+      const { band: _band, rank: _rank, ...pick } = c;
+      out.push(pick);
+    }
+    return out;
+  });
 }

@@ -281,12 +281,12 @@ export async function pushMultis(list: readonly Multi[], options: { now?: number
   return results.filter((status) => status >= 200 && status < 300).length;
 }
 /** Um jogador escolhido ficou de fora: ainda dá tempo de não apostar nele. */
-export async function pushAbsent(list: readonly SpecialPick[], options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
-  const sports = new Map<(typeof SPECIAL_SPORT)[SpecialPick["fonte"]], SpecialPick[]>();
+export async function pushAbsent(list: ReadonlyArray<SpecialPick & { entra?: string }>, options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
+  const sports = new Map<(typeof SPECIAL_SPORT)[SpecialPick["fonte"]], Array<SpecialPick & { entra?: string }>>();
   for (const p of list) sports.set(SPECIAL_SPORT[p.fonte], [...(sports.get(SPECIAL_SPORT[p.fonte]) ?? []), p]);
   let sent = 0;
   // Um aviso por desporto, com todos os que ficaram de fora.
-  for (const [desporto, own] of sports) sent += await pushAll({ title: pt(own.length === 1 ? "🚑 Um jogador escolhido ficou de fora" : `🚑 ${own.length} jogadores escolhidos ficaram de fora`), body: pt(own.length === 1 ? `${own[0].title}, ${own[0].match}. ${outText(own[0])}` : own.map((p) => p.title.replace(/ (faz|marca) .*$/, "")).join(", ")), tag: `fora-${own[0].matchId}-${own[0].quem}`.slice(0, 180), url: "/?pagina=prognosticos", icon: own[0].logos?.[0] ?? null, desporto },
+  for (const [desporto, own] of sports) sent += await pushAll({ title: pt(own.length === 1 ? "🚑 Um jogador escolhido ficou de fora" : `🚑 ${own.length} jogadores escolhidos ficaram de fora`), body: pt(own.length === 1 ? `${own[0].title}, ${own[0].match}. ${outText(own[0])}${own[0].entra ? ` Entra: ${own[0].entra}.` : ""}` : own.map((p) => p.title.replace(/ (faz|marca) .*$/, "")).join(", ") + (own.some((p) => p.entra) ? `. Entra: ${own.flatMap((p) => p.entra ?? []).join("; ")}.` : "")), tag: `fora-${own[0].matchId}-${own[0].quem}`.slice(0, 180), url: "/?pagina=prognosticos", icon: own[0].logos?.[0] ?? null, desporto },
     (d) => d.prefs.vivo !== false && !d.prefs.semDesportos.includes(desporto) && !isQuiet(d.prefs, options.now ?? Date.now()), 3600, options);
   return sent;
 }
