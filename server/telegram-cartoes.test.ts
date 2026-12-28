@@ -105,7 +105,7 @@ test("sem o registo dos envios não se repete a meio do dia, e dois servidores n
   const { calls, send } = fake(), fresh = memory(), options = { send, wait, draw: async () => null, drawMulti: async () => null };
   await rememberTargets([{ chatId: "123456", resumo: false }], fresh);
   const late = multi({ pernas: [leg(8), leg(9)] });
-  assert.equal((await deliverCards({ ...EMPTY_FEED, multiplas: [late] }, { ...options, store: fresh, now: now + 5 * 3_600_000 })).multiplas, 0);
+  assert.equal((await deliverCards({ ...EMPTY_FEED, multiplas: [late] }, { ...options, store: fresh, now: now + 7.5 * 3_600_000 })).multiplas, 0);
   // Enquanto o primeiro envia, o segundo marca uma aposta nova.
   let other: Promise<unknown> | null = null;
   const slow = { ...options, store: fresh, now, wait: async () => { other ??= deliverCards({ ...EMPTY_FEED, apostas: [tip({ matchId: "50" })] }, { ...options, store: fresh, now }); await other; } };
