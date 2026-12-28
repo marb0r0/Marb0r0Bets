@@ -48,7 +48,7 @@ function Aposta({ e, g, slip, togglePick, bank, melhor }: { e: Entry; g: Group; 
         <strong>{p.title}</strong>
         <small>{e.origem === "vivo" ? <><b className="prog-vivo">Ao vivo</b> {pt(e.quando ?? "")}</> : NAMES[e.origem]}{going === null ? "" : going ? ", já ganha" : ", já perdida"}</small>
         {e.aviso && <small className="day-pick-aviso">{e.aviso}</small>}
-        {state && <small className={`prog-preco is-${state}`}><b>{PRICE[state]}</b>{best ? ` ${state === "boa" ? "na" : ", melhor"} ${best.casa}` : ""}, mínimo {two(1 / p.probability)}</small>}
+        {state && <small className={`prog-preco is-${state}`}><b>{PRICE[state]}</b>{best ? `${state === "boa" ? " na" : ", melhor"} ${best.casa}` : ""}, mínimo {two(1 / p.probability)}</small>}
         {free && bank && <small><Valor probability={p.probability} odds={odds} casa={booked} bank={bank} /></small>}
         {e.porque && <details className="coupon-why"><summary>Porquê</summary><p>{e.porque}</p></details>}
       </div>
