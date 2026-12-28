@@ -1,6 +1,6 @@
 /** Qualidade das escolhas gravadas: erro, preço face ao fecho, deriva e avisos. Só usa o registo público. */
 import { TIERS, type TierId } from "./bet-tiers.ts";
-import { betKind, realOdd, type SavedPick } from "./day-picks.ts";
+import { betKind, marketKey, realOdd, type SavedPick } from "./day-picks.ts";
 import { probabilityError, teamSample } from "./kelly.ts";
 import { MARKET_RHO, type MatchView } from "./football.ts";
 import type { PriceRow } from "./market-strength.ts";
@@ -57,14 +57,14 @@ export function measure(nome: string, picks: SavedPick[]): PickQuality | null {
 const MIN_ALERT = 60, ALERT = -2.5, RECENT_DAYS = 14;
 /** Categorias que têm acertado claramente menos do que dizem. Continuam gravadas, para se ver quando recuperam. */
 export const tiersUnderWatch = (picks: SavedPick[]): TierId[] => TIERS.flatMap(({ id }) => {
-  const q = measure(id, picks.filter((p) => p.tier === id));
+  const q = measure(id, picks.filter((p) => p.tier === id && !p.grande));
   return q && q.casos >= MIN_ALERT && q.desvio < ALERT ? [id] : [];
 });
 
 export function qualityReport(picks: SavedPick[], now = Date.now()) {
   const kinds = new Map<string, SavedPick[]>();
-  for (const p of picks) kinds.set(betKind(p.market), [...(kinds.get(betKind(p.market)) ?? []), p]);
-  const categorias = TIERS.flatMap(({ id, name }) => { const q = measure(name, picks.filter((p) => p.tier === id)); return q ? [q] : []; });
+  for (const p of picks) kinds.set(betKind(marketKey(p)), [...(kinds.get(betKind(marketKey(p))) ?? []), p]);
+  const categorias = [...TIERS.map(({ id, name }) => measure(name, picks.filter((p) => p.tier === id && !p.grande))), measure("Odds de 2 a 4", picks.filter((p) => p.grande))].flatMap((q) => (q ? [q] : []));
   const mercados = [...kinds].flatMap(([name, list]) => { const q = measure(name, list); return q ? [q] : []; }).sort((a, b) => b.casos - a.casos);
   const recentes = measure("Últimos 14 dias", picks.filter((p) => now - Date.parse(p.kickoff) <= RECENT_DAYS * 86_400_000));
   const avisos = [...categorias, ...mercados].filter((q) => q.casos >= MIN_ALERT).flatMap((q) => [

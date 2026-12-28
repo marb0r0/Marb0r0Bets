@@ -8,10 +8,12 @@ export const DAY_CPU = 240;
 /** Com 2 GB por servidor, 42 segundos à espera das fontes pesam tanto na conta como um segundo de processador. */
 const WAIT = 42;
 export const FAST = 60, SLOW = 600, LATE = 180_000;
+/** Uma paragem mais curta do que isto não merece aviso. */
+const LONG_STOP = 25 * 60_000;
 export type Tick = { fio: string; volta: number };
 export type ClockState = { fio: string; versao: string; em: number; proxima: number; dia: string; volta?: number; voltas: number; cpu: number; custo: number; erro?: string };
 type Send = (tick: Tick, seconds: number) => Promise<unknown>;
-type Env = { store?: Store; send?: Send; now?: number; versao?: string; id?: () => string; ready?: boolean };
+type Env = { store?: Store; send?: Send; now?: number; versao?: string; id?: () => string; ready?: boolean; /** Avisa o administrador de que esteve parado. */ alert?: (minutes: number) => Promise<unknown> };
 
 export const clockStore = (): Store => sharedStore("relogio-v1");
 const dayKey = (now: number) => new Date(now).toISOString().slice(0, 10);
@@ -42,7 +44,12 @@ export async function startClock(env: Env = {}): Promise<"anda" | "começou" | "
   const same = state?.dia === dayKey(now), fio = (env.id ?? (() => crypto.randomUUID()))();
   const next: ClockState = { fio, versao, em: state?.em ?? 0, proxima: now + 5000, dia: dayKey(now), voltas: same ? state!.voltas : 0, cpu: same ? state!.cpu : 0, custo: state?.custo ?? 0.3 };
   await store.set("estado", next, 7 * DAY);
-  try { await (env.send ?? enqueue)({ fio, volta: 1 }, 5); return "começou"; }
+  try {
+    await (env.send ?? enqueue)({ fio, volta: 1 }, 5);
+    const stopped = state?.em && now > state.proxima + LONG_STOP ? Math.round((now - state.em) / 60_000) : 0;
+    if (stopped) await (env.alert ?? (async (minutes) => (await import("./avisos.ts")).pushClockBack(minutes)))(stopped).catch(() => undefined);
+    return "começou";
+  }
   catch (error) { await store.set("estado", { ...next, erro: message(error) }, 7 * DAY).catch(() => undefined); return "falhou"; }
 }
 

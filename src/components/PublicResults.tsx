@@ -70,7 +70,7 @@ export default function PublicResults() {
         ) : (
           <>
             {done < FEW && <p className="muted-inline">Ainda é cedo: com {done} apostas fechadas, estas percentagens mudam muito.</p>}
-            <ul className="hit-bars">{TIERS.map(({ id, name }) => <TierBar key={id} id={id} name={name} picks={picks.filter((p) => p.tier === id)} />)}</ul>
+            <ul className="hit-bars">{TIERS.map(({ id, name }) => <TierBar key={id} id={id} name={name} picks={picks.filter((p) => p.tier === id && !p.grande)} />)}{picks.some((p) => p.grande && p.won !== undefined) && <TierBar id="arriscadas" name="Odds de 2 a 4" picks={picks.filter((p) => p.grande)} />}</ul>
             <dl className="results-money">
               <div><dt>Com odd de uma casa</dt><dd>{money.casos ? <><b className={money.porEuro >= 0 ? "text-positive" : "text-danger"}>{money.porEuro >= 0 ? "+" : "−"}{Math.abs(money.porEuro * 10).toFixed(2).replace(".", ",")} €</b> por cada 10 € apostados, em {money.casos} {money.casos === 1 ? "aposta" : "apostas"}{money.casos < FEW ? ". Ainda são poucas" : ""}.</> : "Ainda sem apostas fechadas."}</dd></div>
               {money.semOdd > 0 && <div><dt>Só com odd mínima</dt><dd>{money.semOdd} {money.semOdd === 1 ? "aposta conta" : "apostas contam"} para o acerto, mas não para o ganho: ninguém pagou esse preço.</dd></div>}

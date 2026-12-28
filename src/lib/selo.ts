@@ -47,7 +47,7 @@ function currentItems(hash: Hash, { livros, escolhas, destaques = [], modalidade
     const start = Date.parse(pick.kickoff), id = `${level}|${pick.matchId}${extra}`;
     return { key: `e|${id}`, start, value: `${code(hash, pick)}@${start}`, end: won === undefined ? null : { key: `f|${id}`, value: code(hash, { won, score }) } };
   };
-  return [...games, ...escolhas.map((p) => pickItem(p.tier, p)), ...destaques.map((p) => pickItem("dia", p)),
+  return [...games, ...escolhas.map((p) => pickItem(p.grande ? "grande" : p.tier, p)), ...destaques.map((p) => pickItem("dia", p)),
     ...modalidades.filter((p) => p.day >= SPORTS_SEALED_FROM).map((p) => pickItem(`m-${p.tier}`, p, `|${p.market}`)),
     ...vivo.map((p): Item => { const item = pickItem("v", withoutEnd(p), `|${p.market}`); return { ...item, once: true }; })];
 }

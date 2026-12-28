@@ -44,7 +44,7 @@ export function typeStates<T extends TypeRow>(real: readonly T[], test: readonly
 export const pausedTypes = (states: readonly TypeState[]): Set<string> => new Set(states.filter((s) => s.pausa).map((s) => s.tipo));
 
 const NAMES: Record<string, string> = {
-  golos: "Mais golos", poucos: "Menos golos", equipa: "Equipa marca", dupla: "Não perde", vence: "Vitória", ambas: "Ambas marcam", pequenos: "Campeonatos pequenos", basketball: "Basquetebol", "american-football": "Futebol americano",
+  golos: "Mais golos", poucos: "Menos golos", equipa: "Equipa marca", dupla: "Não perde", vence: "Vitória", ambas: "Ambas marcam", combinada: "Vence e golos", zero: "Vence sem sofrer", margem: "Vence por 2", pequenos: "Campeonatos pequenos", basketball: "Basquetebol", "american-football": "Futebol americano",
   hockey: "Hóquei no gelo", baseball: "Basebol", rugby: "Râguebi", tennis: "Ténis", volleyball: "Voleibol", lacrosse: "Lacrosse", "australian-football": "Futebol australiano",
 };
-export const typeName = (tipo: string): string => { const base = tipo.replace(/\+$/, ""); return `${NAMES[base] ?? base}${tipo.endsWith("+") ? ", odd alta" : ""}`; };
+export const typeName = (tipo: string): string => { const base = tipo.replace(/\++$/, ""); return `${NAMES[base] ?? base}${tipo.endsWith("++") ? ", odd de 2 a 4" : tipo.endsWith("+") ? ", odd alta" : ""}`; };

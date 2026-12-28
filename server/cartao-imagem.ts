@@ -4,7 +4,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { APP_URL } from "../src/lib/app-url.ts";
-import { summaryNote, type DaySummary, type LiveTip } from "../src/lib/conversa.ts";
+import { summaryNote, type DaySummary, type FeedEvent, type GameEvent, type LiveTip } from "../src/lib/conversa.ts";
 import { lisbonTime } from "../src/lib/hora.ts";
 import { isOpenMulti, multiChance, multiName, multiOdds, type Multi, type MultiLeg } from "../src/lib/multiplas.ts";
 import { pt } from "../src/pt/texto.ts";
@@ -140,6 +140,32 @@ ${open ? text(W - PAD, cy + 38, ["Têm de acertar", "todas."], { size: 30, fill:
 ${multi.pernas.map(row).join("")}${strip(foot)}
 </svg>`;
 }
+const EVENT = { golo: ["Golo", GREEN], anulado: ["Golo anulado", GREY], vermelho: ["Cartão vermelho", RED], fim: ["Fim do jogo", GREY] } as const;
+/** Golo, golo anulado, expulsão ou fim de um jogo de que se falou, com o estado das apostas dele. */
+export function eventSvg(e: GameEvent, crests: [string | null, string | null] = [null, null]): string {
+  const [name, tone] = EVENT[e.tipo], sides = [e.casa_?.nome ?? "", e.fora_?.nome ?? ""], names = sides.map((n) => wrap(pt(n), 34, 300, 2)), lines = Math.max(names[0].length, names[1].length), bets = e.apostas ?? [], HEAD = 128;
+  const team = (i: 0 | 1) => {
+    const x = i ? W - PAD - 150 : PAD + 150, art = crests[i], reds = Math.min(3, e.v?.[i] ?? 0), who = e.tipo !== "fim" && e.equipa === sides[i];
+    return `${who ? `<circle cx="${x}" cy="${HEAD + 100}" r="76" fill="none" stroke="${tone}" stroke-width="8"/>` : ""}${art ? `<image x="${x - 52}" y="${HEAD + 48}" width="104" height="104" preserveAspectRatio="xMidYMid meet" href="${art}"/>` : `<circle cx="${x}" cy="${HEAD + 100}" r="52" fill="#e9dfcc"/>${text(x, HEAD + 118, [...names[i][0] ?? ""][0] ?? "", { size: 48, bold: true, fill: SOFT, anchor: "middle" })}`}${Array.from({ length: reds }, (_, k) => `<rect x="${x + 86 + k * 26}" y="${HEAD + 34}" width="20" height="28" rx="3" fill="${RED}"/>`).join("")}${text(x, HEAD + 226, names[i], { size: 34, bold: true, anchor: "middle" })}`;
+  };
+  const top = HEAD + 226 + (lines - 1) * 42 + 44, foot = top + bets.length * 74 + (bets.length ? 18 : 0), H = foot + 116;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<rect width="${W}" height="${H}" fill="${CREAM}"/><rect width="${W}" height="${HEAD}" fill="${tone}"/>${MARK}${text(PAD + 96, 80, name, { size: 44, bold: true, fill: CREAM })}
+${text(W - PAD, 78, wrap(pt(e.tipo === "fim" ? e.liga ?? "" : e.minuto), 34, 400, 1), { size: 34, bold: true, fill: CREAM, anchor: "end" })}
+${team(0)}${team(1)}${text(W / 2, HEAD + 134, `${e.ao[0]}–${e.ao[1]}`, { size: 104, bold: true, anchor: "middle" })}
+${bets.map((b, i) => { const y = top + i * 74, side = b.won === undefined ? "Por decidir" : ""; return `<rect x="${PAD}" y="${y}" width="${W - PAD * 2}" height="2" fill="#ddd0b9"/>${text(PAD, y + 48, wrap(pt(b.titulo), 34, W - PAD * 2 - 220, 1), { size: 34, bold: true })}${side ? text(W - PAD, y + 47, side, { size: 28, fill: SOFT, anchor: "end" }) : sign(W - PAD - 24, y + 37, 24, b.won!, b.won ? GREEN : RED, CREAM)}`; }).join("")}
+${strip(foot)}
+</svg>`;
+}
+/** As escolhas do dia que começam daqui a pouco. */
+export function soonSvg(e: Extract<FeedEvent, { tipo: "antes" }>): string {
+  const top = 168, ROW = 104, foot = top + e.escolhas.length * ROW, H = foot + 116;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<rect width="${W}" height="${H}" fill="${CREAM}"/><rect width="${W}" height="128" fill="${GREEN}"/>${MARK}${text(PAD + 96, 80, "Começam daqui a pouco", { size: 44, bold: true, fill: CREAM })}
+${e.escolhas.map((p, i) => { const y = top + i * ROW; return `${i ? `<rect x="${PAD}" y="${y - 14}" width="${W - PAD * 2}" height="2" fill="#ddd0b9"/>` : ""}${text(PAD, y + 48, lisbonTime(p.kickoff), { size: 34, fill: SOFT })}${text(PAD + 130, y + 32, wrap(pt(p.title), 34, W - PAD * 2 - 260, 1), { size: 34, bold: true })}${text(PAD + 130, y + 68, wrap(pt(p.match), 28, W - PAD * 2 - 260, 1), { size: 28, fill: SOFT })}${text(W - PAD, y + 50, two(p.odds), { size: 40, bold: true, anchor: "end" })}`; }).join("")}
+${strip(foot)}
+</svg>`;
+}
 const ROWS = 9;
 /** O fecho do dia: quantas certas, quantas se esperavam e a lista. */
 export function summarySvg(day: string, resumo: DaySummary, tips: readonly LiveTip[]): string {
@@ -178,4 +204,7 @@ export async function resultPng(tip: LiveTip, tally: Tally | null, fetcher: type
 }
 export async function multiPng(multi: Multi, fetcher: typeof fetch = fetch): Promise<Buffer | null> {
   try { return await render(multiSvg(multi, await Promise.all(multi.pernas.map((l) => Promise.all([crest(l.logos?.[0] ?? null, fetcher), crest(l.logos?.[1] ?? null, fetcher)]))))); } catch (error) { return failed(error); }
+}
+export async function eventPng(e: FeedEvent, fetcher: typeof fetch = fetch): Promise<Buffer | null> {
+  try { return await render(e.tipo === "antes" ? soonSvg(e) : eventSvg(e, await Promise.all([crest(e.casa_?.logo ?? null, fetcher), crest(e.fora_?.logo ?? null, fetcher)]))); } catch (error) { return failed(error); }
 }

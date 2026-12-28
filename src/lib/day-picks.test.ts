@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { TIERS, tierOf } from "./bet-tiers.ts";
-import { buildDayPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks } from "./day-picks.ts";
+import { buildDayPicks, buildLongPicks, longPicks, pinPublicPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks } from "./day-picks.ts";
 import type { MatchView } from "./football.ts";
 
 const NOW = Date.parse("2026-12-26T12:00:00Z");
@@ -57,4 +57,18 @@ test("o registo congela no apito inicial e fecha com o resultado", () => {
   assert.equal(saved.find((p) => p.matchId === b.match.id)?.won, undefined, "com prolongamento não se decide");
   assert.equal(tally(saved).done, 1);
   assert.equal(updateSavedPicks(saved, [], [], after + 40 * 86_400_000).length, 0);
+});
+
+test("as odds de 2 a 4 são de jogos e tipos diferentes, ficam à parte das arriscadas e não mudam depois de gravadas", () => {
+  const long = buildLongPicks({ matches: day, now: NOW });
+  assert.ok(long.length >= 3 && long.length <= 4, String(long.length));
+  assert.equal(new Set(long.map((p) => p.match.id)).size, long.length);
+  assert.ok(long.every(({ bet, grande }) => grande && bet.probability >= 0.25 && bet.probability <= 0.5 && bet.fairOdds >= 2 && bet.fairOdds <= 4));
+  assert.equal(buildLongPicks({ matches: day.map((m) => ({ ...m, odds: null })), now: NOW }).length, 0, "só com odds publicadas");
+  const usual = buildDayPicks({ matches: day, now: NOW }).arriscadas.slice(0, PICKS_SHOWN), saved = updateSavedPicks([], [...usual, ...long], day, NOW), again = updateSavedPicks(saved, [...usual, ...long], day, NOW);
+  assert.deepEqual(again, saved);
+  assert.equal(saved.filter((p) => !p.grande).length, PICKS_SHOWN);
+  const shown = longPicks(saved, day, NOW);
+  assert.deepEqual(shown.map((p) => p.bet.market).sort(), saved.filter((p) => p.grande).map((p) => p.market).sort());
+  assert.ok(pinPublicPicks({ cautelosas: [], normais: [], arriscadas: [] }, saved, day, () => null, NOW).arriscadas.every((p) => !p.grande));
 });

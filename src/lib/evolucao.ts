@@ -61,7 +61,7 @@ export const REVIEW_MIN = 200;
 export function reviewPicks(months: Iterable<ArchiveMonth>): Review {
   const cases = new Map<ReviewGroup, Array<{ at: number; p: number; hit: number }>>();
   for (const month of months) for (const [part, picks] of [["futebol", month.futebol], ["outras", month.modalidades]] as const) for (const p of picks) {
-    if (p.won === undefined || !(p.probability > 0 && p.probability < 1)) continue;
+    if (p.won === undefined || p.grande || !(p.probability > 0 && p.probability < 1)) continue;
     const key: ReviewGroup = `${part}|${p.tier}`;
     if (!cases.has(key)) cases.set(key, []);
     cases.get(key)!.push({ at: Date.parse(p.kickoff), p: p.base ?? p.probability, hit: p.won ? 1 : 0 });

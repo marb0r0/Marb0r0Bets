@@ -2,7 +2,7 @@
 import { betNow } from "./aposta-agora.ts";
 import { buildSportTiers, tierOf, type SportTierBet } from "./apostas-modalidades.ts";
 import { TIERS } from "./bet-tiers.ts";
-import { HIGH_MAX_P, HIGH_MIN_P, tipKey, TIP_GAP, type Feed, type GameState, type LiveTip } from "./conversa.ts";
+import { eventBets, eventId, HIGH_MAX_P, HIGH_MIN_P, tipKey, TIP_GAP, type Feed, type GameState, type LiveTip, type Refs } from "./conversa.ts";
 import { dayOf } from "./day-picks.ts";
 import { gridView, type Cell } from "./distribuicoes.ts";
 import { settleSportPick, type SavedSportPick } from "./escolhas-modalidades.ts";
@@ -44,19 +44,27 @@ export function playedShare(e: MultiSportEvent): number | null {
   return Number.isInteger(sets) && sets >= 0 ? Math.min(1, sets / (need * 2 - 1)) : null;
 }
 
-type Turn = { events: readonly MultiSportEvent[]; before: Feed; measure: LiveMeasure | null; now: number; paused?: boolean; experience?: Experience | null; /** Só estes tipos se propõem. */ tipos?: (group: string) => boolean; /** Teste em segredo dos tipos em pausa, sem limites por hora. */ teste?: boolean };
+type Turn = { events: readonly MultiSportEvent[]; before: Feed; measure: LiveMeasure | null; now: number; paused?: boolean; experience?: Experience | null; /** Só estes tipos se propõem. */ tipos?: (group: string) => boolean; /** Teste em segredo dos tipos em pausa, sem limites por hora. */ teste?: boolean; /** Apostas das múltiplas, por jogo. */ refs?: Refs };
 /**
  * Segue, fecha e propõe nas outras modalidades, em cima do que o futebol já fez nesta volta. O futebol passa à frente:
  * quando ele envia uma aposta, as outras esperam pela volta seguinte.
  */
-export function advanceSports(feed: Feed, { events, before, measure, now, paused, experience = null, tipos = () => true, teste = false }: Turn): Feed {
+export function advanceSports(feed: Feed, { events, before, measure, now, paused, experience = null, tipos = () => true, teste = false, refs }: Turn): Feed {
   const em = new Date(now).toISOString(), jogos: Feed["jogos"] = { ...feed.jogos }, ready: Array<{ event: MultiSportEvent; cells: Cell[]; at: number }> = [];
   let apostas = feed.apostas, seguidos = feed.seguidos;
+  const eventos = [...feed.eventos];
   for (const e of events) {
     if (!isLiveSport(e) || e.phase === "pre") continue;
     const mine = apostas.filter((t) => t.matchId === e.id && !done(t)), h = Number(e.homeScore), a = Number(e.awayScore), old = before.jogos[e.id];
-    if (e.homeScore === null || e.awayScore === null || !Number.isFinite(h) || !Number.isFinite(a) || (e.phase === "post" && !mine.length)) continue;
+    if (e.homeScore === null || e.awayScore === null || !Number.isFinite(h) || !Number.isFinite(a) || (e.phase === "post" && !mine.length && !(before.jogos[e.id] && refs?.has(e.id)))) continue;
     const state: GameState = { h, a, f: e.phase, d: e.detail, v: [0, 0], g: old && (old.h !== h || old.a !== a) ? now : old?.g ?? 0 }, seen: NonNullable<GameState["x"]> = {};
+    const about = teste ? [] : refs?.get(e.id) ?? [];
+    if (old && !teste && mine.length + about.length) {
+      const game = { sport: e.sport, phase: e.phase, home: { name: e.home, score: h }, away: { name: e.away, score: a } }, base = { em, jogo: e.id, minuto: e.phase === "post" ? "Fim" : e.detail, ao: [h, a] as [number, number], casa_: { nome: e.home, logo: e.homeLogo ?? null }, fora_: { nome: e.away, logo: e.awayLogo ?? null }, liga: e.competition, sport: e.sport };
+      // Só no hóquei cada golo é notícia: nos outros desportos há pontos a toda a hora.
+      if (e.sport === "hockey") for (const [equipa, gained] of [[e.home, h - old.h], [e.away, a - old.a]] as const) if (gained !== 0) eventos.push({ id: eventId(eventos, `${gained > 0 ? "g" : "x"}:${e.id}:${h}-${a}:${equipa}`), tipo: gained > 0 ? "golo" : "anulado", equipa, texto: `${gained > 0 ? "Golo" : "Golo anulado"}: ${equipa}`, ...base, apostas: eventBets([...mine, ...about], game), ...(about.length ? { falado: true as const } : {}) });
+      if (e.phase === "post" && about.length) eventos.push({ id: `z:${e.id}`, tipo: "fim", equipa: "", texto: "Fim do jogo", ...base, apostas: eventBets(about, game) });
+    }
     if (mine.length) apostas = apostas.map((t) => {
       if (t.matchId !== e.id || done(t)) return t;
       if (e.phase === "post") { const end = settleSportPick(t as unknown as SavedSportPick, e); return end.won === undefined ? t : { ...t, won: end.won, score: end.score, fim: em }; }
@@ -100,6 +108,6 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     };
     if (!apostas.some((t) => tipKey(t) === tipKey(tip))) { apostas = [...apostas, tip]; break; }
   }
-  for (const [id, state] of Object.entries(before.jogos)) if (!jogos[id] && apostas.some((t) => t.sport && t.matchId === id && !done(t))) jogos[id] = state;
-  return { ...feed, apostas, jogos, seguidos };
+  for (const [id, state] of Object.entries(before.jogos)) if (!jogos[id] && (apostas.some((t) => t.sport && t.matchId === id && !done(t)) || (state.f === "in" && refs?.has(id) && !events.some((e) => e.id === id)))) jogos[id] = state;
+  return { ...feed, apostas, eventos, jogos, seguidos };
 }

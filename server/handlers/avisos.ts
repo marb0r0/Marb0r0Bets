@@ -1,4 +1,4 @@
-import { requireSameOrigin, requireSession } from "../auth.ts";
+import { requireSameOrigin, requireSession, sessionRole } from "../auth.ts";
 import { lastPass, pushKeys, readDevice, register, sendTest, unregister } from "../avisos.ts";
 import { sharedMemory } from "../memoria.ts";
 import { pass } from "../passagem.ts";
@@ -32,6 +32,7 @@ export default async function avisosHandler(req: ApiRequest, res: ApiResponse) {
   }
   const device = readDevice(body, Date.now());
   if (!device || !pushKeys()) return res.status(device ? 503 : 400).json({ error: device ? "push_not_configured" : "invalid_subscription" });
+  if (sessionRole(req) === "admin") device.dono = true;
   await register(device);
   const teste = body?.teste === true ? await sendTest(device) : null;
   return res.status(200).json({ ok: true, ...(teste === null ? {} : { teste: teste >= 200 && teste < 300 }) });

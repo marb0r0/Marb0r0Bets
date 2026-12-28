@@ -4,7 +4,7 @@
  * que decide sozinho que tipos de aposta a app pode enviar em cada altura do jogo.
  */
 import { resolveBinaryMarketOutcome } from "../src/lib/calibration.ts";
-import { highChoices, liveChoices } from "../src/lib/conversa.ts";
+import { highChoices, liveChoices, longChoices } from "../src/lib/conversa.ts";
 import { groupOfLeague, leaguesOf } from "../src/lib/ligas-modalidades.ts";
 import { sportChoices, type SportMoment } from "../src/lib/conversa-outras.ts";
 import { betOutcome } from "../src/lib/apostas-modalidades.ts";
@@ -22,7 +22,7 @@ type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, 
 export type MinuteRow = [kickoff: string, home: string, away: string, goals: Array<[number, 0 | 1]>, reds: Array<[number, 0 | 1]>];
 type PeriodRow = [id: string, home: number[], away: number[]];
 /** Muda quando muda a conta, para se medir logo de novo. */
-const EDITION = 7;
+const EDITION = 8;
 type State = { meses: Record<string, string>; medido?: string; v?: number };
 
 /** Encontros por sets a medir: os mais recentes chegam e a conta de cada um é pesada. */
@@ -55,7 +55,7 @@ export function measureFootball(games: ReadonlyArray<{ league: string; row: Minu
       if (!forecast) continue;
       for (const c of liveChoices(forecast)) { const won = resolveBinaryMarketOutcome(c.market, g.final[0], g.final[1]); if (won !== null) { add(cells, `${bucketOf("football", minute)}|${c.group}`, c.probability, won); break; } }
       for (const c of liveChoices(forecast)) { const won = resolveBinaryMarketOutcome(c.market, g.final[0], g.final[1]); if (won !== null) add(cells, `tudo|${bucketOf("football", minute)}|${c.group}`, c.probability, won); }
-      for (const c of highChoices(forecast)) { const won = resolveBinaryMarketOutcome(c.market, g.final[0], g.final[1]); if (won !== null) add(cells, `tudo|${bucketOf("football", minute)}|${c.group}`, c.probability, won); }
+      for (const c of [...highChoices(forecast), ...longChoices(forecast)]) { const won = resolveBinaryMarketOutcome(c.market, g.final[0], g.final[1]); if (won !== null) add(cells, `tudo|${bucketOf("football", minute)}|${c.group}`, c.probability, won); }
     }
   }
   return cells;

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { EMPTY_FEED, type LiveTip } from "../src/lib/conversa.ts";
 import { closeMulti, type Multi } from "../src/lib/multiplas.ts";
-import { cardPng, cardSvg, multiPng, multiSvg, resultPng, resultSvg, wrap } from "./cartao-imagem.ts";
-import { captionOf, deliverCards, type Bot } from "./telegram-cartoes.ts";
+import { cardPng, cardSvg, eventPng, multiPng, multiSvg, resultPng, resultSvg, wrap } from "./cartao-imagem.ts";
+import { captionOf, deliverCards, eventText, multiCaption, type Bot } from "./telegram-cartoes.ts";
 import { accepts, acceptsMulti, noteChange, readTargets, rememberTargets } from "./telegram-inscritos.ts";
 import { alertsButtons, toggleAlert } from "../src/lib/telegram-escolhas.ts";
 import type { TelegramSubscriberPrefs } from "../src/lib/telegram-alerts.ts";
@@ -29,11 +29,11 @@ test("cada aposta ao vivo segue uma vez para cada conversa e o cartão muda quan
   // Sem resumo do dia, para o teste dar o mesmo a qualquer hora.
   await rememberTargets([{ chatId: "123456", resumo: false }], store);
   assert.deepEqual(await deliverCards({ ...EMPTY_FEED, apostas: [over] }, options), { enviados: 0, fechados: 1, resumos: 0, multiplas: 0, eventos: 0 }, "quem se calou já não recebe o resultado");
-  assert.deepEqual(calls.slice(2).map((c) => c.method), ["editMessageCaption", "sendPhoto"]);
-  assert.match(String(calls[3].fields.caption), /✅ Mais de 1,5 golos\nPorto – Braga\nCerta: 2–0, 61'\nHoje: 1 certa em 1/);
-  assert.ok(calls[3].fields.reply_parameters);
+  assert.deepEqual(calls.slice(2).map((c) => c.method), ["sendPhoto"]);
+  assert.ok(calls.every((c) => !("caption" in c.fields)), "só cartões, sem texto");
+  assert.ok(calls[2].fields.reply_parameters);
   await deliverCards({ ...EMPTY_FEED, apostas: [over] }, options);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 3);
 });
 test("apostas antigas ou do próprio bot não seguem, e sem imagem vai o texto", async () => {
   const store = memory(), { calls, send } = fake(), options = { now, store, send, wait, draw: async () => null };
@@ -82,7 +82,7 @@ test("o resumo segue uma vez, à noite e só quando já não falta nada", async 
   assert.equal((await deliverCards({ ...EMPTY_FEED, apostas: [done] }, { ...options, now: at })).resumos, 1);
   assert.equal((await deliverCards({ ...EMPTY_FEED, apostas: [done] }, { ...options, now: at + 60_000 })).resumos, 0);
   assert.equal(calls.length, 1);
-  assert.match(String(calls[0].fields.caption), /1 certa em 1/);
+  assert.ok(calls[0].photo && !calls[0].fields.caption);
 });
 const leg = (n: number, more: object = {}) => ({ matchId: `${n}`, match: `Casa${n} – Fora${n}`, kickoff: new Date(now + n * 3_600_000).toISOString(), market: "Over 1,5", title: "Mais de 1,5 golos", probability: 0.75, ...more });
 const multi = (more: Partial<Multi> = {}): Multi => ({ id: "2026-12-28|2", day: "2026-12-28", em: new Date(now).toISOString(), pernas: [leg(1), leg(2)], ...more });
@@ -92,12 +92,13 @@ test("uma múltipla segue uma vez antes do primeiro jogo e responde com o result
   assert.equal((await deliverCards({ ...EMPTY_FEED, multiplas: [multi({ id: "tarde", pernas: [leg(-1), leg(2)] })] }, options)).multiplas, 0, "depois de começar já não segue");
   assert.equal((await deliverCards({ ...EMPTY_FEED, multiplas: [multi()] }, options)).multiplas, 1);
   assert.equal((await deliverCards({ ...EMPTY_FEED, multiplas: [multi()] }, options)).multiplas, 0);
-  assert.match(String(calls[0].fields.caption), /🎟 Múltipla 2, 2 jogos\nOdd mínima 1,78, 56% de hipótese/);
+  assert.ok(calls[0].photo && !calls[0].fields.caption);
+  assert.match(multiCaption(multi()), /🎟 Múltipla 2, 2 jogos\nOdd mínima 1,78, 56% de hipótese/);
   const lost = closeMulti(multi({ pernas: [leg(1, { won: false, score: "0–0" }), leg(2)] }), now);
   assert.equal((await deliverCards({ ...EMPTY_FEED, multiplas: [lost] }, options)).fechados, 1);
   assert.equal((await deliverCards({ ...EMPTY_FEED, multiplas: [lost] }, options)).fechados, 0);
   assert.equal(calls.length, 2);
-  assert.match(String(calls[1].fields.caption), /❌ Múltipla 2 errada/);
+  assert.match(multiCaption(lost), /❌ Múltipla 2 errada/);
   assert.deepEqual(calls[1].fields.reply_parameters, { message_id: 1, allow_sending_without_reply: true });
   assert.equal(acceptsMulti({ chatId: "1", ligas: "portugal" }, multi()), false);
   assert.equal(acceptsMulti({ chatId: "1", semDesportos: ["football"] }, multi()), false);
@@ -123,15 +124,21 @@ test("os cartões do resultado e das múltiplas desenham-se em imagem", async ()
   for (const png of [await resultPng(lost, null), await multiPng(multi())]) assert.ok(png && png.length > 15_000 && png.subarray(1, 4).toString() === "PNG");
 });
 test("golos e avisos da página também seguem, em silêncio, em resposta à aposta e uma só vez", async () => {
-  const store = memory(), { calls, send } = fake(), options = { now, store, send, wait, draw: async () => null }, em = new Date(now - 60_000).toISOString();
+  const store = memory(), { calls, send } = fake(), options = { now, store, send, wait, draw: async () => null, drawEvent: async () => Buffer.from("png") }, em = new Date(now - 60_000).toISOString();
   await rememberTargets([{ chatId: "123456" }, { chatId: "777777", eventos: false }], store);
   await deliverCards({ ...EMPTY_FEED, apostas: [tip({ alta: true })] }, options);
   assert.equal(calls.length, 2, "sem odd escolhida recebe também as de odd alta");
-  const goal = { id: "g:9:1-0", em, tipo: "golo" as const, jogo: "9", equipa: "Porto", texto: "Golo: Porto", minuto: "34'", ao: [1, 0] as [number, number] }, old = { ...goal, id: "g:velho", em: new Date(now - 30 * 60_000).toISOString() };
+  const goal = { id: "g:9:1-0", em, tipo: "golo" as const, jogo: "9", equipa: "Porto", texto: "Golo: Porto", minuto: "34'", ao: [1, 0] as [number, number], casa_: { nome: "Porto", logo: null }, fora_: { nome: "Braga", logo: null }, ligaId: "por.1", v: [0, 1] as [number, number], apostas: [{ titulo: "Mais de 0,5 golos", won: true }, { titulo: "Porto vence" }] }, old = { ...goal, id: "g:velho", em: new Date(now - 30 * 60_000).toISOString() };
   const feed = { ...EMPTY_FEED, apostas: [tip({ alta: true })], eventos: [old, goal] };
   assert.equal((await deliverCards(feed, options)).eventos, 1);
   assert.equal((await deliverCards(feed, options)).eventos, 0);
-  assert.match(String(calls[2].fields.text), /⚽ Golo: Porto\nPorto – .*, 1–0, 34'/);
+  assert.ok(calls[2].photo && !calls[2].fields.caption);
+  assert.match(eventText(goal), /⚽ Golo: Porto\nPorto – Braga, 1–0, 34'/);
+  const png = await eventPng(goal), soon = await eventPng({ id: "a:1", em, tipo: "antes", escolhas: [tip()] });
+  for (const art of [png, soon]) assert.ok(art && art.length > 10_000);
+  // Um jogo que só está numa múltipla também dá notícia, a quem quer esse campeonato.
+  await rememberTargets([{ chatId: "123456" }, { chatId: "888888", ligas: "grandes" }, { chatId: "999999", semDesportos: ["football"] }], store);
+  assert.equal((await deliverCards({ ...EMPTY_FEED, eventos: [{ ...goal, id: "g:77", jogo: "77", ligaId: "gha.1" }] }, options)).eventos, 1);
   assert.equal(calls[2].fields.disable_notification, true);
   assert.deepEqual(calls[2].fields.reply_parameters, { message_id: 1, allow_sending_without_reply: true });
 });

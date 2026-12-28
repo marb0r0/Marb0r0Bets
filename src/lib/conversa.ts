@@ -5,6 +5,7 @@
 import { betNow, isExtraTime } from "./aposta-agora.ts";
 import { betOutcome, betTest } from "./apostas-modalidades.ts";
 import { MARKET_TITLES, tierOf } from "./bet-tiers.ts";
+import { canBoth } from "./coerencia.ts";
 import { dayOf, hasSolidData, settlePick, type SavedPick } from "./day-picks.ts";
 import { calculateLiveForecast, type LiveForecast, type MatchView } from "./football.ts";
 import type { OwnerMessage } from "./mensagens.ts";
@@ -40,10 +41,20 @@ export type LiveTip = SavedPick & {
   ligaId?: string;
   /** Odd mais alta do que o habitual: acerta menos vezes e mede-se à parte. */
   alta?: true;
+  /** Odd de 2 a 4: falha mais vezes do que acerta, e por isso também se mede à parte. */
+  longa?: true;
 };
-/** Golos e expulsões nos jogos com apostas, e avisos do que está quase a começar. */
-export type FeedEvent =
-  | { id: string; em: string; tipo: "golo" | "vermelho"; jogo: string; equipa: string; texto: string; minuto: string; ao: [number, number] }
+/** Uma aposta de que se fala num acontecimento do jogo, e como ficou com ele. */
+export type EventBet = { titulo: string; won?: boolean };
+export type GameEvent = {
+  id: string; em: string; tipo: "golo" | "anulado" | "vermelho" | "fim"; jogo: string; equipa: string; texto: string; minuto: string; ao: [number, number];
+  /** Só nos acontecimentos a partir de 28 de dezembro de 2026. */
+  casa_?: Side; fora_?: Side; liga?: string; ligaId?: string; v?: [number, number]; sport?: OtherSport; apostas?: EventBet[];
+  /** O jogo está numa múltipla ou nas escolhas do dia. */
+  falado?: true;
+};
+/** O que acontece nos jogos de que se falou (apostas ao vivo, múltiplas e escolhas do dia), e avisos do que está quase a começar. */
+export type FeedEvent = GameEvent
   | { id: string; em: string; tipo: "antes"; escolhas: SavedPick[] };
 export type GameState = { h: number; a: number; f: "pre" | "in" | "post"; d: string; v: [number, number]; /** Quando mudou o resultado. */ g: number; /** Decisão vista uma vez, à espera de confirmação. */ x?: Record<string, [won: 0 | 1, at: number]> };
 export type Feed = { em: string; apostas: LiveTip[]; eventos: FeedEvent[]; jogos: Record<string, GameState>; /** Jogos com previsão ao vivo neste momento. */ seguidos: number; /** Acerto por tipo de aposta e o que está em pausa. */ tipos?: TypeState[]; /** As múltiplas dos últimos dias e o que já acertaram. */ multiplas?: Multi[]; multiplasConta?: MultiCount | null; /** O que o administrador escreveu. */ mensagens?: OwnerMessage[] };
@@ -52,7 +63,7 @@ export const EMPTY_FEED: Feed = { em: "", apostas: [], eventos: [], jogos: {}, s
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 /** Quanto a conversa guarda; o resto está no registo. */
 export const FEED_HOURS = 60;
-const FIRST_MINUTE = 15, LAST_MINUTE = 76, MIN_P = 0.68, MAX_P = 0.88, IDEAL = 0.8;
+const FIRST_MINUTE = 15, LAST_MINUTE = 76, MIN_P = 0.68, /** Odd 1,20: abaixo disso não vale a pena. */ MAX_P = 1 / 1.2, IDEAL = 0.8;
 /** Depois da prova. Em 5 534 jogos de julho de 2026 em diante, com 0,80 no centro acertam 82%; com 0,77 eram 79%. */
 const USUAL_MIN_P = 0.74;
 /** Enquanto não houver resultados que cheguem, envia-se pouco e só o mais seguro. */
@@ -65,11 +76,15 @@ const PER_GAME = 2, GAME_GAP = 20 * MINUTE, PER_HOUR = 8, PER_DAY = 30;
 /** Um golo muda tudo e pode ser anulado: espera-se antes de propor ou de dar uma aposta como decidida. */
 const CALM = 3 * MINUTE, CONFIRM = 80_000;
 
-/** Os grupos com "+" são os de odd mais alta. */
-export type LiveChoice = { market: string; group: "golos" | "dupla" | "equipa" | "poucos" | "golos+" | "equipa+" | "poucos+" | "ambas+" | "vence+"; probability: number; nossa?: number };
+type LongGroup = "vence++" | "golos++" | "equipa++" | "ambas++" | "combinada++" | "zero++" | "margem++";
+/** Os grupos com "+" são os de odd mais alta; com "++", os de odd de 2 a 4. */
+export type LiveChoice = { market: string; group: "golos" | "dupla" | "equipa" | "poucos" | "golos+" | "equipa+" | "poucos+" | "ambas+" | "vence+" | LongGroup; probability: number; nossa?: number };
 /** Odd mínima das apostas de odd alta: abaixo de 60,6% a odd justa já passa de 1,65. */
 export const HIGH_ODD = 1.65, HIGH_MIN_P = 0.5, HIGH_MAX_P = 1 / HIGH_ODD;
 const HIGH_IDEALS = [0.59, 0.57, 0.54], HIGH_PER_HOUR = 4, HIGH_PER_DAY = 14, HIGH_EVERY = 25 * MINUTE;
+/** Odds de 2 a 4. Vai variando: perto de 2,2, de 2,6 e de 3,3. */
+export const LONG_MIN_P = 0.25, LONG_MAX_P = 0.5;
+const LONG_IDEALS = [0.46, 0.38, 0.3], LONG_PER_HOUR = 2, LONG_PER_DAY = 8, LONG_EVERY = 40 * MINUTE;
 export type LivePrice = (match: MatchView, market: string) => number | null;
 /** Odd de agora numa casa: a que se foi buscar ou, nalgumas linhas de golos, a que vem com o jogo. */
 function bookNow(match: MatchView, market: string, price?: LivePrice): number | null {
@@ -111,12 +126,29 @@ export function highChoices(forecast: Pick<LiveForecast, "markets" | "score" | "
   }).sort((a, b) => Math.abs(a.probability - ideal) - Math.abs(b.probability - ideal));
 }
 
+/**
+ * Odds de 2 a 4. Só tipos que cumpriram o prometido em 13 859 jogos já acabados; o empate, "não sofre golos" e "menos
+ * golos" prometiam a mais e ficam de fora.
+ */
+export function longChoices(forecast: Pick<LiveForecast, "markets" | "score" | "probabilities">, may: (group: LiveChoice["group"]) => boolean = () => true, ideal = LONG_IDEALS[0]): LiveChoice[] {
+  const { home, away } = forecast.score, total = home + away, of = new Map(forecast.markets.map((m) => [m.name, m.probability])), first = forecast.probabilities.home >= forecast.probabilities.away, side = first ? "Casa" : "Fora";
+  const wanted: Array<[string, LiveChoice["group"]]> = [
+    [first ? "1" : "2", "vence++"], [`Over ${total + 1},5`, "golos++"], [`Over ${total + 2},5`, "golos++"],
+    [`Casa over ${home},5`, "equipa++"], [`Fora over ${away},5`, "equipa++"], [`Casa over ${home + 1},5`, "equipa++"], [`Fora over ${away + 1},5`, "equipa++"],
+    // Já decididas em parte, estas são outra aposta com outro nome.
+    ...(total === 0 ? [["BTTS — Sim", "ambas++"]] as Array<[string, LiveChoice["group"]]> : []), ...(total < 3 ? [[`${side} & Over 2,5`, "combinada++"]] as Array<[string, LiveChoice["group"]]> : []),
+    ...((first ? away : home) === 0 ? [[`${side} vence sem sofrer`, "zero++"]] as Array<[string, LiveChoice["group"]]> : []), [`AH ${side} -1,5`, "margem++"],
+  ];
+  return wanted.flatMap(([market, group]) => { const probability = of.get(market); return probability !== undefined && MARKET_TITLES[market] && may(group) && probability >= LONG_MIN_P && probability <= LONG_MAX_P ? [{ market, group, probability }] : []; })
+    .sort((a, b) => Math.abs(a.probability - ideal) - Math.abs(b.probability - ideal));
+}
+
 const comma = (v: number, digits = 1) => v.toFixed(digits).replace(".", ",");
 function reason(match: MatchView, f: LiveForecast, choice: LiveChoice): string {
-  const more = f.remainingXg.home + f.remainingXg.away, [hr, ar] = match.vermelhos ?? [0, 0];
-  const text = choice.group === "vence+" ? `Vence em ${Math.round(choice.probability * 100)}% e empata em ${Math.round(f.probabilities.draw * 100)}% das vezes.`
-    : choice.group === "ambas+" ? `Esperamos mais ${comma(f.remainingXg.home)} golos de uma equipa e ${comma(f.remainingXg.away)} da outra.`
-    : choice.group === "equipa" || choice.group === "equipa+"
+  const more = f.remainingXg.home + f.remainingXg.away, [hr, ar] = match.vermelhos ?? [0, 0], kind = choice.group.replace(/\++$/, "");
+  const text = ["vence", "zero", "margem", "combinada"].includes(kind) ? `Vence em ${Math.round(Math.max(f.probabilities.home, f.probabilities.away) * 100)}% e empata em ${Math.round(f.probabilities.draw * 100)}% das vezes.`
+    : kind === "ambas" ? `Esperamos mais ${comma(f.remainingXg.home)} golos de uma equipa e ${comma(f.remainingXg.away)} da outra.`
+    : kind === "equipa"
     ? `Esperamos mais ${comma(choice.market.startsWith("Casa") ? f.remainingXg.home : f.remainingXg.away)} golos desta equipa até ao fim.`
     : choice.group === "dupla" ? `Vence em ${Math.round(Math.max(f.probabilities.home, f.probabilities.away) * 100)}% e empata em ${Math.round(f.probabilities.draw * 100)}% das vezes.`
       : `Esperamos mais ${comma(more)} golos até ao fim.`;
@@ -124,12 +156,12 @@ function reason(match: MatchView, f: LiveForecast, choice: LiveChoice): string {
 }
 const side = (nome: string, team: MatchView["homeTeam"]): Side => ({ nome, logo: team?.logo ?? null });
 
-export function makeTip(match: MatchView, market: string, probability: number, porque: string, now: number, bot = false, price?: LivePrice, alta = false): LiveTip {
+export function makeTip(match: MatchView, market: string, probability: number, porque: string, now: number, bot = false, price?: LivePrice, band: "" | "alta" | "longa" = ""): LiveTip {
   const title = MARKET_TITLES[market](match.home, match.away), house = price ? bookChance(match, market, price) : null, minimum = Math.ceil(100 / probability - 1e-6) / 100, book = bookNow(match, market, price), odds = book ?? minimum;
   return {
     day: dayOf(new Date(now).toISOString()), tier: tierOf(odds), matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market, title,
     probability: Number(probability.toFixed(4)), odds: Number(odds.toFixed(2)), ...(book ? { casa: true as const } : {}), ...(house ? { mercado: Number(house.toFixed(4)) } : {}), ligaId: match.leagueId, vivo: true, em: new Date(now).toISOString(), minuto: match.detail, ao: [match.homeScore ?? 0, match.awayScore ?? 0],
-    liga: match.league, casa_: side(match.home, match.homeTeam), fora_: side(match.away, match.awayTeam), porque, ...(alta ? { alta: true as const } : {}), ...(bot ? { bot: true as const } : {}),
+    liga: match.league, casa_: side(match.home, match.homeTeam), fora_: side(match.away, match.awayTeam), porque, ...(band ? { alta: true as const } : {}), ...(band === "longa" ? { longa: true as const } : {}), ...(bot ? { bot: true as const } : {}),
   };
 }
 export const tipKey = (p: Pick<LiveTip, "matchId" | "market">): string => `${p.matchId}|${p.market}`;
@@ -145,8 +177,15 @@ export function closeTip(tip: LiveTip, match: MatchView, now: number): LiveTip {
   return isExtraTime(match.detail) ? { ...tip, nula: true, fim } : tip;
 }
 
-export type Turn = { matches: readonly MatchView[]; /** Escolhas de antes dos jogos, para avisar que vão começar. */ picks?: readonly SavedPick[]; now: number; /** Em pausa segue o que já foi enviado, mas não propõe nada. */ paused?: boolean; /** Preços ao vivo das casas, quando os há. */ price?: LivePrice; /** O que já se mediu em cada altura do jogo. */ measure?: LiveMeasure | null; /** Como correram as já enviadas. */ experience?: Experience | null; /** Só estes tipos se propõem. */ tipos?: (group: string, small?: boolean) => boolean; /** Teste em segredo dos tipos em pausa, sem limites por hora. */ teste?: boolean; /** Apostas que o preço das casas recusou há pouco. */ recusadas?: ReadonlySet<string> };
-export function advance(before: Feed, { matches, picks = [], now, paused, price, measure = null, experience = null, tipos = () => true, teste = false, recusadas }: Turn): Feed {
+export type Refs = ReadonlyMap<string, ReadonlyArray<{ market: string; title: string; selection?: string }>>;
+/** Um golo anulado e marcado outra vez dá o mesmo resultado: o nome do acontecimento tem de ser outro. */
+export const eventId = (list: readonly FeedEvent[], base: string): string => { const n = list.filter((e) => e.id === base || e.id.startsWith(`${base}~`)).length; return n ? `${base}~${n}` : base; };
+/** As apostas de que se falou neste jogo e como ficam com o marcador de agora. */
+export function eventBets(bets: ReadonlyArray<{ market: string; title: string; selection?: string }>, game: Parameters<typeof betNow>[1]): EventBet[] {
+  return [...new Map(bets.map((b) => [b.market + b.title, b])).values()].slice(0, 4).map((b) => { const now = betNow({ mercado: b.market, selecao: b.selection ?? b.title }, game); return { titulo: b.title, ...(now === null ? {} : { won: now }) }; });
+}
+export type Turn = { matches: readonly MatchView[]; /** Escolhas de antes dos jogos, para avisar que vão começar. */ picks?: readonly SavedPick[]; now: number; /** Em pausa segue o que já foi enviado, mas não propõe nada. */ paused?: boolean; /** Preços ao vivo das casas, quando os há. */ price?: LivePrice; /** O que já se mediu em cada altura do jogo. */ measure?: LiveMeasure | null; /** Como correram as já enviadas. */ experience?: Experience | null; /** Só estes tipos se propõem. */ tipos?: (group: string, small?: boolean) => boolean; /** Teste em segredo dos tipos em pausa, sem limites por hora. */ teste?: boolean; /** Apostas que o preço das casas recusou há pouco. */ recusadas?: ReadonlySet<string>; /** Apostas das múltiplas e das escolhas do dia, por jogo: também se conta o que lá acontece. */ refs?: Refs };
+export function advance(before: Feed, { matches, picks = [], now, paused, price, measure = null, experience = null, tipos = () => true, teste = false, recusadas, refs }: Turn): Feed {
   const em = new Date(now).toISOString(), recent = (iso: string) => now - Date.parse(iso) < FEED_HOURS * HOUR;
   let apostas = before.apostas.filter((t) => recent(t.em) || !settled(t));
   const eventos = before.eventos.filter((e) => recent(e.em)), jogos: Feed["jogos"] = {}, ready: Array<{ match: MatchView; forecast: LiveForecast }> = [];
@@ -154,13 +193,17 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
 
   for (const m of matches) {
     const mine = apostas.filter((t) => t.matchId === m.id && !settled(t)), old = before.jogos[m.id];
-    if (m.phase === "pre" || m.homeScore === null || m.awayScore === null) { if (old && mine.length) jogos[m.id] = old; continue; }
-    if (m.phase === "post" && !mine.length) continue;
+    if (m.phase === "pre" || m.homeScore === null || m.awayScore === null) { if (old && (mine.length || refs?.has(m.id))) jogos[m.id] = old; continue; }
+    const about = teste ? [] : refs?.get(m.id) ?? [];
+    if (m.phase === "post" && !mine.length && !(old && about.length)) continue;
     const state: GameState = { h: m.homeScore, a: m.awayScore, f: m.phase, d: m.detail, v: m.vermelhos ?? old?.v ?? [0, 0], g: old && (old.h !== m.homeScore || old.a !== m.awayScore) ? now : old?.g ?? 0 };
-    if (old && mine.length && !isExtraTime(m.detail)) {
-      const at = { em, jogo: m.id, minuto: m.phase === "post" ? "Fim" : m.detail, ao: [state.h, state.a] as [number, number] };
-      for (const [equipa, gained] of [[m.home, state.h - old.h], [m.away, state.a - old.a]] as const) if (gained > 0) eventos.push({ id: `g:${m.id}:${state.h}-${state.a}:${equipa}`, tipo: "golo", equipa, texto: `Golo: ${equipa}`, ...at });
-      for (const [equipa, gained] of [[m.home, state.v[0] - old.v[0]], [m.away, state.v[1] - old.v[1]]] as const) if (gained > 0) eventos.push({ id: `v:${m.id}:${state.v.join("-")}:${equipa}`, tipo: "vermelho", equipa, texto: `Expulsão: ${equipa}`, ...at });
+    if (old && !teste && mine.length + about.length && !isExtraTime(m.detail)) {
+      const at = { em, jogo: m.id, minuto: m.phase === "post" ? "Fim" : m.detail, ao: [state.h, state.a] as [number, number], casa_: side(m.home, m.homeTeam), fora_: side(m.away, m.awayTeam), liga: m.league, ligaId: m.leagueId, v: state.v, apostas: eventBets([...mine, ...about], gameOf(m)), ...(about.length ? { falado: true as const } : {}) };
+      const say = (base: string, tipo: GameEvent["tipo"], equipa: string, texto: string) => eventos.push({ id: eventId(eventos, base), tipo, equipa, texto, ...at });
+      for (const [equipa, gained] of [[m.home, state.h - old.h], [m.away, state.a - old.a]] as const) if (gained !== 0) say(`${gained > 0 ? "g" : "x"}:${m.id}:${state.h}-${state.a}:${equipa}`, gained > 0 ? "golo" : "anulado", equipa, `${gained > 0 ? "Golo" : "Golo anulado"}: ${equipa}`);
+      for (const [equipa, gained] of [[m.home, state.v[0] - old.v[0]], [m.away, state.v[1] - old.v[1]]] as const) if (gained > 0) say(`v:${m.id}:${state.v.join("-")}:${equipa}`, "vermelho", equipa, `Expulsão: ${equipa}`);
+      // As apostas ao vivo têm o seu próprio cartão de resultado.
+      if (m.phase === "post" && about.length) eventos.push({ id: `z:${m.id}`, tipo: "fim", equipa: "", texto: "Fim do jogo", ...at, apostas: eventBets(about, gameOf(m)) });
     }
     if (mine.length) {
       const seen: NonNullable<GameState["x"]> = {};
@@ -183,7 +226,7 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
     } else if (apostas.some((t) => t.matchId === m.id && !settled(t))) jogos[m.id] = state;
   }
   // Um jogo que desaparece do quadro por um momento não perde o que já se sabia dele.
-  for (const [id, state] of Object.entries(before.jogos)) if (!jogos[id] && apostas.some((t) => t.matchId === id && !settled(t))) jogos[id] = state;
+  for (const [id, state] of Object.entries(before.jogos)) if (!jogos[id] && (apostas.some((t) => t.matchId === id && !settled(t)) || (state.f === "in" && refs?.has(id) && !matches.some((m) => m.id === id)))) jogos[id] = state;
 
   if (!paused) {
     const spoke = (list: readonly LiveTip[]) => !teste && list.some((t) => !t.bot && !t.sport && now - Date.parse(t.em) < TIP_GAP);
@@ -194,39 +237,42 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
     const breaks = teste ? 0 : auto.filter((t) => isBreak(t.minuto) && now - Date.parse(t.em) < HOUR).length;
     const options = ready.flatMap(({ match, forecast }) => {
       if (forecast.minute < FIRST_MINUTE || forecast.minute > LAST_MINUTE || forecast.varFreezeAlert) return [];
-      const mine = apostas.filter((t) => t.matchId === match.id && !t.alta);
-      if (mine.length >= PER_GAME || mine.some((t) => now - Date.parse(t.em) < GAME_GAP)) return [];
+      const every = apostas.filter((t) => t.matchId === match.id), mine = every.filter((t) => !t.alta);
+      if (mine.length >= PER_GAME || every.some((t) => now - Date.parse(t.em) < (t.alta ? GAME_GAP / 2 : GAME_GAP))) return [];
       const known_ = isKnown(match);
       if ((trial && !teste && !known_ && !price) || (isBreak(match.detail) && breaks >= HALF_TIME_PER_HOUR)) return [];
       const choices = learnt(careful(match, liveChoices(forecast, (group) => tipos(group, isSmall(match.id)) && allowed(measure, "football", forecast.minute, group), experience ? CEILING : MAX_P), price, experience?.casa), experience, least);
-      const choice = choices.find((c) => !known.has(`${match.id}|${c.market}`) && !mine.some((t) => sameIdea(t.market, c.market)) && pays(match, c, price) && (!trial || !price || bookNow(match, c.market, price) !== null));
+      const choice = choices.find((c) => !known.has(`${match.id}|${c.market}`) && !mine.some((t) => sameIdea(t.market, c.market)) && agrees(match, every, c.market) && pays(match, c, price) && (!trial || !price || bookNow(match, c.market, price) !== null));
       if (!choice) return [];
       const data = (match.priorSource === "odds" ? 0.06 : 0) + (known_ ? 0.08 : 0) + (isBreak(match.detail) ? -0.03 : 0) + Math.max(-0.04, Math.min(0.04, edgeOf(measure, "football", forecast.minute, choice.group)));
       return [{ match, forecast, choice, rank: data - Math.abs(choice.probability - IDEAL) }];
     }).sort((a, b) => b.rank - a.rank);
-    // Com jogos para as duas, as de odd alta também têm a sua vez: sem isto as habituais ocupavam sempre o lugar.
-    const highDue = !apostas.some((t) => t.alta && !t.sport && now - Date.parse(t.em) < HIGH_EVERY) && apostas.some((t) => !t.alta && !t.sport && now - Date.parse(t.em) < HIGH_EVERY);
-    const sendHigh = () => {
-      // Odds mais altas, à parte: uma por jogo, só com tipos já medidos nessa altura do jogo.
-      const high = apostas.filter((t) => t.alta && !t.sport), highDay = high.filter((t) => t.day === today).length, highHour = high.filter((t) => now - Date.parse(t.em) < HOUR);
-      if (teste || (highDay < HIGH_PER_DAY && highHour.length < HIGH_PER_HOUR && !spoke(apostas))) {
-        // Vai variando a odd entre 1,65 e 1,85: mais acima falha mais de metade.
-        const ideal = HIGH_IDEALS[highDay % HIGH_IDEALS.length], sure = (minute: number, small: boolean) => (group: LiveChoice["group"]) => tipos(group, small) && isMeasuredCell(measure, "football", minute, group) && allowed(measure, "football", minute, group);
-        const found = ready.flatMap(({ match, forecast }) => {
-          if (forecast.minute < FIRST_MINUTE || forecast.minute > LAST_MINUTE || forecast.varFreezeAlert || (!teste && !price && (!isKnown(match) || blind(match)))) return [];
-          const mine = apostas.filter((t) => t.matchId === match.id);
-          if (mine.some((t) => t.alta || now - Date.parse(t.em) < GAME_GAP / 2)) return [];
-          const choice = highChoices(forecast, sure(forecast.minute, isSmall(match.id)), ideal).map((c) => ({ ...c, probability: c.probability - (experience?.cut(c.group) ?? 0) }))
-            .find((c) => c.probability >= HIGH_MIN_P && !known.has(`${match.id}|${c.market}`) && !mine.some((t) => sameIdea(t.market, c.market) || opposite(t.market, c.market)) && pays(match, c, price));
-          return choice ? [{ match, forecast, choice, rank: (isKnown(match) ? 0.05 : 0) + (match.priorSource === "odds" ? 0.05 : 0) - Math.abs(choice.probability - ideal) }] : [];
-        }).sort((a, b) => b.rank - a.rank)[0];
-        if (found) apostas.push(makeTip(found.match, found.choice.market, found.choice.probability, reason(found.match, found.forecast, found.choice), now, false, price, true));
-      }
+    // Com jogos para todas, cada faixa de odd tem a sua vez: sem isto as habituais ocupavam sempre o lugar.
+    const football = apostas.filter((t) => !t.sport), since = (list: readonly LiveTip[], every: number) => list.some((t) => now - Date.parse(t.em) < every);
+    const highDue = !since(football.filter((t) => t.alta && !t.longa), HIGH_EVERY) && since(football.filter((t) => !t.alta), HIGH_EVERY), longDue = !since(football.filter((t) => t.longa), LONG_EVERY) && since(football.filter((t) => !t.longa), LONG_EVERY);
+    /** Odds mais altas, à parte: uma por jogo, só com tipos já medidos nessa altura do jogo. */
+    const sendBand = (band: "alta" | "longa") => {
+      const long = band === "longa", own = apostas.filter((t) => t.alta && !t.sport && Boolean(t.longa) === long), today_ = own.filter((t) => t.day === today).length, hour = own.filter((t) => now - Date.parse(t.em) < HOUR).length;
+      if (!teste && (today_ >= (long ? LONG_PER_DAY : HIGH_PER_DAY) || hour >= (long ? LONG_PER_HOUR : HIGH_PER_HOUR) || spoke(apostas))) return;
+      // Vai variando a odd dentro da faixa.
+      const ideals = long ? LONG_IDEALS : HIGH_IDEALS, ideal = ideals[today_ % ideals.length], sure = (minute: number, small: boolean) => (group: LiveChoice["group"]) => tipos(group, small) && isMeasuredCell(measure, "football", minute, group) && allowed(measure, "football", minute, group);
+      const found = ready.flatMap(({ match, forecast }) => {
+        if (forecast.minute < FIRST_MINUTE || forecast.minute > LAST_MINUTE || forecast.varFreezeAlert || (!teste && !price && (!isKnown(match) || blind(match)))) return [];
+        const mine = apostas.filter((t) => t.matchId === match.id);
+        if (mine.some((t) => t.alta || now - Date.parse(t.em) < GAME_GAP / 2)) return [];
+        const choice = (long ? longChoices : highChoices)(forecast, sure(forecast.minute, isSmall(match.id)), ideal).map((c) => ({ ...c, probability: c.probability - (experience?.cut(c.group) ?? 0) }))
+          .find((c) => c.probability >= (long ? LONG_MIN_P : HIGH_MIN_P) && !known.has(`${match.id}|${c.market}`) && !mine.some((t) => sameIdea(t.market, c.market) || opposite(t.market, c.market)) && agrees(match, mine, c.market) && pays(match, c, price)
+            // Sem preço à vista, só nos campeonatos com odds antes do jogo: foi com esses que se mediu.
+            && (teste || (isKnown(match) && !blind(match)) || bookNow(match, c.market, price) !== null));
+        return choice ? [{ match, forecast, choice, rank: (isKnown(match) ? 0.05 : 0) + (match.priorSource === "odds" ? 0.05 : 0) - Math.abs(choice.probability - ideal) }] : [];
+      }).sort((a, b) => b.rank - a.rank)[0];
+      if (found) apostas.push(makeTip(found.match, found.choice.market, found.choice.probability, reason(found.match, found.forecast, found.choice), now, false, price, band));
     };
-    if (highDue) sendHigh();
+    if (longDue) sendBand("longa");
+    if (highDue) sendBand("alta");
     if (!spoke(apostas)) for (const { match, forecast, choice } of options.slice(0, Math.max(0, room))) apostas.push({ ...makeTip(match, choice.market, choice.probability, reason(match, forecast, choice), now, false, price), ...(choice.nossa ? { nossa: choice.nossa } : {}) });
-
-    if (!highDue) sendHigh();
+    if (!highDue) sendBand("alta");
+    if (!longDue) sendBand("longa");
 
     const told = new Set(eventos.flatMap((e) => (e.tipo === "antes" ? e.escolhas.map((p) => `${p.tier}|${tipKey(p)}`) : [])));
     const soon = picks.filter((p) => { const left = Date.parse(p.kickoff) - now; return p.won === undefined && left > 0 && left <= HOUR && !told.has(`${p.tier}|${tipKey(p)}`); }).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
@@ -278,11 +324,13 @@ function learnt(choices: LiveChoice[], experience: Experience | null, least: num
 export const SMALL = "pequenos";
 export const isSmall = (matchId: string): boolean => matchId.startsWith("om-");
 /** A que família pertence uma aposta já enviada. */
-export const liveGroupOf = (t: Pick<LiveTip, "market" | "sport" | "alta">): string => (t.alta ? `${familyOf(t)}+` : familyOf(t));
-const familyOf = (t: Pick<LiveTip, "market" | "sport">): string => (t.market === "1" || t.market === "2" ? "vence" : /^BTTS/.test(t.market) ? "ambas" : t.sport ? `${t.sport}` : /^Over/.test(t.market) ? "golos" : /^Under/.test(t.market) ? "poucos" : /over/.test(t.market) ? "equipa" : "dupla");
+export const liveGroupOf = (t: Pick<LiveTip, "market" | "sport" | "alta" | "longa">): string => `${familyOf(t)}${t.longa ? "++" : t.alta ? "+" : ""}`;
+const familyOf = (t: Pick<LiveTip, "market" | "sport">): string => (/ & /.test(t.market) ? "combinada" : /vence sem sofrer$/.test(t.market) ? "zero" : /^AH /.test(t.market) ? "margem" : t.market === "1" || t.market === "2" ? "vence" : /^BTTS/.test(t.market) ? "ambas" : t.sport ? `${t.sport}` : /^Over/.test(t.market) ? "golos" : /^Under/.test(t.market) ? "poucos" : /over/.test(t.market) ? "equipa" : "dupla");
 const pays = (match: MatchView, c: LiveChoice, price?: LivePrice) => { const book = bookNow(match, c.market, price); return book === null || (book * c.probability >= 1 && book * c.probability <= TOO_GOOD); };
 const idea = (market: string) => (/^Over/.test(market) ? "golos" : /^Under/.test(market) ? "poucos" : /over/.test(market) ? market.slice(0, 4) : market);
-const sameIdea = (a: string, b: string) => idea(a) === idea(b);
+const winner = (m: string) => (/^(1|Casa &.*|Casa vence.*|AH Casa -.*)$/.test(m) ? "vence casa" : /^(2|Fora &.*|Fora vence.*|AH Fora -.*)$/.test(m) ? "vence fora" : m);
+const sameIdea = (a: string, b: string) => idea(a) === idea(b) || (winner(a) !== a && winner(a) === winner(b));
+const agrees = (match: MatchView, list: readonly LiveTip[], market: string) => list.every((t) => settled(t) || canBoth(t.market, market, [match.homeScore ?? 0, match.awayScore ?? 0]));
 /** Mais golos e menos golos no mesmo jogo contradizem-se. */
 const opposite = (a: string, b: string) => /^Under/.test(a) !== /^Under/.test(b) && [a, b].every((m) => /over|under|BTTS/i.test(m));
 
@@ -317,16 +365,16 @@ export const isTip = (raw: unknown): raw is LiveTip => {
 
 /** Uma linha da conversa, da mais antiga para a mais recente. */
 export type Line = { id: string; em: string; dia: string } & ({ tipo: "aposta"; aposta: LiveTip } | { tipo: "fecho"; aposta: LiveTip } | { tipo: "evento"; evento: FeedEvent } | { tipo: "resumo"; resumo: DaySummary } | { tipo: "mensagem"; mensagem: OwnerMessage } | { tipo: "multipla"; multipla: Multi } | { tipo: "fecho-multipla"; multipla: Multi });
-export type DaySummary = { certas: number; erradas: number; previstas: number; /** A certa com a odd mais alta. */ melhor: LiveTip | null; altas?: { certas: number; total: number } };
+export type DaySummary = { certas: number; erradas: number; previstas: number; /** A certa com a odd mais alta. */ melhor: LiveTip | null; altas?: { certas: number; total: number }; longas?: { certas: number; total: number } };
 /** Uma linha a fechar cada dia, quando já não falta decidir nada desse dia. `quiet`: hoje já não há jogos a decorrer. */
 const tallyOf = (list: readonly LiveTip[]) => ({ certas: list.filter((t) => t.won).length, total: list.length });
 /** As de odd alta acertam menos vezes por natureza: juntas às habituais escondiam as duas coisas. */
-export const splitTips = (closed: readonly LiveTip[]) => ({ habituais: tallyOf(closed.filter((t) => !t.alta)), altas: tallyOf(closed.filter((t) => t.alta)) });
+export const splitTips = (closed: readonly LiveTip[]) => ({ habituais: tallyOf(closed.filter((t) => !t.alta)), altas: tallyOf(closed.filter((t) => t.alta && !t.longa)), longas: tallyOf(closed.filter((t) => t.longa)) });
 export function summaryNote(r: DaySummary): string {
   const total = r.certas + r.erradas;
-  if (!r.altas) return `Contávamos com ${Math.round(r.previstas)}.`;
-  const usual = total - r.altas.total;
-  return `${usual ? `Habituais: ${r.certas - r.altas.certas} em ${usual}. ` : ""}Odd alta: ${r.altas.certas} em ${r.altas.total}.`;
+  if (!r.altas && !r.longas) return `Contávamos com ${Math.round(r.previstas)}.`;
+  const usual = total - (r.altas?.total ?? 0) - (r.longas?.total ?? 0), won = r.certas - (r.altas?.certas ?? 0) - (r.longas?.certas ?? 0);
+  return [usual ? `Habituais: ${won} em ${usual}.` : "", r.altas ? `Odd alta: ${r.altas.certas} em ${r.altas.total}.` : "", r.longas ? `Odd de 2 a 4: ${r.longas.certas} em ${r.longas.total}.` : ""].filter(Boolean).join(" ");
 }
 export function summaryLines(tips: readonly LiveTip[], today: string, quiet: boolean): Line[] {
   const days = new Map<string, LiveTip[]>();
@@ -334,7 +382,7 @@ export function summaryLines(tips: readonly LiveTip[], today: string, quiet: boo
   return [...days].flatMap(([dia, list]): Line[] => {
     if (list.some((t) => t.won === undefined) || (dia >= today && !quiet)) return [];
     const won = list.filter((t) => t.won), em = list.reduce((at, t) => ((t.fim ?? t.em) > at ? t.fim ?? t.em : at), "");
-    return [{ id: `r:${dia}`, em, dia, tipo: "resumo", resumo: { certas: won.length, erradas: list.length - won.length, previstas: list.reduce((s, t) => s + t.probability, 0), ...(list.some((t) => t.alta) ? { altas: tallyOf(list.filter((t) => t.alta)) } : {}), melhor: [...won].sort((a, b) => b.odds - a.odds)[0] ?? null } }];
+    return [{ id: `r:${dia}`, em, dia, tipo: "resumo", resumo: { certas: won.length, erradas: list.length - won.length, previstas: list.reduce((s, t) => s + t.probability, 0), ...(list.some((t) => t.alta && !t.longa) ? { altas: splitTips(list).altas } : {}), ...(list.some((t) => t.longa) ? { longas: splitTips(list).longas } : {}), melhor: [...won].sort((a, b) => b.odds - a.odds)[0] ?? null } }];
   });
 }
 /** Quantas estavam certas nesse dia quando esta se decidiu, contando com ela. */

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { addOpenGames } from "../../server/open-games.ts";
 import { accepts } from "../../server/telegram-inscritos.ts";
-import { advance, EMPTY_FEED, HIGH_MAX_P, HIGH_MIN_P, isTip, liveGroupOf, TIP_GAP, type Feed, type LiveTip } from "./conversa.ts";
+import { advance, EMPTY_FEED, LONG_MAX_P, LONG_MIN_P, HIGH_MAX_P, HIGH_MIN_P, isTip, liveGroupOf, TIP_GAP, type Feed, type LiveTip } from "./conversa.ts";
 import { advanceSports } from "./conversa-outras.ts";
 import { totalFromDraw, type Board, type MatchView } from "./football.ts";
 import { bookWeight } from "./experiencia.ts";
@@ -111,4 +111,39 @@ test("os campeonatos pequenos em pausa não se enviam, mas são testados mesmo d
   assert.ok(run(run(EMPTY_FEED, 0, { ...small(30), tipos: secret, teste: true }), 1, { ...small(31), tipos: secret, teste: true }).apostas.length > 0);
   const known = { matches: [game()], tipos: secret, teste: true };
   assert.equal(run(run(EMPTY_FEED, 0, known), 1, known).apostas.length, 0, "os outros campeonatos não entram neste teste");
+});
+
+test("ao vivo há odds de 1,20 a 4, cada faixa com a sua vez", () => {
+  const kinds = ["golos+", "equipa+", "poucos+", "ambas+", "vence+", "vence++", "golos++", "equipa++", "ambas++", "combinada++", "zero++", "margem++"];
+  const all: LiveMeasure = { em: "", jogos: {}, desportos: { football: Object.fromEntries(["0", "1", "2", "3", "4"].flatMap((at) => kinds.map((g) => [`tudo|${at}|${g}`, good]))) } };
+  const many = (minute: number) => Array.from({ length: 24 }, (_, i) => game({ id: String(i), home: `Casa ${i}`, detail: `${16 + minute}'` }));
+  let feed: Feed = EMPTY_FEED;
+  for (let minute = 0; minute <= 58; minute++) feed = advance(feed, { matches: many(minute), now: T0 + minute * MIN, measure: all });
+  const long = feed.apostas.filter((t) => t.longa), high = feed.apostas.filter((t) => t.alta && !t.longa), usual = feed.apostas.filter((t) => !t.alta);
+  assert.ok(long.length >= 1 && high.length >= 1 && usual.length >= 2, `${long.length} longas, ${high.length} altas, ${usual.length} habituais`);
+  assert.ok(long.every((t) => t.probability >= LONG_MIN_P && t.probability <= LONG_MAX_P && t.odds >= 2 && t.odds <= 4 && isTip(t) && liveGroupOf(t).endsWith("++")));
+  assert.ok(usual.every((t) => t.odds >= 1.2));
+  // Sem medição desse tipo nessa altura do jogo, não saem.
+  let bare: Feed = EMPTY_FEED;
+  for (let minute = 0; minute <= 58; minute++) bare = advance(bare, { matches: many(minute), now: T0 + minute * MIN, measure });
+  assert.equal(bare.apostas.some((t) => t.longa), false);
+});
+
+test("golos, golos anulados, expulsões e o fim contam nos jogos das múltiplas e das escolhas, com o estado das apostas", () => {
+  const refs = new Map([["1", [{ market: "Over 0,5", title: "Mais de 0,5 golos" }, { market: "1", title: "Benfica vence" }]]]), step = (feed: Feed, minutes: number, part: Partial<MatchView>) => advance(feed, { matches: [game(part)], now: T0 + minutes * MIN, refs, paused: true });
+  let feed = step(EMPTY_FEED, 0, { detail: "10'" });
+  assert.equal(feed.eventos.length, 0);
+  feed = step(feed, 1, { detail: "11'", homeScore: 1 });
+  feed = step(feed, 2, { detail: "12'", homeScore: 0 });
+  feed = step(feed, 3, { detail: "13'", homeScore: 1 });
+  feed = step(feed, 4, { detail: "14'", homeScore: 1, vermelhos: [0, 1] });
+  feed = step(feed, 90, { detail: "FT", phase: "post", homeScore: 1, vermelhos: [0, 1] });
+  feed = step(feed, 91, { detail: "FT", phase: "post", homeScore: 1, vermelhos: [0, 1] });
+  const events = feed.eventos.filter((e) => e.tipo !== "antes");
+  assert.deepEqual(events.map((e) => e.tipo), ["golo", "anulado", "golo", "vermelho", "fim"]);
+  assert.equal(new Set(events.map((e) => e.id)).size, 5);
+  assert.deepEqual(events[0].apostas, [{ titulo: "Mais de 0,5 golos", won: true }, { titulo: "Benfica vence" }]);
+  assert.deepEqual(events[4].apostas, [{ titulo: "Mais de 0,5 golos", won: true }, { titulo: "Benfica vence", won: true }]);
+  // Um jogo de que ninguém falou não dá notícias.
+  assert.equal(advance(advance(EMPTY_FEED, { matches: [game()], now: T0, paused: true }), { matches: [game({ homeScore: 1 })], now: T0 + MIN, paused: true }).eventos.length, 0);
 });
