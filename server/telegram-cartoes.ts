@@ -2,7 +2,7 @@
  * Leva os cartões da página Ao vivo ao Telegram: a mesma aposta, à mesma hora, uma só vez por conversa.
  * Quando a aposta fecha, certa ou errada, responde-lhe com o cartão do resultado. As múltiplas do dia seguem da mesma forma.
  */
-import { counted, dayTally, type FeedEvent, summaryLines, summaryNote, tipKey, type DaySummary, type Feed, type LiveTip } from "../src/lib/conversa.ts";
+import { counted, dayTally, isGameEvent, type FeedEvent, summaryLines, summaryNote, tipKey, type DaySummary, type Feed, type LiveTip } from "../src/lib/conversa.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { lisbonTime } from "../src/lib/hora.ts";
 import { isOpenMulti, multiChance, multiName, multiOdds, multiStart, type Multi } from "../src/lib/multiplas.ts";
@@ -51,6 +51,7 @@ export function resultCaption(tip: LiveTip, tally: { certas: number; total: numb
 /** O mesmo em texto, só para quando a imagem não se consegue desenhar. */
 export function eventText(e: FeedEvent): string {
   if (e.tipo === "antes") return ["⏰ Começam daqui a pouco", ...e.escolhas.map((p) => `${lisbonTime(p.kickoff)} ${pt(p.title)}, odd ${two(p.odds)}\n     ${pt(p.match)}`)].join("\n");
+  if (e.tipo === "feitos") return ["🎯 Jogadores e cantos", ...e.escolhas.map((p) => `${p.won ? "✅" : "❌"} ${pt(p.title)}: ${p.fez ?? ""}\n     ${pt(p.match)}`)].join("\n");
   return `${{ golo: "⚽", anulado: "🚫", vermelho: "🟥", fim: "🏁" }[e.tipo]} ${pt(e.texto)}\n${e.casa_ && e.fora_ ? `${pt(e.casa_.nome)} – ${pt(e.fora_.nome)}, ` : ""}${e.ao[0]}–${e.ao[1]}${e.minuto === "Fim" ? "" : `, ${pt(e.minuto)}`}`;
 }
 export function multiCaption(m: Multi, now = Date.now()): string {
@@ -166,10 +167,10 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
     if (Date.now() - began > EVENT_TIME) break;
     ledger[`evento|${e.id}`] = { em: now, foto: false, chats: {}, fechada: true };
     await save();
-    const tips = e.tipo === "antes" ? [] : feed.apostas.filter((t) => t.matchId === e.jogo);
+    const tips = !isGameEvent(e) ? [] : feed.apostas.filter((t) => t.matchId === e.jogo);
     // Um jogo das múltiplas ou das escolhas do dia não tem aposta ao vivo: vale a equipa, o campeonato e o desporto dele.
-    const stand = e.tipo !== "antes" && e.casa_ && e.fora_ ? { matchId: e.jogo, match: `${e.casa_.nome} – ${e.fora_.nome}`, ligaId: e.ligaId, sport: e.sport, odds: 99 } as LiveTip : null;
-    const wanted = targets.filter((t) => t.eventos !== false && (e.tipo === "antes" ? acceptsAll(t) : tips.some((tip) => accepts(t, tip)) || ((!tips.length || e.falado) && stand !== null && accepts(t, stand)))), art = wanted.length ? await (options.drawEvent ?? eventPng)(e).catch(() => null) : null;
+    const stand = isGameEvent(e) && e.casa_ && e.fora_ ? { matchId: e.jogo, match: `${e.casa_.nome} – ${e.fora_.nome}`, ligaId: e.ligaId, sport: e.sport, odds: 99 } as LiveTip : null;
+    const wanted = targets.filter((t) => t.eventos !== false && (!isGameEvent(e) ? acceptsAll(t) : tips.some((tip) => accepts(t, tip)) || ((!tips.length || e.falado) && stand !== null && accepts(t, stand)))), art = wanted.length ? await (options.drawEvent ?? eventPng)(e).catch(() => null) : null;
     for (const target of wanted) {
       const about = tips.map((tip) => ledger[tipKey(tip)]?.chats[target.chatId]).find((id) => typeof id === "number") ?? null;
       const reply = await post(target.chatId, eventText(e), art, about, true);

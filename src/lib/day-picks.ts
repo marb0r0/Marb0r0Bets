@@ -84,7 +84,7 @@ const LONG_IDEALS = [0.46, 0.4, 0.33, 0.28];
  * marcam", "não sofre golos" fora de casa e mais de 4,5 golos.
  */
 const LONG_MARKETS: ReadonlyArray<[market: string, group: string, side?: "home" | "away"]> = [
-  ["Over 2,5", "golos"], ["Over 3,5", "golos"], ["BTTS — Sim", "ambas"], ["Casa over 1,5", "equipa"], ["Fora over 1,5", "equipa"],
+  ["Over 2,5", "golos"], ["Over 3,5", "golos"], ["BTTS — Sim", "ambas"], ["BTTS & Over 2,5", "ambas"], ["1X & BTTS", "combinada", "home"], ["X2 & BTTS", "combinada", "away"], ["Casa over 1,5", "equipa"], ["Fora over 1,5", "equipa"],
   ["Casa & Over 1,5", "combinada", "home"], ["Fora & Over 1,5", "combinada", "away"], ["Casa & Over 2,5", "combinada", "home"], ["Fora & Over 2,5", "combinada", "away"], ["Casa vence sem sofrer", "zero", "home"], ["AH Casa -1,5", "margem", "home"],
 ];
 /** As de odd mais alta do dia, de jogos e tipos diferentes. Só jogos com odds publicadas: foi com esses que se mediu. */

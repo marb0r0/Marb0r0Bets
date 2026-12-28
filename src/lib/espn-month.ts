@@ -38,7 +38,7 @@ export function parseMonth(payload: unknown, leagueId: string): MonthResult {
       .map((d): [number, 0 | 1] => [Math.min(90, Math.ceil(d.clock!.value! / 60)), d.team?.id === home.team!.id ? 0 : 1]);
     const pair = (key: string, name: string) => {
       const h = count(home, name), a = count(away, name);
-      return h !== undefined && a !== undefined ? { [`home${key}`]: h, [`away${key}`]: a } : {};
+      return h !== undefined && a !== undefined && h + a > 0 ? { [`home${key}`]: h, [`away${key}`]: a } : {};
     };
     out.jogos.push({
       id: event.id, leagueId, kickoff: event.date, home: home.team.displayName, away: away.team.displayName,
@@ -58,11 +58,13 @@ export const packHistory = (g: HistoricalMatchResult): HistoryRow => [
   g.kickoff, g.home, g.away, g.homeGoals, g.awayGoals,
   g.homeShotsOnTarget ?? null, g.awayShotsOnTarget ?? null, g.homeTotalShots ?? null, g.awayTotalShots ?? null, g.homeCorners ?? null, g.awayCorners ?? null,
 ];
+/** Zero para os dois lados quer dizer que a fonte não publicou os números. */
+const given = (x: number | null, y: number | null): boolean => x !== null && y !== null && x + y > 0;
 export function unpackHistory(leagueId: string, rows: HistoryRow[]): HistoricalMatchResult[] {
   return rows.map(([kickoff, home, away, homeGoals, awayGoals, hs, as, ht, at, hc, ac]) => ({
     leagueId, kickoff, home, away, homeGoals, awayGoals,
-    ...(hs !== null && as !== null ? { homeShotsOnTarget: hs, awayShotsOnTarget: as } : {}),
-    ...(ht !== null && at !== null ? { homeTotalShots: ht, awayTotalShots: at } : {}),
-    ...(hc !== null && ac !== null ? { homeCorners: hc, awayCorners: ac } : {}),
+    ...(given(hs, as) ? { homeShotsOnTarget: hs!, awayShotsOnTarget: as! } : {}),
+    ...(given(ht, at) ? { homeTotalShots: ht!, awayTotalShots: at! } : {}),
+    ...(given(hc, ac) ? { homeCorners: hc!, awayCorners: ac! } : {}),
   }));
 }

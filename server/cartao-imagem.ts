@@ -166,6 +166,15 @@ ${e.escolhas.map((p, i) => { const y = top + i * ROW; return `${i ? `<rect x="${
 ${strip(foot)}
 </svg>`;
 }
+/** Cantos, remates e jogadores que acabaram de se decidir. */
+export function doneSvg(e: Extract<FeedEvent, { tipo: "feitos" }>): string {
+  const top = 168, ROW = 104, foot = top + e.escolhas.length * ROW, H = foot + 116, won = e.escolhas.filter((p) => p.won).length;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+<rect width="${W}" height="${H}" fill="${CREAM}"/><rect width="${W}" height="128" fill="${GREEN}"/>${MARK}${text(PAD + 96, 80, "Jogadores e cantos", { size: 44, bold: true, fill: CREAM })}${text(W - PAD, 78, `${won} em ${e.escolhas.length}`, { size: 40, bold: true, fill: GOLD, anchor: "end" })}
+${e.escolhas.map((p, i) => { const y = top + i * ROW; return `${i ? `<rect x="${PAD}" y="${y - 14}" width="${W - PAD * 2}" height="2" fill="#ddd0b9"/>` : ""}${sign(PAD + 26, y + 38, 26, Boolean(p.won), p.won ? GREEN : RED, CREAM)}${text(PAD + 80, y + 32, wrap(pt(p.title), 34, W - PAD * 2 - 190, 1), { size: 34, bold: true })}${text(PAD + 80, y + 68, wrap(pt(p.match), 28, W - PAD * 2 - 190, 1), { size: 28, fill: SOFT })}${text(W - PAD, y + 50, String(p.fez ?? ""), { size: 40, bold: true, anchor: "end" })}`; }).join("")}
+${strip(foot)}
+</svg>`;
+}
 const ROWS = 9;
 /** O fecho do dia: quantas certas, quantas se esperavam e a lista. */
 export function summarySvg(day: string, resumo: DaySummary, tips: readonly LiveTip[]): string {
@@ -206,5 +215,5 @@ export async function multiPng(multi: Multi, fetcher: typeof fetch = fetch): Pro
   try { return await render(multiSvg(multi, await Promise.all(multi.pernas.map((l) => Promise.all([crest(l.logos?.[0] ?? null, fetcher), crest(l.logos?.[1] ?? null, fetcher)]))))); } catch (error) { return failed(error); }
 }
 export async function eventPng(e: FeedEvent, fetcher: typeof fetch = fetch): Promise<Buffer | null> {
-  try { return await render(e.tipo === "antes" ? soonSvg(e) : eventSvg(e, await Promise.all([crest(e.casa_?.logo ?? null, fetcher), crest(e.fora_?.logo ?? null, fetcher)]))); } catch (error) { return failed(error); }
+  try { return await render(e.tipo === "antes" ? soonSvg(e) : e.tipo === "feitos" ? doneSvg(e) : eventSvg(e, await Promise.all([crest(e.casa_?.logo ?? null, fetcher), crest(e.fora_?.logo ?? null, fetcher)]))); } catch (error) { return failed(error); }
 }

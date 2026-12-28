@@ -412,3 +412,36 @@ Das primeiras 42 apostas acertaram 25, para 31 prometidas. A falha está quase t
 - **Múltiplas grandes** (`buildBig`): 7 a 10 jogos, cada um com 82% ou mais, até duas por dia, sem repetir jogos entre elas. Prova em 2 318 múltiplas (real / previsto): 7 jogos 60,7/62,2; 8 jogos 57,5/58,0; 9 jogos 54,2/54,1; 10 jogos 50,7/50,3. Não inclui jogos sem odds nem outras modalidades. Contam-se à parte das normais (`grandes`).
 - **Testado e recusado:** baixar os golos esperados nos campeonatos onde se marca pouco. Em 14 337 jogos a previsão piorava 1,7 ± 0,5 por mil, e também nos próprios campeonatos de poucos golos.
 - **Acontecimentos.** Golo, golo anulado, expulsão e fim do jogo saem em cartão para os jogos com apostas ao vivo, das múltiplas abertas e das escolhas do dia, com o estado de cada aposta. No Telegram seguem só imagens; texto só o do administrador, ou quando a imagem não se consegue desenhar.
+
+## Jogadores, cantos, combinadas e 2.ª parte (28 de dezembro de 2026)
+O dono pediu mais mercados, no futebol e nos outros desportos.
+
+**Cantos e remates das equipas** (`src/lib/especiais.ts`). Aprendem-se por ordem de tempo com `historico/` e a diferença de forças das odds. A fonte traz 1 150 jogos com tudo a zero, porque não publicou os números: não contam. Medidos em 16 045 jogos que ainda não conheciam, 35 dos 36 tipos ficam a menos de 1,8 pontos do prometido. "Menos cantos no jogo" de odd baixa falhou (74,7 previsto, 72,4 certo) e não sai.
+
+**Jogadores** (remates e remates à baliza no futebol; pontos, triplos, ressaltos e assistências na NBA; remates na NHL). `scripts/especiais.ts` lê os números de cada jogo na ESPN, com um limite de pedidos por volta (90 NBA, 60 NHL, 110 futebol), e guarda-os em `jogadores/`. O histórico enche-se aos poucos.
+- Cada tipo é medido em jogos anteriores, por ordem de tempo. Só sai com 250 casos ou mais e a prometer o que cumpre.
+- Só entram titulares habituais. Se o jogador não entrar em campo, a aposta não conta.
+- Até 8 por dia de cada fonte (4 na NHL), dois por jogo e um por jogador.
+- Odd justa, sem margem: não há preço gratuito destes mercados para comparar.
+
+**Combinadas e 2.ª parte ao vivo.** Medidas em jogos posteriores aos do ajuste (previsto / certo, em %):
+
+| Grupo | Odd | Previsto | Certo |
+|---|---|---|---|
+| combinada | baixa | 75,8 | 76,2 |
+| combinada+ | 1,65 a 2 | 55,2 | 55,2 |
+| combinada++ | 2 a 4 | 35,4 | 36,6 |
+| parte | baixa | 75,5 | 75,4 |
+| parte+ | 1,65 a 2 | 54,5 | 54,9 |
+| parte++ | 2 a 4 | 37,0 | 37,0 |
+
+As apostas da 2.ª parte guardam o resultado ao intervalo no nome (`2P 1 @0-1`) e fecham com o resultado final.
+
+**Fechos.** Quando os números finais chegam com a recolha, a conversa e o Telegram recebem um só cartão com o que se decidiu. Contam à parte, na contagem "Jogadores e cantos".
+
+**Deixado de fora.**
+- Cantos antes do minuto 10: não há fonte gratuita com o minuto de cada canto para medir.
+- Jardas dos jogadores da NFL: a fonte não traz os zeros, e a conta ficaria enganada.
+- Baixar os golos esperados nos campeonatos de poucos golos: piorou 1,7 por mil (margem 0,5) em jogos novos.
+
+**Zeros falsos no histórico.** Os mesmos jogos contavam na força das equipas como jogos sem remates. Tirá-los não mudou o acerto (−0,14 ± 0,44 por mil em 1 589 jogos), por isso saem só para os números das equipas ficarem certos.

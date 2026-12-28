@@ -2,7 +2,7 @@ import { lisbonTime } from "../lib/hora";
 import { percentText } from "../lib/percentagem";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, ChevronRight, Plus, X } from "lucide-react";
-import { counted, dayTally, linesOf, messageLines, multiLines, sortLines, splitTips, summaryLines, summaryNote, type DaySummary, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
+import { counted, dayTally, isGameEvent, linesOf, messageLines, multiLines, sortLines, splitTips, summaryLines, summaryNote, type DaySummary, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
 import { loadAlerts, saveAlerts } from "../lib/avisos-prefs";
 import { ODD_CHOICES, oddName, parseOdd, showsOdd } from "../lib/odd-vivo";
 import { markSeen, seenAt } from "../lib/conversa-client";
@@ -106,7 +106,13 @@ function Resultado({ tip, tally }: { tip: LiveTip; tally: { certas: number; tota
 const EVENT_NAME = { golo: "Golo", anulado: "Golo anulado", vermelho: "Cartão vermelho", fim: "Fim do jogo" } as const;
 /** O que acabou de acontecer num jogo de que se falou, e como ficam as apostas dele. */
 function Evento({ event, onPicks }: { event: FeedEvent; onPicks: () => void }) {
-  if (event.tipo !== "antes") return (
+  if (event.tipo === "feitos") return (
+    <article className="vivo-antes">
+      <h3>Jogadores e cantos: {event.escolhas.filter((p) => p.won).length} {event.escolhas.filter((p) => p.won).length === 1 ? "certa" : "certas"} em {event.escolhas.length}</h3>
+      <ul className="vivo-feitos">{event.escolhas.map((p) => <li key={`${p.matchId}:${p.market}`}>{p.won ? <Check size={18} strokeWidth={3} className="is-certa" aria-label="Certa" /> : <X size={18} strokeWidth={3} className="is-errada" aria-label="Errada" />}<span><b>{p.title}</b><small>{p.match}</small></span><strong>{p.fez}</strong></li>)}</ul>
+    </article>
+  );
+  if (isGameEvent(event)) return (
     <article className={`vivo-evento is-${event.tipo}`} aria-label={`${event.texto}, ${event.ao[0]}–${event.ao[1]}`}>
       <header><strong>{event.tipo === "vermelho" && <Vermelhos n={1} />}{EVENT_NAME[event.tipo]}</strong><span>{event.tipo === "fim" ? event.liga && pt(event.liga) : clock(event.minuto)}</span></header>
       {event.casa_ && event.fora_ ? <div className="vivo-jogo">
@@ -207,7 +213,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
       <section className={`conversa-janela${isAdmin() ? " is-dono" : ""}`} aria-label="Conversa das apostas ao vivo">
         <header className="conversa-topo">
           <BrandSymbol size={44} />
-          <div><h2>Apostas ao vivo</h2><p className={following ? "is-vivo" : undefined} aria-live="polite">{following ? <><i aria-hidden="true" />{following === 1 ? "A seguir 1 jogo" : `A seguir ${following} jogos`}</> : feed ? "Sem jogos a decorrer" : failed ? "Sem ligação" : "A ligar…"}</p></div>
+          <div><h2>Apostas ao vivo</h2><p className={following ? "is-vivo" : undefined} aria-live="polite">{following ? <><i aria-hidden="true" />{following === 1 ? "A seguir 1 jogo" : `A seguir ${following} jogos`}</> : feed ? "Nenhum jogo a seguir agora" : failed ? "Sem ligação" : "A ligar…"}</p></div>
           {won + lost > 0 && <p className="conversa-dia"><b>{won} em {won + lost}</b><span>certas hoje</span></p>}
         </header>
         {every.length + multis.length > 0 && <div className="conversa-filtros">

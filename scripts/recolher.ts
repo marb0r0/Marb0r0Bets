@@ -37,7 +37,9 @@ import { OPEN_LEAGUE_IDS, type OpenFile } from "../src/lib/open-leagues.ts";
 import { dayBetCandidates, updateDayBets, type DayPrices } from "../src/lib/aposta-dia.ts";
 import { learn } from "../src/lib/learning.ts";
 import { resolveBinaryMarketOutcome } from "../src/lib/calibration.ts";
+import type { SpecialFile, SpecialPick } from "../src/lib/especiais.ts";
 import { collectMultis } from "./multiplas.ts";
+import { collectSpecials } from "./especiais.ts";
 import type { MultiFile, MultiPick } from "../src/lib/multiplas.ts";
 import { pausedTypes, typeStates, type TypeRow } from "../src/lib/tipos.ts";
 import { closingChance, closingGoalsChance } from "../src/lib/qualidade.ts";
@@ -452,9 +454,12 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   }
   try { collectMultis({ read, write, log, now: nowMs, paused: pausados, pool: multiPool, ended, voided }); }
   catch (error) { log(`múltiplas: ${error instanceof Error ? error.message : error}`); }
+  let specials: SpecialPick[] = read<SpecialFile | null>("especiais.json", null)?.escolhas ?? [];
+  if (options.sports !== false) try { specials = await collectSpecials({ read, write, now: nowMs, log, leagues, ended: [...recent.values()], next: pickMatches, paused: process.env.RECOMMENDATIONS_PAUSED === "1", pause: () => pause(wait) }); }
+  catch (error) { log(`mercados especiais: ${error instanceof Error ? error.message : error}`); }
   const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
   const live = counted(await collectLive({ read, write, now, log, ended, offline: options.sports === false }));
-  write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }), sports?.escolhas ?? [], nowMs, PUBLIC_DAYS, live, read<MultiFile | null>("multiplas.json", null)?.lista ?? []));
+  write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }), sports?.escolhas ?? [], nowMs, PUBLIC_DAYS, live, read<MultiFile | null>("multiplas.json", null)?.lista ?? [], specials));
   const archived = archivePicks({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [], modalidades: sports?.escolhas ?? [], vivo: live }, (m) => read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH), nowMs);
   for (const [month, value] of archived) write(`arquivo/${month}.json`, value);
   const past = read<Evolution | null>("evolucao.json", null), unread = past ? [] : read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses.filter((m) => !archived.has(m));

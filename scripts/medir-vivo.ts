@@ -22,7 +22,7 @@ type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, 
 export type MinuteRow = [kickoff: string, home: string, away: string, goals: Array<[number, 0 | 1]>, reds: Array<[number, 0 | 1]>];
 type PeriodRow = [id: string, home: number[], away: number[]];
 /** Muda quando muda a conta, para se medir logo de novo. */
-const EDITION = 8;
+const EDITION = 9;
 type State = { meses: Record<string, string>; medido?: string; v?: number };
 
 /** Encontros por sets a medir: os mais recentes chegam e a conta de cada um é pesada. */
@@ -51,8 +51,9 @@ export function measureFootball(games: ReadonlyArray<{ league: string; row: Minu
     // Se os golos com minuto não batem certo com o resultado, o jogo não serve.
     if (g.row[3].filter(([, s]) => s === 0).length !== g.final[0] || g.row[3].filter(([, s]) => s === 1).length !== g.final[1]) continue;
     for (const minute of MOMENTS) {
-      const forecast = calculateLiveForecast(footballAt(g.row, g.total, g.diff, minute, g.league));
-      if (!forecast) continue;
+      const plain = calculateLiveForecast(footballAt(g.row, g.total, g.diff, minute, g.league));
+      if (!plain) continue;
+      const forecast = { ...plain, intervalo: minute === 45 };
       for (const c of liveChoices(forecast)) { const won = resolveBinaryMarketOutcome(c.market, g.final[0], g.final[1]); if (won !== null) { add(cells, `${bucketOf("football", minute)}|${c.group}`, c.probability, won); break; } }
       for (const c of liveChoices(forecast)) { const won = resolveBinaryMarketOutcome(c.market, g.final[0], g.final[1]); if (won !== null) add(cells, `tudo|${bucketOf("football", minute)}|${c.group}`, c.probability, won); }
       for (const c of [...highChoices(forecast), ...longChoices(forecast)]) { const won = resolveBinaryMarketOutcome(c.market, g.final[0], g.final[1]); if (won !== null) add(cells, `tudo|${bucketOf("football", minute)}|${c.group}`, c.probability, won); }

@@ -290,3 +290,7 @@ tr.is-zona > td:first-child { box-shadow: inset 4px 0 0 var(--zona); }
 }
 @media (max-width: 480px) { .sport-chips[role="tablist"] { gap: 6px; } .sport-chips[role="tablist"] button { flex: 1 0 auto; padding: 0 9px; font-size: 14px; } }
 .top-picks + .secondary-btn { margin-top: 12px; }
+/* No telemóvel os quatro separadores dos prognósticos cabem à vista, sem ficarem cortados. */
+@media (max-width: 480px) { .day-picks-bar .sport-chips, .especiais .sport-chips, .sport-chips[aria-label="Prognósticos de"] { flex-wrap: wrap; overflow: visible; } }
+/* A ligação à fonte aparece uma vez: a da página chega. */
+main:has(div .live-credit) > .live-credit { display: none; }

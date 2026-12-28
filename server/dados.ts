@@ -1,4 +1,5 @@
 /** Leitura do ramo público `dados`, criado pela recolha gratuita. Não usa a base de dados. */
+import type { SpecialFile } from "../src/lib/especiais.ts";
 import { createHash } from "node:crypto";
 import { unpackHistory, type HistoryRow } from "../src/lib/espn-month.ts";
 import type { FinalsFile } from "../src/lib/ao-vivo.ts";
@@ -80,6 +81,12 @@ export async function loadSportRows(league: string, fetcher?: typeof fetch): Pro
 export const loadPoints = (fetcher?: typeof fetch) => readData<PointsFile>("pontos.json", fetcher);
 export async function loadSportPicks(fetcher?: typeof fetch): Promise<PublicSportPicks | null> {
   const file = await readData<PublicSportPicks>("escolhas-modalidades.json", fetcher);
+  if (!Array.isArray(file?.escolhas)) return null;
+  return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, escolhas: file.escolhas.filter((p) => p.won !== undefined) } : file;
+}
+/** Cantos, remates e números dos jogadores. */
+export async function loadSpecials(fetcher?: typeof fetch): Promise<SpecialFile | null> {
+  const file = await readData<SpecialFile>("especiais.json", fetcher);
   if (!Array.isArray(file?.escolhas)) return null;
   return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, escolhas: file.escolhas.filter((p) => p.won !== undefined) } : file;
 }

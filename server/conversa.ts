@@ -9,20 +9,21 @@ import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
 import { setPoints } from "../src/lib/pontos.ts";
 import { askApi } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
+import { isOpenSpecial, type SpecialFile, type SpecialPick } from "../src/lib/especiais.ts";
 import { experienceOf, TRIAL_CASES } from "../src/lib/experiencia.ts";
 import { pausedTypes, typeStates } from "../src/lib/tipos.ts";
 import { countMultis, isOpenMulti, isOpenLeg, mergeMultis, oneToGo, type Multi, type MultiFile } from "../src/lib/multiplas.ts";
 import { followMultis } from "../src/lib/multiplas-vivo.ts";
-import { MARKET_TITLES } from "../src/lib/bet-tiers.ts";
+import { marketTitle } from "../src/lib/bet-tiers.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
-import { loadElo, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadPoints, loadPublicPicks } from "./dados.ts";
+import { loadElo, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadPoints, loadPublicPicks, loadSpecials } from "./dados.ts";
 import { isMeasured, LIVE_LEAGUES, type LiveMeasure } from "../src/lib/vivo-medida.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, REFUSED = 10 * 60_000, SAME_PRICES = 3 * 60_000, KEEP = 10 * DAY, HOUR = 3_600_000;
 export const conversaStore = (): Store => sharedStore("conversa-v1");
-type Options = { pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
+type Options = { specials?: () => Promise<Pick<SpecialFile, "escolhas"> | null>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
 /** Há jogos ou apostas a decorrer? E quando começa o próximo jogo? É o que marca o passo do relógio. */
 export type Pulse = { ativo: boolean; proximo: number | null };
 let pulse: { em: number; valor: Pulse } | null = null;
@@ -83,7 +84,8 @@ async function turn(options: Options): Promise<Feed> {
   const refused = Object.fromEntries(Object.entries((await store.get<Record<string, number>>("recusadas").catch(() => null)) ?? {}).filter(([, em]) => now - em < REFUSED));
   // Os jogos das múltiplas abertas e das escolhas de hoje também contam golos e expulsões.
   const refs: Refs = refsOf([...(feed.multiplas ?? []).filter(isOpenMulti).flatMap((m) => m.pernas.filter(isOpenLeg)), ...(picks?.escolhas ?? []).filter((p) => p.won === undefined && now - Date.parse(p.kickoff) < 5 * HOUR)]);
-  const experience = learn(false), sportExperience = learn(true), turnOf = { matches: [...byId.values()], picks: picks?.escolhas ?? [], now, paused, measure, experience, tipos: sent, recusadas: new Set(Object.keys(refused)), refs };
+  const specials = await (options.specials ?? loadSpecials)().catch(() => null);
+  const experience = learn(false), sportExperience = learn(true), turnOf = { matches: [...byId.values()], picks: [...(picks?.escolhas ?? []), ...(specials?.escolhas ?? []).filter(isOpenSpecial)], now, paused, measure, experience, tipos: sent, recusadas: new Set(Object.keys(refused)), refs };
   let next = advance(feed, turnOf);
   const had = new Set(feed.apostas.map(tipKey)), born = next.apostas.filter((t) => !had.has(tipKey(t)));
   if (born.length) {
@@ -108,6 +110,7 @@ async function turn(options: Options): Promise<Feed> {
     const both = events ? advanceSports(football, { ...only, events, before: testing, experience: sportExperience }) : football;
     await store.set("teste", { ...both, eventos: [] }, KEEP).catch(() => undefined);
   }
+  next = { ...next, eventos: [...next.eventos, ...(await newlyDone(store, specials?.escolhas ?? [], now))] };
   // Uma aposta do bot pode ter entrado enquanto se liam os jogos.
   const latest = await store.get<Feed>("conversa").catch(() => null), known = new Set(next.apostas.map(tipKey));
   const late = (latest?.apostas ?? []).filter((t) => !known.has(tipKey(t)) && now - Date.parse(t.em) < HOUR);
@@ -121,6 +124,17 @@ async function turn(options: Options): Promise<Feed> {
   if (almost.length) await (options.pushMulti ?? (async (list) => (await import("./avisos.ts")).pushMultis(list, { now })))(almost).catch(() => 0);
   await (options.cards ?? (async (value) => (await import("./telegram-cartoes.ts")).deliverCards(value, { later: beat.proximo !== null && dayOf(new Date(beat.proximo).toISOString()) === dayOf(new Date(now).toISOString()) })))(saved).catch(() => null);
   return saved;
+}
+/** As dos mercados especiais que se decidiram desde a última vez, num só cartão. Na primeira vez só se toma nota. */
+async function newlyDone(store: Store, list: readonly SpecialPick[], now: number): Promise<Feed["eventos"]> {
+  const key = (p: SpecialPick) => `${p.matchId}|${p.market}`, closed = list.filter((p) => p.won !== undefined && now - Date.parse(p.kickoff) < 4 * 24 * HOUR), told = await store.get<string[]>("especiais-ditos").catch(() => null);
+  if (!closed.length) { if (!told) await store.set("especiais-ditos", [], KEEP).catch(() => undefined); return []; }
+  const known = new Set(told ?? []), fresh = closed.filter((p) => !known.has(key(p))), now_ = told ? fresh.slice(0, 12) : fresh, said = new Set(now_.map(key));
+  if (!fresh.length) return [];
+  // As que não couberem neste cartão saem na volta seguinte.
+  await store.set("especiais-ditos", closed.map(key).filter((k) => known.has(k) || said.has(k)), KEEP);
+  const em = new Date(now).toISOString();
+  return told ? [{ id: `s:${em}`, em, tipo: "feitos", escolhas: now_ }] : [];
 }
 function refsOf(bets: ReadonlyArray<{ matchId: string; market: string; title: string; selection?: string }>): Refs {
   const out = new Map<string, Array<{ market: string; title: string; selection?: string }>>();
@@ -171,7 +185,7 @@ export const lastPrices = (): Promise<PriceNote | null> => conversaStore().get<P
 /** As jogadas ao vivo que o bot envia entram na mesma conversa e contam nos mesmos resultados. */
 export async function noteBotTip(match: MatchView, market: string, probability: number, reason: string, options: { now?: number; store?: Store } = {}): Promise<boolean> {
   const now = options.now ?? Date.now(), store = options.store ?? conversaStore();
-  if (match.phase !== "in" || !Object.hasOwn(MARKET_TITLES, market) || !(probability > 0 && probability < 1)) return false;
+  if (match.phase !== "in" || !marketTitle(market) || !(probability > 0 && probability < 1)) return false;
   const feed = await readFeed(store), tip = makeTip(match, market, probability, reason, now, true);
   if (feed.apostas.some((t) => tipKey(t) === tipKey(tip))) return false;
   await store.set("conversa", { ...feed, apostas: [...feed.apostas, tip] }, KEEP);

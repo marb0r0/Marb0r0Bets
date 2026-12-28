@@ -10,7 +10,7 @@ import type { DayBet } from "../lib/aposta-dia";
 import { currentNumbers, dayOf, type SavedPick } from "../lib/day-picks";
 import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
 import { isAdmin } from "../lib/role";
-import { percentText, calledOff } from "../lib/percentagem";
+import { percentText, calledOff, overdue } from "../lib/percentagem";
 import { safestLine } from "../lib/safest-line";
 import type { SlipPick } from "../types";
 import { useMultiplas } from "../hooks/useConversa";
@@ -60,7 +60,7 @@ export default function TodayPage({
   const [guide, setGuide] = useState(false);
   const live = useMemo(() => others.filter((m) => m.phase === "in"), [others]);
   const upcoming = useMemo(
-    () => others.filter((m) => m.phase === "pre").sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)),
+    () => others.filter((m) => m.phase === "pre" && !overdue(m, Date.now())).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)),
     [others]
   );
   const finished = useMemo(
@@ -68,10 +68,11 @@ export default function TodayPage({
     [others]
   );
   const off = useMemo(() => matches.filter((m) => m.phase === "post" && calledOff(m.detail)), [matches]);
+  const late = matches.filter((m) => overdue(m, Date.now()));
   const top = useMemo(
     () =>
       matches
-        .filter((m) => m.phase === "pre")
+        .filter((m) => m.phase === "pre" && !overdue(m, Date.now()))
         .flatMap((match) => {
           const line = safestLine(match);
           return line ? [{ match, line }] : [];
@@ -236,6 +237,7 @@ export default function TodayPage({
         </section>
       )}
 
+      {late.length > 0 && <p className="muted-inline today-off">Ainda sem início confirmado: {late.map((m) => `${m.home} – ${m.away}, ${lisbonTime(m.kickoff)}`).join("; ")}.</p>}
       {off.length > 0 && <p className="muted-inline today-off">Não se jogaram: {off.map((m) => `${m.home} – ${m.away}`).join("; ")}.</p>}
 
       {matches.length === 0 && (

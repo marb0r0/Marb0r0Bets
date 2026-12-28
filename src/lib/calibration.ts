@@ -164,8 +164,28 @@ export function resolveBinaryMarketOutcome(name:string,home:number,away:number):
     case "1X & Under 4,5":return home>=away&&total<=4; case "X2 & Under 4,5":return away>=home&&total<=4;
     case "Casa & Over 1,5":return home>away&&total>=2; case "Fora & Over 1,5":return away>home&&total>=2;
     case "Casa & Under 4,5":return home>away&&total<=4; case "Fora & Under 4,5":return away>home&&total<=4;
-    default:return null;
+    case "1X & Under 5,5":return home>=away&&total<=5; case "X2 & Under 5,5":return away>=home&&total<=5;
+    case "Casa & Under 5,5":return home>away&&total<=5; case "Fora & Under 5,5":return away>home&&total<=5;
+    case "BTTS & Over 2,5":return home>0&&away>0&&total>=3;
+    case "1X & BTTS":return home>=away&&home>0&&away>0; case "X2 & BTTS":return away>=home&&home>0&&away>0;
+    case "Casa ou Over 2,5":return home>away||total>=3; case "Fora ou Over 2,5":return away>home||total>=3;
+    case "Casa ou BTTS":return home>away||(home>0&&away>0); case "Fora ou BTTS":return away>home||(home>0&&away>0);
+    default:return secondHalf(name,home,away);
   }
+}
+/** "2P 1 @1-0": vence a 2.ª parte, com o resultado ao intervalo guardado no nome da aposta. */
+const SECOND=/^2P (1|2|1X|X2) @(\d+)-(\d+)$/;
+/** O marcador desceu abaixo do que se guardou ao intervalo (golo anulado): a aposta já não se consegue decidir. */
+export function staleHalf(name:string,home:number,away:number):boolean {
+  const m=SECOND.exec(name);
+  return m!==null&&(home<Number(m[2])||away<Number(m[3]));
+}
+function secondHalf(name:string,home:number,away:number):boolean|null {
+  const m=SECOND.exec(name);
+  if(!m)return null;
+  const h=home-Number(m[2]),a=away-Number(m[3]);
+  if(h<0||a<0)return null;
+  return m[1]==="1"?h>a:m[1]==="2"?a>h:m[1]==="1X"?h>=a:a>=h;
 }
 export function resolveMarketOutcomes(markets:Record<string,BinaryMarketRecord>,home:number,away:number):Record<string,BinaryMarketRecord>{
   const resolved:Record<string,BinaryMarketRecord>={};
