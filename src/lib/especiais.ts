@@ -6,8 +6,8 @@
 import type { SavedPick } from "./day-picks.ts";
 import { lisbonDay } from "./hora.ts";
 
-export type SpecialSource = "equipas" | "futebol" | "nba" | "nhl";
-export type Stat = "cantos" | "remates" | "alvo" | "pontos" | "triplos" | "ressaltos" | "assistencias";
+export type SpecialSource = "equipas" | "futebol" | "nba" | "nhl" | "nfl";
+export type Stat = "cantos" | "remates" | "alvo" | "pontos" | "triplos" | "ressaltos" | "assistencias" | "passe" | "corrida" | "rececao" | "rececoes" | "td" | "cedo";
 export type SpecialPick = SavedPick & {
   fonte: SpecialSource; estat: Stat; /** Quantos tem de fazer, no mínimo (mais) ou no máximo (menos). */ meta: number; lado: "mais" | "menos";
   /** Identificador do jogador; nas equipas, "casa", "fora" ou "jogo". */ quem: string;
@@ -54,13 +54,19 @@ export type PlayerLine = [id: string, nome: string, titular: 0 | 1, minutos: num
 export type PlayerGame = { at: number; liga: string; lados: [casa: { eq: string; j: PlayerLine[] }, fora: { eq: string; j: PlayerLine[] }] };
 export type PlayerFile = Record<string, PlayerGame>;
 type PlayerSource = Exclude<SpecialSource, "equipas">;
+const YARDS = [20, 25, 30, 40, 50, 60, 70, 80, 90, 100];
+/** Nas jardas, quem faz mais também varia mais: a dispersão cresce com a média. */
+const WIDE: ReadonlySet<Stat> = new Set(["passe", "corrida", "rececao"]);
 export const PLAYER_STATS: Record<PlayerSource, Array<{ estat: Stat; metas: number[] }>> = {
   nba: [{ estat: "pontos", metas: [8, 10, 12, 15, 18, 20, 22, 25, 28, 30, 35] }, { estat: "triplos", metas: [1, 2, 3, 4, 5] }, { estat: "ressaltos", metas: [4, 5, 6, 8, 10, 12] }, { estat: "assistencias", metas: [2, 3, 4, 5, 6, 8, 10] }],
   nhl: [{ estat: "remates", metas: [1, 2, 3, 4, 5] }],
+  nfl: [{ estat: "passe", metas: [150, 175, 200, 225, 250, 275, 300, 325] }, { estat: "corrida", metas: YARDS }, { estat: "rececao", metas: YARDS }, { estat: "rececoes", metas: [2, 3, 4, 5, 6, 7, 8] }, { estat: "td", metas: [1, 2] }],
   futebol: [{ estat: "remates", metas: [1, 2, 3, 4] }, { estat: "alvo", metas: [1, 2] }],
 };
 /** Quem joga pouco muda demais de jogo para jogo. */
-const MIN_MINUTES: Record<PlayerSource, number> = { nba: 20, nhl: 0, futebol: 0 };
+const MIN_MINUTES: Record<PlayerSource, number> = { nba: 20, nhl: 0, nfl: 0, futebol: 0 };
+/** Um touchdown é raro: uma boa série recua para o que é normal num titular. */
+const RARE = 14, USUAL_TD = 0.25;
 const MIN_GAMES = 7, RECENT = 5, FAST = 0.88, SLOW = 0.985, PULL = 5, RIVAL = 12;
 
 type Form = { fast: [sum: number, weight: number]; slow: [sum: number, weight: number]; };
@@ -69,24 +75,28 @@ export class PlayerModel {
   readonly pessoas = new Map<string, Person>();
   private readonly allowed = new Map<string, Array<[sum: number, weight: number]>>();
   private readonly league: Array<[sum: number, games: number]>;
-  private readonly off: Array<{ seen: number; said: number; gap: number }>;
+  private readonly off: Array<{ seen: number; said: number; gap: number; wide: number; n: number }>;
   readonly lastGame = new Map<string, string>();
   readonly fonte: PlayerSource;
   constructor(fonte: PlayerSource) {
     this.fonte = fonte;
     this.league = PLAYER_STATS[fonte].map(() => [0, 0]);
-    this.off = PLAYER_STATS[fonte].map(() => ({ seen: 0, said: 0, gap: 0 }));
+    this.off = PLAYER_STATS[fonte].map(() => ({ seen: 0, said: 0, gap: 0, wide: 0, n: 0 }));
   }
   /** Média esperada deste jogador contra este adversário; `null` quando ainda não se sabe o bastante. */
   mean(id: string, stat: number, rival: string): number | null {
     const p = this.pessoas.get(id);
     if (!p || p.jogos < MIN_GAMES || p.minutos < MIN_MINUTES[this.fonte]) return null;
-    const { fast, slow } = p.stats[stat], long = slow[0] / slow[1], now = (fast[0] + PULL * long) / (fast[1] + PULL), own = this.allowed.get(rival)?.[stat], [sum, games] = this.league[stat], usual = games ? sum / games : 0;
+    const { fast, slow } = p.stats[stat], rare = PLAYER_STATS[this.fonte][stat].estat === "td" ? RARE : 0, long = (slow[0] + rare * USUAL_TD) / (slow[1] + rare), pull = rare ? PULL * 2 : PULL, now = (fast[0] + pull * long) / (fast[1] + pull), own = this.allowed.get(rival)?.[stat], [sum, games] = this.league[stat], usual = games ? sum / games : 0;
     const factor = own && usual > 0 ? (own[0] + RIVAL * usual) / (own[1] + RIVAL) / usual : 1, miss = this.off[stat];
     // Se nos últimos jogos se previu sempre a mais ou a menos, corrige-se por igual.
-    return now * factor * (miss.said > 500 ? Math.min(1.08, Math.max(0.92, miss.seen / miss.said)) : 1);
+    return now * factor * (miss.n > 400 && miss.said > 150 ? Math.min(1.08, Math.max(0.92, miss.seen / miss.said)) : 1);
   }
-  spread(stat: number): number { const m = this.off[stat]; return m.said > 300 ? Math.max(1, m.gap / m.said) : 1.3; }
+  spread(stat: number, mean: number): number {
+    const m = this.off[stat];
+    if (WIDE.has(PLAYER_STATS[this.fonte][stat].estat)) return 1 + mean * (m.n > 300 ? Math.max(0, m.gap - m.said) / m.wide : 0.45);
+    return m.said > 300 ? Math.max(1, m.gap / m.said) : 1.3;
+  }
   /** Titular quase sempre e no último jogo da equipa: sem isto não se sabe se joga. */
   steady(id: string): boolean {
     const p = this.pessoas.get(id);
@@ -106,7 +116,7 @@ export class PlayerModel {
         const p = this.pessoas.get(pid) ?? { nome, eq: side.eq, jogos: 0, minutos, stats: v.map((): Form => ({ fast: [0, 0], slow: [0, 0] })), ultimos: [] };
         v.forEach((value, s) => {
           const said = before.get(pid)?.[s] ?? null;
-          if (said !== null) { const m = this.off[s]; m.seen = m.seen * 0.9995 + value; m.said = m.said * 0.9995 + said; m.gap = m.gap * 0.9995 + (value - said) ** 2; }
+          if (said !== null) { const m = this.off[s]; m.seen = m.seen * 0.9995 + value; m.said = m.said * 0.9995 + said; m.gap = m.gap * 0.9995 + (value - said) ** 2; m.wide = m.wide * 0.9995 + said ** 2; m.n += 1; }
         });
         v.forEach((value, s) => { const f = p.stats[s]; f.fast = [f.fast[0] * FAST + value, f.fast[1] * FAST + 1]; f.slow = [f.slow[0] * SLOW + value, f.slow[1] * SLOW + 1]; });
         this.pessoas.set(pid, { ...p, nome, eq: side.eq, jogos: p.jogos + 1, minutos: p.minutos * 0.85 + minutos * 0.15, ultimos: [...p.ultimos, { jogo: id, titular: titular === 1 }].slice(-RECENT) });
@@ -129,17 +139,17 @@ export function learnPlayers(fonte: PlayerSource, file: PlayerFile): { model: Pl
       if (!(minutos > 0) || !model.steady(pid)) continue;
       PLAYER_STATS[fonte].forEach(({ estat, metas }, s) => {
         const mean = model.mean(pid, s, game.lados[1 - i].eq);
-        if (mean !== null) for (const x of ladder(mean, model.spread(s), metas)) note(cells, proofKey(fonte, estat, "mais", x.band), x.p, (v[s] ?? 0) >= x.meta);
+        if (mean !== null) for (const x of ladder(mean, model.spread(s, mean), metas)) note(cells, proofKey(fonte, estat, "mais", x.band), x.p, (v[s] ?? 0) >= x.meta);
       });
     }
     model.learn(id, game);
   }
   return { model, prova: closed(cells) };
 }
-const WHAT: Record<Stat, [one: string, many: string]> = { cantos: ["canto", "cantos"], remates: ["remate", "remates"], alvo: ["remate à baliza", "remates à baliza"], pontos: ["ponto", "pontos"], triplos: ["triplo", "triplos"], ressaltos: ["ressalto", "ressaltos"], assistencias: ["assistência", "assistências"] };
+const WHAT: Record<Stat, [one: string, many: string]> = { cantos: ["canto", "cantos"], remates: ["remate", "remates"], alvo: ["remate à baliza", "remates à baliza"], pontos: ["ponto", "pontos"], triplos: ["triplo", "triplos"], ressaltos: ["ressalto", "ressaltos"], assistencias: ["assistência", "assistências"], passe: ["jarda de passe", "jardas de passe"], corrida: ["jarda de corrida", "jardas de corrida"], rececao: ["jarda de receção", "jardas de receção"], rececoes: ["receção", "receções"], td: ["touchdown", "touchdowns"], cedo: ["canto", "cantos"] };
 const comma = (v: number) => v.toFixed(1).replace(".", ",");
 const orMore = (estat: Stat, meta: number) => (meta === 1 ? `pelo menos 1 ${WHAT[estat][0]}` : `${meta} ou mais ${WHAT[estat][1]}`);
-export const playerTitle = (nome: string, estat: Stat, meta: number): string => `${nome} ${estat === "pontos" ? "marca" : "faz"} ${orMore(estat, meta)}`;
+export const playerTitle = (nome: string, estat: Stat, meta: number): string => `${nome} ${estat === "pontos" || estat === "td" ? "marca" : "faz"} ${orMore(estat, meta)}`;
 
 export type NextGame = { id: string; inicio: string; casa: string; fora: string; casaId: string; foraId: string; liga: string; logos?: [string | null, string | null]; /** Diferença de golos que as odds preveem. */ dif?: number };
 type Candidate = SpecialPick & { band: BandId; rank: number };
@@ -150,7 +160,7 @@ export function playerCandidates(model: PlayerModel, games: readonly NextGame[],
     if ((!home && person.eq !== g.foraId) || !model.steady(id)) return [];
     return PLAYER_STATS[fonte].flatMap(({ estat, metas }, s) => {
       const mean = model.mean(id, s, home ? g.foraId : g.casaId);
-      return mean === null ? [] : ladder(mean, model.spread(s), metas).flatMap(({ meta, p, band }): Candidate[] => {
+      return mean === null ? [] : ladder(mean, model.spread(s, mean), metas).flatMap(({ meta, p, band }): Candidate[] => {
         const cell = prova[proofKey(fonte, estat, "mais", band)];
         if (!proven(cell)) return [];
         return [{
@@ -259,7 +269,7 @@ export function teamCandidates(models: ReadonlyMap<string, TeamModel>, games: re
 }
 
 /* ---------- Escolha e fecho ---------- */
-export const PER_SOURCE: Record<SpecialSource, number> = { equipas: 8, futebol: 8, nba: 8, nhl: 4 };
+export const PER_SOURCE: Record<SpecialSource, number> = { equipas: 8, futebol: 8, nba: 8, nhl: 4, nfl: 8 };
 const ORDER: readonly BandId[] = ["s", "n", "s", "a", "s", "n", "a", "s"];
 /** Uma por jogador, duas por jogo, e as três faixas de odd à vez. O que já foi publicado não muda nem sai. */
 export function chooseSpecials(saved: readonly SpecialPick[], pool: readonly Candidate[], now: number, big: (liga: string) => boolean = () => false): SpecialPick[] {
@@ -270,7 +280,7 @@ export function chooseSpecials(saved: readonly SpecialPick[], pool: readonly Can
     const others = saved.filter((p) => p.fonte === fonte && p.day !== day && isOpenSpecial(p)), taken = (id: string) => [...mine, ...others].filter((m) => m.matchId === id);
     const options = pool.filter((p) => p.fonte === fonte && p.day === day && Date.parse(p.kickoff) - now > 30 * 60_000), ideal = new Map(BANDS.map((b) => [b.id, b.ideal]));
     for (let at = mine.length; at < PER_SOURCE[fonte]; at++) {
-      const free = options.filter((p) => { const same = taken(p.matchId); return same.length < 2 && !same.some((m) => m.quem === p.quem || fonte === "equipas"); });
+      const free = options.filter((p) => { const same = taken(p.matchId); return same.length < (fonte === "nfl" ? 4 : 2) && !same.some((m) => m.quem === p.quem || fonte === "equipas"); });
       const value = (p: Candidate) => (big(p.liga) ? 0.1 : 0) - Math.abs(p.probability - ideal.get(p.band)!) - 0.06 * (kinds.get(`${p.estat}|${p.lado}`) ?? 0) + Math.min(0.02, p.rank > 0.02 ? 0.02 : 0);
       const band = ORDER[at % ORDER.length], best = [...(free.some((p) => p.band === band) ? free.filter((p) => p.band === band) : free)].sort((a, b) => value(b) - value(a) || a.matchId.localeCompare(b.matchId) || a.market.localeCompare(b.market))[0];
       if (!best) break;
@@ -296,4 +306,4 @@ export function playerSeen(file: PlayerFile, p: Pick<SpecialPick, "matchId" | "q
   const line = game.lados.flatMap((s) => s.j).find((j) => j[0] === p.quem), at = PLAYER_STATS[p.fonte].findIndex((s) => s.estat === p.estat);
   return !line || !(line[3] > 0) ? "fora" : line[4][at] ?? 0;
 }
-export const SOURCE_NAME: Record<SpecialSource, string> = { equipas: "Cantos e remates das equipas", futebol: "Remates dos jogadores", nba: "Jogadores da NBA", nhl: "Jogadores da NHL" };
+export const SOURCE_NAME: Record<SpecialSource, string> = { equipas: "Cantos e remates das equipas", futebol: "Remates dos jogadores", nba: "Jogadores da NBA", nhl: "Jogadores da NHL", nfl: "Jogadores da NFL" };
