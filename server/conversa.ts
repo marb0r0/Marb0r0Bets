@@ -1,5 +1,6 @@
 /** O relógio da conversa das apostas ao vivo. Avança com o relógio da app (`relogio.ts`), mesmo sem ninguém a ter aberta. */
 import { priceKey, readLivePrices } from "../src/lib/casas.ts";
+import { advancePace, type PaceModel } from "../src/lib/conversa-cantos.ts";
 import { advanceSports } from "../src/lib/conversa-outras.ts";
 import { advance, EMPTY_FEED, isSmall, isTip, liveGroupOf, makeTip, mergeTips, SMALL, tipKey, type Feed, type Refs, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
 import { setElo } from "../src/lib/elo.ts";
@@ -17,14 +18,14 @@ import { followMultis } from "../src/lib/multiplas-vivo.ts";
 import { marketTitle } from "../src/lib/bet-tiers.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
-import { loadElo, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadPoints, loadPublicPicks } from "./dados.ts";
-import { followSpecials } from "./especiais.ts";
+import { loadElo, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadPoints, loadPace, loadPublicPicks } from "./dados.ts";
+import { followSpecials, markTold } from "./especiais.ts";
 import { isMeasured, LIVE_LEAGUES, type LiveMeasure } from "../src/lib/vivo-medida.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, REFUSED = 10 * 60_000, SAME_PRICES = 3 * 60_000, KEEP = 10 * DAY, HOUR = 3_600_000;
 export const conversaStore = (): Store => sharedStore("conversa-v1");
-type Options = { specials?: () => Promise<{ escolhas: SpecialPick[]; ausentes?: SpecialPick[] } | null>; pushOut?: (list: SpecialPick[]) => Promise<number>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
+type Options = { pace?: () => Promise<PaceModel | null>; specials?: () => Promise<{ escolhas: SpecialPick[]; ausentes?: SpecialPick[] } | null>; pushOut?: (list: SpecialPick[]) => Promise<number>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
 /** Há jogos ou apostas a decorrer? E quando começa o próximo jogo? É o que marca o passo do relógio. */
 export type Pulse = { ativo: boolean; proximo: number | null };
 let pulse: { em: number; valor: Pulse } | null = null;
@@ -100,6 +101,10 @@ async function turn(options: Options): Promise<Feed> {
   }
   const events = measure && Object.keys(measure.desportos).length > 1 ? await (options.events ?? sportEvents)(now, measure).catch(() => []) : null;
   if (events) next = advanceSports(next, { events, before: feed, measure, now, paused, experience: sportExperience, tipos: sent, refs });
+  const pace = await (options.pace ?? loadPace)().catch(() => null);
+  // Um erro nestas contas não pode parar os golos nem os fechos das outras apostas.
+  const withPace = (own: Feed, turn: Omit<Parameters<typeof advancePace>[1], "matches" | "model" | "now">): Feed => { try { return advancePace(own, { matches: turnOf.matches, model: pace, now, ...turn }); } catch (error) { console.error("cantos ao vivo", error); return own; } };
+  next = withPace(next, { before: feed, paused, tipos: sent, evitar: new Set((specials?.escolhas ?? []).filter((p) => p.fonte === "equipas" && isOpenSpecial(p)).map((p) => p.matchId)) });
   next = { ...next, tipos: states };
   const kept = await (options.multis ?? loadMultis)().catch(() => null), since = now - 3 * 24 * HOUR;
   const recent = (list: Feed["multiplas"] = []) => list.filter((m) => Date.parse(m.em) > since), multis = followMultis(mergeMultis(recent(kept?.lista), recent(feed.multiplas), now), { matches: byId, events, specials: specials?.escolhas ?? [], now });
@@ -109,7 +114,7 @@ async function turn(options: Options): Promise<Feed> {
   if (off.size || testing.apostas.some((t) => t.won === undefined && !t.nula)) {
     const only = { now, measure, tipos: secret, teste: true }, football = advance(testing, { ...only, matches: turnOf.matches, experience });
     const both = events ? advanceSports(football, { ...only, events, before: testing, experience: sportExperience }) : football;
-    await store.set("teste", { ...both, eventos: [] }, KEEP).catch(() => undefined);
+    await store.set("teste", { ...withPace(both, { before: testing, tipos: secret, teste: true }), eventos: [] }, KEEP).catch(() => undefined);
   }
   next = { ...next, eventos: [...next.eventos, ...(await newlyDone(store, specials?.escolhas ?? [], now)), ...(specials?.ausentes?.length ? [{ id: `f:${new Date(now).toISOString()}`, em: new Date(now).toISOString(), tipo: "ausentes" as const, escolhas: specials.ausentes }] : [])] };
   // Uma aposta do bot pode ter entrado enquanto se liam os jogos.
@@ -123,7 +128,7 @@ async function turn(options: Options): Promise<Feed> {
   if (fresh.length) await (options.push ?? (async (tips) => (await import("./avisos.ts")).pushTips(tips, { now })))(fresh).catch(() => 0);
   const almost = oneToGo(saved.multiplas ?? []);
   if (almost.length) await (options.pushMulti ?? (async (list) => (await import("./avisos.ts")).pushMultis(list, { now })))(almost).catch(() => 0);
-  if (specials?.ausentes?.length) await (options.pushOut ?? (async (list) => (await import("./avisos.ts")).pushAbsent(list, { now })))(specials.ausentes).catch(() => 0);
+  if (specials?.ausentes?.length) { await (options.specials ? Promise.resolve() : markTold(specials.ausentes)).catch(() => undefined); await (options.pushOut ?? (async (list) => (await import("./avisos.ts")).pushAbsent(list, { now })))(specials.ausentes).catch(() => 0); }
   await (options.cards ?? (async (value) => (await import("./telegram-cartoes.ts")).deliverCards(value, { later: beat.proximo !== null && dayOf(new Date(beat.proximo).toISOString()) === dayOf(new Date(now).toISOString()) })))(saved).catch(() => null);
   return saved;
 }

@@ -87,7 +87,7 @@ export function buildBig(picks: readonly MultiPick[], saved: readonly Multi[], n
   if (Number(lisbonTime(em).slice(0, 2)) < FROM_HOUR || mine.length >= BIG_PER_DAY || mine.some((m) => now - Date.parse(m.em) < TURN_GAP)) return [];
   const used = new Set(mine.flatMap((m) => m.pernas.map((l) => l.matchId))), pool: MultiPick[] = [];
   let weak = 0;
-  for (const p of picks.filter((p) => p.day === day && p.won === undefined && p.probability >= BIG_MIN_LEG && p.probability <= MAX_LEG && Date.parse(p.kickoff) - now >= MIN_LEFT && (p.sport || usable(p.market))).sort((a, b) => b.probability - a.probability || legKey(a).localeCompare(legKey(b)))) {
+  for (const p of picks.filter((p) => p.day === day && p.won === undefined && !p.esp && p.probability >= BIG_MIN_LEG && p.probability <= MAX_LEG && Date.parse(p.kickoff) - now >= MIN_LEFT && (p.sport || usable(p.market))).sort((a, b) => b.probability - a.probability || legKey(a).localeCompare(legKey(b)))) {
     if (used.has(p.matchId) || (!p.firme && !p.sport && ++weak > BIG_WEAK)) continue;
     used.add(p.matchId);
     pool.push(p);

@@ -36,7 +36,10 @@ export function buildNfl(schedule: readonly Row[], stats: readonly Row[], snaps:
     game.set(r.team, [...(game.get(r.team) ?? []), [r.pfr_player_id, r.player, share >= 0.4 ? 1 : 0, Math.max(1, Math.round(share * 60)), [num(s?.passing_yards), num(s?.rushing_yards), num(s?.receiving_yards), num(s?.receptions), num(s?.rushing_tds) + num(s?.receiving_tds)]]]);
     teams.set(r.game_id, game);
   }
+  // A presença em campo pode chegar antes da estatística: sem ela, todos pareciam ter feito zero.
+  const counted = new Set(stats.map((r) => `${r.game_id}|${r.team}`));
   for (const g of schedule) {
+    if (!counted.has(`${g.game_id}|${g.home_team}`) || !counted.has(`${g.game_id}|${g.away_team}`)) continue;
     const game = teams.get(g.game_id), home = game?.get(g.home_team), away = game?.get(g.away_team);
     // As horas vêm da costa leste dos Estados Unidos; uma hora a mais ou a menos não muda a ordem dos jogos.
     if (home && away && g.espn) out[g.espn] = { at: Date.parse(`${g.gameday}T${g.gametime || "13:00"}:00-05:00`), liga: "nfl", lados: [{ eq: g.home_team, j: home }, { eq: g.away_team, j: away }] };
@@ -55,6 +58,9 @@ export async function collectNfl(before: NflSaved | null, now: number, fetcher: 
   const had = Object.values(before?.jogos ?? {}).some((g) => nflSeason(g.at) === season - 1);
   if (had) for (const [id, g] of Object.entries(before!.jogos)) if (nflSeason(g.at) === season - 1) jogos[id] = g;
   for (const year of had ? [season] : [season - 1, season]) Object.assign(jogos, buildNfl(schedule, await get(`stats_player/stats_player_week_${year}.csv`), await get(`snap_counts/snap_counts_${year}.csv`)));
-  const injured = await get(`injuries/injuries_${season}.csv`).catch(() => []), week = Math.max(0, ...injured.map((r) => Number(r.week) || 0));
-  return { em: now, jogos, fora: injured.filter((r) => Number(r.week) === week && /out|doubtful/i.test(r.report_status)).map((r) => `${r.team}|${plainName(r.full_name)}`) };
+  const injured = await get(`injuries/injuries_${season}.csv`).catch(() => null), week = Math.max(0, ...(injured ?? []).map((r) => Number(r.week) || 0));
+  // Uma resposta cortada não pode apagar o que já se sabia.
+  const count = (file: PlayerFile) => Object.values(file).filter((g) => nflSeason(g.at) === season).length;
+  if (before && count(jogos) < count(before.jogos)) throw new Error(`nflverse: vieram ${count(jogos)} jogos desta época e já havia ${count(before.jogos)}`);
+  return { em: now, jogos, fora: !injured ? before?.fora ?? [] : injured.filter((r) => Number(r.week) === week && /out|doubtful/i.test(r.report_status)).map((r) => `${r.team}|${plainName(r.full_name)}`) };
 }

@@ -1,4 +1,5 @@
 /** Leitura do ramo público `dados`, criado pela recolha gratuita. Não usa a base de dados. */
+import { isPaceModel, type PaceModel } from "../src/lib/conversa-cantos.ts";
 import type { SpecialFile } from "../src/lib/especiais.ts";
 import { createHash } from "node:crypto";
 import { unpackHistory, type HistoryRow } from "../src/lib/espn-month.ts";
@@ -90,6 +91,8 @@ export async function loadSpecials(fetcher?: typeof fetch): Promise<SpecialFile 
   if (!Array.isArray(file?.escolhas)) return null;
   return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, escolhas: file.escolhas.filter((p) => p.won !== undefined) } : file;
 }
+/** Ritmo dos cantos e remates dentro do jogo, para as contas ao minuto. */
+export const loadPace = async (fetcher?: typeof fetch): Promise<PaceModel | null> => { const file = await readData<unknown>("ritmo.json", fetcher); return isPaceModel(file) ? file : null; };
 export const loadDayBets = (fetcher?: typeof fetch) => readData<DayBets>("apostas-dia.json", fetcher);
 export const loadArchiveIndex = (fetcher?: typeof fetch) => readData<ArchiveIndex>("arquivo/indice.json", fetcher);
 export const loadArchiveMonth = async (month: string, fetcher?: typeof fetch) => (/^20\d{2}-(0[1-9]|1[0-2])$/.test(month) ? readData<ArchiveMonth>(`arquivo/${month}.json`, fetcher) : null);

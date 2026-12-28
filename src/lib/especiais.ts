@@ -5,6 +5,7 @@
  */
 import type { SavedPick } from "./day-picks.ts";
 import { lisbonDay } from "./hora.ts";
+import { paceTitle } from "./lances-nome.ts";
 import type { OtherSport } from "./multi-sport-types.ts";
 
 export type SpecialSource = "equipas" | "futebol" | "nba" | "nhl" | "nfl";
@@ -155,7 +156,7 @@ const orMore = (estat: Stat, meta: number) => (meta === 1 ? `pelo menos 1 ${WHAT
 export const playerTitle = (nome: string, estat: Stat, meta: number): string => `${nome} ${estat === "pontos" || estat === "td" ? "marca" : "faz"} ${orMore(estat, meta)}`;
 
 export type NextGame = { id: string; inicio: string; casa: string; fora: string; casaId: string; foraId: string; liga: string; ligaId?: string; logos?: [string | null, string | null]; /** Diferença de golos que as odds preveem. */ dif?: number };
-type Candidate = SpecialPick & { band: BandId; rank: number };
+export type Candidate = SpecialPick & { band: BandId; rank: number };
 export function playerCandidates(model: PlayerModel, games: readonly NextGame[], prova: Cells): Candidate[] {
   const { fonte } = model;
   return games.flatMap((g) => [...model.pessoas].flatMap(([id, person]): Candidate[] => {
@@ -253,22 +254,16 @@ export function learnTeams(leagues: ReadonlyMap<string, readonly TeamRow[]>, dif
   }
   return { models, prova: closed(cells), jogos };
 }
-export function teamTitle(g: Pick<NextGame, "casa" | "fora">, { estat, quem, lado, meta }: Pick<TeamBet, "estat" | "quem" | "lado" | "meta">): string {
-  if (quem === "jogo") return `${lado === "mais" ? "Mais" : "Menos"} de ${lado === "mais" ? meta - 1 : meta},5 ${WHAT[estat][1]} no jogo`;
-  const who = quem === "casa" ? g.casa : g.fora;
-  return lado === "mais" ? `${who} faz ${orMore(estat, meta)}` : `${who} faz no máximo ${meta} ${WHAT[estat][meta === 1 ? 0 : 1]}`;
-}
+export const teamTitle = (g: Pick<NextGame, "casa" | "fora">, bet: Pick<TeamBet, "estat" | "quem" | "lado" | "meta">): string => paceTitle(g.casa, g.fora, bet);
+/** Uma aposta de equipas pronta a publicar. */
+export const candidateOf = (g: NextGame, b: TeamBet, cell: Cell, porque = `Contamos com ${comma(b.mean)} ${WHAT[b.estat][1]}${b.quem === "jogo" ? " no jogo" : ""}.`): Candidate => ({
+  day: lisbonDay(g.inicio), tier: tierFor(b.p), matchId: g.id, match: `${g.casa} – ${g.fora}`, kickoff: g.inicio, market: `${b.estat} · ${b.quem} · ${b.lado} · ${b.meta}`, title: teamTitle(g, b), probability: Number(b.p.toFixed(4)), odds: Math.ceil(100 / b.p - 1e-6) / 100,
+  ...(g.logos ? { logos: g.logos } : {}), fonte: "equipas", estat: b.estat, meta: b.meta, lado: b.lado, quem: b.quem, liga: g.liga, ...(g.ligaId ? { ligaId: g.ligaId } : {}), porque, band: b.band, rank: cell.certo - cell.previsto,
+});
 export function teamCandidates(models: ReadonlyMap<string, TeamModel>, games: readonly NextGame[], prova: Cells, ligaDe: (g: NextGame) => string): Candidate[] {
   return games.flatMap((g) => {
     const model = models.get(ligaDe(g));
-    return model ? teamBets(model, g.casa, g.fora, g.dif).flatMap((b): Candidate[] => {
-      const cell = prova[proofKey("equipas", b.estat, b.lado, b.band, scopeOf(b.quem))];
-      if (!proven(cell)) return [];
-      return [{
-        day: lisbonDay(g.inicio), tier: tierFor(b.p), matchId: g.id, match: `${g.casa} – ${g.fora}`, kickoff: g.inicio, market: `${b.estat} · ${b.quem} · ${b.lado} · ${b.meta}`, title: teamTitle(g, b), probability: Number(b.p.toFixed(4)), odds: Math.ceil(100 / b.p - 1e-6) / 100,
-        ...(g.logos ? { logos: g.logos } : {}), fonte: "equipas", estat: b.estat, meta: b.meta, lado: b.lado, quem: b.quem, liga: g.liga, ...(g.ligaId ? { ligaId: g.ligaId } : {}), porque: `Contamos com ${comma(b.mean)} ${WHAT[b.estat][1]}${b.quem === "jogo" ? " no jogo" : ""}.`, band: b.band, rank: cell.certo - cell.previsto,
-      }];
-    }) : [];
+    return model ? teamBets(model, g.casa, g.fora, g.dif).flatMap((b): Candidate[] => { const cell = prova[proofKey("equipas", b.estat, b.lado, b.band, scopeOf(b.quem))]; return proven(cell) ? [candidateOf(g, b, cell)] : []; }) : [];
   });
 }
 
@@ -324,10 +319,14 @@ export function specialRecord(list: readonly SpecialPick[]): Array<{ id: string;
   }
   return [...rows.values()].sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, "pt-PT"));
 }
-/** Já se jogaram apostas destas que cheguem, e acertaram o prometido: podem entrar nas múltiplas. */
-export const TRUSTED_MIN = 40;
-export function trustedSpecials(list: readonly SpecialPick[]): boolean {
-  const last = list.filter((p) => p.won !== undefined && !p.nula && p.probability >= BANDS[0].low).sort((a, b) => a.kickoff.localeCompare(b.kickoff)).slice(-120);
-  const hope = last.reduce((s, p) => s + p.probability, 0), noise = Math.sqrt(last.reduce((s, p) => s + p.probability * (1 - p.probability), 0));
-  return last.length >= TRUSTED_MIN && last.filter((p) => p.won).length >= hope - 0.5 * noise;
+/**
+ * Os tipos (cantos das equipas, pontos na NBA…) que já provaram em apostas a sério que acertam pelo menos o prometido.
+ * Só esses entram nas múltiplas; um tipo bom não abre a porta a outro.
+ */
+export const TRUSTED_MIN = 60;
+export const kindOf = (p: Pick<SpecialPick, "fonte" | "estat">): string => `${p.fonte}|${p.estat}`;
+export function trustedKinds(list: readonly SpecialPick[]): Set<string> {
+  const rows = new Map<string, SpecialPick[]>();
+  for (const p of list) if (p.won !== undefined && !p.nula && p.probability >= BANDS[0].low) rows.set(kindOf(p), [...(rows.get(kindOf(p)) ?? []), p]);
+  return new Set([...rows].filter(([, own]) => { const last = own.sort((a, b) => a.kickoff.localeCompare(b.kickoff)).slice(-120); return last.length >= TRUSTED_MIN && last.filter((p) => p.won).length >= last.reduce((s, p) => s + p.probability, 0); }).map(([kind]) => kind));
 }

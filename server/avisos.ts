@@ -282,9 +282,12 @@ export async function pushMultis(list: readonly Multi[], options: { now?: number
 }
 /** Um jogador escolhido ficou de fora: ainda dá tempo de não apostar nele. */
 export async function pushAbsent(list: readonly SpecialPick[], options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
+  const sports = new Map<(typeof SPECIAL_SPORT)[SpecialPick["fonte"]], SpecialPick[]>();
+  for (const p of list) sports.set(SPECIAL_SPORT[p.fonte], [...(sports.get(SPECIAL_SPORT[p.fonte]) ?? []), p]);
   let sent = 0;
-  for (const p of list.slice(0, 4)) sent += await pushAll({ title: pt("🚑 Um jogador escolhido ficou de fora"), body: pt(`${p.title}, ${p.match}. ${outText(p)}`), tag: `fora-${p.matchId}-${p.quem}`.slice(0, 180), url: "/?pagina=prognosticos", icon: p.logos?.[0] ?? null, desporto: SPECIAL_SPORT[p.fonte] },
-    (d) => d.prefs.vivo !== false && !d.prefs.semDesportos.includes(SPECIAL_SPORT[p.fonte]) && !isQuiet(d.prefs, options.now ?? Date.now()), 3600, options);
+  // Um aviso por desporto, com todos os que ficaram de fora.
+  for (const [desporto, own] of sports) sent += await pushAll({ title: pt(own.length === 1 ? "🚑 Um jogador escolhido ficou de fora" : `🚑 ${own.length} jogadores escolhidos ficaram de fora`), body: pt(own.length === 1 ? `${own[0].title}, ${own[0].match}. ${outText(own[0])}` : own.map((p) => p.title.replace(/ (faz|marca) .*$/, "")).join(", ")), tag: `fora-${own[0].matchId}-${own[0].quem}`.slice(0, 180), url: "/?pagina=prognosticos", icon: own[0].logos?.[0] ?? null, desporto },
+    (d) => d.prefs.vivo !== false && !d.prefs.semDesportos.includes(desporto) && !isQuiet(d.prefs, options.now ?? Date.now()), 3600, options);
   return sent;
 }
 export const multiMessage = (m: Multi): Message => {

@@ -67,6 +67,8 @@ export type MatchView = {
   awayTeam?: TeamIdentity | null;
   /** Expulsos de cada lado. Só existe quando há algum. */
   vermelhos?: [casa: number, fora: number];
+  /** Cantos, remates e remates à baliza até agora, quando a fonte os dá. */
+  lances?: Partial<Record<"cantos"|"remates"|"alvo",[casa:number,fora:number]>>;
   /** Titulares que se sabe que não jogam. */
   baixas?: Absences | null;
 };
@@ -131,7 +133,7 @@ type EspnTotal = { over?: EspnTotalSide; under?: EspnTotalSide };
 type EspnStatusType = {name?:string;state?:string;completed?:boolean;shortDetail?:string;detail?:string};
 export type EspnEvent = {
   id?: string; uid?: string; date?: string; status?: {type?:EspnStatusType};
-  competitions?: Array<{neutralSite?:boolean;details?:Array<{redCard?:boolean;team?:{id?:string}}>;competitors?:Array<{homeAway?:string;score?:string;form?:string;team?:{id?:string;displayName?:string;abbreviation?:string;logo?:string}}>;
+  competitions?: Array<{neutralSite?:boolean;details?:Array<{redCard?:boolean;team?:{id?:string}}>;competitors?:Array<{homeAway?:string;score?:string;form?:string;statistics?:Array<{name?:string;displayValue?:string}>;team?:{id?:string;displayName?:string;abbreviation?:string;logo?:string}}>;
     status?:{type?:EspnStatusType};
     odds?:Array<{provider?:{name?:string};overUnder?:number;total?:EspnTotal;moneyline?:{
       home?:{close?:{odds?:string};open?:{odds?:string}};
@@ -553,8 +555,18 @@ function mapEvent(event:EspnEvent,competition:Competition,history:HistoricalMatc
     homeTeam:teamIdentity(home.team),awayTeam:teamIdentity(away.team)};
   const reds=[home,away].map(side=>(comp?.details??[]).filter(d=>d.redCard===true&&d.team?.id!==undefined&&String(d.team.id)===String(side.team?.id)).length) as [number,number];
   if(phase!=="pre"&&reds[0]+reds[1])mapped.vermelhos=reds;
+  if(phase!=="pre"){const lances=liveCounts(home.statistics,away.statistics);if(lances)mapped.lances=lances;}
   mapped.preMatch=preMatchPrices(mapped.id,phase,comp?.odds?.[0]);
   return applyHistoricalStrengthToMatch(mapped, history);
+}
+const COUNTS={cantos:"wonCorners",remates:"totalShots",alvo:"shotsOnTarget"} as const;
+type RawStats=Array<{name?:string;displayValue?:string}>|undefined;
+/** Sem nenhum remate de nenhum lado, a fonte não está a contar este jogo. */
+export function liveCounts(home:RawStats,away:RawStats):MatchView["lances"]|null{
+  const read=(list:RawStats,name:string)=>{const v=list?.find(s=>s.name===name)?.displayValue;return v!==undefined&&/^\d{1,3}$/.test(v)?Number(v):null;};
+  const out:NonNullable<MatchView["lances"]>={};
+  for(const [key,name] of Object.entries(COUNTS) as Array<[keyof typeof COUNTS,string]>){const h=read(home,name),a=read(away,name);if(h!==null&&a!==null)out[key]=[h,a];}
+  return out.remates&&out.remates[0]+out.remates[1]>0?out:null;
 }
 export function footballDateKey(offset:number){const parts=formatter("en-CA",{timeZone:"Europe/Lisbon",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const values=Object.fromEntries(parts.map(p=>[p.type,p.value]));const d=new Date(Date.UTC(Number(values.year),Number(values.month)-1,Number(values.day)+offset));return d.getUTCFullYear()+String(d.getUTCMonth()+1).padStart(2,"0")+String(d.getUTCDate()).padStart(2,"0");}
 function dateKey(offset:number){return footballDateKey(offset);}

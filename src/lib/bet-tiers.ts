@@ -4,6 +4,7 @@
  * Cautelosas até 1,25; normais acima de 1,25 e até 1,60; arriscadas acima de 1,60. O nível sai da odd que a casa
  * paga, quando a conhecemos, e da odd justa do modelo nos outros mercados.
  */
+import { paceTitle, readPaceMarket } from "./lances-nome.ts";
 import { reviewed } from "./learned.ts";
 import type { LiveMatchAgentReport, MatchAgentReport, PreMatchMarketOpportunity } from "./agent-types.ts";
 import { readableBet } from "./best-bets.ts";
@@ -132,6 +133,8 @@ export const MARKET_TITLES: Record<string, (home: string, away: string) => strin
 const HALF: Record<string, (home: string, away: string) => string> = { "1": team("home", "vence a 2.ª parte"), "2": team("away", "vence a 2.ª parte"), "1X": team("home", "não perde a 2.ª parte"), X2: team("away", "não perde a 2.ª parte") };
 /** O nome de uma aposta, também das da 2.ª parte, que levam o resultado ao intervalo no fim. */
 export function marketTitle(market: string): ((home: string, away: string) => string) | undefined {
+  const pace = readPaceMarket(market);
+  if (pace) return (home, away) => paceTitle(home, away, pace);
   const half = /^2P (1|2|1X|X2) @\d+-\d+$/.exec(market);
   return half ? HALF[half[1]] : Object.prototype.hasOwnProperty.call(MARKET_TITLES, market) ? MARKET_TITLES[market] : undefined;
 }
