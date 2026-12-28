@@ -61,3 +61,17 @@ test("um tipo que falhou demais deixa de sair e é testado à parte", async () =
   assert.equal(typeStates(bad as never, [], liveGroupOf as never).length, 1);
   assert.deepEqual((await readTest(store)).eventos, []);
 });
+
+test("uma aposta recusada pelo preço não se volta a pedir a cada minuto, nem sai quando os pedidos acabam", async () => {
+  globalThis.fetch = (async () => new Response("", { status: 404 })) as typeof fetch;
+  const store = memory();
+  let asked = 0, over = false;
+  const options = { store, board, prices: async () => { asked += 1; return over ? null : () => 1.02; }, push: async () => 0 };
+  // Aos poucos recusam-se todas as que o jogo permite; depois deixa de perguntar.
+  for (let i = 0; i < 8; i++) await conversaTurn({ now: now + i * 60_000, ...options });
+  const first = asked;
+  assert.ok(first >= 1 && first <= 5, String(first));
+  over = true;
+  const feed = await conversaTurn({ now: now + 8 * 60_000, ...options });
+  assert.equal(feed.apostas.length, 0);
+});

@@ -6,6 +6,18 @@
   "functions": {
     "api/router.ts": {
       "maxDuration": 60
+    },
+    "api/relogio.ts": {
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "relogio",
+          "retryAfterSeconds": 30,
+          "maxDeliveries": 5,
+          "maxConcurrency": 1
+        }
+      ]
     }
   },
   "crons": [

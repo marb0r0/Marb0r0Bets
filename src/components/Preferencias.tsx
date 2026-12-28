@@ -15,7 +15,6 @@ import { SPORT_ORDER } from "../lib/ligas-modalidades";
 import type { AnySport } from "../lib/multi-sport-types";
 import { PUSH_CHANGED, pushSupported, usePushState } from "../lib/push";
 import { cleanCode, copySettings, newCode, stopCopy, syncCopy } from "../lib/copia";
-import { isAdmin } from "../lib/role";
 import { SPORT_NAME } from "../lib/sport-names";
 import SportIcon from "./SportIcon";
 import { durationText, usage } from "../lib/tempo-uso";
@@ -121,7 +120,6 @@ function Recent({ prefs, change }: { prefs: AlertPrefs; change: (part: Partial<A
     </details>
   );
 }
-const CLOCK_URL = "/api/avisos/passagem";
 function Alerts() {
   const [prefs, setPrefs] = useState(loadAlerts), favorites = useFavorites().filter((f) => !f.match), push = usePushState();
   const [on, setOn] = useState(() => isNotifyEnabled()), [denied, setDenied] = useState(() => getNotifyPermission() === "denied");
@@ -144,9 +142,6 @@ function Alerts() {
       {on && push.registado && <button type="button" className="secondary-btn pref-alert-switch" onClick={() => window.dispatchEvent(new CustomEvent(PUSH_CHANGED, { detail: true }))}>Enviar aviso de teste</button>}
       {on && push.nota && <p className="fine-print" role="status">{push.nota}</p>}
       {on && !pushSupported() && <p className="fine-print">{/iPhone|iPad/.test(navigator.userAgent) ? "No iPhone os avisos só funcionam com a app instalada: no Safari, Partilhar e Adicionar ao ecrã principal." : "Este navegador só mostra avisos com a app aberta."}</p>}
-      {isAdmin() && on && push.registado && !push.relogio && (
-        <p className="fine-print">Para chegarem com a app fechada, abre conta grátis em cron-job.org e manda visitar este endereço de minuto a minuto: <code className="pref-clock">{window.location.origin}{CLOCK_URL}</code></p>
-      )}
       <h4>O que avisar</h4>
       {KINDS.map(([id, name]) => <label key={id} className="pref-check"><input type="checkbox" checked={prefs[id]} onChange={(e) => change({ [id]: e.target.checked })} /> {name}</label>)}
       {prefs.vivo && <><h4>Odd das apostas ao vivo</h4><Choice label="Odd mínima ao vivo" options={ODD_CHOICES.map((v) => ({ id: String(v), name: v ? oddName(v) : "As de sempre" }))} value={String(prefs.oddVivo)} onChange={(id) => change({ oddVivo: parseOdd(id) })} /></>}

@@ -145,8 +145,8 @@ export function closeTip(tip: LiveTip, match: MatchView, now: number): LiveTip {
   return isExtraTime(match.detail) ? { ...tip, nula: true, fim } : tip;
 }
 
-export type Turn = { matches: readonly MatchView[]; /** Escolhas de antes dos jogos, para avisar que vão começar. */ picks?: readonly SavedPick[]; now: number; /** Em pausa segue o que já foi enviado, mas não propõe nada. */ paused?: boolean; /** Preços ao vivo das casas, quando os há. */ price?: LivePrice; /** O que já se mediu em cada altura do jogo. */ measure?: LiveMeasure | null; /** Como correram as já enviadas. */ experience?: Experience | null; /** Só estes tipos se propõem. */ tipos?: (group: string, small?: boolean) => boolean; /** Teste em segredo dos tipos em pausa, sem limites por hora. */ teste?: boolean };
-export function advance(before: Feed, { matches, picks = [], now, paused, price, measure = null, experience = null, tipos = () => true, teste = false }: Turn): Feed {
+export type Turn = { matches: readonly MatchView[]; /** Escolhas de antes dos jogos, para avisar que vão começar. */ picks?: readonly SavedPick[]; now: number; /** Em pausa segue o que já foi enviado, mas não propõe nada. */ paused?: boolean; /** Preços ao vivo das casas, quando os há. */ price?: LivePrice; /** O que já se mediu em cada altura do jogo. */ measure?: LiveMeasure | null; /** Como correram as já enviadas. */ experience?: Experience | null; /** Só estes tipos se propõem. */ tipos?: (group: string, small?: boolean) => boolean; /** Teste em segredo dos tipos em pausa, sem limites por hora. */ teste?: boolean; /** Apostas que o preço das casas recusou há pouco. */ recusadas?: ReadonlySet<string> };
+export function advance(before: Feed, { matches, picks = [], now, paused, price, measure = null, experience = null, tipos = () => true, teste = false, recusadas }: Turn): Feed {
   const em = new Date(now).toISOString(), recent = (iso: string) => now - Date.parse(iso) < FEED_HOURS * HOUR;
   let apostas = before.apostas.filter((t) => recent(t.em) || !settled(t));
   const eventos = before.eventos.filter((e) => recent(e.em)), jogos: Feed["jogos"] = {}, ready: Array<{ match: MatchView; forecast: LiveForecast }> = [];
@@ -187,7 +187,7 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
 
   if (!paused) {
     const spoke = (list: readonly LiveTip[]) => !teste && list.some((t) => !t.bot && !t.sport && now - Date.parse(t.em) < TIP_GAP);
-    const known = new Set(apostas.map(tipKey)), today = dayOf(em), auto = apostas.filter((t) => !t.bot && !t.sport && !t.alta), lastHour = auto.filter((t) => now - Date.parse(t.em) < HOUR).length, day = auto.filter((t) => t.day === today).length;
+    const known = new Set([...apostas.map(tipKey), ...(recusadas ?? [])]), today = dayOf(em), auto = apostas.filter((t) => !t.bot && !t.sport && !t.alta), lastHour = auto.filter((t) => now - Date.parse(t.em) < HOUR).length, day = auto.filter((t) => t.day === today).length;
     const trial = experience?.trial === true, least = trial ? TRIAL_MIN_P : USUAL_MIN_P;
     const room = teste ? TEST_PER_TURN : Math.min(spoke(apostas) ? 0 : 1, (trial ? TRIAL_PER_HOUR : PER_HOUR) - lastHour, (trial ? TRIAL_PER_DAY : PER_DAY) - day);
     // Ao intervalo há muitos jogos parados ao mesmo tempo: sem isto quase todas as apostas saíam nessa altura.
@@ -317,15 +317,24 @@ export const isTip = (raw: unknown): raw is LiveTip => {
 
 /** Uma linha da conversa, da mais antiga para a mais recente. */
 export type Line = { id: string; em: string; dia: string } & ({ tipo: "aposta"; aposta: LiveTip } | { tipo: "fecho"; aposta: LiveTip } | { tipo: "evento"; evento: FeedEvent } | { tipo: "resumo"; resumo: DaySummary } | { tipo: "mensagem"; mensagem: OwnerMessage } | { tipo: "multipla"; multipla: Multi } | { tipo: "fecho-multipla"; multipla: Multi });
-export type DaySummary = { certas: number; erradas: number; previstas: number; /** A certa com a odd mais alta. */ melhor: LiveTip | null };
+export type DaySummary = { certas: number; erradas: number; previstas: number; /** A certa com a odd mais alta. */ melhor: LiveTip | null; altas?: { certas: number; total: number } };
 /** Uma linha a fechar cada dia, quando já não falta decidir nada desse dia. `quiet`: hoje já não há jogos a decorrer. */
+const tallyOf = (list: readonly LiveTip[]) => ({ certas: list.filter((t) => t.won).length, total: list.length });
+/** As de odd alta acertam menos vezes por natureza: juntas às habituais escondiam as duas coisas. */
+export const splitTips = (closed: readonly LiveTip[]) => ({ habituais: tallyOf(closed.filter((t) => !t.alta)), altas: tallyOf(closed.filter((t) => t.alta)) });
+export function summaryNote(r: DaySummary): string {
+  const total = r.certas + r.erradas;
+  if (!r.altas) return `Contávamos com ${Math.round(r.previstas)}.`;
+  const usual = total - r.altas.total;
+  return `${usual ? `Habituais: ${r.certas - r.altas.certas} em ${usual}. ` : ""}Odd alta: ${r.altas.certas} em ${r.altas.total}.`;
+}
 export function summaryLines(tips: readonly LiveTip[], today: string, quiet: boolean): Line[] {
   const days = new Map<string, LiveTip[]>();
   for (const t of counted(tips)) days.set(t.day, [...(days.get(t.day) ?? []), t]);
   return [...days].flatMap(([dia, list]): Line[] => {
     if (list.some((t) => t.won === undefined) || (dia >= today && !quiet)) return [];
     const won = list.filter((t) => t.won), em = list.reduce((at, t) => ((t.fim ?? t.em) > at ? t.fim ?? t.em : at), "");
-    return [{ id: `r:${dia}`, em, dia, tipo: "resumo", resumo: { certas: won.length, erradas: list.length - won.length, previstas: list.reduce((s, t) => s + t.probability, 0), melhor: [...won].sort((a, b) => b.odds - a.odds)[0] ?? null } }];
+    return [{ id: `r:${dia}`, em, dia, tipo: "resumo", resumo: { certas: won.length, erradas: list.length - won.length, previstas: list.reduce((s, t) => s + t.probability, 0), ...(list.some((t) => t.alta) ? { altas: tallyOf(list.filter((t) => t.alta)) } : {}), melhor: [...won].sort((a, b) => b.odds - a.odds)[0] ?? null } }];
   });
 }
 /** Quantas estavam certas nesse dia quando esta se decidiu, contando com ela. */

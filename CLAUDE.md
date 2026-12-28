@@ -1,6 +1,6 @@
 # Marb0r0Bets
 
-App de prognósticos desportivos. React 19 + Vite, Express na Vercel (uma só função: `api/router.ts`), Neon para as contas, bot do Telegram. Os dados gratuitos vêm da recolha no GitHub (`recolher-dados.yml`), que escreve no ramo `dados`.
+App de prognósticos desportivos. React 19 + Vite, Express na Vercel (uma função pública, `api/router.ts`, e o relógio do ao vivo, `api/relogio.ts`, chamado só pela fila da Vercel), Neon para as contas, bot do Telegram. Os dados gratuitos vêm da recolha no GitHub (`recolher-dados.yml`), que escreve no ramo `dados`.
 
 ## Regras do dono
 - Responder e escrever tudo em português de Portugal, em frases curtas e sem jargão.

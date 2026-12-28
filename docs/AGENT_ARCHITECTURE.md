@@ -274,7 +274,7 @@ O quadro do dia passa para a football-data.org (`FOOTBALL_DATA_KEY`, gratuita): 
 
 ## Conversa das apostas ao vivo
 
-`src/lib/conversa.ts` escolhe, segue e fecha as apostas; `server/conversa.ts` fá-la avançar no máximo uma vez a cada 45 segundos, quando alguém tem a app aberta ou quando passa o relógio de `/api/avisos/passagem`. Sem nenhum dos dois não há apostas novas. A recolha guarda-as em `vivo.json` (`scripts/vivo.ts`), sela-as ao chegarem e junta-as à contagem, ao arquivo e à evolução.
+`src/lib/conversa.ts` escolhe, segue e fecha as apostas; `server/conversa.ts` fá-la avançar no máximo uma vez a cada 45 segundos, com o relógio da app (`server/relogio.ts`), sem ninguém a ter aberta. O relógio é uma fila da Vercel: cada volta marca a seguinte, de minuto a minuto com jogos a decorrer e até 10 minutos sem nada, e abranda sozinho para gastar no máximo metade do plano gratuito. Se parar, qualquer visita à app o repõe. `GET /health` mostra a última volta. As odds ao vivo leem-se no máximo de 3 em 3 minutos e uma aposta recusada pelo preço não se volta a propor durante 10. A recolha guarda-as em `vivo.json` (`scripts/vivo.ts`), sela-as ao chegarem e junta-as à contagem, ao arquivo e à evolução.
 
 Só entram os tipos que bateram certo ao intervalo. Escolha de `liveChoices` em 22 115 jogos desde julho de 2023, com odds de partida: 75,8% previsto, 77,6% real. Mais golos 75,3/78,5; não perder 76,9/76,4; poucos golos 76,2/75,8; golo de uma equipa 76,5/80,3. "Vence" e "não há empate" prometiam 3 a 5 pontos a mais e ficaram de fora. A medição é ao intervalo; noutros minutos ainda não foi medida.
 
@@ -341,7 +341,7 @@ A nova acerta mais 3,5 pontos (±2,0) nos mesmos dias. É em boa parte troca de 
 
 - **Para** quando, em pelo menos 8 das últimas 25, acertou menos 1,2 desvios-padrão do que o previsto. É um limite curto de propósito: um tipo bom também pode parar por azar, e então o teste devolve-o depressa.
 - **Em pausa** não se envia, não se mostra e não conta nos resultados. Continua a ser proposto à parte, sem limite por hora (`teste` em `advance` e `advanceSports`), e fecha-se com os resultados reais. Guarda-se em `vivo-teste.json`.
-- **Volta** com pelo menos 10 apostas de teste, tantas certas como as prometidas e uma percentagem melhor do que quando parou. Depois recomeça do zero.
+- **Volta** com pelo menos 20 apostas de teste, mais certas do que as prometidas por meio desvio-padrão e uma percentagem melhor do que quando parou. Depois recomeça do zero.
 
 Antes dos jogos vale a mesma regra; o teste usa a hipótese gravada em `previsoes` para todos os jogos posteriores à pausa. O estado sai sempre dos registos, por isso não se perde se a memória do servidor falhar. A página Ao vivo mostra-o em "Onde acertamos"; o Acerto mostra-o em "Acerto por tipo de aposta".
 

@@ -1,3 +1,4 @@
+import { waitUntil } from "@vercel/functions";
 import aiAnalyzeHandler from "../server/handlers/ai-analyze.ts";
 import aoVivoHandler from "../server/handlers/ao-vivo.ts";
 import authHandler from "../server/handlers/auth.ts";
@@ -19,6 +20,7 @@ import multiSportLiveHandler from "../server/handlers/multi-sport-live.ts";
 import multiSportHandler from "../server/handlers/multi-sport.ts";
 import stateHandler from "../server/handlers/state.ts";
 import telegramHandler from "../server/handlers/telegram.ts";
+import { clockNeeded, startClock } from "../server/relogio.ts";
 import {
   applySecurityHeaders,
   type ApiHandler,
@@ -158,6 +160,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     res.setHeader("Cache-Control", "no-store");
     return res.status(404).json({ error: "api_route_not_found" });
   }
+  // Se o relógio do ao vivo parou, qualquer visita volta a pô-lo a andar.
+  const host = readQueryValue(req.headers?.["x-forwarded-host"] ?? req.headers?.host);
+  if (clockNeeded(host)) waitUntil(startClock().catch(() => undefined));
   try {
     return await target(wrapRequest(req, query), res);
   } catch (error) {

@@ -2,8 +2,7 @@ import { lisbonTime } from "../lib/hora";
 import { percentText } from "../lib/percentagem";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, ChevronRight, Plus, X } from "lucide-react";
-import { TIERS } from "../lib/bet-tiers";
-import { counted, dayTally, linesOf, messageLines, multiLines, sortLines, summaryLines, type DaySummary, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
+import { counted, dayTally, linesOf, messageLines, multiLines, sortLines, splitTips, summaryLines, summaryNote, type DaySummary, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
 import { loadAlerts, saveAlerts } from "../lib/avisos-prefs";
 import { ODD_CHOICES, oddName, parseOdd, showsOdd } from "../lib/odd-vivo";
 import { markSeen, seenAt } from "../lib/conversa-client";
@@ -120,7 +119,7 @@ function Resumo({ dia, resumo }: { dia: string; resumo: DaySummary }) {
   return (
     <article className="vivo-resumo">
       <Anel real value={resumo.certas / all} size={64} />
-      <div><h3>{dia}: {resumo.certas} {resumo.certas === 1 ? "certa" : "certas"} em {all}</h3><p>Contávamos com {Math.round(resumo.previstas)}.{resumo.melhor ? ` A melhor: ${resumo.melhor.title}, odd ${two(resumo.melhor.odds)}.` : ""}</p></div>
+      <div><h3>{dia}: {resumo.certas} {resumo.certas === 1 ? "certa" : "certas"} em {all}</h3><p>{summaryNote(resumo)}{resumo.melhor ? ` A melhor: ${resumo.melhor.title}, odd ${two(resumo.melhor.odds)}.` : ""}</p></div>
     </article>
   );
 }
@@ -168,7 +167,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
   const leagues = useMemo(() => [...new Set(tips.filter((t) => ofSport(t, sport)).map((t) => t.liga))].sort((a, b) => a.localeCompare(b, "pt-PT")), [tips, sport]);
   const hidden = tips.some((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport) && !lines.some((l) => l.id === `t:${tipKey(t)}`));
   const mine = counted(tips).filter((t) => t.day === today), won = mine.filter((t) => t.won).length, lost = mine.filter((t) => t.won === false).length, open = tips.filter((t) => stateOf(t) === "aberta");
-  const all = counted(tips).filter((t) => t.won !== undefined), allWon = all.filter((t) => t.won).length;
+  const all = counted(tips).filter((t) => t.won !== undefined), allWon = all.filter((t) => t.won).length, split = splitTips(all);
 
   const toEnd = useCallback((behavior: ScrollBehavior) => { const el = box.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior }); setFresh(0); }, []);
   // Quem está no fim acompanha o que chega; quem está a ler acima não é arrastado.
@@ -245,7 +244,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
         {measure && <PorAltura file={measure} />}
         <section>
           <h2>Acerto ao vivo</h2>
-          {all.length ? <div className="conversa-acerto"><Anel real value={allWon / all.length} size={74} /><p><b>{allWon} certas em {all.length}</b>{TIERS.map(({ id, name }) => { const own = all.filter((t) => t.tier === id); return own.length ? <span key={id}>{name}: {own.filter((t) => t.won).length} em {own.length}</span> : null; })}</p></div> : <p className="muted-inline">Aparece com a primeira aposta decidida.</p>}
+          {all.length ? <div className="conversa-acerto"><Anel real value={allWon / all.length} size={74} /><p><b>{allWon} certas em {all.length}</b>{split.altas.total > 0 && <><span>Habituais: {split.habituais.certas} em {split.habituais.total}</span><span>Odd alta: {split.altas.certas} em {split.altas.total}</span></>}</p></div> : <p className="muted-inline">Aparece com a primeira aposta decidida.</p>}
           {all.length > 0 && all.length < FEW && <p className="muted-inline">Ainda é cedo para tirar conclusões.</p>}
           {all.length > 0 && all.length < TRIAL_CASES && <p className="muted-inline">Em prova até {TRIAL_CASES} apostas fechadas: enviamos menos.</p>}
           <button type="button" className="link-btn" onClick={onResults}>Ver todos os resultados <ChevronRight size={15} /></button>

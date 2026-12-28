@@ -74,4 +74,3 @@
 .pref-toggle[aria-pressed="false"] svg { color: inherit; opacity: 0.6; }
 .pref-alert-switch { width: fit-content; display: inline-flex; align-items: center; gap: 8px; }
 .pref-block h4 { margin: 14px 0 6px; font-size: 15px; }
-.pref-clock { display: block; margin-top: 6px; overflow-wrap: anywhere; user-select: all; font-size: 14px; color: var(--text); }

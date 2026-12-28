@@ -2,7 +2,7 @@
  * Leva os cartões da página Ao vivo ao Telegram: a mesma aposta, à mesma hora, uma só vez por conversa.
  * Quando a aposta fecha, certa ou errada, responde-lhe com o cartão do resultado. As múltiplas do dia seguem da mesma forma.
  */
-import { counted, dayTally, type FeedEvent, summaryLines, tipKey, type DaySummary, type Feed, type LiveTip } from "../src/lib/conversa.ts";
+import { counted, dayTally, type FeedEvent, summaryLines, summaryNote, tipKey, type DaySummary, type Feed, type LiveTip } from "../src/lib/conversa.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { lisbonTime } from "../src/lib/hora.ts";
 import { isOpenMulti, multiChance, multiName, multiOdds, multiStart, type Multi } from "../src/lib/multiplas.ts";
@@ -67,7 +67,7 @@ export const sendText = (chat: string, text: string | null, send: Bot = bot, era
   erase !== undefined ? send("deleteMessage", { chat_id: chat, message_id: erase }) : send("sendMessage", { chat_id: chat, text: text ?? "", disable_web_page_preview: true, ...buttons() });
 type Fallback = () => Promise<{ lista: Target[]; certo: boolean } | null>;
 const fromBot: Fallback = async () => (await import("./handlers/telegram.ts")).liveTargets();
-type Options = { targets?: Fallback; drawDay?: typeof summaryPng; now?: number; store?: Store; send?: Bot; draw?: (tip: LiveTip) => Promise<Buffer | null>; drawResult?: typeof resultPng; drawMulti?: (multi: Multi) => Promise<Buffer | null>; wait?: (ms: number) => Promise<unknown> };
+type Options = { /** Ainda há jogos por começar hoje. */ later?: boolean; targets?: Fallback; drawDay?: typeof summaryPng; now?: number; store?: Store; send?: Bot; draw?: (tip: LiveTip) => Promise<Buffer | null>; drawResult?: typeof resultPng; drawMulti?: (multi: Multi) => Promise<Buffer | null>; wait?: (ms: number) => Promise<unknown> };
 const active = () => Boolean((process.env.TELEGRAM_BOT_TOKEN ?? "").trim());
 /** Envia um cartão a uma conversa; sem imagem vai o texto. */
 export async function sendCard(chat: string, tip: LiveTip, { send = bot, draw = cardPng }: Options = {}, art?: Buffer | null): Promise<Reply & { foto: boolean }> {
@@ -93,8 +93,8 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
   };
   const fresh = feed.apostas.filter((t) => !t.bot && isOpen(t) && now - Date.parse(t.em) < AGE && !ledger[tipKey(t)]), ended = feed.apostas.filter((t) => { const s = ledger[tipKey(t)]; return s && !s.fechada && !isOpen(t); });
   const today = dayOf(new Date(now).toISOString()), hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon", hour: "2-digit", hourCycle: "h23" }).format(now)), yesterday = dayOf(new Date(now - DAY * 1000).toISOString());
-  // O resumo segue à noite, quando já não há nada por decidir. Se os jogos acabarem de madrugada, espera pela manhã.
-  const over = [hour >= 9 && hour < 13 ? yesterday : "", hour >= SUMMARY_FROM && !feed.seguidos ? today : ""].filter((day) => day && !ledger[`resumo|${day}`] && summaryLines(feed.apostas.filter((t) => t.day === day), today, true).length);
+  // O resumo segue à noite, quando já não há nada por decidir nem jogos por começar. Se os jogos acabarem de madrugada, espera pela manhã.
+  const over = [hour >= 9 && hour < 13 ? yesterday : "", hour >= SUMMARY_FROM && !feed.seguidos && !options.later ? today : ""].filter((day) => day && !ledger[`resumo|${day}`] && summaryLines(feed.apostas.filter((t) => t.day === day), today, true).length);
   // Só antes do primeiro jogo e até 7 horas depois de feita: o robô gratuito chega a falhar 4 horas seguidas, e se a memória se perder não se repete à noite.
   const multis = (feed.multiplas ?? []).filter((m) => isOpenMulti(m) && !ledger[`multi|${m.id}`] && multiStart(m) - now > MULTI_LEFT && now - Date.parse(m.em) < MULTI_AGE), closed = (feed.multiplas ?? []).filter((m) => { const s = ledger[`multi|${m.id}`]; return s && !s.fechada && !isOpenMulti(m); });
   // Golos, expulsões e o que vai começar: o mesmo que a página mostra, sem tocar no telefone.
@@ -177,9 +177,10 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
   await save();
   return out;
 }
-export const summaryCaption = (day: string, { certas, erradas, melhor }: DaySummary): string => {
+export const summaryCaption = (day: string, resumo: DaySummary): string => {
+  const { certas, erradas, melhor, altas } = resumo;
   const name = new Date(`${day}T12:00:00Z`).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", weekday: "long", day: "numeric", month: "long" });
-  return `📋 Ao vivo, ${name}\n${certas} ${certas === 1 ? "certa" : "certas"} em ${certas + erradas}${melhor ? `\nA melhor: ${pt(melhor.title)}, odd ${two(melhor.odds)}` : ""}`;
+  return `📋 Ao vivo, ${name}\n${certas} ${certas === 1 ? "certa" : "certas"} em ${certas + erradas}${altas ? `\n${summaryNote(resumo)}` : ""}${melhor ? `\nA melhor: ${pt(melhor.title)}, odd ${two(melhor.odds)}` : ""}`;
 };
 /** O que já seguiu para cada conversa, para o bot contar estas apostas nos resumos e aprender com elas. */
 export const deliveredCards = async (store: Store = cardStore()): Promise<Ledger> => (await store.get<Ledger>("enviados").catch(() => null)) ?? {};

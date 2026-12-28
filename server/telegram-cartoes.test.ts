@@ -77,6 +77,7 @@ test("o resumo segue uma vez, à noite e só quando já não falta nada", async 
   const options = { store, send, wait, draw: async () => null, drawDay: async () => Buffer.from("png") };
   assert.equal((await deliverCards({ ...EMPTY_FEED, apostas: [done, tip({ matchId: "8", em: "2026-12-27T18:00:00Z" })] }, { ...options, now: at })).resumos, 0);
   assert.equal((await deliverCards({ ...EMPTY_FEED, seguidos: 2, apostas: [done] }, { ...options, now: at })).resumos, 0);
+  assert.equal((await deliverCards({ ...EMPTY_FEED, apostas: [done] }, { ...options, now: at, later: true })).resumos, 0, "ainda há jogos por começar");
   assert.equal((await deliverCards({ ...EMPTY_FEED, apostas: [done] }, { ...options, now: Date.parse("2026-12-27T19:00:00Z") })).resumos, 0);
   assert.equal((await deliverCards({ ...EMPTY_FEED, apostas: [done] }, { ...options, now: at })).resumos, 1);
   assert.equal((await deliverCards({ ...EMPTY_FEED, apostas: [done] }, { ...options, now: at + 60_000 })).resumos, 0);

@@ -8,16 +8,18 @@ export type Score = { n: number; certas: number; previstas: number };
 export type TypeState = { tipo: string; /** Tudo o que se enviou deste tipo. */ total: Score; pausa?: { desde: string; /** Como ia quando parou. */ antes: Score; teste: Score } };
 
 /** Com menos apostas do que isto ainda não se julga um tipo; é também quantas se veem para trás. */
-const MIN_REAL = 8, WINDOW = 25, MIN_TEST = 10;
+const MIN_REAL = 8, WINDOW = 25, MIN_TEST = 20;
 /** Desvios-padrão abaixo do previsto que já não parecem azar. */
 const TOO_LOW = 1.2;
+/** Para voltar tem de ficar acima do prometido por esta margem: o teste é visto a cada aposta e, sem ela, um tipo fraco acabava por passar por sorte. */
+const CLEAR = 0.5;
 const NONE: Score = { n: 0, certas: 0, previstas: 0 };
 const score = (rows: readonly TypeRow[]): Score => ({ n: rows.length, certas: rows.filter((r) => r.won).length, previstas: Number(rows.reduce((s, r) => s + r.probability, 0).toFixed(2)) });
 const spread = (rows: readonly TypeRow[]) => Math.sqrt(rows.reduce((s, r) => s + r.probability * (1 - r.probability), 0));
 const endOf = (r: TypeRow) => r.fim ?? new Date(Date.parse(r.kickoff) + 2 * 3_600_000).toISOString();
 export const failing = (s: Score, sd: number): boolean => s.n >= MIN_REAL && s.previstas - s.certas > TOO_LOW * sd;
-/** O teste passou: apostas que cheguem, pelo menos tantas certas como as prometidas e melhor do que quando parou. */
-export const recovered = (test: Score, before: Score): boolean => test.n >= MIN_TEST && test.certas >= test.previstas && test.certas / test.n > before.certas / Math.max(1, before.n);
+/** O teste passou: apostas que cheguem, mais certas do que as prometidas e melhor do que quando parou. */
+export const recovered = (test: Score, before: Score, sd = 0): boolean => test.n >= MIN_TEST && test.certas - test.previstas >= CLEAR * sd && test.certas / test.n > before.certas / Math.max(1, before.n);
 
 /** Refaz a história pela ordem em que as apostas se decidiram: o estado sai sempre igual, mesmo que a memória se perca. */
 export function typeStates<T extends TypeRow>(real: readonly T[], test: readonly T[], typeOf: (row: T) => string): TypeState[] {
@@ -33,7 +35,7 @@ export function typeStates<T extends TypeRow>(real: readonly T[], test: readonly
       } else if (pausa && off) {
         tried = [...tried, row].slice(-WINDOW);
         pausa = { ...pausa, teste: score(tried) };
-        if (recovered(pausa.teste, pausa.antes)) { pausa = undefined; recent = []; }
+        if (recovered(pausa.teste, pausa.antes, spread(tried))) { pausa = undefined; recent = []; }
       }
     }
     return { tipo, total: score(all.filter((x) => !x.off).map((x) => x.row)), ...(pausa ? { pausa } : {}) };

@@ -4,7 +4,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { APP_URL } from "../src/lib/app-url.ts";
-import type { DaySummary, LiveTip } from "../src/lib/conversa.ts";
+import { summaryNote, type DaySummary, type LiveTip } from "../src/lib/conversa.ts";
 import { lisbonTime } from "../src/lib/hora.ts";
 import { isOpenMulti, multiChance, multiName, multiOdds, type Multi, type MultiLeg } from "../src/lib/multiplas.ts";
 import { pt } from "../src/pt/texto.ts";
@@ -157,7 +157,7 @@ ${text(PAD + 96, 80, "Resumo ao vivo", { size: 44, bold: true, fill: CREAM })}${
 <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#e4dac7" stroke-width="18"/>${share > 0 ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${GREEN}" stroke-width="18" stroke-linecap="${share < 1 ? "round" : "butt"}" stroke-dasharray="${(round * share).toFixed(1)} ${round.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"/>` : ""}
 ${text(cx, cy + 15, `${Math.round(share * 100)}%`, { size: 44, bold: true, anchor: "middle" })}
 ${text(PAD + 236, cy - 2, `${resumo.certas} ${resumo.certas === 1 ? "certa" : "certas"} em ${all}`, { size: 64, bold: true })}
-${text(PAD + 236, cy + 50, `Contávamos com ${Math.round(resumo.previstas)}.`, { size: 32, fill: SOFT })}
+${text(PAD + 236, cy + 50, summaryNote(resumo), { size: 32, fill: SOFT })}
 <rect x="${PAD}" y="${top - 34}" width="${W - PAD * 2}" height="2" fill="#ddd0b9"/>${rows}
 ${hidden ? text(PAD + 62, top + shown.length * 82 + 28, hidden === 1 ? "e mais 1 aposta" : `e mais ${hidden} apostas`, { size: 28, fill: SOFT }) : ""}
 <rect y="${foot}" width="${W}" height="116" fill="#e9dfcc"/>${text(PAD, foot + 70, "Marb0r0Bets", { size: 36, bold: true, fill: GREEN })}${text(W - PAD, foot + 69, "+18. Joga com responsabilidade.", { size: 28, fill: SOFT, anchor: "end" })}
