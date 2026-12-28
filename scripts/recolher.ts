@@ -28,7 +28,7 @@ import { RACE_VERSION, raceDates, SEASON_LEAGUES, simulateSeason, titleRace, typ
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
 import { buildSnapshot, fairFromOdds, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
-import { dayOf, allFootball, buildDayPicks, toSavedPick, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
+import { dayOf, allFootball, buildDayPicks, buildLongPicks, marketKey, toSavedPick, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
 import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds, type MatchView } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
 import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
@@ -263,9 +263,10 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   type Tried = TypeRow & { market: string };
   const tried = [...evidence.values()].flatMap((book) => Object.values(book.jogos)).flatMap((g): Tried[] => (!g.resultado || g.anulado ? [] : Object.entries({ ...g.ultima.mk, "BTTS — Não": 1 - (g.ultima.mk["BTTS — Sim"] ?? 1) }).flatMap(([market, probability]) => {
     const won = probability >= 0.45 && probability <= 0.95 ? resolveBinaryMarketOutcome(market, g.resultado!.g[0], g.resultado!.g[1]) : null;
-    return won === null ? [] : [{ market, probability, won, kickoff: g.inicio }];
+    const long = probability >= 0.25 && probability <= 0.5 ? resolveBinaryMarketOutcome(market, g.resultado!.g[0], g.resultado!.g[1]) : null;
+    return [...(won === null ? [] : [{ market, probability, won, kickoff: g.inicio }]), ...(long === null ? [] : [{ market: `${market}++`, probability, won: long, kickoff: g.inicio }])];
   })));
-  const tipos = typeStates<Tried>(pastPicks, tried, (r) => r.market), pausados = pausedTypes(tipos);
+  const tipos = typeStates<Tried>(pastPicks.map((p) => ({ ...p, market: marketKey(p) })), tried, (r) => r.market), pausados = pausedTypes(tipos);
   if (pausados.size) log(`tipos de aposta em pausa: ${tipos.flatMap((t) => (t.pausa ? [`${t.tipo} (${t.pausa.antes.certas} em ${t.pausa.antes.n}; no teste ${t.pausa.teste.certas} em ${t.pausa.teste.n}, previstas ${t.pausa.teste.previstas})`] : [])).join(", ")}`);
   const multiPool: MultiPick[] = [];
   const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [], learned = read<Learning | null>("aprendizagem.json", null);
@@ -299,10 +300,11 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     // O que se aprendeu só entra nas escolhas: a prova continua a gravar os números de origem, senão aprendia consigo mesma.
     setLearned(learned);
     const day = buildDayPicks({ matches: open, reports, past: pastPicks, pausados });
+    const long = buildLongPicks({ matches: open, reports, past: pastPicks, pausados });
     setLearned(null);
     // Um jogo pode entrar nas múltiplas com a aposta mais segura que lhe encontrámos.
     multiPool.push(...[...day.cautelosas, ...day.normais].map(({ match, bet, tier }): MultiPick => ({ ...toSavedPick(match, bet, tier), agentes: bet.fromAgents, firme: Boolean(match.odds), logos: [match.homeTeam?.logo ?? null, match.awayTeam?.logo ?? null] })));
-    shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)));
+    shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)), ...long);
     pickMatches.push(...open.filter((m) => m.phase === "pre"));
   }
   try { log(`odds de jogos por disputar: ${notePrices({ read, write, games: pickMatches, open: openGames, now: nowMs })} novas`); }

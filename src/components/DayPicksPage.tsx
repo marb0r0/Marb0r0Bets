@@ -6,7 +6,7 @@ import type { AgentLearningState } from "../lib/agent-learning";
 import { buildBetTiers, TIERS, type TierId } from "../lib/bet-tiers";
 import { BETCLIC_CHANGED_EVENT, loadBetclicOdds } from "../lib/betclic-odds";
 import {
-  buildDayPicks, dayOf, DAY_PICKS_KEY, loadSavedPicks, mergePicks, PICKS_SHOWN, pinPublicPicks, pickReasons, toSavedPick, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
+  buildDayPicks, dayOf, DAY_PICKS_KEY, loadSavedPicks, mergePicks, PICKS_SHOWN, longPicks, pinPublicPicks, pickReasons, toSavedPick, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick,
 } from "../lib/day-picks";
 import { fetchPublicPicks } from "../lib/dados-client";
 import { sharePicks } from "../lib/imagem-escolhas";
@@ -138,6 +138,7 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
   const filled = TIERS.filter(({ id }) => listOf(id).length), missing = TIERS.filter((t) => !filled.includes(t)).map((t) => t.name), shownTier = filled.some((t) => t.id === tier) ? tier : filled[0]?.id ?? tier;
   const watched = useMemo(() => tiersUnderWatch(shared?.escolhas ?? []), [shared]);
   const bank = useBank(), melhores = useMelhores(), past = useMemo(() => mergePicks(shared?.escolhas ?? [], saved), [shared, saved]);
+  const long = useMemo(() => longPicks(shared?.escolhas ?? [], upcoming), [shared, upcoming]);
   const any = TIERS.some(({ id }) => picks[id].length > 0);
 
   if ((loading && !matches.length) || (!asked && !shared)) {
@@ -204,6 +205,10 @@ export default function DayPicksPage({ matches, head, day, loading, agentContext
               );
             })}
           </div>
+          {long.length > 0 && <section className="day-tier is-arriscadas is-chosen day-long" aria-labelledby="day-long">
+            <header><h2 id="day-long">Odds de 2 a 4</h2><p className="muted-inline">Pagam mais, mas falham mais vezes do que acertam.</p></header>
+            <ul>{long.map((pick) => <PickCard key={`${pick.match.id}:${pick.bet.id}`} melhor={melhores[`${pick.match.id}|${pick.bet.market}`]} pick={pick} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} bank={bank} past={past} />)}</ul>
+          </section>}
           {missing.length > 0 && <p className="muted-inline">Sem {missing.join(" nem ").toLowerCase()} {activeLeague === "all" ? "neste dia" : activeLeague === MAIN ? "nas ligas principais" : "nesta liga"}: nenhum jogo chegou às nossas exigências.</p>}
           <button
             type="button" className="secondary-btn share-image" disabled={sharing === "a preparar"}

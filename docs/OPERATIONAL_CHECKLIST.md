@@ -5,7 +5,8 @@
 - `src/hooks/` — ciclo de vida React reutilizável (`usePageVisibility`, futuros `useBoard`, `useAuthSession`, `useServerSync`).
 - `src/components/` — interface modular (`StateViews`, `EvidenceAndGlossaryPanel`, `ResponsibleGamingFooter`, hubs).
 - `server/` — resiliência de feeds (`feed-resilience.ts`), auth (`auth.ts`), validação de ambiente (`env.ts`), persistência e liquidação atómica.
-- `api/router.ts` — entrypoint único serverless Vercel.
+- `api/router.ts` — única função pública na Vercel.
+- `api/relogio.ts` — chamada só pela fila da Vercel (tópico `relogio`): faz a passagem do ao vivo e marca a seguinte (`server/relogio.ts`).
 
 ## 2. Contratos de entrada e saída dos módulos principais
 - `entry-gate.ts`: `evaluateUnifiedEntryGate(input)` → `{ allowed, vetoReasons, edge, ev, recommendedStakePct }`.
@@ -32,7 +33,7 @@
 - [ ] `npm run typecheck:server` e `npm run test:all` verdes.
 - [ ] Segredos exclusivamente em variáveis de ambiente do servidor.
 - [ ] `/api/health?deep=1` autenticado sem expor credenciais.
-- [ ] `api/` contém apenas `api/router.ts`.
+- [ ] `api/` contém apenas `api/router.ts` e `api/relogio.ts`.
 
 ## 4. Retenção, rotação e eliminação de dados
 - Snapshots imutáveis (`agentAuditRecords`): teto de 4000 registos com merge imutável no servidor.

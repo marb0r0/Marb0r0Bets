@@ -52,7 +52,8 @@ export async function findFixture(home: string, away: string, at: number, reach:
 
 /** Casa e odd do melhor preço para cada escolha publicada: `jogo|aposta`, e nas outras modalidades também o texto dela. */
 export type BestPrices = Record<string, { casa: string; odd: number; licenca: boolean }>;
-const AUTO_CAP = 45, AUTO_AT_ONCE = 5, AUTO_AGE = 6 * 3_600_000, SOON = 20 * 3_600_000;
+/** Parte dos pedidos gratuitos do dia, repartida pelas horas; as odds ao vivo têm sempre um pouco mais. */
+const autoCap = (now: number) => Math.round(20 + 50 * (((now / 1000) % DAY) / DAY)), REST = 45 * 60_000, AUTO_AT_ONCE = 5, AUTO_AGE = 6 * 3_600_000, SOON = 20 * 3_600_000;
 type AnyPick = SavedPick & { sport?: OtherSport };
 const sportOf = (p: AnyPick): PriceSport | null => (!p.sport ? "football" : (PRICE_SPORTS as readonly string[]).includes(p.sport) ? (p.sport as PriceSport) : null);
 const keyOf = (p: AnyPick) => (p.sport ? `${p.matchId}|${p.market}|${p.title}` : `${p.matchId}|${p.market}`);
@@ -65,7 +66,7 @@ async function publishedPicks(): Promise<AnyPick[]> {
 const CLOSING = 45 * 60_000, KEEP_CLOSE = 36 * 3_600_000;
 /** Por escolha, a hipótese que as casas davam perto do início, sem a margem. */
 export type Closings = Record<string, { p: number; em: number }>;
-type Saved = { em: number; precos: BestPrices; lidos: Record<string, number>; fechos?: Closings };
+type Saved = { em: number; precos: BestPrices; lidos: Record<string, number>; fechos?: Closings; /** Desportos em que a fonte falhou, e quando. */ falhas?: Record<string, number> };
 const priceStore = (reach: Reach) => reach.store ?? sharedStore("melhores-v2");
 export const closings = async (reach: Reach): Promise<Closings> => (await priceStore(reach).get<Saved>("hoje").catch(() => null))?.fechos ?? {};
 /** As escolhas de hoje já aparecem com o melhor preço. Cada jogo pede-se poucas vezes por dia, para caber no plano gratuito. */
@@ -78,6 +79,7 @@ export async function bestPrices(reach: Reach, picks?: AnyPick[], atOnce = AUTO_
   for (const p of list) games.set(p.matchId, [...(games.get(p.matchId) ?? []), p]);
   const open = new Set(list.map(keyOf)), next: Saved & { fechos: Closings } = {
     em: now, precos: Object.fromEntries(Object.entries(saved.precos).filter(([key]) => open.has(key))), lidos: Object.fromEntries(Object.entries(saved.lidos).filter(([id]) => games.has(id))),
+    falhas: Object.fromEntries(Object.entries(saved.falhas ?? {}).filter(([, at]) => now - at < REST)),
     fechos: Object.fromEntries(Object.entries(saved.fechos ?? {}).filter(([, f]) => now - f.em < KEEP_CLOSE)),
   };
   await store.set("hoje", next, 2 * DAY).catch(() => undefined);
@@ -85,14 +87,14 @@ export async function bestPrices(reach: Reach, picks?: AnyPick[], atOnce = AUTO_
   const closes = ([id, own]: [string, AnyPick[]]) => startOf(own) - now <= CLOSING && (next.lidos[id] ?? 0) < startOf(own) - CLOSING, order = (g: [string, AnyPick[]]) => Number(closes(g)) * 2 + Number(first.has(g[0]));
   const due = [...games].filter((g) => closes(g) || now - (next.lidos[g[0]] ?? 0) > AUTO_AGE).sort((a, b) => order(b) - order(a) || a[1][0].kickoff.localeCompare(b[1][0].kickoff)).slice(0, atOnce);
   // Um de cada vez, para a conta dos pedidos do dia ficar certa.
-  const spent = new Set<PriceSport>();
+  const spent = new Set<PriceSport>(Object.keys(next.falhas ?? {}) as PriceSport[]);
   for (const [id, own] of due) {
     const sport = sportOf(own[0])!;
     if (spent.has(sport)) continue;
     const [home, away] = own[0].match.split(" – "), fixture = /^as-(?:handball|volleyball)-(\d+)$/.exec(id)?.[1] ?? (await findFixture(home, away ?? "", Date.parse(own[0].kickoff), { ...reach, store: undefined }, sport));
-    const table = fixture ? await gamePrices(sport, String(fixture), sport === "football" ? AUTO_CAP : CAP[sport] - 10, { ...reach, store: undefined }, closes([id, own]) ? CLOSING / 3 : undefined) : null;
+    const table = fixture ? await gamePrices(sport, String(fixture), sport === "football" ? autoCap(now) : CAP[sport] - 10, { ...reach, store: undefined }, closes([id, own]) ? CLOSING / 3 : undefined) : null;
     // A quota de um desporto não trava os outros.
-    if (table && "error" in table) { spent.add(sport); continue; }
+    if (table && "error" in table) { spent.add(sport); next.falhas = { ...next.falhas, [sport]: now }; continue; }
     next.lidos[id] = now;
     // Uma tabela guardada de manhã não é a odd de fecho, mesmo que seja a única que há.
     const last = startOf(own) - now <= CLOSING && Boolean(table) && now - Date.parse(table!.em) <= CLOSING / 3;

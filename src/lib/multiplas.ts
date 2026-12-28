@@ -1,7 +1,8 @@
 /**
  * Múltiplas do dia: juntam apostas de jogos diferentes em que o modelo e os agentes têm muita confiança.
  *
- * O que manda é o acerto: nenhuma sai com menos de 65% de hipótese, e o número de jogos é o que couber nessa conta. A
+ * Nas normais manda o acerto: nenhuma sai com menos de 65% de hipótese, e o número de jogos é o que couber nessa conta.
+ * As grandes, de 7 a 10 jogos, pagam mais e falham cerca de metade das vezes: contam-se à parte. A
  * hipótese é o produto das hipóteses de cada jogo; medido em jogos passados, acertam o que prometem: ver
  * "Múltiplas" em docs/AGENT_ARCHITECTURE.md. As odds de casas diferentes não se podem juntar, por isso só se diz a mínima.
  */
@@ -23,17 +24,20 @@ export type MultiLeg = Pick<SavedPick, "matchId" | "match" | "kickoff" | "market
 };
 export type Multi = { id: string; day: string; em: string; pernas: MultiLeg[]; won?: boolean; nula?: true; fim?: string };
 export type MultiFile = { em: string; desde: string; lista: Multi[] };
-export type MultiCount = { n: number; certas: number; previstas: number; desde: string };
+export type MultiCount = { n: number; certas: number; previstas: number; desde: string; /** As de 7 a 10 jogos, à parte das outras. */ grandes?: { n: number; certas: number; previstas: number } };
 
 const MINUTE = 60_000, DAY = 86_400_000;
 const NAMES = ["", "", "Dupla", "Tripla", "Quádrupla", "Quíntupla"];
 /** As de cada dia têm número; as primeiras, de 27 de dezembro, só tinham o tipo. */
-export const multiName = (m: Pick<Multi, "id" | "pernas">): string => { const n = /\|(\d+)$/.exec(m.id)?.[1]; return n ? `Múltipla ${n}` : NAMES[m.pernas.length] ?? "Múltipla"; };
+export const multiName = (m: Pick<Multi, "id" | "pernas">): string => { const big = /\|G(\d+)$/.exec(m.id)?.[1], n = /\|(\d+)$/.exec(m.id)?.[1]; return big ? `Múltipla grande ${big}` : n ? `Múltipla ${n}` : NAMES[m.pernas.length] ?? "Múltipla"; };
 /** Hipótese mínima de cada múltipla e de cada jogo. Com o travão posto, os dois sobem. */
 export const FLOOR = 0.65;
 const MIN_LEG = 0.78, MAX_LEG = 0.94, CAREFUL = { floor: 0.72, leg: 0.84 };
 /** Acima disto a odd é tão baixa que não vale a pena. */
 const TOO_SAFE = 0.8, MAX_LEGS = 5;
+/** As grandes: só jogos muito seguros, cada jogo só numa grande, duas por dia. O tamanho vai variando. */
+const BIG_SIZES = [8, 10, 7, 9], BIG_MIN_LEG = 0.82, BIG_FLOOR = 0.25, BIG_PER_DAY = 2, BIG_WEAK = 2;
+export const isBig = (m: Pick<Multi, "id">): boolean => /\|G\d+$/.test(m.id);
 /** Até seis por dia, em grupos de três: as da tarde já contam com o que se soube entretanto. */
 export const PER_DAY = 6;
 const PER_TURN = 3, TURN_GAP = 150 * MINUTE;
@@ -64,14 +68,37 @@ export function closeMulti(m: Multi, now: number): Multi {
 export type MultiPick = SavedPick & { sport?: OtherSport; selection?: string; agentes?: boolean; firme?: boolean };
 /** Se as últimas acertarem claramente menos do que o prometido, aperta-se a regra até voltarem ao normal. */
 export function braked(saved: readonly Multi[]): boolean {
-  const last = saved.filter((m) => m.won !== undefined && multiChance(m) >= 0.6).slice(-20);
+  const last = saved.filter((m) => !isBig(m) && m.won !== undefined && multiChance(m) >= 0.6).slice(-20);
   if (last.length < 8) return false;
   const chances = last.map(multiChance), hope = chances.reduce((s, p) => s + p, 0), spread = Math.sqrt(chances.reduce((s, p) => s + p * (1 - p), 0));
   return last.filter((m) => m.won).length < hope - 1.2 * spread;
 }
+const legOf = ({ matchId, match, kickoff, market, title, probability, sport, selection, agentes, logos }: MultiPick): MultiLeg => ({ matchId, match, kickoff, market, title, probability, ...(logos ? { logos } : {}), ...(agentes ? { agentes: true as const } : {}), ...(sport ? { sport, selection: selection ?? title } : {}) });
+/**
+ * As de 7 a 10 jogos, com os mais seguros do dia. Em 2 318 múltiplas destas feitas com jogos passados acertaram o
+ * prometido em todos os tamanhos: de 61% com 7 jogos a 51% com 10. Podem repetir jogos das normais, nunca de outra grande.
+ */
+export function buildBig(picks: readonly MultiPick[], saved: readonly Multi[], now: number, usable: (market: string) => boolean = () => true): Multi[] {
+  const em = new Date(now).toISOString(), day = lisbonDay(em), all = saved.filter(isBig), mine = all.filter((m) => m.day === day);
+  if (Number(lisbonTime(em).slice(0, 2)) < FROM_HOUR || mine.length >= BIG_PER_DAY || mine.some((m) => now - Date.parse(m.em) < TURN_GAP)) return [];
+  const used = new Set(mine.flatMap((m) => m.pernas.map((l) => l.matchId))), pool: MultiPick[] = [];
+  let weak = 0;
+  for (const p of picks.filter((p) => p.day === day && p.won === undefined && p.probability >= BIG_MIN_LEG && p.probability <= MAX_LEG && Date.parse(p.kickoff) - now >= MIN_LEFT && (p.sport || usable(p.market))).sort((a, b) => b.probability - a.probability || legKey(a).localeCompare(legKey(b)))) {
+    if (used.has(p.matchId) || (!p.firme && !p.sport && ++weak > BIG_WEAK)) continue;
+    used.add(p.matchId);
+    pool.push(p);
+  }
+  const wanted = BIG_SIZES[all.length % BIG_SIZES.length];
+  // Se não houver jogos para o tamanho pedido, faz-se uma mais pequena, mas nunca com menos de sete.
+  for (let size = Math.min(wanted, pool.length); size >= 7; size -= 1) {
+    const legs = pool.slice(0, size), chance = legs.reduce((c, p) => c * p.probability, 1);
+    if (chance >= BIG_FLOOR) return [{ id: `${day}|G${mine.length + 1}`, day, em, pernas: legs.sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)).map(legOf) }];
+  }
+  return [];
+}
 /** As próximas de hoje. Uma múltipla feita já não muda e um jogo só entra numa: um resultado não perde duas. */
 export function buildMultis(picks: readonly MultiPick[], saved: readonly Multi[], now: number, usable: (market: string) => boolean = () => true): Multi[] {
-  const em = new Date(now).toISOString(), day = lisbonDay(em), mine = saved.filter((m) => m.day === day);
+  const em = new Date(now).toISOString(), day = lisbonDay(em), mine = saved.filter((m) => m.day === day && !isBig(m));
   if (Number(lisbonTime(em).slice(0, 2)) < FROM_HOUR || mine.some((m) => now - Date.parse(m.em) < TURN_GAP)) return [];
   const careful = braked(saved), floor = careful ? CAREFUL.floor : FLOOR, leg = careful ? CAREFUL.leg : MIN_LEG, used = new Set(mine.flatMap((m) => m.pernas.map((l) => l.matchId)));
   // Primeiro o que os agentes também escolheram e os jogos com odds; com isso igual, o mais provável.
@@ -95,7 +122,7 @@ export function buildMultis(picks: readonly MultiPick[], saved: readonly Multi[]
       chance *= fit.probability;
     }
     if (legs.length < 2 || chance > TOO_SAFE) continue;
-    const pernas = legs.sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)).map(({ matchId, match, kickoff, market, title, probability, sport, selection, agentes, logos }): MultiLeg => ({ matchId, match, kickoff, market, title, probability, ...(logos ? { logos } : {}), ...(agentes ? { agentes: true as const } : {}), ...(sport ? { sport, selection: selection ?? title } : {}) }));
+    const pernas = legs.sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)).map(legOf);
     out.push({ id: `${day}|${mine.length + out.length + 1}`, day, em, pernas });
   }
   return out;
@@ -136,8 +163,9 @@ export function mergeMultis(saved: readonly Multi[], seen: readonly Multi[], now
   return [...out, ...own.values()].sort((a, b) => a.em.localeCompare(b.em) || a.id.localeCompare(b.id));
 }
 export function countMultis(list: readonly Multi[]): MultiCount | null {
-  const done = list.filter((m) => m.won !== undefined);
-  return done.length ? { n: done.length, certas: done.filter((m) => m.won).length, previstas: Number(done.reduce((s, m) => s + multiChance(m), 0).toFixed(1)), desde: done.reduce((d, m) => (m.day < d ? m.day : d), done[0].day) } : null;
+  const closed = list.filter((m) => m.won !== undefined), sum = (own: readonly Multi[]) => ({ n: own.length, certas: own.filter((m) => m.won).length, previstas: Number(own.reduce((s, m) => s + multiChance(m), 0).toFixed(1)) });
+  const big = closed.filter(isBig);
+  return closed.length ? { ...sum(closed.filter((m) => !isBig(m))), desde: closed.reduce((d, m) => (m.day < d ? m.day : d), closed[0].day), ...(big.length ? { grandes: sum(big) } : {}) } : null;
 }
 const text = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 200;
 export const isMulti = (raw: unknown): raw is Multi => {

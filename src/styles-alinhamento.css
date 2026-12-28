@@ -232,7 +232,7 @@
 @media (prefers-reduced-motion: reduce) { .aberta-estado i { animation: none; } }
 
 /* Aposta do dia, resultados e tabelas */
-.day-tiers + .muted-inline { margin: 14px 0; }
+.day-tiers + .muted-inline, .day-long + .muted-inline { margin: 14px 0; }
 .guide-open { margin-block: -16px; justify-self: start; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; }
 .day-bet-price { margin: 6px 0 0; font-size: 15px; color: var(--text-muted); }
 .day-bet-price.is-boa { color: var(--accent); }

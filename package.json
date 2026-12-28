@@ -28,6 +28,7 @@
     "@neondatabase/serverless": "^1.2.2",
     "@resvg/resvg-js": "^2.6.2",
     "@vercel/functions": "^4.0.8",
+    "@vercel/queue": "^0.12.1",
     "express": "^5.3.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",

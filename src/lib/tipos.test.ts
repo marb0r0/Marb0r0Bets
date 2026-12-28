@@ -16,18 +16,23 @@ test("um tipo que falha mais do que o azar explica fica em pausa; poucas falhas 
   assert.ok(bad.pausa);
 });
 test("só volta quando o teste cumpre o que promete e acerta mais do que quando parou", () => {
-  const real = rows("10010010"), weak = rows("1101001101"), good = rows("1111111111111");
+  const real = rows("10010010"), weak = rows("1101001101"), good = rows("1111111111111111");
   assert.equal(pausedTypes(states(real, weak)).has("golos"), true, "6 em 10 é melhor do que antes, mas menos do que o prometido");
   assert.equal(states(real, weak)[0].pausa?.teste.n, 10);
   assert.equal(pausedTypes(states(real, [...weak, ...good])).size, 0);
   assert.equal(recovered({ n: 9, certas: 9, previstas: 7 }, { n: 8, certas: 3, previstas: 6 }), false, "faltam jogos de teste");
 });
 test("depois de voltar recomeça do zero e pode parar outra vez", () => {
-  const first = rows("10010010"), off = rows("111111111111"), again = rows("0010010010");
+  const first = rows("10010010"), off = rows("1".repeat(20)), again = rows("0010010010");
   assert.equal(pausedTypes(states([...first, ...again], off)).has("golos"), true);
   assert.equal(pausedTypes(states([...first, ...rows("11101111")], off)).size, 0);
 });
 test("testes feitos antes da pausa não contam para voltar", () => {
   const early = rows("111111111111"), real = rows("10010010");
   assert.equal(pausedTypes(states(real, early)).has("golos"), true);
+});
+
+test("cumprir à justa não chega para voltar", () => {
+  assert.equal(recovered({ n: 20, certas: 15, previstas: 15 }, { n: 8, certas: 3, previstas: 6 }, 1.9), false);
+  assert.equal(recovered({ n: 20, certas: 16, previstas: 15 }, { n: 8, certas: 3, previstas: 6 }, 1.9), true);
 });

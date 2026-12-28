@@ -3,7 +3,8 @@ import test from "node:test";
 import { collectMultis } from "../../scripts/multiplas.ts";
 import type { MatchView } from "./football.ts";
 import { followMultis } from "./multiplas-vivo.ts";
-import { braked, buildMultis, closeMulti, countMultis, FLOOR, mergeMultis, multiChance, multiName, multiOdds, oneToGo, settleMultis, type Multi, type MultiPick } from "./multiplas.ts";
+import { lisbonDay } from "./hora.ts";
+import { braked, buildMultis, closeMulti, countMultis, FLOOR, mergeMultis, multiChance, multiName, multiOdds, oneToGo, settleMultis, type Multi, type MultiPick, buildBig, isBig } from "./multiplas.ts";
 
 const now = Date.parse("2026-12-28T09:00:00Z");
 const pick = (n: number, probability: number, more: Partial<MultiPick> = {}): MultiPick => ({ day: "2026-12-28", tier: "cautelosas", matchId: `4${n}`, match: `Casa${n} – Fora${n}`, kickoff: new Date(now + n * 3_600_000).toISOString(), market: "Over 1,5", title: "Mais de 1,5 golos", probability, odds: 1.2, firme: true, ...more });
@@ -87,13 +88,26 @@ test("a recolha faz, fecha e conta as múltiplas", () => {
   const files = new Map<string, unknown>(), tools = { read: <T,>(name: string, fallback: T) => (files.get(name) as T) ?? fallback, write: (name: string, value: unknown) => void files.set(name, value), log: () => undefined, paused: new Set<string>(), pool: nine, ended: [] as MatchView[], voided: new Set<string>() };
   const saved = () => (files.get("multiplas.json") as { lista: Multi[] }).lista;
   collectMultis({ ...tools, now });
-  assert.equal(saved().length, 3);
+  assert.deepEqual(saved().map((m) => isBig(m)), [false, false, false, true]);
   const first = saved()[0], ended = nine.map((p) => ({ id: p.matchId, phase: "post", homeScore: 2, awayScore: 1, detail: "FT" }) as unknown as MatchView);
   collectMultis({ ...tools, pool: [], ended, now: now + 86_400_000 });
-  assert.deepEqual([countMultis(saved())!.n, countMultis(saved())!.certas], [3, 3]);
+  assert.deepEqual([countMultis(saved())!.n, countMultis(saved())!.certas, countMultis(saved())!.grandes?.n], [3, 3, 1]);
   const known = { football: () => ({}), voided: new Set([first.pernas[0].matchId]), sports: null };
   assert.equal(settleMultis([first], known, now)[0].pernas[0].nula, true, "adiado sai da conta");
   assert.equal(settleMultis([first], { ...known, voided: new Set() }, now + 5 * 86_400_000)[0].nula, true, "sem resultado aos 90 não conta");
   const sport: Multi = { ...first, pernas: first.pernas.map((l) => ({ ...l, sport: "basketball" as const })) };
   assert.ok(settleMultis([sport], known, now + 5 * 86_400_000)[0].pernas.every((l) => !l.nula && !l.incerta), "sem o registo das modalidades não mexe");
+});
+
+test("as grandes têm de 7 a 10 jogos seguros, uma de cada vez e sem repetir jogos entre elas", () => {
+  const day = lisbonDay(new Date(now).toISOString()), many = Array.from({ length: 24 }, (_, i): MultiPick => ({ day, tier: "cautelosas", matchId: `b${i}`, match: `C${i} – F${i}`, kickoff: new Date(now + 5 * 3_600_000).toISOString(), market: "Over 1,5", title: "Mais de 1,5 golos", probability: 0.9 - i * 0.002, odds: 1.1, firme: true }));
+  const [one] = buildBig(many, [], now), second = buildBig(many, [one], now + 3 * 3_600_000);
+  assert.equal(one.pernas.length, 8);
+  assert.equal(multiName(one), "Múltipla grande 1");
+  assert.equal(second[0].pernas.length, 10);
+  assert.ok(!second[0].pernas.some((l) => one.pernas.some((o) => o.matchId === l.matchId)));
+  assert.equal(buildBig(many, [one], now).length, 0, "logo a seguir não se faz outra");
+  assert.equal(buildBig(many, [one, ...second], now + 6 * 3_600_000).length, 0, "duas por dia");
+  assert.equal(buildBig(many.slice(0, 6), [], now).length, 0, "sem sete jogos não há grande");
+  assert.equal(buildBig(many.map((p) => ({ ...p, firme: false })), [], now).length, 0, "sem odds publicadas só entram dois");
 });

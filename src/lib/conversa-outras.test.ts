@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { advanceSports, sportChoices } from "./conversa-outras.ts";
-import { bookChance, closeSportTip, EMPTY_FEED, isTip, summaryLines, type Feed, type LiveTip } from "./conversa.ts";
+import { bookChance, closeSportTip, EMPTY_FEED, isTip, summaryLines, summaryNote, type Feed, type LiveTip } from "./conversa.ts";
 import { learnRhythm, livePoints } from "./distribuicoes.ts";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
 import { allowed, bucketOf, type LiveMeasure } from "./vivo-medida.ts";
@@ -53,4 +53,11 @@ test("com a casa à vista, os campeonatos sem odds antes do jogo contam com ela"
   assert.ok(Math.abs(bookChance(match, "Over 1,5", price)! - 2 / 3) < 1e-9);
   assert.ok(Math.abs(bookChance(match, "1X", price)! - 1 / 1.2 / 1.06) < 1e-9);
   assert.equal(bookChance(match, "12", price), null);
+});
+
+test("o resumo do dia separa as habituais das de odd alta", () => {
+  const base = { certas: 10, erradas: 3, previstas: 8.6, melhor: null };
+  assert.equal(summaryNote(base), "Contávamos com 9.");
+  assert.equal(summaryNote({ ...base, altas: { certas: 2, total: 5 } }), "Habituais: 8 em 8. Odd alta: 2 em 5.");
+  assert.equal(summaryNote({ ...base, certas: 1, erradas: 0, altas: { certas: 1, total: 1 } }), "Odd alta: 1 em 1.");
 });

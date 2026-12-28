@@ -11,10 +11,11 @@ export default function MultiplasPage({ head, slip, togglePick }: { head: ReactN
   return (
     <div className="day-picks multiplas">
       {head}
-      <p className="muted-inline">Juntam jogos diferentes em que os agentes têm mais confiança. As novas saem todas com 65% de hipótese ou mais.</p>
+      <p className="muted-inline">Juntam jogos diferentes em que os agentes têm mais confiança. As normais saem com 65% de hipótese ou mais. As grandes, de 7 a 10 jogos, pagam mais e falham cerca de metade das vezes.</p>
       {mine.length ? <div className="multiplas-lista">{mine.map((m) => <Multipla key={m.id} multi={m} slip={slip} togglePick={togglePick} />)}</div>
         : <div className="empty-box">{!feed ? (failed ? "Não consegui ler as múltiplas. Volto a tentar daqui a pouco." : "A carregar…") : "Hoje ainda não há múltiplas. São feitas a partir das 8 da manhã, quando há jogos seguros que cheguem."}</div>}
-      {tally && <p className="multiplas-conta"><b>{tally.certas} {tally.certas === 1 ? "certa" : "certas"} em {tally.n}</b> Contávamos com {Math.round(tally.previstas)}.</p>}
+      {tally && tally.n > 0 && <p className="multiplas-conta"><b>{tally.certas} {tally.certas === 1 ? "certa" : "certas"} em {tally.n}</b> Contávamos com {Math.round(tally.previstas)}.</p>}
+      {tally?.grandes && <p className="multiplas-conta"><b>Grandes: {tally.grandes.certas} {tally.grandes.certas === 1 ? "certa" : "certas"} em {tally.grandes.n}</b> Contávamos com {Math.round(tally.grandes.previstas)}.</p>}
       {old.length > 0 && <section><h2>Dias anteriores</h2><div className="multiplas-lista">{old.map((m) => <Multipla key={m.id} multi={m} slip={slip} togglePick={togglePick} />)}</div></section>}
     </div>
   );

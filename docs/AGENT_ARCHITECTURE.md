@@ -274,7 +274,7 @@ O quadro do dia passa para a football-data.org (`FOOTBALL_DATA_KEY`, gratuita): 
 
 ## Conversa das apostas ao vivo
 
-`src/lib/conversa.ts` escolhe, segue e fecha as apostas; `server/conversa.ts` fá-la avançar no máximo uma vez a cada 45 segundos, quando alguém tem a app aberta ou quando passa o relógio de `/api/avisos/passagem`. Sem nenhum dos dois não há apostas novas. A recolha guarda-as em `vivo.json` (`scripts/vivo.ts`), sela-as ao chegarem e junta-as à contagem, ao arquivo e à evolução.
+`src/lib/conversa.ts` escolhe, segue e fecha as apostas; `server/conversa.ts` fá-la avançar no máximo uma vez a cada 45 segundos, com o relógio da app (`server/relogio.ts`), sem ninguém a ter aberta. O relógio é uma fila da Vercel: cada volta marca a seguinte, de minuto a minuto com jogos a decorrer e até 10 minutos sem nada, e abranda sozinho para gastar no máximo metade do plano gratuito. Se parar, qualquer visita à app o repõe. `GET /health` mostra a última volta. As odds ao vivo leem-se no máximo de 3 em 3 minutos e uma aposta recusada pelo preço não se volta a propor durante 10. A recolha guarda-as em `vivo.json` (`scripts/vivo.ts`), sela-as ao chegarem e junta-as à contagem, ao arquivo e à evolução.
 
 Só entram os tipos que bateram certo ao intervalo. Escolha de `liveChoices` em 22 115 jogos desde julho de 2023, com odds de partida: 75,8% previsto, 77,6% real. Mais golos 75,3/78,5; não perder 76,9/76,4; poucos golos 76,2/75,8; golo de uma equipa 76,5/80,3. "Vence" e "não há empate" prometiam 3 a 5 pontos a mais e ficaram de fora. A medição é ao intervalo; noutros minutos ainda não foi medida.
 
@@ -341,7 +341,7 @@ A nova acerta mais 3,5 pontos (±2,0) nos mesmos dias. É em boa parte troca de 
 
 - **Para** quando, em pelo menos 8 das últimas 25, acertou menos 1,2 desvios-padrão do que o previsto. É um limite curto de propósito: um tipo bom também pode parar por azar, e então o teste devolve-o depressa.
 - **Em pausa** não se envia, não se mostra e não conta nos resultados. Continua a ser proposto à parte, sem limite por hora (`teste` em `advance` e `advanceSports`), e fecha-se com os resultados reais. Guarda-se em `vivo-teste.json`.
-- **Volta** com pelo menos 10 apostas de teste, tantas certas como as prometidas e uma percentagem melhor do que quando parou. Depois recomeça do zero.
+- **Volta** com pelo menos 20 apostas de teste, mais certas do que as prometidas por meio desvio-padrão e uma percentagem melhor do que quando parou. Depois recomeça do zero.
 
 Antes dos jogos vale a mesma regra; o teste usa a hipótese gravada em `previsoes` para todos os jogos posteriores à pausa. O estado sai sempre dos registos, por isso não se perde se a memória do servidor falhar. A página Ao vivo mostra-o em "Onde acertamos"; o Acerto mostra-o em "Acerto por tipo de aposta".
 
@@ -401,3 +401,14 @@ Das primeiras 42 apostas acertaram 25, para 31 prometidas. A falha está quase t
 
 - O bot recebe tudo o que a página Ao vivo mostra: apostas (também as de odd alta), resultados, múltiplas, resumo do dia, golos, expulsões e "Começam daqui a pouco". Golos e avisos seguem sem som. `/alertas` deixa cada conversa escolher.
 - `server/mensagens.ts`: o administrador escreve na página Ao vivo (`POST /api/conversa`) ou na conversa privada do dono com o bot (`/mensagem texto`). O servidor exige a sessão de administrador e a mesma origem. Guardam-se 10 dias na memória do servidor, à parte da conversa. Apagar retira da app e do Telegram. Os identificadores das conversas nunca saem do servidor.
+
+## Odds de 1,20 a 4 e múltiplas grandes (28 de dezembro de 2026)
+
+- **Ao vivo** há três faixas, cada uma com a sua vez: habituais (1,20 a cerca de 1,35), odd alta (1,65 a 2) e odd de 2 a 4 (`longChoices`, grupos com "++"). As últimas saem no máximo 2 por hora e 8 por dia.
+- **Prova.** 13 859 jogos, seis momentos cada um, hipóteses de 25% a 50%, julho de 2025 em diante (real / previsto): vence o favorito 39,4/37,7; mais 2 golos 36,8/37,4; mais 3 golos 35,2/35,3; golo de uma equipa 38,7/38,2; ambas marcam 39,1/37,6; vence sem sofrer 36,2/35,3; favorito e mais de 2,5 golos 36,8/35,2. Ficaram de fora por prometerem a mais: empate 33,0/34,3, "menos golos" 34,2/36,0 e "não sofre golos" 35,8/37,6.
+- `medir-vivo.ts` passa a medir estes grupos (edição 8); sem medição não se envia nenhum.
+- **Antes dos jogos** há até quatro por dia (`buildLongPicks`, campo `grande`), de jogos e tipos diferentes e só com odds publicadas. Prova em 14 337 jogos, com os tipos usados a menos de 1,3 pontos do previsto. Contam nos resultados, mas não na categoria Arriscadas; aprendem, param e voltam com chave própria (`marketKey`, "++").
+- **Coerência.** Duas apostas no mesmo jogo têm de poder acertar as duas (`canBoth`), ao vivo e antes do jogo.
+- **Múltiplas grandes** (`buildBig`): 7 a 10 jogos, cada um com 82% ou mais, até duas por dia, sem repetir jogos entre elas. Prova em 2 318 múltiplas (real / previsto): 7 jogos 60,7/62,2; 8 jogos 57,5/58,0; 9 jogos 54,2/54,1; 10 jogos 50,7/50,3. Não inclui jogos sem odds nem outras modalidades. Contam-se à parte das normais (`grandes`).
+- **Testado e recusado:** baixar os golos esperados nos campeonatos onde se marca pouco. Em 14 337 jogos a previsão piorava 1,7 ± 0,5 por mil, e também nos próprios campeonatos de poucos golos.
+- **Acontecimentos.** Golo, golo anulado, expulsão e fim do jogo saem em cartão para os jogos com apostas ao vivo, das múltiplas abertas e das escolhas do dia, com o estado de cada aposta. No Telegram seguem só imagens; texto só o do administrador, ou quando a imagem não se consegue desenhar.

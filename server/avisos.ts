@@ -30,7 +30,7 @@ import { DAY, sharedStore, type Store } from "./memoria.ts";
 import { openDay, openEvent } from "./open-games.ts";
 
 export type { Store };
-export type Device = { s: { endpoint: string; keys: { p256dh: string; auth: string } }; prefs: AlertPrefs; favoritos: Favorite[]; jogos: string[]; apostas?: OwnBet[]; em: number };
+export type Device = { s: { endpoint: string; keys: { p256dh: string; auth: string } }; prefs: AlertPrefs; favoritos: Favorite[]; jogos: string[]; apostas?: OwnBet[]; em: number; /** Aparelho do administrador: recebe também os avisos sobre a própria app. */ dono?: true };
 type Row = WatchGame & { /** Onde se lê o marcador: `f|liga|dia`, `m|prova|dia`, `b|dia` ou `a|dia`. */ fonte: string };
 type Agenda = { em: number; versao: string; jogos: Row[]; escolhas: string[] };
 type State = { em: number; jogos: Record<string, Seen> };
@@ -253,6 +253,17 @@ export async function pushDayBet(bet: DayBet | null, options: { now?: number; st
   const message = JSON.stringify(dayBetMessage(bet)), results = await Promise.all(due.map(([, device]) => send(device, message, { ttl: 4 * 3600, topic: topicOf(`dia-${bet.day}`) })));
   return results.filter((status) => status >= 200 && status < 300).length;
 }
+async function pushAll(message: Message, wanted: (device: Device) => boolean, ttl: number, options: { store?: Store; send?: Sender }): Promise<number> {
+  const send = options.send ?? sendPush, open = Object.values(await readRegistry(options.store ?? defaultStore())).filter(wanted);
+  const results = await Promise.all(open.map((device) => send(device, JSON.stringify(message), { ttl, topic: topicOf(message.tag) }).catch(() => 0)));
+  return results.filter((status) => status >= 200 && status < 300).length;
+}
+/** Uma mensagem do administrador, no telemóvel de quem tem os avisos ligados. O aparelho dele não a recebe. */
+export const pushOwnerMessage = (texto: string, id: string, options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> =>
+  pushAll({ title: "Marb0r0Bets", body: texto.length > 160 ? `${texto.slice(0, 157).trimEnd()}…` : texto, tag: `mensagem-${id}`, url: "/?pagina=vivo", icon: null }, (d) => !d.dono && !isQuiet(d.prefs, options.now ?? Date.now()), 6 * 3600, options);
+/** O envio automático esteve parado: só o administrador precisa de saber. */
+export const pushClockBack = (minutes: number, options: { store?: Store; send?: Sender } = {}): Promise<number> =>
+  pushAll({ title: "Envio automático", body: `Esteve parado ${minutes >= 120 ? `${Math.round(minutes / 60)} horas` : `${minutes} minutos`}. Já voltou a funcionar.`, tag: "relogio", url: "/?pagina=vivo", icon: null }, (d) => d.dono === true, 6 * 3600, options);
 /** Avisa quando só falta um jogo para uma múltipla ficar certa: uma vez por múltipla e por aparelho. */
 export async function pushMultis(list: readonly Multi[], options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
   const now = options.now ?? Date.now(), store = options.store ?? defaultStore(), send = options.send ?? sendPush;

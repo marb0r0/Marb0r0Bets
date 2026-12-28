@@ -38,11 +38,11 @@ const plural = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ?
 /** Todas as apostas de um dia, com o estado deste minuto. `so`: só um desporto, sem filtros. */
 export default function ApostasDoDia({ day, so, own = [], matches }: { day: string; so?: "futebol"; /** Jogos do quadro, para as que faltam jogar mostrarem os números de agora. */ matches?: readonly MatchView[]; /** Guardadas neste aparelho: só servem enquanto não há registo do dia, porque é o registo que conta. */ own?: LivePick[] }) {
   const registry = useRegisto();
-  const [sport, setSport] = useState<"tudo" | "futebol" | "outras" | "vivo">("tudo"), [tier, setTier] = useState<TierId | "all">("all"), [openDay, setOpenDay] = useState("");
+  const [sport, setSport] = useState<"tudo" | "futebol" | "outras" | "vivo">("tudo"), [tier, setTier] = useState<TierId | "all" | "grandes">("all"), [openDay, setOpenDay] = useState("");
   const picks = useMemo(() => {
     const only = so ?? sport, mine = registry.futebol.some((p) => p.day === day) ? [] : own;
     return [...(only === "tudo" || only === "vivo" ? registry.vivo : []), ...(only === "outras" || only === "vivo" ? [] : [...registry.futebol, ...mine]), ...(only === "tudo" || only === "outras" ? registry.outras : [])]
-      .filter((p) => p.day === day && (tier === "all" || p.tier === tier))
+      .filter((p) => p.day === day && (tier === "all" || (tier === "grandes" ? "grande" in p && p.grande : p.tier === tier && !("grande" in p && p.grande))))
       .map((p) => (matches && kindOf(p) === "porJogar" ? { ...p, ...currentNumbers(p, matches.find((m) => m.id === p.matchId)) } : p))
       .sort((a, b) => ORDER[kindOf(a)] - ORDER[kindOf(b)] || (kindOf(a) === "fechada" ? Date.parse(b.kickoff) - Date.parse(a.kickoff) : Date.parse(a.kickoff) - Date.parse(b.kickoff)));
   }, [registry, day, sport, tier, so, own, matches]);
@@ -57,7 +57,7 @@ export default function ApostasDoDia({ day, so, own = [], matches }: { day: stri
         <div><h2 id="apostas-dia">{dayName(day)}</h2><p aria-live="polite">{text || "Sem apostas neste dia."}</p></div>
         {!so && <div className="results-filters">
           <select value={sport} onChange={(e) => setSport(e.target.value as typeof sport)} aria-label="Desporto"><option value="tudo">Todos os desportos</option><option value="futebol">Futebol</option><option value="outras">Outras modalidades</option><option value="vivo">Ao vivo</option></select>
-          <select value={tier} onChange={(e) => setTier(e.target.value as TierId | "all")} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}</select>
+          <select value={tier} onChange={(e) => setTier(e.target.value as TierId | "all" | "grandes")} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="grandes">Odds de 2 a 4</option></select>
         </div>}
       </div>
       {picks.length > 0 && <ul className="day-results">{(all ? picks : picks.slice(0, SHOWN)).map((p) => <LinhaAposta key={`${p.tier}:${p.matchId}:${p.market}`} p={p} />)}</ul>}

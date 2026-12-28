@@ -95,7 +95,7 @@ export default function TodayPage({
     const byId = new Map(matches.map((m) => [m.id, m])), used = new Set<string>(), out: Array<{ pick: SavedPick; id: SavedPick["tier"] }> = [];
     const add = (pick: SavedPick | undefined) => { if (!pick) return; used.add(pick.matchId); out.push({ pick: { ...pick, ...currentNumbers(pick, byId.get(pick.matchId)) }, id: pick.tier }); };
     // Uma por jogo; quando uma categoria não tem nada, entra a seguinte melhor de outro jogo.
-    for (const { id } of TIERS) add(chosen.find((p) => p.tier === id && open.has(p.matchId) && !used.has(p.matchId)));
+    for (const { id } of TIERS) add(chosen.find((p) => p.tier === id && !p.grande && open.has(p.matchId) && !used.has(p.matchId)));
     while (out.length < TIERS.length) { const next = chosen.find((p) => open.has(p.matchId) && !used.has(p.matchId)); if (!next) break; add(next); }
     return out;
   }, [chosen, matches]);

@@ -3,7 +3,8 @@ name: Recolher dados
 # Gratuito: grava prognósticos, resultados e perfis das equipas no ramo "dados", sem usar a base de dados.
 on:
   schedule:
-    - cron: "11,41 * * * *"
+    # O GitHub salta a maior parte: marcam-se muitas e a primeira que correr chega (ver "Ainda está fresco?").
+    - cron: "3,11,19,27,35,41,49,57 * * * *"
   # O GitHub salta muitos horários dos repositórios gratuitos: aproveita-se também cada vez que o bot corre.
   workflow_run:
     workflows: ["Telegram Automatic Scanner"]
@@ -54,9 +55,20 @@ jobs:
             git init --quiet --initial-branch dados dados
             git -C dados remote add origin "$URL"
           fi
+      # Com dados de há menos de 25 minutos não se volta a pedir tudo às fontes.
+      - name: Ainda está fresco?
+        id: idade
+        run: |
+          VELHO=sim
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
+            if git -C dados log -1 --since="25 minutes ago" --format=%H 2>/dev/null | grep -q .; then VELHO=nao; fi
+          fi
+          echo "velho=$VELHO" >> "$GITHUB_OUTPUT"
       - name: Recolher e medir
+        if: steps.idade.outputs.velho == 'sim'
         run: node --experimental-strip-types scripts/recolher.ts --dir=dados
       - name: Guardar
+        if: steps.idade.outputs.velho == 'sim'
         run: |
           cp scripts/dados/vercel.json scripts/dados/README.md dados/
           cd dados

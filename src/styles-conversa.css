@@ -51,8 +51,6 @@
 
 .mensagem { position: relative; justify-self: start; width: min(100%, 460px); }
 .mensagem > time { display: block; margin: 4px 8px 0; text-align: right; font-size: 12px; color: var(--text-muted); }
-.mensagem.is-golo, .mensagem.is-vermelho { justify-self: center; width: auto; max-width: 100%; }
-.mensagem.is-golo > time, .mensagem.is-vermelho > time { display: none; }
 
 .vivo-cartao, .vivo-antes { width: 100%; border-radius: 6px 20px 20px; background: var(--surface); color: var(--text); }
 .vivo-cartao { overflow: hidden; }
@@ -109,7 +107,6 @@
 .today-multis h2 { margin: 0 0 12px; } .today-multis .multipla { border-radius: 18px; } .today-multis > .link-btn { margin-top: 10px; }
 .multiplas-conta b { display: block; font-size: 19px; }
 
-.vivo-nota { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; margin: 0; padding: 7px 16px; border-radius: 999px; background: color-mix(in srgb, #e0b04c 26%, var(--surface)); font-size: 14px; }
 .vivo-antes { padding: 14px 16px; }
 .vivo-antes h3 { margin: 0 0 6px; font-size: 17px; }
 .vivo-antes ul { margin: 0 0 6px; padding: 0; list-style: none; }
@@ -206,3 +203,20 @@
   .conversa-janela.is-dono .conversa-escrever { grid-row: 3; padding: 8px 10px 10px; border-top: 0; border-bottom: 1px solid var(--line); }
   .conversa-janela.is-dono .conversa-fim { bottom: 18px; }
 }
+
+/* Golos, expulsões e fim do jogo: um cartão pequeno. */
+.vivo-evento { width: 100%; overflow: hidden; border-radius: 6px 20px 20px; background: var(--surface); color: var(--text); }
+.vivo-evento > header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 16px; background: #1f5a43; color: #fbf8f1; font-size: 14px; }
+.vivo-evento > header strong { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; }
+.vivo-evento > header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vivo-evento.is-vermelho > header { background: #a8322a; }
+.vivo-evento.is-anulado > header, .vivo-evento.is-fim > header { background: #5c5143; }
+.vivo-evento .vivo-jogo { box-sizing: border-box; cursor: default; }
+.vivo-evento .is-marcou b { font-weight: 800; }
+.vivo-evento-curto { display: flex; justify-content: space-between; margin: 0; padding: 12px 16px; font-size: 18px; }
+.vivo-evento ul { margin: 0; padding: 0 16px 8px; list-style: none; }
+.vivo-evento li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.vivo-evento li small { flex: none; font-size: 13px; color: var(--text-muted); }
+.vivo-evento li svg { flex: none; }
+.vivo-evento li.is-ganha svg { color: var(--success, #1f7a4d); }
+.vivo-evento li.is-perdida svg { color: var(--danger); }
