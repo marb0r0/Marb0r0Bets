@@ -10,7 +10,7 @@ import Escolha from "./Escolha";
 import { TeamCrest } from "./MatchInsights";
 
 const SOURCES = Object.keys(SOURCE_NAME) as SpecialSource[], idOf = (p: SpecialPick) => `${p.matchId}:esp:${p.market}`;
-const SPORT: Record<SpecialSource, SlipPick["sport"]> = { equipas: "football", futebol: "football", nba: "basketball", nhl: "hockey" };
+const SPORT: Record<SpecialSource, SlipPick["sport"]> = { equipas: "football", futebol: "football", nba: "basketball", nhl: "hockey", nfl: "american-football" };
 /** Cantos, remates e números dos jogadores: o que há por jogar e o que já se decidiu. */
 export default function EspeciaisPage({ head, slip, togglePick }: { head: ReactNode; slip: SlipPick[]; togglePick: (pick: SlipPick) => void }) {
   const [file, setFile] = useState<SpecialFile | null | undefined>(undefined), bank = useBank();
@@ -25,6 +25,7 @@ export default function EspeciaisPage({ head, slip, togglePick }: { head: ReactN
     <div className="day-picks especiais">
       {head}
       <p className="muted-inline">Cantos, remates e números dos jogadores. Só saem tipos que cumpriram o prometido em jogos já acabados. Se o jogador não entrar, a aposta não conta.</p>
+      {(file?.escolhas ?? []).some((p) => p.fonte === "nfl") && <p className="fine-print">Números da NFL: <a href="https://github.com/nflverse/nflverse-data" target="_blank" rel="noopener">nflverse</a>, CC BY 4.0.</p>}
       {file === undefined ? <div className="empty-box">A carregar…</div> : next.length === 0 && <div className="empty-box">{file === null ? "Não consegui ler estas apostas. Tenta outra vez daqui a uns minutos." : "Agora não há nenhuma por jogar. As próximas aparecem no dia dos jogos."}</div>}
       <div className="especiais-lista">{SOURCES.map((source) => { const list = next.filter((p) => p.fonte === source); return list.length ? (
         <section key={source} className="day-tier is-chosen day-long" aria-labelledby={`esp-${source}`}>
