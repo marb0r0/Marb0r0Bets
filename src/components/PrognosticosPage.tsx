@@ -1,0 +1,142 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Check, ChevronDown, ImageDown, X } from "lucide-react";
+import { useBank, Valor } from "./Banca";
+import FiltroDesporto, { type SportChoice } from "./FiltroDesporto";
+import { LiveCredit } from "./LiveCredit";
+import Multipla, { multiState } from "./Multipla";
+import { TeamCrest } from "./MatchInsights";
+import SportIcon from "./SportIcon";
+import { useMultiplas } from "../hooks/useConversa";
+import { useDesportos } from "../hooks/useDesportos";
+import { useEspeciais } from "../hooks/useEspeciais";
+import { useRegisto } from "../hooks/useRegisto";
+import { TIERS } from "../lib/bet-tiers";
+import { fetchPublicPicks } from "../lib/dados-client";
+import { currentNumbers, dayOf, type PublicPicks } from "../lib/day-picks";
+import type { MatchView } from "../lib/football";
+import { lisbonTime } from "../lib/hora";
+import { sharePicks } from "../lib/imagem-escolhas";
+import { entriesOf, groupByGame, infoOf, passes, sportOf, tallyOf, type Entry, type Filter, type Group, type Tally } from "../lib/lista-prognosticos";
+import type { AnySport } from "../lib/multi-sport-types";
+import { multiName, multiOdds, type Multi } from "../lib/multiplas";
+import { percentText } from "../lib/percentagem";
+import { tiersUnderWatch } from "../lib/qualidade";
+import type { Bank } from "../lib/valor-aposta";
+import { pt } from "../pt/texto";
+import type { SlipPick } from "../types";
+
+const two = (value: number) => value.toFixed(2).replace(".", ",");
+const FEW = 4, NAMES = { antes: "Antes do jogo", especial: "Jogadores e cantos", vivo: "Ao vivo" } as const;
+type Pick_ = { slip: SlipPick[]; togglePick: (pick: SlipPick) => void; bank: Bank | null };
+
+function Aposta({ e, g, slip, togglePick, bank }: { e: Entry; g: Group } & Pick_) {
+  const p = e.pick, result = p.won ?? null, going = result === null ? p.agora?.decidida ?? null : null, free = result === null && !e.aviso?.startsWith("Está") && !e.aviso?.startsWith("Não") && (g.fase === "pre" || (e.origem === "vivo" && g.fase === "in")), active = slip.some((s) => s.id === e.slipId);
+  return (
+    <li className={`prog-aposta is-${e.origem}${result === true ? " is-certa" : result === false ? " is-errada" : ""}`}>
+      <span className="prog-hipotese">{result === null ? percentText(p.probability) : result ? <Check size={20} strokeWidth={3} aria-label="Certa" /> : <X size={20} strokeWidth={3} aria-label="Errada" />}</span>
+      <div>
+        <strong>{p.title}</strong>
+        <small>{e.origem === "vivo" ? <><b className="prog-vivo">Ao vivo</b> {pt(e.quando ?? "")}</> : NAMES[e.origem]}{going === null ? "" : going ? ", já ganha" : ", já perdida"}</small>
+        {e.aviso && <small className="day-pick-aviso">{e.aviso}</small>}
+        {free && bank && <small><Valor probability={p.probability} odds={p.odds} casa={p.casa === true} bank={bank} /></small>}
+        {e.porque && <details className="coupon-why"><summary>Porquê</summary><p>{e.porque}</p></details>}
+      </div>
+      {free ? (
+        <button type="button" className="secondary-btn" aria-pressed={active} aria-label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, ${p.match}`}
+          onClick={() => togglePick({ id: e.slipId, matchId: p.matchId, match: `${g.casa} vs ${g.fora}`, league: g.liga, market: p.market, selection: p.selection ?? p.title, odds: p.odds, oddsSource: p.casa ? "book" : "fair", probability: p.probability, sport: g.sport, kickoff: g.inicio })}>
+          <b>{two(p.odds)}</b><small>{active ? "no boletim" : p.casa ? "na casa" : "mínima"}</small>
+        </button>
+      ) : <b className="prog-odd">{two(p.odds)}</b>}
+    </li>
+  );
+}
+function Jogo({ g, onOpen, ...pick }: { g: Group; onOpen: (g: Group) => void } & Pick_) {
+  const [all, setAll] = useState(false), shown = all ? g.apostas : g.apostas.slice(0, FEW);
+  return (
+    <article className={`prog-jogo is-${g.fase}`} aria-label={`${g.casa} – ${g.fora}`}>
+      <button type="button" className="prog-cabeca" onClick={() => onOpen(g)} aria-label={`Ver o jogo ${g.casa} – ${g.fora}`}>
+        <span className="prog-escudos">{g.logos[0] || g.logos[1] || g.sport === "football" ? <><TeamCrest name={g.casa} logo={g.logos[0]} size={26} /><TeamCrest name={g.fora} logo={g.logos[1]} size={26} /></> : <SportIcon sport={g.sport} size={24} />}</span>
+        <span className="prog-nomes"><strong>{g.casa} – {g.fora}</strong><small>{g.liga}</small></span>
+        <span className="prog-estado">{g.fase === "in" ? <><b className="coupon-live">{g.marcador || "Em direto"}</b><small>{pt(g.detalhe)}</small></> : g.fase === "post" ? <><b>{g.marcador}</b><small>Fim</small></> : <><time dateTime={g.inicio}>{lisbonTime(g.inicio)}</time>{g.fase === "espera" && <small>à espera</small>}</>}</span>
+      </button>
+      <ul>{shown.map((e) => <Aposta key={e.key} e={e} g={g} {...pick} />)}</ul>
+      {shown.length < g.apostas.length && <button type="button" className="link-btn" onClick={() => setAll(true)}>Mais {g.apostas.length - shown.length} deste jogo</button>}
+    </article>
+  );
+}
+const STATE = { aberta: "aberta", ganha: "certa", perdida: "errada", nula: "não conta" } as const;
+/** Uma múltipla numa linha; ao abrir, mostra os jogos. */
+function LinhaMultipla({ m, slip, togglePick }: { m: Multi; slip: SlipPick[]; togglePick: (pick: SlipPick) => void }) {
+  const state = multiState(m), done = m.pernas.filter((l) => l.won).length;
+  return (
+    <details className={`prog-multipla is-${state}`}>
+      <summary><span><strong>{multiName(m)}</strong><small>{m.pernas.length} jogos, {done} {done === 1 ? "certo" : "certos"}</small></span><span className="prog-estado"><b>{two(multiOdds(m))}</b><small>{STATE[state]}</small></span><ChevronDown size={18} aria-hidden="true" /></summary>
+      <Multipla multi={m} slip={slip} togglePick={togglePick} />
+    </details>
+  );
+}
+export function Contagem({ t }: { t: Tally }) {
+  return <p className="prog-conta" aria-live="polite"><span><b>{t.total}</b> {t.total === 1 ? "prognóstico" : "prognósticos"}</span><span className="is-certa"><b>{t.certas}</b> {t.certas === 1 ? "certo" : "certos"}</span><span className="is-errada"><b>{t.erradas}</b> {t.erradas === 1 ? "errado" : "errados"}</span><span><b>{t.abertas}</b> por decidir</span></p>;
+}
+
+/** Todos os prognósticos do dia, de todos os desportos, por jogo e por hora. Os feitos ao vivo entram aqui mal saem. */
+export default function Prognosticos({ day, matches, offset, sport, onSport, slip, togglePick, onOpen, onSeeMultis, onNextDay, reserva }: {
+  /** AAAA-MM-DD */ day: string; matches: readonly MatchView[]; offset: number; sport: SportChoice; onSport: (sport: SportChoice) => void;
+  slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onOpen: (id: string, sport: AnySport, home: string) => void; onSeeMultis: () => void; onNextDay?: () => void;
+  /** Contas feitas neste aparelho, para dias que ainda não têm registo. */ reserva: ReactNode;
+}) {
+  const { events } = useDesportos(offset);
+  const registry = useRegisto(), especiais = useEspeciais(), everyMulti = useMultiplas(), bank = useBank();
+  const [tipo, setTipo] = useState<Filter["tipo"] | "multiplas">("tudo"), [risco, setRisco] = useState<Filter["risco"]>("all"), [sharing, setSharing] = useState("");
+  const [shared, setShared] = useState<PublicPicks | null>(null);
+  useEffect(() => { let on = true; void fetchPublicPicks().then((f) => { if (on && f) setShared(f); }); return () => { on = false; }; }, [registry.em]);
+  const jogos = useMemo(() => infoOf(matches, events), [matches, events]);
+  const all = useMemo(() => {
+    const byId = new Map(matches.map((m) => [m.id, m])), paused = shared?.pausa === true;
+    return entriesOf({ day, futebol: registry.futebol, outras: registry.outras, vivo: registry.vivo, especiais }).filter((e) => !paused || e.pick.won !== undefined)
+      // As que faltam jogar mostram a percentagem de agora, igual à das outras páginas.
+      .map((e) => (e.origem === "antes" && !e.pick.sport && e.pick.won === undefined && byId.get(e.pick.matchId)?.phase === "pre" ? { ...e, pick: { ...e.pick, ...currentNumbers(e.pick, byId.get(e.pick.matchId)) } } : e));
+  }, [day, registry, especiais, matches, shared]);
+  const counts = useMemo(() => { const out = new Map<AnySport, number>(); for (const e of all) { const s = sportOf(e.pick, e.origem); out.set(s, (out.get(s) ?? 0) + 1); } return out; }, [all]);
+  const multis = everyMulti.filter((m) => m.day === day && (sport === "all" || m.pernas.some((l) => (l.sport ?? "football") === sport))), sharedMultis = everyMulti.filter((m) => m.day === day && !m.nula).length, withMultis = (tipo === "tudo" || tipo === "multiplas") && risco === "all" && multis.length > 0;
+  const entries = tipo === "multiplas" ? [] : all.filter((e) => passes(e, { desporto: sport, tipo, risco })), groups = groupByGame(entries, jogos, Date.now());
+  const tally = tallyOf([...entries.map((e) => e.pick), ...(withMultis && (sport === "all" || tipo === "multiplas") ? multis.filter((m) => !m.nula) : [])]);
+  const hours = [...new Set(groups.filter((g) => g.fase === "pre").map((g) => lisbonTime(g.inicio)))], pick = { slip, togglePick, bank }, watched = tiersUnderWatch(shared?.escolhas ?? []);
+  const today = dayOf(new Date().toISOString()), open = (g: Group) => onOpen(g.id, g.sport, g.casa), draw = (list: Group[]) => <div className="prog-lista">{list.map((g) => <Jogo key={g.id} g={g} onOpen={open} {...pick} />)}</div>;
+  const section = (id: string, name: string, list: Group[]) => list.length > 0 && <section aria-labelledby={`prog-${id}`}><h2 id={`prog-${id}`}>{name}</h2>{draw(list)}</section>;
+  if (!registry.pronto) return <div className="skeleton-grid" aria-label="A carregar prognósticos">{[0, 1, 2].map((i) => <div className="skeleton-card" key={i}><div className="skeleton-line w-40" /><div className="skeleton-line w-85" /></div>)}</div>;
+  // Os dias mais à frente ainda não têm registo público.
+  if (!all.length && day > today && shared?.pausa !== true) return <>{reserva}</>;
+  return (
+    <div className="prognosticos">
+      <FiltroDesporto value={sport} onChange={onSport} counts={counts} extra={sharedMultis} />
+      <div className="prog-barra">
+        <Contagem t={tally} />
+        <div className="results-filters">
+          <select value={tipo} onChange={(e) => setTipo(e.target.value as typeof tipo)} aria-label="Tipo de prognóstico"><option value="tudo">Todos os tipos</option><option value="antes">Antes do jogo</option><option value="vivo">Ao vivo</option><option value="especial">Jogadores e cantos</option><option value="multiplas">Múltiplas</option></select>
+          <select value={risco} onChange={(e) => setRisco(e.target.value as Filter["risco"])} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="grandes">Odds de 2 a 4</option></select>
+        </div>
+      </div>
+      {shared?.pausa && <p className="notice-box" role="status">As recomendações estão em pausa. Os resultados anteriores continuam à vista.</p>}
+      {watched.length > 0 && !shared?.pausa && day >= today && <p className="notice-box" role="status">Em observação: {TIERS.filter(({ id }) => watched.includes(id)).map(({ name }) => name).join(" e ")}. Temos acertado menos do que o previsto; leva estas percentagens com cautela.</p>}
+      {day > today && <p className="muted-inline">Ainda podem mudar até ao próprio dia. Contam nos resultados as que ficarem.</p>}
+      {section("in", "A decorrer", groups.filter((g) => g.fase === "in" || g.fase === "espera"))}
+      {withMultis && <section aria-labelledby="prog-multiplas"><h2 id="prog-multiplas">Múltiplas</h2><div className="prog-multiplas">{multis.map((m) => <LinhaMultipla key={m.id} m={m} slip={slip} togglePick={togglePick} />)}</div><button type="button" className="link-btn" onClick={onSeeMultis}>Abrir a página das múltiplas</button></section>}
+      <div className="prog-horas">{hours.map((hour) => { const list = groups.filter((g) => g.fase === "pre" && lisbonTime(g.inicio) === hour); return <div key={hour} className={list.length > 1 ? "is-cheia" : undefined}>{section(`h${hour.replace(":", "")}`, hour, list)}</div>; })}</div>
+      {section("post", "Terminados", groups.filter((g) => g.fase === "post"))}
+      {entries.some((e) => (e.pick as { fonte?: string }).fonte === "nfl") && <p className="fine-print">Números da NFL: <a href="https://github.com/nflverse/nflverse-data" target="_blank" rel="noopener">nflverse</a>, CC BY 4.0.</p>}
+      {events.some((e) => e.slugs) && <LiveCredit />}
+      {!groups.length && !withMultis && (
+        <div className="empty-box"><div className="stack-sm">
+          <span>{all.length ? "Nenhum prognóstico corresponde ao que escolheste." : day < today ? "Não há prognósticos guardados deste dia." : "Ainda não há prognósticos para este dia. São feitos de manhã, a partir das 8h."}</span>
+          {!all.length && onNextDay && <button type="button" className="primary-btn" onClick={onNextDay}>Ver o dia seguinte</button>}
+        </div></div>
+      )}
+      {day >= today && all.some((e) => e.origem === "antes" && !e.pick.sport) && !shared?.pausa && (
+        <button type="button" className="secondary-btn share-image" disabled={sharing === "a preparar"} onClick={() => { setSharing("a preparar"); void sharePicks(all.filter((e) => e.origem === "antes" && !e.pick.sport).map((e) => e.pick), day).then((done) => setSharing(done ?? "")).catch(() => setSharing("falhou")); }}>
+          <ImageDown size={18} /> <span aria-live="polite">{{ "a preparar": "A preparar…", partilhada: "Imagem partilhada", guardada: "Imagem guardada", falhou: "Não consegui criar a imagem" }[sharing] ?? "Partilhar como imagem"}</span>
+        </button>
+      )}
+    </div>
+  );
+}

@@ -110,20 +110,20 @@ function Form({ event, form }: { event: MultiSportEvent; form: SportForm }) {
 
 /** Cartão de um jogo de outra modalidade, igual ao do futebol mas sem empate. */
 export default function SportCard({
-  event, day, summary, onSummaryLoaded, openRequest, onOpened, slip, togglePick,
+  event, day, summary: given, onSummaryLoaded, openRequest, onOpened, slip, togglePick,
 }: {
   event: MultiSportEvent;
   /** Dia aberto na página, em AAAAMMDD. */
   day: string;
   summary: MultiSportEventSummary | null;
-  onSummaryLoaded: (summary: MultiSportEventSummary) => void;
+  onSummaryLoaded?: (summary: MultiSportEventSummary) => void;
   /** Pedido para abrir vindo da lista de mais prováveis. */
   openRequest: boolean;
   onOpened: () => void;
   slip: SlipPick[];
   togglePick?: (pick: SlipPick) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(false), [read, setRead] = useState<MultiSportEventSummary | null>(null), summary = given ?? read;
   const [loading, setLoading] = useState(false);
   const cardRef = useRef<HTMLElement>(null), places = eventPlaces(usePlaces(), event);
   const { phase, analysis } = event;
@@ -147,7 +147,7 @@ export default function SportCard({
     let active = true;
     setLoading(true);
     void loadMultiSportEventSummary(event.espnSport!, event.espnSlug!, event.id)
-      .then((data) => { if (active) onSummaryLoaded(data); })
+      .then((data) => { if (active) { setRead(data); onSummaryLoaded?.(data); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [expanded, summary, official, event.id]);

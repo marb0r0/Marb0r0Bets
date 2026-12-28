@@ -30,7 +30,7 @@ test("um jogo ocupa um só aviso e nunca há mais de três", () => {
 });
 test("o toque num aviso abre o jogo certo", () => {
   assert.equal(scoreUrl({ sport: "football", matchId: "99", start: "2026-12-26T20:00:00Z" }), "/?jogo=99&dia=20261226");
-  assert.equal(pageFromUrl(scoreUrl({ sport: "hockey", matchId: "1" }).slice(1)), "Outras modalidades");
+  assert.equal(pageFromUrl(scoreUrl({ sport: "hockey", matchId: "1" }).slice(1)), "Jogos e mercados");
   assert.equal(pageFromUrl("?tab=matches"), "Jogos e mercados");
   assert.equal(pageFromUrl("?pagina=constructor"), null);
   assert.equal(pageFromUrl(""), null);

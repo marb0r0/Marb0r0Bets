@@ -86,7 +86,7 @@ import { NotificationToggle, OfflineIndicator, PWAInstallButton } from "./compon
 const OverviewPage = lazy(() => import("./components/OverviewPage"));
 const loadToday = () => import("./components/TodayPage");
 const TodayPage = lazy(loadToday);
-const MatchCenter = lazy(() => import("./components/MatchCenter"));
+const JogosPage = lazy(() => import("./components/JogosPage"));
 const BetSlipPanel = lazy(() =>
   import("./components/BetSlipPanel").then((module) => ({ default: module.BetSlipPanel }))
 );
@@ -94,7 +94,7 @@ const BetSlipDrawer = lazy(() =>
   import("./components/BetSlipPanel").then((module) => ({ default: module.BetSlipDrawer }))
 );
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
-const EspeciaisPage = lazy(() => import("./components/EspeciaisPage"));
+const Prognosticos = lazy(() => import("./components/PrognosticosPage"));
 const MultiplasPage = lazy(() => import("./components/MultiplasPage"));
 const DayPicksPage = lazy(() => import("./components/DayPicksPage"));
 const DecisionScannerConnected = lazy(() => import("./components/DecisionScannerConnected"));
@@ -105,7 +105,7 @@ const BetPerformance = lazy(() => import("./components/BetPerformance"));
 const IntelligenceHub = lazy(() => import("./components/IntelligenceHub"));
 const SimulatorPanel = lazy(() => import("./components/SimulatorPanel"));
 const SportPicksPage = lazy(() => import("./components/sports/SportPicksPage"));
-const SportsHub = lazy(() => import("./components/SportsHub"));
+const SportStandings = lazy(() => import("./components/sports/SportStandings"));
 const Challenge1to1M = lazy(() => import("./components/Challenge1to1M"));
 const BaseDados = lazy(() => import("./components/BaseDados"));
 const Preferencias = lazy(() => import("./components/Preferencias"));
@@ -120,6 +120,7 @@ import { herePlace, takePlace } from "./lib/stale-build";
 import { keepFresher, keepSame, needsLive } from "./lib/ao-vivo";
 import { useFavorites } from "./lib/favoritos";
 import { rememberOdds } from "./lib/odds-vistas";
+import { SPORT_NAME } from "./lib/sport-names";
 import { gameFromUrl, gameUrl } from "./lib/partilha";
 import { setFeedTime } from "./lib/feed-idade";
 import { applyContrast, applyTheme, followSystemTheme, loadPrefs, type Theme } from "./lib/preferencias";
@@ -150,16 +151,17 @@ import { useAvisos, watchMatch } from "./hooks/useAvisos";
 import { pageFromUrl, useBackButton } from "./lib/endereco";
 import { OPEN_EVENT } from "./lib/app-notifications";
 import { pt } from "./pt/texto";
-import type { OtherSport } from "./lib/multi-sport-types";
+import type { SportChoice } from "./components/FiltroDesporto";
 
 const NAV_ITEMS: Array<{ page: Page; icon: typeof LayoutDashboard; more?: boolean }> = [
   { page: "Visão geral", icon: CalendarDays },
   { page: "Jogos e mercados", icon: Crosshair },
   { page: "Scanner e simulador", icon: Target },
   { page: "Conversa ao vivo", icon: MessagesSquare },
-  { page: "As minhas apostas", icon: Wallet },
+  { page: "Resultados", icon: Activity },
+  { page: "Múltiplas", icon: Ticket, more: true },
+  { page: "As minhas apostas", icon: Wallet, more: true },
   { page: "Equipas e ligas", icon: Trophy, more: true },
-  { page: "Outras modalidades", icon: Activity, more: true },
   { page: "Modelos e auditoria", icon: BrainCircuit, more: true },
 ];
 
@@ -180,14 +182,13 @@ export default function App() {
   authStateRef.current = authState;
   const [authEnabled, setAuthEnabled] = useState(true);
   const [intelligenceTab, setIntelligenceTab] = useState<HubTab>("decisions");
-  const [scannerTab, setScannerTab] = useState<"scanner" | "results" | "simulator">("scanner");
-  const [betsTab, setBetsTab] = useState<"performance" | "slip" | "analysis">("performance");
+  const [betsTab, setBetsTab] = useState<"performance" | "slip" | "analysis" | "simulator">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [resultsView, setResultsView] = useState<ResultsView>("geral");
-  const [teamsView, setTeamsView] = useState<"minhas" | "ligas">("minhas"), followsTeams = useFavorites().some((f) => !f.match);
+  const [teamsView, setTeamsView] = useState<"minhas" | "ligas" | "modalidades">("minhas"), followsTeams = useFavorites().some((f) => !f.match), shownTeams = teamsView === "minhas" && !followsTeams ? "ligas" : teamsView;
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [picksSport, setPicksSport] = useState<"futebol" | "outras" | "multiplas" | "especiais">("futebol");
-  const [sportTab, setSportTab] = useState<"all" | OtherSport>("all");
+  // O desporto escolhido é o mesmo em Hoje, Jogos e Prognósticos.
+  const [sportTab, setSportTab] = useState<SportChoice>("all");
   const [sportsSearch, setSportsSearch] = useState("");
   const [slipDrawerOpen, setSlipDrawerOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -204,7 +205,7 @@ export default function App() {
   // Com a primeira página já no ecrã, traz as duas seguintes para abrirem sem espera.
   useEffect(() => {
     if (authState !== "authenticated") return;
-    const timer = window.setTimeout(() => { void import("./components/DayPicksPage"); void import("./components/MatchCenter"); void import("./components/DetalheJogo"); }, 4000);
+    const timer = window.setTimeout(() => { void import("./components/PrognosticosPage"); void import("./components/JogosPage"); void import("./components/DetalheJogo"); }, 4000);
     return () => window.clearTimeout(timer);
   }, [authState]);
   const handleClosePreferences = useCallback(() => setPrefsOpen(false), []);
@@ -221,12 +222,11 @@ export default function App() {
     const place = takePlace(window.sessionStorage, footballDateKey(0), Date.now());
     if (!place) return;
     if (Object.prototype.hasOwnProperty.call(PAGE_LABELS, place.pagina)) setPage(place.pagina as Page);
-    if (place.separador === "scanner" || place.separador === "results" || place.separador === "simulator") setScannerTab(place.separador);
-    if (place.desporto === "futebol" || place.desporto === "outras" || place.desporto === "multiplas" || place.desporto === "especiais") setPicksSport(place.desporto);
-    if (place.apostas === "performance" || place.apostas === "slip" || place.apostas === "analysis") setBetsTab(place.apostas);
+    if (place.desporto === "all" || place.desporto === "football" || Object.prototype.hasOwnProperty.call(SPORT_NAME, place.desporto)) setSportTab(place.desporto as SportChoice);
+    if (place.apostas === "performance" || place.apostas === "slip" || place.apostas === "analysis" || place.apostas === "simulator") setBetsTab(place.apostas);
     setDateOffset(clampOffset(place.dia));
   }, []);
-  useEffect(() => { herePlace({ pagina: page, separador: scannerTab, desporto: picksSport, apostas: betsTab, dia: dateOffset, hoje: footballDateKey(0) }); }, [page, scannerTab, picksSport, betsTab, dateOffset]);
+  useEffect(() => { herePlace({ pagina: page, separador: "", desporto: sportTab, apostas: betsTab, dia: dateOffset, hoje: footballDateKey(0) }); }, [page, sportTab, betsTab, dateOffset]);
   const slipRef = useRef(slip);
   slipRef.current = slip;
   const stakeRef = useRef(stake);
@@ -1411,11 +1411,7 @@ export default function App() {
     if (advice && advice.nao === null) setStake(advice.valor);
   }, []);
   const isoDay = footballDateKey(dateOffset).replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3");
-  const sportSwitch = (
-    <div className="sport-chips" role="tablist" aria-label="Prognósticos de">
-      {(["futebol", "outras", "multiplas", "especiais"] as const).map((id) => <button key={id} type="button" role="tab" aria-selected={picksSport === id} onClick={() => setPicksSport(id)}>{{ futebol: "Futebol", outras: "Outras modalidades", multiplas: "Múltiplas", especiais: "Jogadores e cantos" }[id]}</button>)}
-    </div>
-  );
+  const openSport = (home: string) => { setSportTab("all"); setSportsSearch(home); setPage("Jogos e mercados"); };
 
   const feedLabel =
     board?.feedStatus === "available"
@@ -1572,7 +1568,7 @@ export default function App() {
           onClose={closeAlert}
           onOpen={(alert) => {
             if (alert.sport === "football") { setInspectedMatchId(alert.matchId); return; }
-            setSportsSearch(alert.home.name); setSportTab("all"); setPage("Outras modalidades");
+            openSport(alert.home.name);
           }}
         />
         <HighlightsBar
@@ -1584,9 +1580,7 @@ export default function App() {
               return;
             }
             setDateOffset(item.day);
-            setSportsSearch(item.home.name);
-            setSportTab("all");
-            setPage("Outras modalidades");
+            openSport(item.home.name);
           }}
         />
         <header className="topbar">
@@ -1662,12 +1656,12 @@ export default function App() {
           <div className="page-header">
             <div>
               <h1>{PAGE_LABELS[page]}</h1>
-              {(page === "Visão geral" || page === "Jogos e mercados" || (page === "Scanner e simulador" && scannerTab !== "results")) && <DataAge at={boardIsCurrent && !loading ? board?.generatedAt : undefined} />}
+              {(page === "Visão geral" || page === "Jogos e mercados" || page === "Scanner e simulador") && <DataAge at={boardIsCurrent && !loading ? board?.generatedAt : undefined} />}
             </div>
 
             {(page === "Jogos e mercados" ||
               page === "Scanner e simulador" ||
-              page === "Outras modalidades" ||
+              page === "Resultados" ||
               page === "1 a 1 milhão") && (
               <DayPicker today={footballDateKey(0)} offset={dateOffset} onChange={setDateOffset} />
             )}
@@ -1725,9 +1719,9 @@ export default function App() {
                   togglePick={togglePick}
                   onInspectMatch={setInspectedMatchId}
                   onSeeAll={() => setPage("Jogos e mercados")}
-                  onSeeMultis={() => { setPicksSport("multiplas"); setScannerTab("scanner"); setPage("Scanner e simulador"); }}
-                  onSeePicks={() => { setScannerTab("scanner"); setPage("Scanner e simulador"); }}
-                  onSeeResults={() => { setResultsView("resumo"); setScannerTab("results"); setPage("Scanner e simulador"); }}
+                  sport={sportTab}
+                  onSport={setSportTab}
+                  onSeeResults={() => { setResultsView("resumo"); setPage("Resultados"); }}
                   renderFullPanel={() => (
                     <OverviewPage
                   board={board}
@@ -1772,7 +1766,13 @@ export default function App() {
           {page === "Jogos e mercados" && (
             <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Jogos e mercados">
               <Suspense fallback={<PanelSkeleton label="A carregar jogos e mercados…" />}>
-                <MatchCenter
+                <JogosPage
+                  key={sportsSearch}
+                  search={sportsSearch}
+                  offset={dateOffset}
+                  sport={sportTab}
+                  onSport={setSportTab}
+                  onStateMutated={scheduleServerPush}
                   matches={dayMatches}
                   totalBoardMatches={dayMatches.length}
                   highlightedTeams={highlightedTeams}
@@ -1797,59 +1797,21 @@ export default function App() {
           )}
 
           {page === "Scanner e simulador" && (
-            <div className="stack-lg">
-              <div className="segmented-tabs" role="tablist" aria-label="Ferramentas de análise">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scannerTab === "scanner"}
-                  className={scannerTab === "scanner" ? "seg-tab active" : "seg-tab"}
-                  onClick={() => setScannerTab("scanner")}
-                >
-                  Escolhas
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scannerTab === "results"}
-                  className={scannerTab === "results" ? "seg-tab active" : "seg-tab"}
-                  onClick={() => setScannerTab("results")}
-                >
-                  Resultados
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={scannerTab === "simulator"}
-                  className={scannerTab === "simulator" ? "seg-tab active" : "seg-tab"}
-                  onClick={() => setScannerTab("simulator")}
-                >
-                  Simulador
-                </button>
-              </div>
-              {scannerTab === "scanner" && picksSport === "especiais" ? (
-                <AppErrorBoundary resetKey={`${page}:especiais`} sectionLabel="Jogadores e cantos">
-                  <Suspense fallback={<PanelSkeleton label="A carregar…" />}>
-                    <EspeciaisPage head={sportSwitch} slip={slip} togglePick={togglePick} />
-                  </Suspense>
-                </AppErrorBoundary>
-              ) : scannerTab === "scanner" && picksSport === "multiplas" ? (
-                <AppErrorBoundary resetKey={`${page}:multiplas`} sectionLabel="Múltiplas">
-                  <Suspense fallback={<PanelSkeleton label="A carregar múltiplas…" />}>
-                    <MultiplasPage head={sportSwitch} slip={slip} togglePick={togglePick} />
-                  </Suspense>
-                </AppErrorBoundary>
-              ) : scannerTab === "scanner" && picksSport === "outras" ? (
-                <AppErrorBoundary resetKey={`${page}:outras:${dateOffset}`} sectionLabel="Prognósticos das outras modalidades">
-                  <Suspense fallback={<PanelSkeleton label="A carregar prognósticos…" />}>
-                    <SportPicksPage head={sportSwitch} dateOffset={dateOffset} slip={slip} togglePick={togglePick} onOpen={(home) => { setSportTab("all"); setSportsSearch(home); setPage("Outras modalidades"); }} />
-                  </Suspense>
-                </AppErrorBoundary>
-              ) : scannerTab === "scanner" ? (
-                <AppErrorBoundary resetKey={`${page}:scanner`} sectionLabel="Scanner de valor">
-                  <Suspense fallback={<PanelSkeleton label="A carregar prognósticos…" />}>
+            <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Prognósticos">
+              <Suspense fallback={<PanelSkeleton label="A carregar prognósticos…" />}>
+                <Prognosticos
+                  day={isoDay}
+                  offset={dateOffset}
+                  matches={dayMatches}
+                  sport={sportTab}
+                  onSport={setSportTab}
+                  slip={slip}
+                  togglePick={togglePick}
+                  onOpen={(id, sport, home) => { if (sport === "football") setInspectedMatchId(id); else openSport(home); }}
+                  onSeeMultis={() => setPage("Múltiplas")}
+                  onNextDay={dateOffset < MAX_DAY_OFFSET ? () => setDateOffset((v) => clampOffset(v + 1)) : undefined}
+                  reserva={<div className="stack-lg">
                     <DayPicksPage
-                      head={sportSwitch}
                       matches={dayMatches}
                       day={isoDay}
                       loading={loading || !boardIsCurrent}
@@ -1860,36 +1822,37 @@ export default function App() {
                       onInspectMatch={setInspectedMatchId}
                       onNextDay={dateOffset < MAX_DAY_OFFSET ? () => setDateOffset((v) => clampOffset(v + 1)) : undefined}
                     />
-                  </Suspense>
-                  {isAdmin() && <details className="admin-tools"><summary>Ferramentas do administrador</summary><div className="stack-lg">
+                    <section><h2>Outras modalidades</h2><SportPicksPage dateOffset={dateOffset} slip={slip} togglePick={togglePick} onOpen={openSport} /></section>
+                  </div>}
+                />
+                {isAdmin() && <details className="admin-tools"><summary>Ferramentas do administrador</summary><div className="stack-lg">
                   <SharpValueList key={dateOffset} matches={matches} slip={slip} togglePick={togglePick} />
-                  <Suspense fallback={<PanelSkeleton label="A carregar ferramentas…" />}>
-                    <DecisionScannerConnected
-                      matches={matches}
-                      records={forecastRecords}
-                      board={board}
-                      agentContexts={agentContexts}
-                      agentLearningState={agentLearningState}
-                      closingLines={closingLines}
-                      slip={slip}
-                      togglePick={togglePick}
-                      onInspectMatch={setInspectedMatchId}
-                    />
-                  </Suspense>
-                  </div></details>}
-                </AppErrorBoundary>
-              ) : scannerTab === "results" ? (
-                <AppErrorBoundary resetKey={`${page}:results`} sectionLabel="Resultados">
-                  <Suspense fallback={<PanelSkeleton label="A carregar resultados…" />}><Resultados view={resultsView} onView={setResultsView} day={isoDay} onDay={(day) => setDateOffset(clampOffset(dayOffset(day.replace(/-/g, ""), footballDateKey(0))))} /></Suspense>
-                </AppErrorBoundary>
-              ) : (
-                <AppErrorBoundary resetKey={`${page}:simulator`} sectionLabel="Simulador Monte Carlo">
-                  <Suspense fallback={<PanelSkeleton label="A carregar simulador Monte Carlo…" />}>
-                    <SimulatorPanel key={dateOffset} matches={dayMatches} />
-                  </Suspense>
-                </AppErrorBoundary>
-              )}
-            </div>
+                  <DecisionScannerConnected
+                    matches={matches}
+                    records={forecastRecords}
+                    board={board}
+                    agentContexts={agentContexts}
+                    agentLearningState={agentLearningState}
+                    closingLines={closingLines}
+                    slip={slip}
+                    togglePick={togglePick}
+                    onInspectMatch={setInspectedMatchId}
+                  />
+                </div></details>}
+              </Suspense>
+            </AppErrorBoundary>
+          )}
+
+          {page === "Múltiplas" && (
+            <AppErrorBoundary resetKey={page} sectionLabel="Múltiplas">
+              <Suspense fallback={<PanelSkeleton label="A carregar múltiplas…" />}><MultiplasPage slip={slip} togglePick={togglePick} /></Suspense>
+            </AppErrorBoundary>
+          )}
+
+          {page === "Resultados" && (
+            <AppErrorBoundary resetKey={page} sectionLabel="Resultados">
+              <Suspense fallback={<PanelSkeleton label="A carregar resultados…" />}><Resultados view={resultsView} onView={setResultsView} day={isoDay} onDay={(day) => setDateOffset(clampOffset(dayOffset(day.replace(/-/g, ""), footballDateKey(0))))} /></Suspense>
+            </AppErrorBoundary>
           )}
 
           {page === "Conversa ao vivo" && (
@@ -1900,9 +1863,9 @@ export default function App() {
                   slip={slip}
                   togglePick={togglePick}
                   onOpenGame={(id, kickoff) => openGameAt(kickoff, id)}
-                  onOpenSport={(home) => { setSportTab("all"); setSportsSearch(home); setPage("Outras modalidades"); }}
-                  onPicks={() => { setScannerTab("scanner"); setPage("Scanner e simulador"); }}
-                  onResults={() => { setResultsView("geral"); setScannerTab("results"); setPage("Scanner e simulador"); }}
+                  onOpenSport={openSport}
+                  onPicks={() => setPage("Scanner e simulador")}
+                  onResults={() => { setResultsView("geral"); setPage("Resultados"); }}
                 />
               </Suspense>
             </AppErrorBoundary>
@@ -1911,28 +1874,10 @@ export default function App() {
           {page === "Equipas e ligas" && (
             <AppErrorBoundary resetKey={page} sectionLabel="Equipas e ligas">
               <Suspense fallback={<PanelSkeleton label="A carregar equipas e ligas…" />}>
-                {followsTeams && <div className="segmented-tabs" role="tablist" aria-label="O que ver">
-                  <button type="button" role="tab" className={teamsView === "minhas" ? "seg-tab active" : "seg-tab"} aria-selected={teamsView === "minhas"} onClick={() => setTeamsView("minhas")}>As tuas equipas</button>
-                  <button type="button" role="tab" className={teamsView === "ligas" ? "seg-tab active" : "seg-tab"} aria-selected={teamsView === "ligas"} onClick={() => setTeamsView("ligas")}>Ligas e clubes</button>
-                </div>}
-                {followsTeams && teamsView === "minhas" ? <EquipasSeguidas matches={matches} onOpenGame={openGameAt} /> : <TeamHub />}
-              </Suspense>
-            </AppErrorBoundary>
-          )}
-
-          {page === "Outras modalidades" && (
-            <AppErrorBoundary resetKey={`${page}:${dateOffset}`} sectionLabel="Outras modalidades">
-              <Suspense fallback={<PanelSkeleton label="A carregar modalidades e mercados…" />}>
-                <SportsHub
-                  key={sportsSearch}
-                  initialSearch={sportsSearch}
-                  sport={sportTab}
-                  onSport={setSportTab}
-                  dateOffset={dateOffset}
-                  slip={slip}
-                  togglePick={togglePick}
-                  onStateMutated={scheduleServerPush}
-                />
+                <div className="segmented-tabs" role="tablist" aria-label="O que ver">
+                  {([["minhas", "As tuas equipas"], ["ligas", "Ligas e clubes"], ["modalidades", "Outras modalidades"]] as const).filter(([id]) => id !== "minhas" || followsTeams).map(([id, name]) => <button key={id} type="button" role="tab" className={shownTeams === id ? "seg-tab active" : "seg-tab"} aria-selected={shownTeams === id} onClick={() => setTeamsView(id)}>{name}</button>)}
+                </div>
+                {shownTeams === "minhas" ? <EquipasSeguidas matches={matches} onOpenGame={openGameAt} /> : shownTeams === "modalidades" ? <SportStandings /> : <TeamHub />}
               </Suspense>
             </AppErrorBoundary>
           )}
@@ -2015,11 +1960,12 @@ export default function App() {
                 >
                   Análise
                 </button>
+                <button type="button" role="tab" aria-selected={betsTab === "simulator"} className={betsTab === "simulator" ? "seg-tab active" : "seg-tab"} onClick={() => setBetsTab("simulator")}>Simulador</button>
               </div>
               {betsTab !== "slip" ? (
                 <AppErrorBoundary resetKey={`${page}:perf`} sectionLabel="Desempenho das apostas">
                   <Suspense fallback={<PanelSkeleton label="A carregar desempenho e banca…" />}>
-                    {betsTab === "analysis" ? <BetPerformance /> : <MinhasApostas onPicks={() => { setScannerTab("scanner"); setPage("Scanner e simulador"); }} onSlip={() => setBetsTab("slip")} />}
+                    {betsTab === "simulator" ? <SimulatorPanel key={dateOffset} matches={dayMatches} /> : betsTab === "analysis" ? <BetPerformance /> : <MinhasApostas onPicks={() => setPage("Scanner e simulador")} onSlip={() => setBetsTab("slip")} />}
                   </Suspense>
                 </AppErrorBoundary>
               ) : (
@@ -2126,7 +2072,7 @@ export default function App() {
             { page: "Jogos e mercados" as Page, icon: Crosshair },
             { page: "Scanner e simulador" as Page, icon: Target },
             { page: "Conversa ao vivo" as Page, icon: MessagesSquare },
-            { page: "As minhas apostas" as Page, icon: Wallet },
+            { page: "Resultados" as Page, icon: Activity },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -2154,7 +2100,8 @@ export default function App() {
           className={
             mobileNavOpen ||
             page === "Equipas e ligas" ||
-            page === "Outras modalidades" ||
+            page === "Múltiplas" ||
+            page === "As minhas apostas" ||
             page === "1 a 1 milhão" ||
             page === "Modelos e auditoria"
               ? "mobile-nav-btn active"
