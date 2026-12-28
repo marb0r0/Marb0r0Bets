@@ -1,3 +1,4 @@
+import { tidyName } from "./nome-equipa.ts";
 import { WORLD_NAMES, worldEvent, type WorldGame } from "./basquete-mundo.ts";
 import { isOwnSingles } from "./elo.ts";
 import { leaguesOnDay, SPORT_LEAGUES } from "./ligas-modalidades.ts";
@@ -158,8 +159,6 @@ function logoOf(c: RawCompetitor | undefined): string | null {
   return /^https:\/\/[a-z0-9.-]*espncdn\.com\//i.test(url) ? url : null;
 }
 
-/** A fonte escreve "SaÔne": uma maiúscula com acento no meio da palavra passa a minúscula. */
-export const tidyName = (name: string): string => name.replace(/([a-zà-ÿ])([À-ÖØ-Þ])(?=[a-zà-ÿ])/g, (_, a: string, b: string) => a + b.toLowerCase());
 function nameOf(c: RawCompetitor | undefined, fallback: string) {
   return tidyName(
     c?.team?.displayName ??

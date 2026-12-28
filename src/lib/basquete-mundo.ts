@@ -1,3 +1,4 @@
+import { tidyName } from "./nome-equipa.ts";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
 
 /** Campeonatos de basquetebol que a ESPN não dá, pela ordem em que interessam a quem está em Portugal. */
@@ -26,6 +27,6 @@ export type WorldGame = {
 export const worldSeason = (iso: string): string => { const d = new Date(iso); return String(d.getUTCFullYear() + (d.getUTCMonth() >= 7 ? 1 : 0)); };
 
 export const worldEvent = (g: WorldGame): MultiSportEvent => ({
-  id: g.id, sport: "basketball", competition: g.nome, leagueKey: g.liga, slugs: [g.slugCasa, g.slugFora], home: g.casa, away: g.fora, start: g.inicio, phase: g.fase, detail: g.detalhe,
+  id: g.id, sport: "basketball", competition: g.nome, leagueKey: g.liga, slugs: [g.slugCasa, g.slugFora], home: tidyName(g.casa), away: tidyName(g.fora), start: g.inicio, phase: g.fase, detail: g.detalhe,
   homeScore: g.pontos ? String(g.pontos[0]) : null, awayScore: g.pontos ? String(g.pontos[1]) : null, homeLogo: g.logoCasa, awayLogo: g.logoFora, odds: null, analysis: null,
 });
