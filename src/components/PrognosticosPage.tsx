@@ -100,8 +100,10 @@ export default function Prognosticos({ day, matches, offset, sport, onSport, sli
   const counts = useMemo(() => { const out = new Map<AnySport, number>(); for (const e of all) { const s = sportOf(e.pick, e.origem); out.set(s, (out.get(s) ?? 0) + 1); } return out; }, [all]);
   const multis = everyMulti.filter((m) => m.day === day && (sport === "all" || m.pernas.some((l) => (l.sport ?? "football") === sport))), sharedMultis = everyMulti.filter((m) => m.day === day && !m.nula).length, withMultis = (tipo === "tudo" || tipo === "multiplas") && risco === "all" && multis.length > 0;
   const entries = tipo === "multiplas" ? [] : all.filter((e) => passes(e, { desporto: sport, tipo, risco })), groups = groupByGame(entries, jogos, Date.now());
+  // Depois da meia-noite diz-se o dia, para não se confundir com o que já passou.
+  const hourOf = (g: Group) => { const own = dayOf(g.inicio); return `${lisbonTime(g.inicio)}${own === day ? "" : `, dia ${Number(own.slice(8))}`}`; };
   const tally = tallyOf([...entries.map((e) => e.pick), ...(withMultis && (sport === "all" || tipo === "multiplas") ? multis.filter((m) => !m.nula) : [])]);
-  const hours = [...new Set(groups.filter((g) => g.fase === "pre").map((g) => lisbonTime(g.inicio)))], pick = { slip, togglePick, bank }, watched = tiersUnderWatch(shared?.escolhas ?? []);
+  const hours = [...new Set(groups.filter((g) => g.fase === "pre").map(hourOf))], pick = { slip, togglePick, bank }, watched = tiersUnderWatch(shared?.escolhas ?? []);
   const today = dayOf(new Date().toISOString()), open = (g: Group) => onOpen(g.id, g.sport, g.casa), draw = (list: Group[]) => <div className="prog-lista">{list.map((g) => <Jogo key={g.id} g={g} onOpen={open} {...pick} />)}</div>;
   const section = (id: string, name: string, list: Group[]) => list.length > 0 && <section aria-labelledby={`prog-${id}`}><h2 id={`prog-${id}`}>{name}</h2>{draw(list)}</section>;
   if (!registry.pronto) return <div className="skeleton-grid" aria-label="A carregar prognósticos">{[0, 1, 2].map((i) => <div className="skeleton-card" key={i}><div className="skeleton-line w-40" /><div className="skeleton-line w-85" /></div>)}</div>;
@@ -122,7 +124,7 @@ export default function Prognosticos({ day, matches, offset, sport, onSport, sli
       {day > today && <p className="muted-inline">Ainda podem mudar até ao próprio dia. Contam nos resultados as que ficarem.</p>}
       {section("in", "A decorrer", groups.filter((g) => g.fase === "in" || g.fase === "espera"))}
       {withMultis && <section aria-labelledby="prog-multiplas"><h2 id="prog-multiplas">Múltiplas</h2><div className="prog-multiplas">{multis.map((m) => <LinhaMultipla key={m.id} m={m} slip={slip} togglePick={togglePick} />)}</div><button type="button" className="link-btn" onClick={onSeeMultis}>Abrir a página das múltiplas</button></section>}
-      <div className="prog-horas">{hours.map((hour) => { const list = groups.filter((g) => g.fase === "pre" && lisbonTime(g.inicio) === hour); return <div key={hour} className={list.length > 1 ? "is-cheia" : undefined}>{section(`h${hour.replace(":", "")}`, hour, list)}</div>; })}</div>
+      <div className="prog-horas">{hours.map((hour) => { const list = groups.filter((g) => g.fase === "pre" && hourOf(g) === hour); return <div key={hour} className={list.length > 1 ? "is-cheia" : undefined}>{section(`h${hour.replace(/\D/g, "")}`, hour, list)}</div>; })}</div>
       {section("post", "Terminados", groups.filter((g) => g.fase === "post"))}
       {entries.some((e) => (e.pick as { fonte?: string }).fonte === "nfl") && <p className="fine-print">Números da NFL: <a href="https://github.com/nflverse/nflverse-data" target="_blank" rel="noopener">nflverse</a>, CC BY 4.0.</p>}
       {events.some((e) => e.slugs) && <LiveCredit />}
