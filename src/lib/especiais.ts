@@ -138,7 +138,8 @@ export function learnPlayers(fonte: PlayerSource, file: PlayerFile): { model: Pl
 }
 const WHAT: Record<Stat, [one: string, many: string]> = { cantos: ["canto", "cantos"], remates: ["remate", "remates"], alvo: ["remate à baliza", "remates à baliza"], pontos: ["ponto", "pontos"], triplos: ["triplo", "triplos"], ressaltos: ["ressalto", "ressaltos"], assistencias: ["assistência", "assistências"] };
 const comma = (v: number) => v.toFixed(1).replace(".", ",");
-export const playerTitle = (nome: string, estat: Stat, meta: number): string => `${nome} ${estat === "pontos" ? "marca" : "faz"} ${meta} ou mais ${WHAT[estat][meta === 1 ? 0 : 1]}`;
+const orMore = (estat: Stat, meta: number) => (meta === 1 ? `pelo menos 1 ${WHAT[estat][0]}` : `${meta} ou mais ${WHAT[estat][1]}`);
+export const playerTitle = (nome: string, estat: Stat, meta: number): string => `${nome} ${estat === "pontos" ? "marca" : "faz"} ${orMore(estat, meta)}`;
 
 export type NextGame = { id: string; inicio: string; casa: string; fora: string; casaId: string; foraId: string; liga: string; logos?: [string | null, string | null]; /** Diferença de golos que as odds preveem. */ dif?: number };
 type Candidate = SpecialPick & { band: BandId; rank: number };
@@ -241,7 +242,7 @@ export function learnTeams(leagues: ReadonlyMap<string, readonly TeamRow[]>, dif
 export function teamTitle(g: Pick<NextGame, "casa" | "fora">, { estat, quem, lado, meta }: Pick<TeamBet, "estat" | "quem" | "lado" | "meta">): string {
   if (quem === "jogo") return `${lado === "mais" ? "Mais" : "Menos"} de ${lado === "mais" ? meta - 1 : meta},5 ${WHAT[estat][1]} no jogo`;
   const who = quem === "casa" ? g.casa : g.fora;
-  return lado === "mais" ? `${who} faz ${meta} ou mais ${WHAT[estat][meta === 1 ? 0 : 1]}` : `${who} faz no máximo ${meta} ${WHAT[estat][meta === 1 ? 0 : 1]}`;
+  return lado === "mais" ? `${who} faz ${orMore(estat, meta)}` : `${who} faz no máximo ${meta} ${WHAT[estat][meta === 1 ? 0 : 1]}`;
 }
 export function teamCandidates(models: ReadonlyMap<string, TeamModel>, games: readonly NextGame[], prova: Cells, ligaDe: (g: NextGame) => string): Candidate[] {
   return games.flatMap((g) => {

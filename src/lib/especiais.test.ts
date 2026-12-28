@@ -44,7 +44,7 @@ test("equipas: cantos e remates aprendem-se do histórico e fecham com os númer
   assert.ok(list.length > 3);
   assert.equal(chooseSpecials([], list, NOW).length, 1, "nas equipas, uma por jogo");
   assert.equal(teamTitle(game, { estat: "cantos", quem: "jogo", lado: "menos", meta: 9 }), "Menos de 9,5 cantos no jogo");
-  assert.equal(teamTitle(game, { estat: "alvo", quem: "casa", lado: "mais", meta: 1 }), "E13 faz 1 ou mais remates à baliza".replace("remates", "remate"));
+  assert.equal(teamTitle(game, { estat: "alvo", quem: "casa", lado: "mais", meta: 1 }), "E13 faz pelo menos 1 remate à baliza");
   assert.equal(teamTitle(game, { estat: "remates", quem: "fora", lado: "menos", meta: 11 }), "E2 faz no máximo 11 remates");
 });
 
