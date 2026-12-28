@@ -9,7 +9,8 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 
 const DIST = path.resolve("dist"), TYPES = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".webp": "image/webp", ".png": "image/png", ".woff2": "font/woff2" };
-const now = Date.now(), at = (minutes) => new Date(now + minutes * 60_000).toISOString(), day = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
+// O teste corre sempre como se fossem 15h: à noite os jogos inventados passavam para o dia seguinte.
+const now = Date.parse(`${new Date().toISOString().slice(0, 10)}T15:00:00Z`), at = (minutes) => new Date(now + minutes * 60_000).toISOString(), day = (iso) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" });
 // Perto da meia-noite os jogos de teste mudavam de dia: ficam sempre dentro do dia de hoje.
 const today = (iso) => day(iso) === day(at(0)) ? iso : at(iso > at(0) ? 1 : -1);
 const team = (id, name, homeAway, score, state) => ({ homeAway, score: state === "pre" ? "0" : String(score), team: { id, displayName: name, abbreviation: name.slice(0, 3).toUpperCase() }, form: "WWDLW", records: [{ type: "total", summary: "8-4-3" }] });
@@ -76,6 +77,7 @@ const browser = await chromium.launch(process.env.CHROME ? { executablePath: pro
 const check = (ok, text) => { if (!ok) problems.push(text); };
 for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
   const context = await browser.newContext({ viewport, serviceWorkers: "block", locale: "pt-PT", timezoneId: "Europe/Lisbon", isMobile: screen.startsWith("telemovel"), hasTouch: screen.startsWith("telemovel") }), page = await context.newPage(), name = `${id}, ${screen}`;
+  await context.clock.install({ time: now });
   page.on("pageerror", (error) => problems.push(`${name}: ${error.message}`));
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());

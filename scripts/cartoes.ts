@@ -4,7 +4,8 @@ import { parseMonth } from "../src/lib/espn-month.ts";
 export type CardRow = [kickoff: string, home: string, away: string, marks: number[], id?: string];
 type State = { meses: Record<string, string>; /** Meses que responderam com erro: voltam a pedir-se passada uma semana. */ vazios?: Record<string, string> };
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: number; log: (line: string) => void; pause: () => Promise<unknown>; leagues: readonly string[]; fetcher?: typeof fetch };
-const BUDGET = 70, MONTHS = 26, DAY = 86_400_000;
+/** Só os primeiros dias leem tantos meses: depois de cheio, são poucos por dia. */
+const BUDGET = 260, MONTHS = 26, DAY = 86_400_000;
 export async function collectCards({ read, write, now, log, pause, leagues, fetcher = fetch }: Tools): Promise<void> {
   const state = read<State>("cartoes/estado.json", { meses: {} }), today = new Date(now), wanted: Array<{ id: string; month: string; key: string }> = [];
   for (let back = 0; back < MONTHS; back++) for (const id of leagues) {

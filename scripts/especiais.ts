@@ -1,7 +1,9 @@
 /** Recolhe os números dos jogadores e publica as escolhas dos mercados especiais. Corre dentro de recolher.ts. */
-import { chooseSpecials, isOpenSpecial, reserveSpecials, SOURCE_NAME, learnPlayers, learnTeams, playerCandidates, playerSeen, proven, settleSpecial, teamCandidates, teamSeen, type NextGame, type PlayerFile, type PlayerGame, type PlayerLine, type SpecialFile, type SpecialPick, type TeamRow } from "../src/lib/especiais.ts";
+import { chooseSpecials, isOpenSpecial, reserveSpecials, SOURCE_NAME, learnPlayers, learnTeams, CARD_STATS, PLAYER_STATS, playerCandidates, playerSeen, proven, settleSpecial, teamCandidates, teamSeen, type NextGame, type PlayerFile, type PlayerGame, type PlayerLine, type SpecialFile, type SpecialPick, type TeamRow } from "../src/lib/especiais.ts";
 import { APP_URL } from "../src/lib/app-url.ts";
 import { packHistory, type MonthGame } from "../src/lib/espn-month.ts";
+import { BREAK_PROOF, type NbaGame, type NbaLive } from "../src/lib/conversa-nba.ts";
+import { learnBreaks } from "../src/lib/nba-vivo.ts";
 import type { MatchView } from "../src/lib/football.ts";
 import type { PriceRow } from "../src/lib/market-strength.ts";
 import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
@@ -85,6 +87,13 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
     files[sport] = file; jogos[sport] = Object.keys(file).length; Object.assign(prova, own);
     for (const d of [-1, 0, 1]) { for (const g of readNext(await get(`${slug}/scoreboard?dates=${new Date(now + d * DAY).toISOString().slice(0, 10).replace(/-/g, "")}&limit=100`), sport.toUpperCase(), now)) games.set(g.id, g); await pause(); }
     pool.push(...playerCandidates(model, [...games.values()], own));
+    if (sport === "nba") {
+      // Os jogos já começados ficam com as contas de antes: a recolha corre a meio deles.
+      const live = learnBreaks(file, Object.fromEntries(Object.entries(quarters).filter((e): e is [string, QuarterGame] => "j" in e[1]))), going = Object.fromEntries(Object.entries(read<NbaLive | null>("nba-vivo.json", null)?.medias ?? {}).filter(([, g]) => g.inicio <= now && now - g.inicio < 5 * 3_600_000));
+      const medias = Object.fromEntries([...games.values()].map((g): [string, NbaGame] => [g.id, { inicio: Date.parse(g.inicio), j: Object.fromEntries([...model.pessoas].filter(([id, p]) => (p.eq === g.casaId || p.eq === g.foraId) && model.steady(id)).map(([id, p]) => [id, [p.nome, PLAYER_STATS.nba.map((_, s) => { const mean = model.mean(id, s, p.eq === g.casaId ? g.foraId : g.casaId); return mean === null ? null : Number(mean.toFixed(2)); })]])) }]));
+      write("nba-vivo.json", { em: new Date(now).toISOString(), ...live, medias: { ...medias, ...going } } satisfies NbaLive);
+      log(`nba ao vivo: ${live.jogos} jogos de prova, ${Object.values(live.prova).filter((c) => c.n >= BREAK_PROOF && proven(c)).length} tipos provados, ${Object.keys(medias).length} jogos por vir`);
+    }
   } catch (error) { log(`jogadores ${sport}: ${error instanceof Error ? error.message : error}`); }
   try {
     const before_ = read<NflSaved | null>("jogadores/nfl.json", null), saved = await collectNfl(before_, now, fetcher).catch((error) => { if (!before_) throw error; log(`nfl: ${error instanceof Error ? error.message : error}. Fica o que já havia.`); return before_; }), out = new Set(saved.fora);
@@ -142,6 +151,11 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
   Object.assign(prova, teams.prova); jogos.equipas = teams.jogos;
   // Só jogos com odds: a força relativa das equipas vem delas.
   pool.push(...teamCandidates(teams.models, soon.filter((g) => g.dif !== undefined), teams.prova, (g) => leagueOf.get(g.id) ?? ""));
+  // Amarelos: outra recolha, os mesmos cálculos.
+  const cards = new Map(leagues.map((id) => [id, read<CardRow[]>(`cartoes/${id}.json`, []).map(([at, h, a, marks]): TeamRow => { const own = marks.filter((m) => m % 2 === 0).length; return [at, h, a, own, marks.length - own]; })])), booked = learnTeams(cards, difs, undefined, CARD_STATS);
+  Object.assign(prova, booked.prova);
+  pool.push(...teamCandidates(booked.models, soon.filter((g) => g.dif !== undefined), booked.prova, (g) => leagueOf.get(g.id) ?? ""));
+  log(`amarelos: ${booked.jogos} jogos de prova, ${Object.values(booked.prova).filter(proven).length} de ${Object.keys(booked.prova).length} tipos com prova`);
   const priced = soon.filter((g) => g.dif !== undefined && withPace.has(leagueOf.get(g.id) ?? "")).flatMap((g) => { const model = teams.models.get(leagueOf.get(g.id) ?? ""), means = model ? meansOf(model, g.casa, g.fora, g.dif) : {}; return means.cantos || means.alvo || means.remates ? [{ g, means }] : []; });
   pool.push(...priced.flatMap(({ g, means }) => (means.cantos ? earlyCandidates(g, means.cantos, pace.curvas.cantos, pace.prova) : [])));
   // Os jogos já começados ficam com as médias de antes: a recolha corre a meio deles e não as pode perder nem refazer.
@@ -153,6 +167,7 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
     if (p.estat === "cedo") { const own = known.find((x) => x.at === Date.parse(p.kickoff) && `${x.casa} – ${x.fora}` === p.match)?.cantos; return own ? own.filter((v) => v >> 1 <= EARLY && (p.quem === "jogo" || v % 2 === (p.quem === "casa" ? 0 : 1))).length : null; }
     if (p.fonte !== "equipas") return files[p.fonte] ? playerSeen(files[p.fonte]!, p) : null;
     const g = done.get(p.matchId);
+    if (p.estat === "amarelos") { if (!g?.lances || g.prolongamento) return null; const own = g.amarelos.filter(([, side]) => side === 0).length; return p.quem === "casa" ? own : p.quem === "fora" ? g.amarelos.length - own : g.amarelos.length; }
     return g && !g.prolongamento ? teamSeen(packHistory(g), p.estat, p.quem) : null;
   };
   // As trocas de última hora são feitas no servidor: aqui passam para o registo e fecham como as outras.

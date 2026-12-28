@@ -46,13 +46,14 @@ export function readStatus(raw: unknown): { fim: boolean; extra: boolean } {
   const s = (raw as { header?: { competitions?: Array<{ status?: { type?: Status } }> } } | null)?.header?.competitions?.[0]?.status?.type;
   return { fim: s?.completed === true && s.state === "post", extra: /AET|PEN|EXTRA|SHOOTOUT/.test(s?.name ?? "") };
 }
-const TOTAL: Partial<Record<Stat, string>> = { cantos: "wonCorners", remates: "totalShots", alvo: "shotsOnTarget" };
+const TOTAL: Partial<Record<Stat, string>> = { cantos: "wonCorners", remates: "totalShots", alvo: "shotsOnTarget", amarelos: "yellowCards" };
 /** Cantos ou remates de uma equipa ou do jogo. Zero para os dois lados é falta de dados. */
 export function readTotal(raw: unknown, estat: Stat, quem: string): number | null {
   const teams = (raw as { boxscore?: { teams?: Array<Team & { statistics?: Array<{ name?: string; displayValue?: string }> }> } } | null)?.boxscore?.teams;
   const of = (side: string) => { const v = teams?.find((t) => t.homeAway === side)?.statistics?.find((s) => s.name === TOTAL[estat])?.displayValue; return v !== undefined && /^\d{1,3}$/.test(v) ? Number(v) : null; };
   const h = of("home"), a = of("away");
-  return h === null || a === null || h + a === 0 ? null : quem === "casa" ? h : quem === "fora" ? a : h + a;
+  // Um jogo sem cartões existe; sem remates nem cantos, não.
+  return h === null || a === null || (h + a === 0 && estat !== "amarelos") ? null : quem === "casa" ? h : quem === "fora" ? a : h + a;
 }
 const NFL: ReadonlyArray<[estat: Stat, table: string, column: string]> = [["passe", "passing", "passingYards"], ["corrida", "rushing", "rushingYards"], ["rececao", "receiving", "receivingYards"], ["rececoes", "receiving", "receptions"]];
 /** NFL: aqui os jogadores vêm pelo nome, e quem não aparece fica por decidir até haver a lista de quem jogou. */

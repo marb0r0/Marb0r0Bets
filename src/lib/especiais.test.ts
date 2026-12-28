@@ -6,7 +6,7 @@ import { resolveBinaryMarketOutcome } from "./calibration.ts";
 import { canBoth, sameBet } from "./coerencia.ts";
 import { closeTip, type LiveTip } from "./conversa.ts";
 import type { MatchView } from "./football.ts";
-import { atLeast, BANDS, chooseSpecials, learnPlayers, learnTeams, playerCandidates, playerSeen, proven, reserveSpecials, settleSpecial, teamCandidates, teamSeen, teamTitle, type NextGame, type PlayerFile, type SpecialPick, type TeamRow } from "./especiais.ts";
+import { atLeast, BANDS, chooseSpecials, learnPlayers, learnTeams, playerCandidates, playerSeen, proven, reserveSpecials, CARD_STATS, settleSpecial, teamCandidates, teamSeen, teamTitle, type NextGame, type PlayerFile, type SpecialPick, type TeamRow } from "./especiais.ts";
 
 let seed = 11;
 const rand = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -95,4 +95,14 @@ test("2.ª parte: igual a outra aposta não repete, e sem conta possível é anu
   const tip = { ...pick({ market: "2P 1X @1-0" }), vivo: true, em: "2026-12-28T20:50:00Z", minuto: "HT", ao: [1, 0] } as unknown as LiveTip;
   const end = (h: number, a: number) => closeTip(tip, { id: "g1", phase: "post", detail: "FT", home: "A", away: "B", homeScore: h, awayScore: a } as unknown as MatchView, NOW);
   assert.deepEqual([end(0, 1).nula, end(1, 1).won, end(2, 1).won], [true, false, true]);
+});
+
+test("cartões amarelos: um jogo sem nenhum conta, e o nome diz quem os vê", () => {
+  const row = (i: number, h: number, a: number) => [new Date(Date.UTC(2026, 0, 1 + i)).toISOString(), i % 2 ? "A" : "B", i % 2 ? "B" : "A", h, a] as const;
+  assert.equal(teamSeen(row(1, 0, 0), "amarelos", "jogo"), 0);
+  const { models, jogos } = learnTeams(new Map([["x", Array.from({ length: 80 }, (_, i) => row(i, i % 4, 2))]]), undefined, undefined, CARD_STATS), means = models.get("x")!.means(0, "A", "B")!;
+  assert.ok(jogos > 20 && means[0] > 1 && means[0] < 2.2);
+  const g = { casa: "Porto", fora: "Braga" };
+  assert.equal(teamTitle(g, { estat: "amarelos", quem: "casa", lado: "mais", meta: 2 }), "Porto vê 2 ou mais cartões amarelos");
+  assert.equal(teamTitle(g, { estat: "amarelos", quem: "jogo", lado: "menos", meta: 4 }), "Menos de 4,5 cartões amarelos no jogo");
 });

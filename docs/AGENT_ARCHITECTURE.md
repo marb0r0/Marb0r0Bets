@@ -463,6 +463,28 @@ A prova repete-se em cada recolha (`ritmo.json`). Um tipo só sai com 1 500 medi
 
 **Com menos um jogador.** Medido em 79 jogos de 1 de novembro a 28 de dezembro. A equipa com dez faz menos 35% cantos, menos 40% remates e menos 50% à baliza. A outra faz mais 50% de cada. Esses jogos serviram para medir o efeito, por isso não contam como prova. A prova vem dos jogos anteriores (a recolha vai buscá-los aos poucos) e dos novos. Pede as mesmas 1 500 medições. Até lá não sai nenhuma aposta destas. Dez contra dez e dois a menos ficam de fora.
 
+**Jogadores da NBA durante o jogo** (`src/lib/nba-vivo.ts`). No fim do 1.º período, ao intervalo e no fim do 3.º, junta-se o que se esperava do jogador ao que já fez. Com o jogo desnivelado conta-se com menos. Medido em 457 jogos, cada previsão feita só com os jogos anteriores:
+
+| Pontos | Previsto | Certo |
+|---|---|---|
+| fim do 1.º, segura | 76,8 | 77,1 (1 993) |
+| intervalo, segura | 76,3 | 75,9 (1 671) |
+| fim do 3.º, segura | 76,2 | 73,2 (890), fica bloqueada |
+| intervalo, odd alta | 38,9 | 42,1 (2 480) |
+
+Dos 35 tipos medidos, 29 cumprem com casos que cheguem. Um tipo só sai com 500 casos e a cumprir; a prova repete-se em cada recolha. Uma aposta por jogador, duas por jogo, e o futebol fala primeiro. A tabela do jogo só se pede nas pausas e no fim. Não há preço destes mercados para comparar.
+
+**Cartões amarelos** (`scripts/cartoes.ts`). Os mesmos cálculos dos cantos, com os amarelos de cada equipa. Medido em 1 552 jogos: os 12 tipos cumprem.
+
+| Tipo | Previsto | Certo |
+|---|---|---|
+| equipa, mais, segura | 76,9 | 80,5 (1 795) |
+| equipa, menos, segura | 76,6 | 78,4 (2 736) |
+| jogo, mais, segura | 76,0 | 75,3 (1 343) |
+| jogo, menos, segura | 77,3 | 78,3 (1 523) |
+
+Ainda não se conta com o árbitro: não há essa informação grátis de forma regular. Não há preço destes mercados para comparar.
+
 **Cantos antes do minuto 10.** Dão-se antes do jogo, com a mesma regra dos outros tipos (250 casos). Pelo menos 1 no jogo: 61,3 previsto, 62,8 certo em 603.
 
 **NFL** (`scripts/nfl-jogadores.ts`). Dados nflverse, licença CC BY 4.0, com a ligação à vista na página. A lista de presenças dá os zeros que faltavam. Medido em 524 jogos: passe, corrida, receção e receções cumprem; touchdowns só em odd alta (35,1 previsto, 35,0 certo). Quem está dado como ausente não entra.
