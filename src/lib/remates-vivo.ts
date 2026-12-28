@@ -4,10 +4,15 @@
  */
 import { remainingGoals } from "./live-model.ts";
 
-export type ShotPace = { /** Remates por cada golo esperado antes do jogo. */ porGolo: number; /** Parte dos remates já feita em cada minuto. */ curva: number[]; a: number; b: number; ligado: boolean; /** Erro a menos por mil, em jogos que não conhecia, e a margem de 95%. */ ganho: number; margem: number; jogos: number };
+export type ShotPace = { /** Remates por cada golo esperado antes do jogo. */ porGolo: number; /** Parte dos remates já feita em cada minuto. */ curva: number[]; a: number; b: number; /** Já passou na prova dos golos que faltam. */ pronto: boolean; ligado: boolean; /** Erro a menos por mil, em jogos que não conhecia, e a margem de 95%. */ ganho: number; margem: number; jogos: number };
 /** Golos e remates são marcas `minuto*2+lado`. */
 export type ShotGame = { at: number; prior: [number, number]; golos: ReadonlyArray<readonly [minute: number, side: 0 | 1]>; vermelhos: ReadonlyArray<readonly [minute: number, side: 0 | 1]>; remates: readonly number[] };
 const HOLD = 6, MINUTES = [20, 30, 40, 45, 55, 60, 65, 70, 75], FOLDS = 5, START = 0.35, MIN_GAMES = 1500, MIN_TRAIN = 300;
+/**
+ * A prova mede golos que faltam, e não cada aposta que sai. Por isso não se liga sozinho: quando `pronto` aparecer no
+ * registo da recolha, medem-se primeiro os tipos de aposta com os remates dentro e só depois se muda isto.
+ */
+const APPROVED = false;
 /** Mais exigente do que o habitual, porque se olha para isto todos os dias. */
 const SURE = 2.3;
 let current: ShotPace | null = null;
@@ -50,7 +55,7 @@ function fit(rows: readonly Row[], s: Pick<ShotPace, "porGolo" | "curva">): [a: 
   return [a, b];
 }
 /** Aprende nos jogos mais antigos e mede nos seguintes, cinco vezes; o que se usa aprende-se com todos. */
-export function learnShotPace(input: readonly ShotGame[]): ShotPace | null {
+export function learnShotPace(input: readonly ShotGame[], approved = APPROVED): ShotPace | null {
   const games = [...input].sort((x, y) => x.at - y.at), n = games.length;
   if (n < MIN_TRAIN / START) return null;
   const gains = new Map<number, number[]>(), cut = (i: number) => Math.floor(n * (START + ((1 - START) * i) / FOLDS));
@@ -60,5 +65,6 @@ export function learnShotPace(input: readonly ShotGame[]): ShotPace | null {
   }
   const per = [...gains.values()].map((g) => g.reduce((x, y) => x + y, 0) / g.length), mean = per.reduce((x, y) => x + y, 0) / per.length, error = Math.sqrt(per.reduce((x, y) => x + (y - mean) ** 2, 0) / (per.length - 1) / per.length);
   const s = shape(games), [a, b] = fit(rowsOf(games), s);
-  return { ...s, a: Number(a.toFixed(4)), b: Number(b.toFixed(4)), ligado: per.length >= MIN_GAMES && mean > SURE * error, ganho: Number((mean * 1000).toFixed(2)), margem: Number((1960 * error).toFixed(2)), jogos: per.length };
+  const pronto = per.length >= MIN_GAMES && mean > SURE * error;
+  return { ...s, pronto, a: Number(a.toFixed(4)), b: Number(b.toFixed(4)), ligado: approved && pronto, ganho: Number((mean * 1000).toFixed(2)), margem: Number((1960 * error).toFixed(2)), jogos: per.length };
 }

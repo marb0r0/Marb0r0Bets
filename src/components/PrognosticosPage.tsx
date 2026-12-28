@@ -29,6 +29,10 @@ import type { SlipPick } from "../types";
 
 const two = (value: number) => value.toFixed(2).replace(".", ",");
 const bestKey = (e: Entry) => (e.pick.sport && e.pick.sport !== "football" ? `${e.pick.matchId}|${e.pick.market}|${e.pick.title}` : `${e.pick.matchId}|${e.pick.market}`);
+/** Só estas odds de casa se atualizam com o jogo; as outras são as da hora a que a aposta saiu. */
+const FRESH = new Set(["1", "X", "2", "1X", "12", "X2"]);
+/** O preço que se pode aceitar agora: o melhor das casas com licença em Portugal, ou o do quadro se ainda estiver certo. */
+const priceNow = (e: Entry, melhor: Best | undefined): { odd: number; casa: string | null } | null => (melhor?.licenca ? { odd: melhor.odd, casa: melhor.casa } : e.pick.casa && !e.pick.sport && FRESH.has(e.pick.market) ? { odd: e.pick.odds, casa: null } : null);
 const PRICE = { boa: "Compensa", perto: "Quase no mínimo", fraca: "Abaixo do mínimo" } as const;
 const FEW = 4, NAMES = { antes: "Antes do jogo", especial: "Jogadores e cantos", vivo: "Ao vivo" } as const;
 type Pick_ = { slip: SlipPick[]; togglePick: (pick: SlipPick) => void; bank: Bank | null };
@@ -36,7 +40,7 @@ type Pick_ = { slip: SlipPick[]; togglePick: (pick: SlipPick) => void; bank: Ban
 function Aposta({ e, g, slip, togglePick, bank, melhor }: { e: Entry; g: Group; melhor?: Best } & Pick_) {
   const p = e.pick, result = p.won ?? null, going = result === null ? p.agora?.decidida ?? null : null, free = result === null && !e.aviso?.startsWith("Está") && !e.aviso?.startsWith("Não") && (g.fase === "pre" || (e.origem === "vivo" && g.fase === "in")), active = slip.some((s) => s.id === e.slipId);
   // Mostra-se o melhor preço que se conhece; sem nenhum, o mínimo que vale a pena aceitar.
-  const best = g.fase === "pre" && e.origem !== "vivo" && melhor && !(p.casa && p.odds >= melhor.odd) ? melhor : null, odds = best?.odd ?? p.odds, booked = Boolean(best) || p.casa === true, state = g.fase === "pre" && booked ? priceState(odds, p.probability) : null;
+  const now = g.fase === "pre" && e.origem !== "vivo" ? priceNow(e, melhor) : null, odds = now?.odd ?? (g.fase === "pre" && p.casa ? Math.ceil(100 / p.probability - 1e-6) / 100 : p.odds), booked = now !== null || (p.casa === true && g.fase !== "pre"), state = now ? priceState(now.odd, p.probability) : null, best = now?.casa ? { casa: now.casa } : null;
   return (
     <li className={`prog-aposta is-${e.origem}${result === true ? " is-certa" : result === false ? " is-errada" : ""}`}>
       <Anel value={p.probability} tone={result === null ? "aberta" : result ? "ganha" : "perdida"} size={46} />
@@ -51,7 +55,7 @@ function Aposta({ e, g, slip, togglePick, bank, melhor }: { e: Entry; g: Group; 
       {free ? (
         <button type="button" className="secondary-btn" aria-pressed={active} aria-label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, ${p.match}`}
           onClick={() => togglePick({ id: e.slipId, matchId: p.matchId, match: `${g.casa} vs ${g.fora}`, league: g.liga, market: p.market, selection: p.selection ?? p.title, odds, oddsSource: booked ? "book" : "fair", probability: p.probability, sport: g.sport, kickoff: g.inicio })}>
-          <b>{two(odds)}</b><small>{active ? "no boletim" : best ? best.casa : p.casa ? "na casa" : "mínima"}</small>
+          <b>{two(odds)}</b><small>{active ? "no boletim" : best ? best.casa : booked ? "na casa" : "mínima"}</small>
         </button>
       ) : <b className="prog-odd">{two(p.odds)}</b>}
     </li>
@@ -105,7 +109,7 @@ export default function Prognosticos({ day, matches, offset, sport, onSport, sli
   }, [day, registry, especiais, matches, shared]);
   const counts = useMemo(() => { const out = new Map<AnySport, number>(); for (const e of all) { const s = sportOf(e.pick, e.origem); out.set(s, (out.get(s) ?? 0) + 1); } return out; }, [all]);
   const multis = everyMulti.filter((m) => m.day === day && (sport === "all" || m.pernas.some((l) => (l.sport ?? "football") === sport))), sharedMultis = everyMulti.filter((m) => m.day === day && !m.nula).length, withMultis = (tipo === "tudo" || tipo === "multiplas") && risco === "all" && multis.length > 0;
-  const pays = (e: Entry) => { const best = melhores[bestKey(e)], odd = Math.max(best?.odd ?? 0, e.pick.casa ? e.pick.odds : 0); return e.pick.won === undefined && Date.parse(e.pick.kickoff) > Date.now() && odd > 0 && priceState(odd, e.pick.probability) === "boa"; };
+  const pays = (e: Entry) => { const now = priceNow(e, melhores[bestKey(e)]); return e.pick.won === undefined && Date.parse(e.pick.kickoff) > Date.now() && now !== null && priceState(now.odd, e.pick.probability) === "boa"; };
   const entries = tipo === "multiplas" ? [] : all.filter((e) => passes(e, { desporto: sport, tipo: tipo === "preco" ? "tudo" : tipo, risco }) && (tipo !== "preco" || pays(e))), groups = groupByGame(entries, jogos, Date.now());
   // Depois da meia-noite diz-se o dia, para não se confundir com o que já passou.
   const hourOf = (g: Group) => { const own = dayOf(g.inicio); return `${lisbonTime(g.inicio)}${own === day ? "" : `, dia ${Number(own.slice(8))}`}`; };

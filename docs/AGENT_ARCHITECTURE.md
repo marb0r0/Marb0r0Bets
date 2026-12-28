@@ -497,7 +497,7 @@ Ainda não se conta com o árbitro: não há essa informação grátis de forma 
 
 ## Remates ao vivo, preço das casas, NHL e árbitros (28 de dezembro de 2026, noite)
 
-**Remates e golos que faltam** (`src/lib/remates-vivo.ts`). Em 3 093 jogos com o minuto de cada remate, a equipa que rematou mais do que se esperava marca mais até ao fim (peso 0,25, igual em cinco períodos seguidos). O ganho em 1 982 jogos que a conta não conhecia é 0,81 ± 1,49 por mil: ainda não está provado, por isso não mexe em nada. Cada recolha volta a medir. Entra sozinho quando tiver 1 500 jogos e o ganho passar 2,3 erros-padrão, e sai se deixar de cumprir. A recolha vai buscar 250 jogos antigos por volta, de todos os campeonatos.
+**Remates e golos que faltam** (`src/lib/remates-vivo.ts`). A equipa que rematou mais do que se esperava marca mais até ao fim (peso à volta de 0,22, igual em cinco períodos seguidos). Em 2 303 jogos que a conta não conhecia, o ganho é 1,08 ± 1,03 por mil golos esperados: está no limite, e ver a mesma conta todos os dias pode dar um "sim" por acaso. Por isso não mexe em nada e não se liga sozinho. Cada recolha volta a medir; quando passar 2,3 erros-padrão, o registo diz "PRONTO" e medem-se então os tipos de aposta com os remates dentro, antes de mudar `APPROVED`. A recolha vai buscar 250 jogos antigos por volta, de todos os campeonatos.
 
 **Preço das casas.** 97 577 apostas de vitória e de golos entre 50% e 88%, desde julho de 2018:
 

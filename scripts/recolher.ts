@@ -349,7 +349,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   log(`jogos fechados: ${settled}`);
   const closing = new Map([...evidence.values()].flatMap((book) => Object.entries(book.jogos).map(([id, game]) => [id, fairFromOdds(game.resultado?.fecho)] as const)));
   // Fica a primeira odd vista: comparar com o fecho uma odd lida à mesma hora daria sempre vantagem.
-  const bookOf = (best: { casa: string; odd: number } | undefined, p: SavedPick) => (best && !p.melhor && (!p.casa || best.odd > p.odds) ? { melhor: { casa: best.casa, odd: Number(best.odd.toFixed(2)) } } : {});
+  const bookOf = (best: { casa: string; odd: number } | undefined, p: SavedPick) => (best && !p.melhor ? { melhor: { casa: best.casa, odd: Number(best.odd.toFixed(2)) } } : {});
   const app = await readAppPrices().catch((): AppPrices => ({ melhores: {}, fechos: {} })), bestOdds = app.melhores;
   const closingGoals = new Map<string, PriceRow>([...prices.values()].flatMap((league) => [...league.values()].map((r): [string, PriceRow] => [`${r[0]}|${r[1]} – ${r[2]}`, r])));
   const withClose = <T extends SavedPick>(p: T): T => {

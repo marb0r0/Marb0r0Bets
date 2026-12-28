@@ -78,13 +78,13 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
   for (const sport of ["nba", "nhl"] as const) try {
     const slug = sport === "nba" ? "basketball/nba" : "hockey/nhl", rows = read<SportRow[]>(`modalidades/${sport}.json`, []), season = rows.at(-1)?.[6];
     const quarters = Object.fromEntries(Object.entries(read<Record<string, QuarterGame | { at: number; vazio: true }>>(`jogadores/${sport}-ritmo.json`, {})).filter(([, g]) => now - g.at < 330 * DAY));
-    let timedGames = 0;
+    let timedGames = 0, asked = false;
     const file = await fill(sport, rows.filter((r) => r[6] === season).map(([id, at]) => ({ id, at, path: `${slug}/summary?event=${id}`, parse: (raw: unknown) => {
       const box = readBox(sport, raw, at);
-      if (box) { const q = sport === "nba" ? readQuarters(raw, box) : readPeriods(raw, box); quarters[id] = q ?? { at, vazio: true }; if (q) timedGames += 1; }
+      if (box) { asked = true; const q = sport === "nba" ? readQuarters(raw, box) : readPeriods(raw, box); quarters[id] = q ?? { at, vazio: true }; if (q) timedGames += 1; }
       return box;
     } })), BUDGET[sport], now - 330 * DAY, (id) => !quarters[id]);
-    if (timedGames) write(`jogadores/${sport}-ritmo.json`, quarters);
+    if (asked) write(`jogadores/${sport}-ritmo.json`, quarters);
     log(`${sport} por período: ${Object.values(quarters).filter((g) => "j" in g).length} de ${Object.keys(quarters).length} jogos com relato certo`);
     const { model, prova: own } = learnPlayers(sport, file), games = new Map<string, NextGame>();
     files[sport] = file; jogos[sport] = Object.keys(file).length; Object.assign(prova, own);
@@ -160,9 +160,11 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
   }), pace = learnPace(seenPaces), withPace = new Set(paced.map((p) => p.liga));
   // Remates e golos que faltam: todos os campeonatos com odds e com o minuto de cada golo.
   try {
-    const rows = new Map(leagues.flatMap((id) => read<PriceRow[]>(`mercado/${id}.json`, []).map((r) => [stamp(Date.parse(r[0]), r[1], r[2]), r] as const))), shots = learnShotPace(known.flatMap((p) => { const key = stamp(p.at, p.casa, p.fora), row = rows.get(key), scored = goals.get(key), off = sentOff.get(key); return p.remates && row && scored && off && typeof row[3] === "number" && typeof row[4] === "number" ? [{ at: p.at, prior: [Math.max(0.2, (row[4] + row[3]) / 2), Math.max(0.2, (row[4] - row[3]) / 2)] as [number, number], golos: scored, vermelhos: off, remates: p.remates }] : []; })), lessons = read<Learning | null>("aprendizagem.json", null);
+    const finals = new Map([...history.values()].flatMap((list) => list.map((r) => [stamp(Date.parse(r[0]), r[1], r[2]), r] as const))), rows = new Map(leagues.flatMap((id) => read<PriceRow[]>(`mercado/${id}.json`, []).map((r) => [stamp(Date.parse(r[0]), r[1], r[2]), r] as const))), shots = learnShotPace(known.flatMap((p) => { const key = stamp(p.at, p.casa, p.fora), row = rows.get(key), scored = goals.get(key), off = sentOff.get(key), end = finals.get(key), whole = end && ([0, 1] as const).every((s) => scored?.filter(([, side]) => side === s).length === end[3 + s]);
+      // Um golo sem minuto parecia um golo que não houve.
+      return whole && p.remates && row && scored && off && typeof row[3] === "number" && typeof row[4] === "number" ? [{ at: p.at, prior: [Math.max(0.2, (row[4] + row[3]) / 2), Math.max(0.2, (row[4] - row[3]) / 2)] as [number, number], golos: scored, vermelhos: off, remates: p.remates }] : []; })), lessons = read<Learning | null>("aprendizagem.json", null);
     if (shots && lessons) write("aprendizagem.json", { ...lessons, remates: shots } satisfies Learning);
-    if (shots) log(`remates ao vivo: ganho ${shots.ganho} ± ${shots.margem} por mil em ${shots.jogos} jogos, ${shots.ligado ? "em uso" : "ainda sem prova"}`);
+    if (shots) log(`remates ao vivo: ganho ${shots.ganho} ± ${shots.margem} por mil em ${shots.jogos} jogos, ${shots.ligado ? "em uso" : shots.pronto ? "PRONTO para medir nas apostas" : "ainda sem prova"}`);
   } catch (error) { log(`remates ao vivo: ${error instanceof Error ? error.message : error}`); }
   Object.assign(prova, Object.fromEntries(Object.entries(pace.prova).filter(([k]) => k.startsWith("equipas|"))));
   Object.assign(prova, teams.prova); jogos.equipas = teams.jogos;

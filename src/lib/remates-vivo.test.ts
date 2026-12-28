@@ -12,10 +12,12 @@ function season(n: number, link: boolean): ShotGame[] {
   });
 }
 test("só entra em uso quando os remates melhoram mesmo a previsão, e nunca com poucos jogos", () => {
-  const good = learnShotPace(season(2600, true))!, none = learnShotPace(season(2600, false))!;
+  const good = learnShotPace(season(2600, true), true)!, none = learnShotPace(season(2600, false), true)!;
   assert.ok(good.ligado && good.b > 0.3 && good.ganho > good.margem);
   assert.equal(none.ligado, false);
-  assert.equal(learnShotPace(season(1000, true))!.ligado, false);
+  assert.equal(learnShotPace(season(1000, true), true)!.ligado, false);
+  const held = learnShotPace(season(2600, true))!;
+  assert.deepEqual([held.pronto, held.ligado], [true, false], "não se liga sozinho");
   try {
     setShotPace(none);
     assert.equal(shotLift(20, 1.35, 60), 1);
