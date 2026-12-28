@@ -15,6 +15,7 @@ import { pt } from "../pt/texto";
 import type { SlipPick } from "../types";
 import { isOpenMulti, multiName, multiOdds } from "../lib/multiplas";
 import { outText } from "../lib/especiais";
+import { byGame, onlyPre, preKey, preSlipId } from "../lib/pre-vivo";
 import Anel from "./Anel";
 import { dayName } from "./ApostasDoDia";
 import { useBank, Valor } from "./Banca";
@@ -112,11 +113,11 @@ function Resultado({ tip, tally }: { tip: LiveTip; tally: { certas: number; tota
 
 const EVENT_NAME = { golo: "Golo", anulado: "Golo anulado", vermelho: "Cartão vermelho", fim: "Fim do jogo" } as const;
 /** O que acabou de acontecer num jogo de que se falou, e como ficam as apostas dele. */
-function Evento({ event, onPicks }: { event: FeedEvent; onPicks: () => void }) {
+function Evento({ event, onPicks, slip, togglePick }: { event: FeedEvent; onPicks: () => void } & Pick<CardProps, "slip" | "togglePick">) {
   if (event.tipo === "feitos") return (
-    <article className="vivo-antes">
-      <h3>Jogadores e cantos: {event.escolhas.filter((p) => p.won).length} {event.escolhas.filter((p) => p.won).length === 1 ? "certa" : "certas"} em {event.escolhas.length}</h3>
-      <ul className="vivo-feitos">{event.escolhas.map((p) => <li key={`${p.matchId}:${p.market}`}>{p.won ? <Check size={18} strokeWidth={3} className="is-certa" aria-label="Certa" /> : <X size={18} strokeWidth={3} className="is-errada" aria-label="Errada" />}<span><b>{p.title}</b><small>{p.match}</small></span><strong>{p.fez}</strong></li>)}</ul>
+    <article className={event.pre ? "vivo-antes is-pre" : "vivo-antes"}>
+      <h3>{event.pre ? "Pré live" : "Jogadores e cantos"}: {event.escolhas.filter((p) => p.won).length} {event.escolhas.filter((p) => p.won).length === 1 ? "certa" : "certas"} em {event.escolhas.length}</h3>
+      <ul className="vivo-feitos">{event.escolhas.map((p) => <li key={preKey(p)}>{p.won ? <Check size={18} strokeWidth={3} className="is-certa" aria-label="Certa" /> : <X size={18} strokeWidth={3} className="is-errada" aria-label="Errada" />}<span><b>{p.title}</b><small>{percentText(p.probability)} de hipótese, {p.match}</small></span><strong>{p.fez ?? p.score}</strong></li>)}</ul>
     </article>
   );
   if (event.tipo === "ausentes") return (
@@ -134,10 +135,30 @@ function Evento({ event, onPicks }: { event: FeedEvent; onPicks: () => void }) {
       {event.apostas && event.apostas.length > 0 && <ul>{event.apostas.map((b) => <li key={b.titulo} className={b.won === undefined ? undefined : b.won ? "is-ganha" : "is-perdida"}><span>{b.titulo}</span>{b.won === undefined ? <small>Por decidir</small> : b.won ? <Check size={18} strokeWidth={3} aria-label="Certa" /> : <X size={18} strokeWidth={3} aria-label="Errada" />}</li>)}</ul>}
     </article>
   );
+  const games = byGame(event.escolhas), won = event.escolhas.filter((p) => p.won).length, done = event.escolhas.filter((p) => p.won !== undefined).length;
   return (
-    <article className="vivo-antes">
-      <h3>Começam daqui a pouco</h3>
-      <ul>{event.escolhas.map((p) => <li key={`${p.tier}:${p.matchId}:${p.market}`}><time dateTime={p.kickoff}>{hour(p.kickoff)}</time><span><b>{p.title}</b><small>{p.match}</small></span><strong>{two(p.odds)}</strong></li>)}</ul>
+    <article className="vivo-pre" aria-label="Prognósticos de antes do jogo">
+      <header><strong>Pré live</strong><span>{done ? `${won} em ${done}` : "Antes do jogo"}</span></header>
+      {games.map((game) => {
+        const [first] = game, [home = "", away = ""] = first.match.split(" – "), free = Date.parse(first.kickoff) > Date.now();
+        return (
+          <section key={first.matchId}>
+            <div className="vivo-pre-jogo"><TeamCrest name={home} logo={first.logos?.[0] ?? null} size={24} /><TeamCrest name={away} logo={first.logos?.[1] ?? null} size={24} /><span><b>{first.match}</b>{first.liga && <small>{first.sport && <SportIcon sport={first.sport} size={14} />}{pt(first.liga)}</small>}</span><time dateTime={first.kickoff}>{hour(first.kickoff)}</time></div>
+            <ul>{game.map((p) => {
+              const id = preSlipId(p), active = slip.some((x) => x.id === id);
+              return (
+                <li key={preKey(p)}>
+                  <Anel value={p.probability} tone={p.nula ? "espera" : p.won === undefined ? "aberta" : p.won ? "ganha" : "perdida"} size={44} />
+                  <span><b>{p.title}</b>{(p.nula || p.won !== undefined) && <small>{p.nula ? "Não conta" : `${percentText(p.probability)} de hipótese${p.score ? `, ${p.score}` : ""}`}</small>}</span>
+                  {free && p.won === undefined && !p.nula
+                    ? <button type="button" className="secondary-btn" aria-pressed={active} aria-label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, ${p.match}`} onClick={() => togglePick({ id, matchId: p.matchId, match: `${home} vs ${away}`, league: first.liga ?? "", market: p.market, selection: p.selection ?? p.title, odds: p.odds, oddsSource: p.casa ? "book" : "fair", probability: p.probability, sport: p.sport ?? "football", kickoff: p.kickoff })}>{two(p.odds)}</button>
+                    : <strong>{two(p.odds)}</strong>}
+                </li>
+              );
+            })}</ul>
+          </section>
+        );
+      })}
       <button type="button" className="link-btn" onClick={onPicks}>Ver nos prognósticos <ChevronRight size={15} /></button>
     </article>
   );
@@ -189,11 +210,12 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
   const multis = useMemo(() => (feed?.multiplas ?? []).filter((m) => !min || multiOdds(m) >= min), [feed, min]);
   const lines = useMemo(() => {
     const chosen = tips.filter((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport)), whole = filter === "todas" && !league && !sport;
-    const all = sortLines([...linesOf(chosen, whole ? feed?.eventos ?? [] : []), ...(whole ? messageLines(feed?.mensagens ?? []) : []), ...(league || sport ? [] : multiLines(multis.filter((m) => fitsState(multiState(m), filter)))), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]), yesterday = dayOf(new Date(Date.now() - 86_400_000).toISOString());
+    const pre = onlyPre(feed?.eventos ?? [], (p) => (!min || p.odds >= min - 1e-9) && (!league || p.liga === league) && (!sport || (p.sport ?? "football") === sport) && fitsState(p.nula ? "nula" : p.won === undefined ? "aberta" : p.won ? "ganha" : "perdida", filter));
+    const all = sortLines([...linesOf(chosen, [...(whole ? (feed?.eventos ?? []).filter((e) => e.tipo !== "antes") : []), ...pre]), ...(whole ? messageLines(feed?.mensagens ?? []) : []), ...(league || sport ? [] : multiLines(multis.filter((m) => fitsState(multiState(m), filter)))), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]), yesterday = dayOf(new Date(Date.now() - 86_400_000).toISOString());
     return older ? all : all.filter((l) => l.dia >= yesterday);
-  }, [tips, multis, feed, older, filter, league, sport, today]);
+  }, [tips, multis, feed, older, filter, league, sport, today, min]);
   const betsOf = useMemo(() => { const count = new Map<string, number>(); for (const t of tips) count.set(t.matchId, (count.get(t.matchId) ?? 0) + 1); return count; }, [tips]);
-  const leagues = useMemo(() => [...new Set(tips.filter((t) => ofSport(t, sport)).map((t) => t.liga))].sort((a, b) => a.localeCompare(b, "pt-PT")), [tips, sport]);
+  const leagues = useMemo(() => [...new Set([...tips.filter((t) => ofSport(t, sport)).map((t) => t.liga), ...(feed?.eventos ?? []).flatMap((e) => (e.tipo === "antes" ? e.escolhas.filter((p) => !sport || (p.sport ?? "football") === sport).flatMap((p) => p.liga ?? []) : []))])].sort((a, b) => a.localeCompare(b, "pt-PT")), [tips, sport, feed]);
   const hidden = tips.some((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport) && !lines.some((l) => l.id === `t:${tipKey(t)}`));
   const mine = counted(tips).filter((t) => t.day === today), won = mine.filter((t) => t.won).length, lost = mine.filter((t) => t.won === false).length, open = tips.filter((t) => stateOf(t) === "aberta");
   const all = counted(tips).filter((t) => t.won !== undefined), allWon = all.filter((t) => t.won).length, split = splitTips(all);
@@ -216,7 +238,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
   const days = [...new Set(lines.map((l) => l.dia))].map((day) => [day, lines.filter((l) => l.dia === day)] as const);
   const row = (l: Line) => l.tipo === "aposta"
     ? <Cartao tip={l.aposta} game={feed?.jogos[l.aposta.matchId]} bank={bank} slip={slip} togglePick={togglePick} onOpen={(t) => (t.sport ? onOpenSport(t.casa_.nome) : onOpenGame(t.matchId, t.kickoff))} />
-    : l.tipo === "resumo" ? <Resumo dia={l.dia === today ? "Hoje" : dayName(l.dia)} resumo={l.resumo} /> : l.tipo === "mensagem" ? <Mensagem mensagem={l.mensagem} /> : l.tipo === "fecho" ? <Resultado tip={l.aposta} tally={dayTally(every, l.aposta)} /> : l.tipo === "multipla" ? <Multipla id={`multi-${l.multipla.id.replace(/[^\w-]/g, "_")}`} multi={l.multipla} slip={slip} togglePick={togglePick} /> : l.tipo === "fecho-multipla" ? <Multipla fecho multi={l.multipla} slip={slip} togglePick={togglePick} /> : <Evento event={l.evento} onPicks={onPicks} />;
+    : l.tipo === "resumo" ? <Resumo dia={l.dia === today ? "Hoje" : dayName(l.dia)} resumo={l.resumo} /> : l.tipo === "mensagem" ? <Mensagem mensagem={l.mensagem} /> : l.tipo === "fecho" ? <Resultado tip={l.aposta} tally={dayTally(every, l.aposta)} /> : l.tipo === "multipla" ? <Multipla id={`multi-${l.multipla.id.replace(/[^\w-]/g, "_")}`} multi={l.multipla} slip={slip} togglePick={togglePick} /> : l.tipo === "fecho-multipla" ? <Multipla fecho multi={l.multipla} slip={slip} togglePick={togglePick} /> : <Evento event={l.evento} onPicks={onPicks} slip={slip} togglePick={togglePick} />;
   const following = feed?.seguidos ?? 0;
 
   return (
@@ -227,7 +249,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
         <header className="conversa-topo">
           <BrandSymbol size={44} />
           <div><h2>Apostas ao vivo</h2><p className={following ? "is-vivo" : undefined} aria-live="polite">{following ? <><i aria-hidden="true" />{following === 1 ? "A seguir 1 jogo" : `A seguir ${following} jogos`}</> : feed ? "Nenhum jogo a seguir agora" : failed ? "Sem ligação" : "A ligar…"}</p></div>
-          {won + lost > 0 && <p className="conversa-dia"><b>{won} em {won + lost}</b><span>certas hoje</span></p>}
+          {won + lost > 0 && <p className="conversa-dia"><b>{won} em {won + lost}</b><span>ao vivo hoje</span></p>}
         </header>
         {every.length + multis.length > 0 && <div className="conversa-filtros">
           <div role="group" aria-label="Mostrar">{FILTERS.map((f) => <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => { stuck.current = true; last.current = ""; setFilter(f.id); }}>{f.name}</button>)}</div>

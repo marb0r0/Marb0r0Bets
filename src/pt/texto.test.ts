@@ -8,7 +8,7 @@ test("mercados e termos aparecem em português de Portugal", () => {
     ["Over 2,5", "Mais de 2,5"], ["Under 3,5", "Menos de 3,5"], ["BTTS — Sim", "Ambas marcam"], ["BTTS — Não", "Ambas marcam: Não"],
     ["DNB Casa", "Casa (empate anula)"], ["Fora 0.0 (DNB)", "Fora (empate anula)"], ["AH Casa -1,5", "Handicap Casa -1,5"],
     ["Casa over 1,5", "Casa: mais de 1,5"], ["Cantos Over 8,5", "Cantos: mais de 8,5"], ["Casa Remates Enq. Over 3,5", "Casa, remates enquadrados: mais de 3,5"],
-    ["Ritmo live", "Ritmo ao vivo"], ["Placar", "Resultado"], ["agentes autônomos", "agentes autónomos"],
+    ["Ritmo live", "Ritmo ao vivo"], ["Pré live", "Pré live"], ["Placar", "Resultado"], ["agentes autônomos", "agentes autónomos"],
     ["Edge insuficiente", "Vantagem insuficiente"], ["a stake reduzido", "a aposta reduzida"], ["Fusão Prior", "Fusão ponto de partida"],
     ["12/22 - 7:00 PM EST", ""], ["HT", "Intervalo"], ["End of 1st Quarter", "Fim do 1.º período"], ["10:32 - 2nd", "2.º período, 10:32"],
   ];

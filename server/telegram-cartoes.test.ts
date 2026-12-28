@@ -142,3 +142,15 @@ test("golos e avisos da página também seguem, em silêncio, em resposta à apo
   assert.equal(calls[2].fields.disable_notification, true);
   assert.deepEqual(calls[2].fields.reply_parameters, { message_id: 1, allow_sending_without_reply: true });
 });
+
+test("cada conversa recebe os pré live que escolheu, também nos resultados, e nada de um jogo já começado", async () => {
+  const em = new Date(now).toISOString(), store = memory(), sent: Array<{ chat: string; caption: string }> = [];
+  await rememberTargets([{ chatId: "111111", semDesportos: ["basketball"] }, { chatId: "222222", semDesportos: ["football"] }], store);
+  const pre = (matchId: string, title: string, minutes: number, more = {}) => ({ day: "2026-12-28", tier: "normais" as const, matchId, match: "Porto – Braga", kickoff: new Date(now + minutes * 60_000).toISOString(), market: "Over 1,5", title, probability: 0.72, odds: 1.39, ...more });
+  const nba = { sport: "basketball" as const }, feed = { ...EMPTY_FEED, eventos: [{ id: "a:1", em, tipo: "antes" as const, pre: true as const, escolhas: [pre("1", "Futebol", 30), pre("2", "Basquete", 30, nba), pre("3", "Já começou", -2)] }, { id: "p:1", em, tipo: "feitos" as const, pre: true as const, escolhas: [pre("4", "Fechada", -200, { won: true, score: "2–1" }), pre("5", "Cesto", -200, { ...nba, won: false, score: "90–99" })] }] };
+  await deliverCards(feed, { store, now, drawEvent: async () => null, wait: async () => undefined, send: async (_m, f) => { sent.push({ chat: String(f.chat_id), caption: String(f.text) }); return { ok: true, id: sent.length }; } });
+  const of = (chat: string) => sent.filter((s) => s.chat === chat).map((s) => s.caption).join("\n");
+  assert.equal(sent.length, 4);
+  assert.ok(of("111111").includes("72% Futebol") && of("111111").includes("Fechada") && !/Basquete|Cesto|Já começou/.test(of("111111")));
+  assert.ok(of("222222").includes("Basquete") && of("222222").includes("Cesto") && !/Futebol|Fechada/.test(of("222222")));
+});

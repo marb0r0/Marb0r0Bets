@@ -7,6 +7,8 @@ import { outText } from "../src/lib/especiais.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { lisbonTime } from "../src/lib/hora.ts";
 import { isOpenMulti, multiChance, multiName, multiOdds, multiStart, type Multi } from "../src/lib/multiplas.ts";
+import { percentText } from "../src/lib/percentagem.ts";
+import { byGame, type PrePick } from "../src/lib/pre-vivo.ts";
 import { pt } from "../src/pt/texto.ts";
 import { cardPng, eventPng, multiPng, resultPng, summaryPng } from "./cartao-imagem.ts";
 import { DAY, type Store } from "./memoria.ts";
@@ -51,11 +53,13 @@ export function resultCaption(tip: LiveTip, tally: { certas: number; total: numb
 }
 /** O mesmo em texto, só para quando a imagem não se consegue desenhar. */
 export function eventText(e: FeedEvent): string {
-  if (e.tipo === "antes") return ["⏰ Começam daqui a pouco", ...e.escolhas.map((p) => `${lisbonTime(p.kickoff)} ${pt(p.title)}, odd ${two(p.odds)}\n     ${pt(p.match)}`)].join("\n");
+  if (e.tipo === "antes") return ["🔵 Pré live", ...byGame(e.escolhas).flatMap((g) => [`${lisbonTime(g[0].kickoff)} ${pt(g[0].match)}`, ...g.map((p) => `     ${percentText(p.probability)} ${pt(p.title)}, odd ${two(p.odds)}`)])].join("\n");
   if (e.tipo === "ausentes") return ["🚑 Ficaram de fora", ...e.escolhas.map((p) => `${pt(p.title)}\n     ${pt(p.match)}. ${outText(p)}${p.entra ? `\n     🔁 Entra: ${pt(p.entra)}` : ""}`)].join("\n");
-  if (e.tipo === "feitos") return ["🎯 Jogadores e cantos", ...e.escolhas.map((p) => `${p.won ? "✅" : "❌"} ${pt(p.title)}: ${p.fez ?? ""}\n     ${pt(p.match)}`)].join("\n");
+  if (e.tipo === "feitos") return [e.pre ? "🔵 Pré live, resultados" : "🎯 Jogadores e cantos", ...e.escolhas.map((p) => `${p.won ? "✅" : "❌"} ${pt(p.title)}: ${p.fez ?? p.score ?? ""}\n     ${pt(p.match)}`)].join("\n");
   return `${{ golo: "⚽", anulado: "🚫", vermelho: "🟥", fim: "🏁" }[e.tipo]} ${pt(e.texto)}\n${e.casa_ && e.fora_ ? `${pt(e.casa_.nome)} – ${pt(e.fora_.nome)}, ` : ""}${e.ao[0]}–${e.ao[1]}${e.minuto === "Fim" ? "" : `, ${pt(e.minuto)}`}`;
 }
+/** O que uma conversa escolheu receber lê-se da mesma forma numa aposta de antes do jogo. */
+const asTip = (p: PrePick): LiveTip => ({ ...p, vivo: true }) as unknown as LiveTip;
 export function multiCaption(m: Multi, now = Date.now()): string {
   const started = multiStart(m) <= now, open = isOpenMulti(m), legs = m.pernas.map((l) => `${l.nula || l.incerta ? "⚪" : l.won === undefined ? "▫️" : l.won ? "✅" : "❌"} ${pt(l.title)}\n     ${pt(l.match)}${l.won !== undefined ? `, ${l.score}` : l.nula || l.incerta ? ", não conta" : `, ${lisbonTime(l.kickoff)}`}`);
   const head = open ? `🎟 ${multiName(m)}, ${m.pernas.length} jogos${started ? ", já a decorrer" : ""}` : m.nula ? `⚪ ${multiName(m)}: não conta` : m.won ? `✅ ${multiName(m)} certa` : `❌ ${multiName(m)} errada`;
@@ -169,6 +173,22 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
     if (Date.now() - began > EVENT_TIME) break;
     ledger[`evento|${e.id}`] = { em: now, foto: false, chats: {}, fechada: true };
     await save();
+    if (e.tipo === "antes" || (e.tipo === "feitos" && e.pre)) {
+      // Um jogo que entretanto começou já não é "antes do jogo".
+      const still = e.tipo === "antes" ? e.escolhas.filter((p) => Date.parse(p.kickoff) > now) : e.escolhas;
+      // Cada conversa recebe só as apostas que quis receber; quem recebe o mesmo leva a mesma imagem.
+      const drawn = new Map<string, Buffer | null>();
+      for (const target of targets.filter((t) => t.eventos !== false)) {
+        const own = { ...e, escolhas: still.filter((p) => accepts(target, asTip(p))) } as typeof e;
+        if (!own.escolhas.length) continue;
+        const key = own.escolhas.map((p) => p.market + p.matchId + p.title).join("|");
+        if (!drawn.has(key)) drawn.set(key, await (options.drawEvent ?? eventPng)(own).catch(() => null));
+        const reply = await post(target.chatId, eventText(own), drawn.get(key) ?? null, null, true);
+        if (reply.ok) { ledger[`evento|${e.id}`].chats[target.chatId] = reply.id; out.eventos += 1; }
+        await wait(1100);
+      }
+      continue;
+    }
     const tips = !isGameEvent(e) ? [] : feed.apostas.filter((t) => t.matchId === e.jogo);
     // Um jogo das múltiplas ou das escolhas do dia não tem aposta ao vivo: vale a equipa, o campeonato e o desporto dele.
     const stand = isGameEvent(e) && e.casa_ && e.fora_ ? { matchId: e.jogo, match: `${e.casa_.nome} – ${e.fora_.nome}`, ligaId: e.ligaId, sport: e.sport, odds: 99 } as LiveTip : null;

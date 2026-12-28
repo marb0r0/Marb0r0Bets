@@ -15,6 +15,7 @@ import type { OtherSport } from "./multi-sport-types.ts";
 import type { TypeState } from "./tipos.ts";
 import type { Experience } from "./experiencia.ts";
 import { allowed, edgeOf, isMeasuredCell, type LiveMeasure } from "./vivo-medida.ts";
+import { preCards, type PrePick } from "./pre-vivo.ts";
 import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
 
 export type Side = { nome: string; logo: string | null };
@@ -56,9 +57,9 @@ export type GameEvent = {
 };
 /** O que acontece nos jogos de que se falou (apostas ao vivo, múltiplas e escolhas do dia), e avisos do que está quase a começar. */
 export type FeedEvent = GameEvent
-  | { id: string; em: string; tipo: "antes"; escolhas: SavedPick[] }
+  | { id: string; em: string; tipo: "antes"; /** Cartão azul por jogo, com o resultado de cada aposta. */ pre?: true; escolhas: PrePick[] }
   /** Cantos, remates e jogadores que acabaram de se decidir. */
-  | { id: string; em: string; tipo: "feitos"; escolhas: Array<SavedPick & { fez?: number }> }
+  | { id: string; em: string; tipo: "feitos"; /** De antes do jogo, e não de jogadores ou cantos. */ pre?: true; escolhas: Array<PrePick & { fez?: number }> }
   /** Jogadores escolhidos que afinal não jogam, ou não entram de início. */
   | { id: string; em: string; tipo: "ausentes"; escolhas: Array<SavedPick & { fonte?: string; /** O que entra no lugar. */ entra?: string }> };
 export type GameState = { h: number; a: number; f: "pre" | "in" | "post"; d: string; v: [number, number]; /** Quando mudou o resultado. */ g: number; /** Decisão vista uma vez, à espera de confirmação. */ x?: Record<string, [won: 0 | 1 | 2, at: number]>; /** Cantos, remates e remates à baliza até agora. */ l?: NonNullable<MatchView["lances"]> };
@@ -200,9 +201,9 @@ export type Refs = ReadonlyMap<string, ReadonlyArray<{ market: string; title: st
 export const eventId = (list: readonly FeedEvent[], base: string): string => { const n = list.filter((e) => e.id === base || e.id.startsWith(`${base}~`)).length; return n ? `${base}~${n}` : base; };
 /** As apostas de que se falou neste jogo e como ficam com o marcador de agora. */
 export function eventBets(bets: ReadonlyArray<{ market: string; title: string; selection?: string }>, game: Parameters<typeof betNow>[1]): EventBet[] {
-  return [...new Map(bets.map((b) => [b.market + b.title, b])).values()].slice(0, 4).map((b) => { const now = betNow({ mercado: b.market, selecao: b.selection ?? b.title }, game); return { titulo: b.title, ...(now === null ? {} : { won: now }) }; });
+  return [...new Map(bets.map((b) => [b.market + b.title, b])).values()].slice(0, 8).map((b) => { const now = betNow({ mercado: b.market, selecao: b.selection ?? b.title }, game); return { titulo: b.title, ...(now === null ? {} : { won: now }) }; });
 }
-export type Turn = { matches: readonly MatchView[]; /** Escolhas de antes dos jogos, para avisar que vão começar. */ picks?: readonly SavedPick[]; now: number; /** Em pausa segue o que já foi enviado, mas não propõe nada. */ paused?: boolean; /** Preços ao vivo das casas, quando os há. */ price?: LivePrice; /** O que já se mediu em cada altura do jogo. */ measure?: LiveMeasure | null; /** Como correram as já enviadas. */ experience?: Experience | null; /** Só estes tipos se propõem. */ tipos?: (group: string, small?: boolean) => boolean; /** Teste em segredo dos tipos em pausa, sem limites por hora. */ teste?: boolean; /** Apostas que o preço das casas recusou há pouco. */ recusadas?: ReadonlySet<string>; /** Apostas das múltiplas e das escolhas do dia, por jogo: também se conta o que lá acontece. */ refs?: Refs };
+export type Turn = { matches: readonly MatchView[]; /** Escolhas de antes dos jogos, para avisar que vão começar. */ picks?: readonly PrePick[]; now: number; /** Em pausa segue o que já foi enviado, mas não propõe nada. */ paused?: boolean; /** Preços ao vivo das casas, quando os há. */ price?: LivePrice; /** O que já se mediu em cada altura do jogo. */ measure?: LiveMeasure | null; /** Como correram as já enviadas. */ experience?: Experience | null; /** Só estes tipos se propõem. */ tipos?: (group: string, small?: boolean) => boolean; /** Teste em segredo dos tipos em pausa, sem limites por hora. */ teste?: boolean; /** Apostas que o preço das casas recusou há pouco. */ recusadas?: ReadonlySet<string>; /** Apostas das múltiplas e das escolhas do dia, por jogo: também se conta o que lá acontece. */ refs?: Refs };
 export function advance(before: Feed, { matches, picks = [], now, paused, price, measure = null, experience = null, tipos = () => true, teste = false, recusadas, refs }: Turn): Feed {
   const em = new Date(now).toISOString(), recent = (iso: string) => now - Date.parse(iso) < FEED_HOURS * HOUR;
   let apostas = before.apostas.filter((t) => recent(t.em) || !settled(t));
@@ -298,11 +299,7 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
     if (!highDue) sendBand("alta");
     if (!longDue) sendBand("longa");
 
-    const told = new Set(eventos.flatMap((e) => (e.tipo === "antes" ? e.escolhas.map((p) => `${p.tier}|${tipKey(p)}`) : [])));
-    const soon = picks.filter((p) => { const left = Date.parse(p.kickoff) - now; return p.won === undefined && left > 0 && left <= HOUR && !told.has(`${p.tier}|${tipKey(p)}`); }).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
-    // De meia em meia hora, para não encher a conversa.
-    const lastSoon = eventos.reduce((at, e) => (e.tipo === "antes" ? Math.max(at, Date.parse(e.em)) : at), 0);
-    if (soon.length && now - lastSoon >= 25 * MINUTE) eventos.push({ id: `a:${em}`, em, tipo: "antes", escolhas: soon.slice(0, 12) });
+    if (!teste) eventos.push(...preCards(eventos, picks, now));
   }
   return { em, apostas, eventos, jogos, seguidos };
 }
