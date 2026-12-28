@@ -42,7 +42,7 @@ const SPORTS = {
 };
 const special = (matchId, match, kickoff, fonte, estat, title, probability, more = {}) => ({ ...pick("normais", matchId, match, kickoff, `${estat} · ${matchId}`, title, probability, Math.round(100 / probability) / 100), fonte, estat, meta: 2, lado: "mais", quem: "casa", liga: "Liga", porque: "Média de 2,8 nos últimos jogos.", ...more });
 const SPECIALS = { em: at(-20), desde: at(-4000), prova: {}, jogos: { equipas: 16000 }, escolhas: [
-  special("9001", "Benfica – Braga", new Date(Date.now() + 9_000_000).toISOString(), "equipas", "cantos", "Mais de 8,5 cantos no jogo", 0.74), special("9001", "Benfica – Braga", new Date(Date.now() + 9_000_000).toISOString(), "futebol", "remates", "Vangelis Pavlidis faz 2 ou mais remates", 0.71), special("9190", "Phoenix Suns – Golden State Warriors", new Date(Date.now() + 5 * 3_600_000).toISOString(), "nba", "pontos", "Devin Booker marca 25 ou mais pontos", 0.47, { fora: true }),
+  special("9001", "Benfica – Braga", at(150), "equipas", "cantos", "Mais de 8,5 cantos no jogo", 0.74, { kickoff: at(150) }), special("9001", "Benfica – Braga", at(150), "futebol", "remates", "Vangelis Pavlidis faz 2 ou mais remates", 0.71, { kickoff: at(150) }), special("9190", "Phoenix Suns – Golden State Warriors", at(300), "nba", "pontos", "Devin Booker marca 25 ou mais pontos", 0.47, { fora: true, kickoff: at(300) }),
   special("9003", "Santa Clara – Estrela", at(-300), "equipas", "alvo", "Santa Clara faz 3 ou mais remates à baliza", 0.72, { won: true, fez: 6 }), special("9006", "Coventry City – Chelsea", at(-280), "equipas", "cantos", "Mais de 9,5 cantos no jogo", 0.66, { won: false, fez: 8 }),
 ] };
 const answer = (url) => {
