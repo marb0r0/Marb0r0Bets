@@ -494,3 +494,25 @@ Ainda não se conta com o árbitro: não há essa informação grátis de forma 
 **Ausentes.** Até 75 minutos antes do jogo vê-se se o jogador está no onze (futebol) ou dado como ausente (NBA, NHL e NFL). Avisa-se uma vez. Se houver no mesmo jogo outra aposta provada, com hipótese parecida (até 12 pontos de diferença) e de um jogador que joga, entra no lugar dela. As duas ficam no registo: se o ausente não jogar, a dele fica nula.
 
 **Múltiplas.** Cantos e jogadores só entram tipo a tipo, depois de 60 apostas a sério decididas desse tipo e a acertar pelo menos o prometido, uma por múltipla. Nas grandes não entram.
+
+## Remates ao vivo, preço das casas, NHL e árbitros (28 de dezembro de 2026, noite)
+
+**Remates e golos que faltam** (`src/lib/remates-vivo.ts`). Em 3 093 jogos com o minuto de cada remate, a equipa que rematou mais do que se esperava marca mais até ao fim (peso 0,25, igual em cinco períodos seguidos). O ganho em 1 982 jogos que a conta não conhecia é 0,81 ± 1,49 por mil: ainda não está provado, por isso não mexe em nada. Cada recolha volta a medir. Entra sozinho quando tiver 1 500 jogos e o ganho passar 2,3 erros-padrão, e sai se deixar de cumprir. A recolha vai buscar 250 jogos antigos por volta, de todos os campeonatos.
+
+**Preço das casas.** 97 577 apostas de vitória e de golos entre 50% e 88%, desde julho de 2018:
+
+| Preço | Até junho de 2024 | Depois |
+|---|---|---|
+| Uma casa só | −3,6% | −4,5% |
+| A melhor de todas | +0,1% (± 0,6) | −2,1% (± 1,1) |
+| A melhor, só quando paga menos de 97% do justo | −4,5% | −5,2% |
+| A melhor, entre 97% e o justo | −0,3% | −0,7% (± 1,5) |
+| A melhor, do justo até 2% acima | +1,8% (± 1,5) | +3,5% (± 4,3) |
+
+Comparar casas corta quase toda a perda. O ganho acima do justo não está provado no período recente, e a app não o promete. Em Prognósticos cada aposta diz "Compensa", "Quase no mínimo" ou "Abaixo do mínimo", e há um filtro só com as que compensam. Os Resultados mostram à parte o que renderam essas.
+
+**Futebol antes do jogo.** 96 decididas: 67,7% certas, 67% previstas. A falha do futebol vinha das apostas ao vivo de 27 de dezembro (14 em 27), antes das regras novas; no dia 28 foram 6 em 8. Não se mexeu nas contas.
+
+**NHL durante o jogo.** A mesma conta da NBA com os remates à baliza, no fim do 1.º e do 2.º períodos (`readPeriods`, `nhl-vivo.json`). Sai só com 500 casos e a cumprir.
+
+**Árbitros** (`src/lib/arbitros.ts`). A recolha guarda o árbitro de cada jogo, quando a ESPN o diz, e mede se ajuda a prever os amarelos. Só passa a contar depois de provado.

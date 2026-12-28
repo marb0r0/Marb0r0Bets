@@ -346,11 +346,14 @@ export function realReturn(picks: readonly SavedPick[]): { casos: number; semOdd
   const done = picks.filter((p) => p.won !== undefined), booked = done.filter((p) => realOdd(p) !== null);
   return { casos: booked.length, semOdd: done.length - booked.length, porEuro: booked.length ? booked.reduce((s, p) => s + (p.won ? realOdd(p)! - 1 : -1), 0) / booked.length : 0 };
 }
+/** As que alguma casa pagava pelo menos ao preço justo: é a essas que a app diz "compensa". */
+export const fairPriced = <T extends SavedPick>(picks: readonly T[]): T[] => picks.filter((p) => { const odd = realOdd(p); return odd !== null && Math.round(odd * 100) >= Math.round(100 / p.probability); });
 /** Quem dava percentagens mais certas, nós ou as casas, nas apostas em que se conhecem as duas. Menos erro é melhor. */
-export function againstBooks(picks: ReadonlyArray<SavedPick & { mercado?: number }>): { casos: number; nosso: number; casas: number } {
+export function againstBooks(picks: ReadonlyArray<SavedPick & { mercado?: number }>): { casos: number; nosso: number; casas: number; /** A diferença é grande demais para ser acaso. */ claro: boolean } {
   const both = picks.flatMap((p) => { const house = p.mercado ?? p.fechoP; return p.won === undefined || house === undefined ? [] : [{ hit: p.won ? 1 : 0, own: p.probability, house }]; });
   const mean = (key: "own" | "house") => (both.length ? both.reduce((s, r) => s + (r[key] - r.hit) ** 2, 0) / both.length : 0);
-  return { casos: both.length, nosso: mean("own"), casas: mean("house") };
+  const gaps = both.map((r) => (r.own - r.hit) ** 2 - (r.house - r.hit) ** 2), gap = mean("own") - mean("house"), error = both.length > 1 ? Math.sqrt(gaps.reduce((s, g) => s + (g - gap) ** 2, 0) / (both.length - 1) / both.length) : Infinity;
+  return { casos: both.length, nosso: mean("own"), casas: mean("house"), claro: Math.abs(gap) > 1.96 * error };
 }
 
 export function tally(picks: SavedPick[]) {

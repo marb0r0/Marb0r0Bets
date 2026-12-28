@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { TIERS, type TierId } from "../lib/bet-tiers";
 import type { ArchiveMonth } from "../lib/arquivo";
 import { fetchArchive, fetchArchiveMonths, fetchPublicPicks } from "../lib/dados-client";
-import { againstBooks, allFootball, betKind, dayOf, FEW, groupResults, realReturn, sinceText, tally, type SavedPick } from "../lib/day-picks";
+import { againstBooks, allFootball, betKind, dayOf, FEW, groupResults, realReturn, fairPriced, sinceText, tally, type SavedPick } from "../lib/day-picks";
 import { useRegisto } from "../hooks/useRegisto";
 import Evolucao from "./Evolucao";
 import { SeloRegisto } from "./SeloRegisto";
@@ -43,7 +43,7 @@ export default function PublicResults() {
     ...(sport === "tudo" || sport === "vivo" ? (month ? old?.vivo : registry.vivo) ?? [] : []),
   ], [registry, sport, month, old]);
   const since = useMemo(() => sinceText([...registry.futebol, ...registry.outras, ...registry.vivo], dayOf(new Date().toISOString())), [registry]);
-  const done = useMemo(() => tally(picks).done, [picks]), money = useMemo(() => realReturn(picks), [picks]), duel = useMemo(() => againstBooks(picks), [picks]);
+  const done = useMemo(() => tally(picks).done, [picks]), money = useMemo(() => realReturn(picks), [picks]), good = useMemo(() => realReturn(fairPriced(picks)), [picks]), duel = useMemo(() => againstBooks(picks), [picks]);
   const { byDay, byBet } = useMemo(() => groupResults(picks), [picks]);
   const [paused, setPaused] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => { let active = true; void fetchPublicPicks().then((file) => { if (active) setPaused(new Map((file?.tipos ?? []).filter((t) => t.pausa).map((t) => [betKind(t.tipo), pauseText(t)]))); }); return () => { active = false; }; }, []);
@@ -73,8 +73,9 @@ export default function PublicResults() {
             <ul className="hit-bars">{TIERS.map(({ id, name }) => <TierBar key={id} id={id} name={name} picks={picks.filter((p) => p.tier === id && !p.grande)} />)}{picks.some((p) => p.grande && p.won !== undefined) && <TierBar id="arriscadas" name="Odds de 2 a 4" picks={picks.filter((p) => p.grande)} />}</ul>
             <dl className="results-money">
               <div><dt>Com odd de uma casa</dt><dd>{money.casos ? <><b className={money.porEuro >= 0 ? "text-positive" : "text-danger"}>{money.porEuro >= 0 ? "+" : "−"}{Math.abs(money.porEuro * 10).toFixed(2).replace(".", ",")} €</b> por cada 10 € apostados, em {money.casos} {money.casos === 1 ? "aposta" : "apostas"}{money.casos < FEW ? ". Ainda são poucas" : ""}.</> : "Ainda sem apostas fechadas."}</dd></div>
+              {good.casos > 0 && <div><dt>Quando o preço compensava</dt><dd><b className={good.porEuro >= 0 ? "text-positive" : "text-danger"}>{good.porEuro >= 0 ? "+" : "−"}{Math.abs(good.porEuro * 10).toFixed(2).replace(".", ",")} €</b> por cada 10 €, em {good.casos} {good.casos === 1 ? "aposta" : "apostas"}{good.casos < FEW ? ". Ainda são poucas" : ""}.</dd></div>}
               {money.semOdd > 0 && <div><dt>Só com odd mínima</dt><dd>{money.semOdd} {money.semOdd === 1 ? "aposta conta" : "apostas contam"} para o acerto, mas não para o ganho: ninguém pagou esse preço.</dd></div>}
-              <div><dt>Nós contra as casas</dt><dd>{duel.casos < FEW ? `Precisa de ${FEW} apostas com a odd das casas; há ${duel.casos}.` : Math.abs(duel.nosso - duel.casas) < 0.003 ? `Empate em ${duel.casos} apostas: as nossas percentagens valem o mesmo que as delas.` : `${duel.nosso < duel.casas ? "As nossas percentagens têm acertado mais" : "As percentagens das casas têm acertado mais"}, em ${duel.casos} apostas.`}</dd></div>
+              <div><dt>Nós contra as casas</dt><dd>{duel.casos < FEW ? `Precisa de ${FEW} apostas com a odd das casas; há ${duel.casos}.` : !duel.claro ? `Empate em ${duel.casos} apostas: a diferença é pequena e pode ser acaso.` : `${duel.nosso < duel.casas ? "As nossas percentagens têm acertado mais" : "As percentagens das casas têm acertado mais"}, em ${duel.casos} apostas.`}</dd></div>
             </dl>
           </>
         )}

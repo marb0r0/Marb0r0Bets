@@ -6,12 +6,19 @@ import type { AgentLearningState } from "../lib/agent-learning";
 import { fetchPublicPicks } from "../lib/dados-client";
 import type { DayBet } from "../lib/aposta-dia";
 import { isFavoriteMatch, useFavorites } from "../lib/favoritos";
+import { calledOff } from "../lib/percentagem";
 import { isAdmin } from "../lib/role";
 import type { SlipPick } from "../types";
 import { useDesportos } from "../hooks/useDesportos";
 import { ApostaDoDia } from "./ApostaDoDia";
 import { MatchCard } from "./CartaoJogo";
 import type { SportChoice } from "./FiltroDesporto";
+import PainelDia from "./PainelDia";
+import { dayOf } from "../lib/day-picks";
+import { tallyOf } from "../lib/lista-prognosticos";
+import { useEspeciais } from "../hooks/useEspeciais";
+import { useMultiplas } from "../hooks/useConversa";
+import { useRegisto } from "../hooks/useRegisto";
 import JogosDoDia from "./JogosDoDia";
 import ResumoSemana from "./ResumoSemana";
 
@@ -39,6 +46,9 @@ export default function TodayPage({
 }) {
   const [showPanel, setShowPanel] = useState(false), [guide, setGuide] = useState(false);
   const favorites = useFavorites(), { events, pronto } = useDesportos(0);
+  const registry = useRegisto(), especiais = useEspeciais(), multis = useMultiplas(), day = dayOf(new Date().toISOString());
+  const tally = useMemo(() => tallyOf([...registry.futebol, ...registry.outras, ...registry.vivo, ...especiais.filter((p) => !p.nula), ...multis.filter((m) => !m.nula)].filter((p) => p.day === day)), [registry, especiais, multis, day]);
+  const games = matches.filter((m) => !(m.phase === "post" && calledOff(m.detail)));
   const mine = useMemo(() => {
     const order = { in: 0, pre: 1, post: 2 };
     return matches.filter((m) => isFavoriteMatch(favorites, m)).sort((a, b) => order[a.phase] - order[b.phase] || Date.parse(a.kickoff) - Date.parse(b.kickoff));
@@ -67,8 +77,19 @@ export default function TodayPage({
   );
 
   return (
-    <div className="today">
-      {!guide && <button type="button" className="link-btn guide-open" aria-expanded={false} onClick={() => setGuide(true)}><CircleHelp size={16} /> Como ler a app</button>}
+    <div className="today is-hoje">
+      <ResumoSemana aviso onSeeAll={onSeeResults} />
+
+      <div className="hoje-topo">
+      <PainelDia day={day} certas={tally.certas} erradas={tally.erradas} factos={[{ nome: "jogos hoje", valor: games.length + events.length }, { nome: "em direto", valor: games.filter((m) => m.phase === "in").length + events.filter((e) => e.phase === "in").length, vivo: true }, { nome: "prognósticos", valor: tally.total }]} />
+      {dayBets && !paused && <ApostaDoDia list={dayBets} matches={matches} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />}
+      </div>
+
+      <JogosDoDia
+        matches={matches} events={events} day={footballDateKey(0)} loading={loading || !pronto} sport={sport} onSport={onSport} card={card} mine={mine} slip={slip} togglePick={togglePick}
+        empty={<div className="stack-sm"><span>Hoje não há jogos nas competições seguidas.</span><button type="button" className="primary-btn" onClick={onSeeAll}>Ver outros dias</button></div>}
+      />
+
       {guide && (
         <section className="guide" aria-labelledby="today-guide">
           <h2 id="today-guide">Como ler a app</h2>
@@ -80,16 +101,7 @@ export default function TodayPage({
           <button type="button" className="primary-btn" onClick={() => setGuide(false)}>Fechar</button>
         </section>
       )}
-
-      <ResumoSemana aviso onSeeAll={onSeeResults} />
-
-      {dayBets && !paused && <ApostaDoDia list={dayBets} matches={matches} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />}
-
-      <JogosDoDia
-        matches={matches} events={events} day={footballDateKey(0)} loading={loading || !pronto} sport={sport} onSport={onSport} card={card} mine={mine} slip={slip} togglePick={togglePick}
-        empty={<div className="stack-sm"><span>Hoje não há jogos nas competições seguidas.</span><button type="button" className="primary-btn" onClick={onSeeAll}>Ver outros dias</button></div>}
-      />
-
+      {!guide && <button type="button" className="link-btn guide-open" aria-expanded={false} onClick={() => setGuide(true)}><CircleHelp size={16} /> Como ler a app</button>}
       {isAdmin() && <section>
         <button type="button" className="secondary-btn" aria-expanded={showPanel} onClick={() => setShowPanel((v) => !v)}>
           {showPanel ? "Fechar painel completo" : "Abrir painel completo"}
