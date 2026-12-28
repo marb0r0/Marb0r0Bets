@@ -244,7 +244,7 @@ export default function SportCard({
         aria-label={`${expanded ? "Fechar" : "Ver"} detalhes de ${event.home} vs ${event.away}`}
       >
         <span>{lead && (lead.testing ? "Ainda com poucos dados." : <>Mais provável: <b>{lead.title}</b>, {percentText(lead.probability)}</>)}
-          {phase === "in" && forecast && marked && <>Mais provável agora: <b>{event[marked]} vence</b>, {percentText(forecast[marked])}</>}</span>
+          {phase === "in" && forecast && marked && (percentText(forecast.home) === percentText(forecast.away) ? <>Está equilibrado, {percentText(forecast.home)} para cada lado</> : <>Mais provável agora: <b>{event[marked]} vence</b>, {percentText(forecast[marked])}</>)}</span>
         <ChevronDown size={18} className={expanded ? "chevron-icon rotated" : "chevron-icon"} />
       </button>
 

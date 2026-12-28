@@ -108,6 +108,17 @@ const MARKETS: Record<string, Market> = {
   "Casa & Under 4,5": { group: "combinada", side: "home", usual: 0.7, title: team("home", "vence e há menos de 4,5 golos") },
   "Fora & Over 1,5": { group: "combinada", side: "away", usual: 0.7, title: team("away", "vence e há mais de 1,5 golos") },
   "Fora & Under 4,5": { group: "combinada", side: "away", usual: 0.7, title: team("away", "vence e há menos de 4,5 golos") },
+  "1X & Under 5,5": { group: "combinada", side: "home", usual: 0.6, title: team("home", "ou empate, e há menos de 5,5 golos") },
+  "X2 & Under 5,5": { group: "combinada", side: "away", usual: 0.6, title: team("away", "ou empate, e há menos de 5,5 golos") },
+  "Casa & Under 5,5": { group: "combinada", side: "home", usual: 0.7, title: team("home", "vence e há menos de 5,5 golos") },
+  "Fora & Under 5,5": { group: "combinada", side: "away", usual: 0.7, title: team("away", "vence e há menos de 5,5 golos") },
+  "BTTS & Over 2,5": { group: "ambas", usual: 0.8, title: () => "Ambas marcam e há mais de 2,5 golos" },
+  "1X & BTTS": { group: "combinada", side: "home", usual: 0.6, title: team("home", "ou empate, e ambas marcam") },
+  "X2 & BTTS": { group: "combinada", side: "away", usual: 0.6, title: team("away", "ou empate, e ambas marcam") },
+  "Casa ou Over 2,5": { group: "combinada", side: "home", usual: 0.5, title: team("home", "vence ou há mais de 2,5 golos") },
+  "Fora ou Over 2,5": { group: "combinada", side: "away", usual: 0.5, title: team("away", "vence ou há mais de 2,5 golos") },
+  "Casa ou BTTS": { group: "combinada", side: "home", usual: 0.5, title: team("home", "vence ou ambas marcam") },
+  "Fora ou BTTS": { group: "combinada", side: "away", usual: 0.5, title: team("away", "vence ou ambas marcam") },
   "1–3 golos": { group: "golos", usual: 0.6, title: () => "Entre 1 e 3 golos no jogo" },
   "1–4 golos": { group: "golos", usual: 0.6, title: () => "Entre 1 e 4 golos no jogo" },
   "2–4 golos": { group: "golos", usual: 0.6, title: () => "Entre 2 e 4 golos no jogo" },
@@ -117,6 +128,13 @@ const MARKETS: Record<string, Market> = {
 
 /** O nome de cada aposta, como a app o escreve. */
 export const MARKET_TITLES: Record<string, (home: string, away: string) => string> = Object.fromEntries(Object.entries(MARKETS).map(([id, { title }]) => [id, title]));
+
+const HALF: Record<string, (home: string, away: string) => string> = { "1": team("home", "vence a 2.ª parte"), "2": team("away", "vence a 2.ª parte"), "1X": team("home", "não perde a 2.ª parte"), X2: team("away", "não perde a 2.ª parte") };
+/** O nome de uma aposta, também das da 2.ª parte, que levam o resultado ao intervalo no fim. */
+export function marketTitle(market: string): ((home: string, away: string) => string) | undefined {
+  const half = /^2P (1|2|1X|X2) @\d+-\d+$/.exec(market);
+  return half ? HALF[half[1]] : Object.prototype.hasOwnProperty.call(MARKET_TITLES, market) ? MARKET_TITLES[market] : undefined;
+}
 
 const PROPS = new Set(["Cantos", "Remates enquadrados", "Cartões", "Jogador a marcar"]);
 const SIDED = new Set(["resultado", "dupla", "handicap", "combinada", "baliza"]);

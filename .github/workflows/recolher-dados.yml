@@ -24,6 +24,7 @@ on:
       - "scripts/medir-vivo.ts"
       - "scripts/pontos-modalidades.ts"
       - "scripts/multiplas.ts"
+      - "scripts/especiais.ts"
 
 permissions:
   contents: write

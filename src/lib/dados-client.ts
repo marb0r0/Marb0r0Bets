@@ -1,3 +1,4 @@
+import type { SpecialFile } from "./especiais";
 import type { ClubEloFile } from "./club-elo.ts";
 import type { CouncilFile } from "./conselho.ts";
 import type { SeasonFile } from "./epoca.ts";
@@ -117,6 +118,7 @@ function kept<T>(load: () => Promise<T | null>, ms = 4 * 60_000): () => Promise<
 export const fetchPublicPicks = kept<PublicPicks>(() => get<{ escolhas: PublicPicks | null }>("escolhas").then((r) => (Array.isArray(r?.escolhas?.escolhas) ? r.escolhas : null)));
 export const fetchPlaces = kept<PlacesFile>(() => get<{ lugares: PlacesFile | null }>("lugares").then((r) => r?.lugares ?? null), 15 * 60_000);
 export const fetchSportPicks = kept<PublicSportPicks>(() => get<{ escolhas: PublicSportPicks | null }>("escolhas-modalidades").then((r) => (Array.isArray(r?.escolhas?.escolhas) ? r.escolhas : null)));
+export const fetchSpecials = kept<SpecialFile>(() => get<{ especiais: SpecialFile | null }>("especiais").then((r) => (Array.isArray(r?.especiais?.escolhas) ? r.especiais : null)));
 export const fetchDayBets = kept<DayBets>(() => get<{ apostas: DayBets | null }>("apostas-dia").then((r) => r?.apostas ?? null));
 export const fetchArchiveMonths = kept<string[]>(() => get<{ meses: string[] }>("arquivo").then((r) => (Array.isArray(r?.meses) ? r.meses : null)));
 export const fetchArchive = (month: string) => get<{ arquivo: ArchiveMonth | null }>(`arquivo?mes=${month}`).then((r) => r?.arquivo ?? null);

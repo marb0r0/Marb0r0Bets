@@ -1,4 +1,4 @@
-import { loadEvolution, loadArchiveIndex, loadArchiveMonth, loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadDayBets, loadCounts, loadLiveMeasure, loadLiveTips, loadSummary } from "../dados.ts";
+import { loadSpecials, loadEvolution, loadArchiveIndex, loadArchiveMonth, loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadDayBets, loadCounts, loadLiveMeasure, loadLiveTips, loadSummary } from "../dados.ts";
 import { allPlaces } from "../lugares.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
@@ -54,6 +54,10 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
   if (action === "escolhas-modalidades") {
     const picks = await loadSportPicks();
     return send({ escolhas: picks }, Boolean(picks));
+  }
+  if (action === "especiais") {
+    const file = await loadSpecials();
+    return send({ especiais: file }, Boolean(file));
   }
   if (action === "apostas-dia") {
     const bets = process.env.RECOMMENDATIONS_PAUSED === "1" ? null : await loadDayBets();

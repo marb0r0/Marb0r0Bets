@@ -8,7 +8,7 @@ import { loadMatchDetails, type LiveTelemetrySnapshot, type MatchDetail, type Ma
 import { runLiveMatchAgents, type MatchAgentContext, type MatchAgentReport } from "../lib/agent-engine";
 import { type SuperiorAgentSynthesis } from "../lib/agent-intelligence";
 import { isFollowed, useFavorites } from "../lib/favoritos";
-import { calledOff, percentText, sideMarket } from "../lib/percentagem";
+import { calledOff, overdue, percentText, sideMarket } from "../lib/percentagem";
 import NossasApostas from "./NossasApostas";
 import { useLiveStale } from "../lib/feed-idade";
 import { oddsMove } from "../lib/odds-vistas";
@@ -183,7 +183,7 @@ function MatchCardView({
           aria-expanded={expanded}
         >
           <span className="coupon-when">
-            {m.phase === "in" ? <b className="coupon-live">{m.detail || "Em direto"}</b> : m.phase === "post" ? (calledOff(m.detail) ? <b className="coupon-off">{m.detail}</b> : m.homeScore === null ? m.detail || "Sem resultado" : "Terminado") : kickoffTime}
+            {m.phase === "in" ? <b className="coupon-live">{m.detail || "Em direto"}</b> : m.phase === "post" ? (calledOff(m.detail) ? <b className="coupon-off">{m.detail}</b> : m.homeScore === null ? m.detail || "Sem resultado" : "Terminado") : overdue(m, Date.now()) ? <>{kickoffTime} <b className="coupon-off">por confirmar</b></> : kickoffTime}
             <span className="coupon-league">{m.league}</span>
           </span>
           {(
