@@ -70,7 +70,7 @@ jobs:
 
       # Memória cifrada do bot, usada só quando a base de dados não responde (server/carried-state.ts).
       - name: Recuperar a memória do bot
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: estado
           key: telegram-estado-${{ github.run_id }}
@@ -101,7 +101,7 @@ jobs:
 
       - name: Guardar a memória do bot
         if: always() && hashFiles('estado/telegram') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: estado
           key: telegram-estado-${{ github.run_id }}-${{ github.run_attempt }}
