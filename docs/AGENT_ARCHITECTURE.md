@@ -516,3 +516,10 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 **NHL durante o jogo.** A mesma conta da NBA com os remates à baliza, no fim do 1.º e do 2.º períodos (`readPeriods`, `nhl-vivo.json`). Sai só com 500 casos e a cumprir.
 
 **Árbitros** (`src/lib/arbitros.ts`). A recolha guarda o árbitro de cada jogo, quando a ESPN o diz, e mede se ajuda a prever os amarelos. Só passa a contar depois de provado.
+
+## Pré live na conversa
+
+- `src/lib/pre-vivo.ts` leva à conversa e ao Telegram os prognósticos da página Prognósticos: futebol, outras modalidades, cantos e jogadores. Cartão azul, por jogo, com a hipótese de cada aposta no anel.
+- Entram na hora anterior ao jogo, de 25 em 25 minutos, até 8 apostas por cartão. Um jogo nunca se parte em dois cartões.
+- Cada aposta fica marcada como certa ou errada no próprio cartão. O resultado anuncia-se uma vez: no cartão do fim do jogo ou, quando esse não existe, no cartão "Pré live, resultados".
+- Contam só como prognósticos de antes do jogo: o acerto ao vivo não muda.

@@ -151,7 +151,7 @@ const RULES: Rule[] = [
   [/\bmonitorização live\b/gi, "acompanhamento ao vivo"],
   [/\bjogos pré-live\b/gi, "jogos por começar"],
   [/\bpré-live\b/gi, "pré-jogo"],
-  [/(?<![/\w-])live(?![\w-])/gi, "ao vivo"],
+  [/(?<![/\w-])(?<!pré )live(?![\w-])/gi, "ao vivo"],
   [/\bao vivo ao vivo\b/gi, "ao vivo"],
   [/\bkick-?off\b/gi, "início do jogo"],
   [/\btimeline\b/gi, "cronologia"],

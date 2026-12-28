@@ -8,6 +8,9 @@ import type { LivePick } from "../lib/registo-vivo";
 import { useRegisto } from "../hooks/useRegisto";
 import { useEspeciais } from "../hooks/useEspeciais";
 import { SPECIAL_SPORT } from "../lib/especiais";
+import type { Origin } from "../lib/lista-prognosticos";
+import type { AnySport } from "../lib/multi-sport-types";
+import FiltroDesporto, { type SportChoice } from "./FiltroDesporto";
 import SportIcon from "./SportIcon";
 
 const two = (value: number) => value.toFixed(2).replace(".", ",");
@@ -40,14 +43,20 @@ const plural = (n: number, one: string, many: string) => (n ? [`${n} ${n === 1 ?
 /** Todas as apostas de um dia, com o estado deste minuto. `so`: só um desporto, sem filtros. */
 export default function ApostasDoDia({ day, so, own = [], matches }: { day: string; so?: "futebol"; /** Jogos do quadro, para as que faltam jogar mostrarem os números de agora. */ matches?: readonly MatchView[]; /** Guardadas neste aparelho: só servem enquanto não há registo do dia, porque é o registo que conta. */ own?: LivePick[] }) {
   const registry = useRegisto(), especiais = useEspeciais();
-  const [sport, setSport] = useState<"tudo" | "futebol" | "outras" | "vivo" | "especiais">("tudo"), [tier, setTier] = useState<TierId | "all" | "grandes">("all"), [openDay, setOpenDay] = useState("");
-  const picks = useMemo(() => {
-    const only = so ?? sport, special = only === "tudo" || only === "especiais" ? especiais.filter((p) => !p.nula).map((p): LivePick => ({ ...p, sport: SPECIAL_SPORT[p.fonte] })) : [], mine = registry.futebol.some((p) => p.day === day) ? [] : own;
-    return [...special, ...(only === "tudo" || only === "vivo" ? registry.vivo : []), ...(only === "outras" || only === "vivo" || only === "especiais" ? [] : [...registry.futebol, ...mine]), ...(only === "tudo" || only === "outras" ? registry.outras : [])]
-      .filter((p) => p.day === day && (tier === "all" || (tier === "grandes" ? "grande" in p && p.grande : p.tier === tier && !("grande" in p && p.grande))))
-      .map((p) => (matches && kindOf(p) === "porJogar" ? { ...p, ...currentNumbers(p, matches.find((m) => m.id === p.matchId)) } : p))
-      .sort((a, b) => ORDER[kindOf(a)] - ORDER[kindOf(b)] || (kindOf(a) === "fechada" ? Date.parse(b.kickoff) - Date.parse(a.kickoff) : Date.parse(a.kickoff) - Date.parse(b.kickoff)));
-  }, [registry, especiais, day, sport, tier, so, own, matches]);
+  const [sport, setSport] = useState<SportChoice>("all"), [kind, setKind] = useState<Origin | "tudo">("tudo"), [tier, setTier] = useState<TierId | "all" | "grandes">("all"), [openDay, setOpenDay] = useState("");
+  const every = useMemo(() => {
+    const mine = registry.futebol.some((p) => p.day === day) ? [] : own, row = (origem: Origin) => (p: LivePick) => ({ p, origem, sport: p.sport ?? ("football" as const) });
+    return [
+      ...[...registry.futebol, ...mine].map(row("antes")),
+      ...(so ? [] : [...registry.outras.map(row("antes")), ...registry.vivo.map(row("vivo")), ...especiais.filter((p) => !p.nula).map((p) => row("especial")({ ...p, sport: SPECIAL_SPORT[p.fonte] }))]),
+    ].filter(({ p }) => p.day === day);
+  }, [registry, especiais, day, so, own]);
+  const counts = useMemo(() => { const out = new Map<AnySport, number>(); for (const e of every) out.set(e.sport, (out.get(e.sport) ?? 0) + 1); return out; }, [every]);
+  const rows = useMemo(() => every
+    .filter(({ p, origem, sport: own_ }) => (sport === "all" || own_ === sport) && (kind === "tudo" || origem === kind) && (tier === "all" || (tier === "grandes" ? "grande" in p && p.grande : p.tier === tier && !("grande" in p && p.grande))))
+    .map((e) => (matches && kindOf(e.p) === "porJogar" ? { ...e, p: { ...e.p, ...currentNumbers(e.p, matches.find((m) => m.id === e.p.matchId)) } } : e))
+    .sort(({ p: a }, { p: b }) => ORDER[kindOf(a)] - ORDER[kindOf(b)] || (kindOf(a) === "fechada" ? Date.parse(b.kickoff) - Date.parse(a.kickoff) : Date.parse(a.kickoff) - Date.parse(b.kickoff))), [every, sport, kind, tier, matches]);
+  const picks = rows.map((e) => e.p);
   if (!registry.pronto) return <div className="empty-box">A carregar…</div>;
   if (so && !picks.length) return null;
   const count = (k: Kind) => picks.filter((p) => kindOf(p) === k).length, won = picks.filter((p) => p.won).length, lost = picks.filter((p) => p.won === false).length;
@@ -58,11 +67,12 @@ export default function ApostasDoDia({ day, so, own = [], matches }: { day: stri
       <div className="results-head">
         <div><h2 id="apostas-dia">{dayName(day)}</h2><p aria-live="polite">{text || "Sem apostas neste dia."}</p></div>
         {!so && <div className="results-filters">
-          <select value={sport} onChange={(e) => setSport(e.target.value as typeof sport)} aria-label="Desporto"><option value="tudo">Todos os desportos</option><option value="futebol">Futebol</option><option value="outras">Outras modalidades</option><option value="vivo">Ao vivo</option><option value="especiais">Jogadores e cantos</option></select>
+          <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} aria-label="Tipo de aposta"><option value="tudo">Todos os tipos</option><option value="antes">Antes do jogo</option><option value="vivo">Ao vivo</option><option value="especial">Jogadores e cantos</option></select>
           <select value={tier} onChange={(e) => setTier(e.target.value as TierId | "all" | "grandes")} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="grandes">Odds de 2 a 4</option></select>
         </div>}
       </div>
-      {picks.length > 0 && <ul className="day-results">{(all ? picks : picks.slice(0, SHOWN)).map((p) => <LinhaAposta key={`${p.tier}:${p.matchId}:${p.market}`} p={p} />)}</ul>}
+      {!so && counts.size > 1 && <div className="apostas-dia-desportos"><FiltroDesporto value={sport} onChange={setSport} counts={counts} /></div>}
+      {picks.length > 0 && <ul className="day-results">{(all ? rows : rows.slice(0, SHOWN)).map(({ p, origem }) => <LinhaAposta key={`${origem}:${p.tier}:${p.matchId}:${p.market}:${p.title}`} p={p} />)}</ul>}
       {!all && <button type="button" className="secondary-btn" onClick={() => setOpenDay(day)}>Mostrar todas as {picks.length}</button>}
     </section>
   );
