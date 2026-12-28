@@ -1,4 +1,5 @@
 /** Leitura do ramo público `dados`, criado pela recolha gratuita. Não usa a base de dados. */
+import { isNbaLive, type NbaLive } from "../src/lib/conversa-nba.ts";
 import { isPaceModel, type PaceModel } from "../src/lib/conversa-cantos.ts";
 import type { SpecialFile } from "../src/lib/especiais.ts";
 import { createHash } from "node:crypto";
@@ -93,6 +94,8 @@ export async function loadSpecials(fetcher?: typeof fetch): Promise<SpecialFile 
 }
 /** Ritmo dos cantos e remates dentro do jogo, para as contas ao minuto. */
 export const loadPace = async (fetcher?: typeof fetch): Promise<PaceModel | null> => { const file = await readData<unknown>("ritmo.json", fetcher); return isPaceModel(file) ? file : null; };
+/** O que se espera dos jogadores da NBA, para as contas nas pausas do jogo. */
+export const loadNbaLive = async (fetcher?: typeof fetch): Promise<NbaLive | null> => { const file = await readData<unknown>("nba-vivo.json", fetcher); return isNbaLive(file) ? file : null; };
 export const loadDayBets = (fetcher?: typeof fetch) => readData<DayBets>("apostas-dia.json", fetcher);
 export const loadArchiveIndex = (fetcher?: typeof fetch) => readData<ArchiveIndex>("arquivo/indice.json", fetcher);
 export const loadArchiveMonth = async (month: string, fetcher?: typeof fetch) => (/^20\d{2}-(0[1-9]|1[0-2])$/.test(month) ? readData<ArchiveMonth>(`arquivo/${month}.json`, fetcher) : null);

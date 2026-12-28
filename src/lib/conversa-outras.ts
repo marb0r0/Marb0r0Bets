@@ -33,6 +33,8 @@ const done = (t: LiveTip) => t.won !== undefined || t.nula === true;
 const usualTotal = (league: string): number | null => { const media = leagueData(league)?.ligas[league]?.media; return media ? media * 2 : null; };
 const SPORTS = new Set<string>(LIVE_LEAGUES.map((l) => l.sport));
 export const isLiveSport = (e: Pick<MultiSportEvent, "sport">): boolean => SPORTS.has(e.sport);
+/** As dos jogadores da NBA têm as suas próprias contas e limites (`conversa-nba.ts`). */
+const ours = (t: LiveTip) => Boolean(t.sport) && !/^JG /.test(t.market);
 const isSets = (e: Pick<MultiSportEvent, "sport">) => e.sport === "tennis" || e.sport === "volleyball";
 /** Sets que é preciso ganhar: nos quatro maiores torneios de ténis os homens jogam à melhor de cinco. */
 const setsToWin = (e: MultiSportEvent): 2 | 3 | undefined => (e.sport === "volleyball" ? 3 : e.sport !== "tennis" ? undefined : e.espnSlug === "atp" && /australian open|roland garros|french open|wimbledon|us open/i.test(e.competition) ? 3 : 2);
@@ -55,7 +57,7 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
   const eventos = [...feed.eventos];
   for (const e of events) {
     if (!isLiveSport(e) || e.phase === "pre") continue;
-    const mine = apostas.filter((t) => t.matchId === e.id && !done(t)), h = Number(e.homeScore), a = Number(e.awayScore), old = before.jogos[e.id];
+    const mine = apostas.filter((t) => t.matchId === e.id && !done(t)), team = mine.filter(ours), h = Number(e.homeScore), a = Number(e.awayScore), old = before.jogos[e.id];
     if (e.homeScore === null || e.awayScore === null || !Number.isFinite(h) || !Number.isFinite(a) || (e.phase === "post" && !mine.length && !(before.jogos[e.id] && refs?.has(e.id)))) continue;
     const state: GameState = { h, a, f: e.phase, d: e.detail, v: [0, 0], g: old && (old.h !== h || old.a !== a) ? now : old?.g ?? 0 }, seen: NonNullable<GameState["x"]> = {};
     const about = teste ? [] : refs?.get(e.id) ?? [];
@@ -65,8 +67,8 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
       if (e.sport === "hockey") for (const [equipa, gained] of [[e.home, h - old.h], [e.away, a - old.a]] as const) if (gained !== 0) eventos.push({ id: eventId(eventos, `${gained > 0 ? "g" : "x"}:${e.id}:${h}-${a}:${equipa}`), tipo: gained > 0 ? "golo" : "anulado", equipa, texto: `${gained > 0 ? "Golo" : "Golo anulado"}: ${equipa}`, ...base, apostas: eventBets([...mine, ...about], game), ...(about.length ? { falado: true as const } : {}) });
       if (e.phase === "post" && about.length) eventos.push({ id: `z:${e.id}`, tipo: "fim", equipa: "", texto: "Fim do jogo", ...base, apostas: eventBets(about, game) });
     }
-    if (mine.length) apostas = apostas.map((t) => {
-      if (t.matchId !== e.id || done(t)) return t;
+    if (team.length) apostas = apostas.map((t) => {
+      if (t.matchId !== e.id || done(t) || !ours(t)) return t;
       if (e.phase === "post") { const end = settleSportPick(t as unknown as SavedSportPick, e); return end.won === undefined ? t : { ...t, won: end.won, score: end.score, fim: em }; }
       const now_ = betNow({ mercado: t.market, selecao: t.selection ?? t.title }, { sport: e.sport, phase: "in", home: { name: e.home, score: h }, away: { name: e.away, score: a } }), was = old?.x?.[t.market];
       if (now_ === null) return t;
@@ -83,15 +85,15 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     // No início ainda não se viu nada; perto do fim já não há mercado.
     if (cells && at >= 0.2 && at <= 0.86) ready.push({ event: e, cells, at });
   }
-  const had = new Set(before.apostas.map(tipKey)), footballSpoke = feed.apostas.some((t) => !t.sport && !had.has(tipKey(t))), wait = !teste && feed.apostas.some((t) => t.sport && !t.bot && now - Date.parse(t.em) < TIP_GAP);
-  const lastOne = feed.apostas.filter((t) => t.sport).sort((a, b) => b.em.localeCompare(a.em))[0];
+  const had = new Set(before.apostas.map(tipKey)), footballSpoke = feed.apostas.some((t) => !t.sport && !had.has(tipKey(t))), wait = !teste && feed.apostas.some((t) => ours(t) && !t.bot && now - Date.parse(t.em) < TIP_GAP);
+  const lastOne = feed.apostas.filter(ours).sort((a, b) => b.em.localeCompare(a.em))[0];
   // Alternam: depois de uma habitual, procura-se primeiro uma de odd alta.
   if (!paused && (teste || !footballSpoke) && !wait) for (const high of lastOne && !lastOne.alta ? [true, false] : [false, true]) {
-    const today = dayOf(em), own = apostas.filter((t) => t.sport && Boolean(t.alta) === high), [perHour, perDay] = high ? [HIGH_PER_HOUR, HIGH_PER_DAY] : [PER_HOUR, PER_DAY], ideal = high ? 0.55 : IDEAL;
+    const today = dayOf(em), own = apostas.filter((t) => ours(t) && Boolean(t.alta) === high), [perHour, perDay] = high ? [HIGH_PER_HOUR, HIGH_PER_DAY] : [PER_HOUR, PER_DAY], ideal = high ? 0.55 : IDEAL;
     if (!teste && (own.filter((t) => now - Date.parse(t.em) < 3_600_000).length >= perHour || own.filter((t) => t.day === today).length >= perDay)) continue;
     const least = high ? HIGH_MIN_P : experience?.trial ? TRIAL_MIN_P : MIN_P;
     const [best] = ready.flatMap(({ event, cells, at }) => {
-      const mine = apostas.filter((t) => t.matchId === event.id), alike = mine.filter((t) => Boolean(t.alta) === high);
+      const mine = apostas.filter((t) => t.matchId === event.id && ours(t)), alike = mine.filter((t) => Boolean(t.alta) === high);
       if (alike.length >= (high ? 1 : PER_GAME) || mine.some((t) => now - Date.parse(t.em) < GAME_GAP)) return [];
       if (!tipos(high ? `${event.sport}+` : event.sport)) return [];
       const cut = experience?.cut(high ? `${event.sport}+` : event.sport) ?? 0, view = gridView(cells), league = leagueKeyOf(event);

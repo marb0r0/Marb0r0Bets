@@ -349,7 +349,7 @@ export const SMALL = "pequenos";
 export const isSmall = (matchId: string): boolean => matchId.startsWith("om-");
 /** A que família pertence uma aposta já enviada. */
 export const liveGroupOf = (t: Pick<LiveTip, "market" | "sport" | "alta" | "longa">): string => `${familyOf(t)}${t.longa ? "++" : t.alta ? "+" : ""}`;
-const familyOf = (t: Pick<LiveTip, "market" | "sport">): string => (/^LC /.test(t.market) ? "lances" : /^2P /.test(t.market) ? "parte" : / & /.test(t.market) ? "combinada" : /vence sem sofrer$/.test(t.market) ? "zero" : /^AH /.test(t.market) ? "margem" : t.market === "1" || t.market === "2" ? "vence" : /^BTTS/.test(t.market) ? "ambas" : t.sport ? `${t.sport}` : /^Over/.test(t.market) ? "golos" : /^Under/.test(t.market) ? "poucos" : /over/.test(t.market) ? "equipa" : "dupla");
+const familyOf = (t: Pick<LiveTip, "market" | "sport">): string => (/^JG /.test(t.market) ? "jogadores" : /^LC /.test(t.market) ? "lances" : /^2P /.test(t.market) ? "parte" : / & /.test(t.market) ? "combinada" : /vence sem sofrer$/.test(t.market) ? "zero" : /^AH /.test(t.market) ? "margem" : t.market === "1" || t.market === "2" ? "vence" : /^BTTS/.test(t.market) ? "ambas" : t.sport ? `${t.sport}` : /^Over/.test(t.market) ? "golos" : /^Under/.test(t.market) ? "poucos" : /over/.test(t.market) ? "equipa" : "dupla");
 const pays = (match: MatchView, c: LiveChoice, price?: LivePrice) => { const book = bookNow(match, c.market, price); return book === null || (book * c.probability >= 1 && book * c.probability <= TOO_GOOD); };
 const idea = (market: string) => (/^Over/.test(market) ? "golos" : /^Under/.test(market) ? "poucos" : /over/.test(market) ? market.slice(0, 4) : market);
 const winner = (m: string) => (/^(1|1X.*|Casa &.*|Casa vence.*|AH Casa -.*)$/.test(m) ? "vence casa" : /^(2|X2.*|Fora &.*|Fora vence.*|AH Fora -.*)$/.test(m) ? "vence fora" : m);
@@ -385,7 +385,7 @@ const sidesOf = (match: unknown): [string, string] => { const [home = "", away =
 /** O registo público só recebe o que tem a forma certa. */
 export const isTip = (raw: unknown): raw is LiveTip => {
   const t = raw as Partial<LiveTip> | null;
-  return Boolean(t && t.vivo === true && text(t.matchId) && text(t.market, 120) && (t.sport ? text(t.selection) && betTest({ market: t.market!, selection: t.selection! }, ...sidesOf(t.match)) !== null : marketTitle(t.market!) !== undefined) && text(t.title) && text(t.match) && Number.isFinite(Date.parse(t.em ?? "")) && Number.isFinite(Date.parse(t.kickoff ?? ""))
+  return Boolean(t && t.vivo === true && text(t.matchId) && text(t.market, 120) && (t.sport ? text(t.selection) && (/^JG [a-z]+ \d+ \d+$/.test(t.market!) || betTest({ market: t.market!, selection: t.selection! }, ...sidesOf(t.match)) !== null) : marketTitle(t.market!) !== undefined) && text(t.title) && text(t.match) && Number.isFinite(Date.parse(t.em ?? "")) && Number.isFinite(Date.parse(t.kickoff ?? ""))
     && Date.parse(t.em!) >= Date.parse(t.kickoff!) - 5 * MINUTE && typeof t.probability === "number" && t.probability > 0 && t.probability < 1 && Array.isArray(t.ao) && ["cautelosas", "normais", "arriscadas"].includes(t.tier ?? ""));
 };
 
