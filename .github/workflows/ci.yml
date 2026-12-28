@@ -34,14 +34,16 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Verify single Vercel serverless entrypoint
+      - name: Verify Vercel serverless entrypoints
         run: |
           API_FILES=$(find api -type f | sort)
-          if [ "$API_FILES" != "api/router.ts" ]; then
-            echo "Expected only api/router.ts in api/, found:"
+          if [ "$API_FILES" != "$(printf 'api/relogio.ts\napi/router.ts')" ]; then
+            echo "Expected only api/relogio.ts and api/router.ts in api/, found:"
             echo "$API_FILES"
             exit 1
           fi
+          # O relógio só pode ser chamado pela fila: sem o gatilho ficava com endereço público.
+          jq -e '.functions["api/relogio.ts"].experimentalTriggers[0].type == "queue/v2beta"' vercel.json > /dev/null
 
       - name: Frontend & backend typecheck
         run: npm run lint && npm run typecheck:server
