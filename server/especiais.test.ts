@@ -47,6 +47,34 @@ test("avisa uma vez quando o jogador não está no onze ou está dado como ausen
   assert.deepEqual(again!.escolhas.map((p) => p.fora ?? false), [true, false, true, false]);
   assert.equal((await followSpecials(T0 - 50 * MINUTE, () => undefined, { ...options, store: memory(), fetcher: (async () => Response.json({ rosters: [{ roster: [] }, { roster: [] }] })) as typeof fetch }))!.ausentes.length, 0, "sem os onzes ainda não se sabe");
 });
+test("troca o ausente por outra do mesmo jogo, só com quem está no onze, e a troca fecha como as outras", async () => {
+  const eleven = (from: number) => ({ roster: Array.from({ length: 11 }, (_, i) => ({ starter: true, athlete: { id: String(from + i) } })) });
+  const player = (quem: string, probability: number, title = `Jogador ${quem} faz 1 ou mais remates`) => pick({ fonte: "futebol", estat: "remates", quem, meta: 1, market: `remates · ${quem} · 1`, title, probability });
+  const store = memory(), book = async (): Promise<SpecialFile> => ({ em: "", desde: "", escolhas: [player("500", 0.77), player("3", 0.6)], reservas: [player("700", 0.77), player("4", 0.62), player("5", 0.75)], prova: {}, jogos: {} });
+  const before = await followSpecials(T0 - 50 * MINUTE, () => undefined, { store, load: book, fetcher: (async () => Response.json({ rosters: [eleven(0), eleven(100)] })) as typeof fetch });
+  assert.deepEqual([before!.ausentes.map((p) => [p.quem, p.entra]), before!.escolhas.filter((p) => p.troca).map((p) => [p.quem, p.troca])], [[["500", "Jogador 5 faz 1 ou mais remates"]], [["5", "11|remates · 500 · 1"]]]);
+  const squad = { roster: [{ starter: true, athlete: { id: "5", displayName: "J5" }, stats: [{ name: "totalShots", value: 2 }] }, ...Array.from({ length: 10 }, (_, i) => ({ starter: true, athlete: { id: `x${i}`, displayName: "N" }, stats: [{ name: "totalShots", value: 0 }] }))] };
+  const end = { ...over(), rosters: [{ team: { id: "home" }, ...squad }, { team: { id: "away" }, roster: squad.roster.map((x, i) => ({ ...x, athlete: { id: `y${i}`, displayName: "N" } })) }] }, options = { store, load: book, fetcher: (async () => Response.json(end)) as typeof fetch };
+  await followSpecials(T0 + 112 * MINUTE, () => undefined, options);
+  const last = await followSpecials(T0 + 118 * MINUTE, () => undefined, options);
+  assert.equal(last!.escolhas.find((p) => p.troca)!.won, true);
+  assert.equal((await specialsNow({ store, load: book }))!.escolhas.length, 3);
+});
+test("trocas: hipótese parecida, nada em pausa, e uma leitura falhada não as apaga", async () => {
+  const eleven = (from: number) => ({ roster: Array.from({ length: 11 }, (_, i) => ({ starter: true, athlete: { id: String(from + i) } })) });
+  const player = (quem: string, probability: number) => pick({ fonte: "futebol", estat: "remates", quem, meta: 1, market: `remates · ${quem} · 1`, title: `Jogador ${quem} faz 1 ou mais remates`, probability });
+  const book = (spare: number) => async (): Promise<SpecialFile> => ({ em: "", desde: "", escolhas: [player("500", 0.77)], reservas: [player("5", spare)], prova: {}, jogos: {} });
+  const fetcher = (async () => Response.json({ rosters: [eleven(0), eleven(100)] })) as typeof fetch, at = T0 - 50 * MINUTE;
+  assert.equal((await followSpecials(at, () => undefined, { store: memory(), load: book(0.3), fetcher }))!.ausentes[0].entra, undefined);
+  const store = memory(), options = { store, load: book(0.75), fetcher };
+  await followSpecials(at, () => undefined, options);
+  const shown = await specialsNow(options);
+  assert.deepEqual([shown!.escolhas.length, shown!.reservas], [2, undefined]);
+  const down = { get: async () => { throw new Error("rede"); }, set: async () => { throw new Error("não devia gravar"); } };
+  assert.equal((await followSpecials(at, () => undefined, { ...options, store: down }))!.ausentes.length, 0);
+  process.env.RECOMMENDATIONS_PAUSED = "1";
+  try { assert.equal((await specialsNow(options))!.escolhas.length, 0); } finally { delete process.env.RECOMMENDATIONS_PAUSED; }
+});
 test("múltiplas: só entram depois da prova, uma por múltipla, e fecham com os números do jogo", () => {
   const past = (n: number, won: number) => Array.from({ length: n }, (_, i) => pick({ matchId: `p${i}`, won: i < won }));
   const mixed = [...past(80, 66), ...past(20, 5).map((p) => ({ ...p, fonte: "nfl" as const, estat: "td" as const }))];

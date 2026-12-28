@@ -30,7 +30,7 @@ export default function EspeciaisPage({ head, slip, togglePick }: { head: ReactN
         <section key={source} className="day-tier is-chosen day-long" aria-labelledby={`esp-${source}`}>
           <header><h2 id={`esp-${source}`}>{SOURCE_NAME[source]}</h2></header>
           <ul>{list.map((p) => { const id = idOf(p), active = slip.some((s) => s.id === id); return (
-            <Escolha key={id} jogo={game(p)} quando={<time dateTime={p.kickoff}>{dayOf(p.kickoff) === today ? "" : "amanhã, "}{lisbonTime(p.kickoff)}</time>} titulo={p.title} probability={p.probability} odds={p.odds} casa={false} active={active} bank={bank} parecidas={null} aviso={p.fora ? outText(p) : null}
+            <Escolha key={id} jogo={game(p)} quando={<time dateTime={p.kickoff}>{dayOf(p.kickoff) === today ? "" : "amanhã, "}{lisbonTime(p.kickoff)}</time>} titulo={p.title} probability={p.probability} odds={p.odds} casa={false} active={active} bank={bank} parecidas={null} aviso={p.fora ? outText(p) : p.troca ? "Entrou no lugar de um ausente." : null}
               label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, ${p.match}`}
               onToggle={() => togglePick({ id, matchId: p.matchId, match: p.match.replace(" – ", " vs "), league: p.liga, market: p.market, selection: p.title, odds: p.odds, oddsSource: "fair", probability: p.probability, sport: SPECIAL_SPORT[p.fonte], kickoff: p.kickoff })}>
               <p>{p.porque}</p>

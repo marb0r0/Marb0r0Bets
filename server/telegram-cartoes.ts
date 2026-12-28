@@ -52,7 +52,7 @@ export function resultCaption(tip: LiveTip, tally: { certas: number; total: numb
 /** O mesmo em texto, só para quando a imagem não se consegue desenhar. */
 export function eventText(e: FeedEvent): string {
   if (e.tipo === "antes") return ["⏰ Começam daqui a pouco", ...e.escolhas.map((p) => `${lisbonTime(p.kickoff)} ${pt(p.title)}, odd ${two(p.odds)}\n     ${pt(p.match)}`)].join("\n");
-  if (e.tipo === "ausentes") return ["🚑 Ficaram de fora", ...e.escolhas.map((p) => `${pt(p.title)}\n     ${pt(p.match)}. ${outText(p)}`)].join("\n");
+  if (e.tipo === "ausentes") return ["🚑 Ficaram de fora", ...e.escolhas.map((p) => `${pt(p.title)}\n     ${pt(p.match)}. ${outText(p)}${p.entra ? `\n     🔁 Entra: ${pt(p.entra)}` : ""}`)].join("\n");
   if (e.tipo === "feitos") return ["🎯 Jogadores e cantos", ...e.escolhas.map((p) => `${p.won ? "✅" : "❌"} ${pt(p.title)}: ${p.fez ?? ""}\n     ${pt(p.match)}`)].join("\n");
   return `${{ golo: "⚽", anulado: "🚫", vermelho: "🟥", fim: "🏁" }[e.tipo]} ${pt(e.texto)}\n${e.casa_ && e.fora_ ? `${pt(e.casa_.nome)} – ${pt(e.fora_.nome)}, ` : ""}${e.ao[0]}–${e.ao[1]}${e.minuto === "Fim" ? "" : `, ${pt(e.minuto)}`}`;
 }

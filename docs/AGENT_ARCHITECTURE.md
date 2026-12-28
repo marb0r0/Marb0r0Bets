@@ -459,7 +459,9 @@ As apostas da 2.ª parte guardam o resultado ao intervalo no nome (`2P 1 @0-1`) 
 
 Falta a prova em jogos posteriores a 28 de dezembro; os resultados reais dão-na. Os tipos que prometem a mais ficam bloqueados: com 934 jogos eram sete, todos de "menos". Durante o minuto 45 e os descontos não se propõe nada, porque o relato junta os descontos ao minuto 45 e aí a conta falhava 6 a 7 pontos. Não há preço destes mercados para comparar: só se pode falar em acerto, nunca em vantagem.
 
-A prova repete-se em cada recolha (`ritmo.json`). Um tipo só sai com 1 500 medições e a cumprir. Uma aposta por jogo, entre os minutos 20 e 75, sem expulsões. Um canto só conta depois de confirmado na leitura seguinte.
+A prova repete-se em cada recolha (`ritmo.json`). Um tipo só sai com 1 500 medições e a cumprir. Uma aposta por jogo, entre os minutos 20 e 75. Um canto só conta depois de confirmado na leitura seguinte.
+
+**Com menos um jogador.** Medido em 79 jogos de 1 de novembro a 28 de dezembro. A equipa com dez faz menos 35% cantos, menos 40% remates e menos 50% à baliza. A outra faz mais 50% de cada. Esses jogos serviram para medir o efeito, por isso não contam como prova. A prova vem dos jogos anteriores (a recolha vai buscá-los aos poucos) e dos novos. Pede as mesmas 1 500 medições. Até lá não sai nenhuma aposta destas. Dez contra dez e dois a menos ficam de fora.
 
 **Cantos antes do minuto 10.** Dão-se antes do jogo, com a mesma regra dos outros tipos (250 casos). Pelo menos 1 no jogo: 61,3 previsto, 62,8 certo em 603.
 
@@ -467,6 +469,6 @@ A prova repete-se em cada recolha (`ritmo.json`). Um tipo só sai com 1 500 medi
 
 **Fecho rápido** (`server/especiais.ts`). Quando o jogo acaba, o relógio vai buscar os números à ESPN e fecha à segunda leitura. A recolha confirma depois.
 
-**Ausentes.** Até 75 minutos antes do jogo vê-se se o jogador está no onze (futebol) ou dado como ausente (NBA, NHL e NFL). Avisa-se uma vez.
+**Ausentes.** Até 75 minutos antes do jogo vê-se se o jogador está no onze (futebol) ou dado como ausente (NBA, NHL e NFL). Avisa-se uma vez. Se houver no mesmo jogo outra aposta provada, com hipótese parecida (até 12 pontos de diferença) e de um jogador que joga, entra no lugar dela. As duas ficam no registo: se o ausente não jogar, a dele fica nula.
 
 **Múltiplas.** Cantos e jogadores só entram tipo a tipo, depois de 60 apostas a sério decididas desse tipo e a acertar pelo menos o prometido, uma por múltipla. Nas grandes não entram.

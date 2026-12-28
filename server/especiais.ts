@@ -1,5 +1,5 @@
 /** Fecha as apostas de jogadores e cantos logo que o jogo acaba, e descobre antes do jogo quem fica de fora. */
-import { isOpenSpecial, playerSeen, settleSpecial, type SpecialFile, type SpecialPick, type SpecialSource } from "../src/lib/especiais.ts";
+import { isOpenSpecial, playerSeen, settleSpecial, specialKey, type SpecialFile, type SpecialPick, type SpecialSource } from "../src/lib/especiais.ts";
 import { readAbsent, readBox, readNflStat, readRosters, readStatus, readTotal } from "../src/lib/especiais-leitura.ts";
 import { plainName } from "../src/lib/nome-equipa.ts";
 import { readPace } from "../src/lib/ritmo.ts";
@@ -12,12 +12,21 @@ const LASTS: Record<SpecialSource, number> = { equipas: 108, futebol: 108, nba: 
 /** O onze do futebol sai cerca de uma hora antes. */
 const WARN = 75 * MINUTE, AGAIN = 4 * MINUTE, AGAIN_BEFORE = 9 * MINUTE, GIVE_UP = 6 * 60 * MINUTE;
 type Mark = { fez?: number; nula?: true; fora?: true; /** Já se avisou de que fica de fora. */ dito?: true; em: number };
-type Memory = { marcas: Record<string, Mark>; /** Última vez que se perguntou por cada jogo, e quando se viu acabado. */ jogos: Record<string, { em: number; fim?: number }> };
-export const specialKey = (p: Pick<SpecialPick, "matchId" | "market">): string => `${p.matchId}|${p.market}`;
+type Memory = { marcas: Record<string, Mark>; /** Última vez que se perguntou por cada jogo, e quando se viu acabado. */ jogos: Record<string, { em: number; fim?: number }>; /** As que entraram no lugar de um ausente. */ trocas?: SpecialPick[] };
 const pathOf = (p: SpecialPick, league: string | undefined): string | null => {
   const slug = p.fonte === "nba" ? "basketball/nba" : p.fonte === "nhl" ? "hockey/nhl" : p.fonte === "nfl" ? "football/nfl" : /^[a-z0-9._]+$/i.test(league ?? "") ? `soccer/${league}` : null;
   return slug && /^\d+$/.test(p.matchId) ? `${slug}/summary?event=${p.matchId}` : null;
 };
+/** As da recolha e as trocas que ela ainda não conhece. Um jogador nunca fica com duas apostas no mesmo jogo, e em pausa só ficam as já decididas. */
+const withSwaps = (list: readonly SpecialPick[], swaps: readonly SpecialPick[] = []): SpecialPick[] => { const who = (p: SpecialPick) => `${p.matchId}|${p.quem}`, known = new Set(list.map(who)); return [...list, ...swaps.filter((p) => !known.has(who(p)))]; };
+const unpaused = (list: SpecialPick[]): SpecialPick[] => (process.env.RECOMMENDATIONS_PAUSED === "1" ? list.filter((p) => !isOpenSpecial(p)) : list);
+/** Diferença máxima de hipótese entre quem sai e quem entra. */
+const CLOSE = 0.12;
+/** O substituto: do mesmo jogo, com hipótese parecida, e que se saiba que joga. No futebol tem de estar no onze. */
+function swapFor(out: SpecialPick, reserves: readonly SpecialPick[], used: ReadonlySet<string>, raw: unknown): SpecialPick | null {
+  const best = reserves.filter((r) => r.matchId === out.matchId && r.fonte === out.fonte && !used.has(r.quem) && Math.abs(r.probability - out.probability) <= CLOSE && (r.fonte === "futebol" ? readAbsent(raw, r, plainName) === false : readAbsent(raw, r, plainName) !== true)).sort((a, b) => Math.abs(a.probability - out.probability) - Math.abs(b.probability - out.probability))[0];
+  return best ? { ...best, troca: specialKey(out) } : null;
+}
 /** Junta ao que a recolha guardou o que o servidor já viu entretanto. */
 export function withMarks(list: readonly SpecialPick[], marks: Readonly<Record<string, Mark>>): SpecialPick[] {
   return list.map((p) => {
@@ -45,20 +54,25 @@ const espn = async (path: string, fetcher: typeof fetch): Promise<unknown> => {
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return r.json();
 };
+/** Um ausente, e o que entra no lugar dele. */
+export type Absent = SpecialPick & { entra?: string };
 type Options = { store?: Store; load?: () => Promise<SpecialFile | null>; fetcher?: typeof fetch };
 /** Só lê: é o que a página mostra. */
 export async function specialsNow(options: Options = {}): Promise<SpecialFile | null> {
   const file = await (options.load ?? loadSpecials)();
   if (!file) return null;
-  const memory = await (options.store ?? sharedStore(NAME)).get<Memory>("memoria").catch(() => null);
-  return memory ? { ...file, escolhas: withMarks(file.escolhas, memory.marcas) } : file;
+  const memory = await (options.store ?? sharedStore(NAME)).get<Memory>("memoria").catch(() => null), { reservas: _reservas, ...shown } = file;
+  return memory ? { ...shown, escolhas: unpaused(withMarks(withSwaps(file.escolhas, memory.trocas), memory.marcas)) } : shown;
 }
 /** Uma volta do relógio: pergunta por poucos jogos de cada vez. `ausentes` são os que se souberam agora que ficam de fora. */
-export async function followSpecials(now: number, leagueOf: (matchId: string) => string | undefined, options: Options = {}): Promise<{ escolhas: SpecialPick[]; ausentes: SpecialPick[] } | null> {
+export async function followSpecials(now: number, leagueOf: (matchId: string) => string | undefined, options: Options = {}): Promise<{ escolhas: SpecialPick[]; ausentes: Absent[] } | null> {
   const store = options.store ?? sharedStore(NAME), file = await (options.load ?? loadSpecials)();
   if (!file) return null;
-  const memory = (await store.get<Memory>("memoria").catch(() => null)) ?? { marcas: {}, jogos: {} }, marcas = { ...memory.marcas }, jogos = { ...memory.jogos };
-  const open = withMarks(file.escolhas, marcas).filter(isOpenSpecial), byGame = new Map<string, SpecialPick[]>();
+  // Uma leitura falhada não é uma memória vazia: gravar por cima apagava as trocas já anunciadas.
+  const read = await store.get<Memory>("memoria").then((value) => ({ value }), () => null);
+  if (!read) return { escolhas: unpaused(file.escolhas), ausentes: [] };
+  const memory: Memory = read.value ?? { marcas: {}, jogos: {} }, marcas = { ...memory.marcas }, jogos = { ...memory.jogos }, trocas = [...(memory.trocas ?? [])];
+  const open = withMarks(withSwaps(file.escolhas, trocas), marcas).filter(isOpenSpecial), byGame = new Map<string, SpecialPick[]>();
   for (const p of open) byGame.set(p.matchId, [...(byGame.get(p.matchId) ?? []), p]);
   const due = [...byGame].flatMap(([id, picks]) => {
     const start = Date.parse(picks[0].kickoff), last = jogos[id]?.em ?? 0, over = now - start;
@@ -72,7 +86,12 @@ export async function followSpecials(now: number, leagueOf: (matchId: string) =>
       const raw = await espn(path, options.fetcher ?? fetch), old = jogos[id];
       jogos[id] = { ...old, em: now };
       if (before) {
-        for (const p of picks) if (!p.fora && readAbsent(raw, p, plainName)) marcas[specialKey(p)] = { fora: true, em: now };
+        const used = new Set(picks.map((p) => p.quem));
+        for (const p of picks) if (!p.fora && readAbsent(raw, p, plainName)) {
+          marcas[specialKey(p)] = { fora: true, em: now };
+          const next = swapFor(p, file.reservas ?? [], used, raw);
+          if (next) { trocas.push(next); used.add(next.quem); }
+        }
         return;
       }
       const { fim, extra } = readStatus(raw);
@@ -88,11 +107,11 @@ export async function followSpecials(now: number, leagueOf: (matchId: string) =>
   let saved = true;
   if (due.length) {
     const fresh = <T extends { em: number }>(map: Record<string, T>) => Object.fromEntries(Object.entries(map).filter(([, m]) => now - m.em < KEEP * 1000));
-    saved = await store.set("memoria", { marcas: fresh(marcas), jogos: fresh(jogos) } satisfies Memory, KEEP).then(() => true, () => false);
+    saved = await store.set("memoria", { marcas: fresh(marcas), jogos: fresh(jogos), trocas: trocas.filter((p) => now - Date.parse(p.kickoff) < KEEP * 1000) } satisfies Memory, KEEP).then(() => true, () => false);
   }
   // Fica por avisar até `markTold`: se esta volta falhar a meio, a seguinte volta a tentar. Sem memória não se avisa, para não repetir.
-  const escolhas = withMarks(file.escolhas, marcas), ausentes = saved ? escolhas.filter((p) => p.fora && isOpenSpecial(p) && !marcas[specialKey(p)]?.dito && Date.parse(p.kickoff) > now - 5 * MINUTE) : [];
-  return { escolhas, ausentes };
+  const escolhas = withMarks(withSwaps(file.escolhas, saved ? trocas : memory.trocas), marcas), ausentes = saved ? escolhas.filter((p) => p.fora && isOpenSpecial(p) && !marcas[specialKey(p)]?.dito && Date.parse(p.kickoff) > now - 5 * MINUTE).map((p) => { const next = trocas.find((t) => t.troca === specialKey(p)); return next ? { ...p, entra: next.title } : p; }) : [];
+  return { escolhas: unpaused(escolhas), ausentes: unpaused(ausentes) };
 }
 /** Depois de o aviso sair, risca-se: cada ausente só se anuncia uma vez. */
 export async function markTold(list: readonly SpecialPick[], store: Store = sharedStore(NAME)): Promise<void> {

@@ -60,8 +60,8 @@ export type FeedEvent = GameEvent
   /** Cantos, remates e jogadores que acabaram de se decidir. */
   | { id: string; em: string; tipo: "feitos"; escolhas: Array<SavedPick & { fez?: number }> }
   /** Jogadores escolhidos que afinal não jogam, ou não entram de início. */
-  | { id: string; em: string; tipo: "ausentes"; escolhas: Array<SavedPick & { fonte?: string }> };
-export type GameState = { h: number; a: number; f: "pre" | "in" | "post"; d: string; v: [number, number]; /** Quando mudou o resultado. */ g: number; /** Decisão vista uma vez, à espera de confirmação. */ x?: Record<string, [won: 0 | 1 | 2, at: number]> };
+  | { id: string; em: string; tipo: "ausentes"; escolhas: Array<SavedPick & { fonte?: string; /** O que entra no lugar. */ entra?: string }> };
+export type GameState = { h: number; a: number; f: "pre" | "in" | "post"; d: string; v: [number, number]; /** Quando mudou o resultado. */ g: number; /** Decisão vista uma vez, à espera de confirmação. */ x?: Record<string, [won: 0 | 1 | 2, at: number]>; /** Cantos, remates e remates à baliza até agora. */ l?: NonNullable<MatchView["lances"]> };
 export const isGameEvent = (e: FeedEvent): e is GameEvent => e.tipo !== "antes" && e.tipo !== "feitos" && e.tipo !== "ausentes";
 export type Feed = { em: string; apostas: LiveTip[]; eventos: FeedEvent[]; jogos: Record<string, GameState>; /** Jogos com previsão ao vivo neste momento. */ seguidos: number; /** Acerto por tipo de aposta e o que está em pausa. */ tipos?: TypeState[]; /** As múltiplas dos últimos dias e o que já acertaram. */ multiplas?: Multi[]; multiplasConta?: MultiCount | null; /** O que o administrador escreveu. */ mensagens?: OwnerMessage[] };
 export const EMPTY_FEED: Feed = { em: "", apostas: [], eventos: [], jogos: {}, seguidos: 0 };
@@ -214,7 +214,7 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
     if (m.phase === "pre" || m.homeScore === null || m.awayScore === null) { if (old && (mine.length || refs?.has(m.id))) jogos[m.id] = old; continue; }
     const about = teste ? [] : refs?.get(m.id) ?? [];
     if (m.phase === "post" && !mine.length && !(old && about.length)) continue;
-    const state: GameState = { h: m.homeScore, a: m.awayScore, f: m.phase, d: m.detail, v: m.vermelhos ?? old?.v ?? [0, 0], g: old && (old.h !== m.homeScore || old.a !== m.awayScore) ? now : old?.g ?? 0 };
+    const state: GameState = { h: m.homeScore, a: m.awayScore, f: m.phase, d: m.detail, v: m.vermelhos ?? old?.v ?? [0, 0], g: old && (old.h !== m.homeScore || old.a !== m.awayScore) ? now : old?.g ?? 0, ...(m.lances ? { l: m.lances } : {}) };
     if (old && !teste && mine.length + about.length && !isExtraTime(m.detail)) {
       const at = { em, jogo: m.id, minuto: m.phase === "post" ? "Fim" : m.detail, ao: [state.h, state.a] as [number, number], casa_: side(m.home, m.homeTeam), fora_: side(m.away, m.awayTeam), liga: m.league, ligaId: m.leagueId, v: state.v, apostas: eventBets([...mine, ...about], gameOf(m)), ...(about.length ? { falado: true as const } : {}) };
       const say = (base: string, tipo: GameEvent["tipo"], equipa: string, texto: string) => eventos.push({ id: eventId(eventos, base), tipo, equipa, texto, ...at });

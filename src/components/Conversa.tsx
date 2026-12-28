@@ -46,6 +46,11 @@ const jump = (tip: LiveTip) => {
   window.requestAnimationFrame(() => card?.classList.add("is-visada"));
 };
 
+const COUNT_NAME = { cantos: "Cantos", alvo: "À baliza", remates: "Remates" } as const;
+/** O que já houve no jogo, casa e fora, enquanto a aposta está aberta. */
+function Lances({ counts }: { counts: NonNullable<Feed["jogos"][string]["l"]> }) {
+  return <ul className="vivo-lances">{(["cantos", "alvo", "remates"] as const).map((k) => counts[k] && <li key={k}><span>{COUNT_NAME[k]}</span> <b>{counts[k]![0]}–{counts[k]![1]}</b></li>)}</ul>;
+}
 type CardProps = { tip: LiveTip; game: Feed["jogos"][string] | undefined; bank: Bank | null; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onOpen: (tip: LiveTip) => void };
 function Cartao({ tip, game, bank, slip, togglePick, onOpen }: CardProps) {
   const state = stateOf(tip), live = state === "aberta" && game?.f === "in" ? game : null, id = `${tip.matchId}:live:${tip.market}`, active = slip.some((p) => p.id === id);
@@ -58,6 +63,7 @@ function Cartao({ tip, game, bank, slip, togglePick, onOpen }: CardProps) {
         <strong>{state === "aberta" || !tip.score ? `${h}–${a}` : tip.score}</strong>
         <span><TeamCrest name={tip.fora_.nome} logo={tip.fora_.logo} size={30} /><b>{tip.fora_.nome} <Vermelhos n={reds[1]} /></b></span>
       </button>
+      {live?.l && <Lances counts={live.l} />}
       <div className="vivo-aposta">
         <Anel value={tip.probability} size={58} tone={state === "aberta" || state === "nula" ? "aberta" : state} label={`${percentText(tip.probability)} de hipótese`} />
         <div><h3>{tip.title}</h3><p>{TIER_NAME[tip.tier]}. {tip.porque}</p></div>
@@ -116,7 +122,7 @@ function Evento({ event, onPicks }: { event: FeedEvent; onPicks: () => void }) {
   if (event.tipo === "ausentes") return (
     <article className="vivo-antes">
       <h3>{event.escolhas.length === 1 ? "Um jogador ficou de fora" : `${event.escolhas.length} jogadores ficaram de fora`}</h3>
-      <ul className="vivo-feitos">{event.escolhas.map((p) => <li key={`${p.matchId}:${p.market}`}><UserMinus size={18} aria-hidden="true" /><span><b>{p.title}</b><small>{p.match}. {outText(p)}</small></span></li>)}</ul>
+      <ul className="vivo-feitos">{event.escolhas.map((p) => <li key={`${p.matchId}:${p.market}`}><UserMinus size={18} aria-hidden="true" /><span><b>{p.title}</b><small>{p.match}. {outText(p)}</small>{p.entra && <small className="vivo-entra">Entra: {p.entra}</small>}</span></li>)}</ul>
     </article>
   );
   if (isGameEvent(event)) return (

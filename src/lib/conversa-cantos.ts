@@ -59,13 +59,14 @@ export function advancePace(feed: Feed, { matches, before, model, now, paused = 
   const options = matches.flatMap((m) => {
     const means = model.medias[m.id], minute = minuteNow(m.detail);
     if (m.phase !== "in" || !means || !m.lances || minute === null || evitar.has(m.id) || minute < FIRST || minute > LAST || isExtraTime(m.detail) || own.some((t) => t.matchId === m.id)) return [];
-    // Cartões vermelhos mudam o ritmo e não foram medidos à parte.
-    if ((m.vermelhos?.[0] ?? 0) + (m.vermelhos?.[1] ?? 0)) return [];
+    const reds = m.vermelhos ?? [0, 0], short = reds[0] !== reds[1];
+    // Dez contra dez, ou dois a menos: quase não há jogos assim para medir.
+    if (Math.abs(reds[0] - reds[1]) > 1 || (!short && reds[0])) return [];
     return PACE_STATS.flatMap((stat) => {
       const mean = means[stat], seen = m.lances![stat], curve = model.curvas[stat];
       if (!mean || !seen || !curve) return [];
-      return paceBets(stat, mean, curve, { minuto: minute, vistos: seen, golos: [m.homeScore ?? 0, m.awayScore ?? 0] }, model.folgas)
-        .filter((b) => { const cell = model.prova[paceKey(b)]; return (cell?.n ?? 0) >= PACE_PROOF && proven(cell); }).map((b) => ({ m, b, stat, seen }));
+      return paceBets(stat, mean, curve, { minuto: minute, vistos: seen, golos: [m.homeScore ?? 0, m.awayScore ?? 0], vermelhos: reds }, model.folgas)
+        .filter((b) => { const cell = model.prova[paceKey(b, short)]; return (cell?.n ?? 0) >= PACE_PROOF && proven(cell); }).map((b) => ({ m, b, stat, seen, short }));
     });
   });
   for (const band of order) {
@@ -73,7 +74,7 @@ export function advancePace(feed: Feed, { matches, before, model, now, paused = 
     const [low, high, ideal] = RANGE[band], best = options.filter(({ b }) => b.p >= low && b.p <= high).sort((x, y) => Math.abs(x.b.p - ideal) - Math.abs(y.b.p - ideal) || x.m.id.localeCompare(y.m.id))[0];
     if (!best) continue;
     const { m, b, stat, seen } = best, n = b.quem === "casa" ? seen[0] : b.quem === "fora" ? seen[1] : seen[0] + seen[1];
-    apostas = [...apostas, makeTip(m, paceMarket(b), b.p, `Já houve ${n}. Contamos com mais ${comma(b.falta)} ${WORD[stat]} até ao fim.`, now, false, undefined, band === "usual" ? "" : band)];
+    apostas = [...apostas, makeTip(m, paceMarket(b), b.p, `Já houve ${n}${best.short ? `, e ${(m.vermelhos?.[0] ?? 0) > (m.vermelhos?.[1] ?? 0) ? m.home : m.away} joga com menos um` : ""}. Contamos com mais ${comma(b.falta)} ${WORD[stat]} até ao fim.`, now, false, undefined, band === "usual" ? "" : band)];
     break;
   }
   return { ...feed, apostas, jogos };
