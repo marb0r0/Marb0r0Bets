@@ -38,6 +38,8 @@ import { dayBetCandidates, updateDayBets, type DayPrices } from "../src/lib/apos
 import { learn } from "../src/lib/learning.ts";
 import { resolveBinaryMarketOutcome } from "../src/lib/calibration.ts";
 import type { SpecialFile, SpecialPick } from "../src/lib/especiais.ts";
+import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
+import { collectCards } from "./cartoes.ts";
 import { collectMultis } from "./multiplas.ts";
 import { collectSpecials } from "./especiais.ts";
 import type { MultiFile, MultiPick } from "../src/lib/multiplas.ts";
@@ -455,6 +457,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   let specials: SpecialPick[] = read<SpecialFile | null>("especiais.json", null)?.escolhas ?? [];
   if (options.sports !== false) try { specials = await collectSpecials({ read, write, now: nowMs, log, leagues, ended: [...recent.values()], next: pickMatches, paused: process.env.RECOMMENDATIONS_PAUSED === "1", pause: () => pause(wait) }); }
   catch (error) { log(`mercados especiais: ${error instanceof Error ? error.message : error}`); }
+  if (options.sports !== false) try { await collectCards({ read, write, log, now: nowMs, leagues: leagues.filter((id) => PRIORITY_LEAGUE_IDS.includes(id) || id.startsWith("por.")), pause: () => pause(wait) }); }
+  catch (error) { log(`cartões: ${error instanceof Error ? error.message : error}`); }
   try { collectMultis({ read, write, log, now: nowMs, paused: pausados, pool: multiPool, ended, voided, specials }); }
   catch (error) { log(`múltiplas: ${error instanceof Error ? error.message : error}`); }
   const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);

@@ -6,6 +6,7 @@ import type { PriceRow } from "../src/lib/market-strength.ts";
 import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
 import { plainName } from "../src/lib/nome-equipa.ts";
 import { collectNfl, teamCode, type NflSaved } from "./nfl-jogadores.ts";
+import { readQuarters, type QuarterGame } from "../src/lib/ritmo-nba.ts";
 import { EARLY, earlyCandidates, learnPace, meansOf, type Known } from "../src/lib/cantos-vivo.ts";
 import { PACE_PROOF, type PaceModel } from "../src/lib/conversa-cantos.ts";
 import { playKinds, readPace, type Pace } from "../src/lib/ritmo.ts";
@@ -14,7 +15,7 @@ import type { SportRow } from "./recolher-modalidades.ts";
 
 const DAY = 86_400_000, KEEP = 60, SOON = 26 * 3_600_000;
 /** Pedidos por volta: o histórico enche-se aos poucos, primeiro os jogos com escolhas por fechar e os mais recentes. */
-const BUDGET = { nba: 90, nhl: 60, futebol: 300 } as const;
+const BUDGET = { nba: 160, nhl: 60, futebol: 300 } as const;
 const FOOTBALL_DAYS = 150;
 type Tools = {
   read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: number; log: (line: string) => void; pause: () => Promise<unknown>; fetcher?: typeof fetch;
@@ -68,7 +69,15 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
   const files: Partial<Record<"nba" | "nhl" | "nfl" | "futebol", PlayerFile>> = {}, pool: ReturnType<typeof playerCandidates> = [], prova: SpecialFile["prova"] = {}, jogos: SpecialFile["jogos"] = {};
   for (const sport of ["nba", "nhl"] as const) try {
     const slug = sport === "nba" ? "basketball/nba" : "hockey/nhl", rows = read<SportRow[]>(`modalidades/${sport}.json`, []), season = rows.at(-1)?.[6];
-    const file = await fill(sport, rows.filter((r) => r[6] === season).map(([id, at]) => ({ id, at, path: `${slug}/summary?event=${id}`, parse: (raw: unknown) => readBox(sport, raw, at) })), BUDGET[sport], now - 330 * DAY);
+    const quarters = sport === "nba" ? Object.fromEntries(Object.entries(read<Record<string, QuarterGame | { at: number; vazio: true }>>("jogadores/nba-ritmo.json", {})).filter(([, g]) => now - g.at < 330 * DAY)) : {};
+    let timedGames = 0;
+    const file = await fill(sport, rows.filter((r) => r[6] === season).map(([id, at]) => ({ id, at, path: `${slug}/summary?event=${id}`, parse: (raw: unknown) => {
+      const box = readBox(sport, raw, at);
+      if (sport === "nba" && box) { const q = readQuarters(raw, box); quarters[id] = q ?? { at, vazio: true }; if (q) timedGames += 1; }
+      return box;
+    } })), BUDGET[sport], now - 330 * DAY, (id) => sport === "nba" && !quarters[id]);
+    if (timedGames) write("jogadores/nba-ritmo.json", quarters);
+    if (sport === "nba") log(`nba por período: ${Object.values(quarters).filter((g) => "j" in g).length} de ${Object.keys(quarters).length} jogos com relato certo`);
     const { model, prova: own } = learnPlayers(sport, file), games = new Map<string, NextGame>();
     files[sport] = file; jogos[sport] = Object.keys(file).length; Object.assign(prova, own);
     for (const d of [-1, 0, 1]) { for (const g of readNext(await get(`${slug}/scoreboard?dates=${new Date(now + d * DAY).toISOString().slice(0, 10).replace(/-/g, "")}&limit=100`), sport.toUpperCase(), now)) games.set(g.id, g); await pause(); }
