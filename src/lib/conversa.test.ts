@@ -55,7 +55,7 @@ test("o que foi enviado não muda, só ganha o resultado, e conta na contagem", 
   const [merged] = mergeTips([own], [other]);
   assert.deepEqual([merged.probability, merged.odds, merged.won], [0.75, 1.34, true]);
   assert.equal(mergeTips([merged], [{ ...other, won: false }])[0].won, true);
-  assert.deepEqual(updateCounts(null, [], [], T0, 60, [merged]).dias["2026-12-27"], { v: [1, 1, 0] });
+  assert.deepEqual(updateCounts(null, [], [], T0, 60, [merged]).dias["2026-12-27"], { v: [1, 1, 0], d: { football: [1, 1, 0] }, vd: { football: [1, 1, 0] } });
 });
 test("uma aposta ao vivo fica selada quando chega e não pode mudar depois", () => {
   const hash = (text: string) => createHash("sha256").update(text).digest("hex"), late = T0 + 5 * 60 * MIN;

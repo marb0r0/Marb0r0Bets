@@ -99,7 +99,7 @@ export async function bestPrices(reach: Reach, picks?: AnyPick[], atOnce = AUTO_
     // Uma tabela guardada de manhã não é a odd de fecho, mesmo que seja a única que há.
     const last = startOf(own) - now <= CLOSING && Boolean(table) && now - Date.parse(table!.em) <= CLOSING / 3;
     for (const p of own) {
-      const key = priceKey({ market: p.market, title: p.title }, home, away ?? ""), best = table && key ? pricesFor(table, key)[0] : undefined;
+      const key = priceKey({ market: p.market, title: p.title }, home, away ?? ""), offers = table && key ? pricesFor(table, key) : [], best = offers.find((o) => o.licenca) ?? offers[0];
       // Um preço muito acima da nossa conta é quase sempre outra linha ou um erro da casa.
       if (best && best.odd * p.probability <= 1.4) next.precos[keyOf(p)] = best;
       const fair = last && table && key ? fairChance(table, key, sport === "football" || sport === "handball") : null;

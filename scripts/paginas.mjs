@@ -107,7 +107,7 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
     await choose("Todos");
   }
   if (id === "prognosticos") {
-    for (const text of ["A decorrer", "Terminados", "Arsenal vence", "Benfica vence", "Mais de 2,5 golos", "Ao vivo", "Vangelis Pavlidis faz 2 ou mais remates", "Está dado como ausente", "Múltipla 1", "por decidir"]) has(text);
+    for (const text of ["A decorrer", "Terminados", "Arsenal vence", "Benfica vence", "Mais de 2,5 golos", "Ao vivo", "Vangelis Pavlidis faz 2 ou mais remates", "Está dado como ausente", "Múltipla 1", "por decidir", "Ao vivo"]) has(text);
     if (shots) await page.screenshot({ path: path.join(shots, `escolhas-${screen}.png`), fullPage: true });
     const nba = await choose("Basquetebol");
     check(nba.text.includes("Devin Booker") && !nba.text.includes("Benfica vence"), `${name}: o filtro do basquetebol não filtra`);
@@ -119,7 +119,7 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
     await page.getByLabel("Tipo de prognóstico").selectOption("tudo");
     await page.waitForTimeout(400);
   }
-  if (id === "resultados") { has("Saíram"); has("Total"); has("Jogadores e cantos"); has("Cantos, equipas"); check(await page.locator(".tabela-contagem table").evaluate((t) => t.scrollWidth <= t.parentElement.clientWidth), `${name}: a tabela da contagem não cabe`); }
+  if (id === "resultados") { has("Saíram"); has("Total"); has("Jogadores e cantos"); await page.getByRole("button", { name: "Por desporto" }).click(); await page.waitForTimeout(300); check((await main()).text.includes("múltiplas juntam desportos"), `${name}: falta a contagem por desporto`); if (shots) await page.screenshot({ path: path.join(shots, `desporto-${screen}.png`) }); has("Cantos, equipas"); check(await page.locator(".tabela-contagem table").evaluate((t) => t.scrollWidth <= t.parentElement.clientWidth), `${name}: a tabela da contagem não cabe`); }
   if (id === "multiplas") { has("Múltipla 1"); has("4 certas em 9"); }
   if (id === "vivo") { has("jogos a decorrer"); has("FC Porto"); has("Los Angeles Lakers"); check((await page.locator("main").textContent()).includes("Boston Bruins"), `${name}: falta o hóquei`); has("Stade Toulousain"); hasNot("\n1'\n"); has("Mais de 2,5 golos"); has("Onde acertamos"); has("Cartão vermelho"); has("Fim do jogo"); has("Jogadores e cantos: 1 certa em 2"); has("Múltipla grande 1"); has("Em teste: 4 certas em 6"); has("Hoje há jogo grande"); check(!(await page.getByLabel("Mensagem para a app e para o Telegram").count()), `${name}: uma conta normal não pode ver a caixa de escrita`); has("Múltipla 2 errada"); has("Múltipla 1"); has("0 em 1");
     if (shots) await page.locator(".conversa-janela").screenshot({ path: path.join(shots, `conversa-${screen}.png`) });
@@ -141,6 +141,11 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
     const modal = await page.getByRole("dialog").innerText().catch(() => "");
     check(!/Dixon|ρ|Quartos/.test(modal), `${name}: a análise mostra termos técnicos`);
     if (shots) await page.screenshot({ path: path.join(shots, `analise-${screen}.png`) });
+  }
+  if (shots && (id === "hoje" || id === "prognosticos")) {
+    await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(shots, `escuro-${id}-${screen}.png`) });
   }
   if (id === "vivo") {
     // A mesma página com a conta de administrador.

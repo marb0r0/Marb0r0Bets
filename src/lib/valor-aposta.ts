@@ -19,6 +19,11 @@ export type StakeAdvice = { valor: number; /** Porque não se aposta. */ nao: "p
 /** `casa` diz que a odd é mesmo a de uma casa. Sem ela o valor serve para quando a odd chegar à mínima. */
 /** A odd chega à mínima que se vê no ecrã? Comparam-se as duas às centésimas, para o texto nunca contradizer os números. */
 export const reaches = (odd: number, minimum: number): boolean => Math.round(odd * 100) >= Math.round(minimum * 100);
+/** Abaixo disto a casa fica com tanto que quase ninguém ganha a longo prazo; entre isto e o mínimo a perda é pequena. */
+export const CLOSE_PRICE = 0.97;
+export type PriceState = "boa" | "perto" | "fraca";
+/** O que vale a melhor odd das casas para esta hipótese. */
+export const priceState = (odd: number, probability: number): PriceState => (reaches(odd, 1 / probability) ? "boa" : odd * probability >= CLOSE_PRICE ? "perto" : "fraca");
 export function stakeFor(bet: { probability: number; odds: number; casa: boolean }, bank: Bank): StakeAdvice {
   if (!(bet.probability > 0 && bet.probability < 1)) return { valor: 0, nao: "preco" };
   if (bank.parar) return { valor: 0, nao: "limite" };

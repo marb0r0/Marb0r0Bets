@@ -1,5 +1,6 @@
 /** Previsão com o jogo a decorrer: golos que faltam, mercados e próximo golo. */
 import { remainingGoals, remainingGoalShare } from "./live-model.ts";
+import { shotLift } from "./remates-vivo.ts";
 
 import { scoreMatrix, summarize, calculateMarketProbabilities } from "./matriz-golos.ts";
 import type { MarketProbability, MatchDetail, MatchTimelineEvent, MatchView, TeamLineup } from "./football.ts";
@@ -368,13 +369,16 @@ export function calculateLiveForecast(
 
   const baselineRemainingHomeXg=Math.max(0,match.homeXg*remaining);
   const baselineRemainingAwayXg=Math.max(0,match.awayXg*remaining);
-  const {home:remainingHomeXg,away:remainingAwayXg}=remainingGoals({
+  const plain=remainingGoals({
     prior:{home:match.homeXg,away:match.awayXg},
     priorSource:match.priorSource??"model",
     minute:playedAt,
     score:{home:currentHomeScore,away:currentAwayScore},
     evidence:{reds:{home:homeReds,away:awayReds},xg:observed,shotsOnTarget:shotsOnTargetPair},
   });
+  // Os remates só pesam com odds de partida e onze contra onze: foi assim que se mediu.
+  const shots=match.priorSource==="odds"&&homeReds+awayReds===0?match.lances?.remates:undefined;
+  const remainingHomeXg=plain.home*shotLift(shots?.[0],match.homeXg,minute),remainingAwayXg=plain.away*shotLift(shots?.[1],match.awayXg,minute);
   const createdSoFar=observed?observed.home+observed.away:shotsOnTargetPair?(shotsOnTargetPair.home+shotsOnTargetPair.away)*0.3:null;
   const attackPace=createdSoFar===null?null:Number(((createdSoFar+1)/((match.homeXg+match.awayXg)*(1-remaining)+1)).toFixed(2));
   const future=scoreMatrix(remainingHomeXg,remainingAwayXg,-0.1,10);

@@ -349,7 +349,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   log(`jogos fechados: ${settled}`);
   const closing = new Map([...evidence.values()].flatMap((book) => Object.entries(book.jogos).map(([id, game]) => [id, fairFromOdds(game.resultado?.fecho)] as const)));
   // Fica a primeira odd vista: comparar com o fecho uma odd lida à mesma hora daria sempre vantagem.
-  const bookOf = (best: { casa: string; odd: number } | undefined, p: SavedPick) => (best && !p.casa && !p.melhor ? { melhor: { casa: best.casa, odd: Number(best.odd.toFixed(2)) } } : {});
+  const bookOf = (best: { casa: string; odd: number } | undefined, p: SavedPick) => (best && !p.melhor ? { melhor: { casa: best.casa, odd: Number(best.odd.toFixed(2)) } } : {});
   const app = await readAppPrices().catch((): AppPrices => ({ melhores: {}, fechos: {} })), bestOdds = app.melhores;
   const closingGoals = new Map<string, PriceRow>([...prices.values()].flatMap((league) => [...league.values()].map((r): [string, PriceRow] => [`${r[0]}|${r[1]} – ${r[2]}`, r])));
   const withClose = <T extends SavedPick>(p: T): T => {
@@ -418,7 +418,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const lessons = learn(books, nowIso);
   const lastMonths = read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses.slice(-12);
   lessons.revisao = reviewPicks(lastMonths.map((m) => read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH)));
-  write("aprendizagem.json", lessons);
+  // O peso dos remates mede-se mais à frente, com os dados do minuto a minuto.
+  write("aprendizagem.json", { ...lessons, ...(learned?.remates ? { remates: learned.remates } : {}) } satisfies Learning);
   log(`revisão das escolhas: ${Object.entries(lessons.revisao).map(([k, m]) => `${k} ${m.casos} casos, prometido ${Math.round(m.previsto * 100)}%, real ${Math.round(m.real * 100)}%${m.ativa ? ", em uso" : ""}`).join("; ") || "sem resultados"}`);
   log(`aprendizagem: ${lessons.jogos} jogos, ${Object.values(lessons.mercados).filter((m) => m.ativa).length} correções em uso`);
   // Campeonatos que a ESPN não tem. Uma falha aqui também não estraga o resto.
@@ -457,7 +458,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   let specials: SpecialPick[] = read<SpecialFile | null>("especiais.json", null)?.escolhas ?? [];
   if (options.sports !== false) try { specials = await collectSpecials({ read, write, now: nowMs, log, leagues, ended: [...recent.values()], next: pickMatches, paused: process.env.RECOMMENDATIONS_PAUSED === "1", pause: () => pause(wait) }); }
   catch (error) { log(`mercados especiais: ${error instanceof Error ? error.message : error}`); }
-  if (options.sports !== false) try { await collectCards({ read, write, log, now: nowMs, leagues: leagues.filter((id) => PRIORITY_LEAGUE_IDS.includes(id) || id.startsWith("por.")), pause: () => pause(wait) }); }
+  if (options.sports !== false) try { await collectCards({ read, write, log, now: nowMs, leagues: [...leagues].sort((a, b) => Number(PRIORITY_LEAGUE_IDS.includes(b)) - Number(PRIORITY_LEAGUE_IDS.includes(a))), pause: () => pause(wait) }); }
   catch (error) { log(`cartões: ${error instanceof Error ? error.message : error}`); }
   try { collectMultis({ read, write, log, now: nowMs, paused: pausados, pool: multiPool, ended, voided, specials }); }
   catch (error) { log(`múltiplas: ${error instanceof Error ? error.message : error}`); }

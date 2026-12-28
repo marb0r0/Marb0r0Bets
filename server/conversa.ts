@@ -1,7 +1,7 @@
 /** O relógio da conversa das apostas ao vivo. Avança com o relógio da app (`relogio.ts`), mesmo sem ninguém a ter aberta. */
 import { priceKey, readLivePrices } from "../src/lib/casas.ts";
 import { advancePace, type PaceModel } from "../src/lib/conversa-cantos.ts";
-import { advanceNba, isNbaTip, type NbaBox, type NbaLive } from "../src/lib/conversa-nba.ts";
+import { advanceNba, isNbaTip, sportOfEvent, type LiveModels, type NbaBox, type NbaLive } from "../src/lib/conversa-nba.ts";
 import { advanceSports } from "../src/lib/conversa-outras.ts";
 import { advance, EMPTY_FEED, isSmall, isTip, liveGroupOf, makeTip, mergeTips, SMALL, tipKey, type Feed, type Refs, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
 import { setElo } from "../src/lib/elo.ts";
@@ -19,15 +19,16 @@ import { followMultis } from "../src/lib/multiplas-vivo.ts";
 import { marketTitle } from "../src/lib/bet-tiers.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
-import { loadElo, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadNbaLive, loadPoints, loadPace, loadPublicPicks } from "./dados.ts";
+import { loadElo, loadLearning, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadNbaLive, loadPoints, loadPace, loadPublicPicks } from "./dados.ts";
 import { nbaBoxes } from "./nba-vivo.ts";
 import { followSpecials, markTold, type Absent } from "./especiais.ts";
+import { setShotPace } from "../src/lib/remates-vivo.ts";
 import { isMeasured, LIVE_LEAGUES, type LiveMeasure } from "../src/lib/vivo-medida.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, REFUSED = 10 * 60_000, SAME_PRICES = 3 * 60_000, KEEP = 10 * DAY, HOUR = 3_600_000;
 export const conversaStore = (): Store => sharedStore("conversa-v1");
-type Options = { nba?: () => Promise<NbaLive | null>; boxes?: (events: readonly MultiSportEvent[], tips: readonly LiveTip[], model: NbaLive | null) => Promise<Map<string, NbaBox>>; pace?: () => Promise<PaceModel | null>; specials?: () => Promise<{ escolhas: SpecialPick[]; ausentes?: Absent[] } | null>; pushOut?: (list: Absent[]) => Promise<number>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
+type Options = { players?: (sport: "nba" | "nhl") => Promise<NbaLive | null>; boxes?: (events: readonly MultiSportEvent[], tips: readonly LiveTip[], models: LiveModels) => Promise<Map<string, NbaBox>>; pace?: () => Promise<PaceModel | null>; specials?: () => Promise<{ escolhas: SpecialPick[]; ausentes?: Absent[] } | null>; pushOut?: (list: Absent[]) => Promise<number>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
 /** Há jogos ou apostas a decorrer? E quando começa o próximo jogo? É o que marca o passo do relógio. */
 export type Pulse = { ativo: boolean; proximo: number | null };
 let pulse: { em: number; valor: Pulse } | null = null;
@@ -78,6 +79,7 @@ async function turn(options: Options): Promise<Feed> {
   const byId = new Map<string, MatchView>();
   for (const b of boards) for (const m of b?.matches ?? []) if (!byId.has(m.id) || byId.get(m.id)!.phase === "pre") byId.set(m.id, m);
   const paused = process.env.RECOMMENDATIONS_PAUSED === "1";
+  setShotPace((await loadLearning().catch(() => null))?.remates ?? null);
   const measure = await loadLiveMeasure().catch(() => null), past = mergeTips(((await loadLiveTips().catch(() => null))?.apostas ?? []).filter(isTip), feed.apostas).filter((t) => !t.nula);
   // A memória só guarda dois dias e meio do teste; o resto está no registo, e sem ele um tipo libertado voltava a parar.
   const testing = await readTest(store), tried = mergeTips(((await loadLiveTest().catch(() => null))?.apostas ?? []).filter(isTip), testing.apostas).filter((t) => !t.nula), small = (list: LiveTip[]) => list.filter((t) => isSmall(t.matchId)), states = [...typeStates(past, tried, liveGroupOf), ...typeStates(small(past), small(tried), () => SMALL)], off = pausedTypes(states);
@@ -108,10 +110,11 @@ async function turn(options: Options): Promise<Feed> {
   // Um erro nestas contas não pode parar os golos nem os fechos das outras apostas.
   const withPace = (own: Feed, turn: Omit<Parameters<typeof advancePace>[1], "matches" | "model" | "now">): Feed => { try { return advancePace(own, { matches: turnOf.matches, model: pace, now, ...turn }); } catch (error) { console.error("cantos ao vivo", error); return own; } };
   next = withPace(next, { before: feed, paused, tipos: sent, evitar: new Set((specials?.escolhas ?? []).filter((p) => p.fonte === "equipas" && isOpenSpecial(p)).map((p) => p.matchId)) });
-  const games = (events ?? []).filter((e) => e.espnSlug === "nba" && e.phase !== "pre"), nba = games.length ? await (options.nba ?? loadNbaLive)().catch(() => null) : null;
-  const boxes = games.length ? await (options.boxes ?? nbaBoxes)(games, [...next.apostas, ...testing.apostas], nba).catch(() => new Map<string, NbaBox>()) : new Map<string, NbaBox>();
-  const withNba = (own: Feed, turn: Omit<Parameters<typeof advanceNba>[1], "events" | "boxes" | "model" | "now">): Feed => { try { return advanceNba(own, { events: games, boxes, model: nba, now, ...turn }); } catch (error) { console.error("jogadores ao vivo", error); return own; } };
-  next = withNba(next, { before: feed, paused, tipos: sent, evitar: new Set((specials?.escolhas ?? []).filter((p) => p.fonte === "nba" && isOpenSpecial(p)).map((p) => `${p.matchId}|${p.quem}`)) });
+  const games = (events ?? []).filter((e) => sportOfEvent(e) !== null && e.phase !== "pre"), models: LiveModels = {};
+  for (const sport of new Set(games.map((e) => sportOfEvent(e)!))) models[sport] = await (options.players ?? loadNbaLive)(sport).catch(() => null);
+  const boxes = games.length ? await (options.boxes ?? nbaBoxes)(games, [...next.apostas, ...testing.apostas], models).catch(() => new Map<string, NbaBox>()) : new Map<string, NbaBox>();
+  const withNba = (own: Feed, turn: Omit<Parameters<typeof advanceNba>[1], "events" | "boxes" | "models" | "now">): Feed => { try { return advanceNba(own, { events: games, boxes, models, now, ...turn }); } catch (error) { console.error("jogadores ao vivo", error); return own; } };
+  next = withNba(next, { before: feed, paused, tipos: sent, evitar: new Set((specials?.escolhas ?? []).filter((p) => (p.fonte === "nba" || p.fonte === "nhl") && isOpenSpecial(p)).map((p) => `${p.matchId}|${p.quem}`)) });
   next = { ...next, tipos: states };
   const kept = await (options.multis ?? loadMultis)().catch(() => null), since = now - 3 * 24 * HOUR;
   const recent = (list: Feed["multiplas"] = []) => list.filter((m) => Date.parse(m.em) > since), multis = followMultis(mergeMultis(recent(kept?.lista), recent(feed.multiplas), now), { matches: byId, events, specials: specials?.escolhas ?? [], now });

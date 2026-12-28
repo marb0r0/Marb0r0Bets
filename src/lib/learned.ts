@@ -1,3 +1,5 @@
+import { setShotPace } from "./remates-vivo.ts";
+
 /** O que a aprendizagem contínua (learning.ts) mandou aplicar. Sem dados, tudo fica como foi calibrado de origem. */
 export type LearnedInput = {
   em: string;
@@ -5,6 +7,7 @@ export type LearnedInput = {
   agentes: Record<string, { votos: number; peso: number }>;
   /** Revisão das escolhas mostradas, por categoria (evolucao.ts). */
   revisao?: Record<string, { ajuste: number; ativa: boolean }>;
+  remates?: unknown;
 };
 
 let version = "";
@@ -16,6 +19,7 @@ const active = (rows: Record<string, { ajuste: number; ativa: boolean }> | undef
 
 export function setLearned(input: LearnedInput | null): void {
   version = input?.em ?? "";
+  setShotPace(input?.remates ?? null);
   markets = active(input?.mercados);
   review = active(input?.revisao);
   weights = Object.fromEntries(Object.entries(input?.agentes ?? {}).flatMap(([id, a]): Array<[string, number]> =>

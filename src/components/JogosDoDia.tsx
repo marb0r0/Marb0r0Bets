@@ -61,7 +61,7 @@ export default function JogosDoDia({ matches, events, day, loading, sport, onSpo
         if (!list.length || (phase !== "all" && phase !== id)) return null;
         return (
           <section key={id} aria-labelledby={`dia-${id}`}>
-            <h2 id={`dia-${id}`}>{name}</h2>
+            <h2 id={`dia-${id}`}>{name} <span>{list.length}</span></h2>
             <div className="match-list">{visible.map(draw)}</div>
             {list.length > visible.length && <button type="button" className="secondary-btn" onClick={() => setMore((prev) => ({ ...prev, [id]: true }))}>Mostrar mais {list.length - visible.length} jogos</button>}
           </section>

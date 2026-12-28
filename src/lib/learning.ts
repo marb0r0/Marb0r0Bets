@@ -5,6 +5,7 @@
  * market-calibration.ts) e cresce com os casos. Só entra em uso depois de ter melhorado previsões de jogos
  * que ainda não tinha visto. Agentes: ganha peso quem acerta mais do que as odds de fecho já previam.
  */
+import type { ShotPace } from "./remates-vivo.ts";
 import { followsFavourite } from "./agent-evidence.ts";
 import { resolveStudyMarket } from "./agent-learning.ts";
 import { fairFromOdds, type EvidenceFile, type EvidenceRecord, type EvidenceResult } from "./evidence.ts";
@@ -24,6 +25,8 @@ export type Learning = {
   agentes: Record<string, AgentLesson>;
   /** Escolhas mostradas, por categoria. */
   revisao?: Record<string, MarketLesson>;
+  /** Peso dos remates nos golos que faltam, ao vivo. */
+  remates?: ShotPace;
   /** Erro da previsão por semana, ao lado do erro da odd de fecho nos mesmos jogos. */
   semanas: Array<{ inicio: string; jogos: number; erro: number; erroFecho: number | null }>;
 };

@@ -59,9 +59,9 @@ const pick = (day: string, won?: boolean): SavedPick => ({ day, tier: "normais",
 test("a contagem junta por dia, semana, mês e ano e não perde os dias antigos", () => {
   const old = updateCounts(null, [pick("2026-10-01", true), pick("2026-10-01", false)], [], Date.parse("2026-10-02T12:00:00Z"));
   const now = updateCounts(old, [pick("2026-12-25", true), pick("2026-12-25", false), pick("2026-12-26")], [pick("2026-12-25", true)], NOW);
-  assert.deepEqual(now.dias["2026-10-01"], { f: [2, 1, 1] });
+  assert.deepEqual(now.dias["2026-10-01"], { f: [2, 1, 1], d: { football: [2, 1, 1] } });
   // Um dia que já só está a meio no registo fica como estava.
-  assert.deepEqual(updateCounts(now, [pick("2026-10-01", true)], [], NOW).dias["2026-10-01"], { f: [2, 1, 1] });
+  assert.deepEqual(updateCounts(now, [pick("2026-10-01", true)], [], NOW).dias["2026-10-01"], { f: [2, 1, 1], d: { football: [2, 1, 1] } });
   const of = (span: "dia" | "semana" | "mes" | "ano", sport: "tudo" | "f" | "m" = "tudo") => periods(now, span, sport, "2026-12-25").map((p) => [p.label, p.launched, p.won, p.lost, p.open]);
   assert.deepEqual(of("dia"), [["Dia 26/12, por jogar", 1, 0, 0, 1], ["Hoje", 3, 2, 1, 0], ["Dia 1/10", 2, 1, 1, 0]]);
   assert.deepEqual(of("semana"), [["Esta semana", 4, 2, 1, 1], ["28/9 a 4/10", 2, 1, 1, 0]]);
