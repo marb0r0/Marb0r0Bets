@@ -6,7 +6,7 @@ import type { Store } from "./memoria.ts";
 import { clockNeeded, DAY_CPU, FAST, nextDelay, runTick, SLOW, startClock, type ClockState, type Tick } from "./relogio.ts";
 
 const memory = (): Store => { const kept = new Map<string, string>(); return { get: async <T,>(k: string) => (kept.has(k) ? (JSON.parse(kept.get(k)!) as T) : null), set: async (k, v) => { kept.set(k, JSON.stringify(v)); } }; };
-const NOON = Date.parse("2026-12-28T12:00:00Z"), cheap = { cpu: 10, custo: 0.1 };
+const NOON = Date.parse("2026-12-28T16:00:00Z"), cheap = { cpu: 10, custo: 0.1 };
 const setup = () => { const store = memory(), sent: Array<{ tick: Tick; seconds: number }> = []; return { store, sent, send: async (tick: Tick, seconds: number) => { sent.push({ tick, seconds }); } }; };
 
 test("o passo é de um minuto com jogos a decorrer e mais lento sem nada para ver", () => {
@@ -38,7 +38,7 @@ test("qualquer visita põe o relógio a andar, e só uma vez", async () => {
 test("cada volta marca a seguinte e uma versão nova da app substitui a antiga", async () => {
   const { store, sent, send } = setup(), work = async () => ({ ativo: true, proximo: null });
   await startClock({ store, send, ready: true, versao: "a", id: () => "velho", now: NOON });
-  assert.equal(await runTick({ fio: "velho", volta: 1 }, work, { store, send, now: NOON + 5000, cpu: () => 0.2, versao: "a" }), FAST);
+  assert.equal(await runTick({ fio: "velho", volta: 1 }, work, { store, send, now: NOON + 5000, cpu: () => 0.1, versao: "a" }), FAST);
   assert.deepEqual(sent.at(-1), { tick: { fio: "velho", volta: 2 }, seconds: FAST });
   assert.equal((await store.get<ClockState>("estado"))?.voltas, 1);
   assert.equal(await runTick({ fio: "velho", volta: 1 }, work, { store, send, now: NOON + 9000, cpu: () => 0.2 }), "parou", "o mesmo recado entregue duas vezes");
@@ -81,4 +81,13 @@ test("sabe se há jogos ou apostas a decorrer e quando começa o próximo", () =
   // Um jogo que ficou esquecido na fonte e um que foi adiado não o mantêm acordado.
   assert.deepEqual(pulseOf(EMPTY_FEED, [{ phase: "in", start: at(-600) }, { phase: "pre", start: at(-120) }], NOON), { ativo: false, proximo: null });
   assert.equal(pulseOf({ ...EMPTY_FEED, apostas: [{ kickoff: at(-100) } as LiveTip] }, [], NOON).ativo, true);
+});
+
+test("o orçamento guarda-se para a hora dos jogos: à noite o passo é mais curto do que de madrugada", () => {
+  const run = (from: string, to: string, state: { now: number; cpu: number }) => { let turns = 0; state.now = Math.max(state.now, Date.parse(from)); while (state.now < Date.parse(to)) { state.cpu += 0.8; turns += 1; state.now += nextDelay({ ativo: true, proximo: null }, { cpu: state.cpu, custo: 0.8 }, state.now) * 1000; } return turns; };
+  const state = { now: 0, cpu: 0 }, dawn = run("2026-12-28T00:00:00Z", "2026-12-28T09:00:00Z", state);
+  run("2026-12-28T09:00:00Z", "2026-12-28T14:00:00Z", state);
+  const night = run("2026-12-28T14:00:00Z", "2026-12-28T23:00:00Z", state);
+  assert.ok(night > dawn * 1.6, `${dawn} e ${night}`);
+  assert.ok(state.cpu <= DAY_CPU * 1.02);
 });

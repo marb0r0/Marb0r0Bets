@@ -517,6 +517,13 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 
 **Árbitros** (`src/lib/arbitros.ts`). A recolha guarda o árbitro de cada jogo, quando a ESPN o diz, e mede se ajuda a prever os amarelos. Só passa a contar depois de provado.
 
+## Quanto gasta cada volta do relógio
+
+- Em 29/12 cada volta gastava 3,3 segundos de processador e o orçamento do dia (240) acabou antes da noite: o passo caiu para 10 minutos em pleno Benfica–Sporting.
+- Campeonatos sem jogos a decorrer nem a começar nos 6 minutos seguintes só se voltam a pedir passados 5 minutos (20 se não tiverem jogos nesse dia). O quadro copia-se sem passar por texto. No teste local uma volta passou de 0,58 para 0,34 segundos.
+- O orçamento reparte-se por peso: das 14h às 23h cada hora vale por duas da madrugada.
+- Cantos e jogadores: até 8 jogos por volta, e um jogo acabado há mais de 25 minutos fecha à primeira pergunta.
+
 ## Pré live na conversa
 
 - `src/lib/pre-vivo.ts` leva à conversa e ao Telegram os prognósticos da página Prognósticos: futebol, outras modalidades, cantos e jogadores. Cartão azul, por jogo, com a hipótese de cada aposta no anel.

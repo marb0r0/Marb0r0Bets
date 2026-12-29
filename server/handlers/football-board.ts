@@ -1,7 +1,7 @@
 import { isValidDateYyyymmdd } from "../espn-proxy.ts";
 import { loadBackupBoard } from "../football-data-org.ts";
 import { coverGaps, loadServerBoard } from "../open-games.ts";
-import { mergeBoardWithFallback, type Board } from "../../src/lib/football.ts";
+import { footballDateKey, mergeBoardWithFallback, type Board } from "../../src/lib/football.ts";
 import { needsLive } from "../../src/lib/ao-vivo.ts";
 import {
   applySecurityHeaders,
@@ -24,8 +24,16 @@ const footballBoardInflight = new Map<
 >();
 
 /** Quatro casas chegam ao ecrã e às contas, e o quadro pesa metade no telemóvel. */
-export const slimBoard = <T extends Board>(board: T): T =>
-  JSON.parse(JSON.stringify(board, (_key, value) => (typeof value === "number" && !Number.isInteger(value) ? Math.round(value * 1e4) / 1e4 : value))) as T;
+export const slimBoard = <T extends Board>(board: T): T => slim(board) as T;
+/** O mesmo que passar por JSON, sem escrever e voltar a ler o texto todo: corre a cada minuto. */
+function slim(value: unknown): unknown {
+  if (typeof value === "number") return Number.isInteger(value) ? value : Number.isFinite(value) ? Math.round(value * 1e4) / 1e4 : null;
+  if (Array.isArray(value)) return value.map((v) => (v === undefined ? null : slim(v)));
+  if (value === null || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(value)) if (v !== undefined) out[key] = slim(v);
+  return out;
+}
 
 /** Lê o quadro do dia; dois pedidos ao mesmo tempo partilham a mesma leitura. */
 async function freshBoard(date: string): Promise<{ status: number; payload: Board & { stale?: boolean } }> {
@@ -37,12 +45,14 @@ async function freshBoard(date: string): Promise<{ status: number; payload: Boar
       const prior = footballBoardCache.get(date);
       const merged = await coverGaps(mergeBoardWithFallback(fresh, prior?.board ?? null));
       if (merged.matches.length > 0 || merged.feedStatus === "empty") {
+        const slimmed = slimBoard(merged), over = date < footballDateKey(0) && !merged.matches.some((m) => needsLive(m, ts));
         const isPartial = merged.feedStatus === "partial" || merged.failedLeagues.length > 0;
         const ttl = isPartial
           ? 25_000
           : merged.matches.some((m) => needsLive(m, ts))
             ? 45_000
-            : 180_000;
+            // Um dia que já passou e está fechado não muda.
+            : over ? 900_000 : 180_000;
         const keepsCoverage =
           !prior ||
           !isPartial ||
@@ -52,12 +62,12 @@ async function freshBoard(date: string): Promise<{ status: number; payload: Boar
           (merged.matches.length > 0 && keepsCoverage) ||
           (merged.feedStatus === "empty" && (!prior || ts - prior.fetchedAt > 12 * 60 * 60_000))
         ) {
-          footballBoardCache.set(date, { board: slimBoard(merged), fetchedAt: ts, expiresAt: ts + ttl });
+          footballBoardCache.set(date, { board: slimmed, fetchedAt: ts, expiresAt: ts + ttl });
         }
         return {
           status: 200,
           payload: {
-            ...slimBoard(merged),
+            ...slimmed,
             fromCache: fresh.matches.length === 0 && merged.matches.length > 0 ? true : merged.fromCache,
             stale: false,
           },
