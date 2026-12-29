@@ -6,7 +6,7 @@ import type { Store } from "./memoria.ts";
 import { clockNeeded, DAY_CPU, FAST, nextDelay, runTick, SLOW, startClock, type ClockState, type Tick } from "./relogio.ts";
 
 const memory = (): Store => { const kept = new Map<string, string>(); return { get: async <T,>(k: string) => (kept.has(k) ? (JSON.parse(kept.get(k)!) as T) : null), set: async (k, v) => { kept.set(k, JSON.stringify(v)); } }; };
-const NOON = Date.parse("2026-12-28T12:00:00Z"), cheap = { cpu: 10, custo: 0.1 };
+const NOON = Date.parse("2026-12-28T16:00:00Z"), cheap = { cpu: 10, custo: 0.1 };
 const setup = () => { const store = memory(), sent: Array<{ tick: Tick; seconds: number }> = []; return { store, sent, send: async (tick: Tick, seconds: number) => { sent.push({ tick, seconds }); } }; };
 
 test("o passo é de um minuto com jogos a decorrer e mais lento sem nada para ver", () => {
