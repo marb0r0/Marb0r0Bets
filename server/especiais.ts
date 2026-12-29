@@ -6,7 +6,7 @@ import { readPace } from "../src/lib/ritmo.ts";
 import { loadSpecials } from "./dados.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
-const MINUTE = 60_000, KEEP = 5 * DAY, PER_TURN = 4, NAME = "especiais-v1";
+const MINUTE = 60_000, KEEP = 5 * DAY, PER_TURN = 8, /** Tanto tempo depois do fim normal, os números já não mudam: fecha-se logo. */ SETTLED = 25, NAME = "especiais-v1";
 /** Quanto dura, no mínimo, cada jogo: antes disso não vale a pena perguntar. */
 const LASTS: Record<SpecialSource, number> = { equipas: 108, futebol: 108, nba: 125, nhl: 130, nfl: 165 };
 /** O onze do futebol sai cerca de uma hora antes. */
@@ -79,9 +79,9 @@ export async function followSpecials(now: number, leagueOf: (matchId: string) =>
     const before = over < 0 && over > -WARN && picks.some((p) => p.fonte !== "equipas" && !p.fora) && now - last > AGAIN_BEFORE;
     const after = over > Math.min(...picks.map((p) => LASTS[p.fonte])) * MINUTE && over < GIVE_UP && now - last > AGAIN;
     const path = before || after ? pathOf(picks[0], picks.find((p) => p.ligaId)?.ligaId ?? leagueOf(id)) : null;
-    return path ? [{ id, picks, path, before, last }] : [];
+    return path ? [{ id, picks, path, before, last, late: over > (Math.max(...picks.map((p) => LASTS[p.fonte])) + SETTLED) * MINUTE }] : [];
   }).sort((a, b) => a.last - b.last).slice(0, PER_TURN);
-  await Promise.all(due.map(async ({ id, picks, path, before }) => {
+  await Promise.all(due.map(async ({ id, picks, path, before, late }) => {
     try {
       const raw = await espn(path, options.fetcher ?? fetch), old = jogos[id];
       jogos[id] = { ...old, em: now };
@@ -97,7 +97,7 @@ export async function followSpecials(now: number, leagueOf: (matchId: string) =>
       const { fim, extra } = readStatus(raw);
       if (!fim) return;
       // Os números ainda podem ser corrigidos mal o jogo acaba: fecha-se só na pergunta seguinte.
-      if (!old?.fim) { jogos[id] = { em: now, fim: now }; return; }
+      if (!old?.fim && !late) { jogos[id] = { em: now, fim: now }; return; }
       for (const p of picks) {
         const football = p.fonte === "equipas" || p.fonte === "futebol", seen = football && extra ? null : seenIn(raw, p), was = marcas[specialKey(p)];
         if (seen !== null) marcas[specialKey(p)] = { ...(was?.fora ? { fora: true as const, dito: true as const } : {}), ...(seen === "fora" ? { nula: true as const } : { fez: seen }), em: now };

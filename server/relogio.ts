@@ -24,11 +24,20 @@ const enqueue: Send = async (tick, seconds) => {
   return send(TOPIC, tick, { delaySeconds: seconds, retentionSeconds: seconds + 1800, idempotencyKey: `${tick.fio}-${tick.volta}` });
 };
 
+/** De tarde e à noite joga-se quase todo o futebol: uma hora dessas vale por duas da madrugada. */
+const weightAt = (now: number): number => { const hour = new Date(now).getUTCHours(); return hour >= 14 && hour < 23 ? 1 : hour >= 11 ? 0.7 : 0.5; };
+/** O que falta do dia, em segundos, com cada hora a contar pelo seu peso. */
+export function weightLeft(now: number): number {
+  let sum = 0, at = now;
+  const end = (Math.floor(now / 86_400_000) + 1) * 86_400_000;
+  while (at < end) { const next = Math.min(end, (Math.floor(at / 3_600_000) + 1) * 3_600_000); sum += ((next - at) / 1000) * weightAt(at); at = next; }
+  return sum;
+}
 /** Segundos até à próxima volta: um minuto com jogos ou apostas a decorrer, até dez quando não há nada. */
 export function nextDelay(pulse: Pulse | null, spent: { cpu: number; custo: number }, now: number): number {
   const wanted = !pulse || pulse.ativo ? FAST : pulse.proximo === null ? SLOW : Math.min(SLOW, Math.max(FAST, Math.ceil((pulse.proximo - now) / 1000)));
   // O que resta do dia reparte-se pelo tempo que falta: gastar tudo de manhã deixava a noite sem relógio.
-  const left = DAY_CPU - spent.cpu, rest = DAY - Math.floor((now / 1000) % DAY);
+  const left = DAY_CPU - spent.cpu, rest = weightLeft(now) / weightAt(now);
   const paced = left <= 0 ? SLOW : Math.ceil((spent.custo * rest) / left);
   return Math.min(SLOW, Math.max(wanted, paced));
 }

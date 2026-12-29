@@ -773,11 +773,27 @@ export async function fetchStillLive(date:string):Promise<MatchView[]>{
     return [];
   }
 }
+/** Campeonatos sem nada a decorrer nem quase a começar: relê-se a última resposta em vez de a pedir outra vez a cada minuto. */
+const quiet=new Map<string,{until:number;result:Awaited<ReturnType<typeof fetchOne>>}>();
+export function quietFor(matches:ReadonlyArray<Pick<MatchView,"phase"|"kickoff">>,now:number):number{
+  if(!matches.length)return 20*60_000;
+  if(matches.some(m=>m.phase==="in"||(m.phase==="pre"&&!(Date.parse(m.kickoff)-now>6*60_000))))return 0;
+  return 5*60_000;
+}
+export const resetQuietForTests=():void=>quiet.clear();
+async function fetchQuiet(competition:Competition,date:string,rateState:{rateLimitHits:number;aborted:boolean}):Promise<{result:Awaited<ReturnType<typeof fetchOne>>;asked:boolean}>{
+  const key=`${competition.id}|${date}`,now=Date.now(),kept=quiet.get(key);
+  if(kept&&kept.until>now)return {result:kept.result,asked:false};
+  const result=await fetchOne(competition,date,[],rateState),rest=result.ok&&!result.unsupported?quietFor(result.matches,now):0;
+  if(quiet.size>600)quiet.clear();
+  if(rest)quiet.set(key,{until:now+rest,result});else quiet.delete(key);
+  return {result,asked:true};
+}
 /** Fetch raw ESPN football board directly for a YYYYMMDD date string (safe for both Node server proxy and unit tests). */
 export async function fetchFootballBoardByDateDirect(
   date:string,
   history:HistoricalMatchResult[]=[],
-  options?: { leagueIds?: string[]; workers?: number; pauseMs?: number }
+  options?: { leagueIds?: string[]; workers?: number; pauseMs?: number; /** Só no quadro do servidor, que se lê a cada minuto e não usa `history`. */ quiet?: boolean }
 ):Promise<Board>{
   const targetCompetitions = options?.leagueIds?.length
     ? COMPETITIONS.filter((c) => options.leagueIds!.includes(c.id))
@@ -809,7 +825,9 @@ export async function fetchFootballBoardByDateDirect(
         continue;
       }
       const i=next++;
-      results[i]=await fetchOne(targetCompetitions[i],date,history,rateState);
+      const own=options?.quiet?await fetchQuiet(targetCompetitions[i],date,rateState):{result:await fetchOne(targetCompetitions[i],date,history,rateState),asked:true};
+      results[i]=own.result;
+      if(!own.asked)continue;
       if(!rateState.aborted&&next<targetCompetitions.length){
         await pause(pauseMs);
       }

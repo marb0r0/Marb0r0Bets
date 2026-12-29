@@ -2,6 +2,7 @@
 import { applyLive, needsLiveCover, WAITING, type FinalsFile, type LiveState } from "../src/lib/ao-vivo.ts";
 import { crestPath } from "../src/lib/emblemas.ts";
 import { applyHistoricalStrengthToMatch, boardFromEvents, fetchFootballBoardByDateDirect, fetchStillLive, footballDateKey, type Board, type EspnEvent, type TeamIdentity } from "../src/lib/football.ts";
+import { lisbonDay as dayInLisbon } from "../src/lib/hora.ts";
 import type { OpenGame } from "../src/lib/open-leagues.ts";
 import { liveStates, waitingState } from "./ao-vivo.ts";
 import { withAbsentees } from "./baixas-jogo.ts";
@@ -9,7 +10,7 @@ import { loadAbsenceWeight, loadFinals, loadOpenGames, loadProfiles, primeClubEl
 import { apiFootballKey } from "./env.ts";
 
 const american = (odds: number) => (odds >= 2 ? `+${Math.round((odds - 1) * 100)}` : `-${Math.round(100 / (odds - 1))}`);
-const lisbonDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: "Europe/Lisbon" }).replace(/-/g, "");
+const lisbonDay = (iso: string) => dayInLisbon(iso).replace(/-/g, "");
 
 type States = ReadonlyMap<string, LiveState>;
 export function openEvent(game: OpenGame, now: number, live?: LiveState): { league: string; event: EspnEvent } {
@@ -133,7 +134,7 @@ export async function loadServerBoard(date: string): Promise<Board> {
   await primeClubElo();
   const night = date === footballDateKey(0) && lisbonHour(Date.now()) < 5, before = footballDateKey(-1);
   const [board, day, lateEspn, lateOpen] = await Promise.all([
-    fetchFootballBoardByDateDirect(date, []), openDay(date),
+    fetchFootballBoardByDateDirect(date, [], { quiet: true }), openDay(date),
     night ? fetchStillLive(before) : [], night ? openDay(before) : null,
   ]);
   const full = addOpenGames(board, day.games, date, Date.now(), day.live);

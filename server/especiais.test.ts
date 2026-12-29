@@ -89,3 +89,9 @@ test("múltiplas: só entram depois da prova, uma por múltipla, e fecham com os
 test("acerto por tipo: junta por desporto e não conta as anuladas", () => {
   assert.deepEqual(specialRecord([pick({ won: true }), pick({ won: false }), pick({ nula: true }), pick({ fonte: "nba", estat: "pontos", won: true })]).map((r) => [r.nome, r.certas, r.n]), [["Cantos, equipas", 1, 2], ["Pontos, NBA", 1, 1]]);
 });
+
+test("com o relógio atrasado, um jogo acabado há muito fecha logo na primeira pergunta", async () => {
+  const fetcher = (async () => Response.json(over())) as typeof fetch;
+  const done = await followSpecials(T0 + 140 * MINUTE, () => undefined, { store: memory(), load: file([pick()]), fetcher });
+  assert.equal(done!.escolhas[0].won, true);
+});
