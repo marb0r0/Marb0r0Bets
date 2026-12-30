@@ -574,3 +574,8 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 - O bot só envia imagens por iniciativa própria: apostas, resultados, múltiplas, golos e resumo do dia, os mesmos da página Ao vivo. Uma imagem que falha tenta-se outra vez, e sem emblemas se for preciso; nunca segue texto no lugar dela.
 - Texto só em dois casos: o que o administrador escreve e a resposta a um comando.
 - Deixaram de seguir a lista de jogos da meia-noite, os prognósticos em texto, os resultados em texto, o resumo das 23:59 e os relatórios. A leitura do bot de cinco em cinco minutos passou a uma por hora quando não tem nada por fechar.
+
+## Fonte desligada: API-Sports
+- A conta foi suspensa pela fonte. Desde 30/12/2026 está desligada em `src/lib/fontes.ts` (`API_SPORTS_LIGADA`). Não se faz nenhum pedido e nada dela aparece na app: preços das casas, odds ao vivo, ausências, andebol e voleibol da Europa e segunda procura de resultados.
+- O código ficou todo, com os testes a correr. Para voltar: conta ativa, chave na Vercel e `API_SPORTS_LIGADA` a `true`.
+- Sem preços para comparar, a Aposta do dia escolhe-se perto do primeiro jogo, com as odds do quadro.

@@ -1,3 +1,4 @@
+import { API_SPORTS_LIGADA } from "../../src/lib/fontes.ts";
 import { hasValidSession, isAuthConfigured } from "../auth.ts";
 import { classifyDbError, getSql } from "../db.ts";
 import { validateServerEnv } from "../env.ts";
@@ -48,8 +49,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     databaseConfigured: Boolean(process.env.DATABASE_URL),
     aiConfigured: Boolean(process.env.GEMINI_API_KEY),
     etapas: await lastStages(),
-    casas: await (await import("./casas.ts")).booksSeen().catch(() => []),
-    odds: await (await import("../api-sports.ts")).lastRefusal("football"),
+    ...(API_SPORTS_LIGADA ? { casas: await (await import("./casas.ts")).booksSeen().catch(() => []), odds: await (await import("../api-sports.ts")).lastRefusal("football") } : {}),
     relogio: await clockReport().catch(() => null),
     dados: { horas: collectionHours, atrasados: collectionHours === null || collectionHours > MAX_COLLECTION_HOURS },
   };
@@ -57,7 +57,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (readQueryString(req, "fontes") === "1" && hasValidSession(req)) {
     const on = (...names: string[]) => names.some((n) => Boolean(process.env[n]?.trim()));
     const base = await databaseState();
-    return res.status(200).json({ base, fontes: { apisports: on("API_FOOTBALL_KEY", "APISPORTS_KEY"), odds: on("THE_ODDS_API_KEY"), reserva: on("FOOTBALL_DATA_KEY"), direto: on("SPORTSCORE_KEY"), futsal: on("SPORTS_API_KEY"), cs2: on("GGSCORE_API_KEY") } });
+    return res.status(200).json({ base, fontes: { ...(API_SPORTS_LIGADA ? { apisports: on("API_FOOTBALL_KEY", "APISPORTS_KEY") } : {}), odds: on("THE_ODDS_API_KEY"), reserva: on("FOOTBALL_DATA_KEY"), direto: on("SPORTSCORE_KEY"), futsal: on("SPORTS_API_KEY"), cs2: on("GGSCORE_API_KEY") } });
   }
 
   if (readQueryString(req, "deep") === "1" && hasValidSession(req)) {

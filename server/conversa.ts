@@ -201,6 +201,7 @@ export type PriceNote = { em: number; jogos: number; mercados: string[]; erro?: 
 /** As odds ao vivo de todos os jogos vêm num só pedido. */
 async function livePrices(matches: readonly MatchView[], now: number): Promise<LivePrice | null> {
   const reach = { key: apiFootballKey() }, store = conversaStore();
+  if (!reach.key) return null;
   type Row = Parameters<typeof readLivePrices>[0] & { fixture?: { id?: number } };
   type Table = ReturnType<typeof readLivePrices>;
   const note = (value: PriceNote) => store.set("odds", value, 3 * DAY).catch(() => undefined);

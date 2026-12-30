@@ -1,3 +1,4 @@
+import { API_SPORTS_LIGADA } from "../lib/fontes";
 import { reaches } from "../lib/valor-aposta";
 import { useState } from "react";
 import { bestOfMine, priceKey, pricesFor, type PriceSport, type PriceTable } from "../lib/casas";
@@ -22,7 +23,7 @@ const two = (v: number) => v.toFixed(2).replace(".", ",");
 /** O preço mais alto entre as casas do dono. Só pergunta quando se carrega, porque as consultas gratuitas são poucas. */
 export default function Casas({ game, bet, minimum }: { game: PriceGame; bet: { market: string; title: string; selection?: string }; minimum: number }) {
   const [reply, setReply] = useState<Reply | null>(null), [busy, setBusy] = useState(false), key = priceKey(bet, game.casa, game.fora);
-  if (!key) return null;
+  if (!API_SPORTS_LIGADA || !key) return null;
   if (!reply) return <button type="button" className="link-btn" disabled={busy} onClick={() => { setBusy(true); void load(game).then((r) => { setReply(r); setBusy(false); }); }}>{busy ? "A comparar…" : "Ver a melhor odd"}</button>;
   const best = reply.precos ? bestOfMine(pricesFor(reply.precos, key), isAdmin()) : null;
   if (!best) return <p className="muted-inline" role="status">{reply.motivo ? WHY[reply.motivo] ?? "Não consegui ler as odds agora." : reply.precos ? "As tuas casas não têm esta aposta publicada." : "Não consegui ler as odds agora."}</p>;

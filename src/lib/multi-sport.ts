@@ -1,3 +1,4 @@
+import { API_SPORTS_LIGADA } from "./fontes.ts";
 import { lisbonDay } from "./hora.ts";
 import { tidyName } from "./nome-equipa.ts";
 import { WORLD_NAMES, worldEvent, type WorldGame } from "./basquete-mundo.ts";
@@ -613,7 +614,7 @@ export async function loadMultiSportBoard(
         "/api/multi-sport?sport=handball&date=" + date,
         "Andebol · chave gratuita"
       ),
-      fetchProvider("/api/multi-sport?sport=volleyball&date=" + date, "Voleibol · chave gratuita"),
+      ...(API_SPORTS_LIGADA ? [fetchProvider("/api/multi-sport?sport=volleyball&date=" + date, "Voleibol · chave gratuita")] : []),
       fetchProvider(
         "/api/multi-sport?sport=futsal&date=" + date,
         "Futsal · chave gratuita"
@@ -696,7 +697,7 @@ export async function loadMultiSportEventsForDateStr(
   const results = await Promise.all([
     ...espnList.map((config) => fetchCompetition(config, dateYyyyMmDd)),
     ...(wantsWorld ? [fetchWorld(dateYyyyMmDd)] : []),
-    ...(typeof window === "undefined" ? [] : (["handball", "volleyball"] as const).filter((sport) => !onlyCompetitions || onlyCompetitions.has(API_SPORTS[sport])).map((sport) => fetchProvider(`/api/multi-sport?sport=${sport}&date=${dateYyyyMmDd}`, API_SPORTS[sport]))),
+    ...(typeof window === "undefined" || !API_SPORTS_LIGADA ? [] : (["handball", "volleyball"] as const).filter((sport) => !onlyCompetitions || onlyCompetitions.has(API_SPORTS[sport])).map((sport) => fetchProvider(`/api/multi-sport?sport=${sport}&date=${dateYyyyMmDd}`, API_SPORTS[sport]))),
   ].map((job) => (onPart ? job.then((result) => { onPart(result.events); return result; }) : job)));
   const byId = new Map<string, MultiSportEvent>();
   for (const result of results) {

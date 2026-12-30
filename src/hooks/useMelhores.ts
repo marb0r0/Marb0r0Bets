@@ -1,3 +1,4 @@
+import { API_SPORTS_LIGADA } from "../lib/fontes";
 import { useEffect, useState } from "react";
 import { timeoutSignal } from "../lib/timeout-signal";
 
@@ -8,7 +9,7 @@ const listeners = new Set<(table: Table) => void>();
 /** Como o servidor lê poucos jogos de cada vez, volta-se a perguntar de dois em dois minutos. */
 const EVERY = 2 * 60_000;
 function read(): void {
-  if (task || Date.now() - at < EVERY / 2) return;
+  if (!API_SPORTS_LIGADA || task || Date.now() - at < EVERY / 2) return;
   at = Date.now();
   task = fetch("/api/casas?melhores=1", { signal: timeoutSignal(45_000) })
     .then(async (r) => { const table = r.ok ? ((await r.json()) as { melhores?: Table }).melhores : null; if (table) { known = table; for (const tell of listeners) tell(table); } })

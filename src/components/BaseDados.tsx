@@ -1,16 +1,18 @@
+import { API_SPORTS_LIGADA } from "../lib/fontes";
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { timeoutSignal } from "../lib/timeout-signal";
 
-const SOURCES = [
-  ["apisports", "Andebol e voleibol da Europa", "API_FOOTBALL_KEY", "https://dashboard.api-football.com/"],
+type Source = readonly [id: string, what: string, name: string, url: string];
+const SOURCES: readonly Source[] = [
+  ...(API_SPORTS_LIGADA ? [["apisports", "Andebol e voleibol da Europa", "API_FOOTBALL_KEY", "https://dashboard.api-football.com/"] as const] : []),
   ["odds", "Odds reais das casas nas ligas principais", "THE_ODDS_API_KEY", "https://the-odds-api.com/"],
   ["futsal", "Jogos de futsal", "SPORTS_API_KEY", "https://sportsapi.app/"],
   ["cs2", "Jogos de Counter-Strike 2", "GGSCORE_API_KEY", "https://ggscore.net/"],
   ["reserva", "Jogos de futebol se a fonte principal falhar", "FOOTBALL_DATA_KEY", "https://www.football-data.org/client/register"],
   ["direto", "Mais atualizações por minuto nos jogos em direto", "SPORTSCORE_KEY", "https://sportscore.com/developers/api/key/"],
-] as const;
+];
 const WHY: Record<string, string> = {
   quota: "Está parada: gastou o limite gratuito deste mês. Volta sozinha no início do próximo.",
   falta: "Ainda não há nenhuma ligada.",

@@ -1,3 +1,4 @@
+import { API_SPORTS_LIGADA } from "../lib/fontes";
 import { useCallback, useEffect, useState } from "react";
 import { Activity, AlertCircle, Bell, CheckCircle2, RefreshCw, Send } from "lucide-react";
 
@@ -279,7 +280,7 @@ export default function TelegramAlertsCard() {
           </small>
         </div>
 
-        <div className="kpi-card">
+        {API_SPORTS_LIGADA && <div className="kpi-card">
           <div className="kpi-head">
             <span>Odds API-Football</span>
             <Activity size={16} />
@@ -301,7 +302,7 @@ export default function TelegramAlertsCard() {
                   ? "Quota ainda sem consumo registado"
                   : "A quota só começa a ser consumida depois de ligar a chave"}
           </small>
-        </div>
+        </div>}
 
         <div className="kpi-card">
           <div className="kpi-head">
@@ -368,13 +369,10 @@ export default function TelegramAlertsCard() {
             No painel de ambiente da Vercel (e do servidor), define{" "}
             <code>TELEGRAM_BOT_TOKEN</code>, <code>TELEGRAM_CHAT_ID</code>,{" "}
             <code>TELEGRAM_WEBHOOK_SECRET</code>, <code>CRON_SECRET</code> e{" "}
-            <code>APP_PUBLIC_URL</code> (HTTPS). Para odds pré-jogo e live, adiciona também{" "}
-            <code>API_FOOTBALL_KEY</code> nas variáveis de ambiente da Vercel. Nunca coloques tokens no código nem no frontend.
+            <code>APP_PUBLIC_URL</code> (HTTPS). Nunca coloques tokens no código nem no frontend.
           </li>
           <li>
-            O workflow <code>telegram-scheduler.yml</code> envia a lista completa às{" "}
-            <strong>00:01</strong>, monitoriza jogos ao vivo e histórico autónomo a cada 5 minutos e
-            envia o resumo completo às <strong>23:59</strong> (Lisboa), sem precisares de abrir a
+            As apostas, os resultados e o resumo do dia seguem sozinhos, só em cartão, sem precisares de abrir a{" "}
             app. Comandos: <code>/hoje</code>, <code>/picks</code>, <code>/live</code>,{" "}
             <code>/resumo</code>, <code>/stats</code>, <code>/estudo</code>,{" "}
             <code>/auditoria</code> e <code>/grupo</code>.
