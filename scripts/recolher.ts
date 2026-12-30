@@ -28,8 +28,8 @@ import { buildClubElo, clubEloFor, hasClubElo, isClubCup, setClubElo, type ClubE
 import { RACE_VERSION, raceDates, SEASON_LEAGUES, simulateSeason, titleRace, type RacePoint, type RaceStore, type SeasonFile } from "../src/lib/epoca.ts";
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
-import { buildSnapshot, fairFromOdds, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceResult } from "../src/lib/evidence.ts";
-import { dayOf, allFootball, buildDayPicks, buildLongPicks, marketKey, toSavedPick, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
+import { buildSnapshot, fairFromOdds, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceRecord, type EvidenceResult } from "../src/lib/evidence.ts";
+import { dayOf, allFootball, buildDayPicks, buildLongPicks, buildWidePicks, inWideRange, wideChances, marketKey, toSavedPick, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
 import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds, type MatchView } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
 import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
@@ -268,15 +268,23 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   // Um tipo em pausa testa-se nos prognósticos gravados: a hipótese que se deu antes do jogo e o que aconteceu.
   file(monthKey(nowMs)); file(monthBack(1));
   type Tried = TypeRow & { market: string };
-  const tried = [...evidence.values()].flatMap((book) => Object.values(book.jogos)).flatMap((g): Tried[] => (!g.resultado || g.anulado ? [] : Object.entries({ ...g.ultima.mk, "BTTS — Não": 1 - (g.ultima.mk["BTTS — Sim"] ?? 1) }).flatMap(([market, probability]) => {
+  // As de mais jogos têm tipos que o prognóstico não grava: refazem-se com os golos e as percentagens de antes do jogo.
+  const wideTrial = (g: EvidenceRecord): Tried[] => {
+    const { p: [home, draw, away], x, odds } = g.ultima, raw = { home, draw, away };
+    return wideChances({ phase: "pre", homeXg: x[0], awayXg: x[1], modelRaw: raw, consensus: odds ? { ...raw } as MatchView["consensus"] : null, odds: odds ? { home: odds[0], draw: odds[1], away: odds[2] } as MatchView["odds"] : null, marketTotal: null }).flatMap(({ market, probability }) => {
+      const won = inWideRange(probability) ? resolveBinaryMarketOutcome(market, g.resultado!.g[0], g.resultado!.g[1]) : null;
+      return won === null ? [] : [{ market: `${market}+`, probability, won, kickoff: g.inicio }];
+    });
+  };
+  const tried = [...evidence.values()].flatMap((book) => Object.values(book.jogos)).flatMap((g): Tried[] => (!g.resultado || g.anulado ? [] : [...wideTrial(g), ...Object.entries({ ...g.ultima.mk, "BTTS — Não": 1 - (g.ultima.mk["BTTS — Sim"] ?? 1) }).flatMap(([market, probability]) => {
     const won = probability >= 0.45 && probability <= 0.95 ? resolveBinaryMarketOutcome(market, g.resultado!.g[0], g.resultado!.g[1]) : null;
     const long = probability >= 0.25 && probability <= 0.5 ? resolveBinaryMarketOutcome(market, g.resultado!.g[0], g.resultado!.g[1]) : null;
     return [...(won === null ? [] : [{ market, probability, won, kickoff: g.inicio }]), ...(long === null ? [] : [{ market: `${market}++`, probability, won: long, kickoff: g.inicio }])];
-  })));
+  })]));
   const tipos = typeStates<Tried>(pastPicks.map((p) => ({ ...p, market: marketKey(p) })), tried, (r) => r.market), pausados = pausedTypes(tipos);
   if (pausados.size) log(`tipos de aposta em pausa: ${tipos.flatMap((t) => (t.pausa ? [`${t.tipo} (${t.pausa.antes.certas} em ${t.pausa.antes.n}; no teste ${t.pausa.teste.certas} em ${t.pausa.teste.n}, previstas ${t.pausa.teste.previstas})`] : [])).join(", ")}`);
   const multiPool: MultiPick[] = [];
-  const shownPicks: DayPick[] = [], pickMatches: MatchView[] = [], learned = read<Learning | null>("aprendizagem.json", null);
+  const allReports = new Map<string, MatchAgentReport>(), shownPicks: DayPick[] = [], pickMatches: MatchView[] = [], learned = read<Learning | null>("aprendizagem.json", null);
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
     if (options.sports !== false) {
@@ -312,6 +320,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     // Um jogo pode entrar nas múltiplas com a aposta mais segura que lhe encontrámos.
     multiPool.push(...[...day.cautelosas, ...day.normais, ...day.arriscadas].map(({ match, bet, tier }): MultiPick => ({ ...toSavedPick(match, bet, tier), agentes: bet.fromAgents, firme: Boolean(match.odds), logos: [match.homeTeam?.logo ?? null, match.awayTeam?.logo ?? null] })));
     shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)), ...long);
+    for (const [id, report] of reports) allReports.set(id, report);
     pickMatches.push(...open.filter((m) => m.phase === "pre"));
   }
   try { log(`odds de jogos por disputar: ${notePrices({ read, write, games: pickMatches, open: openGames, now: nowMs })} novas`); }
@@ -331,7 +340,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     ...openGames.flatMap((g) => (g.resultado ? [{ id: g.id, homeScore: g.resultado[0], awayScore: g.resultado[1] }] : [])),
   ].map((g) => ({ ...g, phase: "post", detail: "FT" }) as MatchView);
   const before = read<PublicPicks | null>("escolhas.json", null);
-  const escolhas = updateSavedPicks(before?.escolhas ?? [], shownPicks, [...pickMatches, ...ended], nowMs, PUBLIC_DAYS);
+  const board = [...pickMatches, ...ended], first = updateSavedPicks(before?.escolhas ?? [], shownPicks, board, nowMs, PUBLIC_DAYS);
   let settled = 0;
   for (const book of evidence.values()) {
     for (const [id, game] of Object.entries(book.jogos)) {
@@ -359,11 +368,17 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     const fechoP = p.won === undefined ? null : p.fechoP ?? closingChance(p.market, closing.get(p.matchId) ?? null) ?? closingGoalsChance(p.market, closingGoals.get(`${p.kickoff}|${p.match}`)) ?? app.fechos[`${p.matchId}|${p.market}`] ?? null;
     return fechoP === null ? p : { ...p, fechoP: Number(fechoP.toFixed(4)) };
   };
+  const destaques = updateDayBets(before?.destaques ?? [], [...pickMatches, ...ended], voided, nowMs, PUBLIC_DAYS, bestOdds).map(withClose);
+  // Os outros jogos ficam para o fim: já se sabe o que ficou mesmo gravado e qual é a aposta do dia.
+  setLearned(learned);
+  const wide = buildWidePicks({ matches: pickMatches, reports: allReports, now: nowMs, past: pastPicks, pausados, gravadas: [...first, ...destaques] });
+  setLearned(null);
+  const escolhas = updateSavedPicks(first, wide, board, nowMs, PUBLIC_DAYS);
+  log(`mais jogos: ${escolhas.length - first.length} apostas novas de 1,50 para cima, em ${pickMatches.length} jogos por começar`);
   const signed = escolhas.map((p): SavedPick => {
     if (p.won === undefined) return Date.parse(p.kickoff) > nowMs ? { ...p, ...bookOf(app.melhores[`${p.matchId}|${p.market}`], p), v: options.version ?? "local" } : p;
     return withClose(p);
   });
-  const destaques = updateDayBets(before?.destaques ?? [], [...pickMatches, ...ended], voided, nowMs, PUBLIC_DAYS, bestOdds).map(withClose);
   const candidatas = dayBetCandidates(pickMatches, dayOf(nowIso), nowMs);
   const latest = destaques[destaques.length - 1];
   log(`aposta do dia: ${latest ? `${latest.day} ${latest.title} (${latest.odds})` : "nenhuma"}`);

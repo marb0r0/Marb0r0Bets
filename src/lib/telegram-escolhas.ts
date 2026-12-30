@@ -40,10 +40,12 @@ export function formatDayPicks(file: PublicPicks | null, dayKey: string, options
   const star = dayBetLines(file, dayKey);
   if (!picks.length) return null;
   const blocks = TIERS.filter(({ id }) => !options.tier || id === options.tier).flatMap(({ id, name, range }) => {
-    const list = picks.filter((p) => p.tier === id && !p.grande).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)).slice(0, PER_TIER);
+    const list = picks.filter((p) => p.tier === id && !p.grande && !p.mais).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)).slice(0, PER_TIER);
     return list.length ? [`${ICON[id]} *${e(name)}* _${e(range)}_\n${list.map(line).join("\n")}`] : [];
   });
   const long = !options.tier || options.tier === "arriscadas" ? picks.filter((p) => p.grande).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff)) : [];
+  const wide = options.tier ? [] : picks.filter((p) => p.mais).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
+  if (wide.length) blocks.push(`➕ *${e("Mais jogos")}* _${e("odd de 1,50 para cima")}_\n${wide.slice(0, 12).map(line).join("\n")}${wide.length > 12 ? `\n${e(`E mais ${wide.length - 12} na app.`)}` : ""}`);
   if (long.length) blocks.push(`🚀 *${e("Odds de 2 a 4")}* _${e("acertam menos vezes")}_\n${long.map(line).join("\n")}`);
   return [
     `🎯 *${e(options.tomorrow ? "Escolhas de amanhã" : "Escolhas do dia")}* · ${e(day(`${dayKey}T12:00:00Z`))}`, "",
@@ -91,7 +93,7 @@ export function formatSportPicks(file: PublicSportPicks | null, dayKey: string, 
 
 /** Três linhas para pôr no topo da lista diária, uma por categoria. */
 export const dayPicksHeader = (file: PublicPicks | null, dayKey: string): string[] => {
-  const best = TIERS.flatMap(({ id, name }) => { const pick = file?.escolhas.find((p) => p.day === dayKey && p.tier === id && !p.grande && p.won === undefined); return pick ? [{ id, name, pick }] : []; });
+  const best = TIERS.flatMap(({ id, name }) => { const pick = file?.escolhas.find((p) => p.day === dayKey && p.tier === id && !p.grande && !p.mais && p.won === undefined); return pick ? [{ id, name, pick }] : []; });
   const star = file?.destaques?.some((p) => p.day === dayKey && p.won === undefined) ? ["", ...dayBetLines(file, dayKey)] : [];
   return best.length ? [...star, "", `🎯 *${e("Escolhas do dia")}* _${e("(todas em /picks)")}_`, ...best.map(({ id, pick }) => `${ICON[id]} ${e(time(pick.kickoff))} *${e(pick.title)}* · ${e(percent(pick.probability))}\n     ${e(pick.match)}`)] : [];
 };
@@ -99,10 +101,11 @@ export const dayPicksHeader = (file: PublicPicks | null, dayKey: string): string
 export function formatPublicRecord(file: PublicPicks | null, seal: SealHead | null, appUrl?: string | null, sports?: PublicSportPicks | null): string {
   const picks = file?.escolhas ?? [], all = tally(picks);
   const rows = TIERS.flatMap(({ id, name }) => {
-    const t = tally(picks.filter((p) => p.tier === id && !p.grande));
+    const t = tally(picks.filter((p) => p.tier === id && !p.grande && !p.mais));
     return t.done ? [`${ICON[id]} *${e(name)}*: ${e(`${t.won} ${t.won === 1 ? "certa" : "certas"} em ${t.done} (${percent(t.won / t.done)}); previsto ${percent(t.expected / t.done)}`)}`] : [];
   });
-  const long = tally(picks.filter((p) => p.grande));
+  const wide = tally(picks.filter((p) => p.mais)), long = tally(picks.filter((p) => p.grande));
+  if (wide.done) rows.push(`➕ *${e("Mais jogos, desde 1,50")}*: ${e(`${wide.won} ${wide.won === 1 ? "certa" : "certas"} em ${wide.done} (${percent(wide.won / wide.done)}); previsto ${percent(wide.expected / wide.done)}`)}`);
   if (long.done) rows.push(`🚀 *${e("Odds de 2 a 4")}*: ${e(`${long.won} ${long.won === 1 ? "certa" : "certas"} em ${long.done} (${percent(long.won / long.done)}); previsto ${percent(long.expected / long.done)}`)}`);
   const [low, high] = hitRange(all.won, all.done), other = tally(sports?.escolhas ?? []);
   return [

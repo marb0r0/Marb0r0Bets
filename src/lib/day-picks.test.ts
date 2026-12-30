@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { canBoth } from "./coerencia.ts";
 import { TIERS, tierOf } from "./bet-tiers.ts";
-import { buildDayPicks, buildLongPicks, longPicks, pinPublicPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks } from "./day-picks.ts";
+import { buildDayPicks, buildLongPicks, buildWidePicks, longPicks, pinPublicPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks, WIDE_SHOWN, wideBraked, type SavedPick } from "./day-picks.ts";
 import type { MatchView } from "./football.ts";
 
 const NOW = Date.parse("2026-12-26T12:00:00Z");
@@ -71,4 +72,35 @@ test("as odds de 2 a 4 são de jogos e tipos diferentes, ficam à parte das arri
   const shown = longPicks(saved, day, NOW);
   assert.deepEqual(shown.map((p) => p.bet.market).sort(), saved.filter((p) => p.grande).map((p) => p.market).sort());
   assert.ok(pinPublicPicks({ cautelosas: [], normais: [], arriscadas: [] }, saved, day, () => null, NOW).arriscadas.every((p) => !p.grande));
+});
+
+test("mais jogos: cada jogo sem aposta de 1,50 ganha uma, mesmo quando as categorias já estão cheias", () => {
+  const big = Array.from({ length: 45 }, (_, i) => game(i)), usualOf = (list: MatchView[]) => [...TIERS.flatMap(({ id }) => buildDayPicks({ matches: list, now: NOW })[id].slice(0, PICKS_SHOWN)), ...buildLongPicks({ matches: list, now: NOW })];
+  const turn = (saved: SavedPick[], list: MatchView[]) => { const first = updateSavedPicks(saved, usualOf(list), list, NOW); return updateSavedPicks(first, buildWidePicks({ matches: list, now: NOW, past: saved, gravadas: first }), list, NOW); };
+  const strong = (saved: SavedPick[]) => new Set(saved.filter((p) => p.odds >= 1.5).map((p) => p.matchId));
+  const early = turn([], big.slice(0, 14));
+  assert.equal(strong(early).size, 14, "todos os jogos ficam com uma");
+  const later = turn(early, big.slice(0, 22));
+  assert.equal(strong(later).size, 22, "e os que aparecem a meio do dia também");
+  assert.deepEqual(later.slice(0, early.length), early, "o que está gravado não muda");
+  let all = later;
+  for (let i = 0; i < 6; i++) all = turn(all, big);
+  const wide = all.filter((p) => p.mais);
+  assert.ok(wide.length <= WIDE_SHOWN && new Set(wide.map((p) => p.matchId)).size === wide.length);
+  assert.ok(wide.every((p) => p.odds >= 1.5 && p.probability >= 0.46 && p.tier === tierOf(p.odds) && all.filter((o) => o.matchId === p.matchId).every((o) => canBoth(o.market, p.market))));
+  const kinds = new Map<string, number>();
+  for (const p of wide) kinds.set(p.market, (kinds.get(p.market) ?? 0) + 1);
+  assert.ok(Math.max(...kinds.values()) <= 4, "o limite por género vale para o dia todo");
+  assert.ok(Object.values(pinPublicPicks({ cautelosas: [], normais: [], arriscadas: [] }, all, big, () => null, NOW)).flat().every((p) => !p.mais), "ficam à parte das três categorias");
+});
+test("mais jogos: sem odds só entram equipas com jogos que cheguem, e o travão corta para metade", () => {
+  const blind = (games: number) => Array.from({ length: 20 }, (_, i) => game(i, { odds: null, season: { xg: [1.7, 1], base: [90, games, games] } })), now = NOW;
+  assert.equal(buildWidePicks({ matches: blind(6), now }).length, 0);
+  const some = buildWidePicks({ matches: blind(12), now }).length;
+  assert.ok(some > 0 && some <= 8, String(some));
+  let saved: SavedPick[] = [];
+  for (let i = 0; i < 4; i++) saved = updateSavedPicks(saved, buildWidePicks({ matches: blind(12), now, gravadas: saved }), blind(12), now);
+  assert.ok(saved.length <= 8 && saved.every((p) => p.semOdds), "o limite vale para o dia todo, e não para cada recolha");
+  const past = (won: number) => Array.from({ length: 80 }, (_, i): SavedPick => ({ day: "2026-12-01", tier: "arriscadas", matchId: `p${i}`, match: "A – B", kickoff: "2026-12-01T20:00:00Z", market: "Over 2,5", title: "", probability: 0.58, odds: 1.72, mais: true, won: i < won }));
+  assert.deepEqual([wideBraked(past(46)), wideBraked(past(30)), wideBraked(past(10).slice(0, 50))], [false, true, false]);
 });
