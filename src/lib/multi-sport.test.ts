@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {API_SPORTS_LIGADA} from "./fontes.ts";
 import {lisbonDay} from "./hora.ts";
 import {evaluateMultiSportEvent,loadMultiSportBoard,loadMultiSportEventSummary,loadMultiSportStandings,normalizeCs2Upcoming,normalizeSportsApiFixtures,parseWinLossRecord} from "./multi-sport.ts";
 
@@ -53,7 +54,7 @@ test("reports unavailable when every scoreboard provider fails",async()=>{
  try{
   const board=await loadMultiSportBoard(13,true);
   assert.equal(board.status,"unavailable");
-  assert.equal(board.failedCompetitions.length,11);
+  assert.equal(board.failedCompetitions.length,API_SPORTS_LIGADA?11:10);
   assert.equal(board.events.length,0);
  }finally{globalThis.fetch=original;}
 });

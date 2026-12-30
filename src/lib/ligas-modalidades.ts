@@ -2,6 +2,7 @@
  * Provas das outras modalidades lidas na ESPN, num só sítio: quadro do dia, histórico, Elo, pontos e especialistas.
  * As equipas que se cruzam em várias provas partilham o mesmo `grupo`, para um jogo numa contar em todas.
  */
+import { API_SPORTS_LIGADA } from "./fontes.ts";
 import type { OtherSport } from "./multi-sport-types.ts";
 
 export type SportLeague = {
@@ -59,7 +60,7 @@ const MONTH = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julh
 /** O que dizer num separador sem jogos: a altura do ano em que os há, ou que ainda não há fonte. */
 export function emptySport(sport: OtherSport, day: string): string {
   const own = SPORT_LEAGUES.filter((l) => l.sport === sport);
-  if (sport === "handball") return "Sem jogos de andebol neste dia. Mostramos ontem, hoje e amanhã.";
+  if (sport === "handball") return API_SPORTS_LIGADA ? "Sem jogos de andebol neste dia. Mostramos ontem, hoje e amanhã." : "Sem jogos de andebol neste dia.";
   if (!own.length) return "Ainda não temos jogos desta modalidade.";
   const months = new Set(own.flatMap((l) => l.meses)), now = Number(day.slice(4, 6));
   if (months.has(now)) return "Não há jogos deste desporto neste dia. Escolhe outro dia em cima.";

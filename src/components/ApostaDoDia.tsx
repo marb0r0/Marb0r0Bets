@@ -1,3 +1,4 @@
+import { API_SPORTS_LIGADA } from "../lib/fontes";
 import { lisbonTime } from "../lib/hora";
 import { percentText } from "../lib/percentagem";
 import { Check, ChevronRight, X } from "lucide-react";
@@ -34,7 +35,7 @@ export function ApostaDoDia({ list, matches, slip, togglePick, onInspectMatch }:
     <section className="day-bet" aria-labelledby="day-bet">
       <h2 id="day-bet">Aposta do dia</h2>
       {!bet ? (
-        <p className="muted-inline">Ainda não há aposta para hoje. Só entra quando uma casa paga pelo menos o preço justo.</p>
+        <p className="muted-inline">Ainda não há aposta para hoje. {API_SPORTS_LIGADA ? "Só entra quando uma casa paga pelo menos o preço justo." : "Escolhe-se perto do primeiro jogo."}</p>
       ) : (
         <div className="day-bet-card">
           <p className="day-pick-game">

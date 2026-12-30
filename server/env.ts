@@ -1,3 +1,4 @@
+import { API_SPORTS_LIGADA } from "../src/lib/fontes.ts";
 // Server environment validation (fail-closed in production, never leaks secret values).
 
 export interface ServerEnvValidationReport {
@@ -85,5 +86,5 @@ export function assertProductionEnv(env: NodeJS.ProcessEnv = process.env): Serve
   return report;
 }
 
-/** A mesma conta gratuita da API-Sports serve o futebol, o andebol e o voleibol. */
-export const apiFootballKey = (): string => (process.env.API_FOOTBALL_KEY ?? process.env.APISPORTS_KEY ?? "").trim();
+/** A mesma conta gratuita da API-Sports serve o futebol, o andebol e o voleibol. Com a fonte desligada é como se não houvesse chave: ninguém lhe faz pedidos. */
+export const apiFootballKey = (ligada = API_SPORTS_LIGADA): string => (ligada ? (process.env.API_FOOTBALL_KEY ?? process.env.APISPORTS_KEY ?? "").trim() : "");
