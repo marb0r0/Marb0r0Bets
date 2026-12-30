@@ -20,7 +20,7 @@ test("junta tudo por jogo: a decorrer com o futebol à frente, depois por hora, 
 });
 test("filtros por desporto, tipo e categoria, e a contagem bate certo", () => {
   const n = (f: Partial<Parameters<typeof passes>[1]>) => list.filter((e) => passes(e, { desporto: "all", tipo: "tudo", risco: "all", ...f })).length;
-  assert.deepEqual([n({}), n({ desporto: "football" }), n({ desporto: "hockey" }), n({ tipo: "vivo" }), n({ tipo: "especial" }), n({ risco: "grandes" })], [6, 4, 1, 1, 1, 0]);
+  assert.deepEqual([n({}), n({ desporto: "football" }), n({ desporto: "hockey" }), n({ tipo: "vivo" }), n({ tipo: "especial" }), n({ risco: "fortes" })], [6, 4, 1, 1, 1, 0]);
   assert.deepEqual(tallyOf(list.map((e) => e.pick)), { total: 6, certas: 1, erradas: 0, abertas: 5 });
 });
 test("um jogo que já devia ter começado e não tem marcador fica à espera", () => {

@@ -173,21 +173,8 @@ function Resumo({ dia, resumo }: { dia: string; resumo: DaySummary }) {
     </article>
   );
 }
-/** O acerto em cada altura do jogo, medido em jogos já acabados. */
-function PorAltura({ file }: { file: LiveMeasure }) {
-  const cells = Object.entries(file.desportos.football ?? {}).filter(([k]) => !k.startsWith("tudo|")), rows = BUCKET_NAMES.football.map((name, i) => {
-    const own = cells.filter(([k]) => k.startsWith(`${i}|`)).map(([, c]) => c), n = own.reduce((s, c) => s + c.n, 0);
-    return { name, n, hit: n ? own.reduce((s, c) => s + c.certo * c.n, 0) / n : 0 };
-  }).filter((r) => r.n >= 300);
-  if (!rows.length) return null;
-  return (
-    <section>
-      <h2>Quando se acerta mais</h2>
-      <ul className="conversa-alturas">{rows.map((r) => <li key={r.name}><span>{r.name}</span><i aria-hidden="true"><b style={{ width: `${r.hit * 100}%` }} /></i><strong>{Math.round(r.hit * 100)}%</strong></li>)}</ul>
-      <p className="muted-inline">Testado em {file.jogos.football.toLocaleString("pt-PT")} jogos de futebol já acabados.</p>
-    </section>
-  );
-}
+/** Mensagens que se mostram de cada vez. */
+const RECENT = 40;
 type Filter = "todas" | "abertas" | "certas" | "erradas";
 const FILTERS: ReadonlyArray<{ id: Filter; name: string }> = [{ id: "todas", name: "Todas" }, { id: "abertas", name: "Abertas" }, { id: "certas", name: "Certas" }, { id: "erradas", name: "Erradas" }];
 const fitsState = (state: State, filter: Filter) => filter === "todas" || state === ({ abertas: "aberta", certas: "ganha", erradas: "perdida" } as const)[filter];
@@ -198,29 +185,32 @@ const ofSport = (t: LiveTip, sport: LiveSport | "") => !sport || (t.sport ?? "fo
 /** Apostas com o jogo a decorrer, enviadas e fechadas como numa conversa. Iguais para toda a gente. */
 export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpenSport, onPicks, onResults }: { matches: MatchView[]; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onOpenGame: (id: string, kickoff: string) => void; onOpenSport: (home: string) => void; onPicks: () => void; onResults: () => void }) {
   const feed = useConversa(), failed = useConversaFalhou(), bank = useBank();
-  const [saved, setSaved] = useState<LiveTip[]>([]), [older, setOlder] = useState(false), [away, setAway] = useState(false), [fresh, setFresh] = useState(0);
+  const [saved, setSaved] = useState<LiveTip[]>([]), [shown, setShown] = useState(RECENT), [away, setAway] = useState(false), [fresh, setFresh] = useState(0);
   const box = useRef<HTMLDivElement>(null), stuck = useRef(true), last = useRef(""), [firstUnread] = useState(seenAt);
-  const [filter, setFilter] = useState<Filter>("todas"), [league, setLeague] = useState(""), [sport, setSport] = useState<LiveSport | "">(""), [measure, setMeasure] = useState<LiveMeasure | null>(null), [min, setMin] = useState(() => loadAlerts().oddVivo);
-  useEffect(() => { let on = true; void fetchLiveMeasure().then((file) => { if (on) setMeasure(file); }); return () => { on = false; }; }, []);
+  const [filter, setFilter] = useState<Filter>("todas"), [league, setLeague] = useState(""), [sport, setSport] = useState<LiveSport | "">(""), [min, setMin] = useState(() => loadAlerts().oddVivo);
   useEffect(() => { let on = true; void fetchLiveFile().then((file) => { if (on && file) setSaved(file.apostas); }); return () => { on = false; }; }, []);
 
   const today = dayOf(new Date().toISOString());
   const every = useMemo(() => mergeTips(saved, feed?.apostas ?? []), [saved, feed]);
   const tips = useMemo(() => (min ? every.filter((t) => showsOdd(min, t)) : every), [every, min]);
   const multis = useMemo(() => (feed?.multiplas ?? []).filter((m) => !min || multiOdds(m) >= min), [feed, min]);
-  const lines = useMemo(() => {
+  const history = useMemo(() => {
     const chosen = tips.filter((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport)), whole = filter === "todas" && !league && !sport;
     const pre = onlyPre(feed?.eventos ?? [], (p) => (!min || p.odds >= min - 1e-9) && (!league || p.liga === league) && (!sport || (p.sport ?? "football") === sport) && fitsState(p.nula ? "nula" : p.won === undefined ? "aberta" : p.won ? "ganha" : "perdida", filter));
-    const all = sortLines([...linesOf(chosen, [...(whole ? (feed?.eventos ?? []).filter((e) => e.tipo !== "antes") : []), ...pre]), ...(whole ? messageLines(feed?.mensagens ?? []) : []), ...(league || sport ? [] : multiLines(multis.filter((m) => fitsState(multiState(m), filter)))), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]), yesterday = dayOf(new Date(Date.now() - 86_400_000).toISOString());
-    return older ? all : all.filter((l) => l.dia >= yesterday);
-  }, [tips, multis, feed, older, filter, league, sport, today, min]);
+    const all = sortLines([...linesOf(chosen, [...(whole ? (feed?.eventos ?? []).filter((e) => e.tipo !== "antes") : []), ...pre]), ...(whole ? messageLines(feed?.mensagens ?? []) : []), ...(league || sport ? [] : multiLines(multis.filter((m) => fitsState(multiState(m), filter)))), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]);
+    return all;
+  }, [tips, multis, feed, filter, league, sport, today, min]);
+  // Centenas de cartões prendiam o telemóvel: mostram-se os últimos, e os outros quando se pedem.
+  const lines = useMemo(() => history.slice(-shown), [history, shown]), hidden = history.length > lines.length;
   const betsOf = useMemo(() => { const count = new Map<string, number>(); for (const t of tips) count.set(t.matchId, (count.get(t.matchId) ?? 0) + 1); return count; }, [tips]);
   const leagues = useMemo(() => [...new Set([...tips.filter((t) => ofSport(t, sport)).map((t) => t.liga), ...(feed?.eventos ?? []).flatMap((e) => (e.tipo === "antes" ? e.escolhas.filter((p) => !sport || (p.sport ?? "football") === sport).flatMap((p) => p.liga ?? []) : []))])].sort((a, b) => a.localeCompare(b, "pt-PT")), [tips, sport, feed]);
-  const hidden = tips.some((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport) && !lines.some((l) => l.id === `t:${tipKey(t)}`));
   const mine = counted(tips).filter((t) => t.day === today), won = mine.filter((t) => t.won).length, lost = mine.filter((t) => t.won === false).length, open = tips.filter((t) => stateOf(t) === "aberta");
   const all = counted(tips).filter((t) => t.won !== undefined), allWon = all.filter((t) => t.won).length, split = splitTips(all);
 
   const toEnd = useCallback((behavior: ScrollBehavior) => { const el = box.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior }); setFresh(0); }, []);
+  const held = useRef(0);
+  // Ao abrir as anteriores, fica-se na mesma mensagem em vez de saltar.
+  useLayoutEffect(() => { const el = box.current; if (el && held.current) el.scrollTop = el.scrollHeight - held.current; held.current = 0; }, [shown]);
   // Quem está no fim acompanha o que chega; quem está a ler acima não é arrastado.
   useLayoutEffect(() => {
     const end = lines[lines.length - 1]?.id ?? "";
@@ -257,9 +247,9 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
           {leagues.length > 1 && <select value={league} onChange={(e) => { stuck.current = true; last.current = ""; setLeague(e.target.value); }} aria-label="Campeonato"><option value="">Todos os campeonatos</option>{leagues.map((l) => <option key={l} value={l}>{pt(l)}</option>)}</select>}</span>
         </div>}
         <div ref={box} className="conversa-mensagens" onScroll={onScroll} tabIndex={0} role="log" aria-label="Mensagens">
-          {hidden && !older && <button type="button" className="conversa-antes" onClick={() => { stuck.current = false; setOlder(true); }}>Ver dias anteriores</button>}
+          {hidden && <button type="button" className="conversa-antes" onClick={() => { stuck.current = false; const el = box.current; if (el) held.current = el.scrollHeight - el.scrollTop; setShown((n) => n + RECENT); }}>Ver anteriores</button>}
           {!lines.length && !tips.length && every.length > 0 && <p className="conversa-nada">Ainda não saiu nenhuma aposta {oddName(min).toLowerCase()}. Quanto mais alta a odd, menos vezes acerta.</p>}
-          {!lines.length && tips.length > 0 && <p className="conversa-nada">Nenhuma aposta com este filtro{hidden ? " nos últimos dois dias" : ""}.</p>}
+          {!lines.length && tips.length > 0 && <p className="conversa-nada">Nenhuma aposta com este filtro.</p>}
           {!lines.length && !every.length && !multis.length && !feed?.mensagens?.length && (
             <div className="conversa-vazia">
               <BrandSymbol size={64} />
@@ -292,14 +282,12 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
           {open.length + multis.filter(isOpenMulti).length ? <ul>{multis.filter(isOpenMulti).map((m) => <li key={m.id}><button type="button" onClick={() => document.getElementById(`multi-${m.id.replace(/[^\w-]/g, "_")}`)?.scrollIntoView({ block: "center", behavior: "smooth" })}><span><b>{multiName(m)}</b><small>{m.pernas.filter((l) => l.won).length} de {m.pernas.length} já certas</small></span><span className="is-marcador"><b>{two(multiOdds(m))}</b><small>odd mínima</small></span></button></li>)}{open.map((t) => { const g = feed?.jogos[t.matchId]; return <li key={tipKey(t)}><button type="button" onClick={() => jump(t)}><span><b>{t.title}</b><small>{t.match}</small></span>{g && <span className="is-marcador"><b>{g.h}–{g.a}</b><small>{clock(g.d)}</small></span>}</button></li>; })}</ul> : <p className="muted-inline">Nenhuma aposta em aberto.</p>}
         </section>
         <TiposAposta tipos={feed?.tipos ?? []} />
-        {measure && <PorAltura file={measure} />}
-        <section>
+        {all.length > 0 && <section>
           <h2>Acerto ao vivo</h2>
-          {all.length ? <div className="conversa-acerto"><Anel real value={allWon / all.length} size={74} /><p><b>{allWon} certas em {all.length}</b>{split.altas.total + split.longas.total > 0 && <span>Habituais: {split.habituais.certas} em {split.habituais.total}</span>}{split.altas.total > 0 && <span>Odd alta: {split.altas.certas} em {split.altas.total}</span>}{split.longas.total > 0 && <span>Odd de 2 a 4: {split.longas.certas} em {split.longas.total}</span>}</p></div> : <p className="muted-inline">Aparece com a primeira aposta decidida.</p>}
+          <div className="conversa-acerto"><Anel real value={allWon / all.length} size={74} /><p><b>{allWon} certas em {all.length}</b>{split.altas.total + split.longas.total > 0 && <span>Habituais: {split.habituais.certas} em {split.habituais.total}</span>}{split.altas.total > 0 && <span>Odd alta: {split.altas.certas} em {split.altas.total}</span>}{split.longas.total > 0 && <span>Odd de 2 a 4: {split.longas.certas} em {split.longas.total}</span>}</p></div>
           {all.length > 0 && all.length < FEW && <p className="muted-inline">Ainda é cedo para tirar conclusões.</p>}
-          {all.length > 0 && all.length < TRIAL_CASES && <p className="muted-inline">Em prova até {TRIAL_CASES} apostas fechadas: enviamos menos.</p>}
           <button type="button" className="link-btn" onClick={onResults}>Ver todos os resultados <ChevronRight size={15} /></button>
-        </section>
+        </section>}
       </aside>
     </div>
     </div>

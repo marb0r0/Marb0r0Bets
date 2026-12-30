@@ -28,6 +28,7 @@ import type { LiveMeasure } from "../src/lib/vivo-medida.ts";
 import type { CountFile } from "../src/lib/contagem.ts";
 import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import { isMulti, type MultiFile } from "../src/lib/multiplas.ts";
+import { applyManual, isManual, manualMultis, mergeManual, type Manual, type ManualFile } from "../src/lib/resultado-manual.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 
@@ -37,7 +38,7 @@ type Entry = { at: number; ok: boolean; value: unknown };
 const cache = new Map<string, Entry>();
 const inflight = new Map<string, Promise<unknown>>();
 
-export function resetDadosForTests(): void { cache.clear(); inflight.clear(); }
+export function resetDadosForTests(): void { cache.clear(); inflight.clear(); manualKept = null; }
 
 /** `null` quando o ficheiro ainda não existe ou o GitHub não responde; usa a última cópia boa se houver. */
 async function readData<T>(name: string, fetcher: typeof fetch = fetch): Promise<T | null> {
@@ -82,14 +83,16 @@ export async function loadSportRows(league: string, fetcher?: typeof fetch): Pro
 }
 export const loadPoints = (fetcher?: typeof fetch) => readData<PointsFile>("pontos.json", fetcher);
 export async function loadSportPicks(fetcher?: typeof fetch): Promise<PublicSportPicks | null> {
-  const file = await readData<PublicSportPicks>("escolhas-modalidades.json", fetcher);
-  if (!Array.isArray(file?.escolhas)) return null;
+  const raw = await readData<PublicSportPicks>("escolhas-modalidades.json", fetcher);
+  if (!Array.isArray(raw?.escolhas)) return null;
+  const file = { ...raw, escolhas: applyManual(raw.escolhas, await loadManual(fetcher), true) };
   return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, escolhas: file.escolhas.filter((p) => p.won !== undefined) } : file;
 }
 /** Cantos, remates e números dos jogadores. */
 export async function loadSpecials(fetcher?: typeof fetch): Promise<SpecialFile | null> {
-  const file = await readData<SpecialFile>("especiais.json", fetcher);
-  if (!Array.isArray(file?.escolhas)) return null;
+  const raw = await readData<SpecialFile>("especiais.json", fetcher);
+  if (!Array.isArray(raw?.escolhas)) return null;
+  const file = { ...raw, escolhas: applyManual(raw.escolhas, await loadManual(fetcher)) };
   return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, escolhas: file.escolhas.filter((p) => p.won !== undefined) } : file;
 }
 /** Ritmo dos cantos e remates dentro do jogo, para as contas ao minuto. */
@@ -106,9 +109,12 @@ export const loadCounts = (fetcher?: typeof fetch) => readData<CountFile>("conta
 export const loadLiveTest = (fetcher?: typeof fetch) => readData<LiveFile>("vivo-teste.json", fetcher);
 export async function loadMultis(fetcher?: typeof fetch): Promise<MultiFile | null> {
   const file = await readData<MultiFile>("multiplas.json", fetcher);
-  return Array.isArray(file?.lista) ? { ...file, lista: file.lista.filter(isMulti) } : null;
+  return Array.isArray(file?.lista) ? { ...file, lista: manualMultis(file.lista.filter(isMulti), await loadManual(fetcher), Date.now()) } : null;
 }
-export const loadLiveTips = (fetcher?: typeof fetch) => readData<LiveFile>("vivo.json", fetcher);
+export async function loadLiveTips(fetcher?: typeof fetch): Promise<LiveFile | null> {
+  const file = await readData<LiveFile>("vivo.json", fetcher);
+  return Array.isArray(file?.apostas) ? { ...file, apostas: applyManual(file.apostas, await loadManual(fetcher)) } : file;
+}
 /** O acerto das apostas ao vivo em cada altura do jogo, medido em jogos acabados. */
 export const loadLiveMeasure = (fetcher?: typeof fetch) => readData<LiveMeasure>("vivo-medida.json", fetcher);
 export const loadCouncil = (fetcher?: typeof fetch) => readData<CouncilFile>("conselho.json", fetcher);
@@ -120,9 +126,20 @@ export async function primeClubElo(fetcher?: typeof fetch): Promise<void> {
   setCouncil(council, states);
   setMarketRatings(market);
 }
+/** Os resultados postos à mão ou de outra fonte: os já guardados e os que ainda só estão na memória do servidor. */
+let manualKept: { at: number; list: Manual[] } | null = null;
+export async function loadManual(fetcher?: typeof fetch): Promise<Manual[]> {
+  if (manualKept && Date.now() - manualKept.at < 20_000) return manualKept.list;
+  const [file, own] = await Promise.all([readData<ManualFile>("manuais.json", fetcher).catch(() => null), import("./memoria.ts").then((m) => m.sharedStore("resultados-v1").get<Manual[]>("lista")).catch(() => null)]);
+  const list = mergeManual((Array.isArray(file?.lista) ? file.lista : []).filter(isManual), (Array.isArray(own) ? own : []).filter(isManual));
+  manualKept = { at: Date.now(), list };
+  return list;
+}
+export const forgetManual = (): void => { manualKept = null; };
 export async function loadPublicPicks(fetcher?: typeof fetch): Promise<PublicPicks | null> {
-  const file = await readData<PublicPicks>("escolhas.json", fetcher);
-  if (!Array.isArray(file?.escolhas)) return null;
+  const raw = await readData<PublicPicks>("escolhas.json", fetcher);
+  if (!Array.isArray(raw?.escolhas)) return null;
+  const manual = await loadManual(fetcher), file = manual.length ? { ...raw, escolhas: applyManual(raw.escolhas, manual, true), ...(raw.destaques ? { destaques: applyManual(raw.destaques, manual, true) } : {}) } : raw;
   // Travão do administrador: esconde o que está por jogar e mantém os resultados à vista.
   return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, pausa: true, escolhas: file.escolhas.filter((p) => p.won !== undefined), ...(file.destaques ? { destaques: file.destaques.filter((p) => p.won !== undefined) } : {}) } : file;
 }

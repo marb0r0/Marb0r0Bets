@@ -2,13 +2,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 
 type Side = { score: string; id: string; name: string };
 const kickoff = () => new Date(Date.now() + 2 * 3_600_000).toISOString();
 
 /** Corre o bot contra uma ESPN e um Telegram simulados. */
 test("um prognóstico por jogo antes de começar, e o apito inicial não gera mensagem", async () => {
+  // De madrugada o bot não anuncia jogos: o teste corre sempre à mesma hora.
+  mock.timers.enable({ apis: ["Date"], now: new Date(`${new Date().toISOString().slice(0, 10)}T15:00:00Z`).getTime() });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-"));
   const saved = { cwd: process.cwd(), fetch: globalThis.fetch, env: { ...process.env } };
   process.chdir(dir);
@@ -59,6 +61,7 @@ test("um prognóstico por jogo antes de começar, e o apito inicial não gera me
     globalThis.fetch = saved.fetch;
     process.env = saved.env;
     fs.rmSync(dir, { recursive: true, force: true });
+    mock.timers.reset();
   }
 });
 

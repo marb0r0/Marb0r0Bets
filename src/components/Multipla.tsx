@@ -1,4 +1,4 @@
-import { Check, Plus, X } from "lucide-react";
+import { Check, ChevronDown, Plus, X } from "lucide-react";
 import { lisbonTime } from "../lib/hora";
 import { isOpenMulti, multiChance, multiName, multiOdds, multiStart, type Multi, type MultiLeg } from "../lib/multiplas";
 import { percentText } from "../lib/percentagem";
@@ -40,5 +40,16 @@ export default function Multipla({ multi, slip, togglePick, fecho = false, id }:
       <ul>{multi.pernas.map((l) => <Perna key={`${l.matchId}|${l.market}`} leg={l} />)}</ul>
       {open && multiStart(multi) > Date.now() && <footer><button type="button" className={all ? "secondary-btn" : "primary-btn"} aria-pressed={all} onClick={add}>{all ? <><Check size={17} /> No boletim</> : <><Plus size={17} /> Juntar as {multi.pernas.length} ao boletim</>}</button></footer>}
     </article>
+  );
+}
+const STATE = { aberta: "aberta", ganha: "certa", perdida: "errada", nula: "não conta" } as const;
+/** Uma múltipla numa linha; ao abrir, mostra os jogos. */
+export function LinhaMultipla({ m, slip, togglePick }: { m: Multi; slip: SlipPick[]; togglePick: (pick: SlipPick) => void }) {
+  const state = multiState(m), done = m.pernas.filter((l) => l.won).length;
+  return (
+    <details className={`prog-multipla is-${state}`}>
+      <summary><Anel value={multiChance(m)} tone={state === "ganha" ? "ganha" : state === "perdida" ? "perdida" : state === "nula" ? "espera" : "aberta"} size={46} /><span><strong>{multiName(m)}</strong><small>{m.pernas.length} jogos, {state === "aberta" && multiStart(m) > Date.now() ? `às ${lisbonTime(multiStart(m))}` : `${done} ${done === 1 ? "certo" : "certos"}`}</small></span><span className="prog-estado"><b>{two(multiOdds(m))}</b><small>{STATE[state]}</small></span><ChevronDown size={18} aria-hidden="true" /></summary>
+      <Multipla multi={m} slip={slip} togglePick={togglePick} />
+    </details>
   );
 }

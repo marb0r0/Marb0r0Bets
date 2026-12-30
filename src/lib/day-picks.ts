@@ -77,8 +77,11 @@ export function buildDayPicks({ matches, reports, betclic, now = Date.now(), pas
   return { cautelosas: pick("cautelosas"), normais: pick("normais"), arriscadas: pick("arriscadas") };
 }
 
-export const LONG_SHOWN = 4;
-const LONG_IDEALS = [0.46, 0.4, 0.33, 0.28];
+export const LONG_SHOWN = 8;
+/** A hipótese que cada uma procura, da odd de 2,2 à de 3,6. */
+const LONG_IDEALS = [0.46, 0.4, 0.33, 0.28, 0.44, 0.36, 0.3, 0.42];
+/** Apostas do mesmo género no mesmo dia. */
+const LONG_SAME = 2;
 /**
  * Mercados que, com odds de 2 a 4, cumpriram o prometido em 14 337 jogos já acabados. Ficam de fora o empate, "ambas não
  * marcam", "não sofre golos" fora de casa e mais de 4,5 golos.
@@ -107,11 +110,11 @@ export function buildLongPicks({ matches, reports, now = Date.now(), past = [], 
       return [{ match, bet, group, value: data + (fromAgents ? 0.06 : 0) }];
     });
   });
-  const picks: DayPick[] = [], groups = new Set<string>();
+  const picks: DayPick[] = [], groups = new Map<string, number>();
   for (const ideal of LONG_IDEALS) {
-    const best = pool.filter((x) => !groups.has(x.group) && !picks.some((p) => p.match.id === x.match.id)).sort((a, b) => b.value - Math.abs(b.bet.probability - ideal) - (a.value - Math.abs(a.bet.probability - ideal)) || a.match.id.localeCompare(b.match.id) || a.bet.market.localeCompare(b.bet.market))[0];
+    const best = pool.filter((x) => (groups.get(x.group) ?? 0) < LONG_SAME && !picks.some((p) => p.match.id === x.match.id)).sort((a, b) => b.value - Math.abs(b.bet.probability - ideal) - (a.value - Math.abs(a.bet.probability - ideal)) || a.match.id.localeCompare(b.match.id) || a.bet.market.localeCompare(b.bet.market))[0];
     if (!best) break;
-    groups.add(best.group);
+    groups.set(best.group, (groups.get(best.group) ?? 0) + 1);
     picks.push({ match: best.match, bet: best.bet, tier: "arriscadas", grande: true });
   }
   return picks;

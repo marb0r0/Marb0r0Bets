@@ -46,7 +46,7 @@ export function captionOf(tip: LiveTip): string {
   const head = isOpen(tip) ? "🔴" : tip.nula ? "⚪" : tip.won ? "✅" : "❌";
   return `${head} ${pt(tip.title)}\n${tip.match}\n${isOpen(tip) ? `${tip.casa ? "Odd na casa" : "Odd mínima"} ${two(tip.odds)}, ${Math.round(tip.probability * 100)}% de hipótese` : closing(tip)}`;
 }
-const closing = (tip: LiveTip) => (tip.nula ? "Não conta: o jogo não acabou no tempo normal." : `${tip.won ? "Certa" : "Errada"}: ${tip.score}${tip.fimMinuto ? `, ${pt(tip.fimMinuto)}` : ", no fim"}`);
+const closing = (tip: LiveTip) => (tip.nula ? "Não conta: o jogo não acabou no tempo normal." : `${tip.won ? "Certa" : "Errada"}${tip.score ? `: ${tip.score}` : ""}${tip.fimMinuto ? `, ${pt(tip.fimMinuto)}` : ", no fim"}`);
 /** O texto que acompanha o cartão do resultado. */
 export function resultCaption(tip: LiveTip, tally: { certas: number; total: number } | null): string {
   return `${tip.nula ? "⚪" : tip.won ? "✅" : "❌"} ${pt(tip.title)}\n${tip.match}\n${closing(tip)}${tally && !tip.nula ? `\nHoje: ${tally.certas} ${tally.certas === 1 ? "certa" : "certas"} em ${tally.total}` : ""}`;
@@ -125,38 +125,34 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
     const sent = art ? await send("sendPhoto", { chat_id: chat, photo: "attach://cartao", ...still, ...answer(id), ...buttons() }, art) : null;
     return sent?.ok ? { ...sent, foto: true } : { ...(await send("sendMessage", { chat_id: chat, text: caption, disable_web_page_preview: true, ...still, ...answer(id), ...buttons() })), foto: false };
   };
+  /** As conversas recebem todas ao mesmo tempo; o Telegram só pede um segundo entre mensagens da mesma. */
+  const each = async <T>(list: readonly T[], one: (item: T) => Promise<unknown>) => { for (let i = 0; i < list.length; i += 25) { await Promise.all(list.slice(i, i + 25).map(one)); await wait(1100); } };
+  // As imagens começam logo a ser feitas: quando chega a vez de cada aposta, já está pronta.
+  const arts = new Map(fresh.filter((tip) => targets.some((t) => accepts(t, tip))).map((tip) => [tipKey(tip), draw(tip).catch(() => null)]));
   for (const tip of fresh) {
-    const own = ledger[tipKey(tip)], wanted = targets.filter((t) => accepts(t, tip)), art = wanted.length ? await draw(tip).catch(() => null) : null;
-    for (const { chatId: chat } of wanted) {
+    const own = ledger[tipKey(tip)], wanted = targets.filter((t) => accepts(t, tip)), art = (await arts.get(tipKey(tip))) ?? null;
+    await each(wanted, async ({ chatId: chat }) => {
       const reply = await sendCard(chat, tip, { send, draw }, art);
       if (reply.ok) { own.chats[chat] = reply.id; own.foto = reply.foto; out.enviados += 1; }
-      await wait(1100);
-    }
+    });
     await save();
   }
   const drawMulti = options.drawMulti ?? multiPng;
   for (const m of multis) {
     const own = ledger[`multi|${m.id}`], wanted = targets.filter((t) => acceptsMulti(t, m)), art = wanted.length ? await drawMulti(m).catch(() => null) : null;
-    for (const { chatId: chat } of wanted) {
+    await each(wanted, async ({ chatId: chat }) => {
       const reply = await post(chat, multiCaption(m), art, null);
       if (reply.ok) { own.chats[chat] = reply.id; own.foto = reply.foto; out.multiplas += 1; }
-      await wait(1100);
-    }
+    });
     await save();
   }
   for (const tip of ended) {
     const own = ledger[tipKey(tip)], chats = Object.entries(own.chats).filter(([chat]) => targets.some((t) => t.chatId === chat)), tally = dayTally(feed.apostas, tip), art = chats.length ? await (options.drawResult ?? resultPng)(tip, tally).catch(() => null) : null;
-    for (const [chat, id] of chats) {
-      if ((await post(chat, resultCaption(tip, tally), art, id)).ok) out.fechados += 1;
-      await wait(1100);
-    }
+    await each(chats, async ([chat, id]) => { if ((await post(chat, resultCaption(tip, tally), art, id)).ok) out.fechados += 1; });
   }
   for (const m of closed) {
     const own = ledger[`multi|${m.id}`], chats = Object.entries(own.chats).filter(([chat]) => targets.some((t) => t.chatId === chat)), art = chats.length ? await drawMulti(m).catch(() => null) : null;
-    for (const [chat, id] of chats) {
-      if ((await post(chat, multiCaption(m), art, id)).ok) out.fechados += 1;
-      await wait(1100);
-    }
+    await each(chats, async ([chat, id]) => { if ((await post(chat, multiCaption(m), art, id)).ok) out.fechados += 1; });
   }
   for (const day of over) for (const target of targets.filter((t) => t.resumo !== false)) {
     // Cada conversa recebe a conta das apostas que quis receber.
@@ -193,12 +189,11 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
     // Um jogo das múltiplas ou das escolhas do dia não tem aposta ao vivo: vale a equipa, o campeonato e o desporto dele.
     const stand = isGameEvent(e) && e.casa_ && e.fora_ ? { matchId: e.jogo, match: `${e.casa_.nome} – ${e.fora_.nome}`, ligaId: e.ligaId, sport: e.sport, odds: 99 } as LiveTip : null;
     const wanted = targets.filter((t) => t.eventos !== false && (!isGameEvent(e) ? acceptsAll(t) : tips.some((tip) => accepts(t, tip)) || ((!tips.length || e.falado) && stand !== null && accepts(t, stand)))), art = wanted.length ? await (options.drawEvent ?? eventPng)(e).catch(() => null) : null;
-    for (const target of wanted) {
+    await each(wanted, async (target) => {
       const about = tips.map((tip) => ledger[tipKey(tip)]?.chats[target.chatId]).find((id) => typeof id === "number") ?? null;
       const reply = await post(target.chatId, eventText(e), art, about, true);
       if (reply.ok) { ledger[`evento|${e.id}`].chats[target.chatId] = reply.id; out.eventos += 1; }
-      await wait(1100);
-    }
+    });
   }
   if (news.length) await save();
   await save();

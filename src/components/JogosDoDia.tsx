@@ -57,7 +57,7 @@ export default function JogosDoDia({ matches, events, day, loading, sport, onSpo
       )}
       {first.length > 0 && phase === "all" && <section aria-labelledby="dia-meus"><h2 id="dia-meus">Os teus jogos</h2><div className="match-list">{first.map(draw)}</div></section>}
       {([["in", "Em direto"], ["pre", "Próximos jogos"], ["post", "Terminados"]] as const).map(([id, name]) => {
-        const list = phase !== "all" ? [...first.filter((g) => g.fase === id), ...listOf(id)] : listOf(id), visible = more[id] ? list : list.slice(0, SHOWN[id]);
+        const list = phase !== "all" ? [...first.filter((g) => g.fase === id), ...listOf(id)] : listOf(id), visible = more[id] ? list : list.slice(0, !tools && id === "post" ? 4 : SHOWN[id]);
         if (!list.length || (phase !== "all" && phase !== id)) return null;
         return (
           <section key={id} aria-labelledby={`dia-${id}`}>

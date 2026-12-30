@@ -104,3 +104,12 @@ test("carimbo: usa o segundo calendário se o primeiro falhar e só envia o cód
   assert.equal(file!.subarray(33, 65).toString("hex"), seal);
   assert.equal(await stamp(seal, (async () => { throw new Error("sem rede"); }) as unknown as typeof fetch), null);
 });
+
+test("um resultado posto pelo administrador não acusa alteração da aposta", async () => {
+  const { createHash } = await import("node:crypto"), { applyManual } = await import("./resultado-manual.ts");
+  const hash = (text: string) => createHash("sha256").update(text).digest("hex"), start = Date.parse("2026-12-30T12:00:00Z");
+  const pick = { day: "2026-12-30", tier: "normais" as const, matchId: "1", match: "A – B", kickoff: new Date(start).toISOString(), market: "1", title: "A vence", probability: 0.7, odds: 1.43 };
+  const first = sealBlock(hash, [], { livros: {}, escolhas: [pick] }, start - 3_600_000)!, escolhas = applyManual([pick], [{ chave: "1|A vence", won: true, em: new Date(start).toISOString(), de: "dono" }]);
+  const second = sealBlock(hash, [first], { livros: {}, escolhas }, start + 6 * 3_600_000)!;
+  assert.deepEqual(Object.keys(second.itens), ["f|normais|1"]);
+});

@@ -13,6 +13,7 @@ import { askApi } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
 import { isOpenSpecial, type SpecialPick } from "../src/lib/especiais.ts";
 import { followPre, prePicks } from "../src/lib/pre-vivo.ts";
+import { applyManual, manualMultis } from "../src/lib/resultado-manual.ts";
 import { experienceOf, TRIAL_CASES } from "../src/lib/experiencia.ts";
 import { pausedTypes, typeStates } from "../src/lib/tipos.ts";
 import { countMultis, isOpenMulti, isOpenLeg, mergeMultis, oneToGo, type Multi, type MultiFile } from "../src/lib/multiplas.ts";
@@ -20,7 +21,7 @@ import { followMultis } from "../src/lib/multiplas-vivo.ts";
 import { marketTitle } from "../src/lib/bet-tiers.ts";
 import { allFootball, dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
-import { loadElo, loadLearning, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadNbaLive, loadPoints, loadPace, loadPublicPicks, loadSportPicks } from "./dados.ts";
+import { loadElo, loadLearning, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadNbaLive, loadPoints, loadPace, loadManual, loadPublicPicks, loadSportPicks } from "./dados.ts";
 import { nbaBoxes } from "./nba-vivo.ts";
 import { followSpecials, markTold, type Absent } from "./especiais.ts";
 import { setShotPace } from "../src/lib/remates-vivo.ts";
@@ -29,18 +30,19 @@ import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, REFUSED = 10 * 60_000, SAME_PRICES = 3 * 60_000, KEEP = 10 * DAY, HOUR = 3_600_000;
 export const conversaStore = (): Store => sharedStore("conversa-v1");
-type Options = { picks?: typeof loadPublicPicks; sportPicks?: typeof loadSportPicks; players?: (sport: "nba" | "nhl") => Promise<NbaLive | null>; boxes?: (events: readonly MultiSportEvent[], tips: readonly LiveTip[], models: LiveModels) => Promise<Map<string, NbaBox>>; pace?: () => Promise<PaceModel | null>; specials?: () => Promise<{ escolhas: SpecialPick[]; ausentes?: Absent[] } | null>; pushOut?: (list: Absent[]) => Promise<number>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
+type Options = { manual?: typeof loadManual; picks?: typeof loadPublicPicks; sportPicks?: typeof loadSportPicks; players?: (sport: "nba" | "nhl") => Promise<NbaLive | null>; boxes?: (events: readonly MultiSportEvent[], tips: readonly LiveTip[], models: LiveModels) => Promise<Map<string, NbaBox>>; pace?: () => Promise<PaceModel | null>; specials?: () => Promise<{ escolhas: SpecialPick[]; ausentes?: Absent[] } | null>; pushOut?: (list: Absent[]) => Promise<number>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
 /** Há jogos ou apostas a decorrer? E quando começa o próximo jogo? É o que marca o passo do relógio. */
-export type Pulse = { ativo: boolean; proximo: number | null };
+export type Pulse = { ativo: boolean; proximo: number | null; /** Só há outras modalidades a decorrer. */ semFutebol?: true };
 let pulse: { em: number; valor: Pulse } | null = null;
 export const lastPulse = (now = Date.now()): Pulse | null => (pulse && now - pulse.em < 90_000 ? pulse.valor : null);
-export function pulseOf(feed: Feed, games: ReadonlyArray<{ phase: string; start: string }>, now: number): Pulse {
+export function pulseOf(feed: Feed, games: ReadonlyArray<{ phase: string; start: string; outra?: boolean }>, now: number): Pulse {
   const begun = (start: string) => Date.parse(start) <= now;
   // Um jogo que a fonte nunca fechou não pode manter o relógio acordado toda a noite.
   const recent = (start: string) => begun(start) && now - Date.parse(start) < 4 * HOUR;
   const ativo = games.some((g) => (g.phase === "in" && recent(g.start)) || (g.phase === "pre" && begun(g.start) && now - Date.parse(g.start) < HOUR / 2)) || feed.apostas.some((t) => t.won === undefined && !t.nula && recent(t.kickoff)) || (feed.multiplas ?? []).some((m) => isOpenMulti(m) && m.pernas.some((l) => l.won === undefined && !l.nula && recent(l.kickoff)));
   const next = games.filter((g) => g.phase === "pre" && !begun(g.start)).map((g) => Date.parse(g.start)).filter(Number.isFinite);
-  return { ativo, proximo: next.length ? Math.min(...next) : null };
+  const ball = games.some((g) => !g.outra && ((g.phase === "in" && recent(g.start)) || (g.phase === "pre" && Math.abs(now - Date.parse(g.start)) < HOUR / 2))) || feed.apostas.some((t) => !t.sport && t.won === undefined && !t.nula && recent(t.kickoff));
+  return { ...(ativo && !ball ? { semFutebol: true as const } : {}), ativo, proximo: next.length ? Math.min(...next) : null };
 }
 /** Só se carrega quando é preciso: o quadro puxa metade do servidor. */
 const liveBoard = async (date: string) => (await import("./handlers/football-board.ts")).currentBoard(date);
@@ -68,22 +70,30 @@ export function conversaTurn(options: Options = {}): Promise<Feed> {
 }
 async function turn(options: Options): Promise<Feed> {
   const now = options.now ?? Date.now(), store = options.store ?? conversaStore(), board = options.board ?? liveBoard;
-  const feed = await readFeed(store), last = (await store.get<number>("volta").catch(() => null)) ?? 0;
-  if (now - last < EVERY) return feed;
+  const kept_ = await readFeed(store), last = (await store.get<number>("volta").catch(() => null)) ?? 0;
+  if (now - last < EVERY) return kept_;
   // Marca já a volta: dois servidores ao mesmo tempo não enviam a dobrar.
   await store.set("volta", now, DAY);
-  const picks = await (options.picks ?? loadPublicPicks)().catch(() => null), sportPicks = (await (options.sportPicks ?? loadSportPicks)().catch(() => null))?.escolhas ?? [], football = picks ? allFootball({ futebol: picks.escolhas, destaques: picks.destaques }) : [], talked = football.filter((p) => p.won === undefined && Date.parse(p.kickoff) < now && now - Date.parse(p.kickoff) < 5 * HOUR);
+  const manual = await (options.manual ?? loadManual)().catch(() => []), closing = new Date(now).toISOString();
+  // O que o administrador pôs, ou se encontrou noutra fonte, fecha também o que está na conversa.
+  const feed: Feed = manual.length ? { ...kept_, apostas: applyManual(kept_.apostas, manual).map((t, i) => (t !== kept_.apostas[i] && !t.fim ? { ...t, fim: closing } : t)), ...(kept_.multiplas ? { multiplas: manualMultis(kept_.multiplas, manual, now) } : {}) } : kept_;
+  const mark = stages();
+  // Tudo o que não depende de outra leitura pede-se ao mesmo tempo: cada segundo aqui é um segundo a mais até ao Telegram.
+  const early = { picks: (options.picks ?? loadPublicPicks)().catch(() => null), sports: (options.sportPicks ?? loadSportPicks)().catch(() => null), learning: loadLearning().catch(() => null), measure: loadLiveMeasure().catch(() => null), tips: loadLiveTips().catch(() => null), test: loadLiveTest().catch(() => null), pace: (options.pace ?? loadPace)().catch(() => null), multis: (options.multis ?? loadMultis)().catch(() => null) };
+  const eventsSoon = early.measure.then((m) => (m && Object.keys(m.desportos ?? {}).length > 1 ? (options.events ?? sportEvents)(now, m).catch(() => []) : null)).catch(() => null);
+  const picks = await early.picks, sportPicks = (await early.sports)?.escolhas ?? [], football = picks ? allFootball({ futebol: picks.escolhas, destaques: picks.destaques }) : [], talked = football.filter((p) => p.won === undefined && Date.parse(p.kickoff) < now && now - Date.parse(p.kickoff) < 5 * HOUR);
   const today = footballDateKey(0), open = feed.apostas.filter((t) => t.won === undefined && !t.nula);
   const days = [...new Set([today, ...[...open, ...talked, ...(feed.multiplas ?? []).filter(isOpenMulti).flatMap((m) => m.pernas.filter((l) => !l.sport))].map((t) => dayOf(t.kickoff).replace(/-/g, "")).filter((d) => d < today)])].slice(0, 3);
   const boards = await Promise.all(days.map((d) => board(d).catch(() => null)));
+  mark("quadro");
   if (boards.every((b) => !b)) return feed;
   const byId = new Map<string, MatchView>();
   for (const b of boards) for (const m of b?.matches ?? []) if (!byId.has(m.id) || byId.get(m.id)!.phase === "pre") byId.set(m.id, m);
   const paused = process.env.RECOMMENDATIONS_PAUSED === "1";
-  setShotPace((await loadLearning().catch(() => null))?.remates ?? null);
-  const measure = await loadLiveMeasure().catch(() => null), past = mergeTips(((await loadLiveTips().catch(() => null))?.apostas ?? []).filter(isTip), feed.apostas).filter((t) => !t.nula);
+  setShotPace((await early.learning)?.remates ?? null);
+  const measure = await early.measure, past = mergeTips(((await early.tips)?.apostas ?? []).filter(isTip), feed.apostas).filter((t) => !t.nula);
   // A memória só guarda dois dias e meio do teste; o resto está no registo, e sem ele um tipo libertado voltava a parar.
-  const testing = await readTest(store), tried = mergeTips(((await loadLiveTest().catch(() => null))?.apostas ?? []).filter(isTip), testing.apostas).filter((t) => !t.nula), small = (list: LiveTip[]) => list.filter((t) => isSmall(t.matchId)), states = [...typeStates(past, tried, liveGroupOf), ...typeStates(small(past), small(tried), () => SMALL)], off = pausedTypes(states);
+  const testing = await readTest(store), tried = mergeTips(((await early.test)?.apostas ?? []).filter(isTip), testing.apostas).filter((t) => !t.nula), small = (list: LiveTip[]) => list.filter((t) => isSmall(t.matchId)), states = [...typeStates(past, tried, liveGroupOf), ...typeStates(small(past), small(tried), () => SMALL)], off = pausedTypes(states);
   const sent = (group: string, little = false) => !off.has(group) && !(little && off.has(SMALL)), secret = (group: string, little = false) => off.has(group) || (little && off.has(SMALL));
   // Os jogadores da NBA têm a sua própria prova: não ensinam nada sobre as apostas das equipas.
   // O futebol e os outros desportos aprendem em separado; o teste ensina quanto descontar, mas a prova só conta o que se enviou.
@@ -93,7 +103,8 @@ async function turn(options: Options): Promise<Feed> {
   // Os jogos das múltiplas abertas e das escolhas de hoje também contam golos e expulsões.
   const refs: Refs = refsOf([...(feed.multiplas ?? []).filter(isOpenMulti).flatMap((m) => m.pernas.filter(isOpenLeg)), ...[...football, ...sportPicks].filter((p) => p.won === undefined && now - Date.parse(p.kickoff) < 5 * HOUR)]);
   const specials = await (options.specials ?? (() => followSpecials(now, (id) => byId.get(id)?.leagueId)))().catch(() => null);
-  const events = measure && Object.keys(measure.desportos).length > 1 ? await (options.events ?? sportEvents)(now, measure).catch(() => []) : null;
+  const events = await eventsSoon;
+  mark("modalidades");
   const pre = prePicks({ futebol: football, outras: sportPicks, especiais: (specials?.escolhas ?? []).filter(isOpenSpecial) }, { matches: byId, events: events ?? [] });
   const experience = learn(false), sportExperience = learn(true), turnOf = { matches: [...byId.values()], picks: pre, now, paused, measure, experience, tipos: sent, recusadas: new Set(Object.keys(refused)), refs };
   let next = advance(feed, turnOf);
@@ -108,7 +119,7 @@ async function turn(options: Options): Promise<Feed> {
     }
   }
   if (events) next = advanceSports(next, { events, before: feed, measure, now, paused, experience: sportExperience, tipos: sent, refs });
-  const pace = await (options.pace ?? loadPace)().catch(() => null);
+  const pace = await early.pace;
   // Um erro nestas contas não pode parar os golos nem os fechos das outras apostas.
   const withPace = (own: Feed, turn: Omit<Parameters<typeof advancePace>[1], "matches" | "model" | "now">): Feed => { try { return advancePace(own, { matches: turnOf.matches, model: pace, now, ...turn }); } catch (error) { console.error("cantos ao vivo", error); return own; } };
   next = withPace(next, { before: feed, paused, tipos: sent, evitar: new Set((specials?.escolhas ?? []).filter((p) => p.fonte === "equipas" && isOpenSpecial(p)).map((p) => p.matchId)) });
@@ -118,7 +129,7 @@ async function turn(options: Options): Promise<Feed> {
   const withNba = (own: Feed, turn: Omit<Parameters<typeof advanceNba>[1], "events" | "boxes" | "models" | "now">): Feed => { try { return advanceNba(own, { events: games, boxes, models, now, ...turn }); } catch (error) { console.error("jogadores ao vivo", error); return own; } };
   next = withNba(next, { before: feed, paused, tipos: sent, evitar: new Set((specials?.escolhas ?? []).filter((p) => (p.fonte === "nba" || p.fonte === "nhl") && isOpenSpecial(p)).map((p) => `${p.matchId}|${p.quem}`)) });
   next = { ...next, tipos: states };
-  const kept = await (options.multis ?? loadMultis)().catch(() => null), since = now - 3 * 24 * HOUR;
+  const kept = await early.multis, since = now - 3 * 24 * HOUR;
   const recent = (list: Feed["multiplas"] = []) => list.filter((m) => Date.parse(m.em) > since), multis = followMultis(mergeMultis(recent(kept?.lista), recent(feed.multiplas), now), { matches: byId, events, specials: specials?.escolhas ?? [], now });
   const byMulti = new Map(multis.map((m) => [m.id, m])), record = countMultis([...(kept?.lista ?? []).map((m) => byMulti.get(m.id) ?? m), ...multis.filter((m) => !kept?.lista.some((k) => k.id === m.id))]);
   // Em pausa não se mostram as que estão por decidir.
@@ -134,8 +145,9 @@ async function turn(options: Options): Promise<Feed> {
   const latest = await store.get<Feed>("conversa").catch(() => null), known = new Set(next.apostas.map(tipKey));
   const late = (latest?.apostas ?? []).filter((t) => !known.has(tipKey(t)) && now - Date.parse(t.em) < HOUR);
   const saved = late.length ? { ...next, apostas: mergeTips(next.apostas, late) } : next;
+  mark("contas");
   await store.set("conversa", saved, KEEP);
-  const beat = pulseOf(saved, [...turnOf.matches.map((m) => ({ phase: m.phase, start: m.kickoff })), ...(events ?? []).map((e) => ({ phase: e.phase, start: e.start }))], now);
+  const beat = pulseOf(saved, [...turnOf.matches.map((m) => ({ phase: m.phase, start: m.kickoff })), ...(events ?? []).map((e) => ({ phase: e.phase, start: e.start, outra: true }))], now);
   pulse = { em: Date.now(), valor: beat };
   const fresh = saved.apostas.filter((t) => !had.has(tipKey(t)) && !t.bot && now - Date.parse(t.em) < 60_000);
   if (fresh.length) await (options.push ?? (async (tips) => (await import("./avisos.ts")).pushTips(tips, { now })))(fresh).catch(() => 0);
@@ -143,8 +155,18 @@ async function turn(options: Options): Promise<Feed> {
   if (almost.length) await (options.pushMulti ?? (async (list) => (await import("./avisos.ts")).pushMultis(list, { now })))(almost).catch(() => 0);
   if (specials?.ausentes?.length) { await (options.specials ? Promise.resolve() : markTold(specials.ausentes)).catch(() => undefined); await (options.pushOut ?? (async (list) => (await import("./avisos.ts")).pushAbsent(list, { now })))(specials.ausentes).catch(() => 0); }
   await (options.cards ?? (async (value) => (await import("./telegram-cartoes.ts")).deliverCards(value, { later: beat.proximo !== null && dayOf(new Date(beat.proximo).toISOString()) === dayOf(new Date(now).toISOString()) })))(saved).catch(() => null);
+  mark("envio");
+  await store.set("etapas", mark.all, DAY).catch(() => undefined);
   return saved;
 }
+/** Segundos de relógio e de processador de cada parte da volta, para se saber onde se perde tempo. */
+export type Stages = Record<string, [parede: number, processador: number]>;
+function stages() {
+  const cpu = () => { const { user, system } = process.cpuUsage(); return (user + system) / 1e6; }, all: Stages = {};
+  let at = Date.now(), used = cpu();
+  return Object.assign((name: string) => { const t = Date.now(), c = cpu(); all[name] = [Number(((t - at) / 1000).toFixed(1)), Number((c - used).toFixed(2))]; at = t; used = c; }, { all });
+}
+export const lastStages = (): Promise<Stages | null> => conversaStore().get<Stages>("etapas").catch(() => null);
 /** As dos mercados especiais que se decidiram desde a última vez, num só cartão. Na primeira vez só se toma nota. */
 async function newlyDone(store: Store, list: readonly SpecialPick[], now: number): Promise<Feed["eventos"]> {
   const key = (p: SpecialPick) => `${p.matchId}|${p.market}`, closed = list.filter((p) => p.won !== undefined && now - Date.parse(p.kickoff) < 4 * 24 * HOUR), told = await store.get<string[]>("especiais-ditos").catch(() => null);

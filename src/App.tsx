@@ -1722,6 +1722,7 @@ export default function App() {
                   sport={sportTab}
                   onSport={setSportTab}
                   onSeeResults={() => { setResultsView("resumo"); setPage("Resultados"); }}
+                  onSeePicks={() => setPage("Scanner e simulador")}
                   renderFullPanel={() => (
                     <OverviewPage
                   board={board}

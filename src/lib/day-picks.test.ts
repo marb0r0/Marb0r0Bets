@@ -61,7 +61,7 @@ test("o registo congela no apito inicial e fecha com o resultado", () => {
 
 test("as odds de 2 a 4 são de jogos e tipos diferentes, ficam à parte das arriscadas e não mudam depois de gravadas", () => {
   const long = buildLongPicks({ matches: day, now: NOW });
-  assert.ok(long.length >= 3 && long.length <= 4, String(long.length));
+  assert.ok(long.length >= 3 && long.length <= 8, String(long.length));
   assert.equal(new Set(long.map((p) => p.match.id)).size, long.length);
   assert.ok(long.every(({ bet, grande }) => grande && bet.probability >= 0.25 && bet.probability <= 0.5 && bet.fairOdds >= 2 && bet.fairOdds <= 4));
   assert.equal(buildLongPicks({ matches: day.map((m) => ({ ...m, odds: null })), now: NOW }).length, 0, "só com odds publicadas");

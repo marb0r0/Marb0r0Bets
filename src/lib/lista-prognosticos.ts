@@ -11,7 +11,7 @@ export type Entry = { key: string; /** O mesmo identificador que as outras pági
 export type Phase = "in" | "pre" | "post" | "espera";
 export type GameInfo = { sport: AnySport; fase: "in" | "pre" | "post"; casa: string; fora: string; inicio: string; liga: string; logos: [string | null, string | null]; marcador: string; detalhe: string };
 export type Group = { id: string; sport: AnySport; fase: Phase; casa: string; fora: string; inicio: string; liga: string; logos: [string | null, string | null]; marcador: string; detalhe: string; apostas: Entry[] };
-export type Filter = { desporto: "all" | AnySport; tipo: "tudo" | Origin; risco: "all" | TierId | "grandes" };
+export type Filter = { desporto: "all" | AnySport; tipo: "tudo" | Origin; risco: "all" | TierId | "fortes" };
 
 export function infoOf(matches: readonly MatchView[], events: readonly MultiSportEvent[]): Map<string, GameInfo> {
   const score = (h: unknown, a: unknown, fase: string) => (fase === "pre" || h === null || a === null || h === undefined || a === undefined ? "" : `${h}–${a}`);
@@ -21,7 +21,8 @@ export function infoOf(matches: readonly MatchView[], events: readonly MultiSpor
   ]);
 }
 const isLong = (p: LivePick) => ("grande" in p && Boolean(p.grande)) || ("longa" in p && Boolean(p.longa));
-export const riskOf = (p: LivePick): TierId | "grandes" => (isLong(p) ? "grandes" : p.tier);
+/** Odd a partir da qual uma aposta simples é das fortes. */
+export const STRONG_ODD = 2;
 export const sportOf = (p: LivePick, origem: Origin): AnySport => (origem === "especial" ? SPECIAL_SPORT[(p as unknown as SpecialPick).fonte] : p.sport ?? "football");
 
 export type Source = { day: string; futebol: readonly LivePick[]; outras: readonly LivePick[]; vivo: readonly LivePick[]; especiais: readonly SpecialPick[]; jogos: ReadonlyMap<string, GameInfo>; now: number };
@@ -35,7 +36,7 @@ export function entriesOf({ day, futebol, outras, vivo, especiais }: Omit<Source
     ...own(vivo).map((p): Entry => { const t = p as unknown as LiveTip; return { key: `v:${p.matchId}:${p.market}`, slipId: `${p.matchId}:live:${p.market}`, origem: "vivo", pick: p, porque: t.porque, quando: `${t.minuto}, estava ${t.ao[0]}–${t.ao[1]}` }; }),
   ];
 }
-export const passes = (e: Entry, f: Filter): boolean => (f.desporto === "all" || sportOf(e.pick, e.origem) === f.desporto) && (f.tipo === "tudo" || e.origem === f.tipo) && (f.risco === "all" || riskOf(e.pick) === f.risco);
+export const passes = (e: Entry, f: Filter): boolean => (f.desporto === "all" || sportOf(e.pick, e.origem) === f.desporto) && (f.tipo === "tudo" || e.origem === f.tipo) && (f.risco === "all" || (f.risco === "fortes" ? e.pick.odds >= STRONG_ODD : !isLong(e.pick) && e.pick.tier === f.risco));
 
 /** Um grupo por jogo. A decorrer primeiro (futebol à frente), depois por hora, e no fim os acabados, do mais recente para o mais antigo. */
 export function groupByGame(entries: readonly Entry[], jogos: ReadonlyMap<string, GameInfo>, now: number): Group[] {

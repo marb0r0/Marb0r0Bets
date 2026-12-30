@@ -43,7 +43,7 @@ function currentItems(hash: Hash, { livros, escolhas, destaques = [], modalidade
     const start = Date.parse(record.inicio), result = resultCode(hash, record);
     return { key: `p|${month}|${id}`, start, value: `${forecastCode(hash, record)}@${start}`, end: result ? { key: `r|${month}|${id}`, value: result } : null };
   }));
-  const pickItem = (level: string, { won, score, fechoP: _close, ...pick }: SavedPick, extra = ""): Item => {
+  const pickItem = (level: string, { won, score, fechoP: _close, posto: _posto, ...pick }: SavedPick & { /** Quem deu o resultado: pertence ao fecho, não à aposta. */ posto?: string }, extra = ""): Item => {
     const start = Date.parse(pick.kickoff), id = `${level}|${pick.matchId}${extra}`;
     return { key: `e|${id}`, start, value: `${code(hash, pick)}@${start}`, end: won === undefined ? null : { key: `f|${id}`, value: code(hash, { won, score }) } };
   };
