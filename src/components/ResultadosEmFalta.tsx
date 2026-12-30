@@ -37,7 +37,7 @@ function Linha({ m, onDone }: { m: Missing; onDone: (key: string) => void }) {
 /** Só para o administrador: o que acabou há horas e nenhuma fonte deu. */
 export default function ResultadosEmFalta() {
   const registry = useRegisto(), especiais = useEspeciais(), multis = useMultiplas(), [done, setDone] = useState<ReadonlySet<string>>(new Set());
-  const list = useMemo(() => missingResults([...registry.futebol, ...registry.outras, ...registry.vivo, ...especiais, ...multis.filter(isOpenMulti).flatMap((m) => m.pernas.filter((l) => !l.incerta))], Date.now()).filter((m) => !done.has(m.chave)), [registry, especiais, multis, done]);
+  const list = useMemo(() => !registry.marcadores ? [] : missingResults([...registry.futebol, ...registry.outras, ...registry.vivo, ...especiais, ...multis.filter(isOpenMulti).flatMap((m) => m.pernas.filter((l) => !l.incerta))], Date.now()).filter((m) => !done.has(m.chave)), [registry, especiais, multis, done]);
   if (!list.length && !done.size) return null;
   return (
     <section className="em-falta" aria-labelledby="em-falta">

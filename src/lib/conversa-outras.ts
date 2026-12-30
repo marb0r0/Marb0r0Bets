@@ -90,7 +90,7 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
   // Alternam: depois de uma habitual, procura-se primeiro uma de odd alta.
   if (!paused && (teste || !footballSpoke) && !wait) for (const high of lastOne && !lastOne.alta ? [true, false] : [false, true]) {
     const today = dayOf(em), own = apostas.filter((t) => ours(t) && Boolean(t.alta) === high), [perHour, perDay] = high ? [HIGH_PER_HOUR, HIGH_PER_DAY] : [PER_HOUR, PER_DAY], ideal = high ? 0.55 : IDEAL;
-    if (!teste && (own.filter((t) => now - Date.parse(t.em) < 3_600_000).length >= perHour || own.filter((t) => t.day === today).length >= perDay)) continue;
+    if (!teste && (own.filter((t) => now - Date.parse(t.em) < 3_600_000).length >= perHour || own.filter((t) => dayOf(t.em) === today).length >= perDay)) continue;
     const least = high ? HIGH_MIN_P : experience?.trial ? TRIAL_MIN_P : MIN_P;
     const [best] = ready.flatMap(({ event, cells, at }) => {
       const mine = apostas.filter((t) => t.matchId === event.id && ours(t)), alike = mine.filter((t) => Boolean(t.alta) === high);
@@ -104,7 +104,7 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     if (!best) continue;
     const { event, choice, view } = best, minimum = Math.ceil(100 / choice.probability - 1e-6) / 100, unit = SPORT_UNIT[event.sport as OtherSport];
     const tip: LiveTip = {
-      day: today, tier: tierOf(1 / minimum), matchId: event.id, match: `${event.home} – ${event.away}`, kickoff: event.start, market: choice.market, title: choice.title, selection: choice.selection, sport: event.sport, ...(high ? { alta: true as const } : {}),
+      day: dayOf(event.start), tier: tierOf(1 / minimum), matchId: event.id, match: `${event.home} – ${event.away}`, kickoff: event.start, market: choice.market, title: choice.title, selection: choice.selection, sport: event.sport, ...(high ? { alta: true as const } : {}),
       probability: Number(choice.probability.toFixed(4)), odds: minimum, vivo: true, em, minuto: event.detail, ao: [Number(event.homeScore), Number(event.awayScore)], liga: event.competition,
       casa_: { nome: event.home, logo: event.homeLogo ?? null }, fora_: { nome: event.away, logo: event.awayLogo ?? null }, porque: isSets(event) ? `Vai em ${event.homeScore}–${event.awayScore} em sets.` : `Contamos com um final perto de ${comma(view.mean.home)}–${comma(view.mean.away)} ${unit}.`,
     };

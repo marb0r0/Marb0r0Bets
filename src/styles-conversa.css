@@ -50,6 +50,10 @@
 .conversa-novas::before, .conversa-novas::after { content: ""; flex: 1; height: 1px; background: color-mix(in srgb, var(--accent) 35%, transparent); }
 
 .mensagem { position: relative; justify-self: start; width: min(100%, 460px); }
+.mensagem-cancelar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 14px; min-height: 44px; margin: 0 8px 0 auto; padding: 0; border: 0; background: none; color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer; }
+.mensagem-cancelar:hover { color: var(--text); } .mensagem-cancelar svg { margin-right: -8px; } span.mensagem-cancelar { cursor: default; text-align: right; }
+.mensagem-cancelar.is-aberta > span { flex-basis: 100%; }
+.mensagem-cancelar.is-aberta button { min-height: 44px; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; } .mensagem-cancelar .is-sim { color: var(--red, #a8322a) !important; }
 .mensagem > time { display: block; margin: 4px 8px 0; text-align: right; font-size: 12px; color: var(--text-muted); }
 
 .vivo-cartao, .vivo-antes { width: 100%; border-radius: 6px 20px 20px; background: var(--surface); color: var(--text); }

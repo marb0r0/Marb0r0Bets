@@ -64,7 +64,7 @@ export type FeedEvent = GameEvent
   | { id: string; em: string; tipo: "ausentes"; escolhas: Array<SavedPick & { fonte?: string; /** O que entra no lugar. */ entra?: string }> };
 export type GameState = { h: number; a: number; f: "pre" | "in" | "post"; d: string; v: [number, number]; /** Quando mudou o resultado. */ g: number; /** Decisão vista uma vez, à espera de confirmação. */ x?: Record<string, [won: 0 | 1 | 2, at: number]>; /** Cantos, remates e remates à baliza até agora. */ l?: NonNullable<MatchView["lances"]> };
 export const isGameEvent = (e: FeedEvent): e is GameEvent => e.tipo !== "antes" && e.tipo !== "feitos" && e.tipo !== "ausentes";
-export type Feed = { em: string; apostas: LiveTip[]; eventos: FeedEvent[]; jogos: Record<string, GameState>; /** Jogos com previsão ao vivo neste momento. */ seguidos: number; /** Acerto por tipo de aposta e o que está em pausa. */ tipos?: TypeState[]; /** As múltiplas dos últimos dias e o que já acertaram. */ multiplas?: Multi[]; multiplasConta?: MultiCount | null; /** O que o administrador escreveu. */ mensagens?: OwnerMessage[] };
+export type Feed = { /** Linhas que o administrador tirou da conversa. */ canceladas?: string[]; em: string; apostas: LiveTip[]; eventos: FeedEvent[]; jogos: Record<string, GameState>; /** Jogos com previsão ao vivo neste momento. */ seguidos: number; /** Acerto por tipo de aposta e o que está em pausa. */ tipos?: TypeState[]; /** As múltiplas dos últimos dias e o que já acertaram. */ multiplas?: Multi[]; multiplasConta?: MultiCount | null; /** O que o administrador escreveu. */ mensagens?: OwnerMessage[] };
 export const EMPTY_FEED: Feed = { em: "", apostas: [], eventos: [], jogos: {}, seguidos: 0 };
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
@@ -178,7 +178,7 @@ const side = (nome: string, team: MatchView["homeTeam"]): Side => ({ nome, logo:
 export function makeTip(match: MatchView, market: string, probability: number, porque: string, now: number, bot = false, price?: LivePrice, band: "" | "alta" | "longa" = ""): LiveTip {
   const title = marketTitle(market)!(match.home, match.away), house = price ? bookChance(match, market, price) : null, minimum = Math.ceil(100 / probability - 1e-6) / 100, book = bookNow(match, market, price), odds = book ?? minimum;
   return {
-    day: dayOf(new Date(now).toISOString()), tier: tierOf(odds), matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market, title,
+    day: dayOf(match.kickoff), tier: tierOf(odds), matchId: match.id, match: `${match.home} – ${match.away}`, kickoff: match.kickoff, market, title,
     probability: Number(probability.toFixed(4)), odds: Number(odds.toFixed(2)), ...(book ? { casa: true as const } : {}), ...(house ? { mercado: Number(house.toFixed(4)) } : {}), ligaId: match.leagueId, vivo: true, em: new Date(now).toISOString(), minuto: match.detail, ao: [match.homeScore ?? 0, match.awayScore ?? 0],
     liga: match.league, casa_: side(match.home, match.homeTeam), fora_: side(match.away, match.awayTeam), porque, ...(band ? { alta: true as const } : {}), ...(band === "longa" ? { longa: true as const } : {}), ...(bot ? { bot: true as const } : {}),
   };
@@ -255,7 +255,7 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
 
   if (!paused) {
     const spoke = (list: readonly LiveTip[]) => !teste && list.some((t) => !t.bot && !t.sport && now - Date.parse(t.em) < TIP_GAP);
-    const known = new Set([...apostas.map(tipKey), ...(recusadas ?? [])]), today = dayOf(em), auto = apostas.filter((t) => !t.bot && !t.sport && !t.alta), lastHour = auto.filter((t) => now - Date.parse(t.em) < HOUR).length, day = auto.filter((t) => t.day === today).length;
+    const known = new Set([...apostas.map(tipKey), ...(recusadas ?? [])]), today = dayOf(em), auto = apostas.filter((t) => !t.bot && !t.sport && !t.alta), lastHour = auto.filter((t) => now - Date.parse(t.em) < HOUR).length, day = auto.filter((t) => dayOf(t.em) === today).length;
     const trial = experience?.trial === true, least = trial ? TRIAL_MIN_P : USUAL_MIN_P;
     const room = teste ? TEST_PER_TURN : Math.min(spoke(apostas) ? 0 : 1, (trial ? TRIAL_PER_HOUR : PER_HOUR) - lastHour, (trial ? TRIAL_PER_DAY : PER_DAY) - day);
     // Ao intervalo há muitos jogos parados ao mesmo tempo: sem isto quase todas as apostas saíam nessa altura.
@@ -277,7 +277,7 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
     const highDue = !since(football.filter((t) => t.alta && !t.longa), HIGH_EVERY) && since(football.filter((t) => !t.alta), HIGH_EVERY), longDue = !since(football.filter((t) => t.longa), LONG_EVERY) && since(football.filter((t) => !t.longa), LONG_EVERY);
     /** Odds mais altas, à parte: uma por jogo, só com tipos já medidos nessa altura do jogo. */
     const sendBand = (band: "alta" | "longa") => {
-      const long = band === "longa", own = apostas.filter((t) => t.alta && !t.sport && Boolean(t.longa) === long), today_ = own.filter((t) => t.day === today).length, hour = own.filter((t) => now - Date.parse(t.em) < HOUR).length;
+      const long = band === "longa", own = apostas.filter((t) => t.alta && !t.sport && Boolean(t.longa) === long), today_ = own.filter((t) => dayOf(t.em) === today).length, hour = own.filter((t) => now - Date.parse(t.em) < HOUR).length;
       if (!teste && (today_ >= (long ? LONG_PER_DAY : HIGH_PER_DAY) || hour >= (long ? LONG_PER_HOUR : HIGH_PER_HOUR) || spoke(apostas))) return;
       // Vai variando a odd dentro da faixa.
       const ideals = long ? LONG_IDEALS : HIGH_IDEALS, ideal = ideals[today_ % ideals.length], sure = (minute: number, small: boolean) => (group: LiveChoice["group"]) => tipos(group, small) && isMeasuredCell(measure, "football", minute, group) && allowed(measure, "football", minute, group);
@@ -412,6 +412,12 @@ export function summaryLines(tips: readonly LiveTip[], today: string, quiet: boo
 export function dayTally(tips: readonly LiveTip[], tip: LiveTip): { certas: number; total: number } {
   const done = counted(tips).filter((t) => t.day === tip.day && t.won !== undefined && (t.fim ?? "") <= (tip.fim ?? "9"));
   return { certas: done.filter((t) => t.won).length, total: done.length };
+}
+/** Tira da conversa o que o administrador cancelou. Cancelar uma aposta esconde também o resultado dela; nos resultados continua a contar. */
+export function withoutCancelled(lines: readonly Line[], cancelled: readonly string[]): Line[] {
+  if (!cancelled.length) return [...lines];
+  const gone = new Set(cancelled);
+  return lines.filter((l) => !gone.has(l.id) && !(l.tipo === "fecho" && gone.has(`t:${tipKey(l.aposta)}`)) && !(l.tipo === "fecho-multipla" && gone.has(`m:${l.multipla.id}`)));
 }
 export const messageLines = (list: readonly OwnerMessage[]): Line[] => list.map((mensagem) => ({ id: `w:${mensagem.id}`, em: mensagem.em, dia: dayOf(mensagem.em), tipo: "mensagem", mensagem }));
 export function multiLines(list: readonly Multi[]): Line[] {

@@ -1,6 +1,6 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { SendHorizontal, Trash2 } from "lucide-react";
-import { eraseMessage, writeMessage } from "../lib/conversa-client";
+import { cancelLine, eraseMessage, writeMessage } from "../lib/conversa-client";
 import { cleanMessage, MESSAGE_MAX, type OwnerMessage } from "../lib/mensagens";
 import { generateUniqueId } from "../lib/prng";
 import { isAdmin } from "../lib/role";
@@ -17,6 +17,20 @@ export function Mensagem({ mensagem }: { mensagem: OwnerMessage }) {
       ) : <footer><button type="button" disabled={state === "a apagar"} onClick={() => setState("pergunta")}><Trash2 size={15} aria-hidden="true" /> {state === "a apagar" ? "A apagar…" : state === "falhou" ? "Não consegui. Tentar outra vez" : "Apagar"}</button></footer>)}
     </article>
   );
+}
+
+/** Cancela qualquer outra linha da conversa. Uma aposta sai daqui e do Telegram, mas continua nos resultados: tirá-la falseava a conta. */
+export function Cancelar({ linha, aposta }: { linha: string; aposta: boolean }) {
+  const [state, setState] = useState<"" | "pergunta" | "a cancelar" | "falhou" | "ficou">("");
+  if (state === "pergunta") return (
+    <span className="mensagem-cancelar is-aberta" role="group" aria-label="Cancelar mensagem">
+      <span>Tirar daqui e do Telegram?{aposta ? " A aposta continua a contar nos resultados." : ""}</span>
+      <button type="button" className="is-sim" onClick={() => { setState("a cancelar"); void cancelLine(linha).then((r) => setState(r ? (r.falhou ? "ficou" : "a cancelar") : "falhou")); }}>Cancelar mensagem</button>
+      <button type="button" onClick={() => setState("")}>Voltar</button>
+    </span>
+  );
+  if (state === "ficou") return <span className="mensagem-cancelar" role="status">Saiu da app. No Telegram já não deixa apagar todas.</span>;
+  return <button type="button" className="mensagem-cancelar" disabled={state === "a cancelar"} onClick={() => setState("pergunta")}><Trash2 size={14} aria-hidden="true" /> {state === "a cancelar" ? "A cancelar…" : state === "falhou" ? "Não consegui. Tentar outra vez" : "Cancelar"}</button>;
 }
 
 /** Caixa de escrita no fundo da conversa. */

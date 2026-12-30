@@ -29,6 +29,7 @@ import type { CountFile } from "../src/lib/contagem.ts";
 import type { PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
 import { isMulti, type MultiFile } from "../src/lib/multiplas.ts";
 import { applyManual, isManual, manualMultis, mergeManual, type Manual, type ManualFile } from "../src/lib/resultado-manual.ts";
+import { onGameDay } from "../src/lib/hora.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
 import type { HistoricalMatchResult } from "../src/lib/team-strength.ts";
 
@@ -85,7 +86,7 @@ export const loadPoints = (fetcher?: typeof fetch) => readData<PointsFile>("pont
 export async function loadSportPicks(fetcher?: typeof fetch): Promise<PublicSportPicks | null> {
   const raw = await readData<PublicSportPicks>("escolhas-modalidades.json", fetcher);
   if (!Array.isArray(raw?.escolhas)) return null;
-  const file = { ...raw, escolhas: applyManual(raw.escolhas, await loadManual(fetcher), true) };
+  const file = { ...raw, escolhas: onGameDay(applyManual(raw.escolhas, await loadManual(fetcher), true)) };
   return process.env.RECOMMENDATIONS_PAUSED === "1" ? { ...file, escolhas: file.escolhas.filter((p) => p.won !== undefined) } : file;
 }
 /** Cantos, remates e números dos jogadores. */
@@ -101,7 +102,10 @@ export const loadPace = async (fetcher?: typeof fetch): Promise<PaceModel | null
 export const loadNbaLive = async (sport: "nba" | "nhl", fetcher?: typeof fetch): Promise<NbaLive | null> => { const file = await readData<unknown>(`${sport}-vivo.json`, fetcher); return isNbaLive(file) ? file : null; };
 export const loadDayBets = (fetcher?: typeof fetch) => readData<DayBets>("apostas-dia.json", fetcher);
 export const loadArchiveIndex = (fetcher?: typeof fetch) => readData<ArchiveIndex>("arquivo/indice.json", fetcher);
-export const loadArchiveMonth = async (month: string, fetcher?: typeof fetch) => (/^20\d{2}-(0[1-9]|1[0-2])$/.test(month) ? readData<ArchiveMonth>(`arquivo/${month}.json`, fetcher) : null);
+export const loadArchiveMonth = async (month: string, fetcher?: typeof fetch): Promise<ArchiveMonth | null> => {
+  const file = /^20\d{2}-(0[1-9]|1[0-2])$/.test(month) ? await readData<ArchiveMonth>(`arquivo/${month}.json`, fetcher) : null;
+  return file ? { ...file, ...(Array.isArray(file.modalidades) ? { modalidades: onGameDay(file.modalidades) } : {}), ...(Array.isArray(file.vivo) ? { vivo: onGameDay(file.vivo) } : {}) } : null;
+};
 export const loadEvolution = (fetcher?: typeof fetch) => readData<Evolution>("evolucao.json", fetcher);
 export const loadPlaces = (fetcher?: typeof fetch) => readData<PlacesFile>("lugares.json", fetcher);
 export const loadCounts = (fetcher?: typeof fetch) => readData<CountFile>("contagem.json", fetcher);
@@ -113,7 +117,7 @@ export async function loadMultis(fetcher?: typeof fetch): Promise<MultiFile | nu
 }
 export async function loadLiveTips(fetcher?: typeof fetch): Promise<LiveFile | null> {
   const file = await readData<LiveFile>("vivo.json", fetcher);
-  return Array.isArray(file?.apostas) ? { ...file, apostas: applyManual(file.apostas, await loadManual(fetcher)) } : file;
+  return Array.isArray(file?.apostas) ? { ...file, apostas: onGameDay(applyManual(file.apostas, await loadManual(fetcher))) } : file;
 }
 /** O acerto das apostas ao vivo em cada altura do jogo, medido em jogos acabados. */
 export const loadLiveMeasure = (fetcher?: typeof fetch) => readData<LiveMeasure>("vivo-medida.json", fetcher);

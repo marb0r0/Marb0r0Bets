@@ -30,8 +30,8 @@ const two = (value: number) => value.toFixed(2).replace(".", ",");
 const bestKey = (e: Entry) => (e.pick.sport && e.pick.sport !== "football" ? `${e.pick.matchId}|${e.pick.market}|${e.pick.title}` : `${e.pick.matchId}|${e.pick.market}`);
 /** Só estas odds de casa se atualizam com o jogo; as outras são as da hora a que a aposta saiu. */
 const FRESH = new Set(["1", "X", "2", "1X", "12", "X2"]);
-/** O preço que se pode aceitar agora: o melhor das casas com licença em Portugal, ou o do quadro se ainda estiver certo. */
-const priceNow = (e: Entry, melhor: Best | undefined): { odd: number; casa: string | null } | null => (melhor?.licenca ? { odd: melhor.odd, casa: melhor.casa } : e.pick.casa && !e.pick.sport && FRESH.has(e.pick.market) ? { odd: e.pick.odds, casa: null } : null);
+/** O preço que se pode aceitar agora: o mais alto das casas do dono, ou o do quadro se ainda estiver certo. */
+const priceNow = (e: Entry, melhor: Best | undefined): { odd: number; casa: string | null } | null => (melhor ? { odd: melhor.odd, casa: melhor.casa } : e.pick.casa && !e.pick.sport && FRESH.has(e.pick.market) ? { odd: e.pick.odds, casa: null } : null);
 const PRICE = { boa: "Compensa", perto: "Quase no mínimo", fraca: "Abaixo do mínimo" } as const;
 const FEW = 4, NAMES = { especial: "Jogadores e cantos", vivo: "Ao vivo" } as const;
 type Pick_ = { slip: SlipPick[]; togglePick: (pick: SlipPick) => void; bank: Bank | null };

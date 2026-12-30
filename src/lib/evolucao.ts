@@ -1,4 +1,5 @@
 /** Como tem corrido o acerto ao longo do tempo e a revisão dos agentes com as escolhas que foram mostradas. */
+import { gameDay } from "./hora.ts";
 import type { ArchiveMonth } from "./arquivo.ts";
 import { allFootball } from "./day-picks.ts";
 import { learnMarket, type MarketLesson } from "./learning.ts";
@@ -10,16 +11,16 @@ export type DayTally = [done: number, won: number, expected: number];
 export type Evolution = { em: string; dias: Record<string, Partial<Record<AnySport, DayTally>>> };
 const round = (v: number) => Number(v.toFixed(3));
 
-/** Refaz os dias dos meses que mudaram e deixa os outros como estão. */
-export function updateEvolution(before: Evolution | null, months: Map<string, ArchiveMonth>, em: string): Evolution {
-  const dias = Object.fromEntries(Object.entries(before?.dias ?? {}).filter(([day]) => !months.has(day.slice(0, 7))));
+/** Soma todos os meses do arquivo, cada aposta no dia em que o jogo começou em Portugal. */
+export function updateEvolution(months: ReadonlyMap<string, ArchiveMonth>, em: string): Evolution {
+  const dias: Evolution["dias"] = {};
   for (const month of months.values()) {
     const add = (day: string, sport: AnySport, won: boolean, p: number) => {
       const own = ((dias[day] ??= {})[sport] ??= [0, 0, 0]);
       own[0] += 1; own[1] += won ? 1 : 0; own[2] = round(own[2] + p);
     };
-    for (const p of [...allFootball(month), ...(month.vivo ?? [])]) if (p.won !== undefined) add(p.day, (p as { sport?: AnySport }).sport ?? "football", p.won, p.probability);
-    for (const p of month.modalidades) if (p.won !== undefined) add(p.day, p.sport, p.won, p.probability);
+    for (const p of [...allFootball(month), ...(month.vivo ?? [])]) if (p.won !== undefined) add(gameDay(p), (p as { sport?: AnySport }).sport ?? "football", p.won, p.probability);
+    for (const p of month.modalidades) if (p.won !== undefined) add(gameDay(p), p.sport, p.won, p.probability);
   }
   return { em, dias: Object.fromEntries(Object.entries(dias).sort(([a], [b]) => a.localeCompare(b))) };
 }

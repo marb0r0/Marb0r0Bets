@@ -2,7 +2,7 @@ import { lisbonTime } from "../lib/hora";
 import { percentText } from "../lib/percentagem";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, ChevronRight, Plus, UserMinus, X } from "lucide-react";
-import { counted, dayTally, isGameEvent, linesOf, messageLines, multiLines, sortLines, splitTips, summaryLines, summaryNote, type DaySummary, mergeTips, tipKey, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
+import { counted, dayTally, isGameEvent, linesOf, messageLines, multiLines, sortLines, splitTips, summaryLines, summaryNote, type DaySummary, mergeTips, tipKey, withoutCancelled, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
 import { loadAlerts, saveAlerts } from "../lib/avisos-prefs";
 import { ODD_CHOICES, oddName, parseOdd, showsOdd } from "../lib/odd-vivo";
 import { markSeen, seenAt } from "../lib/conversa-client";
@@ -21,7 +21,7 @@ import { dayName } from "./ApostasDoDia";
 import { useBank, Valor } from "./Banca";
 import { BrandSymbol } from "./Brand";
 import SportIcon from "./SportIcon";
-import { Escrever, Mensagem } from "./Mensagens";
+import { Cancelar, Escrever, Mensagem } from "./Mensagens";
 import { isAdmin } from "../lib/role";
 import Multipla, { multiState } from "./Multipla";
 import TiposAposta from "./TiposAposta";
@@ -198,7 +198,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
     const chosen = tips.filter((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport)), whole = filter === "todas" && !league && !sport;
     const pre = onlyPre(feed?.eventos ?? [], (p) => (!min || p.odds >= min - 1e-9) && (!league || p.liga === league) && (!sport || (p.sport ?? "football") === sport) && fitsState(p.nula ? "nula" : p.won === undefined ? "aberta" : p.won ? "ganha" : "perdida", filter));
     const all = sortLines([...linesOf(chosen, [...(whole ? (feed?.eventos ?? []).filter((e) => e.tipo !== "antes") : []), ...pre]), ...(whole ? messageLines(feed?.mensagens ?? []) : []), ...(league || sport ? [] : multiLines(multis.filter((m) => fitsState(multiState(m), filter)))), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]);
-    return all;
+    return withoutCancelled(all, feed?.canceladas ?? []);
   }, [tips, multis, feed, filter, league, sport, today, min]);
   // Centenas de cartões prendiam o telemóvel: mostram-se os últimos, e os outros quando se pedem.
   const lines = useMemo(() => history.slice(-shown), [history, shown]), hidden = history.length > lines.length;
@@ -265,7 +265,7 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
                 {list.map((l) => (
                   <Fragment key={l.id}>
                     {l.id === unreadId && <li className="conversa-novas"><span>Novas</span></li>}
-                    <li className={`mensagem is-${l.tipo}${l.tipo === "evento" ? ` is-${l.evento.tipo}` : ""}`}>{row(l)}<time dateTime={l.em}>{hour(l.em)}{l.tipo === "aposta" && l.aposta.bot ? ", também no Telegram" : ""}</time></li>
+                    <li className={`mensagem is-${l.tipo}${l.tipo === "evento" ? ` is-${l.evento.tipo}` : ""}`}>{row(l)}<time dateTime={l.em}>{hour(l.em)}{l.tipo === "aposta" && l.aposta.bot ? ", também no Telegram" : ""}</time>{isAdmin() && l.tipo !== "mensagem" && <Cancelar linha={l.id} aposta={l.tipo === "aposta" || l.tipo === "multipla"} />}</li>
                   </Fragment>
                 ))}
               </ol>

@@ -552,3 +552,20 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 - `server/resultados.ts` pergunta à API-Sports pelo que devia ter acabado há mais de três horas e meia: um pedido por desporto e dia, de duas em duas horas. No futebol valem os 90 minutos.
 - O que sobrar aparece ao administrador em Resultados. O pedido exige a sessão dele. Cada resultado fica marcado com a origem (`posto`) e a recolha guarda-o em `manuais.json`.
 - Um resultado que já veio da fonte habitual não se troca. A mudança de um resultado já selado continua a acusar no selo.
+
+## Contagem por dia
+- Uma aposta conta no dia em que o jogo começa em Portugal, das 00:00 às 23:59 (`gameDay` em `hora.ts`). Antes, as outras modalidades contavam pelo dia dos Estados Unidos e as ao vivo pela hora do envio: a mesma noite aparecia em dois dias. Com os dados de 30/12, 46 apostas mudaram de dia e o total ficou igual (410).
+- O registo guardado e selado não muda: o dia certa-se ao ler. A contagem tem o número da regra (`regra: 2`) e refaz-se quando a regra muda. Isto só é seguro enquanto o registo tiver todos os dias (60).
+- Uma múltipla é uma aposta só e conta no dia em que foi feita.
+- A evolução soma sempre todos os meses do arquivo, para um jogo da madrugada na viragem do mês não contar duas vezes.
+
+## As casas do dono
+- Só se mostra o preço mais alto entre Betano, 1xBet e BetAndYou. A 1xBet e a BetAndYou não têm licença em Portugal: o servidor só as envia à conta de administrador e nunca vão para o ramo `dados`.
+- Os preços vêm da API-Sports. `/api/health` diz em `casas` quais delas a fonte trouxe.
+
+## Travões das odds altas
+- Simples de odd alta: com 100 casos ou mais, se falharem claramente mais do que o prometido (2 desvios), o dia passa de 8 para 4. Múltiplas altas: com 25 ou mais, passa de 3 para 1.
+- Falta a prova: em 30/12 havia 8 simples de odd alta decididas e nenhuma múltipla alta. Com 1,3 desvios, uma simulação com um modelo certo travava em 32% das vezes até aos 300 casos; por isso o limite é 2.
+
+## Cancelar na conversa
+- O administrador pode tirar qualquer linha da página Ao vivo e do Telegram. A aposta continua a contar nos resultados. O Telegram só deixa apagar mensagens com menos de dois dias.

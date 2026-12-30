@@ -1,17 +1,18 @@
 /** Quantas tips foram lançadas, quantas acertaram e quantas falharam, por dia, semana, mês e ano. */
 import type { SavedPick } from "./day-picks.ts";
+import { gameDay } from "./hora.ts";
 import type { AnySport } from "./multi-sport-types.ts";
 
 export type Count = [launched: number, won: number, lost: number];
 /** `f`: futebol. `m`: outras modalidades. `v`: apostas ao vivo. `e`: mercados especiais (cantos, remates e jogadores). `x`: múltiplas, cada uma conta como uma aposta. */
-export type CountFile = { em: string; dias: Record<string, { f?: Count; m?: Count; v?: Count; x?: Count; e?: Count; /** Todas as apostas simples do dia, por desporto. */ d?: Partial<Record<AnySport, Count>>; /** Só as que saíram ao vivo, por desporto. */ vd?: Partial<Record<AnySport, Count>> }> };
+export type CountFile = { em: string; /** Regra do dia: 2 conta pela hora do jogo em Portugal. Uma contagem com outra regra refaz-se toda. */ regra?: number; dias: Record<string, { f?: Count; m?: Count; v?: Count; x?: Count; e?: Count; /** Todas as apostas simples do dia, por desporto. */ d?: Partial<Record<AnySport, Count>>; /** Só as que saíram ao vivo, por desporto. */ vd?: Partial<Record<AnySport, Count>> }> };
 export type CountSport = "tudo" | "f" | "m" | "v" | "x" | "e";
 export type Span = "dia" | "semana" | "mes" | "ano";
 export const SPANS: ReadonlyArray<{ id: Span; name: string }> = [{ id: "dia", name: "Dia" }, { id: "semana", name: "Semana" }, { id: "mes", name: "Mês" }, { id: "ano", name: "Ano" }];
 
 const DAY = 86_400_000;
 /** `nula`: não conta, mas o dia tem de se voltar a somar sem ela. */
-type Counted = Pick<SavedPick, "day" | "won"> & { nula?: true; sport?: AnySport; fonte?: string };
+type Counted = Pick<SavedPick, "day" | "won"> & { kickoff?: string; nula?: true; sport?: AnySport; fonte?: string };
 const FROM: Record<string, AnySport> = { nba: "basketball", nhl: "hockey", nfl: "american-football" };
 const sportOf = (p: Counted): AnySport => p.sport ?? FROM[p.fonte ?? ""] ?? "football";
 const bySport = (picks: readonly Counted[]): Partial<Record<AnySport, Count>> => { const out: Partial<Record<AnySport, Counted[]>> = {}; for (const p of picks) (out[sportOf(p)] ??= []).push(p); return Object.fromEntries(Object.entries(out).map(([k, list]) => [k, countOf(list)])); };
@@ -20,19 +21,26 @@ const countOf = (picks: readonly Counted[]): Count => [picks.filter((p) => !p.nu
  * O registo das escolhas só guarda dois meses; a contagem fica para sempre. Os dias que ainda lá estão inteiros
  * contam-se de novo, os mais antigos já não mudam.
  */
+const RULE = 2;
 export function updateCounts(before: CountFile | null, football: readonly Counted[], sports: readonly Counted[], now: number, keepDays = 60, live: readonly Counted[] = [], multis: readonly Counted[] = [], specials: readonly Counted[] = []): CountFile {
-  const dias: CountFile["dias"] = { ...(before?.dias ?? {}) }, oldest = new Date(now - (keepDays - 2) * DAY).toISOString().slice(0, 10);
+  const dias: CountFile["dias"] = before?.regra === RULE ? { ...before.dias } : {}, oldest = new Date(now - (keepDays - 2) * DAY).toISOString().slice(0, 10);
+  const byDay = (list: readonly Counted[]) => { const days = new Map<string, Counted[]>(); for (const p of list) { const day = gameDay(p); days.set(day, [...(days.get(day) ?? []), p]); } return days; };
+  // Um dia que ainda se pode contar inteiro e ficou sem apostas de um tipo perde o número antigo.
+  const fresh = (key: "f" | "m" | "v" | "x" | "e" | "d" | "vd", days: ReadonlyMap<string, unknown>) => {
+    const first = [...days.keys()].sort()[0];
+    for (const day of first ? Object.keys(dias) : []) if (day >= oldest && day >= first && !days.has(day) && dias[day][key]) { const { [key]: _gone, ...rest } = dias[day]; dias[day] = rest; }
+  };
   for (const [key, picks] of [["f", football], ["m", sports], ["v", live], ["x", multis], ["e", specials]] as const) {
-    const days = new Map<string, Counted[]>();
-    for (const p of picks) days.set(p.day, [...(days.get(p.day) ?? []), p]);
+    const days = byDay(picks);
+    fresh(key, days);
     for (const [day, list] of days) if (day >= oldest || !dias[day]?.[key]) dias[day] = { ...dias[day], [key]: countOf(list) };
   }
   for (const [key, list] of [["d", [...football, ...sports, ...live, ...specials]], ["vd", live]] as const) {
-    const days = new Map<string, Counted[]>();
-    for (const p of list) days.set(p.day, [...(days.get(p.day) ?? []), p]);
+    const days = byDay(list);
+    fresh(key, days);
     for (const [day, own] of days) if (day >= oldest || !dias[day]?.[key]) dias[day] = { ...dias[day], [key]: bySport(own) };
   }
-  return { em: new Date(now).toISOString(), dias };
+  return { em: new Date(now).toISOString(), regra: RULE, dias };
 }
 
 const MONTHS = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];

@@ -86,7 +86,7 @@ export default function TodayPage({
       <ResumoSemana aviso onSeeAll={onSeeResults} />
 
       <div className="hoje-topo">
-      <PainelDia day={day} certas={tally.certas} erradas={tally.erradas} factos={[{ nome: "jogos hoje", valor: games.length + events.length }, { nome: "em direto", valor: games.filter((m) => m.phase === "in").length + events.filter((e) => e.phase === "in").length, vivo: true }, { nome: "prognósticos", valor: tally.total }]} />
+      <PainelDia day={day} certas={tally.certas} erradas={tally.erradas} factos={[{ nome: "jogos hoje", valor: games.length + today.length }, { nome: "em direto", valor: games.filter((m) => m.phase === "in").length + events.filter((e) => e.phase === "in").length, vivo: true }, { nome: "prognósticos", valor: tally.total }]} />
       {dayBets && !paused && <ApostaDoDia list={dayBets} matches={matches} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />}
       </div>
 

@@ -48,9 +48,11 @@ export default function SportPicks({ events, day, onOpen, slip, togglePick, whol
   const picks = useMemo((): SavedSportPick[] => {
     const saved = (shared?.escolhas ?? []).filter((p) => p.day === iso);
     // O resultado do quadro chega primeiro do que o registo.
-    if (saved.length) return saved.map((p) => settleSportPick(p, events.find((e) => e.id === p.matchId)));
+    // Uma escolha da madrugada foi feita na véspera: não quer dizer que as deste dia já estejam prontas.
+    if (saved.some((p) => p.kickoff.slice(11, 13) >= "08")) return saved.map((p) => settleSportPick(p, events.find((e) => e.id === p.matchId)));
     const own = pickSports(events);
-    return TIERS.flatMap(({ id }) => own[id].map((pick) => toSavedSportPick(pick, iso)));
+    const known = new Set(saved.map((p) => p.matchId));
+    return [...saved.map((p) => settleSportPick(p, events.find((e) => e.id === p.matchId))), ...TIERS.flatMap(({ id }) => own[id].map((pick) => toSavedSportPick(pick, iso)).filter((p) => !known.has(p.matchId)))];
   }, [shared, events, iso]);
   const done = tally(shared?.escolhas ?? []), since = sinceText(shared?.escolhas ?? [], dayOf(new Date().toISOString()));
   const filled = TIERS.filter(({ id }) => picks.some((p) => p.tier === id));

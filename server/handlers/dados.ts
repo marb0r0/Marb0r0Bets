@@ -9,8 +9,10 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
   const action = readQueryString(req, "action");
+  /** O que entra na contagem do dia: quem abre a página não pode ver uma cópia de há dez minutos. */
+  const fresh = ["escolhas", "escolhas-modalidades", "especiais", "vivo", "contagem"].includes(action);
   const send = (body: unknown, found: boolean) => {
-    res.setHeader("Cache-Control", found ? "public, s-maxage=600, stale-while-revalidate=3600" : "public, s-maxage=60");
+    res.setHeader("Cache-Control", found ? fresh ? "public, s-maxage=60, stale-while-revalidate=120" : "public, s-maxage=600, stale-while-revalidate=3600" : "public, s-maxage=60");
     return res.status(200).json(body);
   };
   if (action === "resumo") {

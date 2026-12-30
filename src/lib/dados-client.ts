@@ -115,18 +115,18 @@ function kept<T>(load: () => Promise<T | null>, ms = 4 * 60_000): () => Promise<
     return task;
   };
 }
-export const fetchPublicPicks = kept<PublicPicks>(() => get<{ escolhas: PublicPicks | null }>("escolhas").then((r) => (Array.isArray(r?.escolhas?.escolhas) ? r.escolhas : null)));
+export const fetchPublicPicks = kept<PublicPicks>(() => get<{ escolhas: PublicPicks | null }>("escolhas").then((r) => (Array.isArray(r?.escolhas?.escolhas) ? r.escolhas : null)), 2 * 60_000);
 export const fetchPlaces = kept<PlacesFile>(() => get<{ lugares: PlacesFile | null }>("lugares").then((r) => r?.lugares ?? null), 15 * 60_000);
 export const fetchSportPicks = kept<PublicSportPicks>(() => get<{ escolhas: PublicSportPicks | null }>("escolhas-modalidades").then((r) => (Array.isArray(r?.escolhas?.escolhas) ? r.escolhas : null)));
-export const fetchSpecials = kept<SpecialFile>(() => get<{ especiais: SpecialFile | null }>("especiais").then((r) => (Array.isArray(r?.especiais?.escolhas) ? r.especiais : null)));
+export const fetchSpecials = kept<SpecialFile>(() => get<{ especiais: SpecialFile | null }>("especiais").then((r) => (Array.isArray(r?.especiais?.escolhas) ? r.especiais : null)), 50_000);
 export const fetchDayBets = kept<DayBets>(() => get<{ apostas: DayBets | null }>("apostas-dia").then((r) => r?.apostas ?? null));
 export const fetchArchiveMonths = kept<string[]>(() => get<{ meses: string[] }>("arquivo").then((r) => (Array.isArray(r?.meses) ? r.meses : null)));
 export const fetchArchive = (month: string) => get<{ arquivo: ArchiveMonth | null }>(`arquivo?mes=${month}`).then((r) => r?.arquivo ?? null);
 export const fetchEvolution = kept<Evolution>(() => get<{ evolucao: Evolution | null }>("evolucao").then((r) => r?.evolucao ?? null));
-export const fetchCounts = kept<CountFile>(() => get<{ contagem: CountFile | null }>("contagem").then((r) => r?.contagem ?? null));
+export const fetchCounts = kept<CountFile>(() => get<{ contagem: CountFile | null }>("contagem").then((r) => r?.contagem ?? null), 2 * 60_000);
 
 export const fetchLiveMeasure = kept<LiveMeasure>(() => get<{ medida: LiveMeasure | null }>("vivo-medida").then((r) => r?.medida ?? null), 30 * 60_000);
-export const fetchLiveFile = kept<LiveFile>(() => get<{ vivo: LiveFile | null }>("vivo").then((r) => (Array.isArray(r?.vivo?.apostas) ? r.vivo : null)));
+export const fetchLiveFile = kept<LiveFile>(() => get<{ vivo: LiveFile | null }>("vivo").then((r) => (Array.isArray(r?.vivo?.apostas) ? r.vivo : null)), 2 * 60_000);
 
 const profiles = new Map<string, Promise<Record<string, TeamProfile>>>();
 export function fetchTeamProfiles(homeId: string, awayId: string): Promise<Record<string, TeamProfile>> {
