@@ -75,6 +75,10 @@ test("só a app publicada tem relógio", () => {
   if (before === undefined) delete process.env.VERCEL_ENV; else process.env.VERCEL_ENV = before;
 });
 
+test("só com outras modalidades o passo é de dois minutos", () => {
+  assert.equal(nextDelay({ ativo: true, proximo: null, semFutebol: true }, cheap, NOON), 120);
+});
+
 test("sabe se há jogos ou apostas a decorrer e quando começa o próximo", () => {
   const at = (minutes: number) => new Date(NOON + minutes * 60_000).toISOString();
   assert.deepEqual(pulseOf(EMPTY_FEED, [{ phase: "in", start: at(-30) }, { phase: "pre", start: at(90) }], NOON), { ativo: true, proximo: NOON + 90 * 60_000 });

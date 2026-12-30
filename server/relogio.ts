@@ -3,10 +3,12 @@ import { DAY, sharedMemory, sharedStore, type Store } from "./memoria.ts";
 import type { Pulse } from "./conversa.ts";
 
 export const TOPIC = "relogio";
-/** O plano gratuito dá 4 horas de processador e 360 GB-horas de memória por mês. O relógio fica com cerca de metade: 240 segundos de processador por dia. */
-export const DAY_CPU = 240;
+/** O plano gratuito dá 4 horas de processador e 360 GB-horas de memória por mês. O relógio fica com menos de dois terços: 300 segundos de processador por dia. */
+export const DAY_CPU = 300;
 /** Com 2 GB por servidor, 42 segundos à espera das fontes pesam tanto na conta como um segundo de processador. */
 const WAIT = 42;
+/** Só com outras modalidades a decorrer basta de dois em dois minutos: o que se poupa fica para o futebol. */
+const CALM = 120;
 export const FAST = 60, SLOW = 600, LATE = 180_000;
 /** Uma paragem mais curta do que isto não merece aviso. */
 const LONG_STOP = 25 * 60_000;
@@ -35,7 +37,7 @@ export function weightLeft(now: number): number {
 }
 /** Segundos até à próxima volta: um minuto com jogos ou apostas a decorrer, até dez quando não há nada. */
 export function nextDelay(pulse: Pulse | null, spent: { cpu: number; custo: number }, now: number): number {
-  const wanted = !pulse || pulse.ativo ? FAST : pulse.proximo === null ? SLOW : Math.min(SLOW, Math.max(FAST, Math.ceil((pulse.proximo - now) / 1000)));
+  const wanted = !pulse || pulse.ativo ? (pulse?.semFutebol ? CALM : FAST) : pulse.proximo === null ? SLOW : Math.min(SLOW, Math.max(FAST, Math.ceil((pulse.proximo - now) / 1000)));
   // O que resta do dia reparte-se pelo tempo que falta: gastar tudo de manhã deixava a noite sem relógio.
   const left = DAY_CPU - spent.cpu, rest = weightLeft(now) / weightAt(now);
   const paced = left <= 0 ? SLOW : Math.ceil((spent.custo * rest) / left);

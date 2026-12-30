@@ -91,7 +91,7 @@ export const HIGH_ODD = 1.65, HIGH_MIN_P = 0.5, HIGH_MAX_P = 1 / HIGH_ODD;
 const HIGH_IDEALS = [0.59, 0.57, 0.54], HIGH_PER_HOUR = 4, HIGH_PER_DAY = 14, HIGH_EVERY = 25 * MINUTE;
 /** Odds de 2 a 4. Vai variando: perto de 2,2, de 2,6 e de 3,3. */
 export const LONG_MIN_P = 0.25, LONG_MAX_P = 0.5;
-const LONG_IDEALS = [0.46, 0.38, 0.3], LONG_PER_HOUR = 2, LONG_PER_DAY = 8, LONG_EVERY = 40 * MINUTE;
+const LONG_IDEALS = [0.46, 0.38, 0.3], LONG_PER_HOUR = 3, LONG_PER_DAY = 14, LONG_EVERY = 22 * MINUTE;
 export type LivePrice = (match: MatchView, market: string) => number | null;
 /** Odd de agora numa casa: a que se foi buscar ou, nalgumas linhas de golos, a que vem com o jogo. */
 function bookNow(match: MatchView, market: string, price?: LivePrice): number | null {

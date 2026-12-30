@@ -1,0 +1,42 @@
+import { useMemo } from "react";
+import { preSlipId, type PrePick } from "../lib/pre-vivo";
+import { SPECIAL_SPORT, type SpecialPick } from "../lib/especiais";
+import { lisbonTime } from "../lib/hora";
+import { STRONG_ODD } from "../lib/lista-prognosticos";
+import { isHigh, isOpenMulti, multiStart, type Multi } from "../lib/multiplas";
+import type { LivePick } from "../lib/registo-vivo";
+import type { SlipPick } from "../types";
+import Anel from "./Anel";
+import { LinhaMultipla } from "./Multipla";
+import SportIcon from "./SportIcon";
+
+const SHOWN = 4, two = (value: number) => value.toFixed(2).replace(".", ",");
+/** O que ainda se pode apostar hoje com odd mais alta: simples a partir de 2 e as múltiplas altas. */
+export default function ApostasFortes({ picks, especiais, multis, day, slip, togglePick, onSeeAll }: { picks: readonly LivePick[]; especiais: readonly SpecialPick[]; multis: readonly Multi[]; day: string; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onSeeAll: () => void }) {
+  const list = useMemo((): PrePick[] => {
+    const now = Date.now(), seen = new Set<string>();
+    return [...picks.map((p) => ({ ...p }) as unknown as PrePick), ...especiais.filter((p) => !p.nula && !p.fora).map((p) => { const sport = SPECIAL_SPORT[p.fonte]; return { ...p, esp: true, sport: sport === "football" ? undefined : sport } as unknown as PrePick; })]
+      .filter((p) => p.day === day && p.won === undefined && p.odds >= STRONG_ODD && Date.parse(p.kickoff) > now)
+      // Primeiro o futebol; dentro dele, a que tem mais hipóteses. Uma por jogo.
+      .sort((a, b) => Number(Boolean(a.sport)) - Number(Boolean(b.sport)) || b.probability - a.probability).filter((p) => !seen.has(p.matchId) && Boolean(seen.add(p.matchId))).slice(0, SHOWN);
+  }, [picks, especiais, day]);
+  const high = multis.filter((m) => m.day === day && isHigh(m) && isOpenMulti(m) && multiStart(m) > Date.now());
+  if (!list.length && !high.length) return null;
+  return (
+    <section className="fortes" aria-labelledby="fortes">
+      <header><h2 id="fortes">Para arriscar</h2><p>Odd de 2 para cima. Falham mais vezes do que acertam.</p></header>
+      {list.length > 0 && <ul>{list.map((p) => {
+        const id = preSlipId(p), active = slip.some((s) => s.id === id);
+        return (
+          <li key={id}>
+            <Anel value={p.probability} size={46} />
+            <span><b>{p.title}</b><small>{p.sport && <SportIcon sport={p.sport} size={14} />}{p.match}, {lisbonTime(p.kickoff)}</small></span>
+            <button type="button" className="secondary-btn" aria-pressed={active} aria-label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, ${p.match}`} onClick={() => togglePick({ id, matchId: p.matchId, match: p.match.replace(" – ", " vs "), league: p.liga ?? "", market: p.market, selection: p.selection ?? p.title, odds: p.odds, oddsSource: p.casa ? "book" : "fair", probability: p.probability, sport: p.sport ?? "football", kickoff: p.kickoff })}>{two(p.odds)}</button>
+          </li>
+        );
+      })}</ul>}
+      {high.length > 0 && <div className="prog-multiplas">{high.map((m) => <LinhaMultipla key={m.id} m={m} slip={slip} togglePick={togglePick} />)}</div>}
+      <button type="button" className="link-btn" onClick={onSeeAll}>Ver todos os prognósticos</button>
+    </section>
+  );
+}

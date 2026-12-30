@@ -46,7 +46,8 @@ test("todos os comandos respondem com uma mensagem que o Telegram aceita", async
       else if (url.endsWith("/getWebhookInfo")) return Response.json({ ok: true, result: { url: "https://marb0r0-bets.vercel.app/api/telegram/webhook", allowed_updates: ["message"] } });
       else if (url.endsWith("/setWebhook")) { webhooks += 1; assert.ok(body.allowed_updates.includes("callback_query")); }
       else if (url.endsWith("/answerCallbackQuery")) { /* só para o botão parar de rodar */ }
-      else { sent.push(body.text); if (body.reply_markup?.keyboard) keyboards += 1; if (body.reply_markup?.inline_keyboard) inline += 1; }
+      // Os cartões seguem sem formatação: aí os sinais não estragam nada.
+      else { sent.push(body.parse_mode ? body.text : String(body.text ?? "").replace(/[^\p{L}\d\s]/gu, "")); if (body.reply_markup?.keyboard) keyboards += 1; if (body.reply_markup?.inline_keyboard) inline += 1; }
       return Response.json({ ok: true, result: { message_id: 1 } });
     }
     if (url.endsWith("/clubes.json")) return Response.json({ em: "x", clubes: { "por|Benfica": [1880, 70], "ger|St. Pauli": [1500, 60] } });

@@ -19,13 +19,14 @@ import { tallyOf } from "../lib/lista-prognosticos";
 import { useEspeciais } from "../hooks/useEspeciais";
 import { useMultiplas } from "../hooks/useConversa";
 import { useRegisto } from "../hooks/useRegisto";
+import ApostasFortes from "./ApostasFortes";
 import JogosDoDia from "./JogosDoDia";
 import ResumoSemana from "./ResumoSemana";
 
 /** Os jogos de hoje, de todos os desportos ou só do escolhido. */
 export default function TodayPage({
   matches, loading, highlightedTeams, agentContexts, liveDetails, livePrevTelemetry, degradedLiveCategories,
-  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, sport, onSport, onSeeResults, renderFullPanel,
+  agentLearningState, slip, togglePick, onInspectMatch, onSeeAll, sport, onSport, onSeeResults, onSeePicks, renderFullPanel,
 }: {
   matches: MatchView[];
   loading: boolean;
@@ -42,12 +43,14 @@ export default function TodayPage({
   sport: SportChoice;
   onSport: (sport: SportChoice) => void;
   onSeeResults: () => void;
+  onSeePicks: () => void;
   renderFullPanel: () => ReactNode;
 }) {
   const [showPanel, setShowPanel] = useState(false), [guide, setGuide] = useState(false);
   const favorites = useFavorites(), { events, pronto } = useDesportos(0);
   const registry = useRegisto(), especiais = useEspeciais(), multis = useMultiplas(), day = dayOf(new Date().toISOString());
   const tally = useMemo(() => tallyOf([...registry.futebol, ...registry.outras, ...registry.vivo, ...especiais.filter((p) => !p.nula), ...multis.filter((m) => !m.nula)].filter((p) => p.day === day)), [registry, especiais, multis, day]);
+  const strong = useMemo(() => [...registry.futebol, ...registry.outras], [registry]);
   const games = matches.filter((m) => !(m.phase === "post" && calledOff(m.detail)));
   const mine = useMemo(() => {
     const order = { in: 0, pre: 1, post: 2 };
@@ -84,6 +87,8 @@ export default function TodayPage({
       <PainelDia day={day} certas={tally.certas} erradas={tally.erradas} factos={[{ nome: "jogos hoje", valor: games.length + events.length }, { nome: "em direto", valor: games.filter((m) => m.phase === "in").length + events.filter((e) => e.phase === "in").length, vivo: true }, { nome: "prognósticos", valor: tally.total }]} />
       {dayBets && !paused && <ApostaDoDia list={dayBets} matches={matches} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />}
       </div>
+
+      {!paused && <ApostasFortes picks={strong} especiais={especiais} multis={multis} day={day} slip={slip} togglePick={togglePick} onSeeAll={onSeePicks} />}
 
       <JogosDoDia
         matches={matches} events={events} day={footballDateKey(0)} loading={loading || !pronto} sport={sport} onSport={onSport} card={card} mine={mine} slip={slip} togglePick={togglePick}

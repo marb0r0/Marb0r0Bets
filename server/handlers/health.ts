@@ -3,6 +3,7 @@ import { classifyDbError, getSql } from "../db.ts";
 import { validateServerEnv } from "../env.ts";
 import { getEspnProxyStats } from "../espn-proxy.ts";
 import { loadSummary } from "../dados.ts";
+import { lastStages } from "../conversa.ts";
 import { clockReport } from "../relogio.ts";
 import { buildOpsAlerts, feedResilience, MAX_COLLECTION_HOURS } from "../feed-resilience.ts";
 import {
@@ -46,6 +47,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     authConfigured: isAuthConfigured(),
     databaseConfigured: Boolean(process.env.DATABASE_URL),
     aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    etapas: await lastStages(),
     relogio: await clockReport().catch(() => null),
     dados: { horas: collectionHours, atrasados: collectionHours === null || collectionHours > MAX_COLLECTION_HOURS },
   };

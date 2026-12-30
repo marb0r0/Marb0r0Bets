@@ -18,6 +18,7 @@ import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
  */
 import { withAbsentees, type AbsenceRow } from "../server/baixas-jogo.ts";
 import { measureAbsences } from "../src/lib/baixas.ts";
+import { applyManuals } from "./manuais.ts";
 import { APP_URL } from "../src/lib/app-url.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -142,6 +143,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - n, 1));
     return d.toISOString().slice(0, 7);
   };
+
+  await applyManuals({ read, write, log, now: nowMs });
 
   // 1. Histórico
   const state = read<State>("estado.json", { meses: {}, ultima: null });
@@ -307,7 +310,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     const long = buildLongPicks({ matches: open, reports, past: pastPicks, pausados });
     setLearned(null);
     // Um jogo pode entrar nas múltiplas com a aposta mais segura que lhe encontrámos.
-    multiPool.push(...[...day.cautelosas, ...day.normais].map(({ match, bet, tier }): MultiPick => ({ ...toSavedPick(match, bet, tier), agentes: bet.fromAgents, firme: Boolean(match.odds), logos: [match.homeTeam?.logo ?? null, match.awayTeam?.logo ?? null] })));
+    multiPool.push(...[...day.cautelosas, ...day.normais, ...day.arriscadas].map(({ match, bet, tier }): MultiPick => ({ ...toSavedPick(match, bet, tier), agentes: bet.fromAgents, firme: Boolean(match.odds), logos: [match.homeTeam?.logo ?? null, match.awayTeam?.logo ?? null] })));
     shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)), ...long);
     pickMatches.push(...open.filter((m) => m.phase === "pre"));
   }

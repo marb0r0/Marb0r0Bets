@@ -3,7 +3,7 @@ import { ChevronDown, ImageDown } from "lucide-react";
 import { useBank, Valor } from "./Banca";
 import FiltroDesporto, { type SportChoice } from "./FiltroDesporto";
 import { LiveCredit } from "./LiveCredit";
-import Multipla, { multiState } from "./Multipla";
+import { LinhaMultipla } from "./Multipla";
 import { TeamCrest } from "./MatchInsights";
 import SportIcon from "./SportIcon";
 import Anel from "./Anel";
@@ -21,7 +21,6 @@ import { lisbonTime } from "../lib/hora";
 import { sharePicks } from "../lib/imagem-escolhas";
 import { entriesOf, groupByGame, infoOf, passes, sportOf, tallyOf, type Entry, type Filter, type Group } from "../lib/lista-prognosticos";
 import type { AnySport } from "../lib/multi-sport-types";
-import { multiChance, multiName, multiOdds, type Multi } from "../lib/multiplas";
 import { tiersUnderWatch } from "../lib/qualidade";
 import { priceState, type Bank } from "../lib/valor-aposta";
 import { pt } from "../pt/texto";
@@ -34,7 +33,7 @@ const FRESH = new Set(["1", "X", "2", "1X", "12", "X2"]);
 /** O preço que se pode aceitar agora: o melhor das casas com licença em Portugal, ou o do quadro se ainda estiver certo. */
 const priceNow = (e: Entry, melhor: Best | undefined): { odd: number; casa: string | null } | null => (melhor?.licenca ? { odd: melhor.odd, casa: melhor.casa } : e.pick.casa && !e.pick.sport && FRESH.has(e.pick.market) ? { odd: e.pick.odds, casa: null } : null);
 const PRICE = { boa: "Compensa", perto: "Quase no mínimo", fraca: "Abaixo do mínimo" } as const;
-const FEW = 4, NAMES = { antes: "Antes do jogo", especial: "Jogadores e cantos", vivo: "Ao vivo" } as const;
+const FEW = 4, NAMES = { especial: "Jogadores e cantos", vivo: "Ao vivo" } as const;
 type Pick_ = { slip: SlipPick[]; togglePick: (pick: SlipPick) => void; bank: Bank | null };
 
 function Aposta({ e, g, slip, togglePick, bank, melhor }: { e: Entry; g: Group; melhor?: Best } & Pick_) {
@@ -46,7 +45,7 @@ function Aposta({ e, g, slip, togglePick, bank, melhor }: { e: Entry; g: Group; 
       <Anel value={p.probability} tone={result === null ? "aberta" : result ? "ganha" : "perdida"} size={46} />
       <div>
         <strong>{p.title}</strong>
-        <small>{e.origem === "vivo" ? <><b className="prog-vivo">Ao vivo</b> {pt(e.quando ?? "")}</> : NAMES[e.origem]}{going === null ? "" : going ? ", já ganha" : ", já perdida"}</small>
+        <small>{e.origem === "vivo" ? <><b className="prog-vivo">Ao vivo</b> {pt(e.quando ?? "")}</> : e.origem === "antes" ? "" : NAMES[e.origem]}{going === null ? "" : going ? " Já ganha" : " Já perdida"}</small>
         {e.aviso && <small className="day-pick-aviso">{e.aviso}</small>}
         {state && <small className={`prog-preco is-${state}`}><b>{PRICE[state]}</b>{best ? `${state === "boa" ? " na" : ", melhor"} ${best.casa}` : ""}, mínimo {two(1 / p.probability)}</small>}
         {free && bank && <small><Valor probability={p.probability} odds={odds} casa={booked} bank={bank} /></small>}
@@ -78,17 +77,6 @@ function Jogo({ g, melhores, onOpen, ...pick }: { g: Group; melhores: Record<str
     </article>
   );
 }
-const STATE = { aberta: "aberta", ganha: "certa", perdida: "errada", nula: "não conta" } as const;
-/** Uma múltipla numa linha; ao abrir, mostra os jogos. */
-function LinhaMultipla({ m, slip, togglePick }: { m: Multi; slip: SlipPick[]; togglePick: (pick: SlipPick) => void }) {
-  const state = multiState(m), done = m.pernas.filter((l) => l.won).length;
-  return (
-    <details className={`prog-multipla is-${state}`}>
-      <summary><Anel value={multiChance(m)} tone={state === "ganha" ? "ganha" : state === "perdida" ? "perdida" : state === "nula" ? "espera" : "aberta"} size={46} /><span><strong>{multiName(m)}</strong><small>{m.pernas.length} jogos, {done} {done === 1 ? "certo" : "certos"}</small></span><span className="prog-estado"><b>{two(multiOdds(m))}</b><small>{STATE[state]}</small></span><ChevronDown size={18} aria-hidden="true" /></summary>
-      <Multipla multi={m} slip={slip} togglePick={togglePick} />
-    </details>
-  );
-}
 /** Todos os prognósticos do dia, de todos os desportos, por jogo e por hora. Os feitos ao vivo entram aqui mal saem. */
 export default function Prognosticos({ day, matches, offset, sport, onSport, slip, togglePick, onOpen, onSeeMultis, onNextDay, reserva }: {
   /** AAAA-MM-DD */ day: string; matches: readonly MatchView[]; offset: number; sport: SportChoice; onSport: (sport: SportChoice) => void;
@@ -114,7 +102,7 @@ export default function Prognosticos({ day, matches, offset, sport, onSport, sli
   // Depois da meia-noite diz-se o dia, para não se confundir com o que já passou.
   const hourOf = (g: Group) => { const own = dayOf(g.inicio); return `${lisbonTime(g.inicio)}${own === day ? "" : `, dia ${Number(own.slice(8))}`}`; };
   const tally = tallyOf([...entries.map((e) => e.pick), ...(withMultis && (sport === "all" || tipo === "multiplas") ? multis.filter((m) => !m.nula) : [])]);
-  const hours = [...new Set(groups.filter((g) => g.fase === "pre").map(hourOf))], pick = { slip, togglePick, bank }, watched = tiersUnderWatch(shared?.escolhas ?? []);
+  const ended = groups.filter((g) => g.fase === "post"), hours = [...new Set(groups.filter((g) => g.fase === "pre").map(hourOf))], pick = { slip, togglePick, bank }, watched = tiersUnderWatch(shared?.escolhas ?? []);
   const today = dayOf(new Date().toISOString()), open = (g: Group) => onOpen(g.id, g.sport, g.casa), draw = (list: Group[]) => <div className="prog-lista">{list.map((g) => <Jogo key={g.id} g={g} melhores={melhores} onOpen={open} {...pick} />)}</div>;
   const section = (id: string, name: string, list: Group[]) => list.length > 0 && <section aria-labelledby={`prog-${id}`}><h2 id={`prog-${id}`}>{name}</h2>{draw(list)}</section>;
   if (!registry.pronto) return <div className="skeleton-grid" aria-label="A carregar prognósticos">{[0, 1, 2].map((i) => <div className="skeleton-card" key={i}><div className="skeleton-line w-40" /><div className="skeleton-line w-85" /></div>)}</div>;
@@ -127,7 +115,7 @@ export default function Prognosticos({ day, matches, offset, sport, onSport, sli
         <FiltroDesporto value={sport} onChange={onSport} counts={counts} extra={sharedMultis} />
         <div className="results-filters">
           <select value={tipo} onChange={(e) => setTipo(e.target.value as typeof tipo)} aria-label="Tipo de prognóstico"><option value="tudo">Todos os tipos</option><option value="antes">Antes do jogo</option><option value="vivo">Ao vivo</option><option value="especial">Jogadores e cantos</option><option value="multiplas">Múltiplas</option><option value="preco">Só com preço que compensa</option></select>
-          <select value={risco} onChange={(e) => setRisco(e.target.value as Filter["risco"])} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="grandes">Odds de 2 a 4</option></select>
+          <select value={risco} onChange={(e) => setRisco(e.target.value as Filter["risco"])} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="fortes">Odds a partir de 2</option></select>
         </div>
       </div>
       {shared?.pausa && <p className="notice-box" role="status">As recomendações estão em pausa. Os resultados anteriores continuam à vista.</p>}
@@ -136,7 +124,7 @@ export default function Prognosticos({ day, matches, offset, sport, onSport, sli
       {section("in", "A decorrer", groups.filter((g) => g.fase === "in" || g.fase === "espera"))}
       {withMultis && <section aria-labelledby="prog-multiplas"><h2 id="prog-multiplas">Múltiplas</h2><div className="prog-multiplas">{multis.map((m) => <LinhaMultipla key={m.id} m={m} slip={slip} togglePick={togglePick} />)}</div><button type="button" className="link-btn" onClick={onSeeMultis}>Abrir a página das múltiplas</button></section>}
       <div className="prog-horas">{hours.map((hour) => { const list = groups.filter((g) => g.fase === "pre" && hourOf(g) === hour); return <div key={hour} className={list.length > 1 ? "is-cheia" : undefined}>{section(`h${hour.replace(/\D/g, "")}`, hour, list)}</div>; })}</div>
-      {section("post", "Terminados", groups.filter((g) => g.fase === "post"))}
+      {ended.length > 0 && (groups.length === ended.length ? section("post", "Terminados", ended) : <details className="prog-terminados"><summary><h2>Terminados <span>{ended.length}</span></h2><ChevronDown size={20} aria-hidden="true" /></summary>{draw(ended)}</details>)}
       {entries.some((e) => (e.pick as { fonte?: string }).fonte === "nfl") && <p className="fine-print">Números da NFL: <a href="https://github.com/nflverse/nflverse-data" target="_blank" rel="noopener">nflverse</a>, CC BY 4.0.</p>}
       {events.some((e) => e.slugs) && <LiveCredit />}
       {!groups.length && !withMultis && (

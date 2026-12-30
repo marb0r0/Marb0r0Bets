@@ -4,7 +4,7 @@ import { collectMultis } from "../../scripts/multiplas.ts";
 import type { MatchView } from "./football.ts";
 import { followMultis } from "./multiplas-vivo.ts";
 import { lisbonDay } from "./hora.ts";
-import { braked, buildMultis, closeMulti, countMultis, FLOOR, mergeMultis, multiChance, multiName, multiOdds, oneToGo, settleMultis, type Multi, type MultiPick, buildBig, isBig } from "./multiplas.ts";
+import { braked, buildMultis, closeMulti, countMultis, FLOOR, mergeMultis, multiChance, multiName, multiOdds, oneToGo, settleMultis, type Multi, type MultiPick, buildBig, buildHigh, isBig } from "./multiplas.ts";
 
 const now = Date.parse("2026-12-28T09:00:00Z");
 const pick = (n: number, probability: number, more: Partial<MultiPick> = {}): MultiPick => ({ day: "2026-12-28", tier: "cautelosas", matchId: `4${n}`, match: `Casa${n} – Fora${n}`, kickoff: new Date(now + n * 3_600_000).toISOString(), market: "Over 1,5", title: "Mais de 1,5 golos", probability, odds: 1.2, firme: true, ...more });
@@ -110,4 +110,20 @@ test("as grandes têm de 7 a 10 jogos seguros, uma de cada vez e sem repetir jog
   assert.equal(buildBig(many, [one, ...second], now + 6 * 3_600_000).length, 0, "duas por dia");
   assert.equal(buildBig(many.slice(0, 6), [], now).length, 0, "sem sete jogos não há grande");
   assert.equal(buildBig(many.map((p) => ({ ...p, firme: false })), [], now).length, 0, "sem odds publicadas só entram dois");
+});
+
+test("as altas juntam 4 a 6 jogos até à odd pedida, contam-se à parte e não mexem no travão das outras", () => {
+  const T = Date.parse("2026-12-30T10:00:00Z"), day = "2026-12-30";
+  const own = (i: number, probability: number, more: Partial<MultiPick> = {}): MultiPick => ({ day, tier: "normais", matchId: `h${i}`, match: "A – B", kickoff: `${day}T19:00:00Z`, market: `m${i % 5}`, title: `t${i}`, probability, odds: 1.5, firme: true, ...more });
+  const picks = Array.from({ length: 24 }, (_, i) => own(i, 0.56 + (i % 12) * 0.02)), first = buildHigh(picks, [], T);
+  assert.deepEqual(first.map(multiName), ["Múltipla alta 1", "Múltipla alta 2"]);
+  assert.ok(first.every((m) => m.pernas.length >= 4 && m.pernas.length <= 6 && m.pernas.every((l) => l.probability >= 0.55 && l.probability <= 0.8)));
+  assert.ok(Math.abs(Math.log(multiOdds(first[0]) / 5)) < 0.24 && Math.abs(Math.log(multiOdds(first[1]) / 8)) < 0.24, first.map(multiOdds).join());
+  assert.equal(new Set(first.flatMap((m) => m.pernas.map((l) => l.matchId))).size, first.flatMap((m) => m.pernas).length, "um jogo só entra numa");
+  assert.equal(buildHigh(picks, first, T + 60_000).length, 0);
+  assert.equal(buildHigh(picks, first, T + 3 * 3_600_000).length, 1, "no máximo três por dia");
+  assert.equal(buildHigh(picks.map((p) => ({ ...p, market: "12" })), [], T).length, 0, "tipos que prometem a mais ficam de fora");
+  const lost = Array.from({ length: 12 }, (_, i): Multi => ({ ...first[0], id: `${day}|A${i + 1}`, won: false }));
+  assert.equal(braked(lost), false);
+  assert.deepEqual([countMultis(lost)!.n, countMultis(lost)!.altas?.n], [0, 12]);
 });

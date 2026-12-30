@@ -530,3 +530,22 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 - Entram na hora anterior ao jogo, de 25 em 25 minutos, até 8 apostas por cartão. Um jogo nunca se parte em dois cartões.
 - Cada aposta fica marcada como certa ou errada no próprio cartão. O resultado anuncia-se uma vez: no cartão do fim do jogo ou, quando esse não existe, no cartão "Pré live, resultados".
 - Contam só como prognósticos de antes do jogo: o acerto ao vivo não muda.
+
+## Odds mais fortes e múltiplas altas (30 de dezembro de 2026)
+
+- **Simples de odd 2 a 4 antes dos jogos** (`buildLongPicks`): até 8 por dia em vez de 4, no máximo duas do mesmo género. Os tipos e a prova são os mesmos (14 337 jogos). Ao vivo passam a sair até 3 por hora e 14 por dia. Nas primeiras 59 apostas com odd de 2 ou mais acertaram 32, para 25 previstas: ainda são poucas.
+- **Múltiplas altas** (`buildHigh`): 4 a 6 jogos entre 55% e 80%, com odd justa a rodar entre 5, 8, 12 e 20. Até três por dia; um jogo só entra numa. Prova em 799 múltiplas feitas com jogos passados (real / previsto): total 11,8/11,5 (±2,2); odd 5, 19,0/20,0; odd 8, 15,5/12,5; odd 12, 7,0/8,3; odd 20, 5,5/5,1. Só entra futebol com odds publicadas e, no máximo, dois jogos de outras modalidades, que não fizeram parte desta prova. Contam-se à parte (`altas`) e não mexem no travão das seguras.
+- **Tipos fora das altas** por prometerem a mais entre 55% e 80%, em 14 430 jogos (real / previsto): não há empate 73,2/74,3; mais de 2,5 golos 61,8/63,4; menos de 2,5 golos 58,0/60,9; pelo menos uma não marca 55,9/58,3.
+- **Lucro.** Não está provado em nenhuma delas: a prova diz que acertam o que prometem, não que as casas paguem mais do que isso.
+
+## Da aposta ao Telegram
+
+- As leituras de cada volta pedem-se ao mesmo tempo, as imagens começam a fazer-se logo e as conversas recebem em paralelo. O segundo de espera é por mensagem e não por conversa.
+- Só com outras modalidades a decorrer, a volta é de dois em dois minutos: o que se poupa fica para o futebol. O orçamento do dia passa de 240 para 300 segundos.
+- `/api/health` mostra em `etapas` o tempo e o processador de cada parte da última volta.
+
+## Resultados em falta
+
+- `server/resultados.ts` pergunta à API-Sports pelo que devia ter acabado há mais de três horas e meia: um pedido por desporto e dia, de duas em duas horas. No futebol valem os 90 minutos.
+- O que sobrar aparece ao administrador em Resultados. O pedido exige a sessão dele. Cada resultado fica marcado com a origem (`posto`) e a recolha guarda-o em `manuais.json`.
+- Um resultado que já veio da fonte habitual não se troca. A mudança de um resultado já selado continua a acusar no selo.

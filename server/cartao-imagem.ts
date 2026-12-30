@@ -48,7 +48,7 @@ export function cardSvg(tip: LiveTip, crests: [string | null, string | null] = [
   const cx = PAD + 82, cy = betY + 86, r = 68, round = 2 * Math.PI * r;
   const sent = `${detail(tip.minuto)}, ${tip.ao[0]}–${tip.ao[1]}`, sentSize = widthOf(sent, 42) <= W / 2 - PAD - 40 ? 42 : 32;
   const league = wrap(pt(tip.liga), 32, 400, 2), minimum = Math.ceil(100 / tip.probability - 1e-6) / 100;
-  const verdict = state === "certa" ? `Certa, ${tip.score}` : state === "errada" ? `Errada, ${tip.score}` : state === "nula" ? "Não conta" : "Aposta ao vivo";
+  const verdict = state === "certa" || state === "errada" ? `${state === "certa" ? "Certa" : "Errada"}${tip.score ? `, ${tip.score}` : ""}` : state === "nula" ? "Não conta" : "Aposta ao vivo";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
 <rect width="${W}" height="${H}" fill="${CREAM}"/>
 <rect width="${W}" height="128" fill="${tone}"/>
