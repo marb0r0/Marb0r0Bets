@@ -45,6 +45,6 @@ test("clubes, seleções e provas ficam como se escrevem em Portugal", () => {
     ["Spain vs Jordan", "Espanha vs Jordânia"], ["AFC Champions League Elite", "Liga dos Campeões da Ásia Elite"], ["Champions League", "Liga dos Campeões"], ["Coupe de France", "Taça de França"],
   ];
   for (const [from, to] of cases) assert.equal(pt(from), to, from);
-  for (const name of ["Jordan Pickford", "Enner Valencia", "Paris Saint-Germain", "Premier League", "Twin Spin", "Fernando Guimaraesinho"]) assert.equal(pt(name), name);
+  for (const name of ["Jordan Pickford", "Enner Valencia", "Paris Saint-Germain", "Premier League", "Twin Spin", "Fernando Guimaraesinho", "Fountain Gate"]) assert.equal(pt(name), name);
 });
 

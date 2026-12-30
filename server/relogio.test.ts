@@ -95,3 +95,22 @@ test("o orçamento guarda-se para a hora dos jogos: à noite o passo é mais cur
   assert.ok(night > dawn * 1.6, `${dawn} e ${night}`);
   assert.ok(state.cpu <= DAY_CPU * 1.02);
 });
+
+test("de madrugada sem jogos passa a cada meia hora, e a poupança encurta o passo à noite", () => {
+  const dawn = Date.parse("2026-12-28T04:00:00Z"), idle = { ativo: false, proximo: null };
+  assert.equal(nextDelay(idle, cheap, dawn), 1800);
+  assert.equal(nextDelay({ ativo: false, proximo: dawn + 900_000 }, cheap, dawn), 900);
+  assert.ok(nextDelay({ ativo: true, proximo: null }, { cpu: 10, custo: 3 }, dawn) <= SLOW);
+  // Um dia normal: basquetebol até às 5h, nada até às 12h e futebol até às 23h.
+  let now = Date.parse("2026-12-28T00:00:00Z"), cpu = 0, custo = 2, turns = 0, quente: number | undefined;
+  while (now < Date.parse("2026-12-29T00:00:00Z")) {
+    const hour = new Date(now).getUTCHours(), ball = hour >= 12, on = ball || hour < 5;
+    const seconds = nextDelay(on ? { ativo: true, proximo: null, ...(ball ? {} : { semFutebol: true as const }) } : idle, { cpu, custo, quente }, now);
+    const cost = seconds > 310 ? 2.2 : 1; // servidor frio ou quente
+    if (seconds <= 330) quente = (quente ?? cost) * 0.8 + cost * 0.2;
+    cpu += cost; custo = custo * 0.8 + cost * 0.2; now += seconds * 1000;
+    if (hour >= 19 && hour < 23) turns += 1;
+  }
+  assert.ok(cpu <= DAY_CPU * 1.03, `${cpu}`);
+  assert.ok(turns >= 55, `${turns} voltas entre as 19h e as 23h`);
+});
