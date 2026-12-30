@@ -198,6 +198,22 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
   }
   await context.close();
 }
+// Cópia antiga: o ficheiro principal já não existe. A app tem de se recuperar sozinha.
+{
+  const context = await browser.newContext({ serviceWorkers: "block" }), page = await context.newPage();
+  let opened = 0;
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== base) return route.abort();
+    if (url.pathname === "/") opened += 1;
+    if (opened === 1 && /\/assets\/index-[^/]+\.js$/.test(url.pathname)) return route.fulfill({ status: 404, body: "" });
+    return url.pathname.startsWith("/api/") ? route.fulfill({ status: 503, json: {} }) : route.continue();
+  });
+  await page.goto(`${base}/`);
+  await page.waitForFunction(() => !/A iniciar/.test(document.getElementById("root")?.textContent ?? "A iniciar"), null, { timeout: 12_000 }).catch(() => undefined);
+  check(opened === 2 && !(await page.locator("#root").innerText()).includes("A iniciar"), `uma cópia antiga da app fica presa no arranque (${opened} aberturas)`);
+  await context.close();
+}
 check(arsenal.size === 1, `a mesma aposta aparece com percentagens diferentes: ${[...arsenal].join(", ")}`);
 await browser.close();
 server.close();
