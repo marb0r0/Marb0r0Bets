@@ -27,14 +27,14 @@ export default function ApostasFortes({ picks, especiais, multis, day, slip, tog
   if (!list.length && !high.length) return null;
   return (
     <section className="fortes" aria-labelledby="fortes">
-      <header><h2 id="fortes">Para arriscar</h2><p>Odd de 2 para cima. Falham mais vezes do que acertam.</p></header>
+      <header><h2 id="fortes">Para arriscar</h2><p>Falham mais vezes do que acertam. Só compensam na odd mínima ou acima.</p></header>
       {list.length > 0 && <ul>{list.map((p) => {
         const id = preSlipId(p), active = slip.some((s) => s.id === id);
         return (
           <li key={id}>
             <Anel value={p.probability} size={46} />
             <span><b>{p.title}</b><small>{p.sport && <SportIcon sport={p.sport} size={14} />}{p.match}, {lisbonTime(p.kickoff)}</small></span>
-            <button type="button" className="secondary-btn" aria-pressed={active} aria-label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, ${p.match}`} onClick={() => togglePick({ id, matchId: p.matchId, match: p.match.replace(" – ", " vs "), league: p.liga ?? "", market: p.market, selection: p.selection ?? p.title, odds: p.odds, oddsSource: p.casa ? "book" : "fair", probability: p.probability, sport: p.sport ?? "football", kickoff: p.kickoff })}>{two(p.odds)}</button>
+            <button type="button" className="secondary-btn" aria-pressed={active} aria-label={`${active ? "Remover do boletim" : "Juntar ao boletim"}: ${p.title}, ${p.match}`} onClick={() => togglePick({ id, matchId: p.matchId, match: p.match.replace(" – ", " vs "), league: p.liga ?? "", market: p.market, selection: p.selection ?? p.title, odds: p.odds, oddsSource: p.casa ? "book" : "fair", probability: p.probability, sport: p.sport ?? "football", kickoff: p.kickoff })}>{two(p.odds)}<small>{p.casa ? "na casa" : "mínima"}</small></button>
           </li>
         );
       })}</ul>}

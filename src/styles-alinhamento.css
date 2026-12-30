@@ -22,6 +22,7 @@
   .sidebar::-webkit-scrollbar { display: none; }
   .main-area { margin-left: calc(104px + env(safe-area-inset-left, 0px)); }
   .escudo-fundo { left: 104px; }
+  .sidebar .nav-item { position: relative; } .sidebar .nav-item .nav-novas { position: absolute; top: 4px; left: calc(50% + 8px); margin: 0; min-width: 20px; height: 20px; padding: 0 5px; font-size: 11px; }
   .sidebar .brand-header { justify-content: center; padding: 0 0 12px; }
   .sidebar .brand-text, .sidebar .nav-sports, .sidebar .sidebar-feed-meta { display: none; }
   .sidebar .nav-item { flex-direction: column; justify-content: center; gap: 5px; min-height: 60px; padding: 8px 2px; font-size: 12.5px; line-height: 1.15; letter-spacing: -0.01em; text-align: center; }
