@@ -3,7 +3,7 @@ import { bestOfMine, fairChance, LICENSED, myBook, PRICE_SPORTS, priceKey, price
 import { allFootball, type SavedPick } from "../../src/lib/day-picks.ts";
 import { loadPublicPicks, loadSportPicks } from "../dados.ts";
 import { apiFootballKey } from "../env.ts";
-import { askApi, gamePrices, type Reach } from "../api-sports.ts";
+import { askApi, gamePrices, type ApiError, type Reach } from "../api-sports.ts";
 import { nameLikeness } from "../ao-vivo.ts";
 import { requireSession, sessionRole } from "../auth.ts";
 import { absencesOf } from "../baixas.ts";
@@ -38,12 +38,14 @@ export async function dayCrests(day: string, store: Store = sharedStore("jogos-a
 }
 
 /** O número do jogo na fonte das odds, pelo nome das equipas e pela hora. */
-export async function findFixture(home: string, away: string, at: number, reach: Reach, sport: PriceSport = "football"): Promise<number | null> {
+export const findFixture = async (home: string, away: string, at: number, reach: Reach, sport: PriceSport = "football"): Promise<number | null> => { const found = await lookFixture(home, away, at, reach, sport); return typeof found === "number" ? found : null; };
+/** O mesmo, mas distingue "a fonte não tem este jogo" de "a fonte não respondeu". */
+async function lookFixture(home: string, away: string, at: number, reach: Reach, sport: PriceSport): Promise<number | null | { error: ApiError }> {
   const store = reach.store ?? sharedStore("jogos-api-v2"), day = new Date(at).toISOString().slice(0, 10), kept = sport === "football" ? day : `${sport}|${day}`;
   let list = await store.get<Slim[]>(kept).catch(() => null);
   if (!list) {
     const reply = await askApi<Fixture>(sport, `${sport === "football" ? "fixtures" : "games"}?date=${day}`, CAP[sport], reach);
-    if ("error" in reply) return null;
+    if ("error" in reply) return reply;
     list = reply.rows.map(slimOf).filter((r): r is Slim => r !== null);
     await store.set(kept, list, DAY / 2).catch(() => undefined);
   }
@@ -92,7 +94,9 @@ export async function bestPrices(reach: Reach, picks?: AnyPick[], atOnce = AUTO_
   for (const [id, own] of due) {
     const sport = sportOf(own[0])!;
     if (spent.has(sport)) continue;
-    const [home, away] = own[0].match.split(" – "), fixture = /^as-(?:handball|volleyball)-(\d+)$/.exec(id)?.[1] ?? (await findFixture(home, away ?? "", Date.parse(own[0].kickoff), { ...reach, store: undefined }, sport));
+    const [home, away] = own[0].match.split(" – "), fixture = /^as-(?:handball|volleyball)-(\d+)$/.exec(id)?.[1] ?? (await lookFixture(home, away ?? "", Date.parse(own[0].kickoff), { ...reach, store: undefined }, sport));
+    // Sem resposta da fonte o jogo não fica dado como lido: tenta-se outra vez mais tarde.
+    if (fixture && typeof fixture === "object") { spent.add(sport); next.falhas = { ...next.falhas, [sport]: now }; continue; }
     const table = fixture ? await gamePrices(sport, String(fixture), sport === "football" ? autoCap(now) : CAP[sport] - 10, { ...reach, store: undefined }, closes([id, own]) ? CLOSING / 3 : undefined) : null;
     // A quota de um desporto não trava os outros.
     if (table && "error" in table) { spent.add(sport); next.falhas = { ...next.falhas, [sport]: now }; continue; }
@@ -157,7 +161,9 @@ export default async function casasHandler(req: ApiRequest, res: ApiResponse) {
   if (!id) {
     const casa = readQueryString(req, "casa"), fora = readQueryString(req, "fora"), at = Date.parse(readQueryString(req, "inicio"));
     if (!casa || !fora || casa.length > 80 || fora.length > 80 || !(Math.abs(at - Date.now()) < 8 * DAY * 1000)) return res.status(400).json({ error: "invalid_parameters" });
-    id = String((await findFixture(casa, fora, at, reach, sport)) ?? "");
+    const found = await lookFixture(casa, fora, at, reach, sport);
+    if (found && typeof found === "object") return res.status(200).json({ motivo: found.error });
+    id = String(found ?? "");
     if (!id) return res.status(200).json({ motivo: "sem_jogo" });
   }
   if (!id) return res.status(400).json({ error: "invalid_parameters" });

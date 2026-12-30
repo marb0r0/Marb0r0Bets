@@ -44,16 +44,24 @@ const BASE: Record<PriceSport, string> = { football: "https://v3.football.api-sp
 export type ApiError = "sem_chave" | "fora_do_plano" | "limite" | "indisponivel";
 export type Reach = { key: string; fetcher?: typeof fetch; now?: number; store?: Store };
 const storeOf = (o: Reach) => o.store ?? sharedStore("api-sports-v4");
+/** O que a fonte respondeu da última vez que recusou, sem nada que pareça uma chave. */
+export type Refusal = { em: number; estado: number; texto: string; erro: ApiError };
+const REFUSED_REST = 20 * 60_000;
+export const lastRefusal = (sport: PriceSport, store: Store = sharedStore("api-sports-v4")): Promise<Refusal | null> => store.get<Refusal>(`recusa|${sport}`).catch(() => null);
 /** Um pedido, contado no dia. `cap` é até onde este tipo de pedido pode gastar a quota, para os mais importantes terem sempre lugar. */
 export async function askApi<T>(sport: PriceSport, path: string, cap: number, options: Reach): Promise<{ rows: T[] } | { error: ApiError }> {
   if (!options.key) return { error: "sem_chave" };
   const store = storeOf(options), count = `n|${sport}|${new Date(options.now ?? Date.now()).toISOString().slice(0, 10)}`, used = (await store.get<number>(count).catch(() => null)) ?? 0;
   if (used >= cap) return { error: "limite" };
+  // Uma fonte que acabou de recusar não muda de ideias em segundos: insistir só gasta a quota.
+  const at = options.now ?? Date.now(), refused = await store.get<Refusal>(`recusa|${sport}`).catch(() => null);
+  if (refused && refused.erro !== "fora_do_plano" && at - refused.em >= 0 && at - refused.em < REFUSED_REST) return { error: refused.erro };
+  const refuse = async (erro: ApiError, estado: number, why: string) => { await store.set(`recusa|${sport}`, { em: at, estado, erro, texto: why.replace(/[A-Za-z0-9]{24,}/g, "…").slice(0, 160) } satisfies Refusal, 2 * DAY).catch(() => undefined); return { error: erro }; };
   await store.set(count, used + 1, 2 * DAY).catch(() => undefined);
   try {
     const response = await (options.fetcher ?? fetch)(`${BASE[sport]}/${path}`, { headers: { "x-apisports-key": options.key }, signal: AbortSignal.timeout(9_000) });
     const body = (await response.json()) as { errors?: unknown; response?: T[] }, errors = body.errors && typeof body.errors === "object" ? Object.values(body.errors) : [];
-    if (!response.ok || errors.length || !Array.isArray(body.response)) return { error: /plan/i.test(errors.join(" ")) ? "fora_do_plano" : /limit/i.test(errors.join(" ")) ? "limite" : "indisponivel" };
+    if (!response.ok || errors.length || !Array.isArray(body.response)) return refuse(/plan/i.test(errors.join(" ")) ? "fora_do_plano" : /limit/i.test(errors.join(" ")) ? "limite" : "indisponivel", response.status, errors.join(" "));
     return { rows: body.response };
   } catch { return { error: "indisponivel" }; }
 }
