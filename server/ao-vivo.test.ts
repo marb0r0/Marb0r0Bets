@@ -42,6 +42,20 @@ test("encontra o jogo mesmo com a hora errada, mas nunca no país errado", () =>
   assert.equal(findMatch(wanted(game()), copies)?.home_score, "1");
 });
 
+test("reconhece as equipas que a fonte escreve de outra maneira", () => {
+  const real: Array<[liga: string, pais: string, casa: string, fora: string, home: string, away: string]> = [
+    ["mar.1", "morocco", "Widad Temara", "Raja Casablanca", "Wydad Temara", "Raja Club Athletic"], ["mar.1", "morocco", "Widad Temara", "IR Tanger", "Wydad Temara", "Ittihad Tanger"],
+    ["mar.1", "morocco", "Union Touarga", "Renaissance Zemamra", "UTS Union Touarga Sport Rabat", "Renaissance Zmamra"], ["egy.1", "egypt", "Arab Contractors", "Abu Qir Semad", "El Mokawloon El Arab", "Abou Qir Fertilizers SC"],
+    ["uae.1", "united-arab-emirates", "United FC", "Khorfakkan", "Dubai United", "Khor Fakkan SSC"], ["jor.1", "jordan", "Al Arabi Irbid", "Al Hussein", "Al-Arabi(JOR)", "Al-Hussein SC (Irbid)"],
+  ];
+  const at = "2026-12-30T16:00:00Z", other = row("Wydad Casablanca", "AS FAR Rabat", { country_slug: "morocco", time: "2026-12-30T18:00:00Z" });
+  for (const [liga, pais, casa, fora, home, away] of real) {
+    const own = { id: "x", liga, inicio: at, casa, fora };
+    assert.equal(findMatch(own, [other, row(home, away, { country_slug: pais, time: at })])?.home, home, casa);
+    assert.equal(findMatch(own, [other]), null, casa);
+  }
+});
+
 test("lê minuto, intervalo, fim, adiamento e jogos por começar", () => {
   const read = (extra: Partial<SourceMatch>) => { const s = readState(row("A", "B", extra)); return s && [s.fase, s.detalhe, s.golos]; };
   assert.deepEqual(read({}), ["in", "66'", [0, 0]]);
