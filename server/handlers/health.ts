@@ -49,6 +49,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     aiConfigured: Boolean(process.env.GEMINI_API_KEY),
     etapas: await lastStages(),
     casas: await (await import("./casas.ts")).booksSeen().catch(() => []),
+    odds: await (await import("../api-sports.ts")).lastRefusal("football"),
     relogio: await clockReport().catch(() => null),
     dados: { horas: collectionHours, atrasados: collectionHours === null || collectionHours > MAX_COLLECTION_HOURS },
   };

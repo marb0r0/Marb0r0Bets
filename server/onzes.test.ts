@@ -6,7 +6,7 @@ import type { MatchView } from "../src/lib/football.ts";
 import type { SavedPick } from "../src/lib/day-picks.ts";
 import type { Store } from "./memoria.ts";
 import type { TeamProfile } from "../src/lib/team-profile.ts";
-import { apiSportsPlaces } from "./api-sports.ts";
+import { apiSportsPlaces, askApi, lastRefusal } from "./api-sports.ts";
 
 const memory = (): Store => { const kept = new Map<string, string>(); return { get: async <T,>(k: string) => (kept.has(k) ? (JSON.parse(kept.get(k)!) as T) : null), set: async (k, v) => { kept.set(k, JSON.stringify(v)); } }; };
 const now = Date.parse("2026-12-27T19:00:00Z"), ids = Array.from({ length: 11 }, (_, i) => String(i + 1)), POS = ["G", "LB", "CD", "CD", "RB", "CM", "CM", "CM", "LW", "F", "RW"];
@@ -63,4 +63,18 @@ test("perto do início lê-se outra vez e fica a hipótese das casas como odd de
   assert.equal(asked, after, "a segunda leitura faz-se uma só vez");
   await bestPrices({ key: "k", fetcher, now: start + 3 * 3_600_000, store }, []);
   assert.ok((await closings({ key: "k", store }))["7|Over 1,5"], "fica guardada até a recolha a ler");
+});
+
+test("quando a fonte das odds recusa, diz-se porquê, descansa-se e o jogo não fica dado como lido", async () => {
+  const pick: SavedPick = { day: "2026-12-27", tier: "normais", matchId: "7", match: "Benfica – Braga", kickoff: "2026-12-28T01:00:00Z", market: "Over 1,5", title: "Mais de 1,5 golos", probability: 0.75, odds: 1.33 };
+  let asked = 0, down = true;
+  const fetcher = (async (url: string) => { asked += 1; return Response.json(down ? { errors: { access: "Your account is suspended, key 0123456789abcdef0123456789abcdef" }, response: [] } : { response: url.includes("fixtures") ? [{ fixture: { id: 66, date: pick.kickoff }, teams: { home: { name: "Benfica" }, away: { name: "SC Braga" } } }] : [{ bookmakers: [{ name: "Betano", bets: [{ name: "Goals Over/Under", values: [{ value: "Over 1.5", odd: "1.40" }] }] }] }] }); }) as unknown as typeof fetch;
+  const store = memory();
+  assert.deepEqual(await bestPrices({ key: "k", fetcher, now, store }, [pick]), {});
+  const why = await lastRefusal("football");
+  assert.ok(why?.texto.startsWith("Your account is suspended") && !why.texto.includes("0123456789abcdef"));
+  assert.deepEqual(await askApi("football", "x", 90, { key: "k", fetcher, now: now + 60_000 }), { error: "indisponivel" });
+  assert.equal(asked, 1, "não insiste");
+  down = false;
+  assert.equal((await bestPrices({ key: "k", fetcher, now: now + 50 * 60_000, store }, [pick]))["7|Over 1,5"]?.odd, 1.4);
 });
