@@ -228,12 +228,12 @@ const render = async (svg: string): Promise<Buffer> => {
 };
 const failed = (error: unknown): null => { console.error(JSON.stringify({ event: "cartao_imagem", message: error instanceof Error ? error.message : String(error) })); return null; };
 export const summaryPng = (day: string, resumo: DaySummary, tips: readonly LiveTip[]): Promise<Buffer | null> => render(summarySvg(day, resumo, tips)).catch(failed);
-/** `null` quando a imagem não se consegue fazer: nesse caso envia-se só o texto. */
+/** Se um emblema estragar o desenho, faz-se o cartão sem emblemas. `null` só se nem assim. */
 export async function cardPng(tip: LiveTip, fetcher: typeof fetch = fetch): Promise<Buffer | null> {
-  try { return await render(cardSvg(tip, await Promise.all([crest(tip.casa_.logo, fetcher), crest(tip.fora_.logo, fetcher)]))); } catch (error) { return failed(error); }
+  return render(cardSvg(tip, await Promise.all([crest(tip.casa_.logo, fetcher), crest(tip.fora_.logo, fetcher)]))).catch((error) => { failed(error); return render(cardSvg(tip, [null, null])); }).catch(failed);
 }
 export async function resultPng(tip: LiveTip, tally: Tally | null, fetcher: typeof fetch = fetch): Promise<Buffer | null> {
-  try { return await render(resultSvg(tip, tally, await Promise.all([crest(tip.casa_.logo, fetcher), crest(tip.fora_.logo, fetcher)]))); } catch (error) { return failed(error); }
+  return render(resultSvg(tip, tally, await Promise.all([crest(tip.casa_.logo, fetcher), crest(tip.fora_.logo, fetcher)]))).catch((error) => { failed(error); return render(resultSvg(tip, tally, [null, null])); }).catch(failed);
 }
 export async function multiPng(multi: Multi, fetcher: typeof fetch = fetch): Promise<Buffer | null> {
   try { return await render(multiSvg(multi, await Promise.all(multi.pernas.map((l) => Promise.all([crest(l.logos?.[0] ?? null, fetcher), crest(l.logos?.[1] ?? null, fetcher)]))))); } catch (error) { return failed(error); }

@@ -2,14 +2,10 @@
  * Leva os cartões da página Ao vivo ao Telegram: a mesma aposta, à mesma hora, uma só vez por conversa.
  * Quando a aposta fecha, certa ou errada, responde-lhe com o cartão do resultado. As múltiplas do dia seguem da mesma forma.
  */
-import { counted, dayTally, isGameEvent, type FeedEvent, summaryLines, summaryNote, tipKey, type DaySummary, type Feed, type LiveTip } from "../src/lib/conversa.ts";
-import { outText } from "../src/lib/especiais.ts";
+import { counted, dayTally, isGameEvent,  summaryLines,  tipKey,  type Feed, type LiveTip } from "../src/lib/conversa.ts";
 import { dayOf } from "../src/lib/day-picks.ts";
-import { lisbonTime } from "../src/lib/hora.ts";
-import { isOpenMulti, multiChance, multiName, multiOdds, multiStart, type Multi } from "../src/lib/multiplas.ts";
-import { percentText } from "../src/lib/percentagem.ts";
-import { byGame, type PrePick } from "../src/lib/pre-vivo.ts";
-import { pt } from "../src/pt/texto.ts";
+import { isOpenMulti,  multiStart, type Multi } from "../src/lib/multiplas.ts";
+import {  type PrePick } from "../src/lib/pre-vivo.ts";
 import { cardPng, eventPng, multiPng, resultPng, summaryPng } from "./cartao-imagem.ts";
 import { DAY, type Store } from "./memoria.ts";
 import { accepts, acceptsAll, acceptsMulti, cardStore, readTargets, type Target } from "./telegram-inscritos.ts";
@@ -40,31 +36,9 @@ const bot: Bot = async (method, fields, photo) => {
     return { ok: controller.aborted, id: null };
   }
 };
-const two = (v: number) => v.toFixed(2).replace(".", ",");
 const isOpen = (t: LiveTip) => t.won === undefined && !t.nula;
-export function captionOf(tip: LiveTip): string {
-  const head = isOpen(tip) ? "🔴" : tip.nula ? "⚪" : tip.won ? "✅" : "❌";
-  return `${head} ${pt(tip.title)}\n${tip.match}\n${isOpen(tip) ? `${tip.casa ? "Odd na casa" : "Odd mínima"} ${two(tip.odds)}, ${Math.round(tip.probability * 100)}% de hipótese` : closing(tip)}`;
-}
-const closing = (tip: LiveTip) => (tip.nula ? "Não conta: o jogo não acabou no tempo normal." : `${tip.won ? "Certa" : "Errada"}${tip.score ? `: ${tip.score}` : ""}${tip.fimMinuto ? `, ${pt(tip.fimMinuto)}` : ", no fim"}`);
-/** O texto que acompanha o cartão do resultado. */
-export function resultCaption(tip: LiveTip, tally: { certas: number; total: number } | null): string {
-  return `${tip.nula ? "⚪" : tip.won ? "✅" : "❌"} ${pt(tip.title)}\n${tip.match}\n${closing(tip)}${tally && !tip.nula ? `\nHoje: ${tally.certas} ${tally.certas === 1 ? "certa" : "certas"} em ${tally.total}` : ""}`;
-}
-/** O mesmo em texto, só para quando a imagem não se consegue desenhar. */
-export function eventText(e: FeedEvent): string {
-  if (e.tipo === "antes") return ["🔵 Pré live", ...byGame(e.escolhas).flatMap((g) => [`${lisbonTime(g[0].kickoff)} ${pt(g[0].match)}`, ...g.map((p) => `     ${percentText(p.probability)} ${pt(p.title)}, odd ${two(p.odds)}`)])].join("\n");
-  if (e.tipo === "ausentes") return ["🚑 Ficaram de fora", ...e.escolhas.map((p) => `${pt(p.title)}\n     ${pt(p.match)}. ${outText(p)}${p.entra ? `\n     🔁 Entra: ${pt(p.entra)}` : ""}`)].join("\n");
-  if (e.tipo === "feitos") return [e.pre ? "🔵 Pré live, resultados" : "🎯 Jogadores e cantos", ...e.escolhas.map((p) => `${p.won ? "✅" : "❌"} ${pt(p.title)}: ${p.fez ?? p.score ?? ""}\n     ${pt(p.match)}`)].join("\n");
-  return `${{ golo: "⚽", anulado: "🚫", vermelho: "🟥", fim: "🏁" }[e.tipo]} ${pt(e.texto)}\n${e.casa_ && e.fora_ ? `${pt(e.casa_.nome)} – ${pt(e.fora_.nome)}, ` : ""}${e.ao[0]}–${e.ao[1]}${e.minuto === "Fim" ? "" : `, ${pt(e.minuto)}`}`;
-}
 /** O que uma conversa escolheu receber lê-se da mesma forma numa aposta de antes do jogo. */
 const asTip = (p: PrePick): LiveTip => ({ ...p, vivo: true }) as unknown as LiveTip;
-export function multiCaption(m: Multi, now = Date.now()): string {
-  const started = multiStart(m) <= now, open = isOpenMulti(m), legs = m.pernas.map((l) => `${l.nula || l.incerta ? "⚪" : l.won === undefined ? "▫️" : l.won ? "✅" : "❌"} ${pt(l.title)}\n     ${pt(l.match)}${l.won !== undefined ? `, ${l.score}` : l.nula || l.incerta ? ", não conta" : `, ${lisbonTime(l.kickoff)}`}`);
-  const head = open ? `🎟 ${multiName(m)}, ${m.pernas.length} jogos${started ? ", já a decorrer" : ""}` : m.nula ? `⚪ ${multiName(m)}: não conta` : m.won ? `✅ ${multiName(m)} certa` : `❌ ${multiName(m)} errada`;
-  return [head, ...(m.nula ? [] : [`Odd mínima ${two(multiOdds(m))}${open ? `, ${Math.round(multiChance(m) * 100)}% de hipótese` : ""}`]), "", ...legs].join("\n");
-}
 const buttons = () => {
   const base = (process.env.APP_PUBLIC_URL ?? "").trim().replace(/\/$/, "");
   return base.startsWith("https://") ? { reply_markup: { inline_keyboard: [[{ text: "Abrir na app", url: `${base}/?pagina=vivo` }]] } } : {};
@@ -76,14 +50,19 @@ type Fallback = () => Promise<{ lista: Target[]; certo: boolean } | null>;
 const fromBot: Fallback = async () => (await import("./handlers/telegram.ts")).liveTargets();
 type Options = { /** Linhas que o administrador cancelou: não se enviam. */ escondidas?: ReadonlySet<string>; /** Ainda há jogos por começar hoje. */ later?: boolean; targets?: Fallback; drawDay?: typeof summaryPng; drawEvent?: typeof eventPng; now?: number; store?: Store; send?: Bot; draw?: (tip: LiveTip) => Promise<Buffer | null>; drawResult?: typeof resultPng; drawMulti?: (multi: Multi) => Promise<Buffer | null>; wait?: (ms: number) => Promise<unknown> };
 const active = () => Boolean((process.env.TELEGRAM_BOT_TOKEN ?? "").trim());
-/** Envia um cartão a uma conversa, só com a imagem. O texto é o último recurso, para nenhuma aposta se perder. */
+const NOTHING: Reply = { ok: false, id: null };
+/** Uma imagem numa conversa. Se falhar tenta-se outra vez; texto nunca segue: por escrito, só o administrador. */
+async function sendImage(chat: string, art: Buffer | null, send: Bot, extra: Record<string, unknown> = {}): Promise<Reply> {
+  if (!art) return NOTHING;
+  const go = () => send("sendPhoto", { chat_id: chat, photo: "attach://cartao", ...extra, ...buttons() }, art), first = await go();
+  return first.ok ? first : go();
+}
+/** Desenha um cartão, com uma segunda tentativa. */
+const drawn = async (make: () => Promise<Buffer | null>): Promise<Buffer | null> => (await make().catch(() => null)) ?? (await make().catch(() => null));
+/** Envia um cartão a uma conversa, só com a imagem. */
 export async function sendCard(chat: string, tip: LiveTip, { send = bot, draw = cardPng }: Options = {}, art?: Buffer | null): Promise<Reply & { foto: boolean }> {
-  const photo = art === undefined ? await draw(tip) : art;
-  if (photo) {
-    const reply = await send("sendPhoto", { chat_id: chat, photo: "attach://cartao", ...buttons() }, photo);
-    if (reply.ok) return { ...reply, foto: true };
-  }
-  return { ...(await send("sendMessage", { chat_id: chat, text: captionOf(tip), disable_web_page_preview: true, ...buttons() })), foto: false };
+  const reply = await sendImage(chat, art === undefined ? await drawn(() => draw(tip)) : art, send);
+  return { ...reply, foto: reply.ok };
 }
 export async function deliverCards(feed: Feed, options: Options = {}): Promise<{ enviados: number; fechados: number; resumos: number; multiplas: number; eventos: number }> {
   const none = { enviados: 0, fechados: 0, resumos: 0, multiplas: 0, eventos: 0 };
@@ -121,15 +100,14 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
   const out = { ...none }, began = Date.now();
   /** O resultado responde sempre à mensagem da aposta. */
   const answer = (id: number | null) => (id !== null ? { reply_parameters: { message_id: id, allow_sending_without_reply: true } } : {});
-  const post = async (chat: string, caption: string, art: Buffer | null, id: number | null, quiet = false): Promise<Reply & { foto: boolean }> => {
-    const still = quiet ? { disable_notification: true } : {};
-    const sent = art ? await send("sendPhoto", { chat_id: chat, photo: "attach://cartao", ...still, ...answer(id), ...buttons() }, art) : null;
-    return sent?.ok ? { ...sent, foto: true } : { ...(await send("sendMessage", { chat_id: chat, text: caption, disable_web_page_preview: true, ...still, ...answer(id), ...buttons() })), foto: false };
+  const post = async (chat: string, art: Buffer | null, id: number | null, quiet = false): Promise<Reply & { foto: boolean }> => {
+    const reply = await sendImage(chat, art, send, { ...(quiet ? { disable_notification: true } : {}), ...answer(id) });
+    return { ...reply, foto: reply.ok };
   };
   /** As conversas recebem todas ao mesmo tempo; o Telegram só pede um segundo entre mensagens da mesma. */
   const each = async <T>(list: readonly T[], one: (item: T) => Promise<unknown>) => { for (let i = 0; i < list.length; i += 25) { await Promise.all(list.slice(i, i + 25).map(one)); await wait(1100); } };
   // As imagens começam logo a ser feitas: quando chega a vez de cada aposta, já está pronta.
-  const arts = new Map(fresh.filter((tip) => targets.some((t) => accepts(t, tip))).map((tip) => [tipKey(tip), draw(tip).catch(() => null)]));
+  const arts = new Map(fresh.filter((tip) => targets.some((t) => accepts(t, tip))).map((tip) => [tipKey(tip), drawn(() => draw(tip))]));
   for (const tip of fresh) {
     const own = ledger[tipKey(tip)], wanted = targets.filter((t) => accepts(t, tip)), art = (await arts.get(tipKey(tip))) ?? null;
     await each(wanted, async ({ chatId: chat }) => {
@@ -140,28 +118,26 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
   }
   const drawMulti = options.drawMulti ?? multiPng;
   for (const m of multis) {
-    const own = ledger[`multi|${m.id}`], wanted = targets.filter((t) => acceptsMulti(t, m)), art = wanted.length ? await drawMulti(m).catch(() => null) : null;
+    const own = ledger[`multi|${m.id}`], wanted = targets.filter((t) => acceptsMulti(t, m)), art = wanted.length ? await drawn(() => drawMulti(m)) : null;
     await each(wanted, async ({ chatId: chat }) => {
-      const reply = await post(chat, multiCaption(m), art, null);
+      const reply = await post(chat, art, null);
       if (reply.ok) { own.chats[chat] = reply.id; own.foto = reply.foto; out.multiplas += 1; }
     });
     await save();
   }
   for (const tip of ended) {
-    const own = ledger[tipKey(tip)], chats = Object.entries(own.chats).filter(([chat]) => targets.some((t) => t.chatId === chat)), tally = dayTally(feed.apostas, tip), art = chats.length ? await (options.drawResult ?? resultPng)(tip, tally).catch(() => null) : null;
-    await each(chats, async ([chat, id]) => { const reply = await post(chat, resultCaption(tip, tally), art, id); if (reply.ok) { (own.fechos ??= {})[chat] = reply.id; out.fechados += 1; } });
+    const own = ledger[tipKey(tip)], chats = Object.entries(own.chats).filter(([chat]) => targets.some((t) => t.chatId === chat)), tally = dayTally(feed.apostas, tip), art = chats.length ? await drawn(() => (options.drawResult ?? resultPng)(tip, tally)) : null;
+    await each(chats, async ([chat, id]) => { const reply = await post(chat, art, id); if (reply.ok) { (own.fechos ??= {})[chat] = reply.id; out.fechados += 1; } });
   }
   for (const m of closed) {
-    const own = ledger[`multi|${m.id}`], chats = Object.entries(own.chats).filter(([chat]) => targets.some((t) => t.chatId === chat)), art = chats.length ? await drawMulti(m).catch(() => null) : null;
-    await each(chats, async ([chat, id]) => { const reply = await post(chat, multiCaption(m), art, id); if (reply.ok) { (own.fechos ??= {})[chat] = reply.id; out.fechados += 1; } });
+    const own = ledger[`multi|${m.id}`], chats = Object.entries(own.chats).filter(([chat]) => targets.some((t) => t.chatId === chat)), art = chats.length ? await drawn(() => drawMulti(m)) : null;
+    await each(chats, async ([chat, id]) => { const reply = await post(chat, art, id); if (reply.ok) { (own.fechos ??= {})[chat] = reply.id; out.fechados += 1; } });
   }
   for (const day of over) for (const target of targets.filter((t) => t.resumo !== false)) {
     // Cada conversa recebe a conta das apostas que quis receber.
     const tips = counted(feed.apostas).filter((t) => t.day === day && accepts(target, t)), line = summaryLines(tips, today, true)[0];
     if (line?.tipo !== "resumo") continue;
-    const art = await (options.drawDay ?? summaryPng)(day, line.resumo, tips).catch(() => null), caption = summaryCaption(day, line.resumo);
-    const sent = art ? await send("sendPhoto", { chat_id: target.chatId, photo: "attach://cartao", ...buttons() }, art) : null;
-    const reply = sent?.ok ? sent : await send("sendMessage", { chat_id: target.chatId, text: caption, ...buttons() });
+    const art = await drawn(() => (options.drawDay ?? summaryPng)(day, line.resumo, tips)), reply = await sendImage(target.chatId, art, send);
     if (reply.ok) { ledger[`resumo|${day}`].chats[target.chatId] = reply.id; out.resumos += 1; }
     await wait(1100);
   }
@@ -174,13 +150,13 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
       // Um jogo que entretanto começou já não é "antes do jogo".
       const still = e.tipo === "antes" ? e.escolhas.filter((p) => Date.parse(p.kickoff) > now) : e.escolhas;
       // Cada conversa recebe só as apostas que quis receber; quem recebe o mesmo leva a mesma imagem.
-      const drawn = new Map<string, Buffer | null>();
+      const images = new Map<string, Buffer | null>();
       for (const target of targets.filter((t) => t.eventos !== false)) {
         const own = { ...e, escolhas: still.filter((p) => accepts(target, asTip(p))) } as typeof e;
         if (!own.escolhas.length) continue;
         const key = own.escolhas.map((p) => p.market + p.matchId + p.title).join("|");
-        if (!drawn.has(key)) drawn.set(key, await (options.drawEvent ?? eventPng)(own).catch(() => null));
-        const reply = await post(target.chatId, eventText(own), drawn.get(key) ?? null, null, true);
+        if (!images.has(key)) images.set(key, await drawn(() => (options.drawEvent ?? eventPng)(own)));
+        const reply = await post(target.chatId, images.get(key) ?? null, null, true);
         if (reply.ok) { ledger[`evento|${e.id}`].chats[target.chatId] = reply.id; out.eventos += 1; }
         await wait(1100);
       }
@@ -189,10 +165,10 @@ export async function deliverCards(feed: Feed, options: Options = {}): Promise<{
     const tips = !isGameEvent(e) ? [] : feed.apostas.filter((t) => t.matchId === e.jogo);
     // Um jogo das múltiplas ou das escolhas do dia não tem aposta ao vivo: vale a equipa, o campeonato e o desporto dele.
     const stand = isGameEvent(e) && e.casa_ && e.fora_ ? { matchId: e.jogo, match: `${e.casa_.nome} – ${e.fora_.nome}`, ligaId: e.ligaId, sport: e.sport, odds: 99 } as LiveTip : null;
-    const wanted = targets.filter((t) => t.eventos !== false && (!isGameEvent(e) ? acceptsAll(t) : tips.some((tip) => accepts(t, tip)) || ((!tips.length || e.falado) && stand !== null && accepts(t, stand)))), art = wanted.length ? await (options.drawEvent ?? eventPng)(e).catch(() => null) : null;
+    const wanted = targets.filter((t) => t.eventos !== false && (!isGameEvent(e) ? acceptsAll(t) : tips.some((tip) => accepts(t, tip)) || ((!tips.length || e.falado) && stand !== null && accepts(t, stand)))), art = wanted.length ? await drawn(() => (options.drawEvent ?? eventPng)(e)) : null;
     await each(wanted, async (target) => {
       const about = tips.map((tip) => ledger[tipKey(tip)]?.chats[target.chatId]).find((id) => typeof id === "number") ?? null;
-      const reply = await post(target.chatId, eventText(e), art, about, true);
+      const reply = await post(target.chatId, art, about, true);
       if (reply.ok) { ledger[`evento|${e.id}`].chats[target.chatId] = reply.id; out.eventos += 1; }
     });
   }
@@ -210,11 +186,6 @@ export async function takeBack(line: string, options: { store?: Store; send?: Bo
   const done = await Promise.all(wanted.map(([chat, id]) => sendText(chat, null, send, id).then((r) => r.ok, () => false)));
   return { telegram: done.filter(Boolean).length, falhou: done.filter((ok) => !ok).length };
 }
-export const summaryCaption = (day: string, resumo: DaySummary): string => {
-  const { certas, erradas, melhor, altas, longas } = resumo;
-  const name = new Date(`${day}T12:00:00Z`).toLocaleDateString("pt-PT", { timeZone: "Europe/Lisbon", weekday: "long", day: "numeric", month: "long" });
-  return `📋 Ao vivo, ${name}\n${certas} ${certas === 1 ? "certa" : "certas"} em ${certas + erradas}${altas || longas ? `\n${summaryNote(resumo)}` : ""}${melhor ? `\nA melhor: ${pt(melhor.title)}, odd ${two(melhor.odds)}` : ""}`;
-};
 /** O que já seguiu para cada conversa, para o bot contar estas apostas nos resumos e aprender com elas. */
 export const deliveredCards = async (store: Store = cardStore()): Promise<Ledger> => (await store.get<Ledger>("enviados").catch(() => null)) ?? {};
 /** Só números, para conferir que os cartões estão a seguir. Nunca diz para quem. */
@@ -233,6 +204,5 @@ export async function sendMulti(chat: string, multi: Multi, { send = bot, drawMu
   return reply;
 }
 async function showMulti(chat: string, multi: Multi, send: Bot, drawMulti: (multi: Multi) => Promise<Buffer | null>): Promise<Reply> {
-  const art = await drawMulti(multi), sent = art ? await send("sendPhoto", { chat_id: chat, photo: "attach://cartao", ...buttons() }, art) : null;
-  return sent?.ok ? sent : send("sendMessage", { chat_id: chat, text: multiCaption(multi), disable_web_page_preview: true, ...buttons() });
+  return sendImage(chat, await drawn(() => drawMulti(multi)), send);
 }

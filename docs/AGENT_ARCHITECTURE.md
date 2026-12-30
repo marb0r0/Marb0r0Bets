@@ -569,3 +569,8 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 
 ## Cancelar na conversa
 - O administrador pode tirar qualquer linha da página Ao vivo e do Telegram. A aposta continua a contar nos resultados. O Telegram só deixa apagar mensagens com menos de dois dias.
+
+## Telegram só com cartões
+- O bot só envia imagens por iniciativa própria: apostas, resultados, múltiplas, golos e resumo do dia, os mesmos da página Ao vivo. Uma imagem que falha tenta-se outra vez, e sem emblemas se for preciso; nunca segue texto no lugar dela.
+- Texto só em dois casos: o que o administrador escreve e a resposta a um comando.
+- Deixaram de seguir a lista de jogos da meia-noite, os prognósticos em texto, os resultados em texto, o resumo das 23:59 e os relatórios. A leitura do bot de cinco em cinco minutos passou a uma por hora quando não tem nada por fechar.

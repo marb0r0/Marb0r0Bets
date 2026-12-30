@@ -1,9 +1,8 @@
 import { dayOf } from "../../src/lib/day-picks.ts";
 import { ptTelegram } from "../../src/pt/texto.ts";
 import { matchApiFootballOdds } from "../api-football.ts";
-import { lisbonDateKey, lisbonDateOffsetKey, lisbonHourMinute, lisbonShortDateLabel, safeEqualSecret } from "./telegram/helpers.ts";
-import { MODEL_EVIDENCE, UNVALIDATED_MODEL_NOTE } from "../../src/lib/model-evidence.ts";
-import { applyHistoricalStrengthToMatch, fetchFootballBoardByDateDirect, footballDateKey, type MatchView } from "../../src/lib/football.ts";
+import { lisbonDateKey,  lisbonShortDateLabel, safeEqualSecret } from "./telegram/helpers.ts";
+import { applyHistoricalStrengthToMatch, fetchFootballBoardByDateDirect, footballDateKey } from "../../src/lib/football.ts";
 import { loadClubs, loadLeagueHistory, loadCounts, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, primeClubElo } from "../dados.ts";
 import { addOpenGames, openDay } from "../open-games.ts";
 import { buildBetTiers } from "../../src/lib/bet-tiers.ts";
@@ -17,19 +16,18 @@ import { deliveredCards, sendCard, sendMulti } from "../telegram-cartoes.ts";
 import { noteChange, rememberTargets, type Target } from "../telegram-inscritos.ts";
 import { trackLiveCards } from "./telegram/tracking.ts";
 import { PRIORITY_LEAGUE_IDS } from "../../src/lib/priority-leagues.ts";
-import type { QuantFamily } from "../../src/lib/quant-innovations.ts";
-import { appendAuditRecord, createPredictionAuditRecord, summarizePredictionAuditArchive } from "../../src/lib/prediction-audit.ts";
-import { ALL_AGENT_FAMILIES, shouldAbstainFromPick } from "../../src/lib/pro-agents.ts";
+import {  summarizePredictionAuditArchive } from "../../src/lib/prediction-audit.ts";
+import { ALL_AGENT_FAMILIES } from "../../src/lib/pro-agents.ts";
 import { runQuantMatrix1024Audit } from "../../src/lib/quant-matrix-1000.ts";
 import { formatAutonomousStudyReport } from "../autonomous-study.ts";
-import { canSendToChat, computeAlertDedupeKey, escapeTelegramMarkdownV2, evaluateLiveOddsMovement, filterAlertCandidates, formatAudit1024Report, formatDailySummaryAlert, formatFullDailySlateMessages, formatGroupWelcomeCard, formatLearningSummary, formatLiveEdgeAlert, formatPreLiveReadingCard, formatSinglePickCard, getLearnedMinEdgeBoost, getLearningScoreAdjustment, hasActiveTrackedPickForMatch, isValidPublicHttpUrl, parseBotCommand, recordChatSend, type TelegramAlertCandidate, type TelegramLiveEventInput, type TelegramPreLiveReading, type TelegramRichContext, type TelegramSubscriberPrefs } from "../../src/lib/telegram-alerts.ts";
+import { canSendToChat,  escapeTelegramMarkdownV2,  filterAlertCandidates, formatAudit1024Report, formatDailySummaryAlert, formatFullDailySlateMessages, formatGroupWelcomeCard, formatLearningSummary,  formatPreLiveReadingCard, formatSinglePickCard,  isValidPublicHttpUrl, parseBotCommand, recordChatSend, type TelegramAlertCandidate,  type TelegramSubscriberPrefs } from "../../src/lib/telegram-alerts.ts";
 import { hasValidSession, isAuthConfigured, requireSameOrigin } from "../auth.ts";
 import { checkRateLimit, getClientAddress, parseJsonBody, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
-import { type TelegramStore, IS_SERVERLESS_VERCEL, CHAT_ID_REGEX, TELEGRAM_MIN_EDGE, TELEGRAM_MIN_EV, TELEGRAM_MIN_HISTORY, DAILY_SLATE_BATCH_SIZE, AUTO_CHAT_MAX_PER_HOUR, type PersistenceMode, getPersistenceMode, startRunClock, hasTime, PREPARE_BUDGET_MS, SEND_BUDGET_MS, hydrateStoreAsync, persistStoreAsync, memoryUnknown, readHeader, withCarriedState } from "./telegram/store.ts";
+import { type TelegramStore, IS_SERVERLESS_VERCEL, CHAT_ID_REGEX, TELEGRAM_MIN_EDGE, TELEGRAM_MIN_EV, TELEGRAM_MIN_HISTORY,  AUTO_CHAT_MAX_PER_HOUR, type PersistenceMode, getPersistenceMode, startRunClock,  hydrateStoreAsync, persistStoreAsync, memoryUnknown, readHeader, withCarriedState } from "./telegram/store.ts";
 import { apiFootballKey } from "../env.ts";
 import { type CandidateScanDiagnostics, type CandidateScanResult, lastDecisionScanDiagnostics, todayUtcYyyymmdd, backfillHistoricalResults, loadWorkspaceHistoricalResults, loadFootballCandidatesAsync } from "./telegram/scan.ts";
-import { fetchTelegramRichContext, inferMarketCodeFromReading, buildPreLiveReadings } from "./telegram/reading.ts";
-import { computeQuarterKellyForTracking, pushTrackedPickUnique, settleTrackedPicks } from "./telegram/tracking.ts";
+import { fetchTelegramRichContext,  buildPreLiveReadings } from "./telegram/reading.ts";
+import {  settleTrackedPicks } from "./telegram/tracking.ts";
 
 export { mergeCarriedStore } from "./telegram/store.ts";
 
@@ -171,68 +169,6 @@ export async function sendTelegramMessage(
   }
 }
 
-async function sendNoPickSupervisorReport(
-  store: TelegramStore,
-  targets: TelegramSubscriberPrefs[],
-  details: { matches: number; history: number; candidates: TelegramAlertCandidate[]; reason: string; diagnostics?: CandidateScanDiagnostics }
-): Promise<number> {
-  const now = Date.now();
-  const last = Date.parse(store.lastNoPickReportAt ?? "");
-  if (
-    store.lastNoPickReportVersion === 2 &&
-    Number.isFinite(last) &&
-    now - last < 6 * 60 * 60 * 1000
-  ) return 0;
-  const e = escapeTelegramMarkdownV2;
-  const qualified = details.candidates.filter((c) =>
-    !c.degraded && c.grade !== "C" && c.historicalMatches >= TELEGRAM_MIN_HISTORY &&
-    c.edge >= TELEGRAM_MIN_EDGE && c.expectedValue >= TELEGRAM_MIN_EV
-  ).length;
-  const rejected = {
-    lowHistory: details.candidates.filter((c) => c.historicalMatches < TELEGRAM_MIN_HISTORY).length,
-    degraded: details.candidates.filter((c) => c.degraded).length,
-    gradeC: details.candidates.filter((c) => c.grade === "C").length,
-    lowEdge: details.candidates.filter((c) => c.edge < TELEGRAM_MIN_EDGE).length,
-    lowEv: details.candidates.filter((c) => c.expectedValue < TELEGRAM_MIN_EV).length,
-  };
-  const topCandidate = details.candidates[0];
-  const candidateSummary = topCandidate
-    ? `Melhor candidato: ${topCandidate.match} · ${topCandidate.selection} · histórico ${topCandidate.historicalMatches} · edge +${(topCandidate.edge * 100).toFixed(1)} pp · EV +${(topCandidate.expectedValue * 100).toFixed(1)}% · grau ${topCandidate.grade} · ${topCandidate.degraded ? "em observação" : "ativo"}`
-    : "O motor estatístico não produziu candidatos para os jogos disponíveis.";
-  const lines = [
-    `*\u{1F50E} MARB0R0BETS · RELATÓRIO DO SCANNER*`,
-    e("Ainda não foi encontrada uma tip que passe todos os critérios. Não vou inventar apostas."),
-    e(`Jogos analisados: ${details.matches} · Histórico guardado: ${details.history} · Candidatos: ${details.candidates.length}`),
-    e(`Candidatos com EV/edge/amostra suficientes: ${qualified}`),
-    e(`Rejeitados — histórico: ${rejected.lowHistory} · degradados: ${rejected.degraded} · grau C: ${rejected.gradeC} · edge baixo: ${rejected.lowEdge} · EV baixo: ${rejected.lowEv}`),
-    e(candidateSummary),
-    ...(MODEL_EVIDENCE.validated ? [] : [e(UNVALIDATED_MODEL_NOTE)]),
-    e(`Pré-jogos: ${details.diagnostics?.preMatchCount ?? 0} · Sem odds: ${details.diagnostics?.missingOddsCount ?? 0} · Odds inválidas: ${details.diagnostics?.invalidPriceCount ?? 0}`),
-    e(`Notas do motor: ${details.diagnostics?.blockedReason ?? "sem bloqueio de feed/atualidade"} · Limiar: ${details.diagnostics?.threshold ?? "não atingido"}`),
-    e(`Estado: ${details.reason}`),
-    e("O scanner continua ativo e voltará a verificar no próximo ciclo."),
-  ];
-  let sent = 0;
-  for (const sub of targets) {
-    if (!canSendToChat(store.rateLimits, sub.chatId).allowed) continue;
-    if (sent > 0) await sleep(1100);
-    const result = await sendTelegramMessage(sub.chatId, lines.join("\n"));
-    if (result.ok) {
-      recordChatSend(store.rateLimits, sub.chatId);
-      store.stats.sentCount += 1;
-      sent += 1;
-    } else {
-      store.stats.failedCount += 1;
-      store.stats.lastError = result.error ?? `HTTP ${result.status}`;
-    }
-  }
-  if (sent > 0) {
-    store.lastNoPickReportAt = new Date(now).toISOString();
-    store.lastNoPickReportVersion = 2;
-  }
-  return sent;
-}
-
 /**
  * Executa um ciclo completo de envio pré-jogo (também invocável pelo scheduler interno do server.ts).
  */
@@ -315,9 +251,9 @@ export async function runScheduledPreMatchDigest(options?: {
     return { ok: true, sent: 0, failed: 0, picksIncluded: 0, persistenceMode, reason: "memory_unavailable" };
   }
 
-  // Um prognóstico por jogo antes do apito inicial, seja qual for o mercado.
-  const sentBefore = new Set(Object.keys(store.sentKeys));
-  const alreadySent = (matchId: string) => sentBefore.has(computeAlertDedupeKey("pre", matchId, "radar"));
+  // Já não se anuncia nada por texto: sem prognósticos antigos por fechar, uma leitura por hora chega.
+  const open = store.trackedPicks.some((p) => !p.settledAt && !p.id.startsWith("vivo:")), age = Date.now() - Date.parse(store.lastScan?.at ?? "");
+  if (!open && age >= 0 && age < 55 * 60_000) return { ok: true, sent: 0, failed: 0, picksIncluded: 0, persistenceMode, reason: "so_cartoes" };
 
   const historyBackfill = await backfillHistoricalResults(store);
   if (historyBackfill.persisted) {
@@ -362,510 +298,12 @@ export async function runScheduledPreMatchDigest(options?: {
     decisionDiagnostics: scanResult.diagnostics,
     recipients: targets.length,
   }));
-  const matchById = new Map<string, MatchView>();
-  for (const m of scanResult.matches) matchById.set(m.id, m);
-
   // Settle any completed pre-live/live tracked picks (including overnight games) and update learning
   await settleTrackedPicks(store, scanResult.matches, { fetchYesterdayIfMissing: true, appUrl });
 
-  const todayLisbon = lisbonDateKey();
-  const lisbonClock = lisbonHourMinute();
-  const todayReadingsAll = buildPreLiveReadings(scanResult.matches, { onlyLisbonDate: todayLisbon });
-  const targetReadingsAll =
-    todayReadingsAll.length > 0
-      ? todayReadingsAll
-      : buildPreLiveReadings(scanResult.matches);
-  const usingTodaySlate = todayReadingsAll.length > 0;
-
-  // Send the FULL daily cartaz (00:01) listing ALL matches to monitor/bet for the Lisbon day
-  const sendFullDailySlate = async (
-    readings: TelegramPreLiveReading[],
-    valueIds: string[],
-    dateKey: string,
-    force = false
-  ): Promise<{ sent: number; failed: number }> => {
-    if (!force && (readings.length === 0 || store.lastDailySlateDate === dateKey)) return { sent: 0, failed: 0 };
-    const messages = formatFullDailySlateMessages({
-      dateLabel: lisbonShortDateLabel(dateKey),
-      readings,
-      valueMatchIds: valueIds,
-      studyMatchesCount: store.studyState?.totalMatches || scanResult.historyCount,
-      appUrl,
-      picks: dayPicksHeader(await loadPublicPicks().catch(() => null), dateKey),
-    });
-    let sSent = 0;
-    let sFailed = 0;
-    for (const sub of targets) {
-      for (const msgText of messages) {
-        if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
-        if (sSent > 0) await sleep(1100);
-        const hr = await sendTelegramMessage(sub.chatId, msgText);
-        if (hr.ok) {
-          recordChatSend(store.rateLimits, sub.chatId);
-          store.stats.sentCount += 1;
-          sSent += 1;
-        } else {
-          store.stats.failedCount += 1;
-          store.stats.lastError = hr.error ?? `HTTP ${hr.status}`;
-          sFailed += 1;
-        }
-      }
-    }
-    if (sSent > 0 && !force) store.lastDailySlateDate = dateKey;
-    return { sent: sSent, failed: sFailed };
-  };
-
-  // Send the 23:59 End-of-Day summary with every pick placed that Lisbon day + autonomous study update
-  const sendDailySummary = async (dateKey: string, force = false): Promise<{ sent: number; failed: number }> => {
-    if (!force && store.lastDailySummaryDate === dateKey) return { sent: 0, failed: 0 };
-    const dayPicks = store.trackedPicks.filter((p) => lisbonDateKey(p.placedAt) === dateKey);
-    // Vai dentro do resumo que já existia: não é mais uma mensagem.
-    const counts = countLines(await loadCounts().catch(() => null), dateKey, ["dia", "mes"]);
-    const messages = formatDailySummaryAlert({
-      counts,
-      dateLabel: lisbonShortDateLabel(dateKey),
-      picks: dayPicks,
-      study: store.studyState?.totalMatches
-        ? {
-            totalMatches: store.studyState.totalMatches,
-            dataQualityScore: store.studyState.dataQualityScore,
-            lastBackfillAdded: store.studyState.lastBackfillAdded,
-            leaguesReadyCount: store.studyState.leaguesReadyCount,
-            driftNote: store.studyState.driftNote,
-            rollingBrier: store.studyState.rollingBrier,
-          }
-        : null,
-      appUrl,
-    });
-    let sSent = 0;
-    let sFailed = 0;
-    for (const sub of targets) {
-      const subPicks = dayPicks.filter((p) => p.chatId === sub.chatId);
-      const subMsgs =
-        subPicks.length === dayPicks.length
-          ? messages
-          : formatDailySummaryAlert({
-              counts,
-              dateLabel: lisbonShortDateLabel(dateKey),
-              picks: subPicks,
-              study: store.studyState?.totalMatches
-                ? {
-                    totalMatches: store.studyState.totalMatches,
-                    dataQualityScore: store.studyState.dataQualityScore,
-                    lastBackfillAdded: store.studyState.lastBackfillAdded,
-                    leaguesReadyCount: store.studyState.leaguesReadyCount,
-                    driftNote: store.studyState.driftNote,
-                    rollingBrier: store.studyState.rollingBrier,
-                  }
-                : null,
-              appUrl,
-            });
-      for (const msgText of subMsgs) {
-        if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
-        if (sSent > 0) await sleep(1100);
-        const sr = await sendTelegramMessage(sub.chatId, msgText);
-        if (sr.ok) {
-          recordChatSend(store.rateLimits, sub.chatId);
-          store.stats.sentCount += 1;
-          sSent += 1;
-        } else {
-          store.stats.failedCount += 1;
-          store.stats.lastError = sr.error ?? `HTTP ${sr.status}`;
-          sFailed += 1;
-        }
-      }
-    }
-    if (sSent > 0 && !force) store.lastDailySummaryDate = dateKey;
-    return { sent: sSent, failed: sFailed };
-  };
-
-  if (options?.mode === "summary") {
-    const resSummary = await sendDailySummary(todayLisbon, true);
-    await persistStoreAsync(store);
-    return {
-      ok: resSummary.sent > 0,
-      sent: resSummary.sent,
-      failed: resSummary.failed,
-      picksIncluded: store.trackedPicks.filter((p) => lisbonDateKey(p.placedAt) === todayLisbon).length,
-      persistenceMode,
-      reason: "daily_summary_sent",
-    };
-  }
-
-  if (options?.mode === "slate") {
-    const valIds = pool.filter((c) => !c.degraded).map((c) => c.matchId);
-    const resSlate = await sendFullDailySlate(targetReadingsAll, valIds, todayLisbon, true);
-    await persistStoreAsync(store);
-    return {
-      ok: resSlate.sent > 0,
-      sent: resSlate.sent,
-      failed: resSlate.failed,
-      picksIncluded: targetReadingsAll.length,
-      persistenceMode,
-      reason: "daily_slate_sent",
-    };
-  }
-
-  // Auto-trigger 23:59 End-of-Day Summary (window 23:55–23:59 Lisbon, or 00:00–00:09 for yesterday if cron arrived slightly late)
-  const isEndOfDayWindow = lisbonClock.hour === 23 && lisbonClock.minute >= 55;
-  const isLateMidnightCatchup = lisbonClock.hour === 0 && lisbonClock.minute <= 9;
-  if (isEndOfDayWindow) {
-    await sendDailySummary(todayLisbon, false);
-  } else if (isLateMidnightCatchup) {
-    const yesterdayLisbon = lisbonDateOffsetKey(-1);
-    await sendDailySummary(yesterdayLisbon, false);
-  }
-
-  const maybeSendDailyHeader = async (_totalGames: number, _valueCount: number) => {
-    if (!usingTodaySlate || targetReadingsAll.length === 0 || store.lastDailySlateDate === todayLisbon) return;
-    await sendFullDailySlate(targetReadingsAll, pool.filter((c) => !c.degraded).map((c) => c.matchId), todayLisbon, false);
-  };
-
-  const sendRadarCards = async (radarList: TelegramPreLiveReading[]) => {
-    let rSent = 0;
-    let rFailed = 0;
-    const batch = radarList.slice(0, DAILY_SLATE_BATCH_SIZE);
-    const cards: Array<{ reading: TelegramPreLiveReading; match?: MatchView; text: string }> = [];
-    for (const r of batch) {
-      if (!hasTime(PREPARE_BUDGET_MS)) break;
-      const m = matchById.get(r.matchId);
-      const ctx = m ? await fetchTelegramRichContext(m) : undefined;
-      cards.push({
-        reading: r,
-        match: m,
-        text: formatPreLiveReadingCard({ ...r, context: ctx }, { appUrl }),
-      });
-    }
-    const tsNow = Date.now();
-    for (const sub of targets) {
-      for (const card of cards) {
-        if (!hasTime(SEND_BUDGET_MS)) break;
-        if (hasActiveTrackedPickForMatch(store.trackedPicks, card.reading.matchId, sub.chatId, "pre")) continue;
-        if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
-        if (rSent > 0) await sleep(1100);
-        const resp = await sendTelegramMessage(sub.chatId, card.text);
-        if (resp.ok) {
-          recordChatSend(store.rateLimits, sub.chatId);
-          store.stats.sentCount += 1;
-          store.stats.lastDigestAt = new Date().toISOString();
-          rSent += 1;
-          store.sentKeys[computeAlertDedupeKey("pre", card.reading.matchId, "radar")] = tsNow;
-          if (card.match) {
-            const pickId = `radar:${card.reading.matchId}:${sub.chatId}`;
-            const marketCode = inferMarketCodeFromReading(card.reading.pickLabel, card.match.home, card.match.away);
-            const emittedAt = new Date(tsNow).toISOString();
-            const auditRec = createPredictionAuditRecord({
-              pickId,
-              matchId: card.reading.matchId,
-              leagueId: card.match.leagueId,
-              league: card.reading.league,
-              home: card.match.home,
-              away: card.match.away,
-              phase: "pre",
-              market: marketCode,
-              selection: card.reading.pickLabel,
-              odds: card.reading.odd,
-              fairOddsProb: card.reading.fairProbPct / 100,
-              modelProb: card.reading.fairProbPct / 100,
-              calibratedProb: card.reading.fairProbPct / 100,
-              historicalMatches: card.match.historicalMatches,
-              emittedAt,
-              kickoff: card.match.kickoff,
-              odds1x2: card.match.odds,
-              agentSnapshot: card.reading.agentSnapshot as Partial<Record<QuantFamily, number>> | undefined,
-            });
-            store.predictionAudit = appendAuditRecord(store.predictionAudit, auditRec);
-            pushTrackedPickUnique(store, {
-              id: pickId,
-              chatId: sub.chatId,
-              messageId: resp.messageId ?? null,
-              matchId: card.reading.matchId,
-              leagueId: card.match.leagueId,
-              league: card.reading.league,
-              home: card.match.home,
-              away: card.match.away,
-              market: marketCode,
-              selection: card.reading.pickLabel,
-              odds: card.reading.odd,
-              probability: Number((card.reading.fairProbPct / 100).toFixed(4)),
-              fairOddsProb: Number((card.reading.fairProbPct / 100).toFixed(4)),
-              agentSnapshot: card.reading.agentSnapshot,
-              auditId: auditRec.auditId,
-              stakeUnits: null,
-              placedAt: emittedAt,
-              placedPhase: "pre",
-              placedMinute: null,
-              placedScore: null,
-              settledAt: null,
-              outcome: null,
-            });
-          }
-        } else {
-          store.stats.failedCount += 1;
-          store.stats.lastError = resp.error ?? `HTTP ${resp.status}`;
-          rFailed += 1;
-        }
-      }
-    }
-    return { sent: rSent, failed: rFailed, count: cards.length };
-  };
-
-  if (pool.length === 0) {
-    const radarFresh = targetReadingsAll.filter((r) => !store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")]);
-    if (radarFresh.length > 0) {
-      await maybeSendDailyHeader(targetReadingsAll.length, 0);
-      const rr = await sendRadarCards(radarFresh);
-      store.lastScan!.result = rr.sent > 0 ? "pre_live_radar_sent" : "radar_rate_limited";
-      await persistStoreAsync(store);
-      return {
-        ok: true,
-        sent: rr.sent,
-        failed: rr.failed,
-        picksIncluded: rr.sent > 0 ? rr.count : 0,
-        persistenceMode,
-        source: scanResult.source,
-        matchesScanned: scanResult.matchesCount,
-        historyCount: scanResult.historyCount,
-        diagnostics: scanResult.diagnostics,
-        ...(rr.sent > 0 ? { reason: "pre_live_radar_sent" } : {}),
-      };
-    }
-
-    store.lastScan!.result = scanResult.historyCount === 0
-      ? "no_candidates_historical_results_missing"
-      : "no_candidates_after_quality_gates";
-    if (targetReadingsAll.length === 0) {
-      await sendNoPickSupervisorReport(store, targets, {
-        matches: scanResult.matchesCount,
-        history: scanResult.historyCount,
-        candidates: pool,
-        diagnostics: scanResult.diagnostics,
-        reason: scanResult.historyCount === 0 ? "Histórico ainda vazio; recolha automática em curso." : "Sem jogos pré-jogo com odds disponíveis neste ciclo.",
-      });
-    }
-    await persistStoreAsync(store);
-    return {
-      ok: true,
-      sent: 0,
-      failed: 0,
-      picksIncluded: 0,
-      persistenceMode,
-      source: scanResult.source,
-      matchesScanned: scanResult.matchesCount,
-      historyCount: scanResult.historyCount,
-      diagnostics: scanResult.diagnostics,
-      reason: scanResult.historyCount === 0
-        ? "no_candidates_historical_results_missing"
-        : "no_candidates_after_quality_gates",
-    };
-  }
-
-  let sent = 0;
-  let failed = 0;
-  let maxPicksIncluded = 0;
-  const newlySentKeys = new Set<string>();
-  const sentValueMatchIds = new Set<string>();
-  const nowTs = Date.now();
-  const contextCache = new Map<string, TelegramRichContext>();
-
-  const passesLearnedPreEdge = (p: TelegramAlertCandidate): boolean => {
-    const learn = getLearningScoreAdjustment(store.learning, p.league, p.market, "pre");
-    const boost = getLearnedMinEdgeBoost(store.learning, p.league, p.market);
-    if (learn.avoid && p.edge < TELEGRAM_MIN_EDGE + 0.05) return false;
-    return p.edge >= TELEGRAM_MIN_EDGE + boost;
-  };
-
-  const totalValueEligible = filterAlertCandidates(pool, {
-    minEv: TELEGRAM_MIN_EV,
-    minEdge: TELEGRAM_MIN_EDGE,
-    minHistoricalMatches: TELEGRAM_MIN_HISTORY,
-    maxPicks: 10,
-  }).filter(passesLearnedPreEdge).length;
-  if (targetReadingsAll.length > 0) {
-    await maybeSendDailyHeader(targetReadingsAll.length, totalValueEligible);
-  }
-
-  for (let i = 0; i < targets.length; i++) {
-    const sub = targets[i];
-    const filtered = filterAlertCandidates(pool, {
-      minEv: Math.max(TELEGRAM_MIN_EV, sub.minEv),
-      minEdge: TELEGRAM_MIN_EDGE,
-      minHistoricalMatches: TELEGRAM_MIN_HISTORY,
-      maxPicks: DAILY_SLATE_BATCH_SIZE * 2,
-      sentKeys: store.sentKeys,
-      allowedLeagues: sub.leagues.length > 0 ? sub.leagues : undefined,
-    })
-      .filter((p) => passesLearnedPreEdge(p) && !alreadySent(p.matchId) && !hasActiveTrackedPickForMatch(store.trackedPicks, p.matchId, sub.chatId, "pre"))
-      .slice(0, DAILY_SLATE_BATCH_SIZE);
-    if (filtered.length === 0) continue;
-
-    let subSentCount = 0;
-    for (const p of filtered) {
-      if (!hasTime(PREPARE_BUDGET_MS)) break;
-      if (hasActiveTrackedPickForMatch(store.trackedPicks, p.matchId, sub.chatId, "pre")) continue;
-      if (!canSendToChat(store.rateLimits, sub.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR }).allowed) continue;
-      const match = matchById.get(p.matchId);
-      const readingMatch = targetReadingsAll.find((rd) => rd.matchId === p.matchId);
-      const abstention = shouldAbstainFromPick(store.proAgents, {
-        modelProb: p.probability,
-        fairOddsProb: p.odds > 1.01 ? 1 / p.odds : null,
-        familyProbs: readingMatch?.agentSnapshot as Partial<Record<QuantFamily, number>> | undefined,
-        driftScore: store.studyState.driftScore,
-        historicalMatches: p.historicalMatches,
-        edge: p.edge,
-      });
-      if (abstention.abstain) {
-        if (match) {
-          const absRec = createPredictionAuditRecord({
-            pickId: `abstain:pre:${p.matchId}:${p.market}:${sub.chatId}`,
-            matchId: p.matchId,
-            leagueId: match.leagueId,
-            league: p.league,
-            home: match.home,
-            away: match.away,
-            phase: "pre",
-            market: p.market,
-            selection: `${p.selection} (${p.market})`,
-            odds: p.odds,
-            fairOddsProb: p.odds > 1.01 ? 1 / p.odds : null,
-            modelProb: p.probability,
-            edge: p.edge,
-            ev: p.expectedValue,
-            historicalMatches: p.historicalMatches,
-            kickoff: match.kickoff,
-            odds1x2: match.odds,
-            agentSnapshot: readingMatch?.agentSnapshot as Partial<Record<QuantFamily, number>> | undefined,
-            abstained: true,
-            abstainReason: abstention.reasons.join("; ") || "Risco agregado elevado",
-          });
-          store.predictionAudit = appendAuditRecord(store.predictionAudit, absRec);
-        }
-        continue;
-      }
-      let ctx = contextCache.get(p.matchId);
-      if (!ctx && match) {
-        ctx = await fetchTelegramRichContext(match);
-        contextCache.set(p.matchId, ctx);
-      }
-      if (sent > 0) await sleep(1100);
-      const cardText = formatSinglePickCard(
-        { ...p, book: p.book ?? match?.book ?? ctx?.book ?? null, context: ctx },
-        { appUrl }
-      );
-      const r = await sendTelegramMessage(sub.chatId, cardText);
-      if (r.ok) {
-        recordChatSend(store.rateLimits, sub.chatId);
-        store.stats.sentCount += 1;
-        store.stats.lastDigestAt = new Date().toISOString();
-        sent += 1;
-        subSentCount += 1;
-        sentValueMatchIds.add(p.matchId);
-        newlySentKeys.add(computeAlertDedupeKey("pre", p.matchId || p.pickId, p.market));
-        store.sentKeys[computeAlertDedupeKey("pre", p.matchId, "radar")] = nowTs;
-        if (match) {
-          const pickId = `pre:${p.matchId}:${p.market}:${sub.chatId}`;
-          const emittedAt = new Date(nowTs).toISOString();
-          const fairProb = p.odds > 1.01 ? 1 / p.odds : null;
-          const snap = (readingMatch?.agentSnapshot as Partial<Record<QuantFamily, number>> | undefined) ?? undefined;
-          const auditRec = createPredictionAuditRecord({
-            pickId,
-            matchId: p.matchId,
-            leagueId: match.leagueId,
-            league: p.league,
-            home: match.home,
-            away: match.away,
-            phase: "pre",
-            market: p.market,
-            selection: `${p.selection} (${p.market})`,
-            odds: p.odds,
-            fairOddsProb: fairProb,
-            modelProb: p.probability,
-            calibratedProb: p.probability,
-            edge: p.edge,
-            ev: p.expectedValue,
-            historicalMatches: p.historicalMatches,
-            emittedAt,
-            kickoff: match.kickoff,
-            odds1x2: match.odds,
-            agentSnapshot: snap,
-          });
-          store.predictionAudit = appendAuditRecord(store.predictionAudit, auditRec);
-          pushTrackedPickUnique(store, {
-            id: pickId,
-            chatId: sub.chatId,
-            messageId: r.messageId ?? null,
-            matchId: p.matchId,
-            leagueId: match.leagueId,
-            league: p.league,
-            home: match.home,
-            away: match.away,
-            market: p.market,
-            selection: `${p.selection} (${p.market})`,
-            odds: p.odds,
-            probability: Number(p.probability.toFixed(4)),
-            fairOddsProb: fairProb ? Number(fairProb.toFixed(4)) : null,
-            agentSnapshot: snap,
-            auditId: auditRec.auditId,
-            stakeUnits: computeQuarterKellyForTracking(p.probability, p.odds),
-            placedAt: emittedAt,
-            placedPhase: "pre",
-            placedMinute: null,
-            placedScore: null,
-            settledAt: null,
-            outcome: null,
-          });
-        }
-      } else {
-        store.stats.failedCount += 1;
-        store.stats.lastError = r.error ?? `HTTP ${r.status}`;
-        failed += 1;
-      }
-    }
-    maxPicksIncluded = Math.max(maxPicksIncluded, subSentCount);
-  }
-
-  for (const k of newlySentKeys) store.sentKeys[k] = nowTs;
-
-  // Send honest pre-live cards for ALL remaining unseen games of the day (up to batch limit per cycle)
-  const remainingSlots = Math.max(0, DAILY_SLATE_BATCH_SIZE - sent);
-  if (remainingSlots > 0) {
-    const radarFresh = targetReadingsAll
-      .filter((r) => !sentValueMatchIds.has(r.matchId) && !store.sentKeys[computeAlertDedupeKey("pre", r.matchId, "radar")])
-      .slice(0, remainingSlots);
-    if (radarFresh.length > 0) {
-      const rr = await sendRadarCards(radarFresh);
-      sent += rr.sent;
-      failed += rr.failed;
-      maxPicksIncluded = Math.max(maxPicksIncluded, rr.sent > 0 ? rr.count : 0);
-    }
-  }
-
-  store.lastScan!.result = sent > 0
-    ? (newlySentKeys.size > 0 ? "tips_sent" : "pre_live_radar_sent")
-    : "no_new_picks_passing_gates";
-  if (sent === 0 && scanResult.matches.filter((m) => m.phase === "pre" && m.odds).length === 0) {
-    await sendNoPickSupervisorReport(store, targets, {
-      matches: scanResult.matchesCount,
-      history: scanResult.historyCount,
-      candidates: pool,
-      diagnostics: scanResult.diagnostics,
-      reason: "Sem jogos pré-jogo com odds disponíveis neste ciclo.",
-    });
-  }
   await persistStoreAsync(store);
-
-  return {
-    ok: true,
-    sent,
-    failed,
-    picksIncluded: maxPicksIncluded,
-    persistenceMode,
-    source: scanResult.source,
-    matchesScanned: scanResult.matchesCount,
-    historyCount: scanResult.historyCount,
-    diagnostics: scanResult.diagnostics,
-    ...(sent === 0 && maxPicksIncluded === 0 ? { reason: "no_new_picks_passing_gates" } : {}),
-  };
+  // As apostas, os resultados e o resumo do dia seguem em cartão, com a página Ao vivo. O bot não manda texto por iniciativa própria.
+  return { ok: true, sent: 0, failed: 0, picksIncluded: 0, persistenceMode, source: scanResult.source, matchesScanned: scanResult.matchesCount, historyCount: scanResult.historyCount, diagnostics: scanResult.diagnostics, reason: "so_cartoes" };
 }
 
 async function handleStatus(req: ApiRequest, res: ApiResponse) {
@@ -1071,76 +509,6 @@ async function handleLiveScan(req: ApiRequest, res: ApiResponse) {
   if (!isAuthorizedCron(req)) return res.status(401).json({ error: "unauthorized" });
   const [result] = await Promise.all([withCarriedState(req, () => runScheduledLiveScan()), ensureButtons().catch(() => false)]);
   return res.status(result.reason === "telegram_not_configured" ? 503 : 200).json(result);
-}
-
-async function handleLiveWebhook(req: ApiRequest, res: ApiResponse) {
-  if (req.method !== "POST") return sendMethodNotAllowed(res, "POST");
-  res.setHeader("Cache-Control", "no-store");
-  if (!isAuthorizedWebhook(req, "TELEGRAM_WEBHOOK_SECRET") && !isAuthorizedCron(req)) {
-    return res.status(401).json({ error: "unauthorized" });
-  }
-
-  const body = parseJsonBody(req);
-  if (!body) return res.status(400).json({ error: "invalid_json" });
-
-  const event: TelegramLiveEventInput = {
-    eventId: String(body.eventId ?? body.matchId ?? "").trim().slice(0, 80),
-    matchId: String(body.matchId ?? "").trim().slice(0, 80),
-    match: String(body.match ?? "").trim().slice(0, 120),
-    league: String(body.league ?? "Futebol").trim().slice(0, 80),
-    minute: Number(body.minute),
-    score: String(body.score ?? "0-0").trim().slice(0, 20),
-    market: String(body.market ?? "").trim().slice(0, 40),
-    selection: String(body.selection ?? "").trim().slice(0, 80),
-    modelProb: Number(body.modelProb),
-    oldOdds: Number(body.oldOdds),
-    newOdds: Number(body.newOdds),
-    minEdge: typeof body.minEdge === "number" ? body.minEdge : 0.03,
-    minEv: typeof body.minEv === "number" ? body.minEv : 0.02,
-  };
-
-  if (!event.matchId || !event.match || !event.market || !Number.isFinite(event.minute)) {
-    return res.status(400).json({ error: "missing_required_fields" });
-  }
-
-  const evaluation = evaluateLiveOddsMovement(event);
-  if (!evaluation.shouldAlert) {
-    return res.status(200).json({ ok: true, alerted: false, reason: evaluation.reason });
-  }
-
-  const store = await hydrateStoreAsync();
-  const dedupeKey = computeAlertDedupeKey("live", event.eventId || event.matchId, event.market);
-  if (store.sentKeys[dedupeKey]) {
-    return res.status(200).json({ ok: true, alerted: false, reason: "already_sent" });
-  }
-
-  const targets = getTargetSubscribers(store, "live");
-  const appUrl = isValidPublicHttpUrl(process.env.APP_PUBLIC_URL);
-  const text = formatLiveEdgeAlert(event, evaluation, appUrl);
-  let sent = 0;
-
-  for (let i = 0; i < targets.length; i++) {
-    const sub = targets[i];
-    if (evaluation.newEv < sub.minEv) continue;
-    const gate = canSendToChat(store.rateLimits, sub.chatId);
-    if (!gate.allowed) continue;
-    if (i > 0) await sleep(1100);
-    const r = await sendTelegramMessage(sub.chatId, text);
-    if (r.ok) {
-      recordChatSend(store.rateLimits, sub.chatId);
-      store.stats.sentCount += 1;
-      store.stats.lastLiveAt = new Date().toISOString();
-      sent += 1;
-    } else {
-      store.stats.failedCount += 1;
-      store.stats.lastError = r.error ?? `HTTP ${r.status}`;
-    }
-  }
-
-  if (sent > 0) store.sentKeys[dedupeKey] = Date.now();
-  await persistStoreAsync(store);
-
-  return res.status(200).json({ ok: true, alerted: sent > 0, sent, evaluation });
 }
 
 /** Menu de comandos do Telegram. Se falhar, os comandos continuam a funcionar escritos à mão. */
@@ -1531,7 +899,6 @@ export default async function telegramHandler(req: ApiRequest, res: ApiResponse)
   if (action === "dispatch") return handleDispatch(req, res);
   if (action === "study") return handleStudy(req, res);
   if (action === "live-scan") return handleLiveScan(req, res);
-  if (action === "live-webhook") return handleLiveWebhook(req, res);
   if (action === "webhook") return handleBotWebhook(req, res);
   if (action === "setup-webhook") return handleSetupWebhook(req, res);
   return res.status(404).json({ error: "unknown_telegram_action" });

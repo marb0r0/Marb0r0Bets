@@ -8,7 +8,7 @@ type Side = { score: string; id: string; name: string };
 const kickoff = () => new Date(Date.now() + 2 * 3_600_000).toISOString();
 
 /** Corre o bot contra uma ESPN e um Telegram simulados. */
-test("um prognóstico por jogo antes de começar, e o apito inicial não gera mensagem", async () => {
+test("o bot não manda texto por iniciativa própria: nem jogos, nem prognósticos, nem apito inicial", async () => {
   // De madrugada o bot não anuncia jogos: o teste corre sempre à mesma hora.
   mock.timers.enable({ apis: ["Date"], now: new Date(`${new Date().toISOString().slice(0, 10)}T15:00:00Z`).getTime() });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bot-"));
@@ -41,13 +41,8 @@ test("um prognóstico por jogo antes de começar, e o apito inicial não gera me
   }) as typeof fetch;
   try {
     const { runScheduledLiveScan, runScheduledPreMatchDigest } = await import("./handlers/telegram.ts");
-    const cards = () => sent.filter((text) => text.includes("Sporting CP") && text.includes("Estoril"));
-    await runScheduledPreMatchDigest();
-    const first = cards().length;
-    assert.ok(first >= 1, "o jogo é anunciado antes de começar");
-    await runScheduledPreMatchDigest();
-    await runScheduledPreMatchDigest();
-    assert.equal(cards().length, first, "o mesmo jogo não volta a ser enviado");
+    for (let i = 0; i < 3; i++) assert.equal((await runScheduledPreMatchDigest()).ok, true);
+    assert.deepEqual(sent, [], "as apostas seguem só em cartão, com a página Ao vivo");
 
     const live = async (detail: string, home: string, away: string) => {
       state = { phase: "in", detail, home, away };

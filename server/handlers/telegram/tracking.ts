@@ -6,9 +6,8 @@ import { PRIORITY_LEAGUE_IDS } from "../../../src/lib/priority-leagues.ts";
 import type { QuantFamily } from "../../../src/lib/quant-innovations.ts";
 import { settleAuditArchiveByPickId } from "../../../src/lib/prediction-audit.ts";
 import { recordAgentErrorPostMortem, updateProAgentsHedge } from "../../../src/lib/pro-agents.ts";
-import { canSendToChat, evaluateTrackedPickOutcome, formatLearningSummary, formatPickResultAlert, recordChatSend, recordLearningOutcome, type TelegramTrackedPick } from "../../../src/lib/telegram-alerts.ts";
-import { getTargetSubscribers, sleep, sendTelegramMessage } from "../telegram.ts";
-import { type TelegramStore, AUTO_CHAT_MAX_PER_HOUR, hasTime, SEND_BUDGET_MS } from "./store.ts";
+import {  evaluateTrackedPickOutcome,  recordLearningOutcome, type TelegramTrackedPick } from "../../../src/lib/telegram-alerts.ts";
+import { type TelegramStore,  hasTime, SEND_BUDGET_MS } from "./store.ts";
 import { utcYyyymmddOffset, loadWorkspaceHistoricalResults } from "./scan.ts";
 
 export function computeQuarterKellyForTracking(probability: number, odds: number): number | null {
@@ -27,8 +26,7 @@ export function pushTrackedPickUnique(store: TelegramStore, pick: TelegramTracke
 
 /**
  * Liquida automaticamente prognósticos guardados (pré-live e ao vivo)
- * enviando 🟢 GREEN / 🔴 RED / ⚪ VOID como reply direto à mensagem original
- * e alimentando o motor de aprendizagem contínua.
+ * sem enviar nada: os resultados seguem em cartão. Continua a alimentar o motor de aprendizagem contínua.
  */
 export async function settleTrackedPicks(
   store: TelegramStore,
@@ -72,7 +70,6 @@ export async function settleTrackedPicks(
   }
 
   let settled = 0;
-  const settledChatIds = new Set<string>();
   for (const pick of pending) {
     if (!hasTime(SEND_BUDGET_MS)) break;
     const match = byId.get(pick.matchId);
@@ -85,24 +82,9 @@ export async function settleTrackedPicks(
     const outcome = evaluateTrackedPickOutcome(pick, hs, as, match.phase);
     if (!outcome) continue;
 
-    if (!canSendToChat(store.rateLimits, pick.chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) {
-      continue;
-    }
     const mm = match.detail.match(/(?:^|\D)(\d{1,3})(?:\s*(?:\+|′|')|(?:st|nd|rd|th)\s*minute)/i);
     const minute = mm ? Math.min(130, Number(mm[1])) : null;
-    const text = formatPickResultAlert(pick, outcome, {
-      homeScore: hs,
-      awayScore: as,
-      minute,
-      finished: match.phase === "post",
-    });
-    if (settled > 0) await sleep(1100);
-    const resp = await sendTelegramMessage(pick.chatId, text, {
-      replyToMessageId: pick.messageId,
-    });
-    if (resp.ok) {
-      recordChatSend(store.rateLimits, pick.chatId);
-      store.stats.sentCount += 1;
+    {
       pick.outcome = outcome;
       pick.settledAt = new Date().toISOString();
       recordLearningOutcome(store.learning, pick, outcome, pick.settledAt);
@@ -142,35 +124,7 @@ export async function settleTrackedPicks(
         minute,
         errorRootCause: rootCause,
       });
-      settledChatIds.add(pick.chatId);
       settled += 1;
-    } else {
-      store.stats.failedCount += 1;
-      store.stats.lastError = resp.error ?? `HTTP ${resp.status}`;
-    }
-  }
-
-  // Relatório automático de aprendizagem a cada 10 prognósticos decididos (GREEN + RED)
-  const decidedTotal = store.learning.totalGreen + store.learning.totalRed;
-  if (settled > 0 && hasTime(SEND_BUDGET_MS) && decidedTotal >= store.learning.lastReportAtCount + 10) {
-    const reportTargets = getTargetSubscribers(store, "pre").map((s) => s.chatId);
-    const reportChatIds = reportTargets.length > 0 ? reportTargets : Array.from(settledChatIds);
-    const summaryText = formatLearningSummary(store.learning, options?.appUrl);
-    let reportSent = 0;
-    for (const chatId of reportChatIds) {
-      if (!canSendToChat(store.rateLimits, chatId, Date.now(), { maxPerHour: AUTO_CHAT_MAX_PER_HOUR, minIntervalMs: 800 }).allowed) {
-        continue;
-      }
-      await sleep(1100);
-      const rr = await sendTelegramMessage(chatId, summaryText);
-      if (rr.ok) {
-        recordChatSend(store.rateLimits, chatId);
-        store.stats.sentCount += 1;
-        reportSent += 1;
-      }
-    }
-    if (reportSent > 0) {
-      store.learning.lastReportAtCount = decidedTotal;
     }
   }
 
