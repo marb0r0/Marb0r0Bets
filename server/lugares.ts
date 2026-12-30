@@ -6,6 +6,7 @@ import { apiSportsPlaces, type ApiPlace } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
 import { loadFinals, loadOpenGames, loadPlaces } from "./dados.ts";
 import { sharedStore, type Store } from "./memoria.ts";
+import { namesOf } from "./nomes.ts";
 
 /** Taças e provas em grupos não têm uma tabela só. */
 const NO_TABLE = new Set(["portugal-basketball-cup", "portugal-lpb-cup", "eurocup-basketball", "basketball-champions-league", "fiba-europe-cup", "europe-cup"]);
@@ -17,11 +18,6 @@ export function readTable(raw: SourceTable | null): Kept["linhas"] {
   const tables = (raw?.tables ?? []).filter((t) => t.rows?.length), rows = tables.length === 1 ? tables[0].rows! : [];
   return rows.flatMap((r): Kept["linhas"] => (r.team && Number.isInteger(r.pos) && r.pos! > 0 && (r.p ?? 0) > 0 ? [[r.team.replace(/\s*\([^)]*\)\s*$/, ""), r.pos!, rows.length]] : []));
 }
-/** Equipas que a fonte das tabelas chama por outro nome. */
-const ALSO: Record<string, readonly string[]> = {
-  "Raja Casablanca": ["Raja Club Athletic", "Raja CA", "Raja"], "Wydad AC": ["Wydad Casablanca", "Wydad Athletic Club"], "IR Tanger": ["Ittihad Tanger", "Ittihad Riadi Tanger", "IRT Tanger"], "Widad Temara": ["Wydad Temara", "Wydad de Temara"],
-  "National Bank Egypt": ["National Bank of Egypt", "National Bank", "NBE"], "Al Khalidiyah": ["Al Khaldiya", "Khaldiya", "Al Khalidiya"],
-};
 /** A equipa da tabela com o nome que a app usa. Na dúvida entre duas, nenhuma. */
 export function placeByName(lines: Kept["linhas"], name: string): [pos: number, total: number] | null {
   let best: Kept["linhas"][number] | null = null, top = 0, tied = false;
@@ -55,7 +51,7 @@ export async function allPlaces(options: { store?: Store; fetcher?: typeof fetch
   for (const w of wanted) {
     const lines = kept.get(w.id)?.linhas ?? [];
     if (w.sport === "basketball") for (const [name, pos, total] of lines) equipas[`${w.id}|${worldTeam(name)}`] = [pos, total, w.id];
-    else for (const name of names.get(w.id) ?? []) { const place = [name, ...(Object.hasOwn(ALSO, name) ? ALSO[name] : [])].reduce<ReturnType<typeof placeByName>>((found, own) => found ?? placeByName(lines, own), null); if (place) equipas[`${w.id}|${name}`] = [...place, w.id]; }
+    else for (const name of names.get(w.id) ?? []) { const place = namesOf(name).reduce<ReturnType<typeof placeByName>>((found, own) => found ?? placeByName(lines, own), null); if (place) equipas[`${w.id}|${name}`] = [...place, w.id]; }
   }
   const halls = await Promise.all((["handball", "volleyball"] as const).map((sport) => apiSportsPlaces(sport, { key: apiFootballKey(), fetcher: options.fetcher, now, ...(options.store ? { store: options.store } : {}) }).catch((): ApiPlace[] => [])));
   for (const [name, pos, total, key] of halls.flat()) equipas[`${key}|${name}`] = [pos, total, key];

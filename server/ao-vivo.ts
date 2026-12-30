@@ -4,6 +4,7 @@
  */
 import { WAITING, type LiveState } from "../src/lib/ao-vivo.ts";
 import { nameSlug } from "../src/lib/slug.ts";
+import { namesOf } from "./nomes.ts";
 import { statisticCategory, translateFootballStatName, type LineupPlayer, type MatchDetail, type MatchTimelineEvent, type TeamLineup } from "../src/lib/football.ts";
 
 const BASE = "https://sportscore.com/api/v1", SOURCE_TAG = "marb0r0-bets", PAGE = 200;
@@ -132,6 +133,9 @@ function sameCountry(league: string, slug: string | undefined): boolean | null {
   return wanted && slug ? slug.includes(wanted) : null;
 }
 
+/** O melhor de todos os nomes por que a equipa é conhecida. */
+const likeAny = (own: string, other: string): number => Math.max(...namesOf(own).map((name) => nameLikeness(name, other)));
+
 /** O jogo da fonte que corresponde ao nosso, ou `null` quando há dúvida. */
 export function findMatch(game: Wanted, rows: SourceMatch[]): SourceMatch | null {
   let best: SourceMatch | null = null, top = 0;
@@ -141,7 +145,7 @@ export function findMatch(game: Wanted, rows: SourceMatch[]): SourceMatch | null
     if (country === false) continue;
     const gap = Math.abs(Date.parse(row.time) - Date.parse(game.inicio)) / 60_000;
     if (!(gap <= 14 * 60)) continue;
-    const home = nameLikeness(game.casa, row.home), away = nameLikeness(game.fora, row.away), low = Math.min(home, away), high = Math.max(home, away);
+    const home = likeAny(game.casa, row.home), away = likeAny(game.fora, row.away), low = Math.min(home, away), high = Math.max(home, away);
     // Uma equipa só joga um jogo de cada vez: com a hora certa basta reconhecer uma delas no seu país.
     const sure = low >= 0.55 || (high >= 0.9 && country === true && (gap <= 20 || low >= 0.4));
     if (!sure) continue;
