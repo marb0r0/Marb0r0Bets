@@ -34,6 +34,7 @@ import "./styles-conversa.css";
 import "./styles-iphone.css";
 import "./styles-alinhamento.css";
 import "./styles-paginas.css";
+import "./styles-codigo.css";
 
 installStorageGuard();
 installSheetGestures();

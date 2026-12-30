@@ -265,6 +265,16 @@ export const pushOwnerMessage = (texto: string, id: string, options: { now?: num
 /** O envio automático esteve parado: só o administrador precisa de saber. */
 export const pushClockBack = (minutes: number, options: { store?: Store; send?: Sender } = {}): Promise<number> =>
   pushAll({ title: "Envio automático", body: `Esteve parado ${minutes >= 120 ? `${Math.round(minutes / 60)} horas` : `${minutes} minutos`}. Já voltou a funcionar.`, tag: "relogio", url: "/?pagina=vivo", icon: null }, (d) => d.dono === true, 6 * 3600, options);
+/** Jogos que já deviam ter acabado e que nenhuma fonte fechou: só ao administrador, e uma vez por jogo. */
+export async function pushLate(games: ReadonlyArray<{ matchId: string; match: string }>, options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
+  const store = options.store ?? defaultStore(), now = options.now ?? Date.now(), mine = (d: Device) => d.dono === true && !isQuiet(d.prefs, now);
+  const told = (await store.get<string[]>("por-fechar").catch(() => null)) ?? [], fresh = games.filter((g) => !told.includes(g.matchId));
+  // Sem ninguém para avisar agora, o jogo não fica marcado: avisa-se depois das horas de silêncio.
+  if (!fresh.length || !Object.values(await readRegistry(store)).some(mine)) return 0;
+  await store.set("por-fechar", [...told, ...fresh.map((g) => g.matchId)].slice(-200), 7 * DAY);
+  const names = fresh.slice(0, 3).map((g) => g.match).join(", ");
+  return pushAll({ title: fresh.length === 1 ? "Falta um resultado" : `Faltam ${fresh.length} resultados`, body: `${names}${fresh.length > 3 ? " e outros" : ""}. ${fresh.length === 1 ? "Já devia ter acabado" : "Já deviam ter acabado"} e nenhuma fonte deu o resultado.`, tag: "por-fechar", url: "/?pagina=resultados", icon: null }, mine, 6 * 3600, options);
+}
 /** Avisa quando só falta um jogo para uma múltipla ficar certa: uma vez por múltipla e por aparelho. */
 export async function pushMultis(list: readonly Multi[], options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
   const now = options.now ?? Date.now(), store = options.store ?? defaultStore(), send = options.send ?? sendPush;

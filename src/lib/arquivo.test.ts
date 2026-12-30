@@ -42,3 +42,11 @@ test("as escolhas das outras modalidades também ficam seladas", () => {
   assert.deepEqual(checkSeals(hash, blocks, done).alterados, []);
   assert.deepEqual(checkSeals(hash, blocks, { ...done, modalidades: [old, { ...mine, won: false, score: "1–0" }, twin] }).alterados, ["f|m-normais|n|x"]);
 });
+
+test("uma correção à mão chega ao arquivo e pode desfazer-se", () => {
+  const p = { day: "2026-12-29", tier: "normais" as const, matchId: "c1", match: "A – B", kickoff: "2026-12-29T20:00:00Z", market: "1", title: "A vence", probability: 0.7, odds: 1.43, won: false, score: "0–1" }, month = (x: object) => ({ ...EMPTY_MONTH, futebol: [x as typeof p] }), at = Date.parse("2026-12-30T12:00:00Z");
+  const fixed = archivePicks(month({ ...p, won: true, score: "2–1", antes: { won: false, score: "0–1" } }), () => month(p), at).get("2026-12")!;
+  assert.deepEqual([fixed.futebol[0].won, fixed.futebol[0].antes], [true, { won: false, score: "0–1" }]);
+  assert.deepEqual(archivePicks(month(p), () => fixed, at).get("2026-12")!.futebol[0], p);
+  assert.equal(archivePicks(month({ ...p, won: true }), () => month(p), at).size, 0, "sem correção, o arquivo não muda");
+});

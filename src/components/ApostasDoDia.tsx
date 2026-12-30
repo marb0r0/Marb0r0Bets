@@ -12,6 +12,9 @@ import type { Origin } from "../lib/lista-prognosticos";
 import type { AnySport } from "../lib/multi-sport-types";
 import FiltroDesporto, { type SportChoice } from "./FiltroDesporto";
 import SportIcon from "./SportIcon";
+import { PorResultado } from "./ResultadosEmFalta";
+import { manualKey } from "../lib/resultado-manual";
+import { isAdmin } from "../lib/role";
 
 const two = (value: number) => value.toFixed(2).replace(".", ",");
 const timeOf = (iso: string) => lisbonTime(iso);
@@ -24,16 +27,21 @@ const kindOf = (p: LivePick): Kind => (p.won !== undefined ? "fechada" : p.agora
 const ORDER: Record<Kind, number> = { vivo: 0, espera: 1, porJogar: 2, fechada: 3 };
 
 /** Uma aposta numa linha: como está, o jogo com o marcador e a odd. */
-export function LinhaAposta({ p }: { p: LivePick }) {
+export function LinhaAposta({ p, corrigir = false }: { p: LivePick; /** Mostra o botão de corrigir. */ corrigir?: boolean }) {
+  const [open, setOpen] = useState<"" | "aberto" | "guardado">("");
   const kind = kindOf(p), result = p.won ?? p.agora?.decidida ?? null;
   return (
     <li className={kind === "vivo" ? "is-vivo" : undefined}>
       <span className={result === true ? "is-won" : result === false ? "is-lost" : "is-open"}>
         {result === true ? <Check size={16} aria-label={p.won === undefined ? "Já ganha" : "Certa"} /> : result === false ? <X size={16} aria-label={p.won === undefined ? "Já perdida" : "Errada"} /> : <Clock size={15} aria-label={kind === "vivo" ? "A decorrer" : kind === "espera" ? "À espera do resultado" : "Por jogar"} />}
       </span>
-      <span><strong>{p.title}</strong><small>{p.sport && p.sport !== "football" && <SportIcon sport={p.sport} size={14} />}{p.match}{p.vivo ? ", ao vivo" : ""}{p.score ? `, ${p.score}` : ""}</small></span>
+      <span><strong>{p.title}</strong><small>{p.sport && p.sport !== "football" && <SportIcon sport={p.sport} size={14} />}{p.match}{p.vivo ? ", ao vivo" : ""}{p.score ? `, ${p.score}` : ""}{p.antes ? `. Corrigida à mão, estava ${p.antes.nula ? "a não contar" : p.antes.won ? "certa" : "errada"}` : ""}</small></span>
       {p.agora ? <span className="linha-vivo"><b>{p.agora.marcador}</b><small>{p.agora.detalhe}</small></span> : kind === "porJogar" ? <time dateTime={p.kickoff}>{timeOf(p.kickoff)}</time> : kind === "espera" ? <small>à espera</small> : null}
       <b>{two(p.odds)}</b>
+      {corrigir && kind === "fechada" && <div className="corrigir">
+        {open === "guardado" ? <small role="status">Guardado. Aparece para todos dentro de 10 minutos.</small> : <button type="button" className="link-btn" aria-expanded={open === "aberto"} aria-label={`Corrigir: ${p.title}, ${p.match}`} onClick={() => setOpen(open ? "" : "aberto")}>{open ? "Fechar" : "Corrigir"}</button>}
+        {open === "aberto" && <div className="em-falta-linha"><PorResultado chave={manualKey(p)} title={p.title} corrige onDone={() => setOpen("guardado")} /><small>O resultado antigo continua à vista, com a nota de que foi corrigido à mão.</small></div>}
+      </div>}
     </li>
   );
 }
@@ -72,7 +80,7 @@ export default function ApostasDoDia({ day, so, own = [], matches }: { day: stri
         </div>}
       </div>
       {!so && counts.size > 1 && <div className="apostas-dia-desportos"><FiltroDesporto value={sport} onChange={setSport} counts={counts} /></div>}
-      {picks.length > 0 && <ul className="day-results">{(all ? rows : rows.slice(0, SHOWN)).map(({ p, origem }) => <LinhaAposta key={`${origem}:${p.tier}:${p.matchId}:${p.market}:${p.title}`} p={p} />)}</ul>}
+      {picks.length > 0 && <ul className="day-results">{(all ? rows : rows.slice(0, SHOWN)).map(({ p, origem }) => <LinhaAposta key={`${origem}:${p.tier}:${p.matchId}:${p.market}:${p.title}`} p={p} corrigir={!so && isAdmin()} />)}</ul>}
       {!all && <button type="button" className="secondary-btn" onClick={() => setOpenDay(day)}>Mostrar todas as {picks.length}</button>}
     </section>
   );

@@ -1,7 +1,7 @@
 /** Escolhas do dia das outras modalidades: gravadas antes dos jogos, iguais para todos, e fechadas com o resultado. */
 import { betOutcome, innerTotals, type SportTierBet } from "./apostas-modalidades.ts";
 import { PER_TIER, TIERS, type TierId } from "./bet-tiers.ts";
-import type { SavedPick } from "./day-picks.ts";
+import { wideBraked, type SavedPick } from "./day-picks.ts";
 import type { MultiSportEvent, OtherSport } from "./multi-sport-types.ts";
 import { measuredTiers } from "./pontos.ts";
 import { leagueKeyOf, sportTiers } from "./sport-card.ts";
@@ -100,6 +100,6 @@ export function updateSportPicks(saved: SavedSportPick[], events: MultiSportEven
   const own = kept.filter((p) => p.day === today), room = Object.fromEntries(TIERS.map(({ id }) => [id, PER_TIER - own.filter((p) => p.tier === id && !p.mais).length])) as Record<TierId, number>;
   const fresh = pickSports(options.board, { now: options.now, taken: kept, room });
   const usual = TIERS.flatMap(({ id }) => fresh[id].map((pick) => toSavedSportPick(pick, today)));
-  const wide = pickWideSports(options.board, { now: options.now, taken: [...kept, ...usual], room: WIDE_SPORTS - own.filter((p) => p.mais).length });
+  const wide = pickWideSports(options.board, { now: options.now, taken: [...kept, ...usual], room: (wideBraked(kept) ? WIDE_SPORTS / 2 : WIDE_SPORTS) - own.filter((p) => p.mais).length });
   return [...kept, ...usual, ...wide.map((pick) => toSavedSportPick(pick, today))];
 }

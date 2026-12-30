@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyManual, isManual, manualMultis, mergeManual, missingResults, type Manual } from "./resultado-manual.ts";
+import { applyManual, isManual, lateGames, manualMultis, mergeManual, missingResults, type Manual } from "./resultado-manual.ts";
 import type { Multi } from "./multiplas.ts";
 
 const NOW = Date.parse("2026-12-29T23:00:00Z"), at = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -25,4 +25,28 @@ test("lista o que falta sem repetir, e a múltipla fecha com a perna posta à m�
   const leg = (matchId: string, title: string, won?: boolean) => ({ ...pick(matchId, title, -5), market: "1", probability: 0.8, ...(won === undefined ? {} : { won }) }), multi = { id: "2026-12-29|1", day: "2026-12-29", em: at(-9), pernas: [leg("1", "X"), leg("9", "Q", true)] } as Multi;
   assert.equal(manualMultis([multi], [by("1|X")], NOW)[0].won, true);
   assert.equal(manualMultis([multi], [by("5|X")], NOW)[0], multi);
+});
+
+test("uma correção troca um resultado já conhecido, guarda o antigo e pode desfazer-se", () => {
+  const list = [pick("1", "X", -5, { won: false, score: "1–0" })];
+  assert.equal(applyManual(list, [by("1|X")])[0].won, false, "sem ser correção, o que veio da fonte não muda");
+  const fixed = applyManual(list, [by("1|X", { corrige: true, score: "1–1" })]);
+  assert.deepEqual(fixed.map((p) => [p.won, p.score, p.posto, p.antes]) as unknown, [[true, "1–1", "dono", { won: false, score: "1–0" }]]);
+  assert.deepEqual(applyManual(fixed, [by("1|X", { corrige: true, score: "1–1" })]), fixed, "aplicar outra vez não muda nada");
+  assert.deepEqual(applyManual(fixed, [by("1|X", { corrige: true, won: false })]), list, "voltar ao que a fonte deu desfaz a correção");
+const own = applyManual([pick("1", "X", -5)], [by("1|X", { won: false, score: "0–1" })]);
+  assert.deepEqual(applyManual(own, [by("1|X", { corrige: true })])[0].antes as unknown, { won: false, score: "0–1" }, "também guarda o que o próprio administrador tinha posto");
+  assert.equal(isManual(by("1|X", { corrige: true, won: undefined, nula: true })), false, "uma aposta decidida não se tira da conta");
+  assert.deepEqual([isManual(by("1|X", { corrige: true })), isManual(by("1|X", { corrige: true, de: "fonte" }))], [true, false]);
+});
+test("a correção de uma perna volta a fechar a múltipla, e só ela", () => {
+  const leg = (matchId: string, won: boolean) => ({ ...pick(matchId, "X", -5), market: "1", probability: 0.8, won, score: "1–0" }), multi = { id: "m", day: "2026-12-29", em: at(-9), pernas: [leg("1", false), leg("2", true)], won: false, fim: at(-2) } as Multi;
+  assert.equal(manualMultis([multi], [by("1|X")], NOW)[0], multi);
+  const next = manualMultis([multi], [by("1|X", { corrige: true })], NOW)[0];
+  assert.deepEqual([next.won, next.fim, next.pernas[0].antes], [true, multi.fim, { won: false, score: "1–0" }] as never);
+  assert.equal(manualMultis([next], [by("1|X", { corrige: true })], NOW)[0], next);
+});
+test("no futebol dos campeonatos abertos avisa-se mais cedo, e nunca com o jogo a decorrer", () => {
+  const list = [pick("om-mar-1-x", "X", -2.5), pick("om-mar-1-y", "X", -2), pick("401", "X", -2.5), pick("om-sui-cup-z", "X", -2.5), pick("om-mar-1-w", "X", -2.5, { agora: {} }), pick("b", "X", -3, { sport: "basketball" }), pick("t", "X", -4, { sport: "tennis" }), pick("om-old", "X", -30)];
+  assert.deepEqual(lateGames(list, NOW).map((g) => g.matchId), ["om-mar-1-x"]);
 });

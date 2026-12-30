@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { addOpenGames } from "../../server/open-games.ts";
 import { accepts } from "../../server/telegram-inscritos.ts";
-import { advance, EMPTY_FEED, LONG_MAX_P, LONG_MIN_P, HIGH_MAX_P, HIGH_MIN_P, isTip, liveGroupOf, TIP_GAP, type Feed, type LiveTip } from "./conversa.ts";
+import { advance, highProven, EMPTY_FEED, LONG_MAX_P, LONG_MIN_P, HIGH_MAX_P, HIGH_MIN_P, isTip, liveGroupOf, TIP_GAP, type Feed, type LiveTip } from "./conversa.ts";
 import { advanceSports } from "./conversa-outras.ts";
 import { totalFromDraw, type Board, type MatchView } from "./football.ts";
 import { bookWeight } from "./experiencia.ts";
@@ -146,4 +146,9 @@ test("golos, golos anulados, expulsões e o fim contam nos jogos das múltiplas 
   assert.deepEqual(events[4].apostas, [{ titulo: "Mais de 0,5 golos", won: true }, { titulo: "Benfica vence", won: true }]);
   // Um jogo de que ninguém falou não dá notícias.
   assert.equal(advance(advance(EMPTY_FEED, { matches: [game()], now: T0, paused: true }), { matches: [game({ homeScore: 1 })], now: T0 + MIN, paused: true }).eventos.length, 0);
+});
+
+test("as de odd alta só saem mais vezes depois de provarem, e ao fim de 30 decididas", () => {
+  const list = (n: number, won: number) => Array.from({ length: n }, (_, i) => ({ probability: 0.57, market: "Over 2,5", alta: true as const, won: i < won }));
+  assert.deepEqual([highProven(list(20, 20)), highProven(list(40, 24)), highProven(list(40, 20)), highProven(list(40, 24).map((t) => ({ ...t, sport: "basketball" as const })))], [false, true, false, false]);
 });

@@ -77,6 +77,7 @@ import { DayPicker } from "./components/DayPicker";
 import { PullToRefresh } from "./components/PullToRefresh";
 import { HighlightsBar } from "./components/HighlightsBar";
 import { clampOffset, dayOffset, dayText, MAX_DAY_OFFSET } from "./lib/calendar-month";
+import CodigoBetclic from "./components/CodigoBetclic";
 import { applyRole, isAdmin, lastSession, rememberSession } from "./lib/role";
 import AccessGate from "./components/AccessGate";
 import AppErrorBoundary, { PanelSkeleton } from "./components/AppErrorBoundary";
@@ -1492,6 +1493,7 @@ export default function App() {
           ))}
         </nav>
 
+        <CodigoBetclic />
         <div className="sidebar-footer">
           <div className="sidebar-tools-footer">
             <div className="sidebar-quick">

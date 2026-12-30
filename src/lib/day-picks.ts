@@ -152,6 +152,16 @@ const WIDE_MARKETS: ReadonlyArray<[market: string, group: string, semOdds: boole
 const wideRoom = (past: readonly SavedPick[]) => (wideBraked(past) ? WIDE_SHOWN / 2 : WIDE_SHOWN);
 /** Com 60 decididas, se falharem claramente mais do que o prometido, sai metade até voltarem ao normal. */
 export const wideBraked = (past: readonly SavedPick[]): boolean => missing(past.filter((p) => p.mais && p.won !== undefined).slice(-200), WIDE_PROOF);
+const WIDE_VERDICT = 100;
+/** Se as de mais jogos estão a cumprir, em palavras. Só se conclui com 100 decididas. */
+export function wideVerdict(past: readonly SavedPick[]): { texto: string; estado: "cedo" | "cumpre" | "falha" } | null {
+  const done = past.filter((p) => p.mais && p.won !== undefined), won = done.filter((p) => p.won).length, said = done.reduce((s, p) => s + p.probability, 0);
+  if (!done.length) return null;
+  const facts = `${won} certas em ${done.length}, previstas ${Math.round(said)}`;
+  if (done.length < WIDE_VERDICT) return { estado: "cedo", texto: `Apostas de mais jogos: ${facts}. Ainda é cedo: conclui-se às ${WIDE_VERDICT}.` };
+  const spread = Math.sqrt(done.reduce((s, p) => s + p.probability * (1 - p.probability), 0)), ok = said - won <= 2 * spread;
+  return { estado: ok ? "cumpre" : "falha", texto: `Apostas de mais jogos: ${facts}. ${ok ? "Sem falha clara até agora." : "Acertam claramente menos do que o prometido."}` };
+}
 const isWide = (odd: number) => Math.round(odd * 100) >= WIDE_ODD * 100;
 /** A hipótese de cada tipo desta lista num jogo, sem o que se aprendeu com os resultados deste registo. */
 export function wideChances(match: Pick<MatchView, "phase" | "homeXg" | "awayXg" | "modelRaw" | "consensus" | "odds" | "marketTotal">): Array<{ market: string; group: string; probability: number }> {
@@ -262,6 +272,8 @@ export type SavedPick = {
   melhor?: { casa: string; odd: number };
   /** Versão do modelo que fez a escolha. */
   v?: string;
+  /** Resultado corrigido à mão pelo administrador: o que a fonte tinha dado. */
+  antes?: { won?: boolean; nula?: true; score?: string };
   /** Hipótese antes da revisão da categoria, quando houve uma. */
   base?: number;
   /** Hipótese que as odds de fecho davam a esta aposta. */

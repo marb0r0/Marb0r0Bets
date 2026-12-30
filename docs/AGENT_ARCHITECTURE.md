@@ -551,7 +551,7 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 
 - `server/resultados.ts` pergunta à API-Sports pelo que devia ter acabado há mais de três horas e meia: um pedido por desporto e dia, de duas em duas horas. No futebol valem os 90 minutos.
 - O que sobrar aparece ao administrador em Resultados. O pedido exige a sessão dele. Cada resultado fica marcado com a origem (`posto`) e a recolha guarda-o em `manuais.json`.
-- Um resultado que já veio da fonte habitual não se troca. A mudança de um resultado já selado continua a acusar no selo.
+- Um resultado que já veio da fonte habitual só se troca com o botão Corrigir do administrador (`corrige`), e nunca para "Não conta". O antigo fica em `antes`, à vista de todos, no arquivo e no selo. A mudança de um resultado já selado continua a acusar no selo.
 
 ## Contagem por dia
 - Uma aposta conta no dia em que o jogo começa em Portugal, das 00:00 às 23:59 (`gameDay` em `hora.ts`). Antes, as outras modalidades contavam pelo dia dos Estados Unidos e as ao vivo pela hora do envio: a mesma noite aparecia em dois dias. Com os dados de 30/12, 46 apostas mudaram de dia e o total ficou igual (410).
@@ -592,3 +592,10 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 - Não abrem cartões de golos na conversa: num sábado eram dezenas. O resultado sai no cartão "Pré live, resultados".
 - **Ao vivo ficou igual.** Nas odds de 1,50 a 2 do futebol ao vivo estavam certas 2 em 9, para 5 previstas: ainda é pouco para concluir, mas não é altura de enviar mais.
 - **Lucro.** Não está provado: a prova diz que acertam o que prometem.
+
+## Os 5 pontos de 30 de dezembro de 2026
+- **Odds de 1,50 a 2 ao vivo.** No futebol estavam certas 2 em 9, para 5 previstas. Não se encontrou falha no modelo: em 15 535 casos ao intervalo, "a equipa marca" prometia 54,9% e deu 56,3%, e no teste em segredo iam 9 em 13. Tipos que ficavam mais de 1 ponto abaixo nessa altura do jogo deixam de sair (6 144 casos, 54,2/52,4); os que ficam dão 55,3/56,3 em 76 406 casos.
+- **Enviar mais** só com prova: 30 decididas nas últimas 60, a acertar pelo menos o prometido, passam os limites de 4 por hora e 14 por dia para 6 e 20 (`highProven`). Cantos e remates não contam para isto.
+- **Campeonatos novos:** quatro ingleses do sétimo escalão e as duas segundas de Gales. A prova é curta: 457 jogos, 2 510 casos, 57,3/57,1 nos tipos usados, e a Isthmian e o Norte de Gales um pouco abaixo. Valem as mesmas defesas: 10 jogos por equipa, 8 por dia sem odds e o travão. As odds só aparecem perto do jogo.
+- **Aviso rápido:** um jogo de futebol sem marcador 2 h 20 depois da hora avisa o telemóvel do administrador, uma vez, e aparece na página Hoje dele. Nas taças e nas provas da ESPN espera 3 h 30.
+- **Código da Betclic:** `CodigoBetclic.tsx`, na barra lateral, marcado como publicidade, com as condições, a licença e a ajuda.

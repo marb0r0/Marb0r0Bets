@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createECDH, randomBytes } from "node:crypto";
 import * as webpush from "web-push";
-import { pushDayBet, pushKeys, pushMultis, readDevice, register, runAlerts, unregister, type Device, type Message, type Sender, type Store } from "./avisos.ts";
+import { pushDayBet, pushKeys, pushLate, pushMultis, readDevice, register, runAlerts, unregister, type Device, type Message, type Sender, type Store } from "./avisos.ts";
 import { DEFAULT_ALERTS, gameNews, newsFor, type WatchGame } from "../src/lib/avisos-regras.ts";
 import { favoriteFrom } from "../src/lib/favoritos.ts";
 import { resetDadosForTests } from "./dados.ts";
@@ -125,4 +125,17 @@ test("o aviso de que só falta um jogo sai uma vez por aparelho e espera pelo fi
   assert.equal(await pushMultis([multi], { now: now + 2 * 3_600_000, store, send }), 1);
   assert.equal(await pushMultis([multi], { now: now + 3 * 3_600_000, store, send }), 0);
   assert.match(sent[0], /Múltipla 1: só falta um jogo/);
+});
+
+test("um resultado em falta avisa só o administrador, uma vez por jogo", async () => {
+  const store = memory(), now = Date.parse("2026-12-30T18:30:00Z"), sent: string[] = [], send: Sender = async (device, text) => { sent.push(`${device.s.endpoint.slice(-3)} ${(JSON.parse(text) as Message).title}`); return 201; };
+  const games = [{ matchId: "om-1", match: "Widad Temara – Raja Casablanca" }];
+  await register(readDevice(body(), now)!, store);
+  assert.equal(await pushLate(games, { now, store, send }), 0, "sem aparelho do administrador não se marca nada");
+  const own = readDevice(body({ sub: { endpoint: "https://fcm.googleapis.com/fcm/send/dono", keys: client() } }), now)!;
+  own.dono = true;
+  await register(own, store);
+  assert.equal(await pushLate(games, { now, store, send }), 1);
+  assert.deepEqual(sent, ["ono Falta um resultado"]);
+  assert.equal(await pushLate(games, { now: now + 60_000, store, send }), 0);
 });

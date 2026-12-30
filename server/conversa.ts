@@ -3,7 +3,7 @@ import { priceKey, readLivePrices } from "../src/lib/casas.ts";
 import { advancePace, type PaceModel } from "../src/lib/conversa-cantos.ts";
 import { advanceNba, isNbaTip, sportOfEvent, type LiveModels, type NbaBox, type NbaLive } from "../src/lib/conversa-nba.ts";
 import { advanceSports } from "../src/lib/conversa-outras.ts";
-import { advance, EMPTY_FEED, isSmall, isTip, liveGroupOf, makeTip, mergeTips, SMALL, tipKey, type Feed, type Refs, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
+import { advance, highProven, EMPTY_FEED, isSmall, isTip, liveGroupOf, makeTip, mergeTips, SMALL, tipKey, type Feed, type Refs, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
 import { onGameDay } from "../src/lib/hora.ts";
 import { setElo } from "../src/lib/elo.ts";
 import { leaguesOnDay } from "../src/lib/ligas-modalidades.ts";
@@ -14,12 +14,13 @@ import { askApi } from "./api-sports.ts";
 import { apiFootballKey } from "./env.ts";
 import { isOpenSpecial, type SpecialPick } from "../src/lib/especiais.ts";
 import { followPre, prePicks } from "../src/lib/pre-vivo.ts";
-import { applyManual, manualMultis } from "../src/lib/resultado-manual.ts";
+import { applyManual, lateGames, manualMultis } from "../src/lib/resultado-manual.ts";
 import { experienceOf, TRIAL_CASES } from "../src/lib/experiencia.ts";
 import { pausedTypes, typeStates } from "../src/lib/tipos.ts";
 import { countMultis, isOpenMulti, isOpenLeg, mergeMultis, oneToGo, type Multi, type MultiFile } from "../src/lib/multiplas.ts";
 import { followMultis } from "../src/lib/multiplas-vivo.ts";
 import { marketTitle } from "../src/lib/bet-tiers.ts";
+import { calledOff } from "../src/lib/percentagem.ts";
 import { allFootball, dayOf } from "../src/lib/day-picks.ts";
 import { footballDateKey, type Board, type MatchView } from "../src/lib/football.ts";
 import { loadElo, loadLearning, loadLiveMeasure, loadLiveTest, loadLiveTips, loadMultis, loadNbaLive, loadPoints, loadPace, loadManual, loadPublicPicks, loadSportPicks } from "./dados.ts";
@@ -32,7 +33,7 @@ import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, REFUSED = 10 * 60_000, SAME_PRICES = 3 * 60_000, KEEP = 10 * DAY, HOUR = 3_600_000;
 export const conversaStore = (): Store => sharedStore("conversa-v1");
-type Options = { manual?: typeof loadManual; picks?: typeof loadPublicPicks; sportPicks?: typeof loadSportPicks; players?: (sport: "nba" | "nhl") => Promise<NbaLive | null>; boxes?: (events: readonly MultiSportEvent[], tips: readonly LiveTip[], models: LiveModels) => Promise<Map<string, NbaBox>>; pace?: () => Promise<PaceModel | null>; specials?: () => Promise<{ escolhas: SpecialPick[]; ausentes?: Absent[] } | null>; pushOut?: (list: Absent[]) => Promise<number>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
+type Options = { manual?: typeof loadManual; pushLate?: (list: ReturnType<typeof lateGames>) => Promise<number>; picks?: typeof loadPublicPicks; sportPicks?: typeof loadSportPicks; players?: (sport: "nba" | "nhl") => Promise<NbaLive | null>; boxes?: (events: readonly MultiSportEvent[], tips: readonly LiveTip[], models: LiveModels) => Promise<Map<string, NbaBox>>; pace?: () => Promise<PaceModel | null>; specials?: () => Promise<{ escolhas: SpecialPick[]; ausentes?: Absent[] } | null>; pushOut?: (list: Absent[]) => Promise<number>; pushMulti?: (list: Multi[]) => Promise<number>; multis?: () => Promise<MultiFile | null>; now?: number; store?: Store; board?: (date: string) => Promise<Board | null>; prices?: (matches: readonly MatchView[], now: number) => Promise<LivePrice | null>; events?: (now: number, measure: LiveMeasure) => Promise<MultiSportEvent[]>; push?: (tips: LiveTip[]) => Promise<number>; cards?: (feed: Feed) => Promise<unknown> };
 /** Há jogos ou apostas a decorrer? E quando começa o próximo jogo? É o que marca o passo do relógio. */
 export type Pulse = { ativo: boolean; proximo: number | null; /** Só há outras modalidades a decorrer. */ semFutebol?: true };
 let pulse: { em: number; valor: Pulse } | null = null;
@@ -108,7 +109,7 @@ async function turn(options: Options): Promise<Feed> {
   const events = await eventsSoon;
   mark("modalidades");
   const pre = prePicks({ futebol: football, outras: sportPicks, especiais: (specials?.escolhas ?? []).filter(isOpenSpecial) }, { matches: byId, events: events ?? [] });
-  const experience = learn(false), sportExperience = learn(true), turnOf = { matches: [...byId.values()], picks: pre, now, paused, measure, experience, tipos: sent, recusadas: new Set(Object.keys(refused)), refs };
+  const experience = learn(false), sportExperience = learn(true), turnOf = { matches: [...byId.values()], picks: pre, now, paused, measure, experience, tipos: sent, folga: highProven(past), recusadas: new Set(Object.keys(refused)), refs };
   let next = advance(feed, turnOf);
   const had = new Set(feed.apostas.map(tipKey)), born = next.apostas.filter((t) => !had.has(tipKey(t)));
   if (born.length) {
@@ -153,6 +154,10 @@ async function turn(options: Options): Promise<Feed> {
   pulse = { em: Date.now(), valor: beat };
   const fresh = saved.apostas.filter((t) => !had.has(tipKey(t)) && !t.bot && now - Date.parse(t.em) < 60_000);
   if (fresh.length) await (options.push ?? (async (tips) => (await import("./avisos.ts")).pushTips(tips, { now })))(fresh).catch(() => 0);
+  // Um jogo de futebol que está no quadro, já devia ter acabado e continua sem marcador: o administrador fica a saber logo.
+  const waits = (id: string) => { const m = byId.get(id); return m?.phase === "post" && m.homeScore === null && !calledOff(m.detail); };
+  const stuck = lateGames([...football, ...saved.apostas.filter((t) => !t.sport), ...(saved.multiplas ?? []).filter(isOpenMulti).flatMap((m) => m.pernas.filter((l) => isOpenLeg(l) && !l.sport))].filter((p) => waits(p.matchId)), now);
+  if (stuck.length) await (options.pushLate ?? (async (list) => (await import("./avisos.ts")).pushLate(list, { now })))(stuck).catch(() => 0);
   const almost = oneToGo(saved.multiplas ?? []);
   if (almost.length) await (options.pushMulti ?? (async (list) => (await import("./avisos.ts")).pushMultis(list, { now })))(almost).catch(() => 0);
   if (specials?.ausentes?.length) { await (options.specials ? Promise.resolve() : markTold(specials.ausentes)).catch(() => undefined); await (options.pushOut ?? (async (list) => (await import("./avisos.ts")).pushAbsent(list, { now })))(specials.ausentes).catch(() => 0); }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { TIERS, type TierId } from "../lib/bet-tiers";
 import type { ArchiveMonth } from "../lib/arquivo";
 import { fetchArchive, fetchArchiveMonths, fetchPublicPicks } from "../lib/dados-client";
-import { againstBooks, allFootball, betKind, dayOf, FEW, groupResults, realReturn, fairPriced, sinceText, tally, type SavedPick } from "../lib/day-picks";
+import { againstBooks, allFootball, betKind, dayOf, FEW, groupResults, realReturn, fairPriced, sinceText, tally, wideVerdict, type SavedPick } from "../lib/day-picks";
 import { useRegisto } from "../hooks/useRegisto";
 import Evolucao from "./Evolucao";
 import { SeloRegisto } from "./SeloRegisto";
@@ -43,7 +43,7 @@ export default function PublicResults() {
     ...(sport === "tudo" || sport === "vivo" ? (month ? old?.vivo : registry.vivo) ?? [] : []),
   ], [registry, sport, month, old]);
   const since = useMemo(() => sinceText([...registry.futebol, ...registry.outras, ...registry.vivo], dayOf(new Date().toISOString())), [registry]);
-  const done = useMemo(() => tally(picks).done, [picks]), money = useMemo(() => realReturn(picks), [picks]), good = useMemo(() => realReturn(fairPriced(picks)), [picks]), duel = useMemo(() => againstBooks(picks), [picks]);
+  const done = useMemo(() => tally(picks).done, [picks]), money = useMemo(() => realReturn(picks), [picks]), good = useMemo(() => realReturn(fairPriced(picks)), [picks]), duel = useMemo(() => againstBooks(picks), [picks]), verdict = useMemo(() => wideVerdict(picks), [picks]), fixed = picks.filter((p) => p.antes).length;
   const { byDay, byBet } = useMemo(() => groupResults(picks), [picks]);
   const [paused, setPaused] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => { let active = true; void fetchPublicPicks().then((file) => { if (active) setPaused(new Map((file?.tipos ?? []).filter((t) => t.pausa).map((t) => [betKind(t.tipo), pauseText(t)]))); }); return () => { active = false; }; }, []);
@@ -71,6 +71,8 @@ export default function PublicResults() {
           <>
             {done < FEW && <p className="muted-inline">Ainda é cedo: com {done} apostas fechadas, estas percentagens mudam muito.</p>}
             <ul className="hit-bars">{TIERS.map(({ id, name }) => <TierBar key={id} id={id} name={name} picks={picks.filter((p) => p.tier === id && !p.grande && !p.mais)} />)}{picks.some((p) => p.mais && p.won !== undefined) && <TierBar id="normais" name="Mais jogos, desde 1,50" picks={picks.filter((p) => p.mais)} />}{picks.some((p) => p.grande && p.won !== undefined) && <TierBar id="arriscadas" name="Odds de 2 a 4" picks={picks.filter((p) => p.grande)} />}</ul>
+            {verdict && <p className="muted-inline" role="status">{verdict.texto}</p>}
+            {fixed > 0 && <p className="muted-inline">{fixed === 1 ? "1 resultado foi corrigido" : `${fixed} resultados foram corrigidos`} à mão pelo administrador. O que a fonte tinha dado está à vista na lista de cada dia.</p>}
             <dl className="results-money">
               <div><dt>Com odd de uma casa</dt><dd>{money.casos ? <><b className={money.porEuro >= 0 ? "text-positive" : "text-danger"}>{money.porEuro >= 0 ? "+" : "−"}{Math.abs(money.porEuro * 10).toFixed(2).replace(".", ",")} €</b> por cada 10 € apostados, em {money.casos} {money.casos === 1 ? "aposta" : "apostas"}{money.casos < FEW ? ". Ainda são poucas" : ""}.</> : "Ainda sem apostas fechadas."}</dd></div>
               {good.casos > 0 && <div><dt>Quando o preço compensava</dt><dd>{good.casos < FEW ? `Precisa de ${FEW} apostas; há ${good.casos}.` : <><b className={good.porEuro >= 0 ? "text-positive" : "text-danger"}>{good.porEuro >= 0 ? "+" : "−"}{Math.abs(good.porEuro * 10).toFixed(2).replace(".", ",")} €</b> por cada 10 €, em {good.casos} apostas.</>}</dd></div>}
