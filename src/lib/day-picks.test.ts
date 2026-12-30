@@ -104,3 +104,15 @@ test("mais jogos: sem odds só entram equipas com jogos que cheguem, e o travão
   const past = (won: number) => Array.from({ length: 80 }, (_, i): SavedPick => ({ day: "2026-12-01", tier: "arriscadas", matchId: `p${i}`, match: "A – B", kickoff: "2026-12-01T20:00:00Z", market: "Over 2,5", title: "", probability: 0.58, odds: 1.72, mais: true, won: i < won }));
   assert.deepEqual([wideBraked(past(46)), wideBraked(past(30)), wideBraked(past(10).slice(0, 50))], [false, true, false]);
 });
+
+test("mais jogos: juntá-las não apaga as habituais de amanhã, que se refazem na recolha seguinte", () => {
+  const next = Array.from({ length: 30 }, (_, i) => game(i, { kickoff: "2026-12-27T20:00:00Z" })), usual = TIERS.flatMap(({ id }) => buildDayPicks({ matches: next, now: NOW })[id].slice(0, PICKS_SHOWN));
+  let saved: SavedPick[] = [];
+  for (let i = 0; i < 3; i++) {
+    const first = updateSavedPicks(saved, usual, next, NOW), both = updateSavedPicks(first, buildWidePicks({ matches: next, now: NOW, past: saved, gravadas: first }), next, NOW, 30, true);
+    assert.equal(first.length, usual.length);
+    assert.deepEqual(both.slice(0, first.length), first);
+    assert.ok(both.some((p) => p.mais) && new Set(both.filter((p) => p.odds >= 1.5).map((p) => p.matchId)).size >= 28);
+    saved = both;
+  }
+});

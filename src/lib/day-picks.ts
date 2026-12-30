@@ -310,12 +310,12 @@ export function settlePick<T extends SavedPick>(p: T, match: MatchView | undefin
  * Guarda o que a página mostrou e fecha os jogos que acabaram. No próprio dia uma escolha gravada já não muda nem sai:
  * só se completam os lugares vazios. As de amanhã ainda se podem trocar, porque falta saber quem joga.
  */
-export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: MatchView[], now = Date.now(), keepDays = KEEP_DAYS): SavedPick[] {
+export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: MatchView[], now = Date.now(), keepDays = KEEP_DAYS, /** Junta sem refazer as de amanhã: serve para a segunda volta da mesma recolha. */ soJunta = false): SavedPick[] {
   const byId = new Map(matches.map((m) => [m.id, m])), today = dayOf(new Date(now).toISOString());
   const open = new Set(matches.filter((m) => m.phase === "pre" && Date.parse(m.kickoff) > now).map((m) => m.id));
   // Um jogo adiado sai do registo em vez de ficar por fechar para sempre.
   const off = (p: SavedPick) => { const m = byId.get(p.matchId); return p.won === undefined && m?.phase === "post" && /postp|canc|adiad/i.test(m.detail); };
-  const kept = saved.filter((p) => Date.parse(p.kickoff) > now - keepDays * 86_400_000 && !off(p) && (p.day <= today || !open.has(p.matchId))).map((p) => settlePick(p, byId.get(p.matchId)));
+  const kept = saved.filter((p) => Date.parse(p.kickoff) > now - keepDays * 86_400_000 && !off(p) && (soJunta || p.day <= today || !open.has(p.matchId))).map((p) => settlePick(p, byId.get(p.matchId)));
   const out = [...kept], room = longRoom(kept), wide = wideRoom(kept), kindOf = (p: { grande?: true; mais?: true }) => (p.grande ? "g" : p.mais ? "m" : "");
   for (const { match, bet, tier, grande, mais } of shown) {
     if (!open.has(match.id)) continue;
