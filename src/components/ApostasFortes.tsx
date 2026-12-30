@@ -10,15 +10,18 @@ import Anel from "./Anel";
 import { LinhaMultipla } from "./Multipla";
 import SportIcon from "./SportIcon";
 
+/** Números de jogadores, cantos e remates na lista. */
+const SPECIALS = 2;
 const SHOWN = 4, two = (value: number) => value.toFixed(2).replace(".", ",");
 /** O que ainda se pode apostar hoje com odd mais alta: simples a partir de 2 e as múltiplas altas. */
 export default function ApostasFortes({ picks, especiais, multis, day, slip, togglePick, onSeeAll }: { picks: readonly LivePick[]; especiais: readonly SpecialPick[]; multis: readonly Multi[]; day: string; slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onSeeAll: () => void }) {
   const list = useMemo((): PrePick[] => {
     const now = Date.now(), seen = new Set<string>();
+    let special = 0;
     return [...picks.map((p) => ({ ...p }) as unknown as PrePick), ...especiais.filter((p) => !p.nula && !p.fora).map((p) => { const sport = SPECIAL_SPORT[p.fonte]; return { ...p, esp: true, sport: sport === "football" ? undefined : sport } as unknown as PrePick; })]
       .filter((p) => p.day === day && p.won === undefined && p.odds >= STRONG_ODD && Date.parse(p.kickoff) > now)
       // Primeiro o futebol; dentro dele, a que tem mais hipóteses. Uma por jogo.
-      .sort((a, b) => Number(Boolean(a.sport)) - Number(Boolean(b.sport)) || b.probability - a.probability).filter((p) => !seen.has(p.matchId) && Boolean(seen.add(p.matchId))).slice(0, SHOWN);
+      .sort((a, b) => Number(Boolean(a.sport)) - Number(Boolean(b.sport)) || b.probability - a.probability).filter((p) => !seen.has(p.matchId) && Boolean(seen.add(p.matchId)) && !((p as { esp?: boolean }).esp && ++special > SPECIALS)).slice(0, SHOWN);
   }, [picks, especiais, day]);
   const high = multis.filter((m) => m.day === day && isHigh(m) && isOpenMulti(m) && multiStart(m) > Date.now());
   if (!list.length && !high.length) return null;

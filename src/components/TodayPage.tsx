@@ -47,7 +47,9 @@ export default function TodayPage({
   renderFullPanel: () => ReactNode;
 }) {
   const [showPanel, setShowPanel] = useState(false), [guide, setGuide] = useState(false);
-  const favorites = useFavorites(), { events, pronto } = useDesportos(0);
+  const favorites = useFavorites(), { events: today, pronto } = useDesportos(0);
+  // Os jogos das 00:00 contam no dia anterior: de madrugada, os que ainda decorrem também se mostram.
+  const { events: before } = useDesportos(-1, new Date().getHours() < 8), events = useMemo(() => { const seen = new Set(today.map((e) => e.id)); return [...before.filter((e) => e.phase === "in" && !seen.has(e.id)), ...today]; }, [before, today]);
   const registry = useRegisto(), especiais = useEspeciais(), multis = useMultiplas(), day = dayOf(new Date().toISOString());
   const tally = useMemo(() => tallyOf([...registry.futebol, ...registry.outras, ...registry.vivo, ...especiais.filter((p) => !p.nula), ...multis.filter((m) => !m.nula)].filter((p) => p.day === day)), [registry, especiais, multis, day]);
   const strong = useMemo(() => [...registry.futebol, ...registry.outras], [registry]);

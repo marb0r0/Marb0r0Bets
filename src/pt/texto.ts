@@ -211,7 +211,7 @@ const RULES: Rule[] = [
   [/\bconfiab\./gi, "fiab."],
   [/\bmomentum\b/gi, "momento"],
   [/\btrust\b/gi, "confiança"],
-  [/\bgate\b/gi, "filtro"],
+  [/\bgate\b/g, "filtro"],
   [/\bgap\b/gi, "diferença"],
   [/\bcoinflip\b/gi, "moeda ao ar"],
   [/(?<![\wÀ-ÿ])(n|d)o sweet spot\b/gi, "$1a zona ideal"],
