@@ -373,7 +373,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   setLearned(learned);
   const wide = buildWidePicks({ matches: pickMatches, reports: allReports, now: nowMs, past: pastPicks, pausados, gravadas: [...first, ...destaques] });
   setLearned(null);
-  const escolhas = updateSavedPicks(first, wide, board, nowMs, PUBLIC_DAYS);
+  const escolhas = updateSavedPicks(first, wide, board, nowMs, PUBLIC_DAYS, true);
   log(`mais jogos: ${escolhas.length - first.length} apostas novas de 1,50 para cima, em ${pickMatches.length} jogos por começar`);
   const signed = escolhas.map((p): SavedPick => {
     if (p.won === undefined) return Date.parse(p.kickoff) > nowMs ? { ...p, ...bookOf(app.melhores[`${p.matchId}|${p.market}`], p), v: options.version ?? "local" } : p;
