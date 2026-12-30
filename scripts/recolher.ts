@@ -470,8 +470,9 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   write("contagem.json", updateCounts(read<CountFile | null>("contagem.json", null), allFootball({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [] }), sports?.escolhas ?? [], nowMs, PUBLIC_DAYS, live, read<MultiFile | null>("multiplas.json", null)?.lista ?? [], specials));
   const archived = archivePicks({ futebol: football?.escolhas ?? [], destaques: football?.destaques ?? [], modalidades: sports?.escolhas ?? [], vivo: live }, (m) => read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH), nowMs);
   for (const [month, value] of archived) write(`arquivo/${month}.json`, value);
-  const past = read<Evolution | null>("evolucao.json", null), unread = past ? [] : read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses.filter((m) => !archived.has(m));
-  if (archived.size || !past) write("evolucao.json", updateEvolution(past, new Map([...unread.map((m) => [m, read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH)] as const), ...archived]), nowIso));
+  // Um jogo da madrugada fica no arquivo do mês anterior: a evolução refaz-se com todos os meses, para nenhuma aposta contar duas vezes.
+  const past = read<Evolution | null>("evolucao.json", null), everyMonth = new Set([...read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses, ...archived.keys()]);
+  if (archived.size || !past) write("evolucao.json", updateEvolution(new Map([...everyMonth].map((m) => [m, archived.get(m) ?? read<ArchiveMonth>(`arquivo/${m}.json`, EMPTY_MONTH)] as const)), nowIso));
   if (archived.size) {
     write("arquivo/indice.json", { em: nowIso, meses: [...new Set([...read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses, ...archived.keys()])].sort() } satisfies ArchiveIndex);
     log(`arquivo: ${[...archived].map(([m, v]) => `${m} com ${v.futebol.length + v.destaques.length + v.modalidades.length} escolhas`).join(", ")}`);

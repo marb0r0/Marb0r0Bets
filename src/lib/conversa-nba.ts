@@ -69,7 +69,7 @@ export function advanceNba(feed: Feed, { events, boxes, before, models, now, pau
     if (!best) continue;
     const { e, sport, id, nome, seen, at, b } = best, odds = Math.ceil(100 / b.p - 1e-6) / 100, title = playerTitle(nome, b.estat, b.meta);
     apostas = [...apostas, {
-      day: today, tier: tierOf(1 / odds), matchId: e.id, match: `${e.home} – ${e.away}`, kickoff: e.start, market: nbaMarket(b.estat, id, b.meta), title, selection: title, sport: e.sport, ...(band === "usual" ? {} : { alta: true as const }), ...(band === "longa" ? { longa: true as const } : {}),
+      day: dayOf(e.start), tier: tierOf(1 / odds), matchId: e.id, match: `${e.home} – ${e.away}`, kickoff: e.start, market: nbaMarket(b.estat, id, b.meta), title, selection: title, sport: e.sport, ...(band === "usual" ? {} : { alta: true as const }), ...(band === "longa" ? { longa: true as const } : {}),
       probability: Number(b.p.toFixed(4)), odds, vivo: true, em, minuto: e.detail, ao: [Number(e.homeScore), Number(e.awayScore)], liga: e.competition, casa_: { nome: e.home, logo: e.homeLogo ?? null }, fora_: { nome: e.away, logo: e.awayLogo ?? null },
       porque: `Leva ${seen} ${WORD[sport][b.stat]} ${WHEN[sport][at]}. Contamos com mais ${comma(b.falta)} até ao fim.`,
     }];

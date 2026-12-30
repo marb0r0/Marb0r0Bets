@@ -127,7 +127,9 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
       return readRosters(raw, g, at);
     } })), BUDGET.futebol, now - FOOTBALL_DAYS * DAY, (id) => !paces[id]);
     // Jogos mais antigos, aos poucos: dão a prova que falta aos jogos com expulsões.
-    const older = leagues.flatMap((liga) => read<CardRow[]>(`cartoes/${liga}.json`, []).flatMap(([kickoff, home, away, , id]) => { const at = Date.parse(kickoff); return id && at >= since && at < now - 2 * DAY && (!paces[id] || (main(liga) && !refs[id] && named(liga))) ? [{ id, at, liga, home, away }] : []; })).sort((a, b) => Number(Boolean(paces[a.id])) - Number(Boolean(paces[b.id])) || b.at - a.at).slice(0, OLDER);
+    const older = leagues.flatMap((liga) => read<CardRow[]>(`cartoes/${liga}.json`, []).flatMap(([kickoff, home, away, , id]) => { const at = Date.parse(kickoff); return id && at >= since && at < now - 2 * DAY && (!paces[id] || (main(liga) && !refs[id] && named(liga))) ? [{ id, at, liga, home, away }] : []; }))
+      // Primeiro o árbitro dos campeonatos principais: são os únicos que entram na prova dos amarelos.
+      .sort((a, b) => Number(main(b.liga) && !refs[b.id]) - Number(main(a.liga) && !refs[a.id]) || Number(Boolean(paces[a.id])) - Number(Boolean(paces[b.id])) || b.at - a.at).slice(0, OLDER);
     let back = 0, failed = 0;
     for (const g of older) {
       if (failed >= 6) break;

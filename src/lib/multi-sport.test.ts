@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {lisbonDay} from "./hora.ts";
 import {evaluateMultiSportEvent,loadMultiSportBoard,loadMultiSportEventSummary,loadMultiSportStandings,normalizeCs2Upcoming,normalizeSportsApiFixtures,parseWinLossRecord} from "./multi-sport.ts";
 
 test("normalizes free SportsAPI handball and futsal fixtures",()=>{
@@ -25,11 +26,14 @@ test("normalizes CS2 upcoming fixtures without inventing live scores",()=>{
  assert.equal(events[0].homeScore,null);
 });
 
+/** Hora de um jogo no dia pedido: o quadro só mostra os que começam nesse dia em Portugal. */
+const onDay=(offset:number,time:string)=>`${lisbonDay(Date.now()+offset*86_400_000)}T${time}:00Z`;
+
 test("normalizes basketball and tennis ESPN scoreboards",async()=>{
  const original=globalThis.fetch;
  globalThis.fetch=async(input:RequestInfo|URL)=>{
   const url=String(input);
-  if(url.includes("/basketball/nba/scoreboard"))return new Response(JSON.stringify({events:[{id:"nba-1",date:"2026-11-19T19:00:00Z",status:{type:{state:"in",shortDetail:"Q2 08:10"}},competitions:[{competitors:[{homeAway:"home",score:"52",team:{displayName:"Boston Celtics"}},{homeAway:"away",score:"48",team:{displayName:"New York Knicks"}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
+  if(url.includes("/basketball/nba/scoreboard"))return new Response(JSON.stringify({events:[{id:"nba-1",date:onDay(2,"19:00"),status:{type:{state:"in",shortDetail:"Q2 08:10"}},competitions:[{competitors:[{homeAway:"home",score:"52",team:{displayName:"Boston Celtics"}},{homeAway:"away",score:"48",team:{displayName:"New York Knicks"}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
   if(url.includes("/tennis/atp/scoreboard"))return new Response(JSON.stringify({events:[{id:"atp-1",date:"2026-11-19T20:00:00Z",status:{type:{state:"pre",shortDetail:"Agendado"}},competitions:[{competitors:[{homeAway:"home",athlete:{displayName:"Player A"}},{homeAway:"away",athlete:{displayName:"Player B"}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
   return new Response(JSON.stringify({events:[]}),{status:200,headers:{"content-type":"application/json"}});
  };
@@ -47,7 +51,7 @@ test("reports unavailable when every scoreboard provider fails",async()=>{
  const original=globalThis.fetch;
  globalThis.fetch=async()=>new Response("unavailable",{status:503});
  try{
-  const board=await loadMultiSportBoard(3,true);
+  const board=await loadMultiSportBoard(13,true);
   assert.equal(board.status,"unavailable");
   assert.equal(board.failedCompetitions.length,11);
   assert.equal(board.events.length,0);
@@ -58,7 +62,7 @@ test("parses W-L records, real ESPN odds, linescores, and Log5 analysis on expan
  const original=globalThis.fetch;
  globalThis.fetch=async(input:RequestInfo|URL)=>{
   const url=String(input);
-  if(url.includes("/hockey/nhl/scoreboard"))return new Response(JSON.stringify({events:[{id:"nhl-1",date:"2026-11-20T00:00:00Z",status:{type:{state:"pre",shortDetail:"Agendado"}},competitions:[{competitors:[{homeAway:"home",records:[{type:"total",summary:"16-4"}],linescores:[{displayValue:"2"},{displayValue:"1"}],team:{id:"1",displayName:"Carolina Hurricanes"}},{homeAway:"away",records:[{type:"total",summary:"6-14"}],linescores:[{displayValue:"0"},{displayValue:"1"}],team:{id:"2",displayName:"Buffalo Sabres"}}],odds:[{provider:{name:"DraftKings"},overUnder:6.5,moneyline:{home:{close:{odds:"-120"}},away:{close:{odds:"+100"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
+  if(url.includes("/hockey/nhl/scoreboard"))return new Response(JSON.stringify({events:[{id:"nhl-1",date:onDay(4,"20:00"),status:{type:{state:"pre",shortDetail:"Agendado"}},competitions:[{competitors:[{homeAway:"home",records:[{type:"total",summary:"16-4"}],linescores:[{displayValue:"2"},{displayValue:"1"}],team:{id:"1",displayName:"Carolina Hurricanes"}},{homeAway:"away",records:[{type:"total",summary:"6-14"}],linescores:[{displayValue:"0"},{displayValue:"1"}],team:{id:"2",displayName:"Buffalo Sabres"}}],odds:[{provider:{name:"DraftKings"},overUnder:6.5,moneyline:{home:{close:{odds:"-120"}},away:{close:{odds:"+100"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
   return new Response(JSON.stringify({events:[]}),{status:200,headers:{"content-type":"application/json"}});
  };
  try{
@@ -104,9 +108,9 @@ test("builds sport-specific multi-market liveStudy for live NBA, ATP tennis, and
  const original=globalThis.fetch;
  globalThis.fetch=async(input:RequestInfo|URL)=>{
   const url=String(input);
-  if(url.includes("/basketball/nba/scoreboard"))return new Response(JSON.stringify({events:[{id:"nba-live",date:"2026-11-23T19:00:00Z",status:{type:{state:"in",shortDetail:"Q2 06:00"}},competitions:[{competitors:[{homeAway:"home",score:"66",records:[{type:"total",summary:"14-3"}],team:{displayName:"Boston Celtics"}},{homeAway:"away",score:"61",records:[{type:"total",summary:"8-9"}],team:{displayName:"Miami Heat"}}],odds:[{provider:{name:"DraftKings"},overUnder:218.5,moneyline:{home:{close:{odds:"-180"}},away:{close:{odds:"+155"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
+  if(url.includes("/basketball/nba/scoreboard"))return new Response(JSON.stringify({events:[{id:"nba-live",date:onDay(0,"19:00"),status:{type:{state:"in",shortDetail:"Q2 06:00"}},competitions:[{competitors:[{homeAway:"home",score:"66",records:[{type:"total",summary:"14-3"}],team:{displayName:"Boston Celtics"}},{homeAway:"away",score:"61",records:[{type:"total",summary:"8-9"}],team:{displayName:"Miami Heat"}}],odds:[{provider:{name:"DraftKings"},overUnder:218.5,moneyline:{home:{close:{odds:"-180"}},away:{close:{odds:"+155"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
   if(url.includes("/tennis/atp/scoreboard"))return new Response(JSON.stringify({events:[{id:"atp-live",date:"2026-11-23T19:00:00Z",status:{type:{state:"in",shortDetail:"2nd Set"}},competitions:[{competitors:[{homeAway:"home",score:"1",linescores:[{displayValue:"6"},{displayValue:"4"}],athlete:{displayName:"Carlos Alcaraz"}},{homeAway:"away",score:"0",linescores:[{displayValue:"4"},{displayValue:"5"}],athlete:{displayName:"Jannik Sinner"}}],odds:[{provider:{name:"DraftKings"},moneyline:{home:{close:{odds:"-150"}},away:{close:{odds:"+130"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
-  if(url.includes("/hockey/nhl/scoreboard"))return new Response(JSON.stringify({events:[{id:"nhl-live",date:"2026-11-23T19:00:00Z",status:{type:{state:"in",shortDetail:"2nd 10:00"}},competitions:[{competitors:[{homeAway:"home",score:"3",records:[{type:"total",summary:"14-4"}],team:{displayName:"Colorado Avalanche"}},{homeAway:"away",score:"2",records:[{type:"total",summary:"10-8"}],team:{displayName:"Dallas Stars"}}],odds:[{provider:{name:"DraftKings"},overUnder:6.0,moneyline:{home:{close:{odds:"-140"}},away:{close:{odds:"+120"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
+  if(url.includes("/hockey/nhl/scoreboard"))return new Response(JSON.stringify({events:[{id:"nhl-live",date:onDay(0,"19:00"),status:{type:{state:"in",shortDetail:"2nd 10:00"}},competitions:[{competitors:[{homeAway:"home",score:"3",records:[{type:"total",summary:"14-4"}],team:{displayName:"Colorado Avalanche"}},{homeAway:"away",score:"2",records:[{type:"total",summary:"10-8"}],team:{displayName:"Dallas Stars"}}],odds:[{provider:{name:"DraftKings"},overUnder:6.0,moneyline:{home:{close:{odds:"-140"}},away:{close:{odds:"+120"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
   return new Response(JSON.stringify({events:[]}),{status:200,headers:{"content-type":"application/json"}});
  };
  try{
@@ -250,4 +254,16 @@ test("grande diferença para o mercado não é apresentada como valor",()=>{
  const event={id:"y",sport:"basketball",competition:"NCAA",espnSport:"basketball",espnSlug:"mens-college-basketball",home:"Michigan State",away:"Oakland",start:"2026-12-22T23:00Z",phase:"pre",detail:"",homeScore:null,awayScore:null,homeRecord:"11-1",awayRecord:"1-12",linescores:null,leaders:[],venue:null,broadcast:null,analysis:null,
   odds:{provider:"DraftKings",details:"MSU -27.5",overUnder:145.5,homeOdds:1.01,awayOdds:33,fairHome:0.988,fairAway:0.012,overround:1.02}} as unknown as Parameters<typeof evaluateMultiSportEvent>[0];
  assert.equal(evaluateMultiSportEvent(event)!.exploratoryEdge,null);
+});
+
+test("um jogo da madrugada aparece só no dia em que começa em Portugal",async()=>{
+ const original=globalThis.fetch,day=(n:number)=>onDay(n,"00:00").slice(0,10).replace(/-/g,"");
+ const game=(id:string,date:string)=>({id,date,status:{type:{state:"pre",shortDetail:"x"}},competitions:[{competitors:[{homeAway:"home",score:"0",team:{displayName:`A${id}`}},{homeAway:"away",score:"0",team:{displayName:`B${id}`}}]}]});
+ // A fonte põe o jogo das 01:30 no dia anterior.
+ globalThis.fetch=async(input:RequestInfo|URL)=>{const url=String(input);return url.includes("/basketball/nba/")?Response.json({events:url.includes(day(20))?[game("tarde",onDay(20,"19:00")),game("noite",onDay(21,"01:30"))]:[]}):Response.json({events:[]});};
+ try{
+  const ids=async(n:number)=>(await loadMultiSportBoard(n,true)).events.map(e=>e.id);
+  assert.deepEqual(await ids(20),["tarde"]);
+  assert.deepEqual(await ids(21),["noite"]);
+ }finally{globalThis.fetch=original;}
 });

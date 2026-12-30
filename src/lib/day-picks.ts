@@ -82,6 +82,16 @@ export const LONG_SHOWN = 8;
 const LONG_IDEALS = [0.46, 0.4, 0.33, 0.28, 0.44, 0.36, 0.3, 0.42];
 /** Apostas do mesmo género no mesmo dia. */
 const LONG_SAME = 2;
+const LONG_PROOF = 100;
+/** Quantas de odd alta cabem num dia. */
+const longRoom = (past: readonly SavedPick[]) => (longBraked(past) ? LONG_SHOWN / 2 : LONG_SHOWN);
+/** Ao fim de 100 apostas de odd alta, se acertarem claramente menos do que o prometido, saem metade até voltarem ao normal. */
+export function longBraked(past: readonly SavedPick[]): boolean {
+  const last = past.filter((p) => p.grande && p.won !== undefined).slice(-200);
+  if (last.length < LONG_PROOF) return false;
+  const miss = last.reduce((s, p) => s + p.probability - (p.won ? 1 : 0), 0), spread = Math.sqrt(last.reduce((s, p) => s + p.probability * (1 - p.probability), 0));
+  return miss > 2 * spread;
+}
 /**
  * Mercados que, com odds de 2 a 4, cumpriram o prometido em 14 337 jogos já acabados. Ficam de fora o empate, "ambas não
  * marcam", "não sofre golos" fora de casa e mais de 4,5 golos.
@@ -111,7 +121,7 @@ export function buildLongPicks({ matches, reports, now = Date.now(), past = [], 
     });
   });
   const picks: DayPick[] = [], groups = new Map<string, number>();
-  for (const ideal of LONG_IDEALS) {
+  for (const ideal of LONG_IDEALS.slice(0, longRoom(past))) {
     const best = pool.filter((x) => (groups.get(x.group) ?? 0) < LONG_SAME && !picks.some((p) => p.match.id === x.match.id)).sort((a, b) => b.value - Math.abs(b.bet.probability - ideal) - (a.value - Math.abs(a.bet.probability - ideal)) || a.match.id.localeCompare(b.match.id) || a.bet.market.localeCompare(b.bet.market))[0];
     if (!best) break;
     groups.set(best.group, (groups.get(best.group) ?? 0) + 1);
@@ -226,11 +236,11 @@ export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: 
   // Um jogo adiado sai do registo em vez de ficar por fechar para sempre.
   const off = (p: SavedPick) => { const m = byId.get(p.matchId); return p.won === undefined && m?.phase === "post" && /postp|canc|adiad/i.test(m.detail); };
   const kept = saved.filter((p) => Date.parse(p.kickoff) > now - keepDays * 86_400_000 && !off(p) && (p.day <= today || !open.has(p.matchId))).map((p) => settlePick(p, byId.get(p.matchId)));
-  const out = [...kept];
+  const out = [...kept], room = longRoom(kept);
   for (const { match, bet, tier, grande } of shown) {
     if (!open.has(match.id)) continue;
     const pick: SavedPick = { ...toSavedPick(match, bet, tier), ...(grande ? { grande: true as const } : {}) }, own = out.filter((p) => p.day === pick.day && p.tier === tier && Boolean(p.grande) === Boolean(grande));
-    if (own.length < (grande ? LONG_SHOWN : PICKS_SHOWN) && !own.some((p) => p.matchId === match.id) && !out.some((p) => p.matchId === match.id && (p.market === pick.market || (Boolean(p.grande) !== Boolean(grande) && !canBoth(p.market, pick.market))))) out.push(pick);
+    if (own.length < (grande ? room : PICKS_SHOWN) && !own.some((p) => p.matchId === match.id) && !out.some((p) => p.matchId === match.id && (p.market === pick.market || (Boolean(p.grande) !== Boolean(grande) && !canBoth(p.market, pick.market))))) out.push(pick);
   }
   return out;
 }

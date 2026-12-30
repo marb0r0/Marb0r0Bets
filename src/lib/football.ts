@@ -1,5 +1,5 @@
 import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
-import { formatter } from "./hora.ts";
+import { formatter, lisbonDay } from "./hora.ts";
 import { withAbsences, type Absences } from "./baixas.ts";
 import { applyLive, needsLive, type LiveState } from "./ao-vivo.ts";
 import { OPEN_COMPETITIONS, OPEN_LEAGUE_IDS } from "./open-leagues.ts";
@@ -911,7 +911,22 @@ export async function refreshLiveMatches(current:MatchView[]):Promise<MatchView[
   }));
   return [...results.flatMap(result=>result.matches),...await open];
 }
+/** Os jogos que começam entre as 00:00 e as 23:59 desse dia em Portugal. A fonte conta o dia pelos Estados Unidos: os da madrugada vêm na véspera. */
+export function boardOfDay(date:string,own:Board,before:Board|null):Board{
+  const mine=(m:MatchView)=>!Number.isFinite(Date.parse(m.kickoff))||lisbonDay(m.kickoff).replace(/-/g,"")===date,known=new Set(own.matches.map(m=>m.id)),night=(before?.matches??[]).filter(m=>!known.has(m.id)&&Number.isFinite(Date.parse(m.kickoff))&&mine(m));
+  if(!night.length&&own.matches.every(mine))return own;
+  return {...own,matches:[...night,...own.matches.filter(mine)]};
+}
+/** A última véspera lida, por dia. */
+const eves=new Map<string,Board>();
 export async function loadBoard(offset=0,force=false):Promise<Board>{
+  if(!isBrowserHttp())return loadSourceBoard(offset,force);
+  // A véspera quase não pode atrasar a página: se demorar, vale a última que chegou.
+  const eve=dateKey(offset-1),asked=loadSourceBoard(offset-1).then(b=>{eves.set(eve,b);return b;}).catch(()=>eves.get(eve)??null);
+  const own=await loadSourceBoard(offset,force),night=Promise.race([asked,new Promise<Board|null>(done=>setTimeout(()=>done(eves.get(eve)??null),1500))]);
+  return boardOfDay(dateKey(offset),own,await night);
+}
+async function loadSourceBoard(offset=0,force=false):Promise<Board>{
   const date=dateKey(offset);
   const history=readHistoricalForecastResults();
   const historyFingerprint=history.reduce((hash,row)=>{const value=`${row.id}:${row.homeGoals}:${row.awayGoals}`;for(let i=0;i<value.length;i++)hash=Math.imul(hash^value.charCodeAt(i),16777619)>>>0;return hash;},2166136261).toString(36)+":"+history.length;

@@ -1,6 +1,7 @@
 import { dayTally, tipKey } from "../../src/lib/conversa.ts";
 import { cardPng, multiPng, resultPng } from "../cartao-imagem.ts";
 import { requireSameOrigin, requireSession } from "../auth.ts";
+import { cancelledLines, cancelLine } from "../cancelar.ts";
 import { postMessage, readMessages, removeMessage } from "../mensagens.ts";
 import { cardStatus } from "../telegram-cartoes.ts";
 import { conversaTurn, lastPrices, readTest } from "../conversa.ts";
@@ -15,6 +16,8 @@ export default async function conversaHandler(req: ApiRequest, res: ApiResponse)
     if (!requireSameOrigin(req, res) || !requireSession(req, res)) return;
     if (!checkRateLimit(`mensagem:${getClientAddress(req)}`, 20, 60_000).allowed) return res.status(429).json({ error: "rate_limited" });
     try {
+      const linha = req.method === "DELETE" ? readQueryString(req, "linha") : "";
+      if (linha) { const done = await cancelLine(linha); return done ? res.status(200).json(done) : res.status(400).json({ error: "invalid_line" }); }
       if (req.method === "DELETE") return res.status((await removeMessage(readQueryString(req, "mensagem") ?? "")) ? 200 : 404).json({ ok: true });
       const sent = await postMessage(parseJsonBody(req) ?? {});
       return sent ? res.status(200).json(sent) : res.status(400).json({ error: "invalid_message" });
@@ -36,9 +39,9 @@ export default async function conversaHandler(req: ApiRequest, res: ApiResponse)
     return res.status(200).end?.(png);
   }
   try {
-    const [feed, mensagens] = await Promise.all([conversaTurn(), readMessages()]);
+    const [feed, mensagens, canceladas] = await Promise.all([conversaTurn(), readMessages(), cancelledLines()]);
     res.setHeader("Cache-Control", "public, s-maxage=15, stale-while-revalidate=30");
-    return res.status(200).json({ conversa: { ...feed, mensagens } });
+    return res.status(200).json({ conversa: { ...feed, mensagens, ...(canceladas.length ? { canceladas } : {}) } });
   } catch {
     res.setHeader("Cache-Control", "no-store");
     return res.status(503).json({ error: "unavailable" });

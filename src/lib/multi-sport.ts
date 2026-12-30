@@ -1,3 +1,4 @@
+import { lisbonDay } from "./hora.ts";
 import { tidyName } from "./nome-equipa.ts";
 import { WORLD_NAMES, worldEvent, type WorldGame } from "./basquete-mundo.ts";
 import { isOwnSingles } from "./elo.ts";
@@ -524,8 +525,10 @@ function readMultiSportSnapshot(cacheKey: string, maxAgeMs = 12 * 60 * 60_000): 
   }
 }
 
+/** Desportos americanos, com jogos depois da meia-noite em Portugal. */
+const LATE_SPORTS = new Set<string>(["basketball", "hockey", "american-football", "baseball"]), LISBON_DAY = ":lx";
 /** O último quadro deste dia guardado no aparelho, para a página não abrir vazia. */
-export const savedMultiSportBoard = (offset: number): MultiSportBoard | null => readMultiSportSnapshot(`${dateKey(offset)}:expanded`, 6 * 60 * 60_000);
+export const savedMultiSportBoard = (offset: number): MultiSportBoard | null => readMultiSportSnapshot(`${dateKey(offset)}:expanded${LISBON_DAY}`, 6 * 60 * 60_000);
 
 async function fetchProvider(
   url: string,
@@ -583,7 +586,7 @@ export async function loadMultiSportBoard(
 ): Promise<MultiSportBoard> {
   const expanded = Boolean(options?.includeExpandedSports);
   const date = dateKey(offset);
-  const cacheKey = `${date}:${expanded ? "expanded" : "core"}`;
+  const cacheKey = `${date}:${expanded ? "expanded" : "core"}${LISBON_DAY}`;
   const hit = cache.get(cacheKey);
   if (!force && hit && hit.expires > Date.now()) return hit.board;
 
@@ -591,7 +594,9 @@ export async function loadMultiSportBoard(
   if (pending && !force) return pending;
 
   const task = (async (): Promise<MultiSportBoard> => {
-    const espnList = competitionsOn(date, expanded);
+    const espnList = competitionsOn(date, expanded), night = dateKey(offset - 1), nightList = competitionsOn(night, expanded).filter((c) => LATE_SPORTS.has(c.sport));
+    // A ESPN conta o dia pelos Estados Unidos: os jogos da madrugada vêm na véspera, e os da madrugada seguinte vêm neste dia.
+    const onThisDay = async (task: ReturnType<typeof fetchCompetition>) => { const result = await task; return { ...result, events: result.events.filter((e) => lisbonDay(e.start) === date) }; };
 
     const early = new Map<string, MultiSportEvent>();
     let told = 0;
@@ -601,7 +606,8 @@ export async function loadMultiSportBoard(
       return result;
     });
     const results = await Promise.all(([
-      ...espnList.map((config) => fetchCompetition(config, date, force)),
+      ...espnList.map((config) => (LATE_SPORTS.has(config.sport) ? onThisDay(fetchCompetition(config, date, force)) : fetchCompetition(config, date, force))),
+      ...nightList.map((config) => onThisDay(fetchCompetition(config, night))),
       ...(typeof window === "undefined" ? [] : [fetchWorld(date)]),
       fetchProvider(
         "/api/multi-sport?sport=handball&date=" + date,
@@ -628,9 +634,9 @@ export async function loadMultiSportBoard(
         p === "in" ? 0 : p === "pre" ? 1 : 2;
       return rank(a.phase) - rank(b.phase) || a.start.localeCompare(b.start);
     });
-    const failedCompetitions = results.filter((x) => !x.ok).map((x) => x.name);
+    const failedCompetitions = [...new Set(results.filter((x) => !x.ok).map((x) => x.name))];
     const status: MultiSportBoard["status"] =
-      failedCompetitions.length === results.length
+      results.every((x) => !x.ok)
         ? "unavailable"
         : failedCompetitions.length
           ? "partial"

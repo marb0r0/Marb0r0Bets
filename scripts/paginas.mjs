@@ -131,6 +131,7 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
     await page.getByLabel("Odd mínima").selectOption("1.65");
     await page.waitForTimeout(400);
     const chosen = await page.locator(".conversa-mensagens").innerText();
+    check(await page.locator(".mensagem-cancelar").count() === 0, `${name}: quem não é administrador vê o botão de cancelar`);
     check(chosen.includes("Mais de 3,5 golos") && !chosen.includes("Mais de 2,5 golos"), `${name}: a odd mínima não filtra a conversa`);
   }
   if (id === "equipas") { has("época 2026-27"); has("Descida"); hasNot("Portuguese"); }
@@ -155,12 +156,13 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
   if (id === "vivo") {
     // A mesma página com a conta de administrador.
     const boss = await context.newPage(), sent = [];
-    const results = [];
+    const results = [], cancelled = [];
     await boss.route("**/*", (route) => {
       const url = new URL(route.request().url());
       if (url.origin === base && !url.pathname.startsWith("/api/")) return route.continue();
       if (route.request().resourceType() === "image") return route.abort();
       if (url.pathname === "/api/conversa" && route.request().method() === "POST") { const body = route.request().postDataJSON(); sent.push(body); return route.fulfill({ json: { mensagem: { id: body.id, em: at(1), texto: body.texto }, telegram: 2 } }); }
+      if (url.pathname === "/api/conversa" && route.request().method() === "DELETE") { cancelled.push(url.searchParams.get("linha")); return route.fulfill({ json: { telegram: 1, falhou: 0 } }); }
       if (url.pathname === "/api/resultados") { results.push(route.request().postDataJSON()); return route.fulfill({ json: { resultado: {} } }); }
       const body = answer(url);
       if (url.pathname === "/api/dados/escolhas-modalidades") return route.fulfill({ json: { escolhas: { em: at(0), desde: at(-9000), escolhas: [pick("cautelosas", "as-volleyball-1", "Warnemunde – VCO Berlin", at(-300), "Pontos", "Warnemunde faz 78 ou mais pontos", 0.91, 1.1, { sport: "volleyball", selection: "Warnemunde", liga: "Alemanha" })] } } });
@@ -176,6 +178,14 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
     check(sent.length === 1 && text.includes("Esta noite há clássico.") && text.includes("em 2 conversas do Telegram"), `${name}: a mensagem do administrador não aparece`);
     check(await field.evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el; }), `${name}: a caixa de escrita está tapada`);
     if (shots) await boss.screenshot({ path: path.join(shots, `dono-${screen}.png`) });
+    // Cancelar uma linha pede confirmação e só depois sai.
+    const cancels = boss.locator("button.mensagem-cancelar"), many = await cancels.count();
+    await cancels.last().click({ timeout: 5000 }).catch(() => undefined);
+    check(many > 0 && cancelled.length === 0, `${name}: falta o botão de cancelar ou não pede confirmação`);
+    if (shots) await boss.screenshot({ path: path.join(shots, `cancelar-${screen}.png`) });
+    await boss.getByRole("button", { name: "Cancelar mensagem" }).click({ timeout: 5000 }).catch(() => undefined);
+    await boss.waitForTimeout(600);
+    check(cancelled.length === 1 && await cancels.count() < many, `${name}: a mensagem cancelada não sai`);
     await boss.goto(`${base}/?pagina=resultados`);
     const missing = boss.locator(".em-falta");
     await missing.waitFor({ timeout: 15_000 }).catch(() => check(false, `${name}: faltam os resultados por pôr`));

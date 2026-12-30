@@ -48,6 +48,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     databaseConfigured: Boolean(process.env.DATABASE_URL),
     aiConfigured: Boolean(process.env.GEMINI_API_KEY),
     etapas: await lastStages(),
+    casas: await (await import("./casas.ts")).booksSeen().catch(() => []),
     relogio: await clockReport().catch(() => null),
     dados: { horas: collectionHours, atrasados: collectionHours === null || collectionHours > MAX_COLLECTION_HOURS },
   };

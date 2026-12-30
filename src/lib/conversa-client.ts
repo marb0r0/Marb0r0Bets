@@ -22,11 +22,11 @@ async function read(): Promise<Feed | null> {
 }
 // A resposta pode vir de uma cópia com uns segundos: o que se acabou de escrever ou apagar aqui manda.
 let written: OwnerMessage[] = [];
-const erased = new Set<string>();
+const erased = new Set<string>(), cancelled = new Set<string>();
 function withOwn(next: Feed): Feed {
   const list = next.mensagens ?? [], known = new Set(list.map((m) => m.id));
   written = written.filter((m) => !known.has(m.id) && Date.now() - Date.parse(m.em) < 120_000);
-  return { ...next, mensagens: [...list, ...written].filter((m) => !erased.has(m.id)) };
+  return { ...next, ...(cancelled.size || next.canceladas ? { canceladas: [...new Set([...(next.canceladas ?? []), ...cancelled])] } : {}), mensagens: [...list, ...written].filter((m) => !erased.has(m.id)) };
 }
 const refresh = () => { if (feed) feed = withOwn(feed); tellAll(); };
 /** Só com a conta de administrador: o servidor recusa qualquer outra. Devolve a quantas conversas do Telegram chegou. */
@@ -45,6 +45,18 @@ export async function eraseMessage(id: string): Promise<boolean> {
     erased.add(id); written = written.filter((m) => m.id !== id); refresh();
     return true;
   } catch { return false; }
+}
+/** Tira uma linha da conversa e do Telegram. Só o administrador: o servidor confirma quem é. */
+export async function cancelLine(id: string): Promise<{ telegram: number; falhou: number } | null> {
+  try {
+    const response = await fetch(`/api/conversa?linha=${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin", signal: timeoutSignal(40_000) });
+    if (!response.ok) return null;
+    const done = (await response.json().catch(() => ({}))) as { telegram?: number; falhou?: number };
+    cancelled.add(id);
+    // Deixa ler o que aconteceu no Telegram antes de a mensagem sair do ecrã.
+    window.setTimeout(refresh, done.falhou ? 4000 : 0);
+    return { telegram: done.telegram ?? 0, falhou: done.falhou ?? 0 };
+  } catch { return null; }
 }
 export function readConversa(): Promise<Feed | null> {
   if (feed && Date.now() - at < FRESH) return Promise.resolve(feed);

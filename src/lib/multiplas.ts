@@ -88,6 +88,13 @@ export function braked(saved: readonly Multi[]): boolean {
   const chances = last.map(multiChance), hope = chances.reduce((s, p) => s + p, 0), spread = Math.sqrt(chances.reduce((s, p) => s + p * (1 - p), 0));
   return last.filter((m) => m.won).length < hope - 1.2 * spread;
 }
+/** O mesmo travão para as altas: falham quase sempre, por isso só se decide com mais casos. Travadas, sai uma por dia e só até à odd 8. */
+export function highBraked(saved: readonly Multi[]): boolean {
+  const last = saved.filter((m) => isHigh(m) && m.won !== undefined).slice(-60);
+  if (last.length < 25) return false;
+  const chances = last.map(multiChance), hope = chances.reduce((s, p) => s + p, 0), spread = Math.sqrt(chances.reduce((s, p) => s + p * (1 - p), 0));
+  return last.filter((m) => m.won).length < hope - 2 * spread;
+}
 const legOf = ({ matchId, match, kickoff, market, title, probability, sport, selection, agentes, logos, esp }: MultiPick): MultiLeg => ({ matchId, match, kickoff, market, title, probability, ...(logos ? { logos } : {}), ...(agentes ? { agentes: true as const } : {}), ...(esp ? { esp: true as const } : {}), ...(sport ? { sport, selection: selection ?? title } : {}) });
 /**
  * As de 7 a 10 jogos, com os mais seguros do dia. Em 2 318 múltiplas destas feitas com jogos passados acertaram o
@@ -118,8 +125,9 @@ export function buildHigh(picks: readonly MultiPick[], saved: readonly Multi[], 
   const used = new Set(mine.flatMap((m) => m.pernas.map((l) => l.matchId))), other = (p: MultiPick) => Boolean(p.sport);
   // A prova foi feita com futebol com odds publicadas: sem elas, e nos cantos e jogadores, não entra nada; das outras modalidades, duas no máximo.
   const pool = picks.filter((p) => p.day === day && p.won === undefined && !p.esp && (p.firme || p.sport) && p.probability >= HIGH_LEG[0] && p.probability <= HIGH_LEG[1] && Date.parse(p.kickoff) - now >= MIN_LEFT && (p.sport || (usable(p.market) && !HIGH_OUT.has(p.market))));
-  while (out.length < Math.min(HIGH_PER_TURN, HIGH_PER_DAY - mine.length)) {
-    const goal = 1 / HIGH_ODDS[(all.length + out.length) % HIGH_ODDS.length];
+  const careful = highBraked(saved), odds = careful ? HIGH_ODDS.slice(0, 2) : HIGH_ODDS;
+  while (out.length < Math.min(HIGH_PER_TURN, (careful ? 1 : HIGH_PER_DAY) - mine.length)) {
+    const goal = 1 / odds[(all.length + out.length) % odds.length];
     let best: { legs: MultiPick[]; chance: number; miss: number } | null = null;
     for (const size of [4, 5, 6]) {
       const legs: MultiPick[] = [];

@@ -7,6 +7,15 @@ export type RawBook = { name?: string | null; bets?: Bet[] };
 
 /** Casas com licença em Portugal que aparecem na fonte. */
 export const LICENSED: ReadonlySet<string> = new Set(["Betano", "Bwin", "Betclic"]);
+/** As casas onde o dono joga. Mostra-se só a que paga mais; as que não têm licença em Portugal aparecem apenas na conta dele. */
+const MINE: ReadonlyArray<[name: string, test: RegExp]> = [["Betano", /^betano\b/i], ["1xBet", /^1x\s*bet$/i], ["BetAndYou", /^bet\s*(?:and|&|n)?\s*you$/i]];
+export const myBook = (casa: string): string | null => MINE.find(([, test]) => test.test(casa.trim()))?.[0] ?? null;
+/** O preço mais alto entre as casas do dono. `todas`: conta também as que não têm licença em Portugal. */
+export function bestOfMine(offers: readonly BookPrice[], todas: boolean): BookPrice | null {
+  let best: BookPrice | null = null;
+  for (const o of offers) { const casa = myBook(o.casa); if (casa && (todas || o.licenca) && (!best || o.odd > best.odd)) best = { ...o, casa }; }
+  return best;
+}
 const line = (value: string) => /^(over|under)\s+(\d+(?:\.\d+)?)$/i.exec(value);
 const side = (value: string) => ({ home: "1", draw: "X", away: "2" } as Record<string, string>)[value.toLowerCase()] ?? null;
 
@@ -18,6 +27,14 @@ function keyOf(sport: PriceSport, name: string, value: string): string | null {
     if (n === "home/away") return side(v);
     if (seen && (/^over\/under$/.test(n) ? sport !== "hockey" : /^over\/under.*(incl|ot|overtime)/.test(n))) return `${seen[1].toLowerCase()}:${Number(seen[2])}`;
     return /^asian handicap$/.test(n) && sport !== "hockey" && handicap ? `h${side(handicap[1])}:${Number(handicap[2])}` : null;
+  }
+  if (sport === "football") {
+    const who = (side_: string) => (/^home$/i.test(side_) ? "1" : /^away$/i.test(side_) ? "2" : null), pair = /^(home|away)\s*\/\s*(.+)$/i.exec(v);
+    if (/^results?\s*\/\s*both teams (to )?score$/.test(n)) return pair && /^yes$/i.test(pair[2]) ? `r${who(pair[1])}&btts` : null;
+    if (/^results?\s*\/\s*total goals$/.test(n)) { const goals = pair && line(pair[2]); return goals ? `r${who(pair![1])}&${goals[1].toLowerCase()}:${Number(goals[2])}` : null; }
+    if (/^total goals\s*\/\s*both teams to score$/.test(n)) { const both = /^(o|over|u|under)\s*\/\s*yes\s+(\d+(?:\.\d+)?)$/i.exec(v); return both ? `btts&${/^o/i.test(both[1]) ? "over" : "under"}:${Number(both[2])}` : null; }
+    const nil = /^win to nil(?:\s*-\s*(home|away))?$/.exec(n);
+    if (nil) return nil[1] ? (/^yes$/i.test(v) ? `nil${who(nil[1])}` : null) : who(v) ? `nil${who(v)}` : null;
   }
   if (/^(match winner|3way result|home\/away)$/.test(n)) return sport === "football" && n === "home/away" ? (side(v) ? `dnb${side(v)}` : null) : side(v);
   if (n === "double chance") return ({ "home/draw": "1X", "home/away": "12", "draw/away": "X2" } as Record<string, string>)[v.toLowerCase()] ?? null;
@@ -79,6 +96,8 @@ export function fairOf(table: PriceTable, keys: string[]): number[] | null {
 }
 /** A hipótese que as casas dão a uma aposta, já sem a margem delas. `null` quando falta o outro lado do mercado. */
 export function fairChance(table: PriceTable, key: string, draws = true): number | null {
+  // Nas combinadas falta o outro lado da conta.
+  if (key.includes("&") || key.startsWith("nil")) return null;
   const three = () => fairOf(table, ["1", "X", "2"]), sum = (...at: number[]) => { const fair = three(); return fair ? at.reduce((s, i) => s + fair[i], 0) : null; };
   if (key === "1" || key === "2") { const at = key === "1" ? 0 : 2; return draws ? sum(at) : fairOf(table, ["1", "2"])?.[at / 2] ?? null; }
   if (key === "X") return sum(1);
@@ -110,6 +129,11 @@ export function priceKey(bet: { market: string; title: string; selection?: strin
   if (/^BTTS.*n[ãa]o$/i.test(bet.market)) return "btts:nao";
   const goals = /^(over|under) (\d+(?:[.,]\d+)?)$/i.exec(bet.market) ?? null;
   if (goals) return `${goals[1].toLowerCase()}:${number(goals[2])}`;
+  const mixed = /^(Casa|Fora|BTTS) & Over (\d+(?:[.,]\d+)?)$/i.exec(bet.market);
+  if (mixed) return `${/^btts$/i.test(mixed[1]) ? "btts" : /^casa$/i.test(mixed[1]) ? "r1" : "r2"}&over:${number(mixed[2])}`;
+  const nil = /^(Casa|Fora) vence sem sofrer$/.exec(bet.market), margin = /^AH (Casa|Fora) ([+-]\d+(?:[.,]\d+)?)$/.exec(bet.market);
+  if (nil) return `nil${nil[1] === "Casa" ? 1 : 2}`;
+  if (margin) return `h${margin[1] === "Casa" ? 1 : 2}:${number(margin[2])}`;
   const own = /^(Casa|Fora) (over|under) (\d+(?:[.,]\d+)?)$/i.exec(bet.market);
   if (own) return `t${own[1] === "Casa" ? 1 : 2}-${own[2].toLowerCase()}:${number(own[3])}`;
   const total = /^(?:Parciais · )?(Mais|Menos) de (\d+(?:,\d+)?)( sets)?$/.exec(bet.market);

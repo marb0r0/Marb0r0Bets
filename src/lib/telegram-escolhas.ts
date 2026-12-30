@@ -1,5 +1,5 @@
 import { ODD_CHOICES, oddName, parseOdd } from "./odd-vivo.ts";
-import { lisbonTime } from "./hora.ts";
+import { lisbonTime, plays } from "./hora.ts";
 /** Respostas do bot com as mesmas escolhas, o mesmo registo e as mesmas contas que a app mostra. */
 import { LIVE_SOURCE } from "./ao-vivo.ts";
 import { TIERS, type BetTiers, type TierId } from "./bet-tiers.ts";
@@ -76,7 +76,7 @@ const plainSport = (text: string) => text.normalize("NFD").replace(/[\u0300-\u03
 /** As escolhas de hoje das outras modalidades, com o que já acertaram. Com um desporto a seguir ao comando, só as dele. */
 export function formatSportPicks(file: PublicSportPicks | null, dayKey: string, appUrl?: string | null, asked = "", tier?: TierId): string {
   const wanted = plainSport(asked), only = wanted.length >= 3 ? (Object.keys(SPORT_NAME) as OtherSport[]).find((id) => plainSport(SPORT_NAME[id]).includes(wanted)) : undefined;
-  const mine = (file?.escolhas ?? []).filter((p) => !only || p.sport === only), picks = mine.filter((p) => p.day === dayKey), done = tally(mine);
+  const mine = (file?.escolhas ?? []).filter((p) => !only || p.sport === only), picks = mine.filter((p) => plays(p, dayKey)), done = tally(mine);
   const blocks = TIERS.filter(({ id }) => !tier || id === tier).flatMap(({ id, name, range }) => {
     const list = picks.filter((p) => p.tier === id).sort((a, b) => Date.parse(a.kickoff) - Date.parse(b.kickoff));
     return list.length ? [`${ICON[id]} *${e(name)}* _${e(range)}_\n${list.map((p) => `${SPORT_EMOJI[p.sport] ?? "🏅"} ${line(p)} · ${e(p.liga)}`).join("\n")}`] : [];

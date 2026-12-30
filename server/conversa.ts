@@ -4,6 +4,7 @@ import { advancePace, type PaceModel } from "../src/lib/conversa-cantos.ts";
 import { advanceNba, isNbaTip, sportOfEvent, type LiveModels, type NbaBox, type NbaLive } from "../src/lib/conversa-nba.ts";
 import { advanceSports } from "../src/lib/conversa-outras.ts";
 import { advance, EMPTY_FEED, isSmall, isTip, liveGroupOf, makeTip, mergeTips, SMALL, tipKey, type Feed, type Refs, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
+import { onGameDay } from "../src/lib/hora.ts";
 import { setElo } from "../src/lib/elo.ts";
 import { leaguesOnDay } from "../src/lib/ligas-modalidades.ts";
 import { loadMultiSportEventsForDateStr } from "../src/lib/multi-sport.ts";
@@ -26,6 +27,7 @@ import { nbaBoxes } from "./nba-vivo.ts";
 import { followSpecials, markTold, type Absent } from "./especiais.ts";
 import { setShotPace } from "../src/lib/remates-vivo.ts";
 import { isMeasured, LIVE_LEAGUES, type LiveMeasure } from "../src/lib/vivo-medida.ts";
+import { cancelledLines } from "./cancelar.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
 const EVERY = 45_000, REFUSED = 10 * 60_000, SAME_PRICES = 3 * 60_000, KEEP = 10 * DAY, HOUR = 3_600_000;
@@ -50,7 +52,7 @@ const liveBoard = async (date: string) => (await import("./handlers/football-boa
 /** Se a memória se perder, recomeça do que a recolha já guardou. */
 async function readFeed(store: Store): Promise<Feed> {
   const kept = await store.get<Feed>("conversa");
-  if (kept && Array.isArray(kept.apostas)) return kept;
+  if (kept && Array.isArray(kept.apostas)) return { ...kept, apostas: onGameDay(kept.apostas) };
   const saved = await loadLiveTips().catch(() => null);
   return { ...EMPTY_FEED, apostas: (saved?.apostas ?? []).filter(isTip) };
 }
@@ -154,7 +156,7 @@ async function turn(options: Options): Promise<Feed> {
   const almost = oneToGo(saved.multiplas ?? []);
   if (almost.length) await (options.pushMulti ?? (async (list) => (await import("./avisos.ts")).pushMultis(list, { now })))(almost).catch(() => 0);
   if (specials?.ausentes?.length) { await (options.specials ? Promise.resolve() : markTold(specials.ausentes)).catch(() => undefined); await (options.pushOut ?? (async (list) => (await import("./avisos.ts")).pushAbsent(list, { now })))(specials.ausentes).catch(() => 0); }
-  await (options.cards ?? (async (value) => (await import("./telegram-cartoes.ts")).deliverCards(value, { later: beat.proximo !== null && dayOf(new Date(beat.proximo).toISOString()) === dayOf(new Date(now).toISOString()) })))(saved).catch(() => null);
+  await (options.cards ?? (async (value) => (await import("./telegram-cartoes.ts")).deliverCards(value, { escondidas: new Set(await cancelledLines()), later: beat.proximo !== null && dayOf(new Date(beat.proximo).toISOString()) === dayOf(new Date(now).toISOString()) })))(saved).catch(() => null);
   mark("envio");
   await store.set("etapas", mark.all, DAY).catch(() => undefined);
   return saved;

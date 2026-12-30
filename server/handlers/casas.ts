@@ -1,11 +1,11 @@
 import type { OtherSport } from "../../src/lib/multi-sport-types.ts";
-import { fairChance, PRICE_SPORTS, priceKey, pricesFor, type PriceSport } from "../../src/lib/casas.ts";
+import { bestOfMine, fairChance, LICENSED, myBook, PRICE_SPORTS, priceKey, pricesFor, type BookPrice, type PriceSport, type PriceTable } from "../../src/lib/casas.ts";
 import { allFootball, type SavedPick } from "../../src/lib/day-picks.ts";
 import { loadPublicPicks, loadSportPicks } from "../dados.ts";
 import { apiFootballKey } from "../env.ts";
 import { askApi, gamePrices, type Reach } from "../api-sports.ts";
 import { nameLikeness } from "../ao-vivo.ts";
-import { requireSession } from "../auth.ts";
+import { requireSession, sessionRole } from "../auth.ts";
 import { absencesOf } from "../baixas.ts";
 import { applySecurityHeaders, checkRateLimit, getClientAddress, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 import { DAY, sharedStore, type Store } from "../memoria.ts";
@@ -66,8 +66,8 @@ async function publishedPicks(): Promise<AnyPick[]> {
 const CLOSING = 45 * 60_000, KEEP_CLOSE = 36 * 3_600_000;
 /** Por escolha, a hipótese que as casas davam perto do início, sem a margem. */
 export type Closings = Record<string, { p: number; em: number }>;
-type Saved = { em: number; precos: BestPrices; lidos: Record<string, number>; fechos?: Closings; /** Desportos em que a fonte falhou, e quando. */ falhas?: Record<string, number> };
-const priceStore = (reach: Reach) => reach.store ?? sharedStore("melhores-v2");
+type Saved = { /** Os preços só das casas do dono, para cada escolha. */ minhas?: Record<string, BookPrice[]>; /** Casas que a fonte trouxe, para conferir. */ vistas?: string[]; em: number; precos: BestPrices; lidos: Record<string, number>; fechos?: Closings; /** Desportos em que a fonte falhou, e quando. */ falhas?: Record<string, number> };
+const priceStore = (reach: Reach) => reach.store ?? sharedStore("melhores-v3");
 export const closings = async (reach: Reach): Promise<Closings> => (await priceStore(reach).get<Saved>("hoje").catch(() => null))?.fechos ?? {};
 /** As escolhas de hoje já aparecem com o melhor preço. Cada jogo pede-se poucas vezes por dia, para caber no plano gratuito. */
 export async function bestPrices(reach: Reach, picks?: AnyPick[], atOnce = AUTO_AT_ONCE): Promise<BestPrices> {
@@ -79,6 +79,7 @@ export async function bestPrices(reach: Reach, picks?: AnyPick[], atOnce = AUTO_
   for (const p of list) games.set(p.matchId, [...(games.get(p.matchId) ?? []), p]);
   const open = new Set(list.map(keyOf)), next: Saved & { fechos: Closings } = {
     em: now, precos: Object.fromEntries(Object.entries(saved.precos).filter(([key]) => open.has(key))), lidos: Object.fromEntries(Object.entries(saved.lidos).filter(([id]) => games.has(id))),
+    minhas: Object.fromEntries(Object.entries(saved.minhas ?? {}).filter(([key]) => open.has(key))), vistas: saved.vistas ?? [],
     falhas: Object.fromEntries(Object.entries(saved.falhas ?? {}).filter(([, at]) => now - at < REST)),
     fechos: Object.fromEntries(Object.entries(saved.fechos ?? {}).filter(([, f]) => now - f.em < KEEP_CLOSE)),
   };
@@ -96,12 +97,15 @@ export async function bestPrices(reach: Reach, picks?: AnyPick[], atOnce = AUTO_
     // A quota de um desporto não trava os outros.
     if (table && "error" in table) { spent.add(sport); next.falhas = { ...next.falhas, [sport]: now }; continue; }
     next.lidos[id] = now;
+    if (table) next.vistas = [...new Set([...(next.vistas ?? []), ...table.casas])].slice(-60);
     // Uma tabela guardada de manhã não é a odd de fecho, mesmo que seja a única que há.
     const last = startOf(own) - now <= CLOSING && Boolean(table) && now - Date.parse(table!.em) <= CLOSING / 3;
     for (const p of own) {
-      const key = priceKey({ market: p.market, title: p.title }, home, away ?? ""), offers = table && key ? pricesFor(table, key) : [], best = offers.find((o) => o.licenca) ?? offers[0];
+      const key = priceKey({ market: p.market, title: p.title }, home, away ?? ""), offers = table && key ? pricesFor(table, key) : [], best = offers.find((o) => o.licenca) ?? offers.find((o) => !myBook(o.casa));
       // Um preço muito acima da nossa conta é quase sempre outra linha ou um erro da casa.
-      if (best && best.odd * p.probability <= 1.4) next.precos[keyOf(p)] = best;
+      if (best && best.odd * p.probability <= 1.4) next.precos[keyOf(p)] = best; else if (table) delete next.precos[keyOf(p)];
+      const mine = offers.filter((o) => myBook(o.casa) && o.odd * p.probability <= 1.4);
+      if (mine.length) (next.minhas ??= {})[keyOf(p)] = mine; else if (table) delete next.minhas?.[keyOf(p)];
       const fair = last && table && key ? fairChance(table, key, sport === "football" || sport === "handball") : null;
       if (fair !== null && Math.abs(fair - p.probability) < 0.3) next.fechos[keyOf(p)] = { p: Number(fair.toFixed(4)), em: now };
     }
@@ -110,6 +114,20 @@ export async function bestPrices(reach: Reach, picks?: AnyPick[], atOnce = AUTO_
   return next.precos;
 }
 
+/** Só as casas do dono; as que não têm licença em Portugal não saem do servidor para mais ninguém. */
+export function ownBooks(table: PriceTable, todas: boolean): PriceTable {
+  const ok = table.casas.map((casa) => Boolean(myBook(casa)) && (todas || LICENSED.has(casa))), at = new Map<number, number>();
+  const casas = table.casas.filter((_, i) => ok[i] && (at.set(i, at.size), true));
+  return { em: table.em, casas, precos: Object.fromEntries(Object.entries(table.precos).flatMap(([key, list]) => { const own = list.flatMap(([i, odd]): Array<[number, number]> => (at.has(i) ? [[at.get(i)!, odd]] : [])); return own.length ? [[key, own]] : []; })) };
+}
+/** Quais das casas do dono a fonte trouxe nas últimas leituras. */
+export const booksSeen = async (): Promise<string[]> => [...new Set(((await priceStore({ key: "" }).get<Saved>("hoje").catch(() => null))?.vistas ?? []).flatMap((casa) => myBook(casa) ?? []))].sort();
+/** O mais alto das casas do dono em cada escolha. Só a conta dele vê as que não têm licença em Portugal. */
+export async function myPrices(reach: Reach, todas: boolean): Promise<BestPrices> {
+  await bestPrices(reach);
+  const saved = await priceStore(reach).get<Saved>("hoje").catch(() => null);
+  return Object.fromEntries(Object.entries(saved?.minhas ?? {}).flatMap(([key, offers]) => { const best = bestOfMine(offers, todas); return best ? [[key, best]] : []; }));
+}
 /** Compara o preço das casas num jogo. Só se pede quando alguém carrega no botão. */
 export default async function casasHandler(req: ApiRequest, res: ApiResponse) {
   applySecurityHeaders(res);
@@ -132,7 +150,7 @@ export default async function casasHandler(req: ApiRequest, res: ApiResponse) {
   }
   if (!requireSession(req, res, "user")) return;
   if (!checkRateLimit(`casas:${getClientAddress(req)}`, 30, 10 * 60_000).allowed) return res.status(429).json({ error: "too_many_requests" });
-  if (readQueryString(req, "melhores") === "1") return res.status(200).json({ melhores: await bestPrices(reach) });
+  if (readQueryString(req, "melhores") === "1") return res.status(200).json({ melhores: await myPrices(reach, sessionRole(req) === "admin") });
   const sport = (readQueryString(req, "desporto") || "football") as PriceSport, jogo = readQueryString(req, "jogo");
   if (!Object.hasOwn(CAP, sport)) return res.status(400).json({ error: "invalid_parameters" });
   let id = /^as-(?:handball|volleyball)-(\d+)$/.exec(jogo)?.[1] ?? "";
@@ -144,5 +162,5 @@ export default async function casasHandler(req: ApiRequest, res: ApiResponse) {
   }
   if (!id) return res.status(400).json({ error: "invalid_parameters" });
   const table = await gamePrices(sport, id, CAP[sport], reach);
-  return res.status(200).json("error" in table ? { motivo: table.error } : { precos: table });
+  return res.status(200).json("error" in table ? { motivo: table.error } : { precos: ownBooks(table, sessionRole(req) === "admin") });
 }
