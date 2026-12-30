@@ -58,12 +58,17 @@ export async function askApi<T>(sport: PriceSport, path: string, cap: number, op
   if (refused && refused.erro !== "fora_do_plano" && at - refused.em >= 0 && at - refused.em < REFUSED_REST) return { error: refused.erro };
   const refuse = async (erro: ApiError, estado: number, why: string) => { await store.set(`recusa|${sport}`, { em: at, estado, erro, texto: why.replace(/[A-Za-z0-9]{24,}/g, "…").slice(0, 160) } satisfies Refusal, 2 * DAY).catch(() => undefined); return { error: erro }; };
   await store.set(count, used + 1, 2 * DAY).catch(() => undefined);
+  let status = 0;
   try {
     const response = await (options.fetcher ?? fetch)(`${BASE[sport]}/${path}`, { headers: { "x-apisports-key": options.key }, signal: AbortSignal.timeout(9_000) });
+    status = response.status;
     const body = (await response.json()) as { errors?: unknown; response?: T[] }, errors = body.errors && typeof body.errors === "object" ? Object.values(body.errors) : [];
     if (!response.ok || errors.length || !Array.isArray(body.response)) return refuse(/plan/i.test(errors.join(" ")) ? "fora_do_plano" : /limit/i.test(errors.join(" ")) ? "limite" : "indisponivel", response.status, errors.join(" "));
     return { rows: body.response };
-  } catch { return { error: "indisponivel" }; }
+  } catch (error) {
+    const cause = error instanceof Error ? (error as Error & { cause?: { code?: string; message?: string } }).cause : undefined;
+    return refuse("indisponivel", status, `${error instanceof Error ? `${error.name}: ${error.message}` : "sem resposta"}${cause ? ` (${cause.code ?? cause.message ?? ""})` : ""}`);
+  }
 }
 
 /** De quanto em quanto tempo vale a pena perguntar outra vez por este dia, em minutos. */
