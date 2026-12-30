@@ -1,3 +1,4 @@
+import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { fetchFootballBoardByDateDirect, quietFor, resetQuietForTests } from "./football.ts";
@@ -25,5 +26,23 @@ test("o quadro do servidor não volta a pedir campeonatos vazios, e o resto da a
     const mid = asked;
     await fetchFootballBoardByDateDirect("20261229", []);
     assert.ok(asked - mid > 10);
+  } finally { globalThis.fetch = before; resetQuietForTests(); }
+});
+
+test("com a lista única do dia não se pede campeonato a campeonato, e uma lista sem códigos não esconde jogos", async () => {
+  const before = globalThis.fetch, urls: string[] = [];
+  const game = (id: string, code: string, home: string) => ({ id, uid: `s:600~l:${code}~e:${id}`, date: at(60), status: { type: { state: "pre", shortDetail: "21:00" } }, competitions: [{ competitors: [{ homeAway: "home", score: "0", team: { id: `${id}1`, displayName: home } }, { homeAway: "away", score: "0", team: { id: `${id}2`, displayName: "Visitante" } }] }] });
+  let events: unknown[] = [game("1", "700", "Fulham"), game("2", "704", "Bari")];
+  globalThis.fetch = (async (input: string) => { const url = String(input); urls.push(url); return Response.json(url.includes("dropdown") ? { leagues: [{ id: "700", slug: "eng.1" }, { id: "704", slug: "eng.2" }] } : url.includes("/all/") ? { events } : url.includes("/eng.1/") ? { events: [game("1", "700", "Fulham")] } : { events: [] }); }) as typeof fetch;
+  try {
+    resetQuietForTests();
+    const board = await fetchFootballBoardByDateDirect("20270102", [], { quiet: true }), single = urls.filter((u) => /soccer\/(?!all)[^/]+\/scoreboard/.test(u));
+    assert.deepEqual(board.matches.map((m) => m.home).sort(), ["Bari", "Fulham"]);
+    assert.ok(!single.some((u) => /\/eng\.[12]\//.test(u)) , "os da lista não se repetem");
+    const asked = single.map((u) => /soccer\/([^/]+)\/scoreboard/.exec(u)![1]);
+    assert.deepEqual(asked.filter((id) => !PRIORITY_LEAGUE_IDS.includes(id) && !id.startsWith("por.")), [], "à parte só os principais");
+    events = [{ ...game("1", "700", "Fulham"), uid: "" }];
+    resetQuietForTests();
+    assert.deepEqual((await fetchFootballBoardByDateDirect("20270103", [], { quiet: true })).matches.map((m) => m.home), ["Fulham"]);
   } finally { globalThis.fetch = before; resetQuietForTests(); }
 });
