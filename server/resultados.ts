@@ -14,7 +14,7 @@ export const readManual = async (store: Store = manualStore()): Promise<Manual[]
 /** `null` quando o pedido não serve ou não ficou guardado. */
 export async function saveManual(raw: Record<string, unknown>, de: Manual["de"], { store = manualStore(), now = Date.now() }: { store?: Store; now?: number } = {}): Promise<Manual | null> {
   const score = typeof raw.score === "string" ? raw.score.trim().replace(/\s*[-–]\s*/g, "–") : "";
-  const next = { chave: raw.chave, ...(raw.nula === true ? { nula: true } : { won: raw.won }), ...(score ? { score } : {}), em: new Date(now).toISOString(), de };
+  const next = { chave: raw.chave, ...(raw.nula === true ? { nula: true } : { won: raw.won }), ...(score ? { score } : {}), em: new Date(now).toISOString(), ...(raw.corrige === true && de === "dono" ? { corrige: true } : {}), de };
   if (!isManual(next)) return null;
   // Uma leitura falhada não é uma lista vazia: gravar por cima apagava os outros.
   const before = await store.get<Manual[]>("lista");

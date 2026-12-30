@@ -10,7 +10,7 @@ import type { SavedPick } from "./day-picks.ts";
 import { lisbonDay, lisbonTime } from "./hora.ts";
 import type { OtherSport } from "./multi-sport-types.ts";
 
-export type MultiLeg = Pick<SavedPick, "matchId" | "match" | "kickoff" | "market" | "title" | "probability" | "won" | "score"> & {
+export type MultiLeg = Pick<SavedPick, "matchId" | "match" | "kickoff" | "market" | "title" | "probability" | "won" | "score" | "antes"> & {
   sport?: OtherSport; selection?: string;
   /** O jogo foi adiado: sai da múltipla e a odd desce. */
   nula?: true;

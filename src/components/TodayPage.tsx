@@ -20,6 +20,7 @@ import { useEspeciais } from "../hooks/useEspeciais";
 import { useMultiplas } from "../hooks/useConversa";
 import { useRegisto } from "../hooks/useRegisto";
 import ApostasFortes from "./ApostasFortes";
+import { AvisoEmFalta } from "./ResultadosEmFalta";
 import JogosDoDia from "./JogosDoDia";
 import ResumoSemana from "./ResumoSemana";
 
@@ -83,6 +84,7 @@ export default function TodayPage({
 
   return (
     <div className="today is-hoje">
+      {isAdmin() && <AvisoEmFalta onOpen={onSeeResults} />}
       <ResumoSemana aviso onSeeAll={onSeeResults} />
 
       <div className="hoje-topo">

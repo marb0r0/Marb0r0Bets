@@ -113,3 +113,14 @@ test("um resultado posto pelo administrador não acusa alteração da aposta", a
   const second = sealBlock(hash, [first], { livros: {}, escolhas }, start + 6 * 3_600_000)!;
   assert.deepEqual(Object.keys(second.itens), ["f|normais|1"]);
 });
+
+test("uma correção à mão não acusa adulteração, porque o resultado selado continua guardado", async () => {
+  const { createHash } = await import("node:crypto"), { applyManual } = await import("./resultado-manual.ts");
+  const hash = (text: string) => createHash("sha256").update(text).digest("hex"), start = Date.parse("2026-12-30T12:00:00Z"), em = new Date(start).toISOString();
+  const pick = { day: "2026-12-30", tier: "normais" as const, matchId: "1", match: "A – B", kickoff: em, market: "1", title: "A vence", probability: 0.7, odds: 1.43 }, lost = { ...pick, won: false, score: "0–1" };
+  const first = sealBlock(hash, [], { livros: {}, escolhas: [pick] }, start - 3_600_000)!, second = sealBlock(hash, [first], { livros: {}, escolhas: [lost] }, start + 3 * 3_600_000)!;
+  const fixed = applyManual([lost], [{ chave: "1|A vence", won: true, score: "2–1", em, de: "dono", corrige: true }]);
+  assert.equal(fixed[0].won, true);
+  assert.deepEqual(checkSeals(hash, [first, second], { livros: {}, escolhas: fixed }).alterados, []);
+  assert.deepEqual(checkSeals(hash, [first, second], { livros: {}, escolhas: [{ ...lost, won: true }] }).alterados, ["f|normais|1"], "trocar o número às escondidas continua a acusar");
+});

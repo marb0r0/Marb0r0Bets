@@ -43,9 +43,9 @@ function currentItems(hash: Hash, { livros, escolhas, destaques = [], modalidade
     const start = Date.parse(record.inicio), result = resultCode(hash, record);
     return { key: `p|${month}|${id}`, start, value: `${forecastCode(hash, record)}@${start}`, end: result ? { key: `r|${month}|${id}`, value: result } : null };
   }));
-  const pickItem = (level: string, { won, score, fechoP: _close, posto: _posto, ...pick }: SavedPick & { /** Quem deu o resultado: pertence ao fecho, não à aposta. */ posto?: string }, extra = ""): Item => {
+  const pickItem = (level: string, { won, score, fechoP: _close, posto: _posto, antes, ...pick }: SavedPick & { /** O que a fonte deu, quando foi corrigido à mão: é isso que está selado. */ antes?: { won?: boolean; score?: string }; /** Quem deu o resultado: pertence ao fecho, não à aposta. */ posto?: string }, extra = ""): Item => {
     const start = Date.parse(pick.kickoff), id = `${level}|${pick.matchId}${extra}`;
-    return { key: `e|${id}`, start, value: `${code(hash, pick)}@${start}`, end: won === undefined ? null : { key: `f|${id}`, value: code(hash, { won, score }) } };
+    return { key: `e|${id}`, start, value: `${code(hash, pick)}@${start}`, end: (antes ?? { won }).won === undefined ? null : { key: `f|${id}`, value: code(hash, antes ? { won: antes.won, score: antes.score } : { won, score }) } };
   };
   return [...games, ...escolhas.map((p) => pickItem(p.grande ? "grande" : p.mais ? "mais" : p.tier, p)), ...destaques.map((p) => pickItem("dia", p)),
     ...modalidades.filter((p) => p.day >= SPORTS_SEALED_FROM).map((p) => pickItem(`m-${p.tier}`, p, `|${p.market}`)),

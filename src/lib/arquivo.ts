@@ -17,6 +17,8 @@ function merge<T extends SavedPick>(old: T[], fresh: T[]): T[] {
     const own = rows.get(keyOf(p));
     if (!own) rows.set(keyOf(p), p);
     else if (own.won === undefined && p.won !== undefined) rows.set(keyOf(p), { ...own, won: p.won, ...(p.score ? { score: p.score } : {}), ...(p.fechoP !== undefined ? { fechoP: p.fechoP } : {}) });
+    // Uma correção do administrador, ou o desfazer dela, também chega ao arquivo, com o resultado antigo à vista.
+    else if (p.won !== undefined && own.won !== p.won && (p.antes || own.antes)) { const { antes: _antes, score: _score, ...rest } = own; rows.set(keyOf(p), { ...rest, won: p.won, ...(p.score ? { score: p.score } : {}), ...(p.antes ? { antes: p.antes } : {}) } as unknown as T); }
     else if (own.fechoP === undefined && p.fechoP !== undefined) rows.set(keyOf(p), { ...own, fechoP: p.fechoP });
   }
   return [...rows.values()].sort((a, b) => a.day.localeCompare(b.day) || a.kickoff.localeCompare(b.kickoff));

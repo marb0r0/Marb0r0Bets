@@ -29,7 +29,13 @@ export const OPEN_COMPETITIONS: ReadonlyArray<{ id: string; name: string; folder
   { id: "eng.6s", name: "National League Sul", folder: "ENG_6_national-league-south" },
   { id: "sco.3", name: "League One da Escócia", folder: "SCO_3_league-one" },
   { id: "sco.4", name: "League Two da Escócia", folder: "SCO_4_league-two" },
+  { id: "eng.7n", name: "Northern Premier League", folder: "ENG_7_northern-premier-league" },
+  { id: "eng.7s", name: "Southern League Sul", folder: "ENG_7_southern-league-premier-south" },
+  { id: "eng.7c", name: "Southern League Centro", folder: "ENG_7_southern-league-premier-central" },
+  { id: "eng.7i", name: "Isthmian League", folder: "ENG_7_isthmian-league-premier" },
   { id: "wal.1", name: "Liga de Gales", folder: "WAL_1_cymru-premier" },
+  { id: "wal.2n", name: "2.ª Liga de Gales, Norte", folder: "WAL_2_cymru-north" },
+  { id: "wal.2s", name: "2.ª Liga de Gales, Sul", folder: "WAL_3_cymru-south" },
   // Resto da Europa
   { id: "sui.1", name: "Liga da Suíça", folder: "SUI_1_super-league" }, { id: "sui.cup", name: "Taça da Suíça", folder: "SUI_CUP_swiss-cup" },
   { id: "aut.cup", name: "Taça da Áustria", folder: "AUT_CUP_ofb-cup" }, { id: "bel.2", name: "2.ª Liga da Bélgica", folder: "BEL_2_challenger-pro-league" },
@@ -67,5 +73,5 @@ export type OpenGame = {
   golos?: [over: number, under: number];
 };
 /** Subir quando o conteúdo de cada jogo mudar, para o ficheiro ser refeito sem esperar pela fonte. */
-export const OPEN_VERSION = 3;
+export const OPEN_VERSION = 4;
 export type OpenFile = { v?: number; em: string; gerado: string; credito: string; jogos: OpenGame[] };

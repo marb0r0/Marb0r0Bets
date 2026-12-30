@@ -121,7 +121,24 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
     await page.getByLabel("Tipo de prognóstico").selectOption("tudo");
     await page.waitForTimeout(400);
   }
-  if (id === "resultados") { has("Saíram"); has("Total"); has("Jogadores e cantos"); await page.getByRole("tab", { name: "Estatísticas" }).click(); await page.waitForTimeout(500); { const { text } = await main(); check(text.includes("Quanto acertámos") && text.includes("Cantos, equipas"), `${name}: faltam as estatísticas`); } if (shots) await page.screenshot({ path: path.join(shots, `numeros-${screen}.png`), fullPage: true }); await page.getByRole("tab", { name: "Dia a dia" }).click(); await page.waitForTimeout(500); await page.getByRole("button", { name: "Por desporto" }).click(); await page.waitForTimeout(300); check((await main()).text.includes("múltiplas juntam desportos"), `${name}: falta a contagem por desporto`); if (shots) await page.screenshot({ path: path.join(shots, `desporto-${screen}.png`) }); check(await page.locator(".tabela-contagem table").evaluate((t) => t.scrollWidth <= t.parentElement.clientWidth), `${name}: a tabela da contagem não cabe`); }
+  // O código promocional está na barra, com o QR e a informação legal.
+  if (id === "equipas") {
+    if (screen.startsWith("telemovel")) { await page.getByRole("navigation", { name: "Navegação rápida" }).getByRole("button").last().click(); await page.waitForTimeout(500); }
+    if (!screen.startsWith("telemovel")) { const nav = await page.evaluate(() => { const box = document.querySelector(".sidebar-nav"), last = box.querySelector(".nav-item:last-of-type"); return { cut: box.scrollHeight - box.clientHeight, over: last.getBoundingClientRect().bottom - document.querySelector(".promo").getBoundingClientRect().top }; }); check(nav.cut <= 1 && nav.over <= 1, `${name}: o menu fica tapado pelo código`); if (screen === "computador") check(await page.locator(".sidebar").evaluate((e) => e.scrollHeight - e.clientHeight) <= 1, `${name}: a barra não cabe no ecrã`); }
+    const promo = page.locator(".promo");
+    await promo.scrollIntoViewIfNeeded().catch(() => undefined);
+    if (shots) await page.screenshot({ path: path.join(shots, `codigo-barra-${screen}.png`) });
+    if (screen !== "janela") { const text = await promo.innerText(); check(text.includes("MARB27FB") && text.includes("+18") && text.includes("Publicidade"), `${name}: falta o código ou a informação legal`); }
+    check(await promo.locator('a[href="https://www.betclic.pt/"]').count() === 1, `${name}: falta a ligação à Betclic`);
+    await promo.getByRole("button", { name: screen === "janela" ? /ver o código/ : "Código QR" }).click();
+    const box = page.getByRole("dialog", { name: "Código promocional da Betclic" });
+    check(/1414/.test(await box.innerText()) && await box.locator(".promo-qr").isVisible(), `${name}: o quadro do código não está completo`);
+    if (shots) await page.screenshot({ path: path.join(shots, `codigo-quadro-${screen}.png`) });
+    check((await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) <= 1, `${name}: o quadro do código sai do ecrã`);
+    await page.keyboard.press("Escape");
+    check(await box.count() === 0, `${name}: o quadro do código não fecha`);
+  }
+  if (id === "resultados") { check(await page.getByRole("button", { name: /^Corrigir: / }).count() === 0, `${name}: quem não é administrador vê o botão de corrigir`); has("Saíram"); has("Total"); has("Jogadores e cantos"); await page.getByRole("tab", { name: "Estatísticas" }).click(); await page.waitForTimeout(500); { const { text } = await main(); check(text.includes("Quanto acertámos") && text.includes("Cantos, equipas"), `${name}: faltam as estatísticas`); } if (shots) await page.screenshot({ path: path.join(shots, `numeros-${screen}.png`), fullPage: true }); await page.getByRole("tab", { name: "Dia a dia" }).click(); await page.waitForTimeout(500); await page.getByRole("button", { name: "Por desporto" }).click(); await page.waitForTimeout(300); check((await main()).text.includes("múltiplas juntam desportos"), `${name}: falta a contagem por desporto`); if (shots) await page.screenshot({ path: path.join(shots, `desporto-${screen}.png`) }); check(await page.locator(".tabela-contagem table").evaluate((t) => t.scrollWidth <= t.parentElement.clientWidth), `${name}: a tabela da contagem não cabe`); }
   if (id === "multiplas") { has("Múltipla 1"); has("4 em 9"); hasNot("Múltipla alta"); await page.getByRole("tab", { name: /^Altas/ }).click(); await page.waitForTimeout(300); const high = await main(); check(high.text.includes("Múltipla alta 1") && high.wide <= 1, `${name}: faltam as múltiplas altas`); }
   if (id === "vivo") { has("jogos a decorrer"); has("FC Porto"); has("Los Angeles Lakers"); check((await page.locator("main").textContent()).includes("Boston Bruins"), `${name}: falta o hóquei`); has("Stade Toulousain"); hasNot("\n1'\n"); has("Mais de 2,5 golos"); has("Onde acertamos"); has("Cartão vermelho"); has("Fim do jogo"); has("Jogadores e cantos: 1 certa em 2"); has("Múltipla grande 1"); has("Em teste: 4 certas em 6"); has("Hoje há jogo grande"); check(!(await page.getByLabel("Mensagem para a app e para o Telegram").count()), `${name}: uma conta normal não pode ver a caixa de escrita`); has("Múltipla 2 errada"); has("Múltipla 1"); has("0 em 1");
     const pre = page.locator(".vivo-pre");
@@ -195,6 +212,19 @@ for (const [screen, viewport] of SCREENS) for (const [id, title] of PAGES) {
     await missing.getByRole("button", { name: "Guardar" }).click({ timeout: 5000 }).catch(() => undefined);
     await boss.waitForTimeout(500);
     check(results.length === 1 && results[0].won === true && results[0].score === "3-0" && results[0].chave === "as-volleyball-1|Warnemunde faz 78 ou mais pontos", `${name}: o administrador não consegue pôr um resultado`);
+    // Corrigir um resultado que já se conhecia.
+    const fix = boss.getByRole("button", { name: /^Corrigir: / }).first();
+    if (await fix.count()) {
+      await fix.click();
+      const box = boss.locator(".corrigir").first();
+      await box.getByRole("button", { name: "Errada" }).click();
+      if (shots) await boss.locator(".apostas-dia").screenshot({ path: path.join(shots, `corrigir-aberto-${screen}.png`) }).catch(() => undefined);
+      await box.getByRole("button", { name: "Guardar" }).click();
+      await box.getByText("Guardado.").waitFor({ timeout: 5_000 }).catch(() => check(false, `${name}: a correção não ficou guardada`));
+      if (shots) await boss.locator(".day-results li", { has: boss.locator(".corrigir small") }).first().screenshot({ path: path.join(shots, `corrigir-${screen}.png`) }).catch(() => undefined);
+      check(results.length === 2 && results[1].corrige === true && results[1].won === false, `${name}: o administrador não consegue corrigir um resultado`);
+      check(await boss.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${name}: a correção sai do ecrã`);
+    } else check(false, `${name}: falta o botão de corrigir`);
   }
   await context.close();
 }

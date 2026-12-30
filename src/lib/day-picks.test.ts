@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { canBoth } from "./coerencia.ts";
 import { TIERS, tierOf } from "./bet-tiers.ts";
-import { buildDayPicks, buildLongPicks, buildWidePicks, longPicks, pinPublicPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks, WIDE_SHOWN, wideBraked, type SavedPick } from "./day-picks.ts";
+import { buildDayPicks, buildLongPicks, buildWidePicks, longPicks, pinPublicPicks, PICKS_SHOWN, pickReasons, tally, updateSavedPicks, WIDE_SHOWN, wideBraked, wideVerdict, type SavedPick } from "./day-picks.ts";
 import type { MatchView } from "./football.ts";
 
 const NOW = Date.parse("2026-12-26T12:00:00Z");
@@ -115,4 +115,9 @@ test("mais jogos: juntá-las não apaga as habituais de amanhã, que se refazem 
     assert.ok(both.some((p) => p.mais) && new Set(both.filter((p) => p.odds >= 1.5).map((p) => p.matchId)).size >= 28);
     saved = both;
   }
+});
+
+test("mais jogos: só se conclui ao fim de 100 decididas", () => {
+  const past = (n: number, won: number) => Array.from({ length: n }, (_, i): SavedPick => ({ day: "2026-12-01", tier: "arriscadas", matchId: `p${i}`, match: "A – B", kickoff: "2026-12-01T20:00:00Z", market: "Over 2,5", title: "", probability: 0.58, odds: 1.72, mais: true, won: i < won }));
+  assert.deepEqual([wideVerdict([]), wideVerdict(past(40, 5))?.estado, wideVerdict(past(120, 66))?.estado, wideVerdict(past(120, 50))?.estado], [null, "cedo", "cumpre", "falha"]);
 });
