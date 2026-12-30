@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { betOutcome, buildSportTiers, innerTotals } from "./apostas-modalidades.ts";
 import { goalGrid, gridView, learnSetShape, learnShape, normalView, PLAIN_SHAPE, setGrid } from "./distribuicoes.ts";
-import { pickSports, settleSportPick, toSavedSportPick, updateSportPicks } from "./escolhas-modalidades.ts";
+import { pickSports, pickWideSports, settleSportPick, toSavedSportPick, updateSportPicks } from "./escolhas-modalidades.ts";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
 import { forecastPoints, learnGame, newPointsModel, pointsView, publishModel, setPoints, teamForm, type PointsGame } from "./pontos.ts";
 import { mulberry32 } from "./prng.ts";
@@ -97,6 +97,7 @@ test("as escolhas gravadas não mudam, fecham com o resultado e um jogo adiado s
   setPoints({ em: "", ligas: { basquete: publishModel(model, {}, 0) } });
   const board = Array.from({ length: 6 }, (_, i) => event(`j${i}`));
   const first = updateSportPicks([], board, "2026-12-25", { now: NOW, keepDays: 60, board });
+  assert.ok(!first.some((p) => p.mais), "sem prova nesse campeonato não sai mais nenhuma");
   for (const tier of ["cautelosas", "normais", "arriscadas"]) {
     const own = first.filter((p) => p.tier === tier);
     assert.equal(new Set(own.map((p) => p.matchId)).size, own.length, "um jogo só aparece uma vez em cada nível");
@@ -111,4 +112,15 @@ test("as escolhas gravadas não mudam, fecham com o resultado e um jogo adiado s
   const tennis = toSavedSportPick({ event: event("t", { sport: "tennis" }), tier: "normais", bet: { id: "1", kind: "vencedor", market: "Vencedor · Forte", title: "", selection: "Forte", probability: 0.7, fairOdds: 1.43, bookOdds: null } }, "2026-12-25");
   assert.equal(settleSportPick(tennis, event("t", { sport: "tennis", phase: "post", homeScore: "1", awayScore: "0" })).won, undefined, "uma desistência não conta");
   setPoints(null);
+});
+
+test("mais jogos: nas outras modalidades só entram tipos provados nesse campeonato, um por jogo", () => {
+  const model = newPointsModel(0.05, 0.5);
+  for (const g of games) learnGame(model, g);
+  const cells = (certo: number) => Object.fromEntries(["vencedor", "handicap", "mais", "menos", "marca", "limite", "vence-mais", "vence-menos"].flatMap((k) => ["normais", "arriscadas"].map((t) => [`${k} ${t}`, { n: 900, previsto: 0.57, certo }])));
+  const at = (certo: number) => { const own = publishModel(model, {}, 0); setPoints({ em: "", ligas: { basquete: { ...own, medido: cells(certo) } } }); return pickWideSports(Array.from({ length: 9 }, (_, i) => event(`w${i}`)), { now: NOW, taken: [{ matchId: "w0" }] }); };
+  const good = at(0.57);
+  assert.ok(good.length > 0 && good.length <= 6 && good.every((p) => p.mais && p.event.id !== "w0" && (p.bet.bookOdds ?? p.bet.fairOdds) >= 1.495));
+  assert.equal(new Set(good.map((p) => p.event.id)).size, good.length);
+  assert.equal(at(0.52).length, 0);
 });

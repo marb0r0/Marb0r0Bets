@@ -115,7 +115,7 @@ export default function Prognosticos({ day, matches, offset, sport, onSport, sli
         <FiltroDesporto value={sport} onChange={onSport} counts={counts} extra={sharedMultis} />
         <div className="results-filters">
           <select value={tipo} onChange={(e) => setTipo(e.target.value as typeof tipo)} aria-label="Tipo de prognóstico"><option value="tudo">Todos os tipos</option><option value="antes">Antes do jogo</option><option value="vivo">Ao vivo</option><option value="especial">Jogadores e cantos</option><option value="multiplas">Múltiplas</option><option value="preco">Só com preço que compensa</option></select>
-          <select value={risco} onChange={(e) => setRisco(e.target.value as Filter["risco"])} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="fortes">Odds a partir de 2</option></select>
+          <select value={risco} onChange={(e) => setRisco(e.target.value as Filter["risco"])} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="desde150">Odds a partir de 1,50</option><option value="fortes">Odds a partir de 2</option></select>
         </div>
       </div>
       {shared?.pausa && <p className="notice-box" role="status">As recomendações estão em pausa. Os resultados anteriores continuam à vista.</p>}

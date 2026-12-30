@@ -17,7 +17,7 @@ export function fitText(text: string, width: number, measure: (text: string) => 
 }
 
 export async function drawPicks(picks: SavedPick[], day: string): Promise<Blob | null> {
-  const groups = TIERS.flatMap(({ id, name, range }) => { const list = picks.filter((p) => p.tier === id && !p.grande).slice(0, PER_TIER); return list.length ? [{ id, name, range, list }] : []; });
+  const groups = TIERS.flatMap(({ id, name, range }) => { const list = picks.filter((p) => p.tier === id && !p.grande && !p.mais).slice(0, PER_TIER); return list.length ? [{ id, name, range, list }] : []; });
   if (!groups.length) return null;
   const rows = groups.reduce((sum, g) => sum + g.list.length, 0), H = 330 + groups.length * 92 + rows * 118 + 150;
   const canvas = document.createElement("canvas");

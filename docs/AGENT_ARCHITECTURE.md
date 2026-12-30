@@ -579,3 +579,16 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 - A conta foi suspensa pela fonte. Desde 30/12/2026 está desligada em `src/lib/fontes.ts` (`API_SPORTS_LIGADA`). Não se faz nenhum pedido e nada dela aparece na app: preços das casas, odds ao vivo, ausências, andebol e voleibol da Europa e segunda procura de resultados.
 - O código ficou todo, com os testes a correr. Para voltar: conta ativa, chave na Vercel e `API_SPORTS_LIGADA` a `true`.
 - Sem preços para comparar, a Aposta do dia escolhe-se perto do primeiro jogo, com as odds do quadro.
+
+## Mais jogos, odd de 1,50 para cima (30 de dezembro de 2026)
+- **O que travava.** A 26/12 estudaram-se mais de 70 jogos e só 21 tiveram apostas: o limite eram as cinco por categoria, não o estudo.
+- **Futebol** (`buildWidePicks`, campo `mais`): uma aposta de 1,50 a cerca de 2,15 em cada jogo que ainda não tem nenhuma assim. Até 24 por dia, no máximo 4 do mesmo género e 8 em jogos sem odds publicadas. Nos campeonatos pequenos cada equipa precisa de 10 jogos na época.
+- **Prova, dia a dia e só com o passado de cada jogo** (previsto / real): com odds publicadas, 9 550 apostas, 57,9/57,9; sem odds, 4 938 apostas em ligas grandes, 58,0/57,6; campeonatos pequenos, 355 apostas, 58,2/60,0, ainda poucas. Sem o mínimo de 10 jogos por equipa eram 766 apostas e 58,0/55,1. A lista de tipos foi escolhida com estes mesmos jogos, por isso a prova a sério é a que começa agora.
+- **Fora da lista** por prometerem a mais: ambas não marcam, menos de 2,5 golos, não sofre golos, vence sem sofrer, ambas marcam e mais de 2,5 golos.
+- **Outras modalidades** (`pickWideSports`): até 12 por dia em jogos sem nenhuma, só tipos que nesse campeonato ficaram a menos de 2 pontos do prometido em 300 jogos ou mais.
+- **Jogadores, cantos e cartões:** até 14 por dia no futebol (equipas e jogadores), 12 na NBA e na NFL e 8 na NHL. As que se juntam são todas de 1,50 para cima e de tipos provados.
+- Aprendem, param e voltam com chave própria (`marketKey`, "+"): uma série má aqui não pára as cautelosas do mesmo tipo.
+- Contam nos resultados e têm linha própria; não mexem nos números das três categorias nem nas múltiplas. Com 60 decididas, se falharem claramente mais do que o prometido (2 desvios), saem metade.
+- Não abrem cartões de golos na conversa: num sábado eram dezenas. O resultado sai no cartão "Pré live, resultados".
+- **Ao vivo ficou igual.** Nas odds de 1,50 a 2 do futebol ao vivo estavam certas 2 em 9, para 5 previstas: ainda é pouco para concluir, mas não é altura de enviar mais.
+- **Lucro.** Não está provado: a prova diz que acertam o que prometem.

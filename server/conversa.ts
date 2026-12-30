@@ -102,8 +102,8 @@ async function turn(options: Options): Promise<Feed> {
   const learn = (sport: boolean) => { const mine = (list: LiveTip[]) => list.filter((t) => Boolean(t.sport) === sport && !isNbaTip(t)); return { ...experienceOf([...mine(past), ...mine(tried)], liveGroupOf), trial: mine(past).filter((t) => t.won !== undefined).length < TRIAL_CASES }; };
   // O que o preço acabou de recusar não se volta a pedir a cada minuto.
   const refused = Object.fromEntries(Object.entries((await store.get<Record<string, number>>("recusadas").catch(() => null)) ?? {}).filter(([, em]) => now - em < REFUSED));
-  // Os jogos das múltiplas abertas e das escolhas de hoje também contam golos e expulsões.
-  const refs: Refs = refsOf([...(feed.multiplas ?? []).filter(isOpenMulti).flatMap((m) => m.pernas.filter(isOpenLeg)), ...[...football, ...sportPicks].filter((p) => p.won === undefined && now - Date.parse(p.kickoff) < 5 * HOUR)]);
+  // Os jogos das múltiplas abertas e das escolhas de hoje também contam golos e expulsões. Os das que cobrem mais jogos não: num sábado eram dezenas de cartões.
+  const refs: Refs = refsOf([...(feed.multiplas ?? []).filter(isOpenMulti).flatMap((m) => m.pernas.filter(isOpenLeg)), ...[...football, ...sportPicks].filter((p) => p.won === undefined && !p.mais && now - Date.parse(p.kickoff) < 5 * HOUR)]);
   const specials = await (options.specials ?? (() => followSpecials(now, (id) => byId.get(id)?.leagueId)))().catch(() => null);
   const events = await eventsSoon;
   mark("modalidades");

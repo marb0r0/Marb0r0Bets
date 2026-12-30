@@ -14,7 +14,7 @@ export function collectMultis({ read, write, log, now, paused, pool, ended, void
   const sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null)?.escolhas ?? null, results = new Map(ended.map((m) => [m.id, m]));
   const before = read<MultiFile | null>("multiplas.json", null), em = new Date(now).toISOString();
   const kept = settleMultis((before?.lista ?? []).filter((m) => now - Date.parse(m.em) < MULTI_DAYS * 86_400_000), { football: (leg) => settlePick({ ...leg, day: "", tier: "normais", odds: 1 }, results.get(leg.matchId)), voided, sports, specials }, now);
-  const ready = trustedKinds(specials), all = [...pool, ...(sports ?? []), ...specials.filter((p) => ready.has(kindOf(p)) && !p.fora && !p.nula).map((p): MultiPick => ({ ...p, esp: true }))], usable = (market: string) => !paused.has(market), fresh = [...buildMultis(all, kept, now, usable), ...buildBig(all, kept, now, usable), ...buildHigh(all, kept, now, usable)];
+  const ready = trustedKinds(specials), all = [...pool, ...(sports ?? []).filter((p) => !p.mais), ...specials.filter((p) => ready.has(kindOf(p)) && !p.fora && !p.nula).map((p): MultiPick => ({ ...p, esp: true }))], usable = (market: string) => !paused.has(market), fresh = [...buildMultis(all, kept, now, usable), ...buildBig(all, kept, now, usable), ...buildHigh(all, kept, now, usable)];
   if (!before && !fresh.length) return;
   const lista = [...kept, ...fresh], tally = countMultis(lista);
   write("multiplas.json", { em, desde: before?.desde ?? em, lista } satisfies MultiFile);

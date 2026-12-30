@@ -273,8 +273,10 @@ export function teamCandidates(models: ReadonlyMap<string, TeamModel>, games: re
 }
 
 /* ---------- Escolha e fecho ---------- */
-export const PER_SOURCE: Record<SpecialSource, number> = { equipas: 8, futebol: 8, nba: 8, nhl: 4, nfl: 8 };
+export const PER_SOURCE: Record<SpecialSource, number> = { equipas: 14, futebol: 14, nba: 12, nhl: 8, nfl: 12 };
 const ORDER: readonly BandId[] = ["s", "n", "s", "a", "s", "n", "a", "s"];
+/** Depois das primeiras, só de odd 1,50 para cima. */
+const EXTRA: readonly BandId[] = ["n", "a", "n"], FIRST: Record<SpecialSource, number> = { equipas: 8, futebol: 8, nba: 8, nhl: 4, nfl: 8 }, EXTRA_MAX = 1 / 1.5;
 /** Uma por jogador, duas por jogo, e as três faixas de odd à vez. O que já foi publicado não muda nem sai. */
 export function chooseSpecials(saved: readonly SpecialPick[], pool: readonly Candidate[], now: number, big: (liga: string) => boolean = () => false): SpecialPick[] {
   const out: SpecialPick[] = [];
@@ -284,9 +286,9 @@ export function chooseSpecials(saved: readonly SpecialPick[], pool: readonly Can
     const others = saved.filter((p) => p.fonte === fonte && p.day !== day && isOpenSpecial(p)), taken = (id: string) => [...mine, ...others].filter((m) => m.matchId === id);
     const options = pool.filter((p) => p.fonte === fonte && p.day === day && Date.parse(p.kickoff) - now > 30 * 60_000), ideal = new Map(BANDS.map((b) => [b.id, b.ideal]));
     for (let at = mine.length; at < PER_SOURCE[fonte]; at++) {
-      const free = options.filter((p) => { const same = taken(p.matchId); return same.length < (fonte === "nfl" ? 4 : 2) && !same.some((m) => m.quem === p.quem || fonte === "equipas"); });
+      const extra = at >= FIRST[fonte], free = options.filter((p) => { if (extra && p.probability > EXTRA_MAX) return false; const same = taken(p.matchId); return same.length < (fonte === "nfl" ? 4 : 2) && !same.some((m) => m.quem === p.quem || fonte === "equipas"); });
       const value = (p: Candidate) => (big(p.liga) ? 0.1 : 0) - Math.abs(p.probability - ideal.get(p.band)!) - 0.06 * (kinds.get(`${p.estat}|${p.lado}`) ?? 0) + Math.min(0.02, p.rank > 0.02 ? 0.02 : 0);
-      const band = ORDER[at % ORDER.length], best = [...(free.some((p) => p.band === band) ? free.filter((p) => p.band === band) : free)].sort((a, b) => value(b) - value(a) || a.matchId.localeCompare(b.matchId) || a.market.localeCompare(b.market))[0];
+      const band = extra ? EXTRA[(at - FIRST[fonte]) % EXTRA.length] : ORDER[at % ORDER.length], best = [...(free.some((p) => p.band === band) ? free.filter((p) => p.band === band) : free)].sort((a, b) => value(b) - value(a) || a.matchId.localeCompare(b.matchId) || a.market.localeCompare(b.market))[0];
       if (!best) break;
       const { band: _band, rank: _rank, ...pick } = best;
       kinds.set(`${pick.estat}|${pick.lado}`, (kinds.get(`${pick.estat}|${pick.lado}`) ?? 0) + 1);

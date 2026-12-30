@@ -15,7 +15,7 @@ import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
 import { calibrateMarketProbability } from "./market-calibration.ts";
 import { forecastProbabilities, impliedTotalGoals, type MatchView } from "./football.ts";
 
-export type DayPick = { match: MatchView; bet: TierBet; tier: TierId; /** Odd de 2 a 4, à parte das três categorias. */ grande?: true };
+export type DayPick = { match: MatchView; bet: TierBet; tier: TierId; /** Odd de 2 a 4, à parte das três categorias. */ grande?: true; /** Uma por jogo, de 1,50 para cima, nos jogos que não têm outra assim. */ mais?: true };
 export type DayPicks = Record<TierId, DayPick[]>;
 
 export const PICKS_SHOWN = 5;
@@ -30,9 +30,9 @@ type Input = { matches: MatchView[]; reports?: Map<string, MatchAgentReport>; be
 /** As apostas de resultado têm de bater certo com as percentagens do cartão: essas não se descontam. */
 const RESULT = new Set(["1", "X", "2", "1X", "12", "X2"]);
 
-/** As de odd de 2 a 4 aprendem, param e voltam sozinhas: não misturam os resultados com os das outras. */
-export const marketKey = (p: Pick<SavedPick, "market" | "grande">): string => (p.grande ? `${p.market}++` : p.market);
-const keyed = (p: SavedPick): SavedPick => (p.grande ? { ...p, market: marketKey(p) } : p);
+/** As de odd de 2 a 4 e as de mais jogos aprendem, param e voltam sozinhas: não misturam os resultados com os das outras. */
+export const marketKey = (p: Pick<SavedPick, "market" | "grande" | "mais">): string => (p.grande ? `${p.market}++` : p.mais ? `${p.market}+` : p.market);
+const keyed = (p: SavedPick): SavedPick => (p.grande || p.mais ? { ...p, market: marketKey(p) } : p);
 /** Uma aposta por jogo em cada nível, da que assenta em melhores dados para a pior. */
 export function buildDayPicks({ matches, reports, betclic, now = Date.now(), past = [], pausados }: Input): DayPicks {
   const own = past.map(keyed), out = pausados ?? suspended(own), cuts = marketCuts(own);
@@ -87,8 +87,10 @@ const LONG_PROOF = 100;
 const longRoom = (past: readonly SavedPick[]) => (longBraked(past) ? LONG_SHOWN / 2 : LONG_SHOWN);
 /** Ao fim de 100 apostas de odd alta, se acertarem claramente menos do que o prometido, saem metade até voltarem ao normal. */
 export function longBraked(past: readonly SavedPick[]): boolean {
-  const last = past.filter((p) => p.grande && p.won !== undefined).slice(-200);
-  if (last.length < LONG_PROOF) return false;
+  return missing(past.filter((p) => p.grande && p.won !== undefined).slice(-200), LONG_PROOF);
+}
+function missing(last: readonly SavedPick[], proof: number): boolean {
+  if (last.length < proof) return false;
   const miss = last.reduce((s, p) => s + p.probability - (p.won ? 1 : 0), 0), spread = Math.sqrt(last.reduce((s, p) => s + p.probability * (1 - p.probability), 0));
   return miss > 2 * spread;
 }
@@ -126,6 +128,80 @@ export function buildLongPicks({ matches, reports, now = Date.now(), past = [], 
     if (!best) break;
     groups.set(best.group, (groups.get(best.group) ?? 0) + 1);
     picks.push({ match: best.match, bet: best.bet, tier: "arriscadas", grande: true });
+  }
+  return picks;
+}
+
+/** Quantas das de mais jogos cabem num dia, e quantas delas em jogos sem odds publicadas. */
+export const WIDE_SHOWN = 24, WIDE_ODD = 1.5;
+/** Nos campeonatos pequenos, cada equipa já tem de ter estes jogos na época. */
+const WIDE_GAMES = 10;
+const WIDE_NO_ODDS = 8, WIDE_SAME = 4, WIDE_PROOF = 60, WIDE_MIN_P = 0.46;
+/** A hipótese que cada uma procura, da odd de 1,55 à de 2. */
+const WIDE_IDEALS = [0.64, 0.58, 0.62, 0.54, 0.6, 0.5];
+/**
+ * Tipos que cumpriram o prometido com odds de 1,50 a 2,25 em jogos já acabados: 28 413 com odds publicadas e 4 579 de
+ * campeonatos pequenos sem elas (`semOdds`). Ficam de fora os que prometiam a mais, como "ambas não marcam" e "não sofre golos".
+ */
+const WIDE_MARKETS: ReadonlyArray<[market: string, group: string, semOdds: boolean, side?: "home" | "away"]> = [
+  ["1", "vence", true, "home"], ["2", "vence", false, "away"], ["Over 1,5", "golos", false], ["Over 2,5", "golos", true], ["Over 3,5", "golos", false], ["Under 3,5", "poucos", true], ["1–3 golos", "poucos", true], ["2–4 golos", "poucos", false],
+  ["BTTS — Sim", "ambas", true], ["Casa over 1,5", "equipa", true], ["Fora over 1,5", "equipa", true], ["1X", "dupla", false, "home"], ["X2", "dupla", false, "away"],
+  ["1X & Over 1,5", "combinada", true, "home"], ["X2 & Over 1,5", "combinada", true, "away"], ["1X & Under 3,5", "fechado", true, "home"], ["X2 & Under 3,5", "fechado", true, "away"],
+  ["Casa & Over 1,5", "combinada", false, "home"], ["Fora & Over 1,5", "combinada", false, "away"], ["Casa & Over 2,5", "combinada", false, "home"], ["AH Casa -1,5", "margem", false, "home"],
+];
+const wideRoom = (past: readonly SavedPick[]) => (wideBraked(past) ? WIDE_SHOWN / 2 : WIDE_SHOWN);
+/** Com 60 decididas, se falharem claramente mais do que o prometido, sai metade até voltarem ao normal. */
+export const wideBraked = (past: readonly SavedPick[]): boolean => missing(past.filter((p) => p.mais && p.won !== undefined).slice(-200), WIDE_PROOF);
+const isWide = (odd: number) => Math.round(odd * 100) >= WIDE_ODD * 100;
+/** A hipótese de cada tipo desta lista num jogo, sem o que se aprendeu com os resultados deste registo. */
+export function wideChances(match: Pick<MatchView, "phase" | "homeXg" | "awayXg" | "modelRaw" | "consensus" | "odds" | "marketTotal">): Array<{ market: string; group: string; probability: number }> {
+  const matrix = finalScoreMatrix(match as MatchView, null), f = forecastProbabilities(match), side = f.home >= f.away ? "home" : "away", goalsOdds = impliedTotalGoals(match.marketTotal) !== null;
+  return WIDE_MARKETS.flatMap(([market, group, semOdds, only]) => {
+    if ((only && only !== side) || (!match.odds && !semOdds)) return [];
+    let raw = 0;
+    matrix.forEach((row, h) => row.forEach((p, a) => { if (resolveBinaryMarketOutcome(market, h, a)) raw += p; }));
+    return [{ market, group, probability: RESULT.has(market) ? raw : calibrateMarketProbability("core", market, raw, goalsOdds) ?? raw }];
+  });
+}
+export const inWideRange = (probability: number): boolean => probability >= WIDE_MIN_P && isWide(1 / probability);
+const WIDE_GROUP = new Map(WIDE_MARKETS.map(([market, group]) => [market, group]));
+/**
+ * Uma aposta de 1,50 para cima em cada jogo que ainda não tem nenhuma, dos jogos com melhores dados para os outros.
+ * `gravadas`: tudo o que já está mesmo no registo, com a aposta do dia. É por elas que se contam os limites de cada dia.
+ */
+export function buildWidePicks({ matches, reports, now = Date.now(), past = [], pausados, gravadas = [] }: Input & { gravadas?: readonly SavedPick[] }): DayPick[] {
+  const own = past.map(keyed), out = pausados ?? suspended(own), cuts = marketCuts(own), room = wideRoom(past);
+  const inGame = new Map<string, SavedPick[]>(), days = new Map<string, { n: number; blind: number; groups: Map<string, number> }>();
+  const dayBook = (day: string) => { const book = days.get(day) ?? { n: 0, blind: 0, groups: new Map<string, number>() }; days.set(day, book); return book; };
+  const count = (day: string, market: string, blind: boolean) => { const book = dayBook(day), group = WIDE_GROUP.get(market) ?? market; book.n += 1; if (blind) book.blind += 1; book.groups.set(group, (book.groups.get(group) ?? 0) + 1); };
+  for (const p of gravadas) { inGame.set(p.matchId, [...(inGame.get(p.matchId) ?? []), p]); if (p.mais) count(p.day, p.market, Boolean(p.semOdds)); }
+  const games = matches.flatMap((match) => {
+    if (match.phase !== "pre" || !hasSolidData(match) || !(Date.parse(match.kickoff) > now)) return [];
+    if (!match.odds && match.season && Math.min(match.season.base[1], match.season.base[2]) < WIDE_GAMES) return [];
+    const others = inGame.get(match.id) ?? [];
+    if (others.some((p) => p.mais || isWide(p.odds))) return [];
+    const total = match.marketTotal, line = total?.line.toFixed(1).replace(".", ","), agents = new Set((reports?.get(match.id)?.preMatchStudy?.topOpportunities ?? []).map((o) => o.market));
+    const bets = wideChances(match).flatMap(({ market, group, probability: raw }) => {
+      if (out.has(`${market}+`) || others.some((p) => !canBoth(p.market, market))) return [];
+      const probability = RESULT.has(market) ? raw : raw - (cuts.get(`${market}+`) ?? 0), fairOdds = 1 / probability;
+      const book = market === "1" ? match.odds?.home ?? null : market === "2" ? match.odds?.away ?? null : total && market === `Over ${line}` ? total.over : total && market === `Under ${line}` ? total.under : null;
+      // Com o preço à vista, só entra se ele chegar ao mínimo; muito acima, é a casa que sabe mais do que nós.
+      if (!inWideRange(probability) || (book !== null && (book < fairOdds - 1e-9 || book > fairOdds * 1.08))) return [];
+      const title = MARKET_TITLES[market](match.home, match.away), fromAgents = agents.has(market);
+      return [{ group, bet: { id: market, market, title, selection: title, probability, fairOdds, bookOdds: book, fromAgents, score: 0 } satisfies TierBet }];
+    });
+    const data = (match.odds ? 1 : 0) + (PRIORITY_LEAGUE_IDS.includes(match.leagueId) ? 0.5 : match.leagueId.startsWith("por.") ? 0.6 : 0) + (match.modelSource === "historical-strength" ? 0.2 : 0);
+    return bets.length ? [{ match, bets, data }] : [];
+  }).sort((a, b) => b.data - a.data || a.match.kickoff.localeCompare(b.match.kickoff) || a.match.id.localeCompare(b.match.id));
+  const picks: DayPick[] = [];
+  for (const { match, bets } of games) {
+    const day = dayOf(match.kickoff), book = dayBook(day);
+    if (book.n >= room || (!match.odds && book.blind >= WIDE_NO_ODDS)) continue;
+    const used = (group: string) => book.groups.get(group) ?? 0, ideal = WIDE_IDEALS[book.n % WIDE_IDEALS.length], cost = (x: (typeof bets)[number]) => Math.abs(x.bet.probability - ideal) + used(x.group) * 0.012 - (x.bet.fromAgents ? 0.02 : 0);
+    const best = bets.filter((x) => used(x.group) < WIDE_SAME).sort((a, b) => cost(a) - cost(b) || a.bet.market.localeCompare(b.bet.market))[0];
+    if (!best) continue;
+    count(day, best.bet.market, !match.odds);
+    picks.push({ match, bet: best.bet, tier: tierOf(best.bet.bookOdds ?? best.bet.fairOdds), mais: true });
   }
   return picks;
 }
@@ -192,6 +268,10 @@ export type SavedPick = {
   fechoP?: number;
   /** Odd de 2 a 4: conta nos resultados, mas não na categoria das arriscadas. */
   grande?: true;
+  /** Das que cobrem mais jogos, de 1,50 para cima: conta nos resultados, mas não nas três categorias. */
+  mais?: true;
+  /** Nas de mais jogos: não havia odds publicadas quando saiu. */
+  semOdds?: true;
 };
 /** Todas as apostas de futebol lançadas antes dos jogos: as três categorias e a aposta do dia, sem contar duas vezes a mesma. */
 export function allFootball({ futebol, destaques = [] }: { futebol: readonly SavedPick[]; destaques?: readonly SavedPick[] }): SavedPick[] {
@@ -236,11 +316,12 @@ export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: 
   // Um jogo adiado sai do registo em vez de ficar por fechar para sempre.
   const off = (p: SavedPick) => { const m = byId.get(p.matchId); return p.won === undefined && m?.phase === "post" && /postp|canc|adiad/i.test(m.detail); };
   const kept = saved.filter((p) => Date.parse(p.kickoff) > now - keepDays * 86_400_000 && !off(p) && (p.day <= today || !open.has(p.matchId))).map((p) => settlePick(p, byId.get(p.matchId)));
-  const out = [...kept], room = longRoom(kept);
-  for (const { match, bet, tier, grande } of shown) {
+  const out = [...kept], room = longRoom(kept), wide = wideRoom(kept), kindOf = (p: { grande?: true; mais?: true }) => (p.grande ? "g" : p.mais ? "m" : "");
+  for (const { match, bet, tier, grande, mais } of shown) {
     if (!open.has(match.id)) continue;
-    const pick: SavedPick = { ...toSavedPick(match, bet, tier), ...(grande ? { grande: true as const } : {}) }, own = out.filter((p) => p.day === pick.day && p.tier === tier && Boolean(p.grande) === Boolean(grande));
-    if (own.length < (grande ? room : PICKS_SHOWN) && !own.some((p) => p.matchId === match.id) && !out.some((p) => p.matchId === match.id && (p.market === pick.market || (Boolean(p.grande) !== Boolean(grande) && !canBoth(p.market, pick.market))))) out.push(pick);
+    const pick: SavedPick = { ...toSavedPick(match, bet, tier), ...(grande ? { grande: true as const } : mais ? { mais: true as const, ...(match.odds ? {} : { semOdds: true as const }) } : {}) }, kind = kindOf(pick), own = out.filter((p) => p.day === pick.day && kindOf(p) === kind && (mais || p.tier === tier));
+    if (mais && out.some((p) => p.matchId === match.id && isWide(p.odds))) continue;
+    if (own.length < (grande ? room : mais ? wide : PICKS_SHOWN) && !own.some((p) => p.matchId === match.id) && !out.some((p) => p.matchId === match.id && (p.market === pick.market || (kindOf(p) !== kind && !canBoth(p.market, pick.market))))) out.push(pick);
   }
   return out;
 }
@@ -248,6 +329,7 @@ export function updateSavedPicks(saved: SavedPick[], shown: DayPick[], matches: 
 /** Nome do tipo de aposta sem o nome das equipas, para juntar jogos diferentes. */
 export function betKind(market: string): string {
   if (market.endsWith("++")) return `${betKind(market.slice(0, -2))}, odd de 2 a 4`;
+  if (market.endsWith("+")) return `${betKind(market.slice(0, -1))}, odd desde 1,50`;
   const fixed: Record<string, string> = {
     "1": "Vitória da equipa da casa", "2": "Vitória da equipa de fora", "X": "Empate", "1X": "Casa ou empate", "X2": "Fora ou empate", "12": "Não há empate",
     "BTTS — Sim": "Ambas marcam", "BTTS — Não": "Pelo menos uma não marca", "Casa sem sofrer": "Casa sem sofrer golos", "Fora sem sofrer": "Fora sem sofrer golos",
@@ -307,7 +389,7 @@ export function pinPublicPicks(live: DayPicks, saved: SavedPick[], matches: Matc
   const pin = (id: TierId): DayPick[] => {
     const fixed = saved.flatMap((p): DayPick[] => {
       const match = byId.get(p.matchId);
-      if (p.tier !== id || p.grande || !match || match.phase !== "pre" || !(Date.parse(match.kickoff) > now)) return [];
+      if (p.tier !== id || p.grande || p.mais || !match || match.phase !== "pre" || !(Date.parse(match.kickoff) > now)) return [];
       const same = live[id].find((x) => x.match.id === match.id && x.bet.market === p.market)?.bet ?? Object.values(betsOf(match) ?? {}).flat().find((b) => b.market === p.market);
       // Se entretanto mudou de categoria, mostram-se os números com que foi gravada.
       const found = same && tierOf(same.bookOdds ?? same.fairOdds) === id ? same : undefined;
@@ -322,18 +404,18 @@ export function pinPublicPicks(live: DayPicks, saved: SavedPick[], matches: Matc
   return { cautelosas: pin("cautelosas"), normais: pin("normais"), arriscadas: pin("arriscadas") };
 }
 
-/** As de odd de 2 a 4 deste dia, tal como ficaram gravadas. */
-export function longPicks(saved: readonly SavedPick[], matches: readonly MatchView[], now = Date.now()): DayPick[] {
+/** As de odd de 2 a 4, ou as de mais jogos, tal como ficaram gravadas. */
+export function longPicks(saved: readonly SavedPick[], matches: readonly MatchView[], now = Date.now(), kind: "grande" | "mais" = "grande"): DayPick[] {
   const byId = new Map(matches.map((m) => [m.id, m]));
   return saved.flatMap((p): DayPick[] => {
     const match = byId.get(p.matchId);
-    if (!p.grande || !match || match.phase !== "pre" || !(Date.parse(match.kickoff) > now)) return [];
-    return [{ match, tier: p.tier, grande: true, bet: { id: p.market, market: p.market, title: p.title, selection: p.title, probability: p.probability, fairOdds: 1 / p.probability, bookOdds: p.casa ? p.odds : null, fromAgents: false, score: 0 } }];
+    if (!p[kind] || !match || match.phase !== "pre" || !(Date.parse(match.kickoff) > now)) return [];
+    return [{ match, tier: p.tier, [kind]: true, bet: { id: p.market, market: p.market, title: p.title, selection: p.title, probability: p.probability, fairOdds: 1 / p.probability, bookOdds: p.casa ? p.odds : null, fromAgents: false, score: 0 } }];
   });
 }
 /** O registo público manda; o deste aparelho só completa o que lá não está. */
 export function mergePicks(shared: SavedPick[], own: SavedPick[]): SavedPick[] {
-  const key = (p: SavedPick) => `${p.tier}:${p.matchId}${p.grande ? ":g" : ""}`;
+  const key = (p: SavedPick) => `${p.tier}:${p.matchId}${p.grande ? ":g" : p.mais ? ":m" : ""}`;
   const known = new Set(shared.map(key));
   return [...shared, ...own.filter((p) => !known.has(key(p)))];
 }

@@ -29,9 +29,10 @@ test("jogadores: a prova cumpre o prometido e só saem titulares certos, de tipo
   assert.ok(list.length > 10 && list.every((p) => Number(p.quem.split("-")[1]) < 6), "os suplentes ficam de fora");
   assert.equal(playerCandidates(model, [next("n1", 1, 2)], {}).length, 0, "sem prova não sai nada");
   const chosen = chooseSpecials([], list, NOW), days = new Set(chosen.map((p) => p.day));
-  assert.equal(chosen.length, 8);
+  assert.ok(chosen.length >= 8 && chosen.length <= 12, String(chosen.length));
+  assert.ok(chosen.slice(8).every((p) => p.odds >= 1.5), "depois das primeiras, só de 1,50 para cima");
   assert.equal(days.size, 1);
-  assert.equal(new Set(chosen.map((p) => p.quem)).size, 8, "um jogador só entra uma vez");
+  assert.equal(new Set(chosen.map((p) => p.quem)).size, chosen.length, "um jogador só entra uma vez");
   assert.ok([...new Set(chosen.map((p) => p.matchId))].every((id) => chosen.filter((p) => p.matchId === id).length <= 2));
   assert.ok(BANDS.every((b) => chosen.some((p) => p.probability >= b.low && p.probability < b.high)), "há das três faixas de odd");
   assert.equal(chooseSpecials(chosen, list, NOW).length, 0, "o que já saiu não muda");
