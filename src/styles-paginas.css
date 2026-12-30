@@ -110,3 +110,5 @@ section.tabela-contagem { background: var(--surface); border-radius: 16px; paddi
 .em-falta li > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; } .em-falta button { min-height: 44px; } .em-falta button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .em-falta input { width: 180px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg, transparent); color: var(--text); font: inherit; } .em-falta input[aria-invalid="true"] { border-color: var(--danger); }
 .resultados .sport-chips { flex-wrap: wrap; overflow: visible; } @media (max-width: 600px) { .resultados .sport-chips > :not(button) { flex-basis: 100%; } }
+/* O botão escolhido continua verde também com o rato ou o dedo em cima. */
+.em-falta .secondary-btn[aria-pressed="true"]:is(:hover, :focus, :active, *), .fortes li .secondary-btn[aria-pressed="true"]:is(:hover, :focus, :active, *), .prog-aposta .secondary-btn[aria-pressed="true"]:is(:hover, :focus, :active, *) { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }

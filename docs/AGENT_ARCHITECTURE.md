@@ -542,6 +542,7 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 
 - As leituras de cada volta pedem-se ao mesmo tempo, as imagens começam a fazer-se logo e as conversas recebem em paralelo. O segundo de espera é por mensagem e não por conversa.
 - Só com outras modalidades a decorrer, a volta é de dois em dois minutos: o que se poupa fica para o futebol. O orçamento do dia passa de 240 para 300 segundos.
+- O quadro do futebol gastava 1,4 dos 1,7 segundos de processador de cada volta, com cerca de 60 pedidos. A lista única do dia da ESPN traz os mesmos jogos e odds: só se pede à parte um campeonato principal que lá não apareça.
 - `/api/health` mostra em `etapas` o tempo e o processador de cada parte da última volta.
 
 ## Resultados em falta

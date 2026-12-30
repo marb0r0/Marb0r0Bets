@@ -1,3 +1,4 @@
+import { PRIORITY_LEAGUE_IDS } from "./priority-leagues.ts";
 import { formatter } from "./hora.ts";
 import { withAbsences, type Absences } from "./baixas.ts";
 import { applyLive, needsLive, type LiveState } from "./ao-vivo.ts";
@@ -741,13 +742,20 @@ export async function espnLeagueSlugs():Promise<Map<string,string>>{
   return byId;
 }
 /** Os campeonatos de MORE_COMPETITIONS. Se falhar, o resto do dia aparece na mesma. */
-async function fetchMore(date:string,history:HistoricalMatchResult[]):Promise<MatchView[]>{
+async function fetchMore(date:string,history:HistoricalMatchResult[],onLeagues?:(day:ReadonlyMap<string,EspnEvent[]>)=>void):Promise<MatchView[]>{
   try{
     const [slugs,response]=await Promise.all([espnLeagueSlugs(),
       fetch(`https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard?dates=${date}&limit=900`,{headers:{accept:"application/json"},signal:timeoutSignal(12_000)})]);
     if(!response.ok)return [];
-    const wanted=new Map(MORE_COMPETITIONS.map(c=>[c.id,c]));
-    return ((await response.json() as EspnScoreboard).events??[]).flatMap(event=>{
+    const wanted=new Map(MORE_COMPETITIONS.map(c=>[c.id,c])),events=(await response.json() as EspnScoreboard).events??[];
+    // Uma lista vazia, cortada ou com jogos sem campeonato conhecido não chega para dizer quem não joga.
+    const codes=events.map(e=>/~l:(\d+)/.exec(e.uid??"")?.[1]);
+    if(onLeagues&&events.length&&events.length<850&&slugs.size&&codes.every(Boolean)){
+      const day=new Map<string,EspnEvent[]>();
+      events.forEach((e,i)=>{const slug=slugs.get(codes[i]!);if(slug)day.set(slug,[...(day.get(slug)??[]),e]);});
+      onLeagues(day);
+    }
+    return events.flatMap(event=>{
       const competition=wanted.get(slugs.get(/~l:(\d+)/.exec(event.uid??"")?.[1]??"")??"");
       const match=competition?mapEvent(event,competition,history):null;
       return match?[match]:[];
@@ -812,6 +820,15 @@ export async function fetchFootballBoardByDateDirect(
       fromCache:false,
     };
   }
+  // No quadro do servidor um só pedido traz os jogos de todos os campeonatos, já com as odds. Só um dos principais que lá não apareça se pede à parte.
+  let whole:ReadonlyMap<string,EspnEvent[]>|null=null;
+  const early=options?.quiet?await fetchMore(date,history,(day)=>{whole=day;}):null;
+  const fromWhole=(competition:Competition):Awaited<ReturnType<typeof fetchOne>>|null=>{
+    if(!whole)return null;
+    const events=whole.get(competition.id);
+    if(!events&&(PRIORITY_LEAGUE_IDS.includes(competition.id)||competition.id.startsWith("por.")))return null;
+    return {matches:(events??[]).map(e=>mapEvent(e,competition,history)).filter((m):m is MatchView=>Boolean(m)),ok:true};
+  };
   let next=0;
   const results=new Array<Awaited<ReturnType<typeof fetchOne>>>(targetCompetitions.length);
   const rateState={rateLimitHits:0,aborted:false};
@@ -825,6 +842,8 @@ export async function fetchFootballBoardByDateDirect(
         continue;
       }
       const i=next++;
+      const known=fromWhole(targetCompetitions[i]);
+      if(known){results[i]=known;continue;}
       const own=options?.quiet?await fetchQuiet(targetCompetitions[i],date,rateState):{result:await fetchOne(targetCompetitions[i],date,history,rateState),asked:true};
       results[i]=own.result;
       if(!own.asked)continue;
@@ -833,7 +852,7 @@ export async function fetchFootballBoardByDateDirect(
       }
     }
   };
-  const [more]=await Promise.all([options?.leagueIds?.length?[]:fetchMore(date,history),...Array.from({length:workerCount},worker)]);
+  const [more]=await Promise.all([early??(options?.leagueIds?.length?[]:fetchMore(date,history)),...Array.from({length:workerCount},worker)]);
   const seen=new Set(results.flatMap(x=>x.matches.map(m=>m.id)));
   const matches=[...results.flatMap(x=>x.matches),...more.filter(m=>!seen.has(m.id))].sort((a,b)=>{
     const rank=(p:Phase)=>p==="in"?0:p==="pre"?1:2;return rank(a.phase)-rank(b.phase)||a.kickoff.localeCompare(b.kickoff);
