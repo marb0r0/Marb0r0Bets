@@ -1,7 +1,7 @@
 /** Cantos e remates ao vivo na conversa: segue os que já saíram e propõe os que a conta do momento permite. */
 import { isExtraTime } from "./aposta-agora.ts";
 import { PACE_STATS, paceBets, paceKey, type Curve, type PaceBet, type Spreads } from "./cantos-vivo.ts";
-import { HIGH_MAX_P, HIGH_MIN_P, LONG_MAX_P, LONG_MIN_P, MAX_GAME, makeTip, tipKey, type Feed, type LiveTip } from "./conversa.ts";
+import { HIGH_MAX_P, HIGH_MIN_P, LONG_MAX_P, LONG_MIN_P, makeTip, tipKey, type Feed, type LiveTip } from "./conversa.ts";
 import { dayOf } from "./day-picks.ts";
 import { proven, type Cells } from "./especiais.ts";
 import { readPaceMarket } from "./lances-nome.ts";
@@ -58,7 +58,7 @@ export function advancePace(feed: Feed, { matches, before, model, now, paused = 
   const order: Band[] = (["usual", "alta", "usual", "longa"] as const).slice(own.length % 4).concat(["usual", "alta", "longa"]), groupOf = (band: Band) => `lances${band === "alta" ? "+" : band === "longa" ? "++" : ""}`;
   const options = matches.flatMap((m) => {
     const means = model.medias[m.id], minute = minuteNow(m.detail);
-    if (m.phase !== "in" || !means || !m.lances || minute === null || evitar.has(m.id) || minute < FIRST || minute > LAST || isExtraTime(m.detail) || own.some((t) => t.matchId === m.id) || (!teste && feed.apostas.filter((t) => t.matchId === m.id).length >= MAX_GAME)) return [];
+    if (m.phase !== "in" || !means || !m.lances || minute === null || evitar.has(m.id) || minute < FIRST || minute > LAST || isExtraTime(m.detail) || own.some((t) => t.matchId === m.id)) return [];
     const reds = m.vermelhos ?? [0, 0], short = reds[0] !== reds[1];
     // Dez contra dez, ou dois a menos: quase não há jogos assim para medir.
     if (Math.abs(reds[0] - reds[1]) > 1 || (!short && reds[0])) return [];

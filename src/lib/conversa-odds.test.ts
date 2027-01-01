@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { addOpenGames } from "../../server/open-games.ts";
 import { accepts } from "../../server/telegram-inscritos.ts";
-import { advance, highProven, EMPTY_FEED, LONG_MAX_P, LONG_MIN_P, HIGH_MAX_P, HIGH_MIN_P, isTip, liveGroupOf, TIP_GAP, type Feed, type LiveTip, MAX_GAME } from "./conversa.ts";
+import { advance, highProven, EMPTY_FEED, LONG_MAX_P, LONG_MIN_P, HIGH_MAX_P, HIGH_MIN_P, isTip, liveGroupOf, TIP_GAP, type Feed, type LiveTip } from "./conversa.ts";
 import { advanceSports } from "./conversa-outras.ts";
 import { totalFromDraw, type Board, type MatchView } from "./football.ts";
 import { bookWeight } from "./experiencia.ts";
@@ -123,12 +123,6 @@ test("ao vivo há odds de 1,20 a 4, cada faixa com a sua vez", () => {
   assert.ok(long.length >= 1 && high.length >= 1 && usual.length >= 2, `${long.length} longas, ${high.length} altas, ${usual.length} habituais`);
   assert.ok(long.every((t) => t.probability >= LONG_MIN_P && t.probability <= LONG_MAX_P && t.odds >= 2 && t.odds <= 4 && isTip(t) && liveGroupOf(t).endsWith("++")));
   assert.ok(usual.every((t) => t.odds >= 1.2));
-  const perGame = (of: Feed) => Math.max(...[...new Set(of.apostas.map((t) => t.matchId))].map((id) => of.apostas.filter((t) => t.matchId === id).length));
-  assert.ok(perGame(feed) <= MAX_GAME, "não se repete o mesmo jogo");
-  // Com um só jogo a dar, também não.
-  let alone: Feed = EMPTY_FEED;
-  for (let minute = 0; minute <= 58; minute++) alone = advance(alone, { matches: many(minute).slice(0, 1), now: T0 + minute * MIN, measure: all });
-  assert.equal(alone.apostas.length, MAX_GAME);
   // Sem medição desse tipo nessa altura do jogo, não saem.
   let bare: Feed = EMPTY_FEED;
   for (let minute = 0; minute <= 58; minute++) bare = advance(bare, { matches: many(minute), now: T0 + minute * MIN, measure });

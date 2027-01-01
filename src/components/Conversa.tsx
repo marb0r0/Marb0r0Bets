@@ -2,7 +2,7 @@ import { lisbonTime } from "../lib/hora";
 import { percentText } from "../lib/percentagem";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, ChevronRight, Plus, UserMinus, X } from "lucide-react";
-import { counted, dayTally, isGameEvent, linesOf, messageLines, multiLines, sortLines, splitTips, summaryLines, summaryNote, type DaySummary, mergeTips, tipKey, withoutCancelled, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
+import { counted, dayTally, endTally, isGameEvent, limpaFim, linesOf, messageLines, multiLines, sortLines, splitTips, summaryLines, summaryNote, type DaySummary, mergeTips, tipKey, withoutCancelled, type FeedEvent, type Feed, type Line, type LiveTip } from "../lib/conversa";
 import { loadAlerts, saveAlerts } from "../lib/avisos-prefs";
 import { ODD_CHOICES, oddName, parseOdd, showsOdd } from "../lib/odd-vivo";
 import { markSeen, seenAt } from "../lib/conversa-client";
@@ -128,11 +128,11 @@ function Evento({ event, onPicks, slip, togglePick }: { event: FeedEvent; onPick
   );
   if (isGameEvent(event)) return (
     <article className={`vivo-evento is-${event.tipo}`} aria-label={`${event.texto}, ${event.ao[0]}–${event.ao[1]}`}>
-      <header><strong>{event.tipo === "vermelho" && <Vermelhos n={1} />}{EVENT_NAME[event.tipo]}</strong><span>{event.tipo === "fim" ? event.liga && pt(event.liga) : clock(event.minuto)}</span></header>
+      <header><strong>{event.tipo === "vermelho" && <Vermelhos n={1} />}{EVENT_NAME[event.tipo]}{event.tipo === "fim" && endTally(event).total > 0 && `: ${endTally(event).certas} em ${endTally(event).total}`}</strong><span>{event.tipo === "fim" ? event.liga && pt(event.liga) : clock(event.minuto)}</span></header>
       {event.casa_ && event.fora_ ? <div className="vivo-jogo">
         {([event.casa_, event.fora_] as const).map((team, i) => <Fragment key={team.nome}>{i === 1 && <strong>{event.ao[0]}–{event.ao[1]}</strong>}<span className={event.equipa === team.nome ? "is-marcou" : undefined}><TeamCrest name={team.nome} logo={team.logo} size={34} /><b>{team.nome} <Vermelhos n={event.v?.[i] ?? 0} /></b></span></Fragment>)}
       </div> : <p className="vivo-evento-curto"><b>{event.equipa}</b> <strong>{event.ao[0]}–{event.ao[1]}</strong></p>}
-      {event.apostas && event.apostas.length > 0 && <ul>{event.apostas.map((b) => <li key={b.titulo} className={b.won === undefined ? undefined : b.won ? "is-ganha" : "is-perdida"}><span>{b.titulo}</span>{b.won === undefined ? <small>Por decidir</small> : b.won ? <Check size={18} strokeWidth={3} aria-label="Certa" /> : <X size={18} strokeWidth={3} aria-label="Errada" />}</li>)}</ul>}
+      {event.apostas && event.apostas.length > 0 && <ul>{event.apostas.map((b) => <li key={b.titulo} className={b.won === undefined ? undefined : b.won ? "is-ganha" : "is-perdida"}><span>{b.titulo}</span>{b.won === undefined ? <small>{b.nula ? "Não conta" : "Por decidir"}</small> : b.won ? <Check size={18} strokeWidth={3} aria-label="Certa" /> : <X size={18} strokeWidth={3} aria-label="Errada" />}</li>)}</ul>}
     </article>
   );
   const games = byGame(event.escolhas), won = event.escolhas.filter((p) => p.won).length, done = event.escolhas.filter((p) => p.won !== undefined).length;
@@ -197,9 +197,9 @@ export default function Conversa({ matches, slip, togglePick, onOpenGame, onOpen
   const history = useMemo(() => {
     const chosen = tips.filter((t) => fits(t, filter) && (!league || t.liga === league) && ofSport(t, sport)), whole = filter === "todas" && !league && !sport;
     const pre = onlyPre(feed?.eventos ?? [], (p) => (!min || p.odds >= min - 1e-9) && (!league || p.liga === league) && (!sport || (p.sport ?? "football") === sport) && fitsState(p.nula ? "nula" : p.won === undefined ? "aberta" : p.won ? "ganha" : "perdida", filter));
-    const all = sortLines([...linesOf(chosen, [...(whole ? (feed?.eventos ?? []).filter((e) => e.tipo !== "antes") : []), ...pre]), ...(whole ? messageLines(feed?.mensagens ?? []) : []), ...(league || sport ? [] : multiLines(multis.filter((m) => fitsState(multiState(m), filter)))), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]);
+    const all = sortLines([...linesOf(chosen, [...(whole ? limpaFim(feed?.eventos ?? [], feed?.canceladas ?? [], every).filter((e) => e.tipo !== "antes") : []), ...pre]), ...(whole ? messageLines(feed?.mensagens ?? []) : []), ...(league || sport ? [] : multiLines(multis.filter((m) => fitsState(multiState(m), filter)))), ...(whole ? summaryLines(tips, today, feed !== null && !feed.seguidos) : [])]);
     return withoutCancelled(all, feed?.canceladas ?? []);
-  }, [tips, multis, feed, filter, league, sport, today, min]);
+  }, [every, tips, multis, feed, filter, league, sport, today, min]);
   // Centenas de cartões prendiam o telemóvel: mostram-se os últimos, e os outros quando se pedem.
   const lines = useMemo(() => history.slice(-shown), [history, shown]), hidden = history.length > lines.length;
   const betsOf = useMemo(() => { const count = new Map<string, number>(); for (const t of tips) count.set(t.matchId, (count.get(t.matchId) ?? 0) + 1); return count; }, [tips]);
