@@ -1,5 +1,5 @@
 /** Jogadores da NBA e da NHL durante o jogo: segue as apostas que saíram e propõe outras nas pausas entre períodos. */
-import { HIGH_MAX_P, HIGH_MIN_P, LONG_MAX_P, LONG_MIN_P, tipKey, type Feed, type LiveTip } from "./conversa.ts";
+import { HIGH_MAX_P, HIGH_MIN_P, LONG_MAX_P, LONG_MIN_P, MAX_GAME, tipKey, type Feed, type LiveTip } from "./conversa.ts";
 import { tierOf } from "./apostas-modalidades.ts";
 import { dayOf } from "./day-picks.ts";
 import { playerTitle, PLAYER_STATS, proven, type Stat } from "./especiais.ts";
@@ -54,7 +54,7 @@ export function advanceNba(feed: Feed, { events, boxes, before, models, now, pau
   if (!teste && (apostas.some((t) => !had.has(tipKey(t))) || since(GAP) || since(60 * MINUTE) >= PER_HOUR || own.filter((t) => dayOf(t.em) === today).length >= PER_DAY)) return { ...feed, apostas };
   const options = events.flatMap((e) => {
     const sport = sportOfEvent(e) ?? "nba", model = models[sport], box = boxes.get(e.id), game = model?.medias[e.id], h = Number(e.homeScore), a = Number(e.awayScore), mine = own.filter((t) => t.matchId === e.id);
-    if (!model || e.phase !== "in" || !box || box.pausa === null || !game || e.homeScore === null || e.awayScore === null || !Number.isFinite(h) || !Number.isFinite(a) || mine.length >= PER_GAME) return [];
+    if (!model || e.phase !== "in" || !box || box.pausa === null || !game || e.homeScore === null || e.awayScore === null || !Number.isFinite(h) || !Number.isFinite(a) || mine.length >= PER_GAME || (!teste && feed.apostas.filter((t) => t.matchId === e.id).length >= MAX_GAME)) return [];
     const at = box.pausa;
     return Object.entries(game.j).flatMap(([id, [nome, medias]]) => {
       const seen = box.j.get(id);

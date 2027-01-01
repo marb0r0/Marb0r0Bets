@@ -79,6 +79,8 @@ const TRIAL_MIN_P = 0.76, TRIAL_PER_HOUR = 5, TRIAL_PER_DAY = 16, HALF_TIME_PER_
 const TEST_PER_TURN = 3;
 /** Entre duas apostas de futebol: saem uma a uma, começando pela mais forte, e não todas ao intervalo. */
 export const TIP_GAP = 6 * MINUTE;
+/** Apostas ao vivo no mesmo jogo, somando as habituais e as de odd alta: mais do que isto é repetir o jogo. */
+export const MAX_GAME = 2;
 const PER_GAME = 2, GAME_GAP = 20 * MINUTE, PER_HOUR = 8, PER_DAY = 30;
 /** Um golo muda tudo e pode ser anulado: espera-se antes de propor ou de dar uma aposta como decidida. */
 const CALM = 3 * MINUTE, CONFIRM = 80_000;
@@ -208,6 +210,36 @@ export function closeTip(tip: LiveTip, match: MatchView, now: number): LiveTip {
 export type Refs = ReadonlyMap<string, ReadonlyArray<{ market: string; title: string; selection?: string }>>;
 /** Um golo anulado e marcado outra vez dá o mesmo resultado: o nome do acontecimento tem de ser outro. */
 export const eventId = (list: readonly FeedEvent[], base: string): string => { const n = list.filter((e) => e.id === base || e.id.startsWith(`${base}~`)).length; return n ? `${base}~${n}` : base; };
+/** Dentro deste tempo, o mesmo golo ou a mesma expulsão é a fonte a hesitar; depois, é outro lance. */
+const SAME_PLAY = 15 * MINUTE;
+/**
+ * Nada se diz duas vezes: um só fim por jogo (fica o último marcador), um golo ou uma expulsão só se não for o que acabou
+ * de se dizer, e cada aposta uma vez em cada espécie de cartão. Passa por aqui tudo o que vai para a página e para o Telegram.
+ */
+export function semRepetidos(eventos: readonly FeedEvent[]): FeedEvent[] {
+  const out: FeedEvent[] = [], told = new Set<string>(), ends = new Map<string, string>(), plays = new Map<string, { em: string; que: string }>(), once = (key: string) => !told.has(key) && Boolean(told.add(key));
+  for (const e of eventos) {
+    if (e.tipo === "fim") {
+      const score = e.ao.join("-"), was = ends.get(e.jogo);
+      if (was === score) continue;
+      // A fonte deu o jogo por acabado cedo de mais: fica o resultado certo.
+      if (was !== undefined) out.splice(out.findIndex((o) => o.tipo === "fim" && o.jogo === e.jogo), 1);
+      ends.set(e.jogo, score);
+      out.push(e);
+    } else if (e.tipo === "golo" || e.tipo === "anulado" || e.tipo === "vermelho") {
+      const red = e.tipo === "vermelho", key = `${red ? e.id.split("~")[0] : e.jogo}`, que = red ? "" : e.ao.join("-"), last = plays.get(key);
+      // Dois golos vistos na mesma leitura trazem o mesmo marcador: contam os dois.
+      if (last && last.que === que && last.em !== e.em && (e.minuto === "Fim" || Date.parse(e.em) - Date.parse(last.em) < SAME_PLAY)) continue;
+      if (!once(`${e.id}|${e.em}`)) continue;
+      plays.set(key, { em: e.em, que });
+      out.push(e);
+    } else {
+      const all = "escolhas" in e ? e.escolhas : [], kind = e.tipo === "feitos" ? `feitos${e.pre ? "-pre" : ""}` : e.tipo, list = (all as ReadonlyArray<{ matchId: string; title: string }>).filter((p) => once(`${kind}|${p.matchId}|${p.title}`));
+      if (list.length) out.push(list.length === all.length ? e : ({ ...e, escolhas: list } as FeedEvent));
+    }
+  }
+  return out;
+}
 /** As apostas de que se falou neste jogo e como ficam com o marcador de agora. */
 export function eventBets(bets: ReadonlyArray<{ market: string; title: string; selection?: string }>, game: Parameters<typeof betNow>[1]): EventBet[] {
   return [...new Map(bets.map((b) => [b.market + b.title, b])).values()].slice(0, 8).map((b) => { const now = betNow({ mercado: b.market, selecao: b.selection ?? b.title }, game); return { titulo: b.title, ...(now === null ? {} : { won: now }) }; });
@@ -272,7 +304,7 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
     const options = ready.flatMap(({ match, forecast }) => {
       if (forecast.minute < FIRST_MINUTE || forecast.minute > LAST_MINUTE || forecast.varFreezeAlert) return [];
       const every = apostas.filter((t) => t.matchId === match.id), mine = every.filter((t) => !t.alta);
-      if (mine.length >= PER_GAME || every.some((t) => now - Date.parse(t.em) < (t.alta ? GAME_GAP / 2 : GAME_GAP))) return [];
+      if (mine.length >= PER_GAME || (!teste && every.length >= MAX_GAME) || every.some((t) => now - Date.parse(t.em) < (t.alta ? GAME_GAP / 2 : GAME_GAP))) return [];
       const known_ = isKnown(match);
       if ((trial && !teste && !known_ && !price) || (isBreak(match.detail) && breaks >= HALF_TIME_PER_HOUR)) return [];
       const choices = learnt(careful(match, liveChoices({ ...forecast, intervalo: isBreak(match.detail) }, (group) => tipos(group, isSmall(match.id)) && allowed(measure, "football", forecast.minute, group), experience ? CEILING : MAX_P), price, experience?.casa), experience, least);
@@ -293,7 +325,7 @@ export function advance(before: Feed, { matches, picks = [], now, paused, price,
       const found = ready.flatMap(({ match, forecast }) => {
         if (forecast.minute < FIRST_MINUTE || forecast.minute > LAST_MINUTE || forecast.varFreezeAlert || (!teste && !price && (!isKnown(match) || blind(match)))) return [];
         const mine = apostas.filter((t) => t.matchId === match.id);
-        if (mine.some((t) => t.alta || now - Date.parse(t.em) < GAME_GAP / 2)) return [];
+        if ((!teste && mine.length >= MAX_GAME) || mine.some((t) => t.alta || now - Date.parse(t.em) < GAME_GAP / 2)) return [];
         const choice = (long ? longChoices : highChoices)({ ...forecast, intervalo: isBreak(match.detail) }, sure(forecast.minute, isSmall(match.id)), ideal).map((c) => ({ ...c, probability: c.probability - (experience?.cut(c.group) ?? 0) }))
           .find((c) => c.probability >= (long ? LONG_MIN_P : HIGH_MIN_P) && !known.has(`${match.id}|${c.market}`) && !mine.some((t) => (sameIdea(t.market, c.market) || sameBet(t.market, c.market, [match.homeScore ?? 0, match.awayScore ?? 0])) || opposite(t.market, c.market)) && agrees(match, mine, c.market) && pays(match, c, price)
             // Sem preço à vista, só nos campeonatos com odds antes do jogo: foi com esses que se mediu.

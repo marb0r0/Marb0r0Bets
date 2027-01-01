@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { advanceSports, sportChoices } from "./conversa-outras.ts";
-import { bookChance, closeSportTip, EMPTY_FEED, isTip, summaryLines, summaryNote, type Feed, type LiveTip } from "./conversa.ts";
+import { advance, semRepetidos, bookChance, closeSportTip, EMPTY_FEED, isTip, summaryLines, summaryNote, type Feed, type LiveTip } from "./conversa.ts";
 import { learnRhythm, livePoints } from "./distribuicoes.ts";
+import type { MatchView } from "./football.ts";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
 import { allowed, bucketOf, type LiveMeasure } from "./vivo-medida.ts";
 
@@ -60,4 +61,31 @@ test("o resumo do dia separa as habituais das de odd alta", () => {
   assert.equal(summaryNote(base), "Contávamos com 9.");
   assert.equal(summaryNote({ ...base, altas: { certas: 2, total: 5 } }), "Habituais: 8 em 8. Odd alta: 2 em 5.");
   assert.equal(summaryNote({ ...base, certas: 1, erradas: 0, altas: { certas: 1, total: 1 } }), "Odd alta: 1 em 1.");
+});
+
+test("um jogo que acaba diz-se uma vez, no futebol e no hóquei, mesmo com as voltas a repetir-se", () => {
+  const start = Date.parse("2027-01-01T15:00:00Z"), refs = new Map([["f1", [{ market: "Over 1,5", title: "Mais de 1,5 golos" }]], ["h1", [{ market: "Vencedor", title: "Carolina vence", selection: "Carolina" }]]]);
+  const foot = (phase: string, a: number) => ({ id: "f1", league: "Championship", leagueId: "eng.2", home: "Bristol City", away: "West Ham United", kickoff: "2027-01-01T15:00:00Z", phase, homeScore: 1, awayScore: a, detail: phase === "post" ? "FT" : "80'" }) as unknown as MatchView;
+  const ice = (phase: string, a: number) => ({ id: "h1", sport: "hockey", leagueKey: "nhl", competition: "NHL", home: "Detroit", away: "Carolina", homeScore: "3", awayScore: String(a), phase, detail: phase === "post" ? "Final" : "3rd", start: "2027-01-01T15:00:00Z" }) as unknown as MultiSportEvent;
+  let feed: Feed = EMPTY_FEED;
+  const turn = (minute: number, phase: string, goals: [number, number]) => { const now = start + minute * 60_000, first = advance(feed, { matches: [foot(phase, goals[0])], now, refs }); feed = advanceSports(first, { events: [ice(phase, goals[1])], before: feed, measure: null, now, refs }); };
+  turn(80, "in", [1, 4]); turn(82, "in", [1, 4]);
+  for (let i = 0; i < 6; i++) turn(95 + i * 5, "post", [2, 5]);
+  const count = (list: Feed["eventos"]) => list.map((e) => `${e.tipo} ${"jogo" in e ? e.jogo : ""}`).sort();
+  assert.deepEqual(count(feed.eventos), ["fim f1", "fim h1", "golo f1", "golo h1"]);
+  // A segunda barreira limpa também o que já estava repetido, e não toca num golo anulado e marcado outra vez.
+  const at = (i: number) => new Date(start + i * 60_000).toISOString(), [goal] = feed.eventos.filter((e) => e.tipo === "golo" && e.jogo === "h1") as Array<Extract<Feed["eventos"][number], { ao: [number, number] }>>, end = feed.eventos.find((e) => e.id === "z:h1")!;
+  const again = [goal, { ...goal, id: `${goal.id}~1`, em: at(200) }, end, { ...end, em: at(200) }, { ...goal, id: `${goal.id}~2`, em: at(210) }] as Feed["eventos"];
+  assert.deepEqual(semRepetidos(again).map((e) => e.id), [goal.id, "z:h1"]);
+  const step = (id: string, tipo: "golo" | "anulado", ao: [number, number], i: number) => ({ ...goal, id, tipo, ao, em: at(i) });
+  assert.equal(semRepetidos([step("g:a", "golo", [1, 0], 1), step("x:a", "anulado", [0, 0], 3), step("g:a~1", "golo", [1, 0], 6)]).length, 3);
+  assert.equal(semRepetidos([step("g:a", "golo", [1, 1], 1), step("g:b", "golo", [1, 1], 1)]).length, 2, "dois golos na mesma leitura");
+  assert.equal(semRepetidos([step("g:a", "golo", [1, 0], 25), step("g:a~1", "golo", [1, 0], 60)].map((e) => ({ ...e, minuto: "60'" }))).length, 2, "anulado sem se dizer e marcado muito depois");
+  const red = (id: string, i: number) => ({ ...goal, id, tipo: "vermelho" as const, minuto: "60'", em: at(i) });
+  assert.equal(semRepetidos([red("v:h1:1-0:A", 25), red("v:h1:1-0:A~1", 28)]).length, 1, "a fonte hesitou");
+  assert.equal(semRepetidos([red("v:h1:1-0:A", 25), red("v:h1:1-0:A~1", 60)]).length, 2, "outra expulsão");
+  const late = { ...end, ao: [4, 5], em: at(120) } as Feed["eventos"][number];
+  assert.deepEqual(semRepetidos([end, late]), [late], "fica o resultado certo");
+  const pre = { id: "p:1", em: at(1), tipo: "feitos", pre: true, escolhas: [{ matchId: "f1", title: "A" }] }, both = { ...pre, id: "p:2", escolhas: [{ matchId: "f1", title: "A" }, { matchId: "f1", title: "B" }] };
+  assert.deepEqual(semRepetidos([pre, both, { ...pre, id: "p:3" }] as unknown as Feed["eventos"]).map((e) => ("escolhas" in e ? e.escolhas.length : 0)), [1, 1]);
 });

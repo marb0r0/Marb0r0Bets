@@ -2,7 +2,7 @@
 import { betNow } from "./aposta-agora.ts";
 import { buildSportTiers, tierOf, type SportTierBet } from "./apostas-modalidades.ts";
 import { TIERS } from "./bet-tiers.ts";
-import { eventBets, eventId, HIGH_MAX_P, HIGH_MIN_P, tipKey, TIP_GAP, type Feed, type GameState, type LiveTip, type Refs } from "./conversa.ts";
+import { eventBets, eventId, HIGH_MAX_P, HIGH_MIN_P, MAX_GAME, tipKey, TIP_GAP, type Feed, type GameState, type LiveTip, type Refs } from "./conversa.ts";
 import { dayOf } from "./day-picks.ts";
 import { gridView, type Cell } from "./distribuicoes.ts";
 import { settleSportPick, type SavedSportPick } from "./escolhas-modalidades.ts";
@@ -77,7 +77,8 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
       return { ...t, won: now_, score: `${h}–${a}`, fim: em, fimMinuto: e.detail };
     });
     if (Object.keys(seen).length) state.x = seen;
-    if (e.phase === "in" || apostas.some((t) => t.matchId === e.id && !done(t))) jogos[e.id] = state;
+    // O futebol guarda os jogos que não são dele: um que acabou sai daqui, ou o último golo e o fim repetiam-se em cada volta.
+    if (e.phase === "in" || apostas.some((t) => t.matchId === e.id && !done(t))) jogos[e.id] = state; else delete jogos[e.id];
     const league = leagueKeyOf(e), at = e.phase === "in" ? playedShare(e) : null;
     if (at === null || !isMeasured(measure, league)) continue;
     seguidos += 1;
@@ -94,7 +95,7 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     const least = high ? HIGH_MIN_P : experience?.trial ? TRIAL_MIN_P : MIN_P;
     const [best] = ready.flatMap(({ event, cells, at }) => {
       const mine = apostas.filter((t) => t.matchId === event.id && ours(t)), alike = mine.filter((t) => Boolean(t.alta) === high);
-      if (alike.length >= (high ? 1 : PER_GAME) || mine.some((t) => now - Date.parse(t.em) < GAME_GAP)) return [];
+      if (alike.length >= (high ? 1 : PER_GAME) || (!teste && apostas.filter((t) => t.matchId === event.id).length >= MAX_GAME) || mine.some((t) => now - Date.parse(t.em) < GAME_GAP)) return [];
       if (!tipos(high ? `${event.sport}+` : event.sport)) return [];
       const cut = experience?.cut(high ? `${event.sport}+` : event.sport) ?? 0, view = gridView(cells), league = leagueKeyOf(event);
       const choice = sportChoices({ sport: event.sport as SportMoment["sport"], home: event.home, away: event.away, cells, mean: usualTotal(league) ?? view.mean.total, sets: setsToWin(event) }, high)
@@ -110,6 +111,6 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     };
     if (!apostas.some((t) => tipKey(t) === tipKey(tip))) { apostas = [...apostas, tip]; break; }
   }
-  for (const [id, state] of Object.entries(before.jogos)) if (!jogos[id] && (apostas.some((t) => t.sport && t.matchId === id && !done(t)) || (state.f === "in" && refs?.has(id) && !events.some((e) => e.id === id)))) jogos[id] = state;
+  for (const [id, state] of Object.entries(before.jogos)) if (!jogos[id] && apostas.some((t) => t.sport && t.matchId === id && !done(t))) jogos[id] = state;
   return { ...feed, apostas, eventos, jogos, seguidos };
 }
