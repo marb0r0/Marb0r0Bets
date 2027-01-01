@@ -599,3 +599,9 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 - **Campeonatos novos:** quatro ingleses do sétimo escalão e as duas segundas de Gales. A prova é curta: 457 jogos, 2 510 casos, 57,3/57,1 nos tipos usados, e a Isthmian e o Norte de Gales um pouco abaixo. Valem as mesmas defesas: 10 jogos por equipa, 8 por dia sem odds e o travão. As odds só aparecem perto do jogo.
 - **Aviso rápido:** um jogo de futebol sem marcador 2 h 20 depois da hora avisa o telemóvel do administrador, uma vez, e aparece na página Hoje dele. Nas taças e nas provas da ESPN espera 3 h 30.
 - **Código da Betclic:** `CodigoBetclic.tsx`, na barra lateral, marcado como publicidade, com as condições, a licença e a ajuda.
+
+## Mensagens repetidas (1 de janeiro de 2027)
+
+- **A falha.** Um jogo de uma escolha ou de uma múltipla que acabava ficava guardado como se ainda estivesse a dar. Em cada volta repetiam-se o último golo e o "Fim do jogo". No hóquei o golo saía com um nome novo de cada vez, e por isso o Telegram também o repetia.
+- **A correção.** `advanceSports` deixa de guardar jogos acabados. Além disso, tudo passa por `semRepetidos` antes de ir para a página e para o Telegram: um fim por jogo (com o último marcador), o mesmo golo ou a mesma expulsão só se passarem 15 minutos, cada aposta uma vez em cada espécie de cartão.
+- **Menos do mesmo jogo.** No máximo duas apostas ao vivo por jogo (`MAX_GAME`), somando habituais, odds altas, cantos e jogadores. Antes chegavam a quatro. É uma regra de quantidade: as probabilidades não mudam, e as 12 terceiras e quartas apostas do futebol já decididas não chegam para dizer se eram melhores ou piores.

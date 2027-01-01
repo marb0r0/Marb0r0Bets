@@ -3,7 +3,7 @@ import { priceKey, readLivePrices } from "../src/lib/casas.ts";
 import { advancePace, type PaceModel } from "../src/lib/conversa-cantos.ts";
 import { advanceNba, isNbaTip, sportOfEvent, type LiveModels, type NbaBox, type NbaLive } from "../src/lib/conversa-nba.ts";
 import { advanceSports } from "../src/lib/conversa-outras.ts";
-import { advance, highProven, EMPTY_FEED, isSmall, isTip, liveGroupOf, makeTip, mergeTips, SMALL, tipKey, type Feed, type Refs, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
+import { advance, highProven, EMPTY_FEED, isSmall, isTip, liveGroupOf, makeTip, mergeTips, semRepetidos, SMALL, tipKey, type Feed, type Refs, type LivePrice, type LiveTip } from "../src/lib/conversa.ts";
 import { onGameDay } from "../src/lib/hora.ts";
 import { setElo } from "../src/lib/elo.ts";
 import { leaguesOnDay } from "../src/lib/ligas-modalidades.ts";
@@ -144,6 +144,7 @@ async function turn(options: Options): Promise<Feed> {
   }
   next = { ...next, eventos: [...next.eventos, ...(await newlyDone(store, specials?.escolhas ?? [], now)), ...(specials?.ausentes?.length ? [{ id: `f:${new Date(now).toISOString()}`, em: new Date(now).toISOString(), tipo: "ausentes" as const, escolhas: specials.ausentes }] : [])] };
   try { next = { ...next, eventos: followPre(next.eventos, { matches: byId, events: events ?? [], saved: [...football, ...sportPicks, ...(specials?.escolhas ?? [])], now }) }; } catch (error) { console.error("pré live", error); }
+  next = { ...next, eventos: semRepetidos(next.eventos) };
   // Uma aposta do bot pode ter entrado enquanto se liam os jogos.
   const latest = await store.get<Feed>("conversa").catch(() => null), known = new Set(next.apostas.map(tipKey));
   const late = (latest?.apostas ?? []).filter((t) => !known.has(tipKey(t)) && now - Date.parse(t.em) < HOUR);
