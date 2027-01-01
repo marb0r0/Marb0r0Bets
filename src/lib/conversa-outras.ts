@@ -2,7 +2,7 @@
 import { betNow } from "./aposta-agora.ts";
 import { buildSportTiers, tierOf, type SportTierBet } from "./apostas-modalidades.ts";
 import { TIERS } from "./bet-tiers.ts";
-import { eventBets, eventId, HIGH_MAX_P, HIGH_MIN_P, MAX_GAME, tipKey, TIP_GAP, type Feed, type GameState, type LiveTip, type Refs } from "./conversa.ts";
+import { eventBets, eventId, HIGH_MAX_P, HIGH_MIN_P, tipKey, TIP_GAP, type Feed, type GameState, type LiveTip, type Refs } from "./conversa.ts";
 import { dayOf } from "./day-picks.ts";
 import { gridView, type Cell } from "./distribuicoes.ts";
 import { settleSportPick, type SavedSportPick } from "./escolhas-modalidades.ts";
@@ -65,7 +65,7 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
       const game = { sport: e.sport, phase: e.phase, home: { name: e.home, score: h }, away: { name: e.away, score: a } }, base = { em, jogo: e.id, minuto: e.phase === "post" ? "Fim" : e.detail, ao: [h, a] as [number, number], casa_: { nome: e.home, logo: e.homeLogo ?? null }, fora_: { nome: e.away, logo: e.awayLogo ?? null }, liga: e.competition, sport: e.sport };
       // Só no hóquei cada golo é notícia: nos outros desportos há pontos a toda a hora.
       if (e.sport === "hockey") for (const [equipa, gained] of [[e.home, h - old.h], [e.away, a - old.a]] as const) if (gained !== 0) eventos.push({ id: eventId(eventos, `${gained > 0 ? "g" : "x"}:${e.id}:${h}-${a}:${equipa}`), tipo: gained > 0 ? "golo" : "anulado", equipa, texto: `${gained > 0 ? "Golo" : "Golo anulado"}: ${equipa}`, ...base, apostas: eventBets([...mine, ...about], game), ...(about.length ? { falado: true as const } : {}) });
-      if (e.phase === "post" && about.length) eventos.push({ id: `z:${e.id}`, tipo: "fim", equipa: "", texto: "Fim do jogo", ...base, apostas: eventBets(about, game) });
+      if (e.phase === "post") eventos.push({ id: `z:${e.id}`, tipo: "fim", equipa: "", texto: "Fim do jogo", ...base, apostas: eventBets([...mine, ...about], game), ...(about.length ? { falado: true as const } : {}) });
     }
     if (team.length) apostas = apostas.map((t) => {
       if (t.matchId !== e.id || done(t) || !ours(t)) return t;
@@ -95,7 +95,7 @@ export function advanceSports(feed: Feed, { events, before, measure, now, paused
     const least = high ? HIGH_MIN_P : experience?.trial ? TRIAL_MIN_P : MIN_P;
     const [best] = ready.flatMap(({ event, cells, at }) => {
       const mine = apostas.filter((t) => t.matchId === event.id && ours(t)), alike = mine.filter((t) => Boolean(t.alta) === high);
-      if (alike.length >= (high ? 1 : PER_GAME) || (!teste && apostas.filter((t) => t.matchId === event.id).length >= MAX_GAME) || mine.some((t) => now - Date.parse(t.em) < GAME_GAP)) return [];
+      if (alike.length >= (high ? 1 : PER_GAME) || mine.some((t) => now - Date.parse(t.em) < GAME_GAP)) return [];
       if (!tipos(high ? `${event.sport}+` : event.sport)) return [];
       const cut = experience?.cut(high ? `${event.sport}+` : event.sport) ?? 0, view = gridView(cells), league = leagueKeyOf(event);
       const choice = sportChoices({ sport: event.sport as SportMoment["sport"], home: event.home, away: event.away, cells, mean: usualTotal(league) ?? view.mean.total, sets: setsToWin(event) }, high)

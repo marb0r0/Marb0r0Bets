@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { EMPTY_FEED, type LiveTip } from "../src/lib/conversa.ts";
+import { EMPTY_FEED, limpaFim, linesOf, tipKey, umSoFim, type FeedEvent, type LiveTip } from "../src/lib/conversa.ts";
 import { closeMulti, type Multi } from "../src/lib/multiplas.ts";
 import { cardPng, cardSvg, eventPng, multiPng, multiSvg, resultPng, resultSvg, wrap } from "./cartao-imagem.ts";
 import { deliverCards, type Bot } from "./telegram-cartoes.ts";
@@ -153,4 +153,66 @@ test("cada conversa recebe os pré live que escolheu, também nos resultados, e 
   assert.equal(sent.length, 4);
   assert.ok(of("111111").includes("Futebol") && of("111111").includes("Fechada") && !/Basquete|Cesto|Já começou/.test(of("111111")));
   assert.ok(of("222222").includes("Basquete") && of("222222").includes("Cesto") && !/Futebol|Fechada/.test(of("222222")));
+});
+
+test("depois do jogo acabar sai um só cartão por conversa, e o que se decide mais tarde corrige-se nele", async () => {
+  const store = memory(), { calls, send } = fake(), options = { store, send, wait, draw: async () => Buffer.from("png"), drawResult: async () => Buffer.from("png"), drawEvent: async () => Buffer.from("png") }, iso = (min: number) => new Date(now + min * 60_000).toISOString();
+  await rememberTargets([{ chatId: "123456", resumo: false }, { chatId: "777777", eventos: false, resumo: false }], store);
+  const a = tip({ em: iso(0) }), b = tip({ em: iso(0), market: "1", title: "Porto vence" }), c = tip({ em: iso(0), market: "LC cantos casa mais 3", title: "Porto faz 3 ou mais cantos" }), early = tip({ em: iso(0), market: "Over 0,5", title: "Mais de 0,5 golos" });
+  await deliverCards({ ...EMPTY_FEED, apostas: [a, b, c, early] }, { ...options, now });
+  assert.equal(calls.length, 8);
+  // Durante o jogo cada resultado continua a ter o seu cartão.
+  const hit = { ...early, won: true, score: "1–0", fim: iso(10), fimMinuto: "40'" };
+  await deliverCards({ ...EMPTY_FEED, apostas: [a, b, c, hit] }, { ...options, now: now + 10 * 60_000 });
+  assert.equal(calls.length, 10);
+  const end = (min: number) => ({ id: `z:${a.matchId}`, em: iso(min), tipo: "fim" as const, jogo: a.matchId, equipa: "", texto: "Fim do jogo", minuto: "Fim", ao: [2, 0] as [number, number], casa_: a.casa_, fora_: a.fora_, ligaId: a.ligaId, falado: true as const });
+  const goal = { ...end(60), id: `g:${a.matchId}:2-0:Porto`, tipo: "golo" as const, equipa: "Porto", texto: "Golo: Porto" }, done = (t: LiveTip, won: boolean) => ({ ...t, won, score: "2–0", fim: iso(60) }), pre = { id: "s:1", em: iso(60), tipo: "feitos" as const, escolhas: [{ ...a, title: "João faz 2 remates", market: "remates · 1", won: false }] };
+  const first = umSoFim([goal, end(60), pre] as FeedEvent[], [done(a, true), done(b, true), c, hit]), feed = { ...EMPTY_FEED, apostas: [done(a, true), done(b, true), c, hit], eventos: first };
+  assert.deepEqual(first.map((e) => e.tipo), ["fim"]);
+  for (const min of [60, 61, 65, 70]) await deliverCards(feed, { ...options, now: now + min * 60_000 });
+  assert.equal(calls.length, 12, "um por conversa, também a quem não quer golos mas tinha apostas");
+  // Os cantos chegam depois: corrige-se o cartão, sem mensagem nova.
+  const all = [done(a, true), done(b, true), { ...done(c, false), fim: iso(75) }, hit], later = { ...feed, apostas: all, eventos: umSoFim(first, all) };
+  for (const min of [75, 76]) await deliverCards(later, { ...options, now: now + min * 60_000 });
+  assert.deepEqual(calls.slice(12).map((x) => x.method), ["editMessageMedia", "editMessageMedia"]);
+  const [card] = later.eventos;
+  assert.ok(card.tipo === "fim" && card.apostas?.length === 5 && card.apostas.every((x) => x.won !== undefined));
+  assert.equal(linesOf(all, later.eventos).filter((l) => l.tipo === "fecho").length, 1, "na página também só fica o que se decidiu durante o jogo");
+  // Uma cancelada sai do cartão; sem o cartão, os resultados voltam a ter linha própria.
+  const [clean] = limpaFim(later.eventos, [`t:${tipKey(a)}`], all);
+  assert.ok(clean.tipo === "fim" && clean.apostas?.length === 4);
+  assert.equal(linesOf(all, limpaFim(later.eventos, [card.id], all)).filter((l) => l.tipo === "fecho").length, 4);
+  const png = await eventPng({ ...card, apostas: [...card.apostas!, { titulo: "Maria faz 3 remates", nula: true }] } as FeedEvent);
+  assert.ok(png && png.length > 10_000);
+  if (process.env.CARTAO) (await import("node:fs")).writeFileSync(process.env.CARTAO, png);
+});
+
+test("se o Telegram falhar no fim do jogo tenta-se outra vez só em quem falta, e um cartão antigo não cala os resultados", async () => {
+  const store = memory(), calls: Array<{ method: string; chat: unknown }> = [];
+  let broken: string | null = "222222";
+  const send: Bot = async (method, fields) => { calls.push({ method, chat: fields.chat_id }); return fields.chat_id === broken ? { ok: false, id: null } : { ok: true, id: calls.length }; };
+  const options = { store, send, wait, draw: async () => Buffer.from("png"), drawResult: async () => Buffer.from("png"), drawEvent: async () => Buffer.from("png") }, iso = (min: number) => new Date(now + min * 60_000).toISOString(), at = (min: number) => ({ ...options, now: now + min * 60_000 });
+  await rememberTargets([{ chatId: "111111", resumo: false }, { chatId: "222222", resumo: false }], store);
+  const a = tip({ em: iso(0) }), c = tip({ em: iso(0), market: "LC cantos casa mais 3", title: "Porto faz 3 ou mais cantos" }), won = { ...a, won: true, score: "2–0", fim: iso(60) };
+  broken = null;
+  await deliverCards({ ...EMPTY_FEED, apostas: [a, c] }, at(0));
+  const whistle = { id: "z:9", em: iso(60), tipo: "fim", jogo: "9", equipa: "", texto: "Fim do jogo", minuto: "Fim", ao: [2, 0], casa_: a.casa_, fora_: a.fora_, ligaId: a.ligaId } as FeedEvent, feed = { ...EMPTY_FEED, apostas: [won, c], eventos: umSoFim([whistle], [won, c]) };
+  calls.length = 0; broken = "222222";
+  await deliverCards(feed, at(60));
+  broken = null; calls.length = 0;
+  await deliverCards(feed, at(62)); await deliverCards(feed, at(64));
+  assert.deepEqual(calls, [{ method: "sendPhoto", chat: "222222" }]);
+  // Uma correção que falha também se repete, e não para sempre.
+  const all = [won, { ...c, won: false, score: "2–0", fim: iso(70) }], later = { ...feed, apostas: all, eventos: umSoFim(feed.eventos, all) };
+  calls.length = 0; broken = "111111";
+  for (let min = 70; min < 90; min++) await deliverCards(later, at(min));
+  assert.equal(calls.filter((x) => x.chat === "222222").length, 1);
+  assert.equal(calls.filter((x) => x.chat === "111111").length, 6);
+  // Registo de antes desta regra: o resultado que faltava sai à parte.
+  const old = memory(), before = { ...options, store: old };
+  broken = null;
+  await rememberTargets([{ chatId: "111111", resumo: false }], old);
+  await deliverCards({ ...EMPTY_FEED, apostas: [c] }, { ...before, now });
+  await old.set("enviados", { ...(await old.get<Record<string, unknown>>("enviados")), "evento|z:9": { em: now, foto: false, chats: { 111111: 5 }, fechada: true } }, 1000);
+  assert.equal((await deliverCards(later, { ...before, now: now + 70 * 60_000 })).fechados, 1);
 });
