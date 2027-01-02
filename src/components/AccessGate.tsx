@@ -17,7 +17,7 @@ type Props = { status: "checking" | "locked" | "unconfigured"; /** Porque é que
 const ERRORS: Record<string, string> = {
   invalid_credentials: "Palavra-passe errada. Confirma e tenta outra vez.",
   invalid_account: "O username ou a palavra-passe não estão certos. Confirma e tenta outra vez.",
-  account_pending: "A tua conta ainda espera aprovação. Recebes um email quando puderes entrar.",
+  account_pending: "A tua conta ainda espera aprovação. Tenta outra vez mais tarde.",
   account_off: "A tua conta está desligada. Fala com quem ta deu.",
   account_required: "A palavra-passe comum já não serve. Entra com o username da tua conta, ou cria uma.",
   invalid_code: "Esse código não serve. Espera pelo próximo e escreve-o aqui.",
@@ -92,6 +92,7 @@ export default function AccessGate({ status, note, onAuthenticated }: Props) {
             <button className="primary-btn" type="submit" disabled={busy || !password || (step === "codigo" && code.length !== 6)}>{busy ? "A entrar…" : "Entrar"}</button>
             {step === "codigo" ? <button type="button" className="link-btn entrada-troca" disabled={busy} onClick={restart}>Voltar atrás</button> : <>
               {controls.recuperar && <button type="button" className="link-btn entrada-troca" onClick={() => setHelp(true)}>Esqueci-me da palavra-passe</button>}
+              {!controls.recuperar && canSign && <p className="entrada-dica">Esqueceste-te da palavra-passe? Pede uma nova a quem gere a app.</p>}
               {canSign && <p className="entrada-criar">Ainda não tens conta? <button type="button" className="link-btn" onClick={() => setSignup(true)}>Criar conta</button></p>}
             </>}
           </form>

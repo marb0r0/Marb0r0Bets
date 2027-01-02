@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Copy, UserPlus } from "lucide-react";
 
-export type Conta = { id: string; nome: string; criada: number; ativa: boolean; /** Só de quem criou a própria conta. */ pessoa?: string; email?: string; /** À espera de aprovação. */ espera?: boolean };
+export type Conta = { id: string; nome: string; criada: number; ativa: boolean; /** Só de quem criou a própria conta. */ pessoa?: string; email?: string; /** À espera de aprovação. */ espera?: boolean; /** Criada sem código no email. */ porConfirmar?: boolean };
 export type Resposta = { ok: boolean; nome?: string; senha?: string; error?: string; /** Se o email a dizer que já pode entrar seguiu. */ avisada?: boolean };
 const ERRORS: Record<string, string> = { invalid_name: "O nome tem de ter 2 a 30 letras ou números.", name_taken: "Já existe uma conta com esse nome.", too_many_accounts: "Chegaste ao limite de 1000 contas. Apaga as que já não servem." };
 
@@ -13,7 +13,7 @@ export default function ContasAdmin({ contas, vistos, busy, when, onSend }: { co
     const done = await onSend(body);
     if (!done.ok) setError(ERRORS[done.error ?? ""] ?? "Não ficou guardado. Tenta outra vez daqui a pouco.");
     setFresh(done.ok && done.senha ? { nome: done.nome ?? "", senha: done.senha } : null);
-    if (done.ok && done.avisada !== undefined) setTold(done.avisada ? `${done.nome} já pode entrar e recebeu um email.` : `${done.nome} já pode entrar, mas o email não seguiu. Avisa por outro lado.`);
+    if (done.ok && done.avisada !== undefined) setTold(done.avisada ? `${done.nome} já pode entrar e recebeu um email.` : `${done.nome} já pode entrar. Avisa tu a pessoa: não seguiu email.`);
     return done.ok;
   };
   const waiting = contas.filter((c) => c.espera), ready = contas.filter((c) => !c.espera);
@@ -22,7 +22,7 @@ export default function ContasAdmin({ contas, vistos, busy, when, onSend }: { co
   return (
     <>
       {waiting.length > 0 && <div className="contas-espera"><h3>À espera de aprovação ({waiting.length})</h3><ul className="admin-lista is-contas">{waiting.map((c) => (
-        <li key={c.id}><span><b>{c.nome}</b><small>{c.pessoa}, {c.email}</small><small>Email confirmado a {when(c.criada)}</small></span>
+        <li key={c.id}><span><b>{c.nome}</b><small>{c.pessoa}, {c.email}</small><small>{c.porConfirmar ? `Pediu a ${when(c.criada)}. Email por confirmar` : `Email confirmado a ${when(c.criada)}`}</small></span>
           <span className="admin-acoes"><button type="button" className="primary-btn" disabled={busy} aria-label={`Aprovar ${c.nome}`} onClick={() => void send({ acao: "conta-aprovar", id: c.id })}>Aprovar</button><button type="button" className="secondary-btn" disabled={busy} aria-label={`Recusar ${c.nome}`} onClick={() => void send({ acao: "conta-apagar", id: c.id })}>Recusar</button></span></li>))}</ul></div>}
       {told && <p className="admin-feito" role="status">{told}</p>}
       <form className="conta-nova" onSubmit={create}>

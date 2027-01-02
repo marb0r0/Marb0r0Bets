@@ -25,7 +25,7 @@ const session = async (cookie: string) => (await call(auth, "/api/auth/session",
 const act = (cookie: string, body: object, origin?: string) => call(admin, "/api/admin", { method: "POST", cookie, body, origin });
 async function withApp(run: () => Promise<void>) {
   const saved = { ...process.env };
-  for (const k of ["DATABASE_URL", "VERCEL", "VERCEL_ENV", "APP_ACCESS_PASSWORD_HASH", "APP_USER_PASSWORD_HASH", "APP_ADMIN_TOTP_SECRET", "BREVO_API_KEY", "EMAIL_REMETENTE", "APP_ADMIN_EMAIL"]) delete process.env[k];
+  for (const k of ["DATABASE_URL", "VERCEL", "VERCEL_ENV", "APP_ACCESS_PASSWORD_HASH", "APP_USER_PASSWORD_HASH", "APP_ADMIN_TOTP_SECRET", "EMAIL_LIGADO", "BREVO_API_KEY", "EMAIL_REMETENTE", "APP_ADMIN_EMAIL"]) delete process.env[k];
   Object.assign(process.env, { NODE_ENV: "development", APP_ACCESS_PASSWORD: ADMIN, APP_USER_PASSWORD: USER, APP_SESSION_SECRET: "s".repeat(40) });
   resetAccess(memoryRepo());
   await refreshControls(Date.now(), true);
@@ -212,7 +212,7 @@ const FORM = { username: "Ze_Silva", nome: "José da Silva", idade: "34", email:
 const signup = (step: string, body: object, ip?: string) => call(auth, `/api/auth/${step}`, { method: "POST", body, ip });
 /** Liga o email com um Brevo a fingir e guarda o que seguia. */
 const withMail = (run: (mails: Array<Record<string, any>>, code: () => string) => Promise<void>, ok = true) => withApp(async () => {
-  Object.assign(process.env, { BREVO_API_KEY: "x".repeat(40), EMAIL_REMETENTE: "app@example.com" });
+  Object.assign(process.env, { EMAIL_LIGADO: "sim", BREVO_API_KEY: "x".repeat(40), EMAIL_REMETENTE: "app@example.com" });
   await changeControls({ aprovar: false });
   const real = globalThis.fetch, mails: Array<Record<string, any>> = [];
   globalThis.fetch = (async (url: string, init: { body: string }) => { assert.equal(String(url), "https://api.brevo.com/v3/smtp/email"); mails.push(JSON.parse(init.body)); return new Response("{}", { status: ok ? 201 : 401 }); }) as never;
@@ -260,7 +260,7 @@ test("criar conta: o código tem limite de tentativas, prazo e espera para o nov
   assert.deepEqual(await confirmSignup(pedido, code(), Date.now() + 20 * 60_000), { ok: false, code: 410, error: "signup_expired" });
   assert.equal((await confirmSignup(pedido, code())).ok, true);
 }));
-test("criar conta: limite por aparelho, botão do administrador e email por ligar", () => withMail(async (mails) => {
+test("criar conta: limite por aparelho e botão do administrador", () => withMail(async (mails) => {
   for (let i = 0; i < 5; i++) assert.equal((await signup("registo", { ...FORM, email: `p${i}@example.com` }, "10.9.9.9")).code, 200);
   assert.equal((await signup("registo", { ...FORM, email: "p9@example.com" }, "10.9.9.9")).body.error, "too_many_signups");
   for (let i = 0; i < 4; i++) await signup("registo", { ...FORM, email: "alvo@example.com" });
@@ -269,8 +269,30 @@ test("criar conta: limite por aparelho, botão do administrador e email por liga
   const boss = (await login("admin", ADMIN)).cookie;
   await act(boss, { acao: "controlos", controlos: { registo: false } });
   assert.deepEqual([(await session("")).controlos.registo, (await signup("registo", FORM)).body.error], [false, "signup_closed"]);
-  await act(boss, { acao: "controlos", controlos: { registo: true } }); delete process.env.BREVO_API_KEY;
-  assert.deepEqual([(await session("")).controlos.registo, (await signup("registo", FORM)).body.error], [false, "signup_closed"]);
+  await act(boss, { acao: "controlos", controlos: { registo: true } });
+  assert.equal((await session("")).controlos.registo, true);
+}));
+test("emails desligados: cria a conta sem código, espera pelo administrador e não envia nada", () => withMail(async (mails) => {
+  const form = { ...FORM, email: "sem-codigo@example.com" }, ask = (body: object) => signup("registo", { ...form, ...body }, "10.8.8.7");
+  delete process.env.EMAIL_LIGADO; process.env.APP_ADMIN_EMAIL = "dono@example.com";
+  await changeControls({ aprovar: true });
+  assert.deepEqual((await session("")).controlos, { geral: true, registo: true, recuperar: false }, "a chave do Brevo sozinha não liga os emails");
+  assert.equal((await ask({ idade: "17" })).body.error, "under_age");
+  const made = await ask({});
+  assert.deepEqual([made.code, made.body, made.cookie], [200, { ok: true, espera: true }, ""]);
+  assert.equal((await person("Ze_Silva", FORM.password)).body.error, "account_pending");
+  assert.equal((await ask({ username: "outro_nome" })).body.error, "email_taken");
+  assert.equal((await ask({ username: "outro_nome", email: "dono@example.com" })).body.error, "email_taken");
+  assert.equal((await ask({ email: "novo@example.com" })).body.error, "name_taken");
+  for (const step of ["registo-codigo", "registo-reenviar", "senha", "senha-codigo", "senha-reenviar"]) assert.equal((await signup(step, { email: form.email, pedido: "p".repeat(24), codigo: "123456", password: FORM.password }, "10.8.8.8")).body.error, "signup_closed", step);
+  const boss = (await login("admin", ADMIN, { nome: "dono@example.com" })).cookie, own = (await call(admin, "/api/admin", { cookie: boss })).body.contas[0];
+  assert.deepEqual([own.espera, own.porConfirmar], [true, true]);
+  assert.equal((await act(boss, { acao: "conta-aprovar", id: own.id })).body.avisada, false);
+  assert.equal((await person(form.email, FORM.password)).body.role, "user");
+  await changeControls({ aprovar: false });
+  const direct = await signup("registo", { ...FORM, username: "entra_ja", email: "ja@example.com" }, "10.7.7.7");
+  assert.deepEqual([direct.body.role, (await session(direct.cookie)).authenticated], ["user", true]);
+  assert.equal(mails.length, 0);
 }));
 test("criar conta: se o email não seguir, diz que não seguiu", () => withMail(async () => {
   assert.deepEqual([(await signup("registo", { ...FORM, email: "falha@example.com" })).body.error, (await person("Ze_Silva", FORM.password)).code], ["email_unavailable", 401]);

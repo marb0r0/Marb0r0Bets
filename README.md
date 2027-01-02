@@ -144,7 +144,7 @@ Na Vercel: **Project → Settings → Environment Variables**, em Production e P
 |---|---|
 | `APP_USER_PASSWORD` ou `APP_USER_PASSWORD_HASH` | A antiga palavra-passe comum (8 caracteres ou mais). Só serve se for ligada em Administração; pode ficar por preencher |
 | `APP_ADMIN_TOTP_SECRET` | Liga o segundo passo do administrador: um código no telemóvel. A chave faz-se na página Administração |
-| `BREVO_API_KEY` e `EMAIL_REMETENTE` | Enviam os códigos de quem cria conta ou se esqueceu da palavra-passe. A app pára aos 250 emails por dia, antes do limite grátis. A chave faz-se no [Brevo](https://www.brevo.com) (plano grátis, 300 emails por dia) e o remetente é um email confirmado lá. Sem as duas, o link “Criar conta” não aparece |
+| `EMAIL_LIGADO`, `BREVO_API_KEY` e `EMAIL_REMETENTE` | **Desligados desde 02/01/2027**, até haver outro serviço grátis: criar conta não pede código. Com `EMAIL_LIGADO=sim` e as outras duas, enviam os códigos de quem cria conta ou se esqueceu da palavra-passe. A app pára aos 250 emails por dia, antes do limite grátis. A chave faz-se no [Brevo](https://www.brevo.com) (plano grátis, 300 emails por dia) e o remetente é um email confirmado lá. |
 | `APP_SESSION_VERSION` | Mudar o número termina todas as sessões |
 | `APP_PUBLIC_URL` | Endereço da app nas mensagens |
 | `RECOMMENDATIONS_PAUSED` | Com `1`, esconde o que está por jogar e mantém os resultados. O botão em Administração faz o mesmo sem publicar; se a variável estiver a `1`, manda ela |
@@ -178,15 +178,15 @@ Sem uma chave opcional, a app continua a funcionar sem essa parte.
 ## Segurança
 
 - A entrada é uma só. Quem escreve o email do dono, com a palavra-passe dele, entra como administrador; os outros entram como utilizadores.
-- Uma conta criada pela própria pessoa espera pela aprovação do administrador. Ele recebe um alerta e a pessoa recebe um email. Desliga-se em Administração.
-- Quem se esquecer da palavra-passe recebe um código por email. A resposta é sempre a mesma, tenha o email conta ou não.
+- Uma conta criada pela própria pessoa espera pela aprovação do administrador. Ele recebe um alerta. Desliga-se em Administração.
+- Com os emails desligados, quem se esquecer da palavra-passe pede uma nova ao administrador. Com eles ligados recebe um código, e a resposta é sempre a mesma, tenha o email conta ou não.
 - Em Preferências, cada pessoa muda o nome e a palavra-passe ou apaga a conta, e vê o que a app guarda sobre ela.
 - A sessão fica num cookie `HttpOnly`, `SameSite=Lax` e `Secure` em produção, e dura 7 dias ou até fechar o navegador (12 horas no máximo). As escritas confirmam a origem do pedido.
 - O administrador tem 5 tentativas em 15 minutos e o utilizador 10. Acertar volta a pôr a conta a zero.
 - O administrador vê as sessões abertas e pode terminá-las. Sair fecha a sessão também no servidor. Uma sessão terminada deixa de valer em poucos segundos.
 - O segundo passo é opcional. Cada código serve uma vez. Sem telemóvel, apaga `APP_ADMIN_TOTP_SECRET` na Vercel e volta a publicar.
 - Cada pessoa pode ter a sua conta: cria-a na entrada, ou cria-a o administrador. Da palavra-passe só fica o resumo cifrado. Desligar, apagar ou mudar a palavra-passe tira logo a pessoa da app.
-- Quem cria conta só entra depois de escrever o código que recebe no email. O código dura 15 minutos e aceita 5 tentativas. Há limite de pedidos por aparelho, por email e para a app toda.
+- Com os emails desligados, a conta nasce sem código e o administrador vê “Email por confirmar”. Um email repetido é recusado no ecrã. Com eles ligados, só se entra depois de escrever o código que chega ao email. O código dura 15 minutos e aceita 5 tentativas. Há limite de pedidos por aparelho, por email e para a app toda.
 - Guardam-se o username, o nome e o email. A idade serve para recusar menores de 18 anos e não fica guardada.
 - A palavra-passe comum (`APP_USER_PASSWORD`) vem desligada: só entra quem tem conta. Liga-se outra vez em Administração.
 - Os termos de utilização e a privacidade estão na entrada e em Preferências. Quem cria conta aceita-os.

@@ -1,5 +1,5 @@
 import { waitUntil } from "@vercel/functions";
-import { accessRepo, controlsNow, deviceOf, endSession, publicControls, refreshControls, seeSession, writeLog } from "../acessos.ts";
+import { accessRepo, type Account, controlsNow, deviceOf, endSession, publicControls, refreshControls, seeSession, writeLog } from "../acessos.ts";
 import { pushAdminEntry, pushNewAccount } from "../avisos.ts";
 import { accountById, changeAccount, cleanPassword, cleanPerson, findAccount, setPassword } from "../contas.ts";
 import { matchingStep, secondStepKey, secondStepOn, validKey } from "../codigo.ts";
@@ -20,7 +20,7 @@ import {
   type SessionRole,
 } from "../auth.ts";
 import { emailReady, sendMail } from "../email.ts";
-import { confirmSignup, finishReset, readSignup, resendCode, startReset, startSignup } from "../registo.ts";
+import { confirmSignup, finishReset, readSignup, resendCode, signupWithoutCode, startReset, startSignup } from "../registo.ts";
 import { attemptKey, clearAttempts, consumeAttempt, sharedKey } from "../tentativas.ts";
 import {
   applySecurityHeaders,
@@ -59,7 +59,7 @@ async function openSession(req: ApiRequest, res: ApiResponse, role: SessionRole,
 /** O que a página de entrada precisa de saber antes de alguém entrar. */
 async function doorNow(): Promise<{ geral: boolean; registo: boolean; recuperar: boolean }> {
   const now = await refreshControls();
-  return { geral: isUserLoginConfigured() && now.geral, registo: emailReady() && now.registo && !now.fechado, recuperar: emailReady() && !now.fechado };
+  return { geral: isUserLoginConfigured() && now.geral, registo: now.registo && !now.fechado, recuperar: emailReady() && !now.fechado };
 }
 type Stop = { code: number; error: string; espera?: number };
 const answerStop = (res: ApiResponse, f: Stop) => { if (f.espera) res.setHeader("Retry-After", String(f.espera)); return res.status(f.code).json({ error: f.error, ...(f.espera ? { retryAfter: f.espera } : {}) }); };
@@ -82,12 +82,26 @@ async function mailStep(req: ApiRequest, res: ApiResponse, action: (typeof MAIL_
   try {
     const now = await refreshControls(Date.now(), true);
     if (now.fechado) return stop({ code: 403, error: "users_closed" });
-    if (!emailReady() || (!reset && !now.registo)) return stop({ code: 403, error: "signup_closed" });
+    // Com os emails desligados só fica a criação da conta, sem código. O resto precisa deles.
+    if ((!emailReady() && action !== "registo") || (!reset && !now.registo)) return stop({ code: 403, error: "signup_closed" });
+    const enter = async (account: Account, at: number, note: string): Promise<unknown> => {
+      await writeLog(req, "conta", "user", note, account.nome);
+      if (!reset && account.espera) waitUntil(pushNewAccount().catch(() => 0));
+      // Dados certos, mas ainda sem licença para entrar: fica à porta.
+      if (account.espera) return res.status(200).json({ ok: true, espera: true });
+      if (!account.ativa) return stop({ code: 403, error: "account_off" });
+      await openSession(req, res, "user", true, account.id, at + 1);
+      return res.status(200).json({ authenticated: true, role: "user", controlos: publicControls(controlsNow()) });
+    };
     if (action === "registo") {
       const data = readSignup(body);
       if (!data.ok) return stop(data);
       const full = await spend([[attemptKey(req, "registo"), SIGNUP_MAX.aparelho], [sharedKey("registo-email", data.email), SIGNUP_MAX.email], [sharedKey("registo-todos"), SIGNUP_MAX.todos]]);
       if (full) return stop(full);
+      if (!emailReady()) {
+        const at = Date.now(), made = await signupWithoutCode(data, at, now.aprovar);
+        return made.ok ? await enter(made.account, at, made.account.espera ? "criou a conta sem confirmar o email e espera aprovação" : "criou a conta sem confirmar o email") : stop(made);
+      }
       const done = await startSignup(data);
       return done.ok ? res.status(200).json({ ok: true, pedido: done.pedido }) : stop(done);
     }
@@ -103,13 +117,7 @@ async function mailStep(req: ApiRequest, res: ApiResponse, action: (typeof MAIL_
     if (action.endsWith("-reenviar")) { const done = await resendCode(body.pedido, Date.now(), reset ? laterMail : sendMail); return done.ok ? res.status(200).json({ ok: true }) : stop(done); }
     const at = Date.now(), done = reset ? await finishReset(body.pedido, body.codigo, body.password, at) : await confirmSignup(body.pedido, body.codigo, at, now.aprovar);
     if (!done.ok) return stop(done);
-    await writeLog(req, "conta", "user", reset ? "mudou a palavra-passe pelo email" : done.account.espera ? "criou a conta e espera aprovação" : "criou a conta e confirmou o email", done.account.nome);
-    if (!reset && done.account.espera) waitUntil(pushNewAccount().catch(() => 0));
-    // Email certo, mas ainda sem licença para entrar: fica à porta.
-    if (done.account.espera) return res.status(200).json({ ok: true, espera: true });
-    if (!done.account.ativa) return stop({ code: 403, error: "account_off" });
-    await openSession(req, res, "user", true, done.account.id, at + 1);
-    return res.status(200).json({ authenticated: true, role: "user", controlos: publicControls(controlsNow()) });
+    return await enter(done.account, at, reset ? "mudou a palavra-passe pelo email" : done.account.espera ? "criou a conta e espera aprovação" : "criou a conta e confirmou o email");
   } catch (error) {
     console.error("registo:", error instanceof Error ? error.message : "erro");
     return res.status(503).json({ error: "login_temporarily_unavailable" });
