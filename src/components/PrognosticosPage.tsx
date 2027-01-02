@@ -71,7 +71,7 @@ function Jogo({ g, melhores, onOpen, ...pick }: { g: Group; melhores: Record<str
           <strong><TeamCrest name={g.casa} logo={g.logos[0]} size={24} />{g.casa}</strong>
           <strong><TeamCrest name={g.fora} logo={g.logos[1]} size={24} />{g.fora}</strong>
         </span>
-        <span className="prog-estado">{g.fase === "in" ? <><b className="coupon-live">{g.marcador || "Em direto"}</b><small>{pt(g.detalhe)}</small></> : g.fase === "post" ? <><b>{g.marcador}</b><small>Fim</small></> : <><time dateTime={g.inicio}>{lisbonTime(g.inicio)}</time>{g.fase === "espera" && <small>à espera</small>}</>}</span>
+        <span className="prog-estado">{g.fase === "in" ? <><b className="coupon-live">{g.marcador || "Em direto"}</b><small>{pt(g.detalhe)}</small></> : g.fase === "post" ? (g.detalhe ? <small>{pt(g.detalhe)}</small> : <><b>{g.marcador}</b><small>Fim</small></>) : <><time dateTime={g.inicio}>{lisbonTime(g.inicio)}</time>{g.fase === "espera" && <small>à espera</small>}</>}</span>
       </button>
       <ul>{shown.map((e) => <Aposta key={e.key} e={e} g={g} melhor={melhores[bestKey(e)]} {...pick} />)}</ul>
       {shown.length < g.apostas.length && <button type="button" className="link-btn" onClick={() => setAll(true)}>Mais {g.apostas.length - shown.length} deste jogo</button>}

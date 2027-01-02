@@ -41,3 +41,8 @@ test("a parte do jogo não aparece em inglês", () => {
   assert.equal(when("3rd", "hockey"), "3.º período, estava 1–0");
   assert.equal(when("30'"), "30', estava 1–0");
 });
+
+test("um jogo adiado diz que foi adiado em vez de \"Fim\"", () => {
+  const show = (detalhe: string) => groupByGame(list.filter((e) => e.pick.matchId === "2"), new Map<string, GameInfo>([["2", { ...info(-1), fase: "post", detalhe }]]), NOW)[0].detalhe;
+  assert.deepEqual([show("Adiado"), show("FT")], ["Adiado", ""]);
+});

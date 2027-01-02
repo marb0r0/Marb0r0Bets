@@ -318,6 +318,11 @@ export function settlePick<T extends SavedPick>(p: T, match: MatchView | undefin
   return won === null ? p : { ...p, won, score: `${match.homeScore}–${match.awayScore}` };
 }
 
+/** Os jogos que não se vão fazer: os adiados e cancelados de hoje e amanhã, e os que um dia depois a fonte continua a dar como não jogados. */
+export function calledOffGames(matches: readonly MatchView[], voided: ReadonlySet<string>, saved: readonly SavedPick[], now = Date.now()): MatchView[] {
+  const old = new Set(saved.filter((p) => p.won === undefined && voided.has(p.matchId) && Date.parse(p.kickoff) < now - 86_400_000).map((p) => p.matchId));
+  return [...matches.filter((m) => m.phase === "post" && m.homeScore === null && /postp|canc|adiad/i.test(m.detail)), ...[...old].map((id) => ({ id, phase: "post", detail: "Adiado", homeScore: null, awayScore: null }) as MatchView)];
+}
 /**
  * Guarda o que a página mostrou e fecha os jogos que acabaram. No próprio dia uma escolha gravada já não muda nem sai:
  * só se completam os lugares vazios. As de amanhã ainda se podem trocar, porque falta saber quem joga.

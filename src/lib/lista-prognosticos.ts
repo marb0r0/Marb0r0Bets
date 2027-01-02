@@ -1,5 +1,6 @@
 /** Todos os prognósticos de um dia numa só lista: antes do jogo, ao vivo e de jogadores, juntos por jogo e por hora. */
 import type { TierId } from "./bet-tiers.ts";
+import { calledOff } from "./percentagem.ts";
 import type { LiveTip } from "./conversa.ts";
 import { outText, SPECIAL_SPORT, type SpecialPick } from "./especiais.ts";
 import type { MatchView } from "./football.ts";
@@ -53,7 +54,7 @@ export function groupByGame(entries: readonly Entry[], jogos: ReadonlyMap<string
     const ended = list.find((e) => e.origem !== "especial" && e.pick.score)?.pick.score ?? "", logos = g?.logos ?? list.flatMap((e) => { const own = (e.pick as { logos?: [string | null, string | null] }).logos; return own ? [own] : []; })[0] ?? [null, null];
     return {
       id, sport, fase, casa: g?.casa ?? casa, fora: g?.fora ?? fora, inicio: g?.inicio ?? p.kickoff, liga: g?.liga ?? p.liga ?? "", logos,
-      marcador: g?.marcador || going?.marcador || (fase === "post" ? ended : ""), detalhe: fase === "in" ? going?.detalhe || g?.detalhe || "" : "",
+      marcador: g?.marcador || going?.marcador || (fase === "post" ? ended : ""), detalhe: fase === "in" ? going?.detalhe || g?.detalhe || "" : fase === "post" && calledOff(g?.detalhe) ? g!.detalhe : "",
       // Com o jogo a decorrer, a aposta ao vivo é a que ainda se pode fazer: vem primeiro, a mais recente à frente.
       apostas: [...list].sort((a, b) => (fase === "in" || fase === "espera" ? Number(b.origem === "vivo") - Number(a.origem === "vivo") : 0) || ORDER[a.origem] - ORDER[b.origem] || (a.origem === "vivo" ? sentAt(b) - sentAt(a) : 0) || b.pick.probability - a.pick.probability),
     };
