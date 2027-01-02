@@ -71,7 +71,8 @@ const answer = (url) => {
   return {};
 };
 const PAGES = [["hoje", "Hoje"], ["jogos", "Jogos"], ["prognosticos", "Prognósticos"], ["vivo", "Ao vivo"], ["apostas", "Apostas"], ["equipas", "Equipas"], ["resultados", "Resultados"], ["multiplas", "Múltiplas"], ["duvidas", "Dúvidas"]];
-const SCREENS = [["computador", { width: 1366, height: 900 }], ["janela", { width: 1040, height: 768 }], ["telemovel", { width: 390, height: 844 }], ["telemovel pequeno", { width: 360, height: 740 }]];
+// Os dois extremos dos telemóveis: o que cabe nos dois cabe nos do meio.
+const SCREENS = [["computador", { width: 1366, height: 900 }], ["janela", { width: 1040, height: 768 }], ["telemovel", { width: 436, height: 900 }], ["telemovel pequeno", { width: 320, height: 640 }]];
 
 const server = http.createServer((req, res) => {
   let file = path.join(DIST, path.normalize(new URL(req.url, "http://x").pathname));

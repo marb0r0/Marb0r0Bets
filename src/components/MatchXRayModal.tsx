@@ -1,4 +1,5 @@
 import { LiveCredit } from "./LiveCredit";
+import ConfirmarJogo from "./ConfirmarJogo";
 import { isAdmin } from "../lib/role";
 import { percentText } from "../lib/percentagem";
 import { MatchCouncil } from "./Conselho";
@@ -511,6 +512,7 @@ export default function MatchXRayModal({
               {m.home} vs {m.away}
             </h2>
             <p className="muted-inline">Golos esperados: {m.homeXg.toFixed(1)} – {m.awayXg.toFixed(1)}</p>
+            <ConfirmarJogo id={m.id} casa={m.home} fora={m.away} inicio={m.kickoff} />
           </div>
           <button type="button" className="icon-ghost-btn" onClick={onClose} aria-label="Fechar">
             <X size={20} />

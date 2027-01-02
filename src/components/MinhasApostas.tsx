@@ -177,7 +177,7 @@ export default function MinhasApostas({ onPicks, onSlip }: { onPicks: () => void
             <h2 id="minhas-fechadas">Já fechadas</h2>
             <div className="results-filters">
               <select value={status} onChange={(e) => { setStatus(e.target.value as typeof status); setShown(DAYS); }} aria-label="Resultado">{STATES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-              {leagues.length > 1 && <select value={league} onChange={(e) => { setLeague(e.target.value); setShown(DAYS); }} aria-label="Campeonato"><option value="all">Todos os campeonatos</option>{leagues.map((l) => <option key={l} value={l}>{l}</option>)}</select>}
+              {leagues.length > 1 && <select value={league} onChange={(e) => { setLeague(e.target.value); setShown(DAYS); }} aria-label="Campeonato"><option value="all">Campeonato</option>{leagues.map((l) => <option key={l} value={l}>{l}</option>)}</select>}
               <input type="search" value={search} onChange={(e) => { setSearch(e.target.value); setShown(DAYS); }} placeholder="Procurar equipa" aria-label="Procurar nas apostas fechadas" />
             </div>
           </div>
