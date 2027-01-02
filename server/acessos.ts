@@ -14,7 +14,7 @@ export const HIDEABLE = ["vivo", "multiplas", "equipas", "apostas"] as const;
 export type Controls = {
   /** Os utilizadores não entram, e os que estão dentro saem. */ fechado: boolean;
   /** Entra-se também só com a palavra-passe comum, sem conta própria. Desligada de origem desde 2/1/2027. */ geral: boolean;
-  /** Cada pessoa pode criar a sua conta, confirmando o email. */ registo: boolean;
+  /** Cada pessoa pode criar a sua conta. */ registo: boolean;
   /** Uma conta criada pela própria pessoa espera pelo "sim" do administrador. */ aprovar: boolean;
   /** Não sai nenhuma aposta nova; as que já saíram seguem até ao fim. */ pausa: boolean;
   aviso: string; lucro: boolean; publicidade: boolean; esconder: string[];
@@ -23,7 +23,7 @@ export type Controls = {
   /** Sessões terminadas uma a uma, com a hora a que acabavam. */ fora: Record<string, number>;
 };
 /** `chave`: o nome sem acentos nem maiúsculas, que não se repete. */
-export type Account = { id: string; chave: string; nome: string; hash: string; criada: number; ativa: boolean; /** Só nas contas criadas pela própria pessoa. */ pessoa?: string; email?: string; /** Email confirmado, à espera de aprovação. */ espera?: boolean };
+export type Account = { id: string; chave: string; nome: string; hash: string; criada: number; ativa: boolean; /** Só nas contas criadas pela própria pessoa. */ pessoa?: string; email?: string; /** À espera de aprovação. */ espera?: boolean; /** Criada sem código: ninguém provou que o email é dela. */ porConfirmar?: boolean };
 /** Conta por confirmar. `selo`: resumo do código, nunca o código. `existe`: username de quem já usa este email. */
 export type SignupRequest = { id: string; username: string; nome: string; email: string; hash: string; selo: string; tentativas: number; envios: number; enviado: number; expira: number; existe?: string; /** Pedido para mudar a palavra-passe da conta com esta chave; vazia se o email não tem conta. */ recuperar?: string };
 export type Session = { id: string; papel: AccessRole; conta?: string; aparelho: string; pais: string; criada: number; visto: number; expira: number };

@@ -2,6 +2,7 @@
  * O assistente no servidor: junta à pergunta o estado verdadeiro da app. Nada do que aqui falhe o cala:
  * sem dados, sem base e sem IA externa continua a responder com o que sabe (`src/lib/assistente.ts`).
  */
+import { emailReady } from "./email.ts";
 import { responder, TEMAS, type Facts, type Licao, type Resposta } from "../src/lib/assistente.ts";
 import { missingResults } from "../src/lib/resultado-manual.ts";
 import { recommendationsPaused } from "./acessos.ts";
@@ -18,7 +19,7 @@ export async function within<T>(work: () => Promise<T>, ms = WAIT_MS): Promise<T
 export async function appFacts(now = Date.now()): Promise<Facts> {
   const [summary, pausa, football, sports, specials] = await Promise.all([within(() => loadSummary()), within(() => recommendationsPaused()), within(() => loadPublicPicks()), within(() => loadSportPicks()), within(() => loadSpecials())]);
   const at = Date.parse(summary?.em ?? ""), picks = football && sports ? [...football.escolhas, ...sports.escolhas] : null;
-  return { ...(Number.isFinite(at) ? { horas: (now - at) / 3_600_000 } : {}), ...(pausa === undefined ? {} : { pausa }), ...(picks ? { porComecar: picks.filter((p) => p.won === undefined && Date.parse(p.kickoff) > now && Date.parse(p.kickoff) < now + DAY * 1000).length, emFalta: missingResults([...picks, ...(specials?.escolhas ?? [])], now).length } : {}) };
+  return { email: emailReady(), ...(Number.isFinite(at) ? { horas: (now - at) / 3_600_000 } : {}), ...(pausa === undefined ? {} : { pausa }), ...(picks ? { porComecar: picks.filter((p) => p.won === undefined && Date.parse(p.kickoff) > now && Date.parse(p.kickoff) < now + DAY * 1000).length, emFalta: missingResults([...picks, ...(specials?.escolhas ?? [])], now).length } : {}) };
 }
 
 /* ── IA externa, opcional e gratuita ── */

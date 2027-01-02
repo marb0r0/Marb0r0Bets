@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { setControls } from "../lib/controlos";
+import { setControls, useControls } from "../lib/controlos";
 import { postConta, type Field } from "../lib/conta-client";
 import CampoSenha from "./CampoSenha";
 import Janela from "./Janela";
@@ -17,7 +17,7 @@ const VALID = 15 * 60_000, AGAIN = 60_000;
 export default function CriarConta({ open, onClose, onDone }: { open: boolean; onClose: () => void; onDone: () => void }) {
   const [form, setForm] = useState(EMPTY), [pending, setPending] = useState<Pending | null>(readPending), [code, setCode] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState<[Field | null, string] | null>(null), [note, setNote] = useState("");
   const [again, setAgain] = useState(0), [now, setNow] = useState(Date.now);
-  const [waiting, setWaiting] = useState(false);
+  const [waiting, setWaiting] = useState(false), codes = useControls().recuperar === true;
   const codeField = useRef<HTMLInputElement>(null);
   useEffect(() => { if (open && pending) codeField.current?.focus(); }, [open, pending]);
   const wait = Math.max(0, Math.ceil((again - now) / 1000));
@@ -36,18 +36,22 @@ export default function CriarConta({ open, onClose, onDone }: { open: boolean; o
     if (done.erro === "invalid_code") { setCode(""); codeField.current?.focus(); }
     return null;
   };
+  const finish = (data: Record<string, unknown>) => {
+    hold(null); setForm(EMPTY);
+    if (data.espera) return setWaiting(true);
+    setControls(data.controlos); onDone();
+  };
   const ask = async (event: FormEvent) => {
     event.preventDefault();
     const data = await send("registo", form);
-    if (data) { hold({ pedido: String(data.pedido), email: form.email.trim(), ate: Date.now() + VALID }); setForm((f) => ({ ...f, password: "" })); pause(AGAIN); }
+    if (!data) return;
+    if (!data.pedido) return finish(data);
+    hold({ pedido: String(data.pedido), email: form.email.trim(), ate: Date.now() + VALID }); setForm((f) => ({ ...f, password: "" })); pause(AGAIN);
   };
   const confirm = async (event: FormEvent) => {
     event.preventDefault();
     const data = await send("registo-codigo", { pedido: pending?.pedido, codigo: code });
-    if (!data) return;
-    hold(null);
-    if (data.espera) return setWaiting(true);
-    setControls(data.controlos); onDone();
+    if (data) finish(data);
   };
   const resend = async () => { if (pending && await send("registo-reenviar", { pedido: pending.pedido })) { hold({ ...pending, ate: Date.now() + VALID }); setNote("Enviámos um código novo. O anterior já não serve."); pause(AGAIN); } };
   const field = (name: Field, hint?: boolean) => ({ id: `conta-${name}`, value: form[name], "aria-invalid": error?.[0] === name, "aria-describedby": error?.[0] === name ? "conta-erro" : hint ? `conta-${name}-dica` : undefined });
@@ -56,7 +60,7 @@ export default function CriarConta({ open, onClose, onDone }: { open: boolean; o
 
   return (
     <Janela open={open} titleId="conta-titulo" onClose={onClose}>
-      {waiting ? <div className="entrada-caixa"><h2 id="conta-titulo">Email confirmado</h2><p>A tua conta está criada. Falta só ser aprovada por quem gere a app.</p><p>Recebes um email quando puderes entrar.</p><button type="button" className="primary-btn" onClick={onClose}>Fechar</button></div> : pending ? (
+      {waiting ? <div className="entrada-caixa"><h2 id="conta-titulo">Conta criada</h2><p>Falta só ser aprovada por quem gere a app.</p><p>{codes ? "Recebes um email quando puderes entrar." : "Depois entras com o teu username e a tua palavra-passe."}</p><button type="button" className="primary-btn" onClick={onClose}>Fechar</button></div> : pending ? (
         <form className="entrada-caixa" onSubmit={confirm}>
           <h2 id="conta-titulo">Confirma o teu email</h2>
           <p>Enviámos uma mensagem para <b>{pending.email}</b>. Vê também no spam.</p>
@@ -88,7 +92,7 @@ export default function CriarConta({ open, onClose, onDone }: { open: boolean; o
           <CampoSenha id="conta-password" fresh pessoal={[form.username, form.nome, form.email]} value={form.password} onChange={(password) => setForm({ ...form, password })} invalid={error?.[0] === "password"} describedBy={error?.[0] === "password" ? "conta-erro" : undefined} />
           <Wrong at="password" />
           <Wrong at={null} />
-          <button type="submit" className="primary-btn" disabled={busy || Object.values(form).some((v) => !v.trim())}>{busy ? "A enviar o código…" : "Continuar"}</button>
+          <button type="submit" className="primary-btn" disabled={busy || Object.values(form).some((v) => !v.trim())}>{busy ? codes ? "A enviar o código…" : "A criar…" : codes ? "Continuar" : "Criar conta"}</button>
           <p className="entrada-dica">Guardamos o username, o nome e o email. A idade só serve para confirmar que tens 18 anos.</p>
           <p className="entrada-dica">Ao continuares, aceitas os <Textos />.</p>
         </form>

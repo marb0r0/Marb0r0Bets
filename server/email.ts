@@ -1,4 +1,4 @@
-/** Envio de emails pelo Brevo (plano grátis, 300 por dia). Sem a chave e o remetente, a app não deixa criar contas. */
+/** Envio de emails pelo Brevo (plano grátis, 300 por dia). Está desligado de origem: sem ele, criar conta não pede código. */
 import { DAY, sharedStore } from "./memoria.ts";
 
 /** O plano grátis dá 300 por dia. A app pára antes: nunca chega ao limite nem a um plano pago. */
@@ -10,7 +10,8 @@ async function roomToday(now = Date.now()): Promise<boolean> {
   return true;
 }
 const settings = () => ({ key: process.env.BREVO_API_KEY?.trim() ?? "", from: process.env.EMAIL_REMETENTE?.trim() ?? "" });
-export const emailReady = (): boolean => { const { key, from } = settings(); return key.length > 20 && from.includes("@"); };
+/** Só envia com `EMAIL_LIGADO=sim`: uma chave esquecida na Vercel não o volta a ligar. */
+export const emailReady = (): boolean => { const { key, from } = settings(); return process.env.EMAIL_LIGADO?.trim().toLowerCase() === "sim" && key.length > 20 && from.includes("@"); };
 
 export type Mail = { para: string; assunto: string; linhas: string[]; /** Aparece em grande, para se copiar. */ codigo?: string };
 const safe = (text: string): string => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);

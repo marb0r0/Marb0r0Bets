@@ -1,5 +1,6 @@
 /**
  * Criar conta: a pessoa preenche os dados, recebe um código no email e só com ele a conta passa a existir.
+ * Com os emails desligados não há código (`signupWithoutCode`): a conta nasce logo, com o email por confirmar.
  * Até lá há só um pedido, que se apaga sozinho. A idade serve para recusar menores e não se guarda.
  */
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
@@ -78,15 +79,23 @@ async function checkCode(raw: unknown, code: unknown, reset: boolean, now: numbe
   if (!/^\d{6}$/.test(digits) || !own.selo || !sameSeal(own.selo, seal(id, digits))) return fail(401, "invalid_code");
   return { ok: true, own };
 }
+const personalAccount = (p: { username: string; nome: string; email: string; hash: string }, now: number, approve: boolean): Account => ({ id: randomBytes(9).toString("base64url"), chave: accountKey(p.username), nome: p.username, pessoa: p.nome, email: p.email, hash: p.hash, criada: now, ativa: true, ...(approve ? { espera: true } : {}) });
 export async function confirmSignup(raw: unknown, code: unknown, now = Date.now(), approve = false): Promise<{ ok: true; account: Account } | Fail> {
   const checked = await checkCode(raw, code, false, now), repo = accessRepo();
   if (!checked.ok) return checked;
   const { own } = checked, { id } = own;
   if (await repo.accountByEmail(own.email)) { await repo.dropSignup(id); return fail(409, "email_taken"); }
-  const account: Account = { id: randomBytes(9).toString("base64url"), chave: accountKey(own.username), nome: own.username, pessoa: own.nome, email: own.email, hash: own.hash, criada: now, ativa: true, ...(approve ? { espera: true } : {}) };
-  const added = await repo.addAccount(account);
+  const account = personalAccount(own, now, approve), added = await repo.addAccount(account);
   await repo.dropSignup(id);
   return added ? { ok: true, account } : fail(409, "name_taken");
+}
+/** Sem emails não há como avisar em segredo: quem usa um email que já tem conta é avisado no ecrã. */
+export async function signupWithoutCode(data: { username: string; nome: string; email: string; senha: string }, now = Date.now(), approve = true): Promise<{ ok: true; account: Account } | Fail> {
+  const repo = accessRepo();
+  if ((await repo.accounts()).length >= MAX_ACCOUNTS) return fail(409, "too_many_accounts");
+  if (data.email === adminEmail() || (await repo.accountByEmail(data.email))) return fail(409, "email_taken");
+  const account: Account = { ...personalAccount({ ...data, hash: hashPasswordScrypt(data.senha) }, now, approve), porConfirmar: true };
+  return (await repo.addAccount(account)) ? { ok: true, account } : fail(409, "name_taken");
 }
 
 /** Esqueceu-se da palavra-passe. A resposta é sempre a mesma: não diz se aquele email tem conta. */

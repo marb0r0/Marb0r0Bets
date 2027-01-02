@@ -66,7 +66,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const { desde: _since, fora: _out, contas: _own, ...controlos } = await refreshControls();
     return res.status(200).json({
       controlos, registo: log, sessoes: sessions.map((s) => ({ ...s, minha: s.id === me.id, ...(s.conta ? { nome: names.get(s.conta) } : {}) })),
-      contas: accounts.map(({ id, nome, criada, ativa, pessoa, email, espera }) => ({ id, nome, criada, ativa, ...(email ? { pessoa, email } : {}), ...(espera ? { espera } : {}) })),
+      contas: accounts.map(({ id, nome, criada, ativa, pessoa, email, espera, porConfirmar }) => ({ id, nome, criada, ativa, ...(email ? { pessoa, email } : {}), ...(espera ? { espera } : {}), ...(porConfirmar ? { porConfirmar } : {}) })),
       seguranca: { codigo: secondStepOn() && validKey(secondStepKey()), cifrada: passwordIsHashed("admin"), base: Boolean(process.env.DATABASE_URL?.trim()), alertas, pausaFixa: pausedByEnv(), comum: isUserLoginConfigured(), email: emailReady(), dono: Boolean(adminEmail()) },
     });
   } catch (error) {

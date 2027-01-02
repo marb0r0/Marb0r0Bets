@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import type { Page } from "../types.ts";
 import { isAdmin } from "./role.ts";
 
-export type PublicControls = { /** Entra-se também sem conta própria. Só interessa a quem ainda não entrou. */ geral?: boolean; /** Há o link para criar conta. */ registo?: boolean; /** Dá para recuperar a palavra-passe por email. */ recuperar?: boolean; aviso: string; lucro: boolean; publicidade: boolean; esconder: string[] };
+export type PublicControls = { /** Entra-se também sem conta própria. Só interessa a quem ainda não entrou. */ geral?: boolean; /** Há o link para criar conta. */ registo?: boolean; /** A app envia emails: pede código ao criar conta e deixa recuperar a palavra-passe. */ recuperar?: boolean; aviso: string; lucro: boolean; publicidade: boolean; esconder: string[] };
 export const NO_CONTROLS: PublicControls = { aviso: "", lucro: true, publicidade: true, esconder: [] };
 /** Páginas que se podem esconder aos utilizadores. Resultados não está cá: é a prova do que a app vale. */
 export const HIDEABLE: ReadonlyArray<{ id: string; page: Page }> = [{ id: "vivo", page: "Conversa ao vivo" }, { id: "multiplas", page: "Múltiplas" }, { id: "equipas", page: "Equipas e ligas" }, { id: "apostas", page: "As minhas apostas" }];
