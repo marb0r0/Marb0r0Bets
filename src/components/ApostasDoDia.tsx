@@ -81,8 +81,8 @@ export default function ApostasDoDia({ day, so, own = [], matches }: { day: stri
         {/* Sem filtros, estes números já estão no painel. */}
         <div><h2 id="apostas-dia">{so ? dayName(day) : "Apostas do dia"}</h2>{(so || filtered || !picks.length) && <p aria-live="polite">{text || (filtered ? "Nenhuma aposta assim neste dia." : "Sem apostas neste dia.")}</p>}</div>
         {!so && <div className="results-filters">
-          <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} aria-label="Tipo de aposta"><option value="tudo">Todos os tipos</option><option value="antes">Antes do jogo</option><option value="vivo">Ao vivo</option><option value="especial">Jogadores e cantos</option>{multis.length > 0 && <option value="multipla">Múltiplas</option>}</select>
-          <select value={tier} onChange={(e) => setTier(e.target.value as TierId | "all" | "grandes")} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="grandes">Odds de 2 a 4</option></select>
+          <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} aria-label="Tipo de aposta"><option value="tudo">Tipo</option><option value="antes">Antes do jogo</option><option value="vivo">Ao vivo</option><option value="especial">Jogadores e cantos</option>{multis.length > 0 && <option value="multipla">Múltiplas</option>}</select>
+          <select value={tier} onChange={(e) => setTier(e.target.value as TierId | "all" | "grandes")} aria-label="Categoria"><option value="all">Categoria</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="grandes">Odds de 2 a 4</option></select>
         </div>}
       </div>
       {!so && counts.size > 1 && <div className="apostas-dia-desportos"><FiltroDesporto value={sport} onChange={setSport} counts={counts} extra={multis.length} /></div>}

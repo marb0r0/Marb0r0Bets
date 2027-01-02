@@ -30,7 +30,7 @@ import { RACE_VERSION, raceDates, SEASON_LEAGUES, simulateSeason, titleRace, typ
 import { packHistory, parseMonth, unpackHistory, type HistoryRow, type MonthGame } from "../src/lib/espn-month.ts";
 import { fetchSoccerSummaryRaw } from "../src/lib/espn-cache.ts";
 import { buildSnapshot, fairFromOdds, recordForecast, summariseEvidence, triple, type EvidenceFile, type EvidenceRecord, type EvidenceResult } from "../src/lib/evidence.ts";
-import { dayOf, allFootball, buildDayPicks, buildLongPicks, buildWidePicks, inWideRange, wideChances, marketKey, toSavedPick, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
+import { dayOf, allFootball, buildDayPicks, buildLongPicks, buildWidePicks, calledOffGames, inWideRange, wideChances, marketKey, toSavedPick, PICKS_SHOWN, PUBLIC_DAYS, updateSavedPicks, type DayPick, type PublicPicks, type SavedPick } from "../src/lib/day-picks.ts";
 import { fetchFootballBoardByDateDirect, footballDateKey, forecastProbabilities, impliedTotalGoals, readOdds, type MatchView } from "../src/lib/football.ts";
 import { analysePressure, type CompactPlays } from "../src/lib/match-pressure.ts";
 import { COLLECTED_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
@@ -289,7 +289,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   const tipos = typeStates<Tried>(pastPicks.map((p) => ({ ...p, market: marketKey(p) })), tried, (r) => r.market), pausados = pausedTypes(tipos);
   if (pausados.size) log(`tipos de aposta em pausa: ${tipos.flatMap((t) => (t.pausa ? [`${t.tipo} (${t.pausa.antes.certas} em ${t.pausa.antes.n}; no teste ${t.pausa.teste.certas} em ${t.pausa.teste.n}, previstas ${t.pausa.teste.previstas})`] : [])).join(", ")}`);
   const multiPool: MultiPick[] = [];
-  const allReports = new Map<string, MatchAgentReport>(), shownPicks: DayPick[] = [], pickMatches: MatchView[] = [], learned = read<Learning | null>("aprendizagem.json", null);
+  const allReports = new Map<string, MatchAgentReport>(), shownPicks: DayPick[] = [], pickMatches: MatchView[] = [], dayMatches: MatchView[] = [], learned = read<Learning | null>("aprendizagem.json", null);
   for (const offset of [0, 1]) {
     const board = await fetchFootballBoardByDateDirect(footballDateKey(offset), history, { leagueIds: leagues, workers: 3, pauseMs: wait });
     if (options.sports !== false) {
@@ -327,6 +327,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     shownPicks.push(...TIERS.flatMap(({ id }) => day[id].slice(0, PICKS_SHOWN)), ...long);
     for (const [id, report] of reports) allReports.set(id, report);
     pickMatches.push(...open.filter((m) => m.phase === "pre"));
+    dayMatches.push(...board.matches);
   }
   try { log(`odds de jogos por disputar: ${notePrices({ read, write, games: pickMatches, open: openGames, now: nowMs })} novas`); }
   catch (error) { log(`odds por disputar: ${error instanceof Error ? error.message : error}`); }
@@ -345,7 +346,9 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     ...openGames.flatMap((g) => (g.resultado ? [{ id: g.id, homeScore: g.resultado[0], awayScore: g.resultado[1] }] : [])),
   ].map((g) => ({ ...g, phase: "post", detail: "FT" }) as MatchView);
   const before = read<PublicPicks | null>("escolhas.json", null);
-  const board = [...pickMatches, ...ended], first = updateSavedPicks(before?.escolhas ?? [], shownPicks, board, nowMs, PUBLIC_DAYS);
+  const off = calledOffGames(dayMatches, voided, before?.escolhas ?? [], nowMs);
+  if (off.length) log(`jogos que não se fazem: ${off.length}`);
+  const board = [...pickMatches, ...ended, ...off], first = updateSavedPicks(before?.escolhas ?? [], shownPicks, board, nowMs, PUBLIC_DAYS);
   let settled = 0;
   for (const book of evidence.values()) {
     for (const [id, game] of Object.entries(book.jogos)) {

@@ -1,0 +1,58 @@
+/* Telemóvel: tudo cabe na largura do ecrã e carrega-se bem com o dedo. É a última folha a entrar. */
+.confirmar-jogo { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; width: fit-content; font-size: 14px; color: var(--text-muted); text-decoration: underline; text-underline-offset: 3px; }
+
+@media (pointer: coarse) {
+  .coupon-why > summary, .prog-aposta .coupon-why > summary, .today .coupon-why > summary { min-height: 44px; align-content: center; }
+  .coupon-more, .coupon.is-post .coupon-more:not(:has(.nossas)) { min-height: 44px; }
+}
+
+@media (max-width: 600px) {
+  /* Barra de cima: só ícones, para o último botão nunca encostar à borda. */
+  .slip-trigger .slip-trigger-label { display: none; }
+  .topbar-right:has(.lucro-topo) { gap: 2px; }
+  .lucro-topo > button small { font-size: 12px; line-height: 1.1; }
+  .secondary-btn small, .secondary-btn > small, .today .secondary-btn small { font-size: 12px; }
+  .fortes li button small { font-size: 12px; }
+  .tip-counter-head .tip-counter-spans { grid-template-columns: repeat(5, auto); }
+  .tip-counter-head .tip-counter-spans button { padding-inline: 4px; }
+  .pref-block { grid-template-columns: minmax(0, 1fr); }
+
+  /* Separadores: partem para a linha de baixo em vez de ficarem escondidos à direita. */
+  .segmented-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 0; overflow: visible; border: 0; }
+  .segmented-tabs > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .match-drawer .drawer-tabs { flex-wrap: wrap; gap: 6px; overflow: visible; border: 0; }
+  .segmented-tabs .seg-tab, .segmented-tabs .seg-tab.active, .match-drawer .drawer-tab, .match-drawer .drawer-tab.active { flex: 1 1 auto; justify-content: center; min-height: 44px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 15px; line-height: 1.2; white-space: normal; font-weight: 600; text-align: center; }
+  .segmented-tabs .seg-tab.active, .match-drawer .drawer-tab.active { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+  .segmented-tabs .seg-tab.active * { color: inherit; }
+  /* O estado dos jogos cabe numa linha só, com o número por baixo. */
+  .filter-bar .segmented-tabs { grid-template-columns: repeat(4, auto); }
+  .filter-bar .segmented-tabs .seg-tab, .filter-bar .segmented-tabs .seg-tab.active { flex-direction: column; gap: 1px; min-height: 50px; padding: 4px 3px; font-size: 13px; white-space: nowrap; }
+  .match-drawer .drawer-tabs { padding: 12px 12px 0; }
+  .xray-modal > .segmented-tabs { padding-block: 8px; }
+
+  /* Menos espaço vazio entre blocos. */
+  .today, .today.is-hoje { gap: 22px; }
+  .jogos-dia { gap: 16px; }
+  .jogos-dia > *, .today > .fortes { margin-block: 0; }
+  .semana { padding: 16px; }
+  .semana header { align-items: start; gap: 12px; }
+  .semana header .icon-ghost-btn { margin: -6px -6px 0 0; border-color: transparent; background: none; }
+}
+
+@media (min-width: 601px) and (max-width: 820px) { .segmented-tabs { flex-wrap: wrap; } }
+@media (min-width: 351px) and (max-width: 600px) { .mobile-nav-btn { font-size: 12px; } }
+
+@media (max-width: 350px) {
+  .topbar { padding-inline: 10px 4px; gap: 4px; }
+  .topbar .breadcrumb strong { font-size: 16px; }
+  .topbar-right:has(.lucro-topo) { gap: 0; }
+  .topbar .icon-square-btn, .topbar .slip-trigger { width: 38px; min-width: 38px; padding: 0; }
+  .lucro-topo > button { padding-inline: 3px; }
+  .content-container { padding-inline: 10px; }
+  .filter-bar .segmented-tabs .seg-tab, .filter-bar .segmented-tabs .seg-tab.active { font-size: 12px; padding-inline: 1px; letter-spacing: -0.01em; }
+  .filter-bar .segmented-tabs { gap: 4px; }
+  .conversa-filtros select { padding-left: 10px; font-size: 16px; }
+}
+
+/* Ecrãs baixos: as mensagens têm de ter sempre espaço para se lerem; a página é que desliza. */
+@media (max-width: 820px) and (max-height: 700px) { .conversa-janela:not(.is-tabela) { min-height: 520px; } .conversa-janela.is-dono:not(.is-tabela) { min-height: 640px; } }

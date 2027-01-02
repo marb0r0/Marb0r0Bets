@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronDown, ImageDown } from "lucide-react";
 import { useBank, Valor } from "./Banca";
+import ConfirmarJogo from "./ConfirmarJogo";
 import FiltroDesporto, { type SportChoice } from "./FiltroDesporto";
 import { LiveCredit } from "./LiveCredit";
 import { LinhaMultipla } from "./Multipla";
@@ -70,10 +71,11 @@ function Jogo({ g, melhores, onOpen, ...pick }: { g: Group; melhores: Record<str
           <strong><TeamCrest name={g.casa} logo={g.logos[0]} size={24} />{g.casa}</strong>
           <strong><TeamCrest name={g.fora} logo={g.logos[1]} size={24} />{g.fora}</strong>
         </span>
-        <span className="prog-estado">{g.fase === "in" ? <><b className="coupon-live">{g.marcador || "Em direto"}</b><small>{pt(g.detalhe)}</small></> : g.fase === "post" ? <><b>{g.marcador}</b><small>Fim</small></> : <><time dateTime={g.inicio}>{lisbonTime(g.inicio)}</time>{g.fase === "espera" && <small>à espera</small>}</>}</span>
+        <span className="prog-estado">{g.fase === "in" ? <><b className="coupon-live">{g.marcador || "Em direto"}</b><small>{pt(g.detalhe)}</small></> : g.fase === "post" ? (g.detalhe ? <small>{pt(g.detalhe)}</small> : <><b>{g.marcador}</b><small>Fim</small></>) : <><time dateTime={g.inicio}>{lisbonTime(g.inicio)}</time>{g.fase === "espera" && <small>à espera</small>}</>}</span>
       </button>
       <ul>{shown.map((e) => <Aposta key={e.key} e={e} g={g} melhor={melhores[bestKey(e)]} {...pick} />)}</ul>
       {shown.length < g.apostas.length && <button type="button" className="link-btn" onClick={() => setAll(true)}>Mais {g.apostas.length - shown.length} deste jogo</button>}
+      <ConfirmarJogo id={g.id} casa={g.casa} fora={g.fora} inicio={g.inicio} sport={g.sport} />
     </article>
   );
 }
@@ -116,8 +118,8 @@ export default function Prognosticos({ day, matches, offset, sport, onSport, sli
       <div className="prog-filtros">
         <FiltroDesporto value={sport} onChange={onSport} counts={counts} extra={sharedMultis} />
         <div className="results-filters">
-          <select value={tipo} onChange={(e) => setTipo(e.target.value as typeof tipo)} aria-label="Tipo de prognóstico"><option value="tudo">Todos os tipos</option><option value="antes">Resultado, golos e pontos</option><option value="especial">Jogadores e cantos</option><option value="vivo">Ao vivo</option><option value="multiplas">Múltiplas</option><option value="preco">Só com preço que compensa</option></select>
-          <select value={risco} onChange={(e) => setRisco(e.target.value as Filter["risco"])} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="desde150">Odds a partir de 1,50</option><option value="fortes">Odds a partir de 2</option></select>
+          <select value={tipo} onChange={(e) => setTipo(e.target.value as typeof tipo)} aria-label="Tipo de prognóstico"><option value="tudo">Tipo</option><option value="antes">Resultado, golos e pontos</option><option value="especial">Jogadores e cantos</option><option value="vivo">Ao vivo</option><option value="multiplas">Múltiplas</option><option value="preco">Só com preço que compensa</option></select>
+          <select value={risco} onChange={(e) => setRisco(e.target.value as Filter["risco"])} aria-label="Categoria"><option value="all">Categoria</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="desde150">Odds a partir de 1,50</option><option value="fortes">Odds a partir de 2</option></select>
         </div>
       </div>
       {shared?.pausa && <p className="notice-box" role="status">As recomendações estão em pausa. Os resultados anteriores continuam à vista.</p>}
