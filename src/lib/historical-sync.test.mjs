@@ -175,3 +175,13 @@ test("limits historical detail fetches and validates the requested cap", async (
  assert.equal(summaries,2);
  await assert.rejects(()=>syncEspnHistoricalMatchStatistics(db,"por.1","2026-04-03","2026-04-03",{maxMatches:101}),RangeError);
 });
+
+test("uma fonte que recusa o navegador não é martelada dia a dia", async () => {
+  const store = new Map(), db = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) };
+  let calls = 0; const refused = async () => { calls++; throw new TypeError("Failed to fetch"); };
+  const report = await syncEspnHistoricalResults(db, "eng.5", "2026-12-01", "2026-12-21", refused);
+  assert.equal(calls, 3); assert.equal(report.failedDays.length, 21);
+  calls = 0; await bootstrapActiveLeaguesHistory(db, ["a.1", "b.1", "c.1"].map((leagueId) => ({ leagueId, phase: "pre" })), { fetcher: refused }); assert.equal(calls, 3, "pára também nas outras ligas");
+  const again = (nowMs) => bootstrapActiveLeaguesHistory(db, [{ leagueId: "a.1", phase: "pre" }], { fetcher: refused, nowMs });
+  await again(Date.now() + 60_000); assert.equal(calls, 3, "na página seguinte não volta a pedir"); await again(Date.now() + 2 * 3_600_000); assert.equal(calls, 6, "mais tarde tenta outra vez");
+});

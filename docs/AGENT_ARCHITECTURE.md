@@ -553,11 +553,36 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 - O que sobrar aparece ao administrador em Resultados. O pedido exige a sessão dele. Cada resultado fica marcado com a origem (`posto`) e a recolha guarda-o em `manuais.json`.
 - Um resultado que já veio da fonte habitual só se troca com o botão Corrigir do administrador (`corrige`), e nunca para "Não conta". O antigo fica em `antes`, à vista de todos, no arquivo e no selo. A mudança de um resultado já selado continua a acusar no selo.
 
+- **Um resultado fecha o jogo** (2 de janeiro de 2027): o administrador escreve o resultado final uma vez e fecham-se todas as apostas desse jogo que dependem dele (`outcomeFromScore`), também nas múltiplas em aberto. Cantos, remates, jogadores, ténis e voleibol continuam uma a uma, porque o resultado não chega para os decidir.
+- **Cantos antes do minuto 10** (`timedCornerLeagues`): só saem em campeonatos onde a fonte deu o minuto dos cantos em pelo menos 5 jogos e 80% dos últimos 60 dias. Até 1 de janeiro, 5 das 6 publicadas eram da League One e da Arábia Saudita, onde a fonte nunca o deu: duas tiveram de ser fechadas à mão e três ficaram sem resultado.
+- **Jogadores da NBA e da NHL:** com apostas por fechar, a recolha volta a ler os jogos do mês ao fim de 50 minutos, em vez de seis horas.
+
 ## Contagem por dia
 - Uma aposta conta no dia em que o jogo começa em Portugal, das 00:00 às 23:59 (`gameDay` em `hora.ts`). Antes, as outras modalidades contavam pelo dia dos Estados Unidos e as ao vivo pela hora do envio: a mesma noite aparecia em dois dias. Com os dados de 30/12, 46 apostas mudaram de dia e o total ficou igual (410).
 - O registo guardado e selado não muda: o dia certa-se ao ler. A contagem tem o número da regra (`regra: 2`) e refaz-se quando a regra muda. Isto só é seguro enquanto o registo tiver todos os dias (60).
 - Uma múltipla é uma aposta só e conta no dia em que foi feita.
+- **Uma só conta** (2 de janeiro de 2027): Hoje, Resultados e o Telegram leem `contagem.ts` (na app, por `useContagem`). Resultados e Hoje mostram tudo, Prognósticos só as de antes do jogo e Ao vivo só as feitas a decorrer. O teste das páginas falha se as partes não derem o total.
+- Cada conta guarda também quantas se esperava acertar (quarto número). Nas múltiplas é o produto das pernas. Se faltar numa parte, o previsto fica por dizer. Com os dados de 2/1: 1030 saíram, 583 certas, 263 erradas, 184 por decidir, 544 esperadas.
+- **Lucro ou perda** (2 de janeiro de 2027): cada dia guarda em `g`, por parte, `[apostas, lucro, apostas com preço de casa, lucro dessas]`, com uma unidade em cada. A odd é a mínima guardada; numa múltipla é o produto das pernas que contam. Anuladas e por decidir ficam de fora. Um dia só recebe lucro se as apostas lidas baterem com a contagem desse dia. Medido a 2/1: +12,2% em 855 à odd mínima, mas −14,6% nas 27 com o preço real de uma casa. O primeiro número não prova lucro, e a app diz isso ao abrir a conta.
+- Os tipos parecidos mostram-se juntos (`groupTypes` em `tipos.ts`). É só no ecrã: as pausas continuam por tipo.
+- As linhas "por tipo" e "por desporto" somam sempre o total do painel; as múltiplas têm linha própria porque juntam desportos.
+- O dia escolhido manda em tudo: a semana, o mês e o ano mostrados são os desse dia.
+- Os especiais (cantos e jogadores) passam pela mesma regra do dia ao ler, como os outros.
 - A evolução soma sempre todos os meses do arquivo, para um jogo da madrugada na viragem do mês não contar duas vezes.
+
+## Acessos e administração (2 de janeiro de 2027)
+- `server/acessos.ts` guarda em `marborobets_acessos` os controlos, as sessões e o registo. A cópia na memória partilhada evita acordar a base em cada pedido; cada servidor confirma-a de 10 em 10 segundos e relê a base de 6 em 6 horas.
+- Com a base parada vale a última cópia conhecida. A assinatura da sessão é sempre verificada, mas uma sessão terminada pode voltar a valer se a memória partilhada também se perder.
+- A sessão leva a hora a que foi feita. Terminar todas é guardar uma hora: as feitas até aí deixam de valer. Terminar uma guarda o resumo do número dela.
+- O segundo passo (`codigo.ts`) segue a RFC 6238. A chave está só na Vercel e entra na assinatura: ligá-lo fecha as sessões antigas do administrador. Uma chave mal escrita fecha a porta.
+- As contas pessoais (`contas.ts`) estão na mesma tabela. A sessão leva o número da conta e tem assinatura própria, por isso não depende da palavra-passe comum. Fechar as sessões de uma conta é guardar uma hora, como nas outras.
+- **Administrador pelo email** (`isAdminName`): o pedido de entrada já não diz o tipo. Só `APP_ADMIN_EMAIL` com a palavra-passe do dono dá sessão de administrador. A recuperação por email nunca muda essa palavra-passe.
+- **Recuperar a palavra-passe** (`startReset`, `finishReset`): usa os mesmos pedidos e limites de criar conta. Um código de um lado não serve no outro. O email segue depois da resposta, para o tempo não dizer quem tem conta. Mudar a palavra-passe fecha as sessões abertas e não salta a aprovação.
+- **Limite de emails** (`email.ts`): pára aos 250 por dia. O plano grátis dá 300.
+- **Criar conta** (`registo.ts`, `email.ts`): os dados ficam num pedido à parte (`p:` na mesma tabela) e só passam a conta com o código do email. Guarda-se o resumo do código, e a tentativa conta-se antes de o comparar. Um email que já tem conta recebe outra mensagem, mas a resposta é igual: não se descobre quem usa a app. Os limites estão em `tentativas.ts`, os mesmos da entrada.
+- A pausa vale para a app, os avisos e o Telegram, pelo mesmo caminho de `RECOMMENDATIONS_PAUSED`. A recolha continua a registar as escolhas: aparecem nos resultados depois de decididas. `server/dados.ts` só carrega os controlos quando precisa deles, porque a recolha corre sem pacotes.
+- O lucro por desporto (`gd` em `contagem.json`) só conta apostas simples. As múltiplas juntam desportos e vêm à parte.
+- A página de administração não envia nada pelo Telegram.
 
 ## As casas do dono
 - Só se mostra o preço mais alto entre Betano, 1xBet e BetAndYou. A 1xBet e a BetAndYou não têm licença em Portugal: o servidor só as envia à conta de administrador e nunca vão para o ramo `dados`.
@@ -605,3 +630,81 @@ Comparar casas corta quase toda a perda. O ganho acima do justo não está prova
 - **A falha.** Um jogo de uma escolha ou de uma múltipla que acabava ficava guardado como se ainda estivesse a dar. Em cada volta repetiam-se o último golo e o "Fim do jogo". No hóquei o golo saía com um nome novo de cada vez, e por isso o Telegram também o repetia.
 - **A correção.** `advanceSports` deixa de guardar jogos acabados. Além disso, tudo passa por `semRepetidos` antes de ir para a página e para o Telegram: um fim por jogo (com o último marcador), o mesmo golo ou a mesma expulsão só se passarem 15 minutos, cada aposta uma vez em cada espécie de cartão.
 - **Um só cartão no fim** (`umSoFim`). Durante o jogo não há limite total de apostas por jogo: saem as que fizerem sentido, com golos e resultados à medida que acontecem. Depois do apito sai um único cartão, com o resultado e todas as apostas desse jogo. O golo visto só depois do apito, os resultados soltos e os cartões de jogadores e cantos desse jogo deixam de sair à parte. O que se decidir mais tarde corrige-se no mesmo cartão do Telegram, sem mensagem nova. Se o envio falhar, tenta-se de novo só em quem falta (até seis vezes). Vale também com prolongamento, e as apostas canceladas não entram.
+
+## Agentes novos das modalidades (2 de janeiro de 2027)
+
+Três ideias novas, medidas com o código da app em jogos posteriores aos da aprendizagem. Os números são a redução do erro face ao modelo base; entre parênteses retos, o intervalo de 95%. Entram e saem sozinhas, como os outros especialistas.
+
+- **Calendário** (`scripts/calendario.ts`): resolve o ataque e a defesa de todas as equipas ao mesmo tempo, em cada dia. Assim sabe quem jogou contra adversários fortes. Os jogos perdem metade do peso ao fim de 150 dias.
+- **Quem começa a lançar** (basebol): quantas pancadas e pontos costuma permitir cada lançador inicial.
+- **Conselho do voleibol** (`conselho-voleibol.ts`): três especialistas (firmeza, calendário e vitórias), a aprender com homens e mulheres em conjunto.
+
+| Prova | Antes | Depois | O que muda |
+|---|---|---|---|
+| Basquetebol universitário, homens: vencedor | 6,97% | 7,95% | melhor |
+| Basquetebol universitário, homens: total | 0,56% | 1,10% [0,68 a 1,52] | melhor |
+| Basquetebol universitário, mulheres: vencedor | 5,63% | 5,64% | igual |
+| Basquetebol universitário, mulheres: total | 1,20% | 2,37% [1,67 a 3,10] | melhor |
+| Futebol americano universitário: vencedor | 5,02% | 5,29% | melhor |
+| Futebol americano universitário: total | 0,98% | 1,55% [0,86 a 2,21] | melhor |
+| MLB: vencedor (7341 jogos) | 0,14%, por provar | 0,33% [0,12 a 0,53] | passa a provado |
+| MLB: total | 0,13%, por provar | 0,36% [0,03 a 0,68] | passa a provado |
+| NFL: vencedor | 1,12% | 1,26% | melhor |
+| NBA: vencedor | 0,90% | 0,93% | quase igual |
+| NHL: vencedor | 0,52% | 0,58% | quase igual |
+| Râguebi de clubes: total | 4,71% | 5,02% | melhor |
+| Voleibol (4649 jogos) | sem conselho | 1,62% [0,97 a 2,26] | novo |
+
+Em vencedores certos o ganho é pequeno: MLB de 55,7% para 56,1%; voleibol feminino de 73,8% para 74,3%; no masculino ficou igual, perto de 78%. Os totais da WNBA e do futebol australiano e o vencedor da G League pioraram um pouco, mas não estavam nem ficam em uso.
+
+**Medido e deixado de fora:**
+- Guarda-redes titular na NHL (golos sofridos ou defesas): 0,52% para 0,54%, sem mais vencedores certos.
+- Um "juiz" que aprende quanto confiar no Elo e nos pontos: nada na NBA, NHL, MLB, WNBA, universitários e G League. Na NFL 0,45%, no limite do intervalo; não se usou.
+
+### Segunda ronda, no mesmo dia: jogos, pontos e goleadas
+
+Três agentes que leem dados já guardados e que ninguém usava. Cada previsão só vê o passado. A escolha fez-se no terceiro quarto dos jogos e a prova no último, que não serviu para escolher.
+
+- **Jogos ganhos** (ténis): o calendário resolvido com a percentagem de jogos ganhos em cada encontro. Homens e mulheres têm notas próprias.
+- **Pontos por set** (voleibol): o mesmo, com os pontos por set.
+- **Goleadas travadas** (basquetebol): o calendário outra vez, mas a diferença encolhe a partir de 1,2 desvios (`cappedScore`).
+
+| Prova | Antes | Depois | Vencedores certos | No último quarto, face ao que havia |
+|---|---|---|---|---|
+| Ténis (9318 encontros) | 0,22% [0,00 a 0,45] | 0,84% [0,36 a 1,29] | 63,5% → 64,1% | melhor: −0,0036 [−0,0065 a −0,0008] |
+| Voleibol universitário (4649 jogos) | 1,62% [0,97 a 2,26] | 3,51% [2,66 a 4,38] | 74,9% → 75,6% | melhor: −0,0116 [−0,0156 a −0,0074] |
+| Basquetebol universitário, homens (6317) | 7,95% [6,63 a 9,40] | 8,60% [7,15 a 10,13] | 70,9% → 70,9% | melhor: −0,0010 [−0,0017 a −0,0003] |
+| Basquetebol universitário, mulheres | 5,63% | 5,62% | 75,9% → 75,9% | igual |
+| NBA | 0,93% | 0,96% | 66,5% → 66,4% | igual |
+
+O ganho do ténis vem todo das mulheres (−0,0072 [−0,0100 a −0,0046]). Nos homens ficou igual (+0,0013 [−0,0024 a +0,0048]). Um peso só para os homens não ajudou. Foram vistas doze variantes no ténis. As nove que leem jogos ganhos melhoraram todas; ficou uma das mais simples.
+
+**Medido e deixado de fora:**
+- Ignorar o último período, para tirar os minutos já decididos: na NBA 0,93% passou a 0,67% e perdeu a prova; no hóquei e no futebol americano não mudou.
+- Goleadas travadas no futebol americano, hóquei, basebol e futebol australiano: igual ou por provar. No râguebi de clubes o teste passou à justa, mas nos pesos finais o agente não falava.
+- Ténis só com vitórias, só com sets, com memória mais curta ou com notas por piso: pior ou igual aos jogos ganhos.
+
+### Ténis: um conselho para os homens
+
+Os dois circuitos aprendiam os mesmos pesos, e quem mandava eram as mulheres, com mais encontros. Nos homens o conselho quase não mexia no erro (−0,0003 [−0,0047 a +0,0038] face ao Elo). Agora cada circuito aprende os seus pesos e faz a sua prova.
+
+| Circuito | Encontros de prova | Redução do erro face ao Elo | Vencedores certos, Elo → conselho |
+|---|---|---|---|
+| Homens | 3855 | 0,54% [0,10 a 0,95] | 63,3% → 63,5% |
+| Mulheres | 5464 | 1,49% [0,93 a 2,06] | 63,7% → 64,9% |
+
+Face ao conselho partilhado, os homens melhoram 0,0031 no terceiro quarto dos encontros e 0,0031 no último, mas os dois intervalos ainda passam pelo zero ([−0,0065 a +0,0007] e [−0,0073 a +0,0013]). As mulheres ficam iguais.
+
+**Medido nos homens e deixado de fora:** pontos ganhos no último ano, como um ranking (sem efeito); nível das provas que joga (sem efeito); vitórias no próprio torneio (pior); passado no mesmo torneio (sem efeito); menos certeza com jogadores pouco conhecidos (0,57%, igual); jogos disputados nos últimos três dias (pior). Nas mulheres, o nível das provas baixou o erro para 1,72%, mas com menos vencedores certos (64,2%) e sem se confirmar no último quarto.
+
+**Registo público até 2 de janeiro** (663 apostas simples decididas quando se mediu): prometido 66,2%, real 70,4%. São poucos dias: não prova que continue assim, e as percentagens não se mexeram por causa disto.
+
+## Dúvidas, palavra-passe forte e aprendizagem vigiada (2 de janeiro de 2027)
+
+- **Assistente** (`src/lib/assistente.ts`): respostas escritas por nós e o estado verdadeiro da app (última recolha, pausa, apostas por começar, resultados em falta). Não usa a base de dados nem serviços de fora. Se o servidor falhar, corre no aparelho. `/api/health` mostra o teste que faz a si próprio.
+- **IA externa** (`server/assistente.ts`): só com `GROQ_API_KEY`, só quando o assistente não sabe, 80 pedidos por dia no máximo. Emails, números compridos e ligações são tirados antes. O plano grátis do Gemini não serve aqui: os termos não o permitem em apps para utilizadores na Europa.
+- **Administrador** (`server/duvidas.ts`): a conversa com o assistente não se guarda; fica o que a pessoa envia ao administrador e, sem dizer de quem, as perguntas sem resposta (100 no máximo, 60 dias), para ele as ensinar. Apaga-se com a conta, a pedido ou ao fim de 180 dias. Ao responder, ele pode ensinar a resposta ao assistente.
+- **Palavra-passe** (`src/lib/senha-forte.ts`): a mesma conta no ecrã e no servidor. Nomes, clubes, datas, filas do teclado e repetições valem pouco. As contas antigas entram como antes; só as palavras-passe novas têm de ser fortes.
+- **Aprendizagem**: o ao vivo passou a ser medido todos os dias (era de 7 em 7). Nada muda na regra: uma correção só entra se acertar mais em jogos que não conhecia.
+- **Resultados que ninguém dá** (`src/lib/resultados-verificados.ts`): cantos dos primeiros minutos sem minuto em nenhuma fonte deixam de contar ao fim de 2 dias; números de jogadores, ao fim de 6. Os confirmados à mão num relato público ficam nesse ficheiro. O que o administrador puser vale sempre mais.
+- **Pedidos a menos**: o histórico das nossas ligas vem só do ramo `dados`, e as fontes opcionais sem chave pedem-se de 6 em 6 horas em cada aparelho. Antes repetiam-se em cada abertura.

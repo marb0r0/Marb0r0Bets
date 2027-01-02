@@ -48,3 +48,15 @@ const NAMES: Record<string, string> = {
   hockey: "Hóquei no gelo", baseball: "Basebol", rugby: "Râguebi", tennis: "Ténis", volleyball: "Voleibol", lacrosse: "Lacrosse", "australian-football": "Futebol australiano",
 };
 export const typeName = (tipo: string): string => { const base = tipo.replace(/\++$/, ""); return `${NAMES[base] ?? base}${tipo.endsWith("++") ? ", odd de 2 a 4" : tipo.endsWith("+") ? ", odd alta" : ""}`; };
+
+/** Tipos parecidos que se mostram juntos. Só muda a vista: cada tipo continua a parar e a voltar sozinho. */
+const FAMILY: Record<string, string> = { golos: "Golos", poucos: "Golos", equipa: "Golos", ambas: "Golos", parte: "Golos", vence: "Quem vence", dupla: "Quem vence", margem: "Quem vence", zero: "Quem vence" };
+export type TypeGroup = { nome: string; n: number; certas: number; partes: TypeState[] };
+export function groupTypes(states: readonly TypeState[]): TypeGroup[] {
+  const out = new Map<string, TypeGroup>();
+  for (const s of states) {
+    const base = s.tipo.replace(/\++$/, ""), nome = FAMILY[base] ?? typeName(base), g = out.get(nome) ?? { nome, n: 0, certas: 0, partes: [] };
+    out.set(nome, { nome, n: g.n + s.total.n, certas: g.certas + s.total.certas, partes: [...g.partes, s].sort((a, b) => b.total.n - a.total.n) });
+  }
+  return [...out.values()].sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, "pt-PT"));
+}

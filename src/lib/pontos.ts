@@ -4,12 +4,13 @@
  * em várias provas e cada campeonato tem o seu ritmo.
  */
 import { councilOpinions, councilValues, type PublishedCouncil, type SportOpinion } from "./conselho-modalidades.ts";
+import type { PublishedVolley } from "./conselho-voleibol.ts";
 import type { PublishedTennis } from "./conselho-tenis.ts";
 import type { GoalShape, Rhythm, ScoreRhythm, SetShape } from "./distribuicoes.ts";
 import { eloKey } from "./elo.ts";
 import { sportLeague } from "./ligas-modalidades.ts";
 
-export type PointsGame = { league: string; at: number; home: string; away: string; hs: number; as: number; season: string; neutral?: boolean };
+export type PointsGame = { league: string; at: number; home: string; away: string; hs: number; as: number; season: string; neutral?: boolean; titulares?: readonly [home: string, away: string] | null; batidas?: readonly [home: number, away: number] | null };
 export type PointsTeam = { o: number; d: number; n: number; epoca: string; ultimo: number; forma: string };
 export type PointsModel = {
   k: number; carry: number;
@@ -90,7 +91,7 @@ export type PointsLeague = Pick<PointsModel, "k" | "carry" | "casa" | "ligas" | 
 export const HANDBALL_PT = "andebol-pt";
 /** Voleibol português: força das equipas pelos resultados da federação; a forma dos sets é a da prova medida ao lado. */
 export const VOLLEY_PT = { voleibol: { liga: "voleibol-pt", irma: "mens-college-volleyball" }, "voleibol-f": { liga: "voleibol-f-pt", irma: "womens-college-volleyball" } } as const;
-export type PointsFile = { em: string; ligas: Record<string, PointsLeague>; tenis?: PublishedTennis };
+export type PointsFile = { em: string; ligas: Record<string, PointsLeague>; tenis?: PublishedTennis; voleibol?: PublishedVolley };
 /** Todo o basquetebol fora da América partilha as mesmas equipas. */
 export const WORLD = "basquete";
 /** Provas lidas noutra fonte. O voleibol joga-se com as mesmas regras do universitário, que já foi medido. */
@@ -114,7 +115,7 @@ let current: PointsFile | null = null;
 export function setPoints(file: PointsFile | null): void { current = file; }
 export type PointsView = PointsForecast & { sd: PointsLeague["desvio"]; formHome: string; formAway: string; lastHome: number; lastAway: number; mean: number; forma?: GoalShape; opinioes: SportOpinion[] };
 /** Previsão para um jogo por disputar. `null` quando falta histórico de uma das equipas. */
-export function pointsView(league: string, home: string, away: string, at: number, neutral = false): PointsView | null {
+export function pointsView(league: string, home: string, away: string, at: number, neutral = false, titulares: readonly [home: string, away: string] | null = null): PointsView | null {
   const data = current ? own(current.ligas, pointsGroup(league)) : undefined;
   if (!data) return null;
   const seen = forecastPoints({ ...data, jogos: 0, erros: { n: 0, total: 0, margem: 0, equipa: 0 } }, league, home, away, neutral);
@@ -122,7 +123,7 @@ export function pointsView(league: string, home: string, away: string, at: numbe
   if (!seen || !h || !a || seen.games < MIN_TEAM_GAMES || !(data.desvio.total > 0)) return null;
   const mean = data.ligas[league].media * 2, council = data.conselho;
   const opinioes = council?.estado && Number.isFinite(at)
-    ? councilOpinions(council.resultado, council.sport, councilValues(council.estado, { league, at, home, away, neutral }, { ...council, home: seen.home, away: seen.away, mean, edge: data.casa })) : [];
+    ? councilOpinions(council.resultado, council.sport, councilValues(council.estado, { league, at, home, away, neutral, titulares }, { ...council, home: seen.home, away: seen.away, mean, edge: data.casa })) : [];
   // Os especialistas corrigem a margem e o total; cada equipa fica com metade de cada correção.
   const push = (tipo: SportOpinion["tipo"]) => opinioes.reduce((s, o) => s + (o.tipo === tipo ? o.pontos : 0), 0) / 2, margin = push("margem"), total = push("total");
   return { ...seen, home: Math.max(0.2, seen.home + total + margin), away: Math.max(0.2, seen.away + total - margin), opinioes, forma: data.forma, sd: data.desvio, formHome: h.forma, formAway: a.forma, lastHome: h.ultimo, lastAway: a.ultimo, mean };
@@ -137,3 +138,4 @@ export const measuredTiers = (league: string): PointsLeague["medido"] | null =>
 /** O que está carregado: a página dos agentes mostra a prova de cada modalidade. */
 export const pointsFile = (): PointsFile | null => current;
 export const tennisCouncil = (): PublishedTennis | undefined => current?.tenis;
+export const volleyCouncil = (): PublishedVolley | undefined => current?.voleibol;

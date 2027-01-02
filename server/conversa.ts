@@ -28,6 +28,7 @@ import { nbaBoxes } from "./nba-vivo.ts";
 import { followSpecials, markTold, type Absent } from "./especiais.ts";
 import { setShotPace } from "../src/lib/remates-vivo.ts";
 import { isMeasured, LIVE_LEAGUES, type LiveMeasure } from "../src/lib/vivo-medida.ts";
+import { recommendationsPaused } from "./acessos.ts";
 import { cancelledLines } from "./cancelar.ts";
 import { DAY, sharedStore, type Store } from "./memoria.ts";
 
@@ -92,7 +93,7 @@ async function turn(options: Options): Promise<Feed> {
   if (boards.every((b) => !b)) return feed;
   const byId = new Map<string, MatchView>();
   for (const b of boards) for (const m of b?.matches ?? []) if (!byId.has(m.id) || byId.get(m.id)!.phase === "pre") byId.set(m.id, m);
-  const paused = process.env.RECOMMENDATIONS_PAUSED === "1";
+  const paused = await recommendationsPaused();
   setShotPace((await early.learning)?.remates ?? null);
   const measure = await early.measure, past = mergeTips(((await early.tips)?.apostas ?? []).filter(isTip), feed.apostas).filter((t) => !t.nula);
   // A memória só guarda dois dias e meio do teste; o resto está no registo, e sem ele um tipo libertado voltava a parar.

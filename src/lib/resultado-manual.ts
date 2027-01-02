@@ -3,6 +3,8 @@
  * Ficam marcados com a origem e só fecham o que estava por decidir. Um resultado já conhecido só se troca com uma correção
  * expressa do administrador, e o que lá estava fica guardado em `antes`.
  */
+import { betOutcome } from "./apostas-modalidades.ts";
+import { resolveBinaryMarketOutcome } from "./calibration.ts";
 import { closeMulti, isOpenMulti, type Multi } from "./multiplas.ts";
 
 export type Manual = { chave: string; won?: boolean; nula?: true; score?: string; em: string; /** Troca um resultado que já se conhecia. Só certa ou errada: tirar da conta uma aposta já decidida apagava-a do registo. */ corrige?: true; /** `dono`: o administrador. `fonte`: outra fonte de resultados. */ de: "dono" | "fonte" };
@@ -61,7 +63,29 @@ export const manualMultis = (list: readonly Multi[], manual: readonly Manual[], 
   const pernas = applyManual(m.pernas, manual);
   return pernas.some((l, i) => l !== m.pernas[i]) ? closeMulti({ ...m, pernas: pernas.map((l, i) => (l === m.pernas[i] ? l : { ...l, score: l.score ?? (l.won ? "certa" : "errada") })) }, now) : m;
 });
-export type Missing = { chave: string; matchId: string; match: string; title: string; kickoff: string; sport?: string };
+export type Missing = { chave: string; matchId: string; match: string; title: string; kickoff: string; sport?: string; market?: string; selection?: string; fonte?: string };
+/**
+ * O que um resultado final decide. `null` quando não chega: cantos, remates e jogadores. No ténis e no voleibol também não,
+ * porque um "3-1" em sets não diz os pontos.
+ */
+export function outcomeFromScore(bet: Pick<Missing, "match" | "title" | "sport" | "market" | "selection" | "fonte">, hs: number, as: number): boolean | null {
+  if (!bet.market || bet.fonte || bet.sport === "tennis" || bet.sport === "volleyball") return null;
+  if (!bet.sport || bet.sport === "football") return resolveBinaryMarketOutcome(bet.market, hs, as);
+  const [home = "", away = ""] = bet.match.split(" – ");
+  return betOutcome({ market: bet.market, selection: bet.selection ?? bet.title }, { home, away, hs, as });
+}
+export const readScore = (text: string): [number, number] | null => { const m = /^\s*(\d{1,3})\s*[-–]\s*(\d{1,3})\s*$/.exec(text); return m ? [Number(m[1]), Number(m[2])] : null; };
+/** Junta por jogo as apostas que o resultado final fecha; as outras ficam para pôr uma a uma. */
+export function groupMissing(list: readonly Missing[]): { jogos: Array<{ matchId: string; match: string; kickoff: string; futebol: boolean; apostas: Missing[] }>; soltas: Missing[] } {
+  const jogos = new Map<string, { matchId: string; match: string; kickoff: string; futebol: boolean; apostas: Missing[] }>(), soltas: Missing[] = [];
+  for (const m of list) {
+    // Um empate pode não decidir ("vencedor" com prolongamento): basta que um resultado normal decida.
+    if (outcomeFromScore(m, 1, 0) === null && outcomeFromScore(m, 0, 1) === null) { soltas.push(m); continue; }
+    const own = jogos.get(m.matchId) ?? { matchId: m.matchId, match: m.match, kickoff: m.kickoff, futebol: !m.sport || m.sport === "football", apostas: [] };
+    own.apostas.push(m); jogos.set(m.matchId, own);
+  }
+  return { jogos: [...jogos.values()], soltas };
+}
 const FORGET = 12 * HOUR;
 /** Os jogos em falta das últimas horas, um por linha, para avisar o administrador. */
 export function lateGames(list: Parameters<typeof missingResults>[0], now: number): Array<{ matchId: string; match: string; kickoff: string }> {
@@ -70,8 +94,8 @@ export function lateGames(list: Parameters<typeof missingResults>[0], now: numbe
   return [...out.values()];
 }
 /** O que já devia estar decidido e não está, do mais antigo para o mais recente e sem repetir a mesma aposta. */
-export function missingResults(list: ReadonlyArray<Pick_ & { match: string; kickoff: string; sport?: string }>, now: number, after: (p: { matchId: string; sport?: string }) => number = overdueOf): Missing[] {
+export function missingResults(list: ReadonlyArray<Pick_ & { match: string; kickoff: string; sport?: string; market?: string; selection?: string; fonte?: string }>, now: number, after: (p: { matchId: string; sport?: string }) => number = overdueOf): Missing[] {
   const out = new Map<string, Missing>();
-  for (const p of list) if (p.won === undefined && !p.nula && now - Date.parse(p.kickoff) > after(p) && !(p as { agora?: unknown }).agora && !out.has(manualKey(p))) out.set(manualKey(p), { chave: manualKey(p), matchId: p.matchId, match: p.match, title: p.title, kickoff: p.kickoff, ...(p.sport ? { sport: p.sport } : {}) });
+  for (const p of list) if (p.won === undefined && !p.nula && now - Date.parse(p.kickoff) > after(p) && !(p as { agora?: unknown }).agora && !out.has(manualKey(p))) out.set(manualKey(p), { chave: manualKey(p), matchId: p.matchId, match: p.match, title: p.title, kickoff: p.kickoff, ...(p.sport ? { sport: p.sport } : {}), ...(p.market ? { market: p.market } : {}), ...(p.selection ? { selection: p.selection } : {}), ...(p.fonte ? { fonte: p.fonte } : {}) });
   return [...out.values()].sort((a, b) => a.kickoff.localeCompare(b.kickoff));
 }

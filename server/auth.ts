@@ -1,9 +1,13 @@
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { isRevoked, sessionId } from "./acessos.ts";
+import { secondStepKey } from "./codigo.ts";
 import type { ApiRequest, ApiResponse } from "./http-utils.ts";
 
 export const SESSION_COOKIE = "mb_session";
 const PROD_HOST_SESSION_COOKIE = "__Host-mb_session";
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+/** Para quem não pede para ficar com a sessão: acaba ao fechar o navegador ou ao fim deste tempo. */
+export const SHORT_TTL_SECONDS = 60 * 60 * 12;
 
 export function getSessionCookieName(): string {
   return process.env.VERCEL_ENV === "production"
@@ -17,9 +21,11 @@ function secret(): string {
 
 export type SessionRole = "admin" | "user";
 
-/** A palavra-passe entra na assinatura: ao mudá-la na Vercel, as sessões abertas com a antiga deixam de valer. */
-function signature(value: string, role: SessionRole): string {
-  return createHmac("sha256", `${secret()}|${role}|${configuredPassword(role)}`).update(value).digest("base64url");
+/** A palavra-passe e a chave do segundo passo entram na assinatura: ao mudá-las na Vercel, as sessões abertas com as antigas deixam de valer. */
+function signature(value: string, role: SessionRole, conta?: string): string {
+  const second = role === "admin" && secondStepKey() ? `|${secondStepKey()}` : "";
+  // Uma conta pessoal não depende da palavra-passe comum: mudá-la não tira ninguém que tenha conta.
+  return createHmac("sha256", conta ? `${secret()}|conta|${conta}` : `${secret()}|${role}|${configuredPassword(role)}${second}`).update(value).digest("base64url");
 }
 
 function configuredPassword(role: SessionRole): string {
@@ -27,17 +33,23 @@ function configuredPassword(role: SessionRole): string {
   return (process.env[`${prefix}_PASSWORD_HASH`] || "").trim() || process.env[`${prefix}_PASSWORD`] || "";
 }
 
+/** O email do dono, só nas variáveis da Vercel. */
+export const adminEmail = (): string => { const v = (process.env.APP_ADMIN_EMAIL || "").trim().toLowerCase(); return v.includes("@") ? v : ""; };
+/** Só este email entra como administrador. Enquanto a variável faltar serve a palavra "admin", para o dono não ficar fora da própria app. */
+export const isAdminName = (nome: unknown): boolean => typeof nome === "string" && nome.trim().toLowerCase() === (adminEmail() || "admin");
+
 function digestValue(value: string): Buffer {
   return createHash("sha256").update(value).digest();
 }
 
-export function sessionCookieOptions(): string {
+/** Sem `seconds`, o cookie desaparece ao fechar o navegador. */
+export function sessionCookieOptions(seconds: number | null = SESSION_TTL_SECONDS): string {
   const isProd = process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
   return [
     "Path=/",
     "HttpOnly",
     "SameSite=Lax",
-    "Max-Age=" + SESSION_TTL_SECONDS,
+    ...(seconds === null ? [] : ["Max-Age=" + seconds]),
     ...(isProd ? ["Secure"] : []),
   ].join("; ");
 }
@@ -58,17 +70,20 @@ function activeSessionVersion(): string {
   return /^[a-z0-9_-]{1,16}$/i.test(raw) ? raw : "1";
 }
 
-export function createSessionToken(role: SessionRole = "admin"): string {
-  const expires = Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS;
+export function createSessionToken(role: SessionRole = "admin", seconds = SESSION_TTL_SECONDS, now = Date.now(), conta?: string): string {
+  const expires = Math.floor(now / 1000) + seconds;
   const version = activeSessionVersion();
-  const payload = `${expires}.${randomBytes(18).toString("base64url")}.${version}.${role}`;
-  return `${payload}.${signature(payload, role)}`;
+  const payload = `${expires}.${randomBytes(18).toString("base64url")}.${version}.${role}.${now}${conta ? `.${conta}` : ""}`;
+  return `${payload}.${signature(payload, role, conta)}`;
 }
 
 /** Só o admin. O que os utilizadores normais também podem usar pede-o com `sessionRole`. */
 export const hasValidSession = (req: Pick<ApiRequest, "headers">): boolean => sessionRole(req) === "admin";
 
-export function sessionRole(req: Pick<ApiRequest, "headers">): SessionRole | null {
+export const sessionRole = (req: Pick<ApiRequest, "headers">): SessionRole | null => readSession(req)?.papel ?? null;
+
+/** A sessão do pedido, se estiver bem assinada, dentro do prazo e não tiver sido terminada pelo administrador. */
+export function readSession(req: Pick<ApiRequest, "headers">): { id: string; papel: SessionRole; criada: number; expira: number; conta?: string } | null {
   if (!isAuthConfigured()) return null;
   const cookieHeader = req.headers?.cookie;
   const raw = Array.isArray(cookieHeader) ? cookieHeader.join("; ") : String(cookieHeader || "");
@@ -80,18 +95,21 @@ export function sessionRole(req: Pick<ApiRequest, "headers">): SessionRole | nul
       ? undefined
       : cookies.find((part) => part.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1));
   if (!token) return null;
-  // expires.nonce.version.role.sig: as sessões antigas não diziam quem era e têm de entrar outra vez.
+  // expires.nonce.version.role.issued[.conta].sig. Sem o `issued`, a sessão é de antes de 2/1/2027 e durava sempre 7 dias.
   const parts = token.split(".");
-  if (parts.length !== 5) return null;
-  const [expiresRaw, , version, role, sig] = parts;
+  if (parts.length < 5 || parts.length > 7) return null;
+  const [expiresRaw, nonce, version, role] = parts, sig = parts[parts.length - 1], conta = parts.length === 7 ? parts[5] : undefined;
   if (role !== "admin" && role !== "user") return null;
-  if (role === "user" && !isUserLoginConfigured()) return null;
-  const expected = Buffer.from(signature(parts.slice(0, -1).join("."), role));
+  if (conta === "" || (conta && role !== "user")) return null;
+  if (role === "user" && !conta && !isUserLoginConfigured()) return null;
+  const expected = Buffer.from(signature(parts.slice(0, -1).join("."), role, conta));
   const supplied = Buffer.from(sig);
   if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) return null;
   if (version !== activeSessionVersion()) return null;
   const expires = Number(expiresRaw);
-  return Number.isSafeInteger(expires) && expires > Math.floor(Date.now() / 1000) ? role : null;
+  if (!Number.isSafeInteger(expires) || expires <= Math.floor(Date.now() / 1000)) return null;
+  const session = { id: sessionId(nonce), papel: role as SessionRole, criada: parts.length >= 6 ? Number(parts[4]) : (expires - SESSION_TTL_SECONDS) * 1000, expira: expires * 1000, ...(conta ? { conta } : {}) };
+  return isRevoked(session) ? null : session;
 }
 
 const SCRYPT_KEY_LENGTH = 64;
@@ -102,7 +120,7 @@ export function hashPasswordScrypt(password: string): string {
   return `scrypt:${salt}:${derived}`;
 }
 
-function verifyScryptHash(stored: string, candidate: string): boolean {
+export function verifyScryptHash(stored: string, candidate: string): boolean {
   const parts = stored.split(":");
   if (parts.length !== 3 || parts[0] !== "scrypt") return false;
   const [, saltHex, hashHex] = parts;
@@ -130,6 +148,8 @@ export function passwordMatches(candidate: unknown, role: SessionRole = "admin")
   // Legacy fallback: hash both sides with SHA-256 so timingSafeEqual always compares fixed 32-byte buffers.
   return timingSafeEqual(digestValue(configured), digestValue(candidate));
 }
+
+export const passwordIsHashed = (role: SessionRole): boolean => configuredPassword(role).startsWith("scrypt:");
 
 const hasPassword = (role: SessionRole) => {
   const configured = configuredPassword(role);

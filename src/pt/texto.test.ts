@@ -11,6 +11,8 @@ test("mercados e termos aparecem em português de Portugal", () => {
     ["Ritmo live", "Ritmo ao vivo"], ["Pré live", "Pré live"], ["Placar", "Resultado"], ["agentes autônomos", "agentes autónomos"],
     ["Edge insuficiente", "Vantagem insuficiente"], ["a stake reduzido", "a aposta reduzida"], ["Fusão Prior", "Fusão ponto de partida"],
     ["12/22 - 7:00 PM EST", ""], ["HT", "Intervalo"], ["End of 1st Quarter", "Fim do 1.º período"], ["10:32 - 2nd", "2.º período, 10:32"],
+    ["2nd Set", "2.º set"], ["2nd", "2.º período"], ["57.3 - 3rd", "3.º período, 57,3 s"], ["57,3 - 3rd", "3.º período, 57,3 s"], ["0.0 - 3rd", "Fim do 3.º período"], ["3.º período, 57,3 s", "3.º período, 57,3 s"],
+    ["4:30 - OT", "Prolongamento, 4:30"], ["8.1 - 2OT", "2.º prolongamento, 8,1 s"], ["End of OT", "Fim do prolongamento"],
   ];
   for (const [from, to] of cases) assert.equal(pt(from), to, from);
 });

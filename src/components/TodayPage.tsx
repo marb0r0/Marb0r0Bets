@@ -14,15 +14,15 @@ import { ApostaDoDia } from "./ApostaDoDia";
 import { MatchCard } from "./CartaoJogo";
 import type { SportChoice } from "./FiltroDesporto";
 import PainelDia from "./PainelDia";
-import { dayOf } from "../lib/day-picks";
-import { tallyOf } from "../lib/lista-prognosticos";
+import { periodOf, type Span } from "../lib/contagem";
+import { useContagem } from "../hooks/useContagem";
 import { useEspeciais } from "../hooks/useEspeciais";
 import { useMultiplas } from "../hooks/useConversa";
 import { useRegisto } from "../hooks/useRegisto";
 import ApostasFortes from "./ApostasFortes";
 import { AvisoEmFalta } from "./ResultadosEmFalta";
 import JogosDoDia from "./JogosDoDia";
-import ResumoSemana from "./ResumoSemana";
+import AvisoSemana from "./AvisoSemana";
 
 /** Os jogos de hoje, de todos os desportos ou só do escolhido. */
 export default function TodayPage({
@@ -43,7 +43,7 @@ export default function TodayPage({
   onSeeAll: () => void;
   sport: SportChoice;
   onSport: (sport: SportChoice) => void;
-  onSeeResults: () => void;
+  /** Sem período, abre a contagem de hoje. */ onSeeResults: (span?: Span, day?: string) => void;
   onSeePicks: () => void;
   renderFullPanel: () => ReactNode;
 }) {
@@ -51,8 +51,7 @@ export default function TodayPage({
   const favorites = useFavorites(), { events: today, pronto } = useDesportos(0);
   // Os jogos das 00:00 contam no dia anterior: de madrugada, os que ainda decorrem também se mostram.
   const { events: before } = useDesportos(-1, new Date().getHours() < 8), events = useMemo(() => { const seen = new Set(today.map((e) => e.id)); return [...before.filter((e) => e.phase === "in" && !seen.has(e.id)), ...today]; }, [before, today]);
-  const registry = useRegisto(), especiais = useEspeciais(), multis = useMultiplas(), day = dayOf(new Date().toISOString());
-  const tally = useMemo(() => tallyOf([...registry.futebol, ...registry.outras, ...registry.vivo, ...especiais.filter((p) => !p.nula), ...multis.filter((m) => !m.nula)].filter((p) => p.day === day)), [registry, especiais, multis, day]);
+  const registry = useRegisto(), especiais = useEspeciais(), multis = useMultiplas(), { file: counts, today: day } = useContagem(), tally = useMemo(() => periodOf(counts, "dia", day, "tudo", day), [counts, day]);
   const strong = useMemo(() => [...registry.futebol, ...registry.outras], [registry]);
   const games = matches.filter((m) => !(m.phase === "post" && calledOff(m.detail)));
   const mine = useMemo(() => {
@@ -84,11 +83,11 @@ export default function TodayPage({
 
   return (
     <div className="today is-hoje">
-      {isAdmin() && <AvisoEmFalta onOpen={onSeeResults} />}
-      <ResumoSemana aviso onSeeAll={onSeeResults} />
+      {isAdmin() && <AvisoEmFalta onOpen={() => onSeeResults()} />}
+      <AvisoSemana onSeeAll={onSeeResults} />
 
       <div className="hoje-topo">
-      <PainelDia day={day} certas={tally.certas} erradas={tally.erradas} factos={[{ nome: "jogos hoje", valor: games.length + today.length }, { nome: "em direto", valor: games.filter((m) => m.phase === "in").length + events.filter((e) => e.phase === "in").length, vivo: true }, { nome: "prognósticos", valor: tally.total }]} />
+      <PainelDia day={day} certas={tally.won} erradas={tally.lost} factos={[{ nome: "jogos hoje", valor: games.length + today.length }, { nome: "em direto", valor: games.filter((m) => m.phase === "in").length + events.filter((e) => e.phase === "in").length, vivo: true }, { nome: "apostas", valor: tally.launched }]} />
       {dayBets && !paused && <ApostaDoDia list={dayBets} matches={matches} slip={slip} togglePick={togglePick} onInspectMatch={onInspectMatch} />}
       </div>
 

@@ -90,7 +90,9 @@ test("utilizador normal entra mas não chega ao que é do admin", async () => {
   Object.assign(process.env, { APP_ACCESS_PASSWORD: "palavra-passe-do-admin", APP_SESSION_SECRET: "s".repeat(40), APP_USER_PASSWORD: "seguidores" });
   delete process.env.APP_ACCESS_PASSWORD_HASH;
   try {
-    const auth = await import("./auth.ts");
+    const auth = await import("./auth.ts"), acessos = await import("./acessos.ts");
+    // A palavra-passe comum vem desligada; aqui prova-se o que ela deixa fazer quando está ligada.
+    acessos.resetAccess(acessos.memoryRepo()); await acessos.changeControls({ geral: true });
     const status = (token: string, minimum?: "user") => {
       let code = 200;
       auth.requireSession({ headers: { cookie: `${SESSION_COOKIE}=${token}` } }, { status(value: number) { code = value; return { json: (body: unknown) => body }; } }, minimum);

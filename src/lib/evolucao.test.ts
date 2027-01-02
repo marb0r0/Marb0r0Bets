@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EMPTY_MONTH, type ArchiveMonth } from "./arquivo.ts";
-import { buckets, bySport, reviewPicks, updateEvolution } from "./evolucao.ts";
+import { buckets, sportsOf, reviewPicks, updateEvolution } from "./evolucao.ts";
 import { reviewed, setLearned } from "./learned.ts";
 import type { SavedPick } from "./day-picks.ts";
 
@@ -13,7 +13,7 @@ test("junta por semana e por mês sem contar o que falta decidir", () => {
   assert.deepEqual(buckets(next, "mes", "tudo").map((b) => [b.label, b.done, b.won]), [["dez 26", 2, 1], ["jan 27", 1, 1]]);
   assert.deepEqual(buckets(next, "semana", "football").map((b) => [b.label, b.done]), [["21/12", 1], ["28/12", 2]]);
   assert.deepEqual(buckets(next, "mes", "basketball"), []);
-  assert.equal(bySport(next)[0].won, 2);
+  assert.deepEqual(sportsOf(next), ["football"]);
 });
 test("na viragem do ano, um jogo da madrugada conta uma vez e no dia em que começa", () => {
   const nba = { ...pick("2026-12-31", 5, true), kickoff: "2027-01-01T00:30:00Z", sport: "basketball" }, file = updateEvolution(new Map([["2026-12", { ...EMPTY_MONTH, modalidades: [nba] } as unknown as ArchiveMonth], ["2027-01", month([pick("2027-01-01", 4, false)])]]), "x");

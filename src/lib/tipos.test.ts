@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pausedTypes, recovered, typeStates, type TypeRow } from "./tipos.ts";
+import { groupTypes, pausedTypes, recovered, typeStates, type TypeRow } from "./tipos.ts";
 
 type Row = TypeRow & { tipo: string };
 let clock = Date.parse("2026-12-27T15:00:00Z");
@@ -35,4 +35,10 @@ test("testes feitos antes da pausa não contam para voltar", () => {
 test("cumprir à justa não chega para voltar", () => {
   assert.equal(recovered({ n: 20, certas: 15, previstas: 15 }, { n: 8, certas: 3, previstas: 6 }, 1.9), false);
   assert.equal(recovered({ n: 20, certas: 16, previstas: 15 }, { n: 8, certas: 3, previstas: 6 }, 1.9), true);
+});
+
+test("os tipos parecidos juntam-se na vista, sem perder nenhuma aposta", () => {
+  const list = [...rows("1101"), ...rows("10", 0.5, "golos+"), ...rows("111", 0.7, "poucos"), ...rows("10", 0.6, "vence"), ...rows("1", 0.3, "hockey++"), ...rows("11", 0.7, "hockey")], groups = groupTypes(states(list));
+  assert.deepEqual(groups.map((g) => [g.nome, g.certas, g.n, g.partes.length]), [["Golos", 7, 9, 3], ["Hóquei no gelo", 3, 3, 2], ["Quem vence", 1, 2, 1]]);
+  assert.equal(groups.reduce((s, g) => s + g.n, 0), list.length);
 });

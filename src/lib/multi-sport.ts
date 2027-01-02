@@ -47,6 +47,7 @@ type RawCompetitor = {
   team?: { id?: string; displayName?: string; shortDisplayName?: string; logo?: string };
   athlete?: { displayName?: string; flag?: { href?: string } };
   displayName?: string;
+  probables?: Array<{ athlete?: { id?: string } }>;
 };
 
 export type RawEvent = {
@@ -117,7 +118,10 @@ const summaryCache = new Map<
 
 const summaryInflight = new Map<string, Promise<MultiSportEventSummary>>();
 
-const missingKeyNegativeCache = new Map<string, number>();
+/** Fontes opcionais sem chave: guarda-se no aparelho, para não se voltar a pedir em cada abertura da app. */
+const MISSING_KEY = "marb0ro-sem-chave";
+const savedMissing = (): Array<[string, number]> => { try { const kept = JSON.parse(globalThis.localStorage?.getItem(MISSING_KEY) ?? "{}") as Record<string, unknown>; return Object.entries(kept).filter((e): e is [string, number] => typeof e[1] === "number"); } catch { return []; } };
+const missingKeyNegativeCache = new Map<string, number>(savedMissing());
 
 export function resetMultiSportCacheForTests(): void {
   cache.clear();
@@ -201,6 +205,8 @@ export function flattenFights(events: RawEvent[]): RawEvent[] {
   }));
 }
 
+/** No ténis e no voleibol a ESPN escreve só "2nd": diz-se que é um set, e não um período. */
+const withSet = (sport: string, said: string | undefined) => (sport === "tennis" || sport === "volleyball" ? said?.replace(/^(\d(?:st|nd|rd|th))$/i, "$1 Set") : said);
 /**
  * No râguebi a ESPN deixa o relógio parado em "1'". O minuto certo tira-se da parte, da hora a que começou e do último
  * lance com minuto, que nunca pode ficar à frente do jogo.
@@ -298,8 +304,8 @@ function mapEvent(
     start: event.date ?? "",
     phase,
     detail: phase === "in" && config.sport === "rugby" ? rugbyDetail(event.status ?? comp?.status, event.date ?? "", (comp as { details?: Array<{ clock?: { value?: number } }> } | undefined)?.details ?? []) :
-      status?.shortDetail ??
-      status?.detail ??
+      withSet(config.sport, status?.shortDetail) ??
+      withSet(config.sport, status?.detail) ??
       (phase === "pre"
         ? "Agendado"
         : phase === "post"
@@ -324,6 +330,8 @@ function mapEvent(
     odds,
     analysis: null,
   };
+  const starters = config.sport === "baseball" ? [home, away].map((c) => c?.probables?.[0]?.athlete?.id) : [];
+  if (starters[0] && starters[1]) mapped.titulares = [starters[0], starters[1]];
   mapped.analysis = evaluateMultiSportEvent(mapped);
   return mapped;
 }
@@ -550,6 +558,7 @@ async function fetchProvider(
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
         if (body?.error === "missing_free_key") {
           missingKeyNegativeCache.set(cacheKey, Date.now() + 6 * 3_600_000);
+          try { globalThis.localStorage?.setItem(MISSING_KEY, JSON.stringify(Object.fromEntries(missingKeyNegativeCache))); } catch { /* sem espaço */ }
         }
       }
       return { events: [], ok: false, name };

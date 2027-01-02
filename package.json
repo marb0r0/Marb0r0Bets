@@ -53,6 +53,8 @@
     "node": ">=22"
   },
   "overrides": {
-    "cross-spawn": "^7.1.1"
+    "cross-spawn": "^7.1.1",
+    "glob": "15.0.16",
+    "minimatch": "11.0.28"
   }
 }

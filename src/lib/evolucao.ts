@@ -40,14 +40,11 @@ export function buckets(file: Evolution | null, step: Step, sport: AnySport | "t
   }
   return [...out.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
-export function bySport(file: Evolution | null): Array<{ sport: AnySport; done: number; won: number; expected: number }> {
-  const out = new Map<AnySport, { sport: AnySport; done: number; won: number; expected: number }>();
-  for (const sports of Object.values(file?.dias ?? {})) for (const [id, [done, won, expected]] of Object.entries(sports) as Array<[AnySport, DayTally]>) {
-    const own = out.get(id) ?? { sport: id, done: 0, won: 0, expected: 0 };
-    own.done += done; own.won += won; own.expected += expected;
-    out.set(id, own);
-  }
-  return [...out.values()].sort((a, b) => b.done - a.done);
+/** Os desportos com apostas decididas, do que teve mais para o que teve menos. */
+export function sportsOf(file: Evolution | null): AnySport[] {
+  const out = new Map<AnySport, number>();
+  for (const sports of Object.values(file?.dias ?? {})) for (const [id, [done]] of Object.entries(sports) as Array<[AnySport, DayTally]>) out.set(id, (out.get(id) ?? 0) + done);
+  return [...out].sort((x, y) => y[1] - x[1]).map(([id]) => id);
 }
 
 export type ReviewGroup = `${"futebol" | "outras"}|${TierId}`;

@@ -26,6 +26,8 @@ export const STRONG_ODD = 2;
 export const sportOf = (p: LivePick, origem: Origin): AnySport => (origem === "especial" ? SPECIAL_SPORT[(p as unknown as SpecialPick).fonte] : p.sport ?? "football");
 
 export type Source = { day: string; futebol: readonly LivePick[]; outras: readonly LivePick[]; vivo: readonly LivePick[]; especiais: readonly SpecialPick[]; jogos: ReadonlyMap<string, GameInfo>; now: number };
+/** A fonte às vezes só diz "2nd": no ténis é o set, no resto o período. */
+const part = (t: LiveTip): string => t.minuto.replace(/^(\d)(?:st|nd|rd|th)$/i, `$1.º ${t.sport === "tennis" || t.sport === "volleyball" ? "set" : "período"}`);
 const ORDER: Record<Origin, number> = { antes: 0, especial: 1, vivo: 2 };
 export function entriesOf({ day, futebol, outras, vivo, especiais }: Omit<Source, "jogos" | "now">): Entry[] {
   const own = <T extends { day: string }>(list: readonly T[]) => list.filter((p) => p.day === day);
@@ -33,11 +35,14 @@ export function entriesOf({ day, futebol, outras, vivo, especiais }: Omit<Source
     ...own(futebol).map((p): Entry => ({ key: `f:${p.tier}:${p.matchId}:${p.market}`, slipId: `${p.matchId}:pre:${p.market}`, origem: "antes", pick: p })),
     ...own(outras).map((p): Entry => ({ key: `m:${p.tier}:${p.matchId}:${p.market}:${p.title}`, slipId: `ms:${p.matchId}:${p.selection ?? p.title}`, origem: "antes", pick: p })),
     ...own(especiais).filter((p) => !p.nula).map((p): Entry => ({ key: `e:${p.matchId}:${p.market}`, slipId: `${p.matchId}:esp:${p.market}`, origem: "especial", pick: p as unknown as LivePick, porque: p.porque, ...(p.fora ? { aviso: outText(p) } : p.troca ? { aviso: "Entrou no lugar de um ausente." } : {}) })),
-    ...own(vivo).map((p): Entry => { const t = p as unknown as LiveTip; return { key: `v:${p.matchId}:${p.market}`, slipId: `${p.matchId}:live:${p.market}`, origem: "vivo", pick: p, porque: t.porque, quando: `${t.minuto}, estava ${t.ao[0]}–${t.ao[1]}` }; }),
+    ...own(vivo).map((p): Entry => { const t = p as unknown as LiveTip; return { key: `v:${p.matchId}:${p.market}`, slipId: `${p.matchId}:live:${p.market}`, origem: "vivo", pick: p, porque: t.porque, quando: `${part(t)}, estava ${t.ao[0]}–${t.ao[1]}` }; }),
   ];
 }
 export const passes = (e: Entry, f: Filter): boolean => (f.desporto === "all" || sportOf(e.pick, e.origem) === f.desporto) && (f.tipo === "tudo" || e.origem === f.tipo) && (f.risco === "all" || (f.risco === "fortes" ? e.pick.odds >= STRONG_ODD : f.risco === "desde150" ? Math.round(e.pick.odds * 100) >= 150 : !isLong(e.pick) && e.pick.tier === f.risco));
 
+const sentAt = (e: Entry): number => Date.parse((e.pick as unknown as LiveTip).em ?? "") || 0;
+/** As apostas ao vivo que o administrador não tirou. */
+export const notCancelled = (vivo: readonly LivePick[], canceladas: readonly string[]): LivePick[] => { const gone = new Set(canceladas); return vivo.filter((p) => !gone.has(`t:${p.matchId}|${p.market}`)); };
 /** Um grupo por jogo. A decorrer primeiro (futebol à frente), depois por hora, e no fim os acabados, do mais recente para o mais antigo. */
 export function groupByGame(entries: readonly Entry[], jogos: ReadonlyMap<string, GameInfo>, now: number): Group[] {
   const byGame = new Map<string, Entry[]>();
@@ -49,7 +54,8 @@ export function groupByGame(entries: readonly Entry[], jogos: ReadonlyMap<string
     return {
       id, sport, fase, casa: g?.casa ?? casa, fora: g?.fora ?? fora, inicio: g?.inicio ?? p.kickoff, liga: g?.liga ?? p.liga ?? "", logos,
       marcador: g?.marcador || going?.marcador || (fase === "post" ? ended : ""), detalhe: fase === "in" ? going?.detalhe || g?.detalhe || "" : "",
-      apostas: [...list].sort((a, b) => ORDER[a.origem] - ORDER[b.origem] || b.pick.probability - a.pick.probability),
+      // Com o jogo a decorrer, a aposta ao vivo é a que ainda se pode fazer: vem primeiro, a mais recente à frente.
+      apostas: [...list].sort((a, b) => (fase === "in" || fase === "espera" ? Number(b.origem === "vivo") - Number(a.origem === "vivo") : 0) || ORDER[a.origem] - ORDER[b.origem] || (a.origem === "vivo" ? sentAt(b) - sentAt(a) : 0) || b.pick.probability - a.pick.probability),
     };
   });
   const place: Record<Phase, number> = { in: 0, espera: 1, pre: 2, post: 3 }, ball = (g: Group) => (g.sport === "football" ? 0 : 1), at = (g: Group) => Date.parse(g.inicio);

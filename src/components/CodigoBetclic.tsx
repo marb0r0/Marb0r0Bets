@@ -55,7 +55,7 @@ export default function CodigoBetclic() {
       <div className="promo-cartao">
         <div className="promo-topo"><Logo /><strong>10 € em freebets</strong></div>
         <div className="promo-linha"><p className="promo-codigo">{CODE}</p><Copiar /></div>
-        <div className="promo-acoes"><button type="button" className="promo-btn" aria-haspopup="dialog" aria-label="Código QR" onClick={() => setOpen(true)}><QrCode size={16} aria-hidden="true" /><span>Ver QR</span></button><Abrir /></div>
+        <div className="promo-acoes"><button type="button" className="promo-btn" aria-haspopup="dialog" aria-label="Ver QR: Código QR da Betclic" onClick={() => setOpen(true)}><QrCode size={16} aria-hidden="true" /><span>Ver QR</span></button><Abrir /></div>
         <p className="promo-legal"><b>Publicidade. +18.</b> Só novos clientes, depósito mínimo de 10 €. Joga com responsabilidade. <button type="button" className="promo-mais" onClick={() => setOpen(true)}>Condições</button></p>
       </div>
       {open && <Quadro onClose={close} />}

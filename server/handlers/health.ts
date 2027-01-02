@@ -1,3 +1,5 @@
+import { autoTeste } from "../../src/lib/assistente.ts";
+import { aiHelpReady } from "../assistente.ts";
 import { API_SPORTS_LIGADA } from "../../src/lib/fontes.ts";
 import { hasValidSession, isAuthConfigured } from "../auth.ts";
 import { classifyDbError, getSql } from "../db.ts";
@@ -48,6 +50,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     authConfigured: isAuthConfigured(),
     databaseConfigured: Boolean(process.env.DATABASE_URL),
     aiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    assistente: { ...autoTeste(), ia: aiHelpReady() },
     etapas: await lastStages(),
     ...(API_SPORTS_LIGADA ? { casas: await (await import("./casas.ts")).booksSeen().catch(() => []), odds: await (await import("../api-sports.ts")).lastRefusal("football") } : {}),
     relogio: await clockReport().catch(() => null),

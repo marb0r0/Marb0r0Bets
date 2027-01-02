@@ -110,7 +110,7 @@ test("builds sport-specific multi-market liveStudy for live NBA, ATP tennis, and
  globalThis.fetch=async(input:RequestInfo|URL)=>{
   const url=String(input);
   if(url.includes("/basketball/nba/scoreboard"))return new Response(JSON.stringify({events:[{id:"nba-live",date:onDay(0,"19:00"),status:{type:{state:"in",shortDetail:"Q2 06:00"}},competitions:[{competitors:[{homeAway:"home",score:"66",records:[{type:"total",summary:"14-3"}],team:{displayName:"Boston Celtics"}},{homeAway:"away",score:"61",records:[{type:"total",summary:"8-9"}],team:{displayName:"Miami Heat"}}],odds:[{provider:{name:"DraftKings"},overUnder:218.5,moneyline:{home:{close:{odds:"-180"}},away:{close:{odds:"+155"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
-  if(url.includes("/tennis/atp/scoreboard"))return new Response(JSON.stringify({events:[{id:"atp-live",date:"2026-11-23T19:00:00Z",status:{type:{state:"in",shortDetail:"2nd Set"}},competitions:[{competitors:[{homeAway:"home",score:"1",linescores:[{displayValue:"6"},{displayValue:"4"}],athlete:{displayName:"Carlos Alcaraz"}},{homeAway:"away",score:"0",linescores:[{displayValue:"4"},{displayValue:"5"}],athlete:{displayName:"Jannik Sinner"}}],odds:[{provider:{name:"DraftKings"},moneyline:{home:{close:{odds:"-150"}},away:{close:{odds:"+130"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
+  if(url.includes("/tennis/atp/scoreboard"))return new Response(JSON.stringify({events:[{id:"atp-live",date:"2026-11-23T19:00:00Z",status:{type:{state:"in",shortDetail:"2nd"}},competitions:[{competitors:[{homeAway:"home",score:"1",linescores:[{displayValue:"6"},{displayValue:"4"}],athlete:{displayName:"Carlos Alcaraz"}},{homeAway:"away",score:"0",linescores:[{displayValue:"4"},{displayValue:"5"}],athlete:{displayName:"Jannik Sinner"}}],odds:[{provider:{name:"DraftKings"},moneyline:{home:{close:{odds:"-150"}},away:{close:{odds:"+130"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
   if(url.includes("/hockey/nhl/scoreboard"))return new Response(JSON.stringify({events:[{id:"nhl-live",date:onDay(0,"19:00"),status:{type:{state:"in",shortDetail:"2nd 10:00"}},competitions:[{competitors:[{homeAway:"home",score:"3",records:[{type:"total",summary:"14-4"}],team:{displayName:"Colorado Avalanche"}},{homeAway:"away",score:"2",records:[{type:"total",summary:"10-8"}],team:{displayName:"Dallas Stars"}}],odds:[{provider:{name:"DraftKings"},overUnder:6.0,moneyline:{home:{close:{odds:"-140"}},away:{close:{odds:"+120"}}}}]}]}]}),{status:200,headers:{"content-type":"application/json"}});
   return new Response(JSON.stringify({events:[]}),{status:200,headers:{"content-type":"application/json"}});
  };
@@ -119,6 +119,7 @@ test("builds sport-specific multi-market liveStudy for live NBA, ATP tennis, and
   const nba=board.events.find(e=>e.id==="nba-live");
   const atp=board.events.find(e=>e.id==="atp-live");
   const nhl=board.events.find(e=>e.id==="nhl-live");
+  assert.equal(atp?.detail, "2nd Set");
   assert.ok(nba?.analysis?.liveStudy);
   assert.equal(nba.analysis.liveStudy.sportLabel,"Basquetebol");
   assert.equal(nba.analysis.liveStudy.validationStatus,"unvalidated");

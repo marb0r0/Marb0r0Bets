@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { TIERS, type TierId } from "../lib/bet-tiers";
 import type { ArchiveMonth } from "../lib/arquivo";
 import { fetchArchive, fetchArchiveMonths, fetchPublicPicks } from "../lib/dados-client";
@@ -53,7 +54,7 @@ export default function PublicResults() {
     <div className="public-results">
       <section aria-labelledby="results-total">
         <div className="results-head">
-          <h2 id="results-total">Quanto acertámos</h2>
+          <div><h2 id="results-total">Quanto acertámos</h2><p>Apostas simples. O traço marca o que estava previsto.</p></div>
           <div className="results-filters">
           {months.length > 1 && <select value={month} onChange={(e) => { setMonth(e.target.value); }} aria-label="Período">
             <option value="">{since}</option>
@@ -85,7 +86,7 @@ export default function PublicResults() {
       {!month && <Evolucao />}
       {byBet.length > 0 && (
         <details className="results-kinds">
-          <summary>Acerto por tipo de aposta</summary>
+          <summary>Acerto por tipo de aposta<ChevronDown size={18} aria-hidden="true" /></summary>
           <div className="table-scroll">
             <table className="lesson-table">
               <thead><tr><th>Aposta</th><th>Certas</th><th>Previsto</th><th>Aconteceu</th></tr></thead>

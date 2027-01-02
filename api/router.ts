@@ -1,4 +1,6 @@
 import { waitUntil } from "@vercel/functions";
+import { refreshControls } from "../server/acessos.ts";
+import adminHandler from "../server/handlers/admin.ts";
 import aiAnalyzeHandler from "../server/handlers/ai-analyze.ts";
 import aoVivoHandler from "../server/handlers/ao-vivo.ts";
 import authHandler from "../server/handlers/auth.ts";
@@ -13,6 +15,7 @@ import copiaHandler from "../server/handlers/copia.ts";
 import cs2Handler from "../server/handlers/cs2.ts";
 import casasHandler from "../server/handlers/casas.ts";
 import equipaHandler from "../server/handlers/equipa.ts";
+import duvidasHandler from "../server/handlers/duvidas.ts";
 import espnHandler from "../server/handlers/espn.ts";
 import footballBoardHandler from "../server/handlers/football-board.ts";
 import healthHandler from "../server/handlers/health.ts";
@@ -98,6 +101,8 @@ function resolveDispatch(route: string, query: Record<string, string | string[]>
   if (!route || route === "router" || route.includes("..")) return null;
 
   if (route === "health") return healthHandler;
+  if (route === "admin") return adminHandler;
+  if (route === "duvidas") return duvidasHandler;
   if (route === "state") return stateHandler;
   if (route === "closing-lines") return closingLinesHandler;
   if (route === "closing-lines/track") {
@@ -166,6 +171,8 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
   const host = readQueryValue(req.headers?.["x-forwarded-host"] ?? req.headers?.host);
   if (clockNeeded(host)) waitUntil(startClock().catch(() => undefined));
   try {
+    // Quem traz sessão é confirmado com os controlos do administrador: uma sessão terminada deixa de valer.
+    if (readQueryValue(req.headers?.cookie).includes("mb_session=")) await refreshControls();
     return await target(wrapRequest(req, query), res);
   } catch (error) {
     console.error(

@@ -19,6 +19,7 @@ import type { MultiSportEvent } from "../src/lib/multi-sport-types.ts";
 import { withAbsentees, type AbsenceRow } from "../server/baixas-jogo.ts";
 import { measureAbsences } from "../src/lib/baixas.ts";
 import { applyManuals } from "./manuais.ts";
+import { watchAgents } from "./vigiar-agentes.ts";
 import { APP_URL } from "../src/lib/app-url.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -144,6 +145,10 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     return d.toISOString().slice(0, 7);
   };
 
+  /** Um passo que falha não estraga os outros: os agentes dele ficam com o que já sabiam e tentam na próxima recolha. */
+  const stuck: Record<string, string> = {};
+  const failed = (step: string, error: unknown, ...agents: string[]) => { const text = error instanceof Error ? error.message : String(error); log(`${step}: ${text}`); for (const id of agents) stuck[id] = text.slice(0, 120); };
+
   await applyManuals({ read, write, log, now: nowMs });
 
   // 1. Histórico
@@ -244,7 +249,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     setMarketRatings(market);
     log(`odds dos jogos anteriores: ${council.odds} jogos, ${Object.entries(council.market).map(([id, t]) => `${id} ${t.jogos} de teste ${t.ativa ? "em uso" : "fora"} (${(t.depois - t.antes).toFixed(4)})`).join(", ")}`);
     log(`conselho: ${Object.entries(council.file.grupos).map(([id, g]) => `${id} ${g.jogos} jogos ${g.ativa ? "em uso" : "a aprender"}${g.teste ? ` (${(g.teste.depois - g.teste.antes).toFixed(4)})` : ""}`).join(", ")}`);
-  } catch (error) { log(`conselho: ${error instanceof Error ? error.message : error}`); }
+  } catch (error) { failed("conselho", error, "conselho", "odds"); }
 
   // 2. Prognósticos antes do jogo
   const evidence = new Map<string, EvidenceFile>();
@@ -450,11 +455,11 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   let halls: MultiSportEvent[] = [];
   if (options.sports !== false) {
     try { await collectSports({ read, write, now, wait, log }); }
-    catch (error) { log(`modalidades: ${error instanceof Error ? error.message : error}`); }
+    catch (error) { failed("modalidades", error, "forca", "pontos"); }
     try { halls = await collectHalls({ read, write, now, log }); }
     catch (error) { log(`andebol e voleibol: ${error instanceof Error ? error.message : error}`); }
     try { await collectPoints({ read, write, now, log }); }
-    catch (error) { log(`pontos das modalidades: ${error instanceof Error ? error.message : error}`); }
+    catch (error) { failed("pontos das modalidades", error, "pontos", "basquetebol-europa"); }
     setLearned(lessons);
     try { await collectSportPicks({ read, write, now, log }); }
     catch (error) { log(`escolhas das modalidades: ${error instanceof Error ? error.message : error}`); }
@@ -467,7 +472,7 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   setLearned(null);
   if (options.sports !== false) {
     try { await measureLive({ read, write, now, log, leagues, pause: () => pause(wait) }); }
-    catch (error) { log(`medir ao vivo: ${error instanceof Error ? error.message : error}`); }
+    catch (error) { failed("medir ao vivo", error, "vivo"); }
     try { await collectPlaces({ read, write, now, log, leagues, ended: [...recent.values()], pause: () => pause(wait) }); }
     catch (error) { log(`lugares: ${error instanceof Error ? error.message : error}`); }
     try { await collectHallTables({ read, write, now, log, events: halls, pause: () => pause(wait) }); }
@@ -475,9 +480,9 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
   }
   let specials: SpecialPick[] = read<SpecialFile | null>("especiais.json", null)?.escolhas ?? [];
   if (options.sports !== false) try { specials = await collectSpecials({ read, write, now: nowMs, log, leagues, ended: [...recent.values()], next: pickMatches, paused: process.env.RECOMMENDATIONS_PAUSED === "1", pause: () => pause(wait) }); }
-  catch (error) { log(`mercados especiais: ${error instanceof Error ? error.message : error}`); }
+  catch (error) { failed("mercados especiais", error, "especiais"); }
   if (options.sports !== false) try { await collectCards({ read, write, log, now: nowMs, leagues: [...leagues].sort((a, b) => Number(PRIORITY_LEAGUE_IDS.includes(b)) - Number(PRIORITY_LEAGUE_IDS.includes(a))), pause: () => pause(wait) }); }
-  catch (error) { log(`cartões: ${error instanceof Error ? error.message : error}`); }
+  catch (error) { failed("cartões", error, "especiais"); }
   try { collectMultis({ read, write, log, now: nowMs, paused: pausados, pool: multiPool, ended, voided, specials }); }
   catch (error) { log(`múltiplas: ${error instanceof Error ? error.message : error}`); }
   const football = read<PublicPicks | null>("escolhas.json", null), sports = read<PublicSportPicks | null>("escolhas-modalidades.json", null);
@@ -492,6 +497,8 @@ export async function collect(options: { dir: string; now?: Date; version?: stri
     write("arquivo/indice.json", { em: nowIso, meses: [...new Set([...read<ArchiveIndex>("arquivo/indice.json", { em: "", meses: [] }).meses, ...archived.keys()])].sort() } satisfies ArchiveIndex);
     log(`arquivo: ${[...archived].map(([m, v]) => `${m} com ${v.futebol.length + v.destaques.length + v.modalidades.length} escolhas`).join(", ")}`);
   }
+  // A vigia nunca pode travar a recolha.
+  try { watchAgents({ read, write, log, now }, stuck); } catch (error) { log(`agentes: ${error instanceof Error ? error.message : error}`); }
   await sealAll({ dir, read, write, nowMs: nowMs + (Date.now() - startedAt), log, stamps: options.sports !== false });
   state.ultima = nowIso;
   write("estado.json", state);

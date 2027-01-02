@@ -99,6 +99,13 @@ const AT: Record<PaceStat, number> = { alvo: 0, remates: 1, cantos: 2 };
 export function meansOf(model: TeamModel, casa: string, fora: string, dif?: number): Partial<Record<PaceStat, [number, number]>> {
   return Object.fromEntries(PACE_STATS.flatMap((s) => { const m = model.means(AT[s], casa, fora, dif); return m ? [[s, [Number(m[0].toFixed(2)), Number(m[1].toFixed(2))]]] : []; }));
 }
+const RECENT = 60 * 86_400_000;
+/** Campeonatos em que a fonte tem dito o minuto dos cantos. Nos outros a aposta publicava-se e ficava sem resultado. */
+export function timedCornerLeagues(paces: readonly Pick<Pace, "at" | "liga" | "cantos">[], now: number, least = 5): Set<string> {
+  const seen = new Map<string, [games: number, timed: number]>();
+  for (const p of paces) if (p.at <= now && now - p.at < RECENT) { const [n, t] = seen.get(p.liga) ?? [0, 0]; seen.set(p.liga, [n + 1, t + (p.cantos ? 1 : 0)]); }
+  return new Set([...seen].filter(([, [n, t]]) => t >= least && t / n >= 0.8).map(([liga]) => liga));
+}
 export function earlyCandidates(g: NextGame, means: readonly [number, number], curve: Curve, prova: Cells): Candidate[] {
   return earlyBets(means, curve).flatMap((b) => { const cell = prova[earlyKey(b)]; return proven(cell) ? [candidateOf(g, { ...b, mean: b.falta }, cell!, `Contamos com ${b.falta.toFixed(1).replace(".", ",")} cantos até ao minuto 10.`)] : []; });
 }

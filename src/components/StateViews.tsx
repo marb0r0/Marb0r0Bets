@@ -46,9 +46,9 @@ export function ErrorState({
   onRetry?: () => void;
 }) {
   return (
-    <div className="card" role="alert" style={{ padding: "18px", borderColor: "var(--negative, #ef4444)" }}>
+    <div className="card" role="alert" style={{ padding: "18px", borderColor: "var(--danger)" }}>
       <div style={{ display: "flex", alignItems: "flex-start", gap: "10px" }}>
-        <AlertCircle size={18} style={{ color: "var(--negative, #ef4444)", flexShrink: 0, marginTop: "2px" }} />
+        <AlertCircle size={18} style={{ color: "var(--danger)", flexShrink: 0, marginTop: "2px" }} />
         <div>
           <strong>{title}</strong>
           <p className="muted" style={{ margin: "4px 0 0", fontSize: "0.86rem" }}>

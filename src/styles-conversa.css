@@ -32,7 +32,7 @@
 .conversa-topo h2 { margin: 0; font-size: 18px; color: inherit; }
 .conversa-topo p { margin: 1px 0 0; font-size: 14px; color: #d5e2da; }
 .conversa-topo .conversa-dia { display: grid; justify-items: end; margin: 0; }
-.conversa-dia b { font-size: 18px; color: #e0b04c; }
+.conversa-dia b { font-size: 18px; color: #f0c76c; }
 .conversa-dia span { font-size: 13px; }
 .conversa .is-vivo { display: inline-flex; align-items: center; gap: 7px; }
 .conversa .is-vivo > i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #e5484d; animation: conversa-pulso 1.6s ease-in-out infinite; }
@@ -159,7 +159,7 @@
 
 .day-pick-melhor { display: block; margin-top: 3px; font-size: 13px; color: var(--text-muted); }
 .day-pick-melhor.is-boa, .day-pick-melhor.is-boa b { color: var(--positive); }
-.results-kinds > summary { display: flex; align-items: center; min-height: 44px; font-weight: 600; cursor: pointer; }
+.results-kinds > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; font-weight: 600; cursor: pointer; }
 @media (max-width: 350px) { .mobile-nav-btn { font-size: 11px; } }
 @media (max-width: 350px) { .lugar { display: none; } }
 
@@ -222,11 +222,11 @@
 .vivo-evento li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .vivo-evento li small { flex: none; font-size: 13px; color: var(--text-muted); }
 .vivo-evento li svg { flex: none; }
-.vivo-evento li.is-ganha svg { color: var(--success, #1f7a4d); }
+.vivo-evento li.is-ganha svg { color: var(--positive); }
 .vivo-evento li.is-perdida svg { color: var(--danger); }
 .vivo-antes .vivo-feitos li { grid-template-columns: 22px minmax(0, 1fr) auto; }
-.vivo-feitos .is-certa { color: var(--success, #1f7a4d); }
+.vivo-feitos .is-certa { color: var(--positive); }
 .vivo-feitos .is-errada { color: var(--danger); }
 .vivo-lances { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 18px; margin: 0; padding: 0; list-style: none; font-size: 14px; color: var(--text-muted); }
 .vivo-lances b { color: var(--text); font-variant-numeric: tabular-nums; }
-.vivo-feitos .vivo-entra { color: var(--success, #1f7a4d); font-weight: 600; }
+.vivo-feitos .vivo-entra { color: var(--positive); font-weight: 600; }

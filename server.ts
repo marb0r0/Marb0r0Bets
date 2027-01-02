@@ -16,14 +16,17 @@ import cs2Handler from "./server/handlers/cs2.ts";
 import multiSportHandler from "./server/handlers/multi-sport.ts";
 import multiSportLiveHandler from "./server/handlers/multi-sport-live.ts";
 import { AiServiceError, runAiAnalysis } from "./server/ai.ts";
-import { clearSessionCookie, createSessionToken, getSessionCookieName, isAuthConfigured, isUserLoginConfigured, passwordMatches, requireSameOrigin, requireSession, sessionCookieOptions, sessionRole } from "./server/auth.ts";
+import { refreshControls } from "./server/acessos.ts";
+import { isAuthConfigured, requireSameOrigin, requireSession } from "./server/auth.ts";
+import duvidasHandler from "./server/handlers/duvidas.ts";
+import resultadosHandler from "./server/handlers/resultados.ts";
+import adminHandler from "./server/handlers/admin.ts";
+import authHandler from "./server/handlers/auth.ts";
 import { applyBankrollPlacement, BankrollPlacementError, preserveCommittedBankroll } from "./server/bankroll-placement.ts";
 import { applyBankrollSettlement, BankrollSettlementError } from "./server/bankroll-settlement.ts";
 import { fetchEspnJsonWithServerCache, isServerEspnRateLimited, isValidDateYyyymmdd, isValidSlug, registerEspnProxyRoutes } from "./server/espn-proxy.ts";
 import {
   applySecurityHeaders,
-  checkRateLimit,
-  getClientAddress,
   type ApiHandler,
   type ApiRequest,
   type ApiResponse,
@@ -438,6 +441,10 @@ async function startServer() {
     next();
   });
   app.use(express.json({ limit: "12mb" }));
+  app.use("/api", async (req: Request, _res: Response, next: NextFunction) => {
+    if (req.headers.cookie?.includes("mb_session=")) await refreshControls().catch(() => undefined);
+    next();
+  });
   const useViteDev = isDev || !fs.existsSync(path.join(distDir, "index.html"));
 
   app.get(["/health", "/api/health"], (_req: Request, res: Response) => {
@@ -467,7 +474,7 @@ async function startServer() {
     own.query = { ...own.query, action: String(req.params.action) };
     void avisosHandler(own, res as unknown as ApiResponse);
   });
-  app.get("/api/conversa", (req: Request, res: Response) => { void conversaHandler(req as unknown as ApiRequest, res as unknown as ApiResponse); });
+  app.all("/api/conversa", (req: Request, res: Response) => { void conversaHandler(req as unknown as ApiRequest, res as unknown as ApiResponse); });
   app.all("/api/ao-vivo", (req: Request, res: Response) => {
     void aoVivoHandler(toApiRequest(req), res as unknown as ApiResponse);
   });
@@ -641,42 +648,14 @@ async function startServer() {
     return requireSession(req, res);
   };
 
-  app.get("/api/auth/session", (_req: Request, res: Response) => {
-    res.setHeader("Cache-Control", "no-store");
-    if (!isAuthConfigured()) {
-      return res.status(200).json({ authenticated: true, authEnabled: false });
-    }
-    const role = sessionRole(_req);
-    return res.status(200).json({ authenticated: Boolean(role), role, authEnabled: true });
+  // As entradas usam o mesmo código da Vercel. Sem palavras-passe definidas, neste computador entra-se sem perguntar.
+  app.all("/api/auth/:action", async (req: Request, res: Response) => {
+    if (!isAuthConfigured()) return res.status(200).json({ authenticated: true, authEnabled: false });
+    await authHandler(req as never, res as never);
   });
-
-  app.post("/api/auth/login", (req: Request, res: Response) => {
-    res.setHeader("Cache-Control", "no-store");
-    if (!isAuthConfigured()) {
-      return res.status(200).json({ authenticated: true, authEnabled: false });
-    }
-    if (!requireSameOrigin(req, res)) return;
-    const rate = checkRateLimit(`local-login:${getClientAddress(req as never)}`, 10, 15 * 60 * 1000);
-    if (!rate.allowed) {
-      res.setHeader("Retry-After", String(rate.retryAfter));
-      return res.status(429).json({ error: "too_many_login_attempts", retryAfter: rate.retryAfter });
-    }
-    const role = req.body?.role === "user" ? "user" : "admin";
-    if (role === "user" && !isUserLoginConfigured()) return res.status(503).json({ error: "user_login_not_configured" });
-    if (!passwordMatches(req.body?.password, role)) return res.status(401).json({ error: "invalid_credentials" });
-    res.setHeader("Set-Cookie", getSessionCookieName() + "=" + createSessionToken(role) + "; " + sessionCookieOptions());
-    return res.status(200).json({ authenticated: true, role });
-  });
-
-  app.post("/api/auth/logout", (req: Request, res: Response) => {
-    res.setHeader("Cache-Control", "no-store");
-    if (!isAuthConfigured()) {
-      return res.status(200).json({ authenticated: true, authEnabled: false });
-    }
-    if (!requireSameOrigin(req, res)) return;
-    res.setHeader("Set-Cookie", getSessionCookieName() + "=; " + clearSessionCookie());
-    return res.status(200).json({ authenticated: false });
-  });
+  app.all("/api/duvidas", async (req: Request, res: Response) => { await duvidasHandler(req as never, res as never); });
+  app.all("/api/resultados", async (req: Request, res: Response) => { await resultadosHandler(req as never, res as never); });
+  app.all("/api/admin", async (req: Request, res: Response) => { await adminHandler(req as never, res as never); });
 
   app.post("/api/ai/analyze", async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-store");
