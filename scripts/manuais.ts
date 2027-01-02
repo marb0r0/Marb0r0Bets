@@ -1,6 +1,7 @@
 /** Guarda para sempre os resultados postos à mão ou vindos da segunda fonte, e fecha com eles os registos. Corre no início da recolha. */
 import { APP_URL } from "../src/lib/app-url.ts";
 import type { Multi } from "../src/lib/multiplas.ts";
+import { unsolvable, VERIFIED } from "../src/lib/resultados-verificados.ts";
 import { applyManual, isManual, manualMultis, mergeManual, type Manual, type ManualFile } from "../src/lib/resultado-manual.ts";
 
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; log: (line: string) => void; now: number; fetcher?: typeof fetch };
@@ -16,7 +17,9 @@ export async function applyManuals({ read, write, log, now, fetcher = fetch }: T
     const body = (await r.json()) as { resultados?: unknown[] };
     fresh = (Array.isArray(body.resultados) ? body.resultados : []).filter(isManual);
   } catch (error) { log(`resultados em falta: ${error instanceof Error ? error.message : error}`); }
-  const lista = mergeManual(before?.lista ?? [], fresh);
+  // Depois do que o administrador ou outra fonte disserem: só fecha sem contar o que ninguém soube decidir.
+  const known = mergeManual(VERIFIED, before?.lista ?? [], fresh), keys = new Set(known.map((m) => m.chave));
+  const lista = mergeManual(known, unsolvable(read<{ escolhas?: Parameters<typeof unsolvable>[0] } | null>("especiais.json", null)?.escolhas ?? [], now).filter((m) => !keys.has(m.chave)));
   if (!lista.length) return;
   write("manuais.json", { em: new Date(now).toISOString(), lista } satisfies ManualFile);
   let closed = 0;

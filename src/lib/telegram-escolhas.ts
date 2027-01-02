@@ -71,7 +71,7 @@ export function countLines(file: CountFile | null, today: string, spans: Span[] 
 }
 export function formatCounts(file: CountFile | null, today: string, appUrl?: string | null, sport: CountSport = "tudo"): string {
   const lines = countLines(file, today, undefined, sport);
-  return [`🧮 *${e("Contagem de apostas")}*`, "", lines.length ? lines.join("\n\n") : e("Ainda não há apostas contadas."), "", `_${e({ tudo: "Futebol, outras modalidades e apostas ao vivo.", f: "Só futebol.", m: "Só as outras modalidades.", x: "Só as múltiplas.", e: "Só jogadores e cantos.", v: "Só as apostas ao vivo." }[sport])}_`, ...link(appUrl)].join("\n");
+  return [`🧮 *${e("Contagem de apostas")}*`, "", lines.length ? lines.join("\n\n") : e("Ainda não há apostas contadas."), "", `_${e({ tudo: "Tudo: antes do jogo, ao vivo, jogadores, cantos e múltiplas.", f: "Só futebol.", m: "Só as outras modalidades.", x: "Só as múltiplas.", e: "Só jogadores e cantos.", v: "Só as apostas ao vivo." }[sport])}_`, ...link(appUrl)].join("\n");
 }
 
 const plainSport = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();

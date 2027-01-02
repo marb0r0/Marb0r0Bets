@@ -9,7 +9,7 @@ import SportIcon from "./SportIcon";
 import Anel from "./Anel";
 import PainelDia from "./PainelDia";
 import { useMelhores, type Best } from "../hooks/useMelhores";
-import { useMultiplas } from "../hooks/useConversa";
+import { useCanceladas, useMultiplas } from "../hooks/useConversa";
 import { useDesportos } from "../hooks/useDesportos";
 import { useEspeciais } from "../hooks/useEspeciais";
 import { useRegisto } from "../hooks/useRegisto";
@@ -19,7 +19,7 @@ import { currentNumbers, dayOf, type PublicPicks } from "../lib/day-picks";
 import type { MatchView } from "../lib/football";
 import { lisbonTime } from "../lib/hora";
 import { sharePicks } from "../lib/imagem-escolhas";
-import { entriesOf, groupByGame, infoOf, passes, sportOf, tallyOf, type Entry, type Filter, type Group } from "../lib/lista-prognosticos";
+import { entriesOf, groupByGame, infoOf, notCancelled, passes, sportOf, tallyOf, type Entry, type Filter, type Group } from "../lib/lista-prognosticos";
 import type { AnySport } from "../lib/multi-sport-types";
 import { tiersUnderWatch } from "../lib/qualidade";
 import { priceState, type Bank } from "../lib/valor-aposta";
@@ -77,31 +77,32 @@ function Jogo({ g, melhores, onOpen, ...pick }: { g: Group; melhores: Record<str
     </article>
   );
 }
-/** Todos os prognósticos do dia, de todos os desportos, por jogo e por hora. Os feitos ao vivo entram aqui mal saem. */
+/** Os prognósticos do dia, de todos os desportos, por jogo e por hora. Os ao vivo entram sozinhos no cartão do jogo, mas o acerto desta página é só dos de antes do jogo. */
 export default function Prognosticos({ day, matches, offset, sport, onSport, slip, togglePick, onOpen, onSeeMultis, onNextDay, reserva }: {
   /** AAAA-MM-DD */ day: string; matches: readonly MatchView[]; offset: number; sport: SportChoice; onSport: (sport: SportChoice) => void;
   slip: SlipPick[]; togglePick: (pick: SlipPick) => void; onOpen: (id: string, sport: AnySport, home: string) => void; onSeeMultis: () => void; onNextDay?: () => void;
   /** Contas feitas neste aparelho, para dias que ainda não têm registo. */ reserva: ReactNode;
 }) {
   const { events } = useDesportos(offset);
-  const registry = useRegisto(), especiais = useEspeciais(), everyMulti = useMultiplas(), bank = useBank(), melhores = useMelhores();
+  const registry = useRegisto(), especiais = useEspeciais(), everyMulti = useMultiplas(), canceladas = useCanceladas(), bank = useBank(), melhores = useMelhores();
   const [tipo, setTipo] = useState<Filter["tipo"] | "multiplas" | "preco">("tudo"), [risco, setRisco] = useState<Filter["risco"]>("all"), [sharing, setSharing] = useState("");
   const [shared, setShared] = useState<PublicPicks | null>(null);
   useEffect(() => { let on = true; void fetchPublicPicks().then((f) => { if (on && f) setShared(f); }); return () => { on = false; }; }, [registry.em]);
   const jogos = useMemo(() => infoOf(matches, events), [matches, events]);
   const all = useMemo(() => {
     const byId = new Map(matches.map((m) => [m.id, m])), paused = shared?.pausa === true;
-    return entriesOf({ day, futebol: registry.futebol, outras: registry.outras, vivo: registry.vivo, especiais }).filter((e) => !paused || e.pick.won !== undefined)
+    return entriesOf({ day, futebol: registry.futebol, outras: registry.outras, vivo: notCancelled(registry.vivo, canceladas), especiais }).filter((e) => !paused || e.pick.won !== undefined)
       // As que faltam jogar mostram a percentagem de agora, igual à das outras páginas.
       .map((e) => (e.origem === "antes" && !e.pick.sport && e.pick.won === undefined && byId.get(e.pick.matchId)?.phase === "pre" ? { ...e, pick: { ...e.pick, ...currentNumbers(e.pick, byId.get(e.pick.matchId)) } } : e));
-  }, [day, registry, especiais, matches, shared]);
-  const counts = useMemo(() => { const out = new Map<AnySport, number>(); for (const e of all) { const s = sportOf(e.pick, e.origem); out.set(s, (out.get(s) ?? 0) + 1); } return out; }, [all]);
+  }, [day, registry, especiais, matches, shared, canceladas]);
+  const counts = useMemo(() => { const out = new Map<AnySport, number>(); for (const e of all) if (e.origem !== "vivo") { const s = sportOf(e.pick, e.origem); out.set(s, (out.get(s) ?? 0) + 1); } return out; }, [all]);
   const multis = everyMulti.filter((m) => m.day === day && (sport === "all" || m.pernas.some((l) => (l.sport ?? "football") === sport))), sharedMultis = everyMulti.filter((m) => m.day === day && !m.nula).length, withMultis = (tipo === "tudo" || tipo === "multiplas") && risco === "all" && multis.length > 0;
   const pays = (e: Entry) => { const now = priceNow(e, melhores[bestKey(e)]); return e.pick.won === undefined && Date.parse(e.pick.kickoff) > Date.now() && now !== null && priceState(now.odd, e.pick.probability) === "boa"; };
   const entries = tipo === "multiplas" ? [] : all.filter((e) => passes(e, { desporto: sport, tipo: tipo === "preco" ? "tudo" : tipo, risco }) && (tipo !== "preco" || pays(e))), groups = groupByGame(entries, jogos, Date.now());
   // Depois da meia-noite diz-se o dia, para não se confundir com o que já passou.
   const hourOf = (g: Group) => { const own = dayOf(g.inicio); return `${lisbonTime(g.inicio)}${own === day ? "" : `, dia ${Number(own.slice(8))}`}`; };
-  const tally = tallyOf([...entries.map((e) => e.pick), ...(withMultis && (sport === "all" || tipo === "multiplas") ? multis.filter((m) => !m.nula) : [])]);
+  const before = entries.filter((e) => tipo === "vivo" || e.origem !== "vivo"), liveCount = entries.filter((e) => e.origem === "vivo").length;
+  const tally = tallyOf([...before.map((e) => e.pick), ...(withMultis && (sport === "all" || tipo === "multiplas") ? multis.filter((m) => !m.nula) : [])]);
   const ended = groups.filter((g) => g.fase === "post"), hours = [...new Set(groups.filter((g) => g.fase === "pre").map(hourOf))], pick = { slip, togglePick, bank }, watched = tiersUnderWatch(shared?.escolhas ?? []);
   const today = dayOf(new Date().toISOString()), open = (g: Group) => onOpen(g.id, g.sport, g.casa), draw = (list: Group[]) => <div className="prog-lista">{list.map((g) => <Jogo key={g.id} g={g} melhores={melhores} onOpen={open} {...pick} />)}</div>;
   const section = (id: string, name: string, list: Group[]) => list.length > 0 && <section aria-labelledby={`prog-${id}`}><h2 id={`prog-${id}`}>{name}</h2>{draw(list)}</section>;
@@ -111,10 +112,11 @@ export default function Prognosticos({ day, matches, offset, sport, onSport, sli
   return (
     <div className="prognosticos">
       <PainelDia day={day} certas={tally.certas} erradas={tally.erradas} factos={[{ nome: tally.total === 1 ? "prognóstico" : "prognósticos", valor: tally.total }, { nome: "a decorrer", valor: groups.filter((g) => g.fase === "in").length, vivo: true }, { nome: "por decidir", valor: tally.abertas }]} />
+      {liveCount > 0 && tipo !== "vivo" && <p className="muted-inline prog-nota">{liveCount === 1 ? "Há 1 aposta ao vivo nos cartões" : `Há ${liveCount} apostas ao vivo nos cartões`}. {liveCount === 1 ? "Não entra" : "Não entram"} nesta conta: o acerto ao vivo está em Ao vivo.</p>}
       <div className="prog-filtros">
         <FiltroDesporto value={sport} onChange={onSport} counts={counts} extra={sharedMultis} />
         <div className="results-filters">
-          <select value={tipo} onChange={(e) => setTipo(e.target.value as typeof tipo)} aria-label="Tipo de prognóstico"><option value="tudo">Todos os tipos</option><option value="antes">Antes do jogo</option><option value="vivo">Ao vivo</option><option value="especial">Jogadores e cantos</option><option value="multiplas">Múltiplas</option><option value="preco">Só com preço que compensa</option></select>
+          <select value={tipo} onChange={(e) => setTipo(e.target.value as typeof tipo)} aria-label="Tipo de prognóstico"><option value="tudo">Todos os tipos</option><option value="antes">Resultado, golos e pontos</option><option value="especial">Jogadores e cantos</option><option value="vivo">Ao vivo</option><option value="multiplas">Múltiplas</option><option value="preco">Só com preço que compensa</option></select>
           <select value={risco} onChange={(e) => setRisco(e.target.value as Filter["risco"])} aria-label="Categoria"><option value="all">Todas as categorias</option>{TIERS.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}<option value="desde150">Odds a partir de 1,50</option><option value="fortes">Odds a partir de 2</option></select>
         </div>
       </div>

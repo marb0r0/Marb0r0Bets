@@ -129,8 +129,8 @@ export async function measureLive({ read, write, now, log, pause, leagues, budge
   let asked = 0, failed = 0, fresh = 0;
   const month = async (key: string, url: string): Promise<unknown> => {
     const closesAt = Date.UTC(Number(key.split(":")[1].slice(0, 4)), Number(key.split(":")[1].slice(5, 7)), 3), seen = Date.parse(state.meses[key] ?? "");
-    // Um mês acabado lê-se uma vez; o de agora, de dois em dois dias.
-    if (seen > closesAt || nowMs - seen < 2 * 86_400_000 || asked >= budget || failed >= 8) return null;
+    // Um mês acabado lê-se uma vez; o de agora, uma vez por dia.
+    if (seen > closesAt || nowMs - seen < 20 * 3_600_000 || asked >= budget || failed >= 8) return null;
     asked += 1;
     try {
       const response = await fetcher(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
@@ -164,7 +164,7 @@ export async function measureLive({ read, write, now, log, pause, leagues, budge
   }
   for (const id of touched) write(`minutos/${id}.json`, [...minutes.get(id)!.values()].sort((a, b) => a[0].localeCompare(b[0])));
   log(`minutos dos golos: ${asked} pedidos, ${failed} falhas`);
-  if (fresh || state.v !== EDITION || !state.medido || nowMs - Date.parse(state.medido) > 7 * 86_400_000) {
+  if (fresh || state.v !== EDITION || !state.medido || nowMs - Date.parse(state.medido) > 86_400_000) {
     const games = priced.flatMap(([league, rows]) => {
       const results = new Map(read<Array<[string, string, string, number, number]>>(`historico/${league}.json`, []).map((r) => [`${r[0]}|${r[1]}|${r[2]}`, r]));
       return rows.flatMap((r) => {

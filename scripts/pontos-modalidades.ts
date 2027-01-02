@@ -4,9 +4,11 @@ import { APP_URL } from "../src/lib/app-url.ts";
 import { betOutcome, buildSportTiers, normalCdf, type SportTierBet } from "../src/lib/apostas-modalidades.ts";
 import { gridView, isGoalSport, learnSetShape, learnShape, setGrid, teamView, type SetSample, type SetShape } from "../src/lib/distribuicoes.ts";
 import { worldEvent, worldSeason, type WorldGame } from "../src/lib/basquete-mundo.ts";
-import { councilLearn, councilSeason, councilValues, learnCouncil, newCouncil, publishCouncil, type CouncilRow, type CouncilState } from "../src/lib/conselho-modalidades.ts";
-import { learnChances, logit, newTennis, publishTennis, tennisLearn, tennisValues, TENNIS_EXPERTS, type ChanceRow, type PublishedTennis } from "../src/lib/conselho-tenis.ts";
-import { ELO_START, runElo, setElo, tennisSurface, type EloFile, type EloGame } from "../src/lib/elo.ts";
+import { Calendar, TENNIS_PACE } from "./calendario.ts";
+import { cappedScore, councilLearn, councilSeason, councilValues, learnCouncil, newCalendar, newCouncil, publishCouncil, type CouncilRow, type CouncilState } from "../src/lib/conselho-modalidades.ts";
+import { gameShare, learnChances, logit, newTennis, publishTennis, tennisLearn, tennisValues, TENNIS_EXPERTS, type ChanceCouncil, type ChanceRow, type PublishedTennis } from "../src/lib/conselho-tenis.ts";
+import { newVolley, pointsPerSet, publishVolley, VOLLEY_EXPERTS, volleyLearn, volleyValues, type PublishedVolley, type VolleyState } from "../src/lib/conselho-voleibol.ts";
+import { ELO_START, eloKey, runElo, setElo, tennisSurface, type EloFile, type EloGame } from "../src/lib/elo.ts";
 import { updateDayBets, type DayBets } from "../src/lib/apostas-dia.ts";
 import { sportTiers } from "../src/lib/sport-card.ts";
 import { updateSportPicks, type PublicSportPicks } from "../src/lib/escolhas-modalidades.ts";
@@ -17,7 +19,7 @@ import type { SportRow } from "./recolher-modalidades.ts";
 
 type Tools = { read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void; now: Date; log: (line: string) => void; fetcher?: typeof fetch };
 export type Tally = Record<string, { n: number; previsto: number; certo: number }>;
-const DAY = 86_400_000, VERSION = 3, WORLD_VERSION = 4;
+const DAY = 86_400_000, VERSION = 4, WORLD_VERSION = 4;
 const APP = `${APP_URL}/api/modalidades?dia=`;
 /** Andebol e voleibol pedem uma chave que só o servidor tem. */
 const ELSEWHERE = ["handball", "volleyball"] as const;
@@ -40,7 +42,7 @@ const inside = (p: number) => Math.min(0.97, Math.max(0.03, p));
  * dizem o que viam antes de cada jogo; as apostas medem-se já com a correção dos que estão em uso.
  */
 export function buildPoints(group: string, parts: Array<[league: string, rows: SportRow[]]>, elo: EloFile | null): PointsLeague | null {
-  const games = parts.flatMap(([league, rows]) => rows.map(([, at, home, away, hs, as, season, extra]): PointsGame => ({ league, at, home, away, hs, as, season, ...(extra === 1 ? { neutral: true } : {}) }))).sort((a, b) => a.at - b.at);
+  const games = parts.flatMap(([league, rows]) => rows.map(([, at, home, away, hs, as, season, extra, , , basebol]): PointsGame => ({ league, at, home, away, hs, as, season, ...(extra === 1 ? { neutral: true } : {}), ...(basebol ? { titulares: basebol.l, batidas: basebol.b } : {}) }))).sort((a, b) => a.at - b.at);
   if (games.length < 200) return null;
   const cut = Math.floor(games.length * 0.6);
   let best = { k: 0.05, carry: 0.5, value: Infinity }, sd = { total: 0, margem: 0, equipa: 0 };
@@ -51,19 +53,24 @@ export function buildPoints(group: string, parts: Array<[league: string, rows: S
   }
   const params = elo?.ligas[group]?.parametros, sport = leaguesOf(group)[0].sport;
   const chances = params ? runElo(group, games.map((g): EloGame => ({ at: g.at, home: g.home, away: g.away, homeScore: g.hs, awayScore: g.as, season: g.season, neutral: g.neutral })), params).previsoes.map((f) => f.p) : null;
-  const model = newPointsModel(best.k, best.carry), council = newCouncil(), base = { sd: { margem: sd.margem, total: sd.total }, elo: ELO_START[group] ?? ELO_START.nba };
+  const model = newPointsModel(best.k, best.carry), council = newCouncil(), calendar = new Calendar(), notes = (council.calendario = newCalendar()), capped = new Calendar(), cappedNotes = (council.travado = newCalendar()), base = { sd: { margem: sd.margem, total: sd.total }, elo: ELO_START[group] ?? ELO_START.nba };
   const rows: CouncilRow[] = [], known: Array<{ i: number; home: number; away: number; mean: number }> = [], seasons = new Map<string, string>();
   games.forEach((game, i) => {
     for (const team of [game.home, game.away]) { const last = seasons.get(team); if (last !== undefined && last !== game.season) councilSeason(council, team, best.carry); seasons.set(team, game.season); }
     const mean = (model.ligas[game.league]?.media ?? 0) * 2, edge = model.casa, seen = learnGame(model, game);
     if (!seen) return;
+    calendar.notes(game.at, notes); capped.notes(game.at, cappedNotes);
     const before = { ...base, home: seen.home, away: seen.away, mean: mean || seen.home + seen.away, edge };
     if (seen.games >= 8) {
       rows.push({ x: councilValues(council, game, before), m: game.hs - game.as - seen.home + seen.away, t: game.hs + game.as - seen.home - seen.away });
       known.push({ i, home: seen.home, away: seen.away, mean: before.mean });
     }
     councilLearn(council, game, before);
+    calendar.add(eloKey(game.home), eloKey(game.away), game.hs, game.as, game.at, game.neutral);
+    capped.add(eloKey(game.home), eloKey(game.away), ...cappedScore(game.hs, game.as, sd.margem), game.at, game.neutral);
   });
+  // O que se publica já conhece o último dia.
+  calendar.notes(games[games.length - 1].at + DAY, notes); capped.notes(games[games.length - 1].at + DAY, cappedNotes);
   const { conselho, shifts } = learnCouncil(rows, sport), tally: Tally = {};
   // A forma dos resultados aprende-se só com os jogos anteriores aos da prova.
   const shapeOf = (from: number, to: number) => (isGoalSport(sport) ? learnShape(known.filter((k) => k.i >= from && k.i < to).map((k) => ({ home: k.home, away: k.away, hs: games[k.i].hs, as: games[k.i].as }))) : undefined);
@@ -100,18 +107,41 @@ function measureSets(sport: "tenis" | "voleibol", unit: string, matches: SetMatc
   return { medido, sets: learn(matches) };
 }
 
-/** O voleibol joga-se à melhor de cinco sets: as apostas saem da hipótese que o Elo dava antes de cada jogo. */
-export function buildVolley(group: string, rows: SportRow[], elo: EloFile | null): PointsLeague | null {
-  const params = elo?.ligas[group]?.parametros, sorted = [...rows].sort((a, b) => a[1] - b[1]);
-  if (!params || sorted.length < 400) return null;
-  const seen = runElo(group, sorted.map(([, at, home, away, homeScore, awayScore, season, extra]): EloGame => ({ at, home, away, homeScore, awayScore, season, neutral: extra === 1 })), params).previsoes;
-  if (seen.length !== sorted.length) return null;
-  const matches = sorted.flatMap((row, i): SetMatch[] => (seen[i].matches < 15 || Math.max(row[4], row[5]) !== 3 ? [] : [{ home: row[2], away: row[3], p: inside(seen[i].p), toWin: 3, sets: [row[4], row[5]], inner: row[9] ?? null, place: "todos" }]));
-  const { medido, sets } = measureSets("voleibol", "pontos", matches);
-  return setsOnly(medido, sets);
+/**
+ * O voleibol joga-se à melhor de cinco sets: as apostas saem da hipótese que havia antes de cada jogo. Homens e mulheres
+ * ensinam os mesmos especialistas; as apostas medem-se em cada prova, já com a correção deles quando está em uso.
+ */
+export function buildVolley(circuits: Array<[group: string, rows: SportRow[]]>, elo: EloFile | null): { voleibol: PublishedVolley; ligas: Record<string, PointsLeague> } | null {
+  const lines: Array<ChanceRow & { at: number; group: string; row: SportRow }> = [], states: Record<string, VolleyState> = {};
+  for (const [group, rows] of circuits) {
+    const params = elo?.ligas[group]?.parametros, sorted = rows.filter((r) => Math.max(r[4], r[5]) === 3).sort((a, b) => a[1] - b[1]);
+    if (!params || sorted.length < 400) continue;
+    const seen = runElo(group, sorted.map(([, at, home, away, homeScore, awayScore, season, extra]): EloGame => ({ at, home, away, homeScore, awayScore, season, neutral: extra === 1 })), params).previsoes;
+    if (seen.length !== sorted.length) continue;
+    const state = (states[group] = newVolley()), calendar = new Calendar(), points = new Calendar(), pointNotes = (state.pontos ??= newCalendar());
+    sorted.forEach((row, i) => {
+      const [, at, home, away, hs, as, , extra] = row, match = { at, home, away, neutral: extra === 1 }, p = inside(seen[i].p);
+      calendar.notes(at, state.calendario); points.notes(at, pointNotes);
+      if (seen[i].matches >= 15) lines.push({ x: volleyValues(state, match, p), y: hs > as ? 1 : 0, base: logit(p), at, group, row });
+      volleyLearn(state, { ...match, hs, as, pontos: row[9] });
+      const each = pointsPerSet(row[9], hs + as);
+      if (each) points.add(eloKey(home), eloKey(away), ...each, at, match.neutral);
+      calendar.add(eloKey(home), eloKey(away), hs, as, at, match.neutral);
+    });
+    calendar.notes(sorted[sorted.length - 1][1] + DAY, state.calendario); points.notes(sorted[sorted.length - 1][1] + DAY, pointNotes);
+  }
+  if (!lines.length) return null;
+  lines.sort((a, b) => a.at - b.at);
+  const { conselho, bases } = learnChances(lines, VOLLEY_EXPERTS.length), ligas: Record<string, PointsLeague> = {};
+  for (const group of Object.keys(states)) {
+    const matches = lines.flatMap(({ row, group: from }, i): SetMatch[] => (from !== group ? [] : [{ home: row[2], away: row[3], p: inside(1 / (1 + Math.exp(-bases[i]))), toWin: 3, sets: [row[4], row[5]], inner: row[9] ?? null, place: "todos" }]));
+    const { medido, sets } = measureSets("voleibol", "pontos", matches);
+    ligas[group] = setsOnly(medido, sets);
+  }
+  return { voleibol: publishVolley(conselho, states), ligas };
 }
 
-/** Os dois circuitos ensinam os mesmos especialistas; as apostas medem-se em cada um. */
+/** Os especialistas são os mesmos, mas cada circuito aprende os seus pesos: os das mulheres não serviam aos homens. */
 export function buildTennis(circuits: Array<[league: string, rows: SportRow[]]>, elo: EloFile | null): { tenis: PublishedTennis; ligas: Record<string, PointsLeague> } | null {
   const lines: Array<ChanceRow & { at: number; league: string; row: SportRow }> = [], state = newTennis();
   let last = 0;
@@ -121,24 +151,31 @@ export function buildTennis(circuits: Array<[league: string, rows: SportRow[]]>,
     const seen = runElo(league, sorted.map(([, at, home, away, homeScore, awayScore, season, extra]): EloGame => ({ at, home, away, homeScore, awayScore, season, surface: tennisSurface(String(extra), at) })), params).previsoes;
     // `runElo` salta um jogo de alguém contra si próprio, que não existe no ténis.
     if (seen.length !== sorted.length) continue;
+    const men = league === "atp", calendar = new Calendar(TENNIS_PACE), notes = state.jogos![men ? "h" : "m"].notas;
     sorted.forEach((row, i) => {
-      const match = { at: row[1], home: row[2], away: row[3], tournament: String(row[7]) }, p = seen[i].p;
-      if (seen[i].matches >= 15) lines.push({ x: tennisValues(state, match, p, league === "atp"), y: row[4] > row[5] ? 1 : 0, base: logit(p), at: row[1], league, row });
-      tennisLearn(state, { ...match, won: row[4] > row[5], sets: row[8] }, p);
+      const match = { at: row[1], home: row[2], away: row[3], tournament: String(row[7]) }, p = seen[i].p, share = gameShare(row[9]);
+      calendar.notes(row[1], notes);
+      if (seen[i].matches >= 15) lines.push({ x: tennisValues(state, match, p, men), y: row[4] > row[5] ? 1 : 0, base: logit(p), at: row[1], league, row });
+      tennisLearn(state, { ...match, won: row[4] > row[5], sets: row[8] ?? undefined, jogos: row[9] }, p, men);
+      if (share) calendar.add(eloKey(row[2]), eloKey(row[3]), ...share, row[1], true);
     });
+    calendar.notes(sorted[sorted.length - 1][1] + DAY, notes);
     last = Math.max(last, sorted[sorted.length - 1][1]);
   }
   if (!lines.length) return null;
   lines.sort((a, b) => a.at - b.at);
-  const { conselho, bases } = learnChances(lines, TENNIS_EXPERTS.length), ligas: Record<string, PointsLeague> = {};
-  for (const league of new Set(lines.map((l) => l.league))) {
-    const matches = lines.flatMap(({ row, league: own }, i): SetMatch[] => (own !== league || !row[8] ? [] : [{
+  const ligas: Record<string, PointsLeague> = {}, councils: Record<string, ChanceCouncil> = {};
+  for (const league of ["wta", "atp"]) {
+    const own = lines.filter((l) => l.league === league), { conselho, bases } = learnChances(own, TENNIS_EXPERTS.length);
+    councils[league] = conselho;
+    if (!own.length) continue;
+    const matches = own.flatMap(({ row }, i): SetMatch[] => (!row[8] ? [] : [{
       home: row[2], away: row[3], p: inside(1 / (1 + Math.exp(-bases[i]))), toWin: Math.max(...row[8]) >= 3 ? 3 : 2, sets: row[8], inner: row[9] ?? null, place: tennisSurface(String(row[7]), row[1]),
     }]));
     const { medido, sets } = measureSets("tenis", "jogos", matches);
     ligas[league] = setsOnly(medido, sets);
   }
-  return { tenis: publishTennis(conselho, state, last - 75 * DAY), ligas };
+  return { tenis: publishTennis(councils.wta, state, last - 75 * DAY, councils.atp), ligas };
 }
 
 type WorldState = { v: number; dia: string; modelos: PointsModel[]; medido: Tally; conselho: CouncilState; linhas: CouncilRow[] };
@@ -187,24 +224,30 @@ export async function learnWorld({ read, write, now, log, fetcher = fetch }: Too
 export async function collectPoints(tools: Tools): Promise<void> {
   const { read, write, now, log } = tools;
   const before = read<(PointsFile & { elo?: string; v?: number }) | null>("pontos.json", null), elo = read<EloFile | null>("elo.json", null);
-  const file = { v: VERSION, em: now.toISOString(), elo: elo?.em ?? "", ligas: { ...(before?.ligas ?? {}) }, tenis: before?.tenis };
+  const file = { v: VERSION, em: now.toISOString(), elo: elo?.em ?? "", ligas: { ...(before?.ligas ?? {}) }, tenis: before?.tenis, voleibol: before?.voleibol };
   // O histórico só muda quando o Elo muda: escusa de se medir tudo de meia em meia hora.
   if (before?.v !== VERSION || before.elo !== file.elo) {
     const rows = (slug: string) => read<SportRow[]>(`modalidades/${slug}.json`, []);
     const tiers = (built: PointsLeague) => Object.entries(built.medido).map(([key, m]) => `${key} ${Math.round(m!.previsto * 100)}/${Math.round(m!.certo * 100)}`).join(", ");
     const proof = (c: { ativo: boolean; n: number; ganho: number; intervalo: [number, number] }) => `${c.ganho}% [${c.intervalo.join(" a ")}] em ${c.n}${c.ativo ? ", em uso" : ""}`;
-    for (const group of TEAM_GROUPS) {
+    const isVolley = (group: string) => leaguesOf(group)[0].sport === "volleyball";
+    for (const group of TEAM_GROUPS.filter((g) => !isVolley(g))) {
       const parts = leaguesOf(group).map((l): [string, SportRow[]] => [l.slug, rows(l.slug)]);
-      const built = leaguesOf(group)[0].sport === "volleyball" ? buildVolley(group, parts[0][1], elo) : buildPoints(group, parts, elo);
+      const built = buildPoints(group, parts, elo);
       if (!built) continue;
       file.ligas[group] = built;
       log(`pontos ${group}: ${tiers(built)}`);
       if (built.conselho) log(`especialistas ${group}: margem ${proof(built.conselho.resultado.margem)}; total ${proof(built.conselho.resultado.total)}`);
     }
+    const volley = buildVolley(TEAM_GROUPS.filter(isVolley).map((g): [string, SportRow[]] => [g, rows(leaguesOf(g)[0].slug)]), elo);
+    if (volley) {
+      file.voleibol = volley.voleibol; Object.assign(file.ligas, volley.ligas);
+      log(`especialistas voleibol: ${proof(volley.voleibol.conselho)}; ${Object.entries(volley.ligas).map(([id, built]) => `${id} ${tiers(built)}`).join("; ")}`);
+    }
     const tennis = buildTennis([["atp", rows("atp")], ["wta", rows("wta")]], elo);
     if (tennis) {
       file.tenis = tennis.tenis; Object.assign(file.ligas, tennis.ligas);
-      log(`especialistas ténis: ${proof(tennis.tenis.conselho)}; ${Object.entries(tennis.ligas).map(([id, built]) => `${id} ${tiers(built)}`).join("; ")}`);
+      log(`especialistas ténis: mulheres ${proof(tennis.tenis.conselho)}; homens ${proof(tennis.tenis.homens ?? tennis.tenis.conselho)}; ${Object.entries(tennis.ligas).map(([id, built]) => `${id} ${tiers(built)}`).join("; ")}`);
     }
   }
   const world = await learnWorld(tools);

@@ -1,5 +1,7 @@
 import { specialsNow } from "../especiais.ts";
-import { loadEvolution, loadArchiveIndex, loadArchiveMonth, loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadDayBets, loadCounts, loadLiveMeasure, loadLiveTips, loadSummary } from "../dados.ts";
+import { loadAgents, loadEvolution, loadArchiveIndex, loadArchiveMonth, loadClubs, loadCouncil, loadElo, loadLeagueHistory, loadLearning, loadMarket, loadPoints, loadProfiles, loadPublicPicks, loadSeal, loadSeason, loadSportPicks, loadDayBets, loadCounts, loadLiveMeasure, loadMultis, loadLiveTips, loadSummary } from "../dados.ts";
+import { isOpenMulti } from "../../src/lib/multiplas.ts";
+import { recommendationsPaused } from "../acessos.ts";
 import { allPlaces } from "../lugares.ts";
 import { applySecurityHeaders, readQueryString, sendMethodNotAllowed, type ApiRequest, type ApiResponse } from "../http-utils.ts";
 
@@ -10,7 +12,7 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "GET") return sendMethodNotAllowed(res, "GET");
   const action = readQueryString(req, "action");
   /** O que entra na contagem do dia: quem abre a página não pode ver uma cópia de há dez minutos. */
-  const fresh = ["escolhas", "escolhas-modalidades", "especiais", "vivo", "contagem"].includes(action);
+  const fresh = ["escolhas", "escolhas-modalidades", "apostas-dia", "especiais", "vivo", "contagem"].includes(action);
   const send = (body: unknown, found: boolean) => {
     res.setHeader("Cache-Control", found ? fresh ? "public, s-maxage=60, stale-while-revalidate=120" : "public, s-maxage=600, stale-while-revalidate=3600" : "public, s-maxage=60");
     return res.status(200).json(body);
@@ -22,6 +24,10 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
   if (action === "aprendizagem") {
     const learning = await loadLearning();
     return send({ aprendizagem: learning }, Boolean(learning));
+  }
+  if (action === "agentes") {
+    const agents = await loadAgents();
+    return send({ agentes: agents }, Boolean(agents));
   }
   if (action === "escolhas") {
     const picks = await loadPublicPicks();
@@ -63,12 +69,17 @@ export default async function dadosHandler(req: ApiRequest, res: ApiResponse) {
     return send({ especiais: file }, Boolean(file));
   }
   if (action === "apostas-dia") {
-    const bets = process.env.RECOMMENDATIONS_PAUSED === "1" ? null : await loadDayBets();
+    const bets = (await recommendationsPaused()) ? null : await loadDayBets();
     return send({ apostas: bets }, Boolean(bets));
   }
   if (action === "contagem") {
     const counts = await loadCounts();
     return send({ contagem: counts }, Boolean(counts));
+  }
+  if (action === "multiplas") {
+    // As que estão por decidir vêm com a conversa, que as acompanha ao minuto; aqui seguem só as já fechadas.
+    const file = await loadMultis();
+    return send({ multiplas: file ? { ...file, lista: file.lista.filter((m) => !isOpenMulti(m)) } : null }, Boolean(file));
   }
   if (action === "vivo") {
     const live = await loadLiveTips();

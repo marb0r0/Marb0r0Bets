@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { betsOfGame, followBet, updateDayBets } from "./apostas-dia.ts";
 import type { SportTierBet } from "./apostas-modalidades.ts";
-import { periods, spanKey, updateCounts } from "./contagem.ts";
+import { periodOf, periods, spanKey, spanRange, sportsIn, updateCounts } from "./contagem.ts";
 import type { SavedPick } from "./day-picks.ts";
 import { liveGoals, livePoints, PLAIN_SHAPE, setGrid, type Cell } from "./distribuicoes.ts";
 import type { MultiSportEvent } from "./multi-sport-types.ts";
@@ -59,9 +59,10 @@ const pick = (day: string, won?: boolean): SavedPick => ({ day, tier: "normais",
 test("a contagem junta por dia, semana, mês e ano e não perde os dias antigos", () => {
   const old = updateCounts(null, [pick("2026-10-01", true), pick("2026-10-01", false)], [], Date.parse("2026-10-02T12:00:00Z"));
   const now = updateCounts(old, [pick("2026-12-25", true), pick("2026-12-25", false), pick("2026-12-26")], [pick("2026-12-25", true)], NOW);
-  assert.deepEqual(now.dias["2026-10-01"], { f: [2, 1, 1], d: { football: [2, 1, 1] } });
+  assert.deepEqual({ ...now.dias["2026-10-01"], g: undefined, gd: undefined }, { f: [2, 1, 1, 1.4], g: undefined, gd: undefined, d: { football: [2, 1, 1, 1.4] } });
+  assert.equal(now.dias["2026-10-01"].g?.f?.[0], 2, "o lucro conta as mesmas apostas");
   // Um dia que já só está a meio no registo fica como estava.
-  assert.deepEqual(updateCounts(now, [pick("2026-10-01", true)], [], NOW).dias["2026-10-01"], { f: [2, 1, 1], d: { football: [2, 1, 1] } });
+  assert.deepEqual(updateCounts(now, [pick("2026-10-01", true)], [], NOW).dias["2026-10-01"], now.dias["2026-10-01"]);
   const of = (span: "dia" | "semana" | "mes" | "ano", sport: "tudo" | "f" | "m" = "tudo") => periods(now, span, sport, "2026-12-25").map((p) => [p.label, p.launched, p.won, p.lost, p.open]);
   assert.deepEqual(of("dia"), [["Dia 26/12, por jogar", 1, 0, 0, 1], ["Hoje", 3, 2, 1, 0], ["Dia 1/10", 2, 1, 1, 0]]);
   assert.deepEqual(of("semana"), [["Esta semana", 4, 2, 1, 1], ["28/9 a 4/10", 2, 1, 1, 0]]);
@@ -69,4 +70,15 @@ test("a contagem junta por dia, semana, mês e ano e não perde os dias antigos"
   assert.deepEqual(of("ano", "m"), [["Este ano", 1, 1, 0, 0]]);
   assert.equal(spanKey("2026-12-27", "semana"), "2026-12-21");
   assert.deepEqual(periods(null, "dia", "tudo", "2026-12-25").map((p) => p.launched), [0]);
+});
+
+test("a contagem diz quantas se esperava acertar e soma o mesmo por tipo e por desporto", () => {
+  const day = "2026-12-25", legs = { day, pernas: [{ probability: 0.8 }, { probability: 0.5 }, { probability: 0.9, nula: true }] };
+  const file = updateCounts(null, [pick(day, true), pick(day, false), pick(day)], [{ ...pick(day, true), sport: "basketball" }], NOW, 60, [], [{ ...legs, won: false }]);
+  const all = periodOf(file, "dia", day, "tudo", day), parts = (["f", "m", "v", "e", "x"] as const).map((id) => periodOf(file, "dia", day, id, day)), sports = [...sportsIn(file, "dia", day, "d"), periodOf(file, "dia", day, "x", day)];
+  assert.deepEqual([all.launched, all.won, all.lost, all.open, Number(all.expected?.toFixed(3))], [5, 2, 2, 1, 2.5]);
+  for (const key of ["launched", "won", "lost", "open"] as const) for (const rows of [parts, sports]) assert.equal(rows.reduce((s, r) => s + r[key], 0), all[key], key);
+  // Uma contagem antiga não tem o previsto: fica por dizer, não a zero.
+  assert.equal(periodOf({ em: "", dias: { [day]: { f: [2, 1, 1] } } }, "sempre", "sempre", "tudo", day).expected, null);
+  assert.deepEqual([spanRange("2026-12-21", "semana"), spanRange("2026-02", "mes")], [["2026-12-21", "2026-12-27"], ["2026-02-01", "2026-02-28"]]);
 });

@@ -3,12 +3,13 @@ import { dayOf } from "../src/lib/day-picks.ts";
 import { pushDayBet, runAlerts } from "./avisos.ts";
 import { conversaTurn, lastPulse, type Pulse } from "./conversa.ts";
 import { isOpenLeg, isOpenMulti } from "../src/lib/multiplas.ts";
+import { recommendationsPaused } from "./acessos.ts";
 import { loadLiveTips, loadMultis, loadPublicPicks, loadSportPicks } from "./dados.ts";
 import { apiFootballKey } from "./env.ts";
 
 /** A aposta de hoje, quando a recolha já a escolheu. */
 async function dayBet(): Promise<number> {
-  if (process.env.RECOMMENDATIONS_PAUSED === "1") return 0;
+  if (await recommendationsPaused()) return 0;
   const today = dayOf(new Date().toISOString()), file = await loadPublicPicks();
   return pushDayBet(file?.destaques?.find((p) => p.day === today) ?? null);
 }

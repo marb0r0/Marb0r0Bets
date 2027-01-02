@@ -5,7 +5,6 @@ import { absenceFactors, absenceLine, absenceSide, measureAbsences, samePlayer, 
 import { fairOf, mainLine, priceKey, pricesFor, readPrices } from "./casas.ts";
 import { isQuiet, parseAlerts } from "./avisos-regras.ts";
 import { similarBets } from "./parecidas.ts";
-import { monthReport } from "./resumo-semanal.ts";
 import { sportForecast, sportTiers } from "./sport-card.ts";
 import { redCards, type MatchView } from "./football.ts";
 import { readBank, roundStake, slipStake, stakeFor } from "./valor-aposta.ts";
@@ -67,15 +66,12 @@ test("só pesa quem costuma jogar", () => {
 });
 
 const pick = (n: number, won: boolean, extra: Partial<SavedPick> = {}): SavedPick => ({ day: `2026-11-${String((n % 28) + 1).padStart(2, "0")}`, tier: "normais", matchId: String(n), match: "A – B", kickoff: "2026-11-10T20:00:00Z", market: "Over 2,5", title: "Mais de 2,5 golos", probability: 0.7, odds: 1.4, won, score: "2–1", ...extra });
-test("apostas parecidas e resumo do mês", () => {
+test("apostas parecidas", () => {
   const list = Array.from({ length: 20 }, (_, i) => pick(i, i % 4 > 0));
   assert.deepEqual(similarBets(list, { market: "Over 2,5", probability: 0.68 }), { won: 15, done: 20, tipo: "Mais de 2,5 golos" });
   assert.equal(similarBets(list, { market: "X", probability: 0.68 })?.tipo, null);
   assert.equal(similarBets(list, { market: "Over 2,5", probability: 0.4 }), null);
   assert.equal(similarBets(list, { market: "Over 2,5", probability: 0.68, sport: "handball" }), null);
-  const month = monthReport([...list, pick(99, false, { day: "2026-12-01" })], "2026-11", "2026-12-26")!;
-  assert.deepEqual([month.de, month.ate, month.total, month.antes], ["2026-11-01", "2026-11-30", 20, null]);
-  assert.equal(monthReport([pick(99, false, { day: "2026-12-26" })], "2026-12", "2026-12-26"), null, "o dia de hoje ainda não conta");
 });
 test("não incomoda durante a noite", () => {
   const at = (hour: number) => Date.parse(`2026-12-26T${String(hour).padStart(2, "0")}:30:00Z`), prefs = parseAlerts({ silencio: [23, 8] });

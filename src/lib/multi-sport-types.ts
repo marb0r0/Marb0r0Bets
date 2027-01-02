@@ -180,6 +180,8 @@ export type MultiSportEvent = {
   espnSlug?: string | null;
   /** Campeonato no nosso modelo de pontos, quando não é da ESPN. */
   leagueKey?: string | null;
+  /** Basebol: quem começa a lançar por cada equipa, quando já se sabe. */
+  titulares?: [home: string, away: string] | null;
   /** Nomes das duas equipas na fonte europeia, para pedir os últimos jogos. */
   slugs?: [home: string, away: string] | null;
   home: string;

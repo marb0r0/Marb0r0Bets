@@ -1,5 +1,6 @@
 import { sportExperts, type CouncilPart } from "../../lib/conselho-modalidades";
 import { TENNIS_EXPERTS } from "../../lib/conselho-tenis";
+import { VOLLEY_EXPERTS } from "../../lib/conselho-voleibol";
 import { SPORT_LEAGUES } from "../../lib/ligas-modalidades";
 import { pointsFile, WORLD } from "../../lib/pontos";
 import { SPORT_NAME } from "../../lib/sport-card";
@@ -20,8 +21,8 @@ export default function SportExperts() {
     const sport = council.sport as OtherSport;
     bySport.set(sport, [...(bySport.get(sport) ?? []), { id, name: GROUPS[id] ?? SPORT_LEAGUES.find((l) => l.grupo === id)?.name ?? id, ...council.resultado }]);
   }
-  const tennis = file.tenis?.conselho;
-  if (!bySport.size && !tennis) return null;
+  const tennis = file.tenis, volley = file.voleibol?.conselho;
+  if (!bySport.size && !tennis && !volley) return null;
   const list = (experts: ReadonlyArray<{ id: string; nome: string; ve: string }>) => (
     <details className="coupon-why"><summary>{experts.length} especialistas</summary><ul>{experts.map((e) => <li key={e.id}><b>{e.nome}:</b> {e.ve}</li>)}</ul></details>
   );
@@ -37,7 +38,8 @@ export default function SportExperts() {
             {list(sportExperts(sport))}
           </section>
         ))}
-        {tennis && <section><h4>Ténis</h4><dl><div><dt>ATP e WTA</dt><dd>Vencedor: {status(tennis)}.</dd></div></dl>{list(TENNIS_EXPERTS)}</section>}
+        {tennis && <section><h4>Ténis</h4><dl>{tennis.homens && <div><dt>ATP, homens</dt><dd>Vencedor: {status(tennis.homens)}.</dd></div>}<div><dt>{tennis.homens ? "WTA, mulheres" : "ATP e WTA"}</dt><dd>Vencedor: {status(tennis.conselho)}.</dd></div></dl>{list(TENNIS_EXPERTS)}</section>}
+        {volley && <section><h4>Voleibol</h4><dl><div><dt>Universitário, homens e mulheres</dt><dd>Vencedor: {status(volley)}.</dd></div></dl>{list(VOLLEY_EXPERTS)}</section>}
       </div>
     </div>
   );

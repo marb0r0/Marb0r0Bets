@@ -39,7 +39,7 @@ test("só a conta de administrador escreve ou apaga", async () => {
     return status;
   };
   try {
-    const as = (role: "admin" | "user") => `${getSessionCookieName()}=${createSessionToken(role)}`;
+    const as = (role: "admin" | "user") => `${getSessionCookieName()}=${createSessionToken(role, undefined, undefined, role === "user" ? "conta-de-teste" : undefined)}`;
     for (const method of ["POST", "DELETE"]) {
       assert.equal(await ask(method), 401);
       assert.equal(await ask(method, as("user")), 403);

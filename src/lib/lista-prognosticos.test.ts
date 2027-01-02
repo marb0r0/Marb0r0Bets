@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { entriesOf, groupByGame, passes, tallyOf, type GameInfo } from "./lista-prognosticos.ts";
+import { entriesOf, groupByGame, notCancelled, passes, tallyOf, type GameInfo } from "./lista-prognosticos.ts";
 import type { SpecialPick } from "./especiais.ts";
 import type { LivePick } from "./registo-vivo.ts";
 
@@ -25,4 +25,19 @@ test("filtros por desporto, tipo e categoria, e a contagem bate certo", () => {
 });
 test("um jogo que já devia ter começado e não tem marcador fica à espera", () => {
   assert.equal(groupByGame(list.filter((e) => e.pick.matchId === "2"), new Map([["2", info(-1)]]), NOW)[0].fase, "espera");
+});
+
+test("a aposta ao vivo entra no cartão do jogo, à frente enquanto ele decorre, e sai se for cancelada", () => {
+  const sent = (market: string, em: string) => ({ ...live, market, title: market, em }) as unknown as LivePick, vivo = [sent("a", "2026-12-28T12:00:00Z"), sent("b", "2026-12-28T12:20:00Z")];
+  const list = (fase: "in" | "post", cancelled: string[] = []) => groupByGame(entriesOf({ day: "2026-12-28", futebol: [pick("2", -1)], outras: [], vivo: notCancelled(vivo, cancelled), especiais: [] }), new Map<string, GameInfo>([["2", { sport: "football", fase, casa: "A", fora: "B", inicio: at(-1), liga: "", logos: [null, null], marcador: "1–0", detalhe: "" }]]), Date.parse(at(0))).map((g) => g.apostas.map((e) => e.pick.market));
+  assert.deepEqual(list("in"), [["b", "a", "1"]]);
+  assert.deepEqual(list("post"), [["1", "b", "a"]]);
+  assert.deepEqual(list("in", ["t:2|b"]), [["a", "1"]]);
+});
+
+test("a parte do jogo não aparece em inglês", () => {
+  const when = (minuto: string, sport?: string) => entriesOf({ day: "2026-12-28", futebol: [], outras: [], vivo: [{ ...live, minuto, sport } as unknown as LivePick], especiais: [] })[0].quando;
+  assert.equal(when("2nd", "tennis"), "2.º set, estava 1–0");
+  assert.equal(when("3rd", "hockey"), "3.º período, estava 1–0");
+  assert.equal(when("30'"), "30', estava 1–0");
 });

@@ -1,5 +1,5 @@
 /** Recolhe os números dos jogadores e publica as escolhas dos mercados especiais. Corre dentro de recolher.ts. */
-import { chooseSpecials, isOpenSpecial, reserveSpecials, SOURCE_NAME, learnPlayers, learnTeams, CARD_STATS, PLAYER_STATS, playerCandidates, playerSeen, proven, settleSpecial, teamCandidates, teamSeen, type NextGame, type PlayerFile, type PlayerGame, type PlayerLine, type SpecialFile, type SpecialPick, type TeamRow } from "../src/lib/especiais.ts";
+import { chooseSpecials, isOpenSpecial, reserveSpecials, SOURCE_NAME, learnPlayers, learnTeams, CARD_STATS, PLAYER_STATS, playerCandidates, playerSeen, proven, settleSpecial, teamCandidates, teamSeen, type NextGame, type PlayerFile, type PlayerGame, type SpecialFile, type SpecialPick, type TeamRow } from "../src/lib/especiais.ts";
 import { APP_URL } from "../src/lib/app-url.ts";
 import { packHistory, type MonthGame } from "../src/lib/espn-month.ts";
 import { BREAK_PROOF, type NbaGame, type NbaLive } from "../src/lib/conversa-nba.ts";
@@ -12,7 +12,7 @@ import { PRIORITY_LEAGUE_IDS } from "../src/lib/priority-leagues.ts";
 import { plainName } from "../src/lib/nome-equipa.ts";
 import { collectNfl, teamCode, type NflSaved } from "./nfl-jogadores.ts";
 import { readPeriods, readQuarters, type QuarterGame } from "../src/lib/ritmo-nba.ts";
-import { EARLY, earlyCandidates, learnPace, meansOf, type Known } from "../src/lib/cantos-vivo.ts";
+import { EARLY, earlyCandidates, learnPace, meansOf, timedCornerLeagues, type Known } from "../src/lib/cantos-vivo.ts";
 import { PACE_PROOF, type PaceModel } from "../src/lib/conversa-cantos.ts";
 import { playKinds, readPace, type Pace } from "../src/lib/ritmo.ts";
 import { readBox, readRosters } from "../src/lib/especiais-leitura.ts";
@@ -183,7 +183,8 @@ export async function collectSpecials(tools: Tools): Promise<SpecialPick[]> {
   pool.push(...teamCandidates(booked.models, soon.filter((g) => g.dif !== undefined), booked.prova, (g) => leagueOf.get(g.id) ?? ""));
   log(`amarelos: ${booked.jogos} jogos de prova, ${Object.values(booked.prova).filter(proven).length} de ${Object.keys(booked.prova).length} tipos com prova`);
   const priced = soon.filter((g) => g.dif !== undefined && withPace.has(leagueOf.get(g.id) ?? "")).flatMap((g) => { const model = teams.models.get(leagueOf.get(g.id) ?? ""), means = model ? meansOf(model, g.casa, g.fora, g.dif) : {}; return means.cantos || means.alvo || means.remates ? [{ g, means }] : []; });
-  pool.push(...priced.flatMap(({ g, means }) => (means.cantos ? earlyCandidates(g, means.cantos, pace.curvas.cantos, pace.prova) : [])));
+  const timedCorners = timedCornerLeagues(known, now);
+  pool.push(...priced.flatMap(({ g, means }) => (means.cantos && timedCorners.has(leagueOf.get(g.id) ?? "") ? earlyCandidates(g, means.cantos, pace.curvas.cantos, pace.prova) : [])));
   // Os jogos já começados ficam com as médias de antes: a recolha corre a meio deles e não as pode perder nem refazer.
   const older = read<PaceModel | null>("ritmo.json", null)?.medias ?? {}, going = Object.fromEntries(Object.entries(older).filter(([, m]) => m.inicio !== undefined && m.inicio <= now && now - m.inicio < 3 * 3_600_000));
   write("ritmo.json", { em: new Date(now).toISOString(), curvas: pace.curvas, folgas: pace.folgas, prova: pace.prova, jogos: pace.jogos, medias: { ...going, ...Object.fromEntries(priced.map(({ g, means }) => [g.id, { ...means, inicio: Date.parse(g.inicio) }])) } } satisfies PaceModel);

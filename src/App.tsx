@@ -3,6 +3,7 @@ import {
   Activity,
   BrainCircuit,
   CalendarDays,
+  CircleHelp,
   ChevronLeft,
   ChevronRight,
   Crosshair,
@@ -20,6 +21,7 @@ import {
   Trophy,
   Wallet,
   X,
+  ShieldCheck,
   SlidersHorizontal,
 } from "lucide-react";
 import {
@@ -80,6 +82,8 @@ import { clampOffset, dayOffset, dayText, MAX_DAY_OFFSET } from "./lib/calendar-
 import CodigoBetclic from "./components/CodigoBetclic";
 import { applyRole, isAdmin, lastSession, rememberSession } from "./lib/role";
 import AccessGate from "./components/AccessGate";
+import { useDuvidasNovas } from "./lib/duvidas-client";
+import { pageHidden, setControls, useControls } from "./lib/controlos";
 import AppErrorBoundary, { PanelSkeleton } from "./components/AppErrorBoundary";
 import type { HubTab } from "./components/IntelligenceHub";
 import { NotificationToggle, OfflineIndicator, PWAInstallButton } from "./components/PWAStatus";
@@ -96,6 +100,9 @@ const BetSlipDrawer = lazy(() =>
 );
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const Prognosticos = lazy(() => import("./components/PrognosticosPage"));
+const DuvidasPage = lazy(() => import("./components/DuvidasPage"));
+const AdminPage = lazy(() => import("./components/AdminPage"));
+const LucroTopo = lazy(() => import("./components/LucroTopo"));
 const MultiplasPage = lazy(() => import("./components/MultiplasPage"));
 const DayPicksPage = lazy(() => import("./components/DayPicksPage"));
 const DecisionScannerConnected = lazy(() => import("./components/DecisionScannerConnected"));
@@ -145,6 +152,7 @@ import type { ForecastRecord, Page, SlipPick } from "./types";
 import { PAGE_LABELS } from "./types";
 import AvisosMarcador from "./components/AvisosMarcador";
 import type { ResultsView } from "./components/Resultados";
+import type { Span } from "./lib/contagem";
 import { readBank, slipStake } from "./lib/valor-aposta";
 import { usePorLer } from "./hooks/useConversa";
 import { useCopia } from "./hooks/useCopia";
@@ -164,6 +172,8 @@ const NAV_ITEMS: Array<{ page: Page; icon: typeof LayoutDashboard; more?: boolea
   { page: "As minhas apostas", icon: Wallet, more: true },
   { page: "Equipas e ligas", icon: Trophy, more: true },
   { page: "Modelos e auditoria", icon: BrainCircuit, more: true },
+  { page: "Dúvidas", icon: CircleHelp, more: true },
+  { page: "Administração", icon: ShieldCheck, more: true },
 ];
 
 // A página inicial vem ao mesmo tempo que a sessão e os jogos, e não depois deles.
@@ -177,7 +187,10 @@ function PorLer() {
 
 export default function App() {
   const [chosenPage, setPage] = useState<Page>("Visão geral");
-  const page: Page = chosenPage === "Modelos e auditoria" && !isAdmin() ? "Visão geral" : chosenPage;
+  const controls = useControls();
+  const [asking, setAsking] = useState(false), novas = useDuvidasNovas(asking);
+  const page: Page = pageHidden(chosenPage, controls) ? "Visão geral" : chosenPage;
+  const [lockNote, setLockNote] = useState("");
   const [authState, setAuthState] = useState<"checking" | "locked" | "unconfigured" | "authenticated">("checking");
   const authStateRef = useRef(authState);
   authStateRef.current = authState;
@@ -185,7 +198,7 @@ export default function App() {
   const [intelligenceTab, setIntelligenceTab] = useState<HubTab>("decisions");
   const [betsTab, setBetsTab] = useState<"performance" | "slip" | "analysis" | "simulator">("performance");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [resultsView, setResultsView] = useState<ResultsView>("geral");
+  const [resultsView, setResultsView] = useState<ResultsView>("contagem"), [resultsSpan, setResultsSpan] = useState<Span>("dia");
   const [teamsView, setTeamsView] = useState<"minhas" | "ligas" | "modalidades">("minhas"), followsTeams = useFavorites().some((f) => !f.match), shownTeams = teamsView === "minhas" && !followsTeams ? "ligas" : teamsView;
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   // O desporto escolhido é o mesmo em Hoje, Jogos e Prognósticos.
@@ -321,6 +334,8 @@ export default function App() {
     () => (degradedLiveCategoriesKey ? degradedLiveCategoriesKey.split("|") : []),
     [degradedLiveCategoriesKey]
   );
+  /** AAAA-MM-DD para a distância a hoje. */
+  const offsetOf = (day: string) => clampOffset(dayOffset(day.replace(/-/g, ""), footballDateKey(0)));
   const handleCloseSlipDrawer = useCallback(() => setSlipDrawerOpen(false), []);
   const handleCloseInspectedMatch = useCallback(() => setInspectedMatchId(null), []);
   const handleCloseCommandPalette = useCallback(() => setCommandPaletteOpen(false), []);
@@ -405,6 +420,7 @@ export default function App() {
       if (!active) return;
       setAuthEnabled(data.authEnabled !== false);
       const role = data.role === "user" ? "user" : "admin", inside = response.ok && data.authenticated === true;
+      setControls(data.controlos);
       if (inside || response.ok || response.status === 401) rememberSession(window.localStorage, inside ? role : null);
       if (inside && applyRole(role, window.localStorage)) return window.location.reload();
       setAuthState(inside ? "authenticated" : response.status === 503 ? "unconfigured" : "locked");
@@ -412,13 +428,34 @@ export default function App() {
     return () => { active = false; };
   }, []);
 
+  // O administrador pode terminar esta sessão ou mudar o que se vê: confirma-se ao voltar à app e de 5 em 5 minutos.
+  useEffect(() => {
+    if (authState !== "authenticated" || !authEnabled) return;
+    let last = Date.now();
+    const look = async () => {
+      if (document.visibilityState !== "visible" || Date.now() - last < 60_000) return;
+      last = Date.now();
+      const response = await fetch("/api/auth/session", { cache: "no-store" }).catch(() => null);
+      const data = response?.ok ? await response.json().catch(() => null) : null;
+      if (!data) return;
+      if (data.authenticated === false) { rememberSession(window.localStorage, null); setControls(data.controlos); setLockNote("A tua sessão acabou. Entra outra vez."); setAuthState("locked"); return; }
+      setControls(data.controlos);
+    };
+    const timer = window.setInterval(() => void look(), 5 * 60_000), back = () => void look();
+    document.addEventListener("visibilitychange", back);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", back); };
+  }, [authState, authEnabled]);
+
   const syncFailure = syncStatus === "error" ? getSyncFailure() : null;
 
   const signOut = async () => {
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      // A resposta diz o que a página de entrada mostra, como o link para criar conta.
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      setControls(((await response.json().catch(() => null)) as { controlos?: unknown } | null)?.controlos);
     } finally {
       rememberSession(window.localStorage, null);
+      setLockNote("");
       setAuthState("locked");
     }
   };
@@ -922,7 +959,7 @@ export default function App() {
       for (const row of loadHistoricalResults(window.localStorage)) have.set(row.leagueId, (have.get(row.leagueId) ?? 0) + 1);
       const wanted = [...new Set(matches.filter((m) => m.phase !== "post").map((m) => m.leagueId))]
         .filter((id) => (COLLECTED_LEAGUE_IDS.includes(id) || OPEN_LEAGUE_IDS.has(id)) && (force || (have.get(id) ?? 0) < 150) && !freeHistoryLeaguesRef.current.has(id))
-        .slice(0, 10);
+        .slice(0, 20);
       const collected = await Promise.all(wanted.map(async (id) => ({ id, rows: await fetchLeagueHistory(id) })));
       const rows = collected.flatMap((item) => item.rows);
       if (rows.length > 0) {
@@ -932,7 +969,7 @@ export default function App() {
         if (merged.imported > 0) applyLocalHistoryToCurrentBoard();
       }
       const { bootstrapActiveLeaguesHistory } = await import("./lib/historical-sync");
-      const report = await bootstrapActiveLeaguesHistory(window.localStorage, matches.filter((m) => !OPEN_LEAGUE_IDS.has(m.leagueId)), {
+      const report = await bootstrapActiveLeaguesHistory(window.localStorage, matches.filter((m) => !OPEN_LEAGUE_IDS.has(m.leagueId) && !COLLECTED_LEAGUE_IDS.includes(m.leagueId)), {
         daysBack: force ? 28 : 21,
         targetMinMatches: 25,
         maxLeaguesPerRun: force ? 8 : 4,
@@ -1442,8 +1479,10 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, [page]);
 
+  useEffect(() => { setAsking(authState === "authenticated" && authEnabled); }, [authState, authEnabled]);
+
   if (authState !== "authenticated") {
-    return <AccessGate status={authState} onAuthenticated={(role) => { rememberSession(window.localStorage, role); if (applyRole(role, window.localStorage)) window.location.reload(); else setAuthState("authenticated"); }} />;
+    return <AccessGate status={authState} note={lockNote} onAuthenticated={(role) => { rememberSession(window.localStorage, role); if (applyRole(role, window.localStorage)) window.location.reload(); else setAuthState("authenticated"); }} />;
   }
 
   if (pausedUntil) return <PauseScreen until={pausedUntil} />;
@@ -1472,7 +1511,7 @@ export default function App() {
         </div>
 
         <nav className="sidebar-nav" aria-label="Navegação principal">
-          {NAV_ITEMS.filter((item) => item.page !== "Modelos e auditoria" || isAdmin()).map(({ page: target, icon: Icon, more }) => (
+          {NAV_ITEMS.filter((item) => !pageHidden(item.page, controls)).map(({ page: target, icon: Icon, more }) => (
             <Fragment key={target}>
             <button
               type="button"
@@ -1488,12 +1527,13 @@ export default function App() {
               <Icon size={18} />
               <span>{PAGE_LABELS[target]}</span>
               {target === "Conversa ao vivo" && <PorLer />}
+              {target === "Dúvidas" && novas && <b className="nav-novas" role="img" aria-label="Mensagem nova">1</b>}
             </button>
             </Fragment>
           ))}
         </nav>
 
-        <CodigoBetclic />
+        {controls.publicidade && <CodigoBetclic />}
         <div className="sidebar-footer">
           <div className="sidebar-tools-footer">
             <div className="sidebar-quick">
@@ -1616,6 +1656,8 @@ export default function App() {
               <Search size={17} />
             </button>
 
+            {(controls.lucro || isAdmin()) && <AppErrorBoundary resetKey={page} sectionLabel="Lucro"><Suspense fallback={null}><LucroTopo /></Suspense></AppErrorBoundary>}
+
             <button
               type="button"
               className={slip.length > 0 ? "slip-trigger has-picks" : "slip-trigger"}
@@ -1646,8 +1688,8 @@ export default function App() {
               type="button"
               className="icon-square-btn"
               onClick={() => void refresh(true)}
-              title="Atualizar feed ESPN"
-              aria-label="Atualizar feed ESPN"
+              title="Atualizar"
+              aria-label="Atualizar"
             >
               <RefreshCw size={16} className={refreshing ? "spin" : ""} />
             </button>
@@ -1663,11 +1705,13 @@ export default function App() {
 
             {(page === "Jogos e mercados" ||
               page === "Scanner e simulador" ||
-              page === "Resultados" ||
+              (page === "Resultados" && resultsView === "contagem") ||
               page === "1 a 1 milhão") && (
               <DayPicker today={footballDateKey(0)} offset={dateOffset} onChange={setDateOffset} />
             )}
           </div>
+
+          {controls.aviso && <div className="notice-box is-slim aviso-geral" role="status"><span>{controls.aviso}</span></div>}
 
           {error && (
             <div className="notice-box error app-error-banner">
@@ -1723,7 +1767,7 @@ export default function App() {
                   onSeeAll={() => setPage("Jogos e mercados")}
                   sport={sportTab}
                   onSport={setSportTab}
-                  onSeeResults={() => { setResultsView("resumo"); setPage("Resultados"); }}
+                  onSeeResults={(span = "dia", day) => { setResultsView("contagem"); setResultsSpan(span); if (day) setDateOffset(offsetOf(day)); setPage("Resultados"); }}
                   onSeePicks={() => setPage("Scanner e simulador")}
                   renderFullPanel={() => (
                     <OverviewPage
@@ -1854,7 +1898,7 @@ export default function App() {
 
           {page === "Resultados" && (
             <AppErrorBoundary resetKey={page} sectionLabel="Resultados">
-              <Suspense fallback={<PanelSkeleton label="A carregar resultados…" />}><Resultados view={resultsView} onView={setResultsView} day={isoDay} onDay={(day) => setDateOffset(clampOffset(dayOffset(day.replace(/-/g, ""), footballDateKey(0))))} /></Suspense>
+              <Suspense fallback={<PanelSkeleton label="A carregar resultados…" />}><Resultados view={resultsView} onView={setResultsView} day={isoDay} onDay={(day) => setDateOffset(offsetOf(day))} span={resultsSpan} onSpan={setResultsSpan} /></Suspense>
             </AppErrorBoundary>
           )}
 
@@ -1868,7 +1912,7 @@ export default function App() {
                   onOpenGame={(id, kickoff) => openGameAt(kickoff, id)}
                   onOpenSport={openSport}
                   onPicks={() => setPage("Scanner e simulador")}
-                  onResults={() => { setResultsView("geral"); setPage("Resultados"); }}
+                  onResults={() => { setResultsView("contagem"); setPage("Resultados"); }}
                 />
               </Suspense>
             </AppErrorBoundary>
@@ -1890,6 +1934,18 @@ export default function App() {
               <Suspense fallback={<PanelSkeleton label="A carregar desafio 1 a 1 milhão…" />}>
                 <Challenge1to1M dateOffset={dateOffset} />
               </Suspense>
+            </AppErrorBoundary>
+          )}
+
+          {page === "Dúvidas" && (
+            <AppErrorBoundary resetKey={page} sectionLabel="Dúvidas">
+              <Suspense fallback={<PanelSkeleton label="A abrir as dúvidas…" />}><DuvidasPage novas={novas} onGo={(to) => { if (to === "preferencias") openPreferences(); else setPage(pageFromUrl(`?pagina=${to}`) ?? "Visão geral"); }} /></Suspense>
+            </AppErrorBoundary>
+          )}
+
+          {page === "Administração" && (
+            <AppErrorBoundary resetKey={page} sectionLabel="Administração">
+              <Suspense fallback={<PanelSkeleton label="A carregar a administração…" />}><AdminPage onDatabase={openDatabase} /></Suspense>
             </AppErrorBoundary>
           )}
 
@@ -2077,7 +2133,7 @@ export default function App() {
             { page: "Conversa ao vivo" as Page, icon: MessagesSquare },
             { page: "Resultados" as Page, icon: Activity },
           ] as const
-        ).map((item) => {
+        ).filter((item) => !pageHidden(item.page, controls)).map((item) => {
           const Icon = item.icon;
           const active = page === item.page && !mobileNavOpen;
           return (
@@ -2106,7 +2162,9 @@ export default function App() {
             page === "Múltiplas" ||
             page === "As minhas apostas" ||
             page === "1 a 1 milhão" ||
-            page === "Modelos e auditoria"
+            page === "Modelos e auditoria" ||
+            page === "Dúvidas" ||
+            page === "Administração"
               ? "mobile-nav-btn active"
               : "mobile-nav-btn"
           }
@@ -2115,6 +2173,7 @@ export default function App() {
         >
           <Menu size={19} />
           <span>Mais</span>
+          {novas && <b className="nav-novas" role="img" aria-label="Mensagem nova em Dúvidas">1</b>}
         </button>
       </nav>
     </div>

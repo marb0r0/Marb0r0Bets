@@ -12,6 +12,7 @@ import type { Evolution } from "./evolucao.ts";
 import type { LiveMeasure } from "./vivo-medida.ts";
 import type { LiveFile } from "./conversa.ts";
 import type { CountFile } from "./contagem.ts";
+import type { MultiFile } from "./multiplas.ts";
 import type { PlacesFile } from "./lugares.ts";
 import type { PublicSportPicks } from "./escolhas-modalidades.ts";
 import type { PointsFile } from "./pontos.ts";
@@ -65,6 +66,13 @@ export function fetchSeal(): Promise<SealStatus | null> {
   return seal;
 }
 
+let multis: Promise<MultiFile | null> | null = null, multisAt = 0;
+/** As múltiplas já fechadas, dos últimos dois meses. As de agora vêm com a conversa. */
+export function fetchMultis(): Promise<MultiFile | null> {
+  if (Date.now() - multisAt > 10 * 60_000) multis = null;
+  if (!multis) { multisAt = Date.now(); multis = get<{ multiplas: MultiFile | null }>("multiplas").then((r) => { if (!r?.multiplas) multis = null; return r?.multiplas ?? null; }); }
+  return multis;
+}
 let clubs: Promise<ClubEloFile | null> | null = null;
 export function fetchClubs(): Promise<ClubEloFile | null> {
   clubs ??= get<{ clubes: ClubEloFile | null }>("clubes").then((r) => { if (!r?.clubes?.clubes) clubs = null; return r?.clubes?.clubes ? r.clubes : null; });

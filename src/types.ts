@@ -9,6 +9,8 @@ export type Page =
   | "Múltiplas"
   | "Resultados"
   | "Modelos e auditoria"
+  | "Dúvidas"
+  | "Administração"
   | "As minhas apostas"
   | "1 a 1 milhão";
 
@@ -21,6 +23,8 @@ export const PAGE_LABELS: Record<Page, string> = {
   "As minhas apostas": "Apostas",
   "Equipas e ligas": "Equipas",
   "Modelos e auditoria": "Análise avançada",
+  "Dúvidas": "Dúvidas",
+  "Administração": "Administração",
   "Múltiplas": "Múltiplas",
   "Resultados": "Resultados",
   "1 a 1 milhão": "1 a 1 milhão",

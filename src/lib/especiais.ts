@@ -317,11 +317,12 @@ export const SOURCE_NAME: Record<SpecialSource, string> = { equipas: "Cantos, re
 export const outText = (p: { fonte?: string }): string => (p.fonte === "futebol" ? "Não está no onze inicial." : "Está dado como ausente.");
 export const SPECIAL_SPORT: Record<SpecialSource, "football" | OtherSport> = { equipas: "football", futebol: "football", nba: "basketball", nhl: "hockey", nfl: "american-football" };
 const KIND: Record<Stat, string> = { cantos: "Cantos", remates: "Remates", alvo: "Remates à baliza", cedo: "Cantos antes do minuto 10", amarelos: "Cartões amarelos", pontos: "Pontos", triplos: "Triplos", ressaltos: "Ressaltos", assistencias: "Assistências", passe: "Jardas de passe", corrida: "Jardas de corrida", rececao: "Jardas de receção", rececoes: "Receções", td: "Touchdowns" };
+export const specialName = (p: Pick<SpecialPick, "fonte" | "estat">): string => `${KIND[p.estat]}, ${{ equipas: "equipas", futebol: "jogadores", nba: "NBA", nhl: "NHL", nfl: "NFL" }[p.fonte]}`;
 /** Como correu cada tipo de aposta, dos mais jogados para os menos. O que não contou não entra. */
 export function specialRecord(list: readonly SpecialPick[]): Array<{ id: string; nome: string; n: number; certas: number; previstas: number }> {
   const rows = new Map<string, { id: string; nome: string; n: number; certas: number; previstas: number }>();
   for (const p of list) if (p.won !== undefined && !p.nula) {
-    const id = `${p.fonte}|${p.estat}`, row = rows.get(id) ?? { id, nome: `${KIND[p.estat]}, ${{ equipas: "equipas", futebol: "jogadores", nba: "NBA", nhl: "NHL", nfl: "NFL" }[p.fonte]}`, n: 0, certas: 0, previstas: 0 };
+    const id = `${p.fonte}|${p.estat}`, row = rows.get(id) ?? { id, nome: specialName(p), n: 0, certas: 0, previstas: 0 };
     rows.set(id, { ...row, n: row.n + 1, certas: row.certas + (p.won ? 1 : 0), previstas: row.previstas + p.probability });
   }
   return [...rows.values()].sort((a, b) => b.n - a.n || a.nome.localeCompare(b.nome, "pt-PT"));

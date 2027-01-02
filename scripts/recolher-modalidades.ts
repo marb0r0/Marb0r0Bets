@@ -9,10 +9,16 @@ const REQUESTS_PER_RUN = 90, DAILY_REQUESTS = 60;
 const monthsBack = (league: SportLeague) => (league.diario ? 26 : league.sport === "tennis" ? 38 : 74);
 const MONTHS_BACK = Math.max(...HISTORY_LEAGUES.map(monthsBack));
 
-/** Uma linha por jogo: id, início, casa, fora, pontos da casa, pontos de fora, época, campo neutro (1) ou torneio, sets e, no ténis e no voleibol, jogos ou pontos somados de todos os sets. */
-export type SportRow = [id: string, at: number, home: string, away: string, hs: number, as: number, season: string, extra: 0 | 1 | string, sets?: [number, number], parciais?: [number, number]];
+/** Uma linha por jogo: id, início, casa, fora, pontos da casa, pontos de fora, época, campo neutro (1) ou torneio, sets e no ténis e no voleibol, jogos ou pontos somados de todos os sets e, no basebol, quem começou a lançar e as batidas. */
+export type SportRow = [id: string, at: number, home: string, away: string, hs: number, as: number, season: string, extra: 0 | 1 | string, sets?: [number, number] | null, parciais?: [number, number] | null, basebol?: Starters];
+/** Basebol: o lançador inicial de cada equipa e as batidas de cada uma. */
+export type Starters = { l: [home: string, away: string]; b?: [home: number, away: number] };
 
-type Competitor = { homeAway?: string; score?: string; winner?: boolean; team?: { displayName?: string }; athlete?: { displayName?: string }; linescores?: Array<{ winner?: boolean; value?: number }> };
+type Competitor = { homeAway?: string; score?: string; winner?: boolean; team?: { displayName?: string }; athlete?: { displayName?: string }; linescores?: Array<{ winner?: boolean; value?: number }>; probables?: Array<{ athlete?: { id?: string } }>; statistics?: Array<{ abbreviation?: string; displayValue?: string }> };
+function starters(sides: Array<Competitor | undefined>): Starters | null {
+  const [h, a] = sides.map((c) => c?.probables?.[0]?.athlete?.id), [hb, ab] = sides.map((c) => Number(c?.statistics?.find((s) => s.abbreviation === "H")?.displayValue ?? NaN));
+  return h && a ? { l: [h, a], ...(Number.isInteger(hb) && Number.isInteger(ab) ? { b: [hb, ab] } : {}) } : null;
+}
 /** Soma dos jogos ou pontos de todos os sets. `null` se faltar algum. */
 function sumSets(sides: Array<Competitor | undefined>, played: number): [number, number] | null {
   const lines = sides.map((p) => (p?.linescores ?? []).map((x) => Number(x.value ?? NaN)));
@@ -35,7 +41,9 @@ export function readSportRows(league: string, payload: unknown): SportRow[] {
       // Uma desistência deixa os sets a meio: o vencedor conta, os sets não.
       const complete = Math.max(...sets) >= 2 && sets[h?.winner ? 0 : 1] > sets[h?.winner ? 1 : 0] && !/retired/i.test(c.status.type.name ?? "");
       const games = complete ? sumSets([h, a], sets[0] + sets[1]) : null;
-      return [[c.id, at, hn, an, h?.winner ? 1 : 0, a?.winner ? 1 : 0, "", event.name ?? "", ...(complete ? [sets, ...(games ? [games] : [])] : [])] as SportRow];
+      const row: SportRow = [c.id, at, hn, an, h?.winner ? 1 : 0, a?.winner ? 1 : 0, "", event.name ?? ""];
+      if (complete) row.push(sets, ...(games ? [games] : []));
+      return [row];
     }));
   }
   const conf = sportLeague(league);
@@ -51,6 +59,8 @@ export function readSportRows(league: string, payload: unknown): SportRow[] {
     const season = String(event.season?.year ?? ""), points = conf?.sport === "volleyball" ? sumSets([h, a], hs + as) : null;
     const row: SportRow = [event.id, at, hn, an, hs, as, conf ? seasonOf(conf, at, season) : season, c.neutralSite ? 1 : 0];
     if (points) row.push([hs, as], points);
+    const pitchers = conf?.sport === "baseball" ? starters([h, a]) : null;
+    if (pitchers) row.push(null, null, pitchers);
     return [row];
   });
 }
@@ -66,6 +76,13 @@ export function readSetLines(league: string, payload: unknown): Array<[id: strin
 }
 
 type Progress = Record<string, string>;
+const HOUR = 3_600_000;
+/** Campeonatos com apostas em jogadores por fechar em jogos que já devem ter acabado. */
+export function waitingLeagues(picks: ReadonlyArray<{ fonte?: string; kickoff: string; won?: boolean; nula?: boolean }>, now: number): Set<string> {
+  return new Set(picks.flatMap((p) => ((p.fonte === "nba" || p.fonte === "nhl") && p.won === undefined && !p.nula && now - Date.parse(p.kickoff) > 2.5 * HOUR ? [p.fonte] : [])));
+}
+/** O mês atual volta a ler-se de seis em seis horas; com apostas à espera do resultado, de hora a hora. */
+export const readAgainAfter = (slug: string, current: boolean, waiting: ReadonlySet<string>): number => (current && waiting.has(slug) ? 50 / 60 : 6) * HOUR;
 type Tools = {
   read: <T>(name: string, fallback: T) => T; write: (name: string, value: unknown) => void;
   now: Date; wait: number; log: (line: string) => void;
@@ -75,14 +92,16 @@ export async function collectSports({ read, write, now, wait, log }: Tools): Pro
   const nowMs = now.getTime(), since = (months: number) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - months, 1);
   const progress = read<Progress>("modalidades/estado.json", {});
   // A versão 3 junta os sets do ténis: lê esses meses de novo, sem deitar fora o que já havia.
-  const fresh = !["3", "4", "5"].includes(progress.versao);
+  const fresh = !["3", "4", "5", "6"].includes(progress.versao);
   if (fresh) for (const key of Object.keys(progress)) if (/^(atp|wta):/.test(key)) delete progress[key];
   // A versão 5 junta os jogos de cada set no ténis e os pontos no voleibol.
-  if (progress.versao !== "5") for (const key of Object.keys(progress)) if (/^(atp|wta|(wo)?mens-college-volleyball):/.test(key)) delete progress[key];
-  progress.versao = "5";
+  if (!["5", "6"].includes(progress.versao)) for (const key of Object.keys(progress)) if (/^(atp|wta|(wo)?mens-college-volleyball):/.test(key)) delete progress[key];
+  // A versão 6 junta os lançadores do basebol.
+  if (progress.versao !== "6") for (const key of Object.keys(progress)) if (key.startsWith("mlb:")) delete progress[key];
+  progress.versao = "6";
   const elo = read<EloFile>("elo.json", { em: "", ligas: {} });
   const rows = new Map(HISTORY_LEAGUES.map(({ slug: l }) => [l, new Map(read<SportRow[]>(`modalidades/${l}.json`, []).map((r) => [r[0], r]))]));
-  const changed = new Set<string>();
+  const changed = new Set<string>(), waiting = waitingLeagues(read<{ escolhas?: Parameters<typeof waitingLeagues>[0] } | null>("especiais.json", null)?.escolhas ?? [], nowMs);
   let requests = 0, daily = 0, failures = 0;
   // Mês a mês, do mais recente para o mais antigo: a ESPN recusa intervalos de datas, mas aceita um mês inteiro.
   const monthStart = (back: number) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1);
@@ -106,7 +125,7 @@ export async function collectSports({ read, write, now, wait, log }: Tools): Pro
       const key = `${league}:${month}`;
       const readAt = Date.parse(progress[key] ?? "");
       // Um mês fica fechado quando foi lido dois dias depois de acabar; o atual volta a ser lido de seis em seis horas.
-      if (!conf.meses.includes(Number(month.slice(5))) || readAt > closes || nowMs - readAt < 6 * 3_600_000 || requests - daily >= REQUESTS_PER_RUN || failures >= 8) continue;
+      if (!conf.meses.includes(Number(month.slice(5))) || readAt > closes || nowMs - readAt < readAgainAfter(league, back === 0, waiting) || requests - daily >= REQUESTS_PER_RUN || failures >= 8) continue;
       if (conf.diario) {
         // Um dia fecha dia e meio depois; o de hoje e o de ontem voltam a ser lidos de seis em seis horas.
         for (let at = Math.min(nowMs, monthStart(back - 1) - DAY); at >= start && daily < DAILY_REQUESTS && failures < 8; at -= DAY) {

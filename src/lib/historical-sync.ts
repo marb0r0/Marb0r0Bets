@@ -36,6 +36,7 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 const MAX_SYNC_DAYS = 31;
 const SOURCE = "ESPN public scoreboard";
 export const BOOTSTRAP_COOLDOWN_KEY = "marb0ro-bets:history-bootstrap:v1";
+const REFUSED = "*", REFUSED_MS = 60 * 60 * 1000;
 
 function validDay(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -99,9 +100,10 @@ export async function syncEspnHistoricalResults(
   const days = dayRange(startDate, endDate);
   const results: ReturnType<typeof completedResults> = [];
   const failedDays: string[] = [];
-  let successfulDays = 0;
+  let successfulDays = 0, silent = 0;
   for (const day of days) {
-    if (isEspnRateLimited()) { failedDays.push(day); continue; }
+    // No navegador uma recusa da fonte chega como falha de rede: à terceira seguida não se insiste.
+    if (isEspnRateLimited() || silent >= 3) { failedDays.push(day); continue; }
     try {
       const url = `https://site.api.espn.com/apis/site/v2/sports/soccer/${encodeURIComponent(leagueId)}/scoreboard?dates=${day.replace(/-/g, "")}`;
       const response = await fetcher(url, {
@@ -113,11 +115,13 @@ export async function syncEspnHistoricalResults(
         failedDays.push(day);
         break;
       }
+      silent = 0;
       if (!response.ok) { failedDays.push(day); continue; }
       const payload = await response.json() as ScoreboardPayload;
       results.push(...completedResults(payload, leagueId));
       successfulDays++;
     } catch {
+      silent++;
       failedDays.push(day);
     }
   }
@@ -370,6 +374,8 @@ export async function bootstrapActiveLeaguesHistory(
   }
 
   const cooldownMap = readCooldownMap(storage);
+  // A fonte recusou há pouco: este histórico é um extra, não vale a pena insistir em cada página.
+  if (!options.force && nowMs - (cooldownMap[REFUSED] ?? 0) < REFUSED_MS) return { checkedLeagues: 0, syncedLeagues: [], imported: 0, total: existing.length, skippedCooldown: true };
   const candidates = [...leagueStats.entries()]
     .filter(([leagueId]) => (counts.get(leagueId) ?? 0) < targetMinMatches)
     .sort((a, b) => (b[1].pricedCount - a[1].pricedCount) || (b[1].preCount - a[1].preCount));
@@ -403,7 +409,7 @@ export async function bootstrapActiveLeaguesHistory(
       finalTotal = report.total;
       if (report.successfulDays > 0) {
         cooldownMap[leagueId] = nowMs;
-      }
+      } else { cooldownMap[REFUSED] = nowMs; break; }
     } catch {
       // Skip failing league cleanly and proceed with remaining candidates.
     }

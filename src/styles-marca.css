@@ -61,7 +61,8 @@
 .tip-counter-ring b { font-size: 29px; font-weight: 800; line-height: 1; letter-spacing: -0.04em; color: var(--ouro); font-variant-numeric: tabular-nums; }
 .tip-counter-ring i { width: 30px; height: 30px; margin-bottom: 6px; border-radius: 50%; background: var(--ouro); }
 .tip-counter-ring small { font-size: 13px; }
-.tip-counter-main p { margin: 0 0 8px; font-size: 20px; font-weight: 750; color: inherit; }
+.tip-counter-main h2 { margin: 0 0 8px; font-size: 20px; font-weight: 750; }
+.tip-counter-note { margin: 12px 0 0; max-width: 62ch; font-size: 15px; line-height: 1.45; color: inherit; }
 .tip-counter dl { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
 .tip-counter dl > div { display: flex; flex-direction: column-reverse; align-items: flex-start; }
 .tip-counter dt { font-size: 13px; }
@@ -87,7 +88,7 @@
   .tip-counter-body { gap: 40px; padding: 20px 12px 26px; }
   .tip-counter-ring { width: 176px; }
   .tip-counter-ring b { font-size: 38px; }
-  .tip-counter-main p { font-size: 28px; margin-bottom: 10px; }
+  .tip-counter-main h2 { font-size: 28px; margin-bottom: 10px; }
   .tip-counter dl { grid-template-columns: repeat(4, auto); justify-content: start; gap: 44px; }
   .tip-counter dd { font-size: 40px; }
   .tip-counter dt { font-size: 15px; }

@@ -9,6 +9,7 @@ let workspaceSchemaReady: Promise<void> | null = null;
 let closingSchemaReady: Promise<void> | null = null;
 let loginAttemptsSchemaReady: Promise<void> | null = null;
 let telegramStoreSchemaReady: Promise<void> | null = null;
+let accessSchemaReady: Promise<void> | null = null;
 
 export type DbErrorReason =
   | "db_not_configured"
@@ -182,6 +183,7 @@ export function getSql(): SqlClient {
   closingSchemaReady = null;
   loginAttemptsSchemaReady = null;
   telegramStoreSchemaReady = null;
+  accessSchemaReady = null;
   return cachedSql;
 }
 
@@ -233,6 +235,25 @@ export async function ensureLoginAttemptsTable(sql: SqlClient): Promise<void> {
     });
   }
   await loginAttemptsSchemaReady;
+}
+
+/** Controlos do administrador, sessões abertas e registo de entradas. */
+export async function ensureAccessTable(sql: SqlClient): Promise<void> {
+  if (!accessSchemaReady) {
+    accessSchemaReady = (async () => {
+      await sql`CREATE TABLE IF NOT EXISTS marborobets_acessos (
+        id TEXT PRIMARY KEY,
+        tipo TEXT NOT NULL,
+        em BIGINT NOT NULL,
+        dados JSONB NOT NULL
+      )`;
+      await sql`CREATE INDEX IF NOT EXISTS marborobets_acessos_tipo_em ON marborobets_acessos (tipo, em DESC)`;
+    })().catch((err) => {
+      accessSchemaReady = null;
+      throw err;
+    });
+  }
+  await accessSchemaReady;
 }
 
 export async function ensureTelegramStoreTable(sql: SqlClient): Promise<void> {

@@ -2,6 +2,8 @@
  * Especialistas do ténis: cada um diz quanto o Elo devia subir ou descer num encontro. Como no resto do conselho,
  * só entram em uso no circuito em que, em encontros que não conheciam, erraram menos do que o Elo sozinho.
  */
+import { calendarGap, newCalendar, type CalendarNotes } from "./conselho-modalidades.ts";
+import { normalCdf } from "./distribuicoes.ts";
 import { eloKey, tennisSurface, type Surface } from "./elo.ts";
 import { pairedBootstrapMeanDiff } from "./forecast-metrics.ts";
 
@@ -19,10 +21,13 @@ export const TENNIS_EXPERTS: readonly TennisExpert[] = [
   { id: "confronto", nome: "Confronto direto", ve: "encontros anteriores entre os dois" },
   { id: "experiencia", nome: "Experiência", ve: "quem tem mais encontros no circuito" },
   { id: "cinco", nome: "Melhor de cinco", ve: "o favorito tem mais tempo para se impor" },
+  { id: "jogos", nome: "Jogos ganhos", ve: "jogos ganhos e perdidos em cada encontro, à luz do que cada adversário vale hoje" },
 ];
 export type TennisPlayer = { a: number; f: number; n: number; d: number; r: number; p: Partial<Record<Surface, number>>; j: Array<[at: number, sets: number]> };
-export type TennisState = { jogadores: Record<string, TennisPlayer>; pares: Record<string, [edge: number, n: number, at: number]> };
-export const newTennis = (): TennisState => ({ jogadores: {}, pares: {} });
+/** Notas de um circuito, em percentagem dos jogos do encontro, e quanto elas têm falhado. */
+export type GameShare = { notas: CalendarNotes; erro: [soma: number, n: number] };
+export type TennisState = { /** Homens e mulheres à parte: cada circuito tem a sua incerteza. */ jogos?: { h: GameShare; m: GameShare }; jogadores: Record<string, TennisPlayer>; pares: Record<string, [edge: number, n: number, at: number]> };
+export const newTennis = (): TennisState => ({ jogos: { h: { notas: newCalendar(), erro: [0, 0] }, m: { notas: newCalendar(), erro: [0, 0] } }, jogadores: {}, pares: {} });
 export type TennisMatch = { at: number; home: string; away: string; tournament: string };
 
 const DAY = 86_400_000;
@@ -33,6 +38,16 @@ const chance = (z: number) => 1 / (1 + Math.exp(-z));
 export const logit = (p: number) => { const q = Math.min(0.99, Math.max(0.01, p)); return Math.log(q / (1 - q)); };
 const isSlam = (name: string) => /australian open|roland garros|french open|wimbledon|us open/i.test(name);
 
+/** Parte dos jogos que cada um ganhou, em percentagem. Um encontro que mal começou não conta. */
+export const gameShare = (games: readonly [number, number] | null | undefined): [home: number, away: number] | null => {
+  const sum = games ? games[0] + games[1] : 0;
+  return games && sum >= 6 ? [(100 * games[0]) / sum, (100 * games[1]) / sum] : null;
+};
+/** A diferença esperada passa a hipótese pela falha média até aqui. Sem 100 encontros medidos ainda não fala. */
+const shareLogit = (notes: GameShare | undefined, hk: string, ak: string): number | null => {
+  const gap = calendarGap(notes?.notas, hk, ak, true);
+  return notes && gap !== null && notes.erro[1] >= 100 ? logit(normalCdf(gap / Math.sqrt(notes.erro[0] / notes.erro[1]))) : null;
+};
 export function tennisValues(state: TennisState, match: TennisMatch, p: number, men: boolean): number[] {
   const hk = eloKey(match.home), ak = eloKey(match.away), h = own(state.jogadores, hk) ?? fresh(), a = own(state.jogadores, ak) ?? fresh();
   const base = logit(p), surface = tennisSurface(match.tournament, match.at), [key, sign] = pair(hk, ak), met = own(state.pares, key);
@@ -42,14 +57,17 @@ export function tennisValues(state: TennisState, match: TennisMatch, p: number, 
   return [
     base, h.a - a.a - base, h.f - a.f - base, (h.p[surface] ?? 0) - (a.p[surface] ?? 0), h.d - a.d, h.r - a.r, sets(a) - sets(h), week(h) - week(a), away(a) - away(h),
     (met?.[0] ?? 0) * sign, Math.log((h.n + 10) / (a.n + 10)), men && isSlam(match.tournament) ? base : 0,
+    (shareLogit(state.jogos?.[men ? "h" : "m"], hk, ak) ?? base) - base,
   ];
 }
 
-export function tennisLearn(state: TennisState, match: TennisMatch & { won: boolean; sets?: readonly [number, number] }, p: number): void {
+export function tennisLearn(state: TennisState, match: TennisMatch & { won: boolean; sets?: readonly [number, number]; jogos?: readonly [number, number] | null }, p: number, men = false): void {
   const hk = eloKey(match.home), ak = eloKey(match.away), h = (state.jogadores[hk] ??= fresh()), a = (state.jogadores[ak] ??= fresh());
   const y = match.won ? 1 : 0, miss = y - Math.min(0.99, Math.max(0.01, p)), surface = tennisSurface(match.tournament, match.at);
   const now = y - chance(h.a - a.a), long = y - chance(h.f - a.f), played = match.sets ? match.sets[0] + match.sets[1] : 2;
   const share = match.sets && played ? (match.sets[0] - match.sets[1]) / Math.max(...match.sets) - (2 * p - 1) : 0;
+  const notes = state.jogos?.[men ? "h" : "m"], gap = calendarGap(notes?.notas, hk, ak, true), games = gameShare(match.jogos);
+  if (notes && gap !== null && games) { notes.erro[0] += (games[0] - games[1] - gap) ** 2; notes.erro[1] += 1; }
   const [key, sign] = pair(hk, ak), met = (state.pares[key] ??= [0, 0, 0]);
   met[0] = met[0] * 0.85 + miss * sign; met[1] += 1; met[2] = match.at;
   for (const [x, side] of [[h, 1], [a, -1]] as const) {
@@ -61,12 +79,16 @@ export function tennisLearn(state: TennisState, match: TennisMatch & { won: bool
   }
 }
 
-export type PublishedTennis = { conselho: ChanceCouncil; estado?: TennisState };
+/** `conselho` é o das mulheres. Um ficheiro antigo não tem o dos homens, e nesse o primeiro servia aos dois. */
+export type PublishedTennis = { conselho: ChanceCouncil; homens?: ChanceCouncil; estado?: TennisState };
 /** Só vão os jogadores que ainda jogam e, se o conselho não estiver em uso, só a prova. */
-export function publishTennis(conselho: ChanceCouncil, state: TennisState, oldest: number): PublishedTennis {
-  if (!conselho.ativo) return { conselho };
+export function publishTennis(conselho: ChanceCouncil, state: TennisState, oldest: number, homens?: ChanceCouncil): PublishedTennis {
+  const proof = { conselho, ...(homens ? { homens } : {}) }, used = [conselho, homens].filter((c) => c?.ativo), at = TENNIS_EXPERTS.findIndex((e) => e.id === "jogos");
+  if (!used.length) return proof;
   const r = (v: number) => Number(v.toFixed(3)), alive = Object.entries(state.jogadores).filter(([, x]) => x.n >= 15 && (x.j[x.j.length - 1]?.[0] ?? 0) >= oldest), names = new Set(alive.map(([k]) => k));
-  return { conselho, estado: {
+  const slim = ({ notas, erro }: GameShare): GameShare => ({ notas: { media: r(notas.media), casa: 0, equipas: Object.fromEntries(Object.entries(notas.equipas).filter(([k]) => names.has(k)).map(([k, [o, d]]) => [k, [r(o), r(d)]])) }, erro: [Math.round(erro[0]), erro[1]] });
+  return { ...proof, estado: {
+    ...(state.jogos && used.some((c) => c?.pesos[at]) ? { jogos: { h: slim(state.jogos.h), m: slim(state.jogos.m) } } : {}),
     jogadores: Object.fromEntries(alive.map(([k, x]) => [k, { ...x, a: r(x.a), f: r(x.f), d: r(x.d), r: r(x.r), j: x.j.filter((g, i) => i === x.j.length - 1 || g[0] > oldest + 65 * DAY), p: Object.fromEntries(Object.entries(x.p).map(([s, v]) => [s, r(v)])) }])),
     pares: Object.fromEntries(Object.entries(state.pares).filter(([k, p]) => Math.abs(p[0]) >= 0.4 && k.split("|").every((n) => names.has(n))).map(([k, [edge, n]]) => [k, [r(edge), n, 0]])),
   } };
@@ -74,9 +96,9 @@ export function publishTennis(conselho: ChanceCouncil, state: TennisState, oldes
 export type TennisOpinion = TennisExpert & { empurra: number };
 /** Correção ao Elo num encontro por jogar, e quem a pede. `null` quando não está em uso ou falta um dos jogadores. */
 export function tennisView(data: PublishedTennis | undefined, match: TennisMatch, p: number, men: boolean): { p: number; opinioes: TennisOpinion[] } | null {
-  const state = data?.estado;
-  if (!data?.conselho.ativo || !state || !own(state.jogadores, eloKey(match.home)) || !own(state.jogadores, eloKey(match.away))) return null;
-  const values = tennisValues(state, match, p, men), opinioes = TENNIS_EXPERTS.map((e, i) => ({ ...e, empurra: values[i] * data.conselho.pesos[i] })).filter((o) => o.empurra !== 0);
+  const state = data?.estado, council = (men ? data?.homens : undefined) ?? data?.conselho;
+  if (!council?.ativo || !state || !own(state.jogadores, eloKey(match.home)) || !own(state.jogadores, eloKey(match.away))) return null;
+  const values = tennisValues(state, match, p, men), opinioes = TENNIS_EXPERTS.map((e, i) => ({ ...e, empurra: values[i] * (council.pesos[i] ?? 0) })).filter((o) => o.empurra !== 0);
   return { p: chance(logit(p) + opinioes.reduce((s, o) => s + o.empurra, 0)), opinioes };
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyManual, isManual, lateGames, manualMultis, mergeManual, missingResults, type Manual } from "./resultado-manual.ts";
+import { applyManual, groupMissing, isManual, lateGames, manualMultis, mergeManual, missingResults, outcomeFromScore, readScore, type Manual } from "./resultado-manual.ts";
 import type { Multi } from "./multiplas.ts";
 
 const NOW = Date.parse("2026-12-29T23:00:00Z"), at = (h: number) => new Date(NOW + h * 3_600_000).toISOString();
@@ -49,4 +49,15 @@ test("a correção de uma perna volta a fechar a múltipla, e só ela", () => {
 test("no futebol dos campeonatos abertos avisa-se mais cedo, e nunca com o jogo a decorrer", () => {
   const list = [pick("om-mar-1-x", "X", -2.5), pick("om-mar-1-y", "X", -2), pick("401", "X", -2.5), pick("om-sui-cup-z", "X", -2.5), pick("om-mar-1-w", "X", -2.5, { agora: {} }), pick("b", "X", -3, { sport: "basketball" }), pick("t", "X", -4, { sport: "tennis" }), pick("om-old", "X", -30)];
   assert.deepEqual(lateGames(list, NOW).map((g) => g.matchId), ["om-mar-1-x"]);
+});
+test("um resultado final fecha todas as apostas do jogo que dependem dele", () => {
+  const bet = (matchId: string, title: string, market: string, more: object = {}) => ({ ...pick(matchId, title, -9), match: "Coastal – Mbeya", market, ...more });
+  const missing = missingResults([bet("1", "Casa ou empate e menos de 3,5", "1X & Under 3,5"), bet("1", "Mais de 0,5 golos", "Over 0,5"), bet("1", "Casa sem cantos", "cedo · casa · menos · 0", { fonte: "equipas" }), bet("2", "Coastal faz 78 pontos", "Pontos Coastal", { sport: "volleyball", selection: "Coastal faz 78 ou mais pontos" }), bet("3", "Coastal vence", "Vencedor · Coastal", { sport: "basketball" })], NOW);
+  const { jogos, soltas } = groupMissing(missing);
+  assert.deepEqual(jogos.map((j) => [j.matchId, j.futebol, j.apostas.length]), [["1", true, 2], ["3", false, 1]]);
+  assert.deepEqual(soltas.map((m) => m.title).sort(), ["Casa sem cantos", "Coastal faz 78 pontos"], "cantos e pontos de voleibol não se tiram do resultado");
+  assert.deepEqual(jogos[0].apostas.map((m) => outcomeFromScore(m, 2, 0)), [true, true]);
+  assert.deepEqual(jogos[0].apostas.map((m) => outcomeFromScore(m, 4, 0)), [false, true]);
+  assert.deepEqual([outcomeFromScore(jogos[1].apostas[0], 90, 95), outcomeFromScore(jogos[1].apostas[0], 90, 90)], [false, null]);
+  assert.deepEqual([readScore(" 2 – 0 "), readScore("2"), readScore("a-b")], [[2, 0], null, null]);
 });

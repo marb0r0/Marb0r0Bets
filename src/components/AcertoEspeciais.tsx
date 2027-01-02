@@ -11,7 +11,7 @@ export default function AcertoEspeciais() {
   if (!rows.length) return null;
   return (
     <section className="public-results" aria-labelledby="acerto-especiais">
-      <div className="results-head"><div><h2 id="acerto-especiais">Jogadores e cantos</h2><p>O traço marca o que estava previsto.</p></div></div>
+      <div className="results-head"><h2 id="acerto-especiais">Jogadores e cantos</h2></div>
       <ul className="hit-bars">{rows.map((r) => <li key={r.id}>
         <p><b>{r.nome}</b> <span>{r.certas} em {r.n} ({pct(r.certas / r.n)}%)</span></p>
         <div className="hit-bar" role="img" aria-label={`${r.nome}: acertaram ${pct(r.certas / r.n)}%, estava previsto ${pct(r.previstas / r.n)}%`}><span style={{ width: `${(100 * r.certas) / r.n}%` }} /><i style={{ left: `${(100 * r.previstas) / r.n}%` }} /></div>

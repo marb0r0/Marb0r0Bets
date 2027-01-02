@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { earlyBets, learnPace, paceBets, remaining, type Curve, type Known } from "./cantos-vivo.ts";
+import { earlyBets, learnPace, paceBets, remaining, timedCornerLeagues, type Curve, type Known } from "./cantos-vivo.ts";
 import { advancePace, isPaceModel, paceState, type PaceModel } from "./conversa-cantos.ts";
 import { EMPTY_FEED, isTip, liveGroupOf, type Feed } from "./conversa.ts";
 import { liveCounts, type MatchView } from "./football.ts";
@@ -64,4 +64,9 @@ test("ao vivo: propõe uma por jogo, só com prova, e fecha quando o número é 
   assert.deepEqual([isPaceModel({}), isPaceModel(null), isPaceModel(model)], [false, false, true]);
   assert.equal(advancePace(EMPTY_FEED, { matches: [game()], before: EMPTY_FEED, model, now: T0, evitar: new Set(["1"]) }).apostas.length, 0);
   assert.equal(go(own, own, game({ phase: "post", detail: "AET" }), T0 + 4_000_000).apostas[0].nula, true);
+});
+test("cantos antes do minuto 10 só onde a fonte diz o minuto", () => {
+  const now = Date.UTC(2027, 0, 2), many = (liga: string, n: number, cantos: number[] | null, days = 5) => Array.from({ length: n }, () => ({ at: now - days * 86_400_000, liga, cantos }));
+  const leagues = timedCornerLeagues([...many("eng.1", 20, [4]), ...many("ksa.1", 20, null), ...many("eng.3", 1, [4]), ...many("old", 20, [4], 90), ...many("meio", 10, [4]), ...many("meio", 10, null)], now);
+  assert.deepEqual([...leagues], ["eng.1"]);
 });

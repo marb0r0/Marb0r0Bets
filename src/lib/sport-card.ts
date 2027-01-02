@@ -7,7 +7,8 @@ import { buildSportTiers, comma, handicapTitle, innerTotals, normalCdf, normalQu
 import { PER_TIER, TIERS, type TierId } from "./bet-tiers.ts";
 import { americanOddsToDecimal, powerDeVigBinary } from "./multi-sport-odds.ts";
 import { tennisView } from "./conselho-tenis.ts";
-import { HANDBALL_PT, VOLLEY_PT, leagueData, measuredTiers, pointsFile, pointsView, tennisCouncil, type PointsView } from "./pontos.ts";
+import { volleyView } from "./conselho-voleibol.ts";
+import { HANDBALL_PT, VOLLEY_PT, leagueData, measuredTiers, pointsFile, pointsView, tennisCouncil, volleyCouncil, type PointsView } from "./pontos.ts";
 import type { MultiSportEvent, MultiSportEventSummary, OtherSport } from "./multi-sport-types.ts";
 
 export { handicapTitle };
@@ -108,20 +109,26 @@ export const leagueKeyOf = (event: Pick<MultiSportEvent, "leagueKey" | "espnSlug
   const own = key === "voleibol" || key === "voleibol-f" ? VOLLEY_PT[key].liga : null;
   return own && pointsFile()?.ligas[own] ? own : key;
 };
-export const eventPoints = (event: MultiSportEvent): PointsView | null => (event.sport === "tennis" ? null : pointsView(leagueKeyOf(event), event.home, event.away, Date.parse(event.start)));
+export const eventPoints = (event: MultiSportEvent): PointsView | null => (event.sport === "tennis" ? null : pointsView(leagueKeyOf(event), event.home, event.away, Date.parse(event.start), false, event.titulares));
 
+const eloHome = (event: MultiSportEvent) => (event.analysis?.basis.startsWith("Elo com") ? event.analysis.modelProbHome : null);
+/** O que os especialistas do voleibol mudam no Elo deste jogo. */
+export const volleyOpinion = (event: MultiSportEvent) => {
+  const p = event.sport === "volleyball" ? eloHome(event) : null, at = Date.parse(event.start);
+  return p === null || !Number.isFinite(at) ? null : volleyView(volleyCouncil(), leagueKeyOf(event), { at, home: event.home, away: event.away }, p);
+};
 /** O que os especialistas do ténis mudam no Elo deste encontro. */
 export const tennisOpinion = (event: MultiSportEvent) => {
-  const p = event.sport === "tennis" && event.analysis?.basis.startsWith("Elo com") ? event.analysis.modelProbHome : null, at = Date.parse(event.start);
+  const p = event.sport === "tennis" ? eloHome(event) : null, at = Date.parse(event.start);
   return p === null || !Number.isFinite(at) ? null : tennisView(tennisCouncil(), { at, home: event.home, away: event.away, tournament: event.competition.split(" · ")[1] ?? "" }, p, event.espnSlug === "atp");
 };
 
 /** Média entre o Elo e os pontos esperados: em jogos novos errou menos do que cada um sozinho. */
 export function modelHome(event: MultiSportEvent): { p: number; solid: boolean } | null {
   const view = eventPoints(event), byPoints = view ? normalCdf((view.home - view.away) / view.sd.margem) : null;
-  const other = event.analysis?.modelProbHome ?? null, elo = event.analysis?.basis.startsWith("Elo com") ? other : null;
-  const tennis = tennisOpinion(event);
-  if (tennis) return { p: Math.min(0.97, Math.max(0.03, tennis.p)), solid: true };
+  const other = event.analysis?.modelProbHome ?? null, elo = eloHome(event);
+  const council = tennisOpinion(event) ?? volleyOpinion(event);
+  if (council) return { p: Math.min(0.97, Math.max(0.03, council.p)), solid: true };
   if (byPoints !== null) return { p: Math.min(0.97, Math.max(0.03, elo === null ? byPoints : (elo + byPoints) / 2)), solid: true };
   return other === null ? null : { p: other, solid: elo !== null };
 }
@@ -129,10 +136,10 @@ export function modelHome(event: MultiSportEvent): { p: number; solid: boolean }
 /** As três razões que mais pesam num jogo, já com o lado que favorecem. */
 export function sportReasons(event: MultiSportEvent): string[] {
   const one = (v: number) => comma(Number(Math.abs(v).toFixed(1)));
-  const tennis = tennisOpinion(event);
-  if (tennis) {
-    const weight = tennis.p * (1 - tennis.p) * 100;
-    return tennis.opinioes.map((o) => ({ ...o, v: o.empurra * weight })).filter((o) => o.id !== "firme" && Math.abs(o.v) >= 0.8)
+  const council = tennisOpinion(event) ?? volleyOpinion(event);
+  if (council) {
+    const weight = council.p * (1 - council.p) * 100;
+    return council.opinioes.map((o) => ({ ...o, v: o.empurra * weight })).filter((o) => o.id !== "firme" && Math.abs(o.v) >= 0.8)
       .sort((a, b) => Math.abs(b.v) - Math.abs(a.v)).slice(0, 3).map((o) => `${o.nome}: mais ${one(o.v)}% para ${o.v > 0 ? event.home : event.away}`);
   }
   const view = eventPoints(event), unit = SPORT_UNIT[event.sport];

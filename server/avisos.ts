@@ -6,6 +6,7 @@
  * pergunta nada a ninguém.
  */
 import type { DayBet } from "../src/lib/aposta-dia.ts";
+import { stoppedAgents, type AgentFile } from "../src/lib/agentes-aprender.ts";
 import { lisbonTime } from "../src/lib/hora.ts";
 import { isOpenLeg, multiName, type Multi } from "../src/lib/multiplas.ts";
 import { outText, SPECIAL_SPORT, type SpecialPick } from "../src/lib/especiais.ts";
@@ -265,6 +266,31 @@ export const pushOwnerMessage = (texto: string, id: string, options: { now?: num
 /** O envio automático esteve parado: só o administrador precisa de saber. */
 export const pushClockBack = (minutes: number, options: { store?: Store; send?: Sender } = {}): Promise<number> =>
   pushAll({ title: "Envio automático", body: `Esteve parado ${minutes >= 120 ? `${Math.round(minutes / 60)} horas` : `${minutes} minutos`}. Já voltou a funcionar.`, tag: "relogio", url: "/?pagina=vivo", icon: null }, (d) => d.dono === true, 6 * 3600, options);
+/** Alguém entrou como administrador, ou foi bloqueado a tentar. Chega a qualquer hora: se não foi o dono, tem de o saber já. */
+export const pushAdminEntry = (what: "entrou" | "bloqueado", from: { aparelho: string; pais: string }, options: { store?: Store; send?: Sender } = {}): Promise<number> => {
+  const where = [from.aparelho, from.pais && new Intl.DisplayNames(["pt-PT"], { type: "region" }).of(from.pais)].filter(Boolean).join(", ");
+  return pushAll({ title: what === "entrou" ? "Entraram como administrador" : "Tentaram entrar como administrador", body: what === "entrou" ? `${where}. Se não foste tu, termina a sessão em Administração e muda a palavra-passe.` : `${where}. Erraram 5 vezes e ficaram bloqueados 15 minutos.`, tag: `admin-${what}-${Date.now()}`, url: "/?pagina=admin", icon: null }, (d) => d.dono === true, 24 * 3600, options);
+};
+/** Alguém criou conta e está à espera de aprovação. O nome não segue no aviso: pode aparecer no ecrã bloqueado. */
+export const pushNewAccount = (options: { store?: Store; send?: Sender } = {}): Promise<number> =>
+  pushAll({ title: "Conta nova à espera", body: "Alguém criou conta e confirmou o email. Abre Administração para a aprovar ou recusar.", tag: "conta-nova", url: "/?pagina=admin", icon: null }, (d) => d.dono === true, 24 * 3600, options);
+/** Uma dúvida nova para o administrador. Nem o nome nem o texto seguem: podem aparecer no ecrã bloqueado. */
+export const pushNewQuestion = (options: { store?: Store; send?: Sender } = {}): Promise<number> =>
+  pushAll({ title: "Dúvida nova", body: "Alguém te escreveu na página Dúvidas.", tag: "duvida", url: "/?pagina=duvidas", icon: null }, (d) => d.dono === true, 24 * 3600, options);
+/** Os agentes deixaram de aprender: só ao administrador, no máximo uma vez por dia pelo mesmo motivo. */
+export async function watchLearning(options: { now?: number; store?: Store; send?: Sender; load?: () => Promise<AgentFile | null> } = {}): Promise<number> {
+  const store = options.store ?? defaultStore(), now = options.now ?? Date.now(), mine = (d: Device) => d.dono === true && !isQuiet(d.prefs, now);
+  // Basta ver de hora a hora.
+  if (await store.get("agentes-visto").catch(() => null)) return 0;
+  await store.set("agentes-visto", 1, 3600);
+  const file = await (options.load ?? (async () => (await import("./dados.ts")).loadAgents()))().catch(() => null), stopped = file?.grupos?.length ? stoppedAgents(file, now) : [], key = stopped.join("|");
+  if (!key || (await store.get<string>("agentes-avisado").catch(() => null)) === key || !Object.values(await readRegistry(store)).some(mine)) return 0;
+  await store.set("agentes-avisado", key, DAY);
+  const all = stopped[0] === "todos";
+  return pushAll({ title: all ? "Os agentes estão parados" : "Um agente parou de aprender", body: all ? "Não há recolha de dados há mais de 12 horas. Vê a recolha no GitHub." : `${stopped.slice(0, 2).join(" e ")}${stopped.length > 2 ? ` e mais ${stopped.length - 2}` : ""}. Continua com o que já sabia. Vê o motivo em Administração.`, tag: "agentes", url: "/?pagina=admin", icon: null }, mine, 12 * 3600, options);
+}
+/** Quantos aparelhos do administrador recebem alertas. */
+export const ownerDevices = async (store = defaultStore()): Promise<number> => Object.values(await readRegistry(store)).filter((d) => d.dono).length;
 /** Jogos que já deviam ter acabado e que nenhuma fonte fechou: só ao administrador, e uma vez por jogo. */
 export async function pushLate(games: ReadonlyArray<{ matchId: string; match: string }>, options: { now?: number; store?: Store; send?: Sender } = {}): Promise<number> {
   const store = options.store ?? defaultStore(), now = options.now ?? Date.now(), mine = (d: Device) => d.dono === true && !isQuiet(d.prefs, now);

@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { fetchEvolution } from "../lib/dados-client";
-import { buckets, bySport, type Bucket, type Evolution, type Step } from "../lib/evolucao";
+import { buckets, sportsOf, type Bucket, type Evolution, type Step } from "../lib/evolucao";
 import type { AnySport } from "../lib/multi-sport-types";
 import { SPORT_NAME } from "../lib/sport-names";
-import SportIcon from "./SportIcon";
 
 const pct = (v: number) => Math.round(v * 100);
 const nameOf = (sport: AnySport) => (sport === "football" ? "Futebol" : SPORT_NAME[sport]);
@@ -38,11 +37,11 @@ function Chart({ rows }: { rows: Bucket[] }) {
   );
 }
 
-/** Acerto ao longo do tempo e em cada desporto, com todas as escolhas desde o primeiro dia. */
+/** Acerto ao longo do tempo. Os totais de cada desporto estão na contagem. */
 export default function Evolucao() {
   const [file, setFile] = useState<Evolution | null>(null), [step, setStep] = useState<Step>("semana"), [sport, setSport] = useState<AnySport | "tudo">("tudo");
   useEffect(() => { let active = true; void fetchEvolution().then((value) => { if (active) setFile(value); }); return () => { active = false; }; }, []);
-  const rows = useMemo(() => buckets(file, step, sport).slice(-MAX), [file, step, sport]), sports = useMemo(() => bySport(file), [file]);
+  const rows = useMemo(() => buckets(file, step, sport).slice(-MAX), [file, step, sport]), sports = useMemo(() => sportsOf(file), [file]);
   if (!sports.length) return null;
   return (
     <section aria-labelledby="results-evo">
@@ -50,15 +49,11 @@ export default function Evolucao() {
         <h2 id="results-evo">Evolução</h2>
         <div className="results-filters">
           <select value={step} onChange={(e) => setStep(e.target.value as Step)} aria-label="Agrupar por"><option value="semana">Por semana</option><option value="mes">Por mês</option></select>
-          <select value={sport} onChange={(e) => setSport(e.target.value as AnySport | "tudo")} aria-label="Desporto do gráfico"><option value="tudo">Todos os desportos</option>{sports.map((s) => <option key={s.sport} value={s.sport}>{nameOf(s.sport)}</option>)}</select>
+          <select value={sport} onChange={(e) => setSport(e.target.value as AnySport | "tudo")} aria-label="Desporto do gráfico"><option value="tudo">Todos os desportos</option>{sports.map((s) => <option key={s} value={s}>{nameOf(s)}</option>)}</select>
         </div>
       </div>
       {rows.length > 0 && <Chart rows={rows} />}
       {rows.some((r) => r.done < FEW) && <p className="fine-print">As colunas mais claras têm menos de {FEW} apostas: ainda dizem pouco.</p>}
-      <table className="lesson-table evo-sports">
-        <thead><tr><th>Desporto</th><th>Certas</th><th>Acerto</th><th>Previsto</th></tr></thead>
-        <tbody>{sports.map((s) => <tr key={s.sport}><td><span><SportIcon sport={s.sport} size={18} /> {nameOf(s.sport)}</span></td><td>{s.won} em {s.done}</td><td>{pct(s.won / s.done)}%</td><td>{pct(s.expected / s.done)}%</td></tr>)}</tbody>
-      </table>
     </section>
   );
 }

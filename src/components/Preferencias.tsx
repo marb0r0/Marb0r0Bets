@@ -16,6 +16,7 @@ import type { AnySport } from "../lib/multi-sport-types";
 import { PUSH_CHANGED, pushSupported, usePushState } from "../lib/push";
 import { cleanCode, copySettings, newCode, stopCopy, syncCopy } from "../lib/copia";
 import { SPORT_NAME } from "../lib/sport-names";
+import MinhaConta from "./MinhaConta";
 import SportIcon from "./SportIcon";
 import { durationText, usage } from "../lib/tempo-uso";
 import { applyContrast, loadPrefs, loadThemeChoice, savePrefs, type Prefs, type ThemeChoice } from "../lib/preferencias";
@@ -269,6 +270,7 @@ export default function Preferencias({ matches, onClose, onTheme, onPaused }: { 
           <h2>Preferências</h2>
           <button type="button" className="icon-ghost-btn" onClick={onClose} aria-label="Fechar"><X size={18} /></button>
         </div>
+        <MinhaConta />
         <Teams matches={matches} />
         <Alerts />
         <Copy />
